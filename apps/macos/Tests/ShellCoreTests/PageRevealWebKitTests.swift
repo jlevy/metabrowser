@@ -1,7 +1,9 @@
+import AppKit
 import Foundation
 import Testing
 import WebKit
 @testable import ShellCore
+@testable import ShellViews
 
 /// `PageReveal` against real WebKit navigations: the object `load` returns is the one
 /// WebKit names in `didCommit` and `didFailProvisionalNavigation`, which is what lets a
@@ -39,7 +41,7 @@ import WebKit
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-            commits.append((navigation, reveal.reveals(onCommit: navigation)))
+            commits.append((navigation, reveal.commit(navigation) == .awaitReady))
         }
 
         func webView(
@@ -155,5 +157,105 @@ import WebKit
         window.answerAll(.cancel)
         #expect(try await window.eventually { webView.url == committed }, "after the stop, the committed page again")
         withExtendedLifetime(webView) {}
+    }
+
+    /// `PageReadyRequests` bridges `metabrowser:first-view-settled` from page JS to the app's
+    /// `.defaultClient` world on SPA shells (`#preview-pane`), emits immediately on
+    /// `DOMContentLoaded` for non-SPA pages, refuses sandboxed opaque origins via `allows`,
+    /// and `WebContainerView.prepareWebViewForReveal()` unhides `webView` behind the opaque
+    /// `statusView` (`!webView.isHiddenOrHasHiddenAncestor`) while `showsStatus` stays true.
+    @Test func readyTimeRevealBridgesFirstViewSettledAndRefusesSandboxedOrigins() async throws {
+        let html = """
+            <!doctype html>
+            <html><body>
+            <div id="preview-pane"></div>
+            <script>
+            setTimeout(() => {
+                window.dispatchEvent(new Event("metabrowser:first-view-settled"));
+            }, 25);
+            </script>
+            </body></html>
+            """
+        let server = try LocalHTTPServer(body: Data(html.utf8), contentType: "text/html; charset=utf-8")
+        defer { server.stop() }
+        let url = server.start()
+        let port = try #require(url.port)
+        let policy = NavigationPolicy(origin: URL(string: "http://127.0.0.1:\(port)"))
+
+        let readySignals = Recorder<Bool>()
+        let pageReady = PageReadyRequests { _, frame in
+            readySignals.append(PageReadyRequests.allows(frame, under: policy))
+        }
+        let configuration = WebConfiguration.make(pageReady: pageReady)
+        configuration.websiteDataStore = .nonPersistent()
+        let webView = DropAwareWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 480), configuration: configuration)
+        let statusView = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+        let container = WebContainerView(webView: webView, statusView: statusView)
+        container.frame = NSRect(x: 0, y: 0, width: 640, height: 480)
+        container.layoutSubtreeIfNeeded()
+        #expect(container.showsStatus)
+        #expect(webView.isHidden)
+
+        let delegate = Window()
+        webView.navigationDelegate = delegate
+        let nav = webView.load(URLRequest(url: url))
+        delegate.reveal.submitted(nav)
+        #expect(try await delegate.eventually { delegate.heldResponses.count == 1 })
+        delegate.answerAll(.allow)
+        #expect(try await delegate.eventually { delegate.commits.count == 1 })
+        #expect(delegate.reveal.isAwaitingReady)
+
+        // Reveal behind opaque statusView so WebKit keeps the view unhidden while painting.
+        container.prepareWebViewForReveal()
+        #expect(container.showsStatus)
+        #expect(!webView.isHidden)
+        #expect(!webView.isHiddenOrHasHiddenAncestor)
+        #expect(!statusView.isHidden)
+
+        #expect(try await delegate.eventually { readySignals.count == 1 })
+        #expect(readySignals.all == [true])
+        let didReveal = delegate.reveal.revealsOnReady()
+        #expect(didReveal)
+        #expect(!delegate.reveal.isAwaitingReady)
+        container.showsStatus = false
+        #expect(!container.showsStatus)
+        #expect(!webView.isHidden)
+        #expect(statusView.isHidden)
+
+        // Non-SPA page (no #preview-pane) emits ready immediately on DOMContentLoaded.
+        let plainServer = try LocalHTTPServer(body: Data("<p>plain</p>".utf8), contentType: "text/html; charset=utf-8")
+        defer { plainServer.stop() }
+        let plainURL = plainServer.start()
+        let plainPort = try #require(plainURL.port)
+        let plainPolicy = NavigationPolicy(origin: URL(string: "http://127.0.0.1:\(plainPort)"))
+        let plainReady = Recorder<Bool>()
+        let plainConfig = WebConfiguration.make(pageReady: PageReadyRequests { _, frame in
+            plainReady.append(PageReadyRequests.allows(frame, under: plainPolicy))
+        })
+        plainConfig.websiteDataStore = .nonPersistent()
+        let plainView = WKWebView(frame: .zero, configuration: plainConfig)
+        plainView.load(URLRequest(url: plainURL))
+        #expect(await eventually { plainReady.count == 1 })
+        #expect(plainReady.all == [true])
+
+        // Sandboxed opaque-origin document is refused by PageReadyRequests.allows.
+        let sandboxServer = try LocalHTTPServer(
+            body: Data("<p>sandboxed</p>".utf8),
+            contentType: "text/html; charset=utf-8",
+            headers: ["Content-Security-Policy: sandbox allow-scripts"])
+        defer { sandboxServer.stop() }
+        let sandboxURL = sandboxServer.start()
+        let sandboxPort = try #require(sandboxURL.port)
+        let sandboxPolicy = NavigationPolicy(origin: URL(string: "http://127.0.0.1:\(sandboxPort)"))
+        let sandboxReady = Recorder<Bool>()
+        let sandboxConfig = WebConfiguration.make(pageReady: PageReadyRequests { _, frame in
+            sandboxReady.append(PageReadyRequests.allows(frame, under: sandboxPolicy))
+        })
+        sandboxConfig.websiteDataStore = .nonPersistent()
+        let sandboxView = WKWebView(frame: .zero, configuration: sandboxConfig)
+        sandboxView.load(URLRequest(url: sandboxURL))
+        #expect(await eventually { sandboxReady.count == 1 })
+        #expect(sandboxReady.all == [false])
+        withExtendedLifetime((webView, plainView, sandboxView)) {}
     }
 }

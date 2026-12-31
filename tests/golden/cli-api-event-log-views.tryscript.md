@@ -55,7 +55,7 @@ show: events.jsonl
 route: /view/events.jsonl
 object: file events.jsonl
 kind: unknown-jsonl
-views: log (default, key V), raw (key S)
+views: log (default, key V), table (key A), raw (key S)
 model: jsonl envelope; size=43
 ? 0
 ```

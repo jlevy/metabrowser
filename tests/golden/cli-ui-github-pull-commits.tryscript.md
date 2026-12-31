@@ -21,8 +21,8 @@ recorded server on a recorded clock.
 $ node tests/dom/github-pull-commits-session.js
 {
   "dayHeadings": [
-    "Commits on Dec 23, 2026",
-    "Commits on Dec 24, 2026"
+    "Commits · 1d ago · Dec 23, 2026",
+    "Commits · 1d ago · Dec 24, 2026"
   ],
   "rowCount": 3,
   "checksPills": [

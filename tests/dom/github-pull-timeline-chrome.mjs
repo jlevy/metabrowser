@@ -138,6 +138,9 @@ const MEASURE = `async (arrangement, width, theme) => {
   envelope.comparison_route = null;
   envelope.record.comparison = null;
   envelope.record.unavailable.comparison = "no_store";
+  if (arrangement === "held") {
+    envelope.record.pull.draft = true;
+  }
   const record = envelope.record;
   const [quiet, approved] = record.reviews;
   const commit = (oid, subject, at) => ({ kind: "commit", oid, subject, committed_at: at });
@@ -232,15 +235,16 @@ const MEASURE = `async (arrangement, width, theme) => {
     }
     throw new Error("timed out waiting for " + what);
   };
-  const body = () => container.querySelector(".github-pull-body");
+  const body = () =>
+    container.querySelector('.github-pull-body > .github-pull-subtab[data-subtab-state="active"]') ??
+    container.querySelector(".github-pull-body");
   const commits = () => body()?.querySelectorAll(":scope > .github-pull-commit").length ?? 0;
   await until(() => commits() === 3, "the commits");
   if (arrangement === "held") {
-    // A repaint with the projection held: the Conversation's return from another tab.
-    history.replaceState(null, "", "/pull/7/checks");
-    handle.land({ tab: "checks" });
-    history.replaceState(null, "", "/pull/7");
-    handle.land({ tab: "" });
+    // A repaint with the projection held: toggling pull state under the same record_revision
+    // repaints Conversation fresh while the timeline projection is already held in memory.
+    envelope.record.pull.draft = false;
+    window.dispatchEvent(new Event("online"));
     await until(
       () => body()?.children[1]?.classList.contains("github-pull-commit") && commits() === 3,
       "the commits among the cards",

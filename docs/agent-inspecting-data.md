@@ -56,7 +56,7 @@ Leave targeted removal to a build with `metab cache clean`. If ownership or reco
 uncertain, report the candidate and leave it in place.
 A move to Trash on the same volume leaves its allocation on that volume.
 [Storage locations](reference-cli.md#storage-locations) and the
-[repository cache layout](project/architecture/arch-repository-cache.md) describe the
+[repository cache layout](project/architecture/arch-repository-stores.md) describe the
 paths.
 
 ## Measure Performance

@@ -11,6 +11,8 @@ while the named metric improves.
 This framework turns that rule into a browser record, an application adapter, a budget
 policy, and a comparison loop, for web applications that load progressively, keep live
 state, or keep working after the first paint.
+See [Performance Engineering and Testing Architecture](arch-performance.md) for the
+overarching end-to-end performance design and agent testing matrix.
 
 Metabrowser is the reference integration.
 The recorder makes no DOM assumptions, and the adapter adds the moments that make the

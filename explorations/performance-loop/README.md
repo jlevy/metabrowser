@@ -3,6 +3,9 @@
 A measured-improvement loop for how fast Metabrowser becomes usable.
 Each round states a hypothesis before the change, measures it against the unchanged
 build on the same corpus, and records the verdict — including when the answer is no.
+For the overarching frontend, backend, and testing architecture that connects these
+harnesses to CI gates and subsystem designs, see
+[Performance Engineering and Testing Architecture](../../docs/arch-performance.md).
 
 The hypotheses this loop is working through are registered in
 [the load-time plan](../../docs/project/specs/active/plan-2026-08-21-load-time-performance.md#hypotheses).
@@ -770,6 +773,13 @@ visible page rather than retyping it.
 to the end of every body, and a warm serial time for its assets; see
 [Server Time over a Landing](#server-time-over-a-landing).
 Use it to say where a landing’s server time went before choosing the next measurement.
+
+**`click-audit.mjs`** and **`scroll-probe.mjs`** audit systematic multi-step navigation
+transitions (`vidtk`-driven Chrome or macOS walks, separate from marketing demos) and
+continuous large-page wheel scrolling; see
+[Performance Engineering and Testing Architecture](../../docs/arch-performance.md#systematic-click-walk-transition-auditing)
+and
+[Proposals for upstream `vidtk` transition-performance auditing](../../docs/project/research/research-2026-12-30-vidtk-transition-performance-proposals.md).
 
 Most rounds want both.
 exp-003 is the worked example of why: the route got 40% faster server-side and time to

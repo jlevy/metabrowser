@@ -42,6 +42,14 @@ from metabrowser.paths_safe import (
     _safe_path_from_identity,
     register_root_callback,
 )
+from metabrowser.plugin_loader.availability import PluginAvailability
+from metabrowser.plugin_subprocess import (
+    BoundedToolResult,
+    ToolErrorCode,
+    ToolExecutionError,
+    run_bounded_tool,
+    stream_bounded_tool_lines,
+)
 from metabrowser.projections import extract_agent_charts_cached
 from metabrowser.source import (
     MAX_CONTAINER_INNER_DEPTH,
@@ -121,6 +129,7 @@ from metabrowser.table_source import (
     stored_cell,
     text_cell,
 )
+from metabrowser.tool_install import Remedy
 
 
 def resolve_path(requested: str) -> Path | None:
@@ -256,6 +265,7 @@ __all__ = [
     "ArtifactDecompressionTimeoutError",
     "ArtifactPath",
     "BackrefCount",
+    "BoundedToolResult",
     "Budget",
     "Cell",
     "ContentReadError",
@@ -273,6 +283,7 @@ __all__ = [
     "Filter",
     "FilterOp",
     "JsonlParseLimitError",
+    "PluginAvailability",
     "PluginCacheUnavailableError",
     "LogEvent",
     "LogParser",
@@ -282,6 +293,7 @@ __all__ = [
     "PageReason",
     "RecordNotFoundError",
     "RefFilter",
+    "Remedy",
     "SourceCapabilities",
     "SourceUnreadableError",
     "TABLE_CARD_MAX_FIELDS",
@@ -307,6 +319,8 @@ __all__ = [
     "TableSource",
     "TableSourceAdapter",
     "TableSourceError",
+    "ToolErrorCode",
+    "ToolExecutionError",
     "UnsupportedSourceCapabilityError",
     "blob_cell",
     "bound_cache_worker",
@@ -345,10 +359,12 @@ __all__ = [
     "resolve_content_container",
     "resolve_directory",
     "resolve_path",
+    "run_bounded_tool",
     "served_root",
     "source_capabilities",
     "stat_content",
     "stat_generation",
     "stored_cell",
+    "stream_bounded_tool_lines",
     "text_cell",
 ]

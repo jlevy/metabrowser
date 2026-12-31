@@ -29,6 +29,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/agents",
       "requires": [
         "structured"
@@ -39,7 +42,25 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/binary",
+      "requires": []
+    },
+    {
+      "name": "code-analysis",
+      "display_name": "<text>",
+      "version": "<text>",
+      "source": "builtin",
+      "enabled": false,
+      "availability_summary": "<text>",
+      "remedy": {
+        "text": "<text>",
+        "command": "<text>",
+        "url": "<text>"
+      },
+      "static_root": "<BUILTIN>/code_analysis",
       "requires": []
     },
     {
@@ -47,6 +68,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/delimited",
       "requires": [
         "table"
@@ -57,6 +81,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/diff",
       "requires": [
         "structured",
@@ -69,6 +96,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/event_log",
       "requires": [
         "agents"
@@ -79,6 +109,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/folder",
       "requires": [
         "markdown"
@@ -89,6 +122,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/fsqlite",
       "requires": [
         "sqlite",
@@ -100,6 +136,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/github",
       "requires": [
         "markdown",
@@ -111,6 +150,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/html",
       "requires": []
     },
@@ -119,6 +161,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/image",
       "requires": []
     },
@@ -127,6 +172,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/markdown",
       "requires": [
         "pdf"
@@ -137,6 +185,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/pdf",
       "requires": []
     },
@@ -145,8 +196,12 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/softschema",
       "requires": [
+        "markdown",
         "structured",
         "table"
       ]
@@ -156,6 +211,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/sqlite",
       "requires": [
         "table"
@@ -166,6 +224,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/structured",
       "requires": [
         "table"
@@ -176,6 +237,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/table",
       "requires": []
     },
@@ -184,6 +248,9 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/text",
       "requires": []
     },
@@ -192,9 +259,13 @@ exit: 0
       "display_name": "<text>",
       "version": "<text>",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "<BUILTIN>/unknown_jsonl",
       "requires": [
-        "agents"
+        "agents",
+        "table"
       ]
     }
   ],
@@ -443,6 +514,20 @@ exit: 0
 --- stderr ---
 --- contract ---
 acquire/in-terminal
+# metab --help
+exit: 0
+--- stdout ---
+<shown as written, not read>
+--- stderr ---
+--- contract ---
+help/in-terminal
+# metab open <ROOT>/served --open-in browser --dry-run
+exit: 0
+--- stdout ---
+<shown as written, not read>
+--- stderr ---
+--- contract ---
+open-with-destination/in-terminal
 # metab open https://github.com/Octo/Demo.git --dry-run --json
 exit: 0
 --- stdout ---
@@ -635,6 +720,12 @@ exit: 0
 --- stderr ---
 --- contract ---
 event-log/empty
+# metab font pull --all
+exit: 0
+--- stdout ---
+--- stderr ---
+--- contract ---
+font-pull-all
 # metab doctor --json
 exit: 0
 --- stdout ---
@@ -833,6 +924,47 @@ exit: 0
       "remedy": null
     },
     {
+      "id": "fonts",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    },
+    {
       "id": "event_log",
       "title": "<text>",
       "state": "ok",
@@ -846,6 +978,27 @@ exit: 0
           "name": "<text>",
           "value": "<text>"
         },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "fdu",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
         {
           "name": "<text>",
           "value": "<text>"
@@ -888,6 +1041,10 @@ exit: 0
       "state": "ok",
       "summary": "<text>",
       "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
         {
           "name": "<text>",
           "value": "<text>"
@@ -1073,6 +1230,47 @@ exit: 0
       "remedy": null
     },
     {
+      "id": "fonts",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    },
+    {
       "id": "event_log",
       "title": "<text>",
       "state": "ok",
@@ -1100,6 +1298,31 @@ exit: 0
         }
       ],
       "remedy": null
+    },
+    {
+      "id": "fdu",
+      "title": "<text>",
+      "state": "info",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": {
+        "text": "<text>",
+        "command": "<text>",
+        "url": "<text>"
+      }
     }
   ],
   "github": {
@@ -1319,6 +1542,14 @@ exit: 1
       }
     },
     {
+      "id": "fonts",
+      "title": "<text>",
+      "state": "warning",
+      "summary": "<text>",
+      "details": [],
+      "remedy": null
+    },
+    {
       "id": "event_log",
       "title": "<text>",
       "state": "ok",
@@ -1332,6 +1563,27 @@ exit: 1
           "name": "<text>",
           "value": "<text>"
         },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "fdu",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
         {
           "name": "<text>",
           "value": "<text>"

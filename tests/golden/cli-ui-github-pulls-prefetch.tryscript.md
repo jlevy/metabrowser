@@ -90,7 +90,13 @@ $ node tests/dom/github-pulls-prefetch-behavior.js
   },
   "readAhead": [
     {
-      "records": [],
+      "records": [
+        120,
+        119,
+        118,
+        117,
+        116
+      ],
       "files": [
         120,
         119,
@@ -113,7 +119,13 @@ $ node tests/dom/github-pulls-prefetch-behavior.js
       "local": true
     },
     {
-      "records": [],
+      "records": [
+        119,
+        118,
+        117,
+        116,
+        115
+      ],
       "files": [
         119,
         118,
@@ -421,12 +433,20 @@ $ node tests/dom/github-pulls-files-prefetch-behavior.js
   "warmHidden": {
     "landing": 106,
     "named": [
-      106
+      106,
+      105,
+      104,
+      103,
+      102
     ]
   },
   "warmHiddenPicked": [
+    101,
     106,
-    101
+    105,
+    104,
+    103,
+    102
   ],
   "admissionHeld": {
     "asks": 0

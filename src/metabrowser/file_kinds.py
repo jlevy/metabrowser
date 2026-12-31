@@ -18,6 +18,7 @@ from typing import Any, cast
 from frontmatter_format import FmFormatError, FmStyle, fmf_split_frontmatter
 
 from metabrowser.content_sniff import SNIFF_PREFIX_BYTES, ContentClass, sniff_artifact
+from metabrowser.file_extensions import JSONL_EXTS
 from metabrowser.frontmatter_yaml import (
     FRONTMATTER_MAX_BYTES,
     FrontmatterError,
@@ -37,6 +38,14 @@ from metabrowser.gz_io import (
 VIEW_REGISTRY: dict[str, list[dict[str, Any]]] = {
     "unknown-jsonl": [
         {"id": "log", "label": "Log"},
+        {
+            "id": "table",
+            "label": "Table",
+            "container_class": "content-body table-view-host",
+            "printable": True,
+            "print_profile": "table",
+            "render_runtime": "client",
+        },
         {"id": "raw", "label": "Raw JSON"},
     ],
     "markdown": [
@@ -300,9 +309,9 @@ FileKindDetector = Callable[[FileContext], "str | None"]
 
 
 def _detect_jsonl(ctx: FileContext) -> str | None:
-    """Keep JSONL browsable when no plugin classifier claims it."""
+    """Keep JSONL and NDJSON browsable when no plugin classifier claims them."""
 
-    return "unknown-jsonl" if ctx.ext == ".jsonl" else None
+    return "unknown-jsonl" if ctx.ext in JSONL_EXTS else None
 
 
 def _detect_markdown(ctx: FileContext) -> str | None:
@@ -339,7 +348,7 @@ def classify_by_ext(ext: str, adapter: str | None = None) -> str:
     """Fallback classifier for call sites with no file on disk, such as Git
     blobs (``git/content_routes.py``), after the manifest rules found no
     kind. Prefer classify_file_kind(path, ext, adapter) when a path exists."""
-    if ext == ".jsonl":
+    if ext in JSONL_EXTS:
         return _detect_jsonl(FileContext(Path(), ext, adapter)) or "unknown-jsonl"
     if ext == ".md":
         return "markdown"

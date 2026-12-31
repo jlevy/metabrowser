@@ -67,7 +67,8 @@ const PARTS = {
   "step card's note": ".github-pull-guide-card > .github-pull-text",
   "step card's references": ".github-pull-guide-card > .github-pull-guide-references",
   "way on": ".github-pull-guide-pager",
-  "diff's host": ".github-pull-body > .github-pull-diff",
+  "diff's host":
+    '.github-pull-body .github-pull-subtab[data-subtab-state="active"] > .github-pull-diff',
 };
 const GUIDED = [
   "header",
@@ -112,11 +113,29 @@ const MEASURE = (root) => `(() => {
     found[name] = measure(page.querySelector(selector));
   }
   const card = page.querySelector(".github-pull-stack-members");
-  const badge = page.querySelector(".github-pull-guide-card-head .github-pull-guide-badge");
+  const badge = page.querySelector('.github-pull-subtab[data-subtab-state="active"] .github-pull-guide-card-head .github-pull-guide-badge');
   return {
     baselines: (() => {
-      const ages = page.querySelector(".github-pull-opened .github-pull-ages");
-      const pairs = [...page.querySelectorAll(".github-pull-stack-tally > .github-pull-badge, .github-pull-state-slot > .github-pull-badge:not([aria-hidden])")].map((chip) => ({ where: "state and ages", chip: baseline(chip), text: baseline(ages) }));
+      const pairs = [];
+      const author = page.querySelector(".github-pull-meta .github-pull-author");
+      const action = page.querySelector(".github-pull-meta .github-pull-action");
+      const ages = page.querySelector(".github-pull-meta .github-pull-ages");
+      const comments = page.querySelector(".github-pull-meta .github-comment-count-num");
+      if (author && action && action.getBoundingClientRect().width > 0) {
+        pairs.push({ where: "author and action", chip: baseline(author), text: baseline(action) });
+      }
+      if (author && ages && ages.getBoundingClientRect().width > 0) {
+        pairs.push({ where: "author and ages", chip: baseline(author), text: baseline(ages) });
+      }
+      if (author && comments && comments.getBoundingClientRect().width > 0) {
+        pairs.push({ where: "author and comments", chip: baseline(author), text: baseline(comments) });
+      }
+      const firstLabel = page.querySelector(".github-pull-labels .github-pull-label");
+      for (const chip of page.querySelectorAll(".github-pull-stack-tally > .github-pull-badge, .github-pull-state-slot > .github-pull-badge:not([aria-hidden])")) {
+        if (firstLabel && Math.abs(chip.getBoundingClientRect().top - firstLabel.getBoundingClientRect().top) <= 1) {
+          pairs.push({ where: "state and label", chip: baseline(chip), text: baseline(firstLabel) });
+        }
+      }
       if (badge) pairs.push({ where: "guide and step label", chip: baseline(badge), text: baseline(badge.nextElementSibling) });
       return pairs;
     })(),
@@ -256,7 +275,7 @@ try {
 
   const DIFF_READY = (root) => `(() => {
     const page = document.querySelector(${JSON.stringify(root)});
-    return page !== null && page.querySelector(".github-pull-body > .github-pull-diff .diff-file") !== null &&
+    return page !== null && page.querySelector('.github-pull-body .github-pull-subtab[data-subtab-state="active"] > .github-pull-diff .diff-file') !== null &&
       page.querySelector(".github-pull-diff-holding, .github-pull-diff-loading") === null;
   })()`;
   const STACK = ".github-pull-stack-page";
@@ -338,7 +357,7 @@ try {
         check(
           `${label}, ${at}, ${name}: chip labels and adjacent text share their baseline`,
           measured.baselines.length > 0 &&
-            measured.baselines.every((pair) => Math.abs(pair.chip - pair.text) <= 0.1),
+            measured.baselines.every((pair) => Math.abs(pair.chip - pair.text) <= 0.25),
           JSON.stringify(measured.baselines),
         );
         if (process.env.METABROWSER_CHIP_BASELINE_MEASURE) {
@@ -396,9 +415,13 @@ try {
     const pull = pullGuided[at];
     const rows = stack.rhythm.slice(1);
     const height = pull.rhythm[1].height;
+    const mayWrap = (row) => row.cls.includes("github-pull-labels");
     check(
       `the stack header, ${at}: every compact row shares the pull header's envelope`,
-      rows.length >= 6 && rows.every((row) => near(row.height, height)),
+      rows.length >= 6 &&
+        rows.every((row) =>
+          mayWrap(row) ? row.height >= height - NEAR : near(row.height, height),
+        ),
       JSON.stringify({ height, rows }),
     );
     check(

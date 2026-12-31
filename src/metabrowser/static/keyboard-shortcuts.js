@@ -121,6 +121,8 @@
   // How a Control chord is written, `⌃N`, as macOS and iOS write it: the only platforms
   // where one is bound.
   const CONTROL_GLYPH = "⌃";
+  // How the standalone Shift key is drawn on a keycap, `⇧`.
+  const SHIFT_GLYPH = "⇧";
   // Scopes that are always active below the activated ones, in order. `plugin` holds the
   // keys plugin views attach through static/plugin-shortcuts.js, below every shell key.
   const PERMANENT_SCOPES = Object.freeze(["global", "view-tabs", "plugin"]);
@@ -244,7 +246,7 @@
   // refuses them.
   /** @type {Readonly<Record<string, Readonly<{aria: string, spoken: string, visible: string}>>>} */
   const STANDALONE_KEY_DEFINITIONS = Object.freeze({
-    Shift: Object.freeze({ aria: "Shift", spoken: "Shift", visible: "Shift" }),
+    Shift: Object.freeze({ aria: "Shift", spoken: "Shift", visible: SHIFT_GLYPH }),
   });
 
   /** @param {string} key */
@@ -588,7 +590,7 @@
 
   /**
    * One key that is not a binding: a binding key, or a standalone name such
-   * as `Shift`, which reads as its name.
+   * as `Shift`, which draws `⇧` and is spoken as "Shift".
    *
    * @param {string} key
    */
@@ -602,15 +604,30 @@
   }
 
   /**
-   * Render one key as one keycap and return it, so a caller can mark it, as a
-   * badge marks its keycap hidden from assistive technology.
+   * Render one key as one keycap and return it. When the visible glyph or
+   * abbreviation differs from the spoken name (such as `⇧` for Shift), appends
+   * a `.visually-hidden` spoken span and marks the `<kbd>` `aria-hidden="true"`,
+   * matching `appendBinding()` (since `aria-label` is prohibited on `<kbd>`'s
+   * generic ARIA role). Callers hiding the whole hint from assistive technology
+   * mark their enclosing container `aria-hidden="true"`.
    *
    * @param {Document} hostDocument
    * @param {HTMLElement} container
    * @param {string} key
    */
   function appendKey(hostDocument, container, key) {
-    const keycap = createKeycap(hostDocument, describeKey(key).visible);
+    const definition = describeKey(key);
+    const phrased = definition.visible !== definition.spoken;
+    if (phrased) {
+      const spoken = hostDocument.createElement("span");
+      spoken.className = "visually-hidden";
+      spoken.textContent = definition.spoken;
+      container.append(spoken);
+    }
+    const keycap = createKeycap(hostDocument, definition.visible);
+    if (phrased) {
+      keycap.setAttribute("aria-hidden", "true");
+    }
     container.append(keycap);
     return keycap;
   }

@@ -421,7 +421,7 @@ and the four standards, which stay in `docs/`.
 | `arch-git.md` | The process boundary, history sessions, graph checkpoints, and commit detail | 400 | `arch-git-and-comparison-sources.md` |
 | `arch-source-sessions-and-pins.md` | Subjects, capabilities, path projection, and the pin guard | 250 | The repository and Git documents |
 | `arch-diff-pipeline.md` | Sources, hydration, caches, and Markdown projection | 300 | `file-diff-format/`, the Git document, `docs/arch-large-content-rendering.md` |
-| `arch-repository-cache.md` | Layout, identity, record contracts, locks, and sweep | 350 | The repository document |
+| `arch-repository-stores.md` | Layout, identity, record contracts, locks, and sweep | 350 | The repository document |
 | `arch-mirror-acquisition-and-refresh.md` | Transports, credentials, the lending checkout, and refresh cadence | 450 | The repository document |
 | `arch-plugin-github.md` | Records, the catalog, files, checks, stacks, and routes | 550 | The repository document, `arch-views-models-routes.md` |
 | `arch-plugin-system.md` | Manifests, discovery, classification, the SDK gate, containers, and how to add a file type | 300 | New; `arch-nav-containers.md` |
@@ -573,7 +573,7 @@ two groups keep their phase names.
 - [x] Git and diffs: write `arch-git.md`, `arch-source-sessions-and-pins.md`, and
   `arch-diff-pipeline.md`, folding in the general diff rendering plan’s design; retire
   the Git document, moving the paths `tests/test_git_arch_doc.py` reads.
-- [x] Repository and GitHub: write `arch-repository-cache.md`,
+- [x] Repository and GitHub: write `arch-repository-stores.md`,
   `arch-mirror-acquisition-and-refresh.md`, and `arch-plugin-github.md`, folding in the
   Pulls tab and pull-request review plans’ designs; retire the repository document,
   moving the paths `devtools/check_artifact_contracts.py` reads.

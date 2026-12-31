@@ -450,7 +450,6 @@ $ node tests/dom/github-issues-unanswered-session.js polls
           "  0 s GET issues open after #61 -> current",
           "  0 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…",
         "tabs": "Open 150 · Closed 1 · All 151",
         "rows": "18, #160 to #143"
       },
@@ -467,7 +466,6 @@ $ node tests/dom/github-issues-unanswered-session.js polls
         "asked": [
           "  2 s GET issues open, the first 150 -> current"
         ],
-        "counts": "Refreshing…",
         "tabs": "Open 150 · Closed 1 · All 151",
         "rows": "18, #160 to #143"
       }
@@ -481,7 +479,6 @@ $ node tests/dom/github-issues-unanswered-session.js polls
           "  0 s GET issues open after #61 -> current",
           "  0 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…",
         "tabs": "Open 150 · Closed 1 · All 151",
         "rows": "18, #160 to #143"
       },
@@ -498,7 +495,6 @@ $ node tests/dom/github-issues-unanswered-session.js polls
         "asked": [
           "  2 s GET issues open, the first 150 -> current"
         ],
-        "counts": "Refreshing…",
         "tabs": "Open 150 · Closed 1 · All 151",
         "rows": "18, #160 to #143"
       }
@@ -512,7 +508,6 @@ $ node tests/dom/github-issues-unanswered-session.js polls
           "  0 s GET issues open after #61 -> current",
           "  0 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…",
         "tabs": "Open 150 · Closed 1 · All 151",
         "rows": "18, #160 to #143"
       },
@@ -529,7 +524,6 @@ $ node tests/dom/github-issues-unanswered-session.js polls
         "asked": [
           "  2 s GET issues open, the first 150 -> current"
         ],
-        "counts": "Refreshing…",
         "tabs": "Open 150 · Closed 1 · All 151",
         "rows": "18, #160 to #143"
       }
@@ -543,7 +537,6 @@ $ node tests/dom/github-issues-unanswered-session.js polls
           "  0 s GET issues open after #61 -> current",
           "  0 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…",
         "tabs": "Open 150 · Closed 1 · All 151",
         "rows": "18, #160 to #143"
       },
@@ -561,7 +554,6 @@ $ node tests/dom/github-issues-unanswered-session.js polls
         "asked": [
           " 13 s GET issues open, the first 150 -> current"
         ],
-        "counts": "Refreshing…",
         "tabs": "Open 150 · Closed 1 · All 151",
         "rows": "18, #160 to #143"
       }
@@ -692,7 +684,6 @@ $ node tests/dom/github-issues-unanswered-session.js polls
         "asked": [
           "  0 s GET issues open after #61 -> never answered"
         ],
-        "counts": "Refreshing…",
         "tabs": "Open 150 · Closed 1 · All 151",
         "rows": "18, #160 to #143"
       },
@@ -754,7 +745,6 @@ $ node tests/dom/github-issues-unanswered-session.js polls
           "  0 s GET issues open after #61 -> never answered",
           "  0 s POST issues-refresh by the reader -> joined"
         ],
-        "counts": "Refreshing…",
         "tabs": "Open 150 · Closed 1 · All 151",
         "rows": "18, #160 to #143"
       },
@@ -909,7 +899,6 @@ $ node tests/dom/github-issues-unanswered-session.js polls
           "  0 s GET issues closed -> current",
           "  0 s POST issues-refresh by the reader -> started"
         ],
-        "counts": "Refreshing…",
         "tabs": "Open 2 · Closed 1 · All 3",
         "rows": "#12 #11"
       },
@@ -951,7 +940,6 @@ $ node tests/dom/github-issues-unanswered-session.js polls
         "asked": [
           "1.5 s GET issues open -> current"
         ],
-        "counts": "Refreshing…",
         "tabs": "Open 150 · Closed 1 · All 151",
         "rows": "18, #160 to #143"
       },
@@ -960,7 +948,6 @@ $ node tests/dom/github-issues-unanswered-session.js polls
           "  2 s given up: GET issues open",
           "  2 s GET issues open after #61 -> current"
         ],
-        "counts": "Refreshing…",
         "tabs": "Open 150 · Closed 1 · All 151",
         "rows": "18, #160 to #143"
       },
@@ -1366,7 +1353,6 @@ $ node tests/dom/github-issues-unanswered-session.js asks
           "  0 s GET issues open -> stale",
           "  0 s POST issues-refresh by itself -> started"
         ],
-        "counts": "Refreshing…",
         "tabs": "Open 2 · Closed 1 · All 3",
         "notice": "Run gh auth login --hostname github.com to sign in to GitHub.",
         "retry": "waiting",

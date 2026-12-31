@@ -131,38 +131,43 @@
   color-scheme: light;
 
   /* Layout */
-  /* Interface font sets. The gear-menu dropdown writes the chosen set's value to
-     [data-app-font] on <html> (cookie metabrowser.interfaceFont); the option
-     list is the server's _FONT_SETS registry. Two sets today:
-       clean  - KPress's vendored faces everywhere: Source Sans 3 for chrome +
+  /* Interface fontsets. The gear-menu Fontset dropdown writes the chosen set's
+     id to [data-app-font] on <html> (cookie metabrowser.interfaceFont); the
+     option list comes from the fontset registry (KPress, Hyperlegible, Noto,
+     Public, Hanken, System, plus any user fontsets). The built-in base sets here are:
+       kpress - KPress's vendored faces everywhere: Source Sans 3 for chrome +
                 embedded UI, PT Serif for embedded prose. The @font-face rules
                 come from KPress's style-tokens.css, linked once in <head> (the
                 plugin SDK does not link it again), so the woff2 files download
                 a single time and are shared by the chrome and the embedded
-                document (no second copy, no FOUT once preloaded).
+                document (no second copy, no FOUT once preloaded). Cached
+                fontsets (including pulled kpress, hyperlegible, noto, public, hanken, and
+                custom user fontsets) layer their compiled stylesheet on top via
+                <link id="app-fontset-css">.
        system - the platform UI sans + platform serif (macOS: system-ui and
                 ui-serif "New York"); no web fonts are fetched.
-     Clean is the default and lives in this :root base; each additional set is a
-     `html[data-app-font="<value>"]` block below (see "system"). To add a set:
-     add a _FONT_SETS entry (server) and one such block here, which repoints both
-     --font-sans and --font-sans-ex-height (tests/test_short_commit.py checks each). */
-  --app-sans-clean:
+     KPress is the default and lives in this :root base; "system" is the
+     `html[data-app-font="system"]` block below, repointing both --font-sans
+     and --font-sans-ex-height (tests/test_short_commit.py checks each). */
+  --app-sans-kpress:
     "Source Sans 3 Variable", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
     sans-serif;
   --app-sans-system: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --app-serif-kpress: "PT Serif", ui-serif, Georgia, "Times New Roman", serif;
   --app-serif-system: ui-serif, Georgia, "Times New Roman", serif;
-  --font-sans: var(--app-sans-clean);
+  --font-sans: var(--app-sans-kpress);
+  --font-serif: var(--app-serif-kpress);
   /* Each set's sans x-height per em, which a short commit ID's monospace face is scaled to
      (.git-commit-sha), so it reads at the size of the sans around it (mb-qq4e). A set's
      block repoints it with --font-sans. Measured 2026-11-19 in Chrome 152 at 12-14 px:
      Source Sans 3 0.486, system-ui (SF Pro) 0.526. Not a ratio of sizes, since the mono
-     face is the engine's: one would be 0.889 (Clean) and 0.962 (System) for Chromium's
+     face is the engine's: one would be 0.889 (KPress) and 0.962 (System) for Chromium's
      Menlo, x-height 0.547, but about 0.917 and 0.992 for WebKit's SF Mono, 0.530 in a
      WKWebView on macOS 26.5 the same day. The record: "Short Commit IDs" in
      explorations/performance-loop/design-rule-measurements.md. */
-  --app-sans-clean-ex-height: 0.486;
+  --app-sans-kpress-ex-height: 0.486;
   --app-sans-system-ex-height: 0.526;
-  --font-sans-ex-height: var(--app-sans-clean-ex-height);
+  --font-sans-ex-height: var(--app-sans-kpress-ex-height);
   /* One monospace stack for all code, the shell's and the embedded document's:
      --font-mono here and KPress's --kpress-host-font-mono hook (bridged below)
      both read it, so highlighted source and Markdown code draw in one face. The
@@ -272,9 +277,9 @@
   --kbd-badge-color: var(--text);
 
   /* KPress host bridge tokens. Metabrowser owns shell tokens; KPress owns
-     document rendering. The default "clean" font set keeps KPress's vendored
-     faces (PT Serif prose / Source Sans UI), so the prose and sans family hooks
-     stay unset and fall back to those stacks. `[data-app-font="system"]`
+     document rendering. The default "kpress" fontset keeps KPress's vendored
+     faces (PT Serif prose / Source Sans UI) when uncached, so the prose and
+     sans family hooks stay unset and fall back to those stacks. `[data-app-font="system"]`
      (below) bridges them to platform stacks; `data-prose-font="sans"` bridges
      just --kpress-host-font-prose to --prose-sans-font. The mono hook is always
      bridged, to --app-mono, so document code matches the shell's. Embedded
@@ -289,14 +294,14 @@
   --kpress-print-page-margin: 0.65in;
   --kpress-print-font-size: 11pt;
   /* Sans face for chrome prose (.chrome-prose below) and the "sans" reading
-     mode. Points at the interface sans palette (--app-sans-clean, repointed
+     mode. Points at the interface sans palette (--app-sans-kpress, repointed
      to system under [data-app-font="system"]) rather than var(--font-sans):
      KPress redeclares --font-sans inside its own `.kpress` scope, so a
      reference would resolve to KPress's scoped Source Sans at the document,
      not the host token. --app-sans-* are
      host-only and never redeclared by KPress, so they resolve correctly when
      bridged into the embedded scope. */
-  --prose-sans-font: var(--app-sans-clean);
+  --prose-sans-font: var(--app-sans-kpress);
 
   /* ── Type scale ─────────────────────────────────────────────────
      The ENTIRE app uses this ramp; never inline a font-size literal at
@@ -500,10 +505,13 @@
   --count-numeral-weight: var(--weight-bold);
 
   /* All-caps label style (shared by tabs, table headers, stat labels,
-     section labels, and the embedded-document TOC title). Same size as
-     --ui-small-font-size on purpose: labels differ by caps treatment,
-     not by yet another size. */
-  --label-font-size: var(--ui-small-font-size);
+     section labels, viz headers, and the embedded-document TOC title via
+     --kpress-caps-label-size). Derived from --ui-small-font-size multiplied
+     by --label-caps-scale (default 1 for KPress's 0.660em Source Sans 3 cap
+     height; taller-cap fontsets tune --label-caps-scale optically so all-caps
+     weighted labels hold consistent visual cap height across fontsets). */
+  --label-caps-scale: 1;
+  --label-font-size: calc(var(--ui-small-font-size) * var(--label-caps-scale));
   --label-font-weight: var(--weight-bold);
   --label-letter-spacing: 0.05em;
   --label-text-transform: uppercase;
@@ -1026,12 +1034,15 @@
      app via the global rules below. The transparent border with
      `background-clip: content-box` creates visual inset inside the track so
      the visible pill thumb reads narrower than the clickable track footprint
-     (7 px track − 2 × 2 px border = 3 px pill thumb) and blends into any
-     surface without per-container background overrides. */
+     (7 px track − 2 × 2 px border = 3 px pill thumb by default; 10 px track
+     − 2 × 2 px border = 6 px pill thumb on the main `.preview-pane` scroller
+     via `--scrollbar-width-main`, `mb-dcbb`) and blends into any surface
+     without per-container background overrides. */
   --scrollbar-thumb: oklch(80.5% 0 89.9);
   --scrollbar-thumb-hover: oklch(72.4% 0 89.9);
   --scrollbar-thumb-border: transparent;
   --scrollbar-width: 7px;
+  --scrollbar-width-main: 10px;
   --scrollbar-thumb-border-width: 2px;
   --scrollbar-thumb-radius: var(--radius-pill);
 
@@ -1979,6 +1990,13 @@ body.standalone-page {
   height: var(--scrollbar-width);
   background: transparent;
 }
+/* Main content pane keeps the previous comfortable narrow scrollbar (`--scrollbar-width-main`)
+   without overriding `--scrollbar-width`, so nested inserts inside `.preview-pane` inherit
+   the slim default (`mb-dcbb`). */
+.preview-pane::-webkit-scrollbar {
+  width: var(--scrollbar-width-main);
+  height: var(--scrollbar-width-main);
+}
 *::-webkit-scrollbar-track {
   background: transparent;
   border: none;
@@ -2553,6 +2571,35 @@ summary {
 .heading-tally-figure {
   font-weight: var(--count-numeral-weight);
 }
+/* ── Section heading row — heading + trailing action that never collide ──
+   Pairs a `.section-heading` (with optional `.heading-tally`) and a trailing link or
+   control on one baseline when both fit, wrapping the trailing action onto the next line
+   whenever the column narrows (such as a 15 rem companion rail or split digest column).
+   Because neither flex child sets unclipped `min-width: 0` inside a nowrap container, the
+   heading can never shrink beneath its painted text to collide with its trailing link, and
+   the trailing link never truncates beside the tally. */
+.section-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  min-width: 0;
+}
+.section-heading-row > .section-heading {
+  flex: 0 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border-bottom: 0;
+}
+.section-heading-row > :not(.section-heading) {
+  flex: none;
+  max-width: 100%;
+}
 /* ── Fold expander — a run of content withheld until asked for ───
    A full-width row at row height, hovering with the shared token like every other
    clickable row, that leads with the expand/contract pair KPress's table of contents
@@ -2840,6 +2887,7 @@ details[open] > summary.fold-expander::before {
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-height: calc(var(--icon-box) + 12px);
   padding: 6px var(--menu-row-inset);
   background: transparent;
   border: none;
@@ -2848,6 +2896,7 @@ details[open] > summary.fold-expander::before {
   font-family: var(--font-sans);
   font-size: var(--ui-small-font-size);
   font-weight: var(--weight-normal);
+  line-height: var(--icon-box);
   letter-spacing: 0;
   text-transform: none;
   /* An item may be a link, as View on GitHub's Open in Browser is, and looks like the
@@ -3086,6 +3135,44 @@ details[open] > summary.fold-expander::before {
   font-weight: var(--weight-medium);
   cursor: pointer;
 }
+.menu-row > .menu-select {
+  /* Every dropdown chooser in the settings menu (Fontset, Default diff layout) shares
+     one fixed width so their controls align and match size regardless of option text. */
+  width: 120px;
+  flex: 0 0 120px;
+  min-width: 0;
+}
+
+/* Quiet three-line summary beneath the Fontset chooser showing the active fontset's
+   Sans, Serif, and Mono families plus any role customizations (overrides, features,
+   stretch, edited weights). `width: 0; min-width: 100%` keeps it flush to the menu's
+   control rows so switching to a longer description never widens the open menu. */
+.menu-fontset-details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 6px;
+  row-gap: 2px;
+  width: 0;
+  min-width: 100%;
+  padding: 2px var(--menu-row-inset) 3px;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: var(--ui-small-font-size);
+  font-weight: var(--weight-normal);
+  line-height: 1.35;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.menu-fontset-detail {
+  display: contents;
+}
+.menu-fontset-role {
+  white-space: nowrap;
+}
+.menu-fontset-value {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
 
 /* A labelled numeric row. The label is the click target (it wraps the input),
    so the whole row behaves like the menu's other controls; the number sits
@@ -3165,10 +3252,10 @@ html.theme-anim .menu {
    "Navigation metadata line" below), which owns its box, type, and spacing;
    the spans inside it carry colour and where the ignored count goes only.
 
-   The ignored count is a line of its own (`flex-basis: 100%`), "+ 248,189
-   ignored (10.1 GB)" under the tracked one, and one line in every pane: in one
-   too narrow for it its size is cut short at its end rather than wrapped, as
-   "+ 10,000 ignored (1001.4 MB)" is at the 180 px minimum, where a phrase that
+   The ignored count is a line of its own (`flex-basis: 100%`), "248,189
+   ignored" on the left with "10.1 GB" flush right under the tracked one, and one line in
+   every pane: in one too narrow for it its size is cut short at its end rather than
+   wrapped, as "10,000 ignored 1001.4 MB" is at the 180 px minimum, where a phrase that
    long took a second line of its own. So the band is one line with nothing ignored and two with
    something, whatever the figures' lengths. As half of one line it wrapped only
    when the two halves outgrew the pane: in the default 300 px pane the tree
@@ -3185,37 +3272,51 @@ html.theme-anim .menu {
 /* The ignored half is muted to the same degree the gitignored rows
    below it are, so the header reads at a glance as "this much is
    yours, that much is build output". */
-.tree-summary-ignored,
-.tree-summary-plus {
-  color: var(--muted);
-}
+/* Each Files totals line puts the file count on the left and its byte total flush right
+   on the same baseline; on narrow panes the byte total truncates cleanly so the full
+   phrase tooltip appears only when cut short. */
 .tree-summary-ignored {
-  display: inline-flex;
+  display: flex;
   flex-basis: 100%;
+  width: 100%;
   min-width: 0;
   align-items: baseline;
+  justify-content: space-between;
+  gap: var(--nav-metadata-gap);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.tree-summary-line {
+  display: flex;
+  flex-basis: 100%;
+  width: 100%;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
   gap: var(--nav-metadata-gap);
   white-space: nowrap;
 }
-/* The tracked count's line keeps the same rule: one line, its size cut short at its end. */
-.tree-summary-line {
-  display: inline-flex;
-  flex-basis: 100%;
-  min-width: 0;
-  align-items: baseline;
-  gap: var(--nav-metadata-gap);
-  white-space: nowrap;
+.tree-summary-line > :first-child,
+.tree-summary-ignored > :first-child {
+  flex: none;
 }
 .tree-summary-line > :last-child,
 .tree-summary-ignored > .tree-summary-bytes {
+  margin-inline-start: auto;
+  text-align: end;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Match gitignored tree rows below: keep the shared `.size` / `.size-large` hue
+   consistent while dimming the ignored row's byte total by `--dimmed-content-opacity`. */
+.tree-summary-ignored > .tree-summary-bytes {
+  opacity: var(--dimmed-content-opacity);
+}
 /* The held ignored line: one line box of the line's type, its strut holding the
    pending block (`.tally-pending`) across the middle of the line, where the count
    will be, from the line's start, about as wide as a count of tens of thousands
-   with its size ("+ 7,898 ignored (132.5 MB)" is 11.5 em in the default font set). */
+   with its size ("7,898 ignored 132.5 MB" is about 11 em in the default font set). */
 .tree-summary-ignored-pending {
   flex-basis: 100%;
 }
@@ -3410,14 +3511,6 @@ html.theme-anim .menu {
      No `position: fixed` floating UI lives inside `.tree-pane`. */
   container: tab-host / inline-size;
 }
-/* The navigation frame and Files list keep their first font for this page.
-   A late Source Sans response cannot reposition the tabs, folder menu, or filter bar. */
-html:not([data-app-font="system"]) .tree-pane
-  > :where(.app-header, .nav-tab-bar, .nav-source-ref, [data-nav-toolbar], .nav-metadata-band),
-html:not([data-app-font="system"]) .tree-pane #tab-files {
-  --font-sans: "Metabrowser Sidebar Sans", var(--app-sans-system);
-  font-family: var(--font-sans);
-}
 /* No top padding: the chrome over the scroller, a toolbar or the metadata band
    under it (`.nav-metadata-band`), ends in its own rule and spacing, and what
    leads the scroller under it makes up the rest (the first tree row's margin,
@@ -3452,13 +3545,12 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
    the shell's tools load; it always has Shift then. Until that, it keeps one row's
    height, so the tree above it is the same height before and after: its border,
    padding, a hint's padding, and a keycap's border and 1.5 lines.
-   Filled, it leads with Shift, Reveal keys, then Help and Quick Search, on that one
+   Filled, it leads with Shift (`⇧`), Reveal keys, then Help and Quick Search, on that one
    row: where they do not all fit, keyboard-help.js (`keepStripOnOneRow`) hides them
    from the end, so Quick Search goes first, then Help, and Shift always shows. In
-   headless Chrome 152 on macOS, with the default font set, all three show in a pane
-   273px wide or wider, the default 300px among them, Shift and Help from 181px, and
-   Shift alone at the 180px minimum; with the system font set, Shift and Help from
-   198px and all three from 301px, so the default pane drops Quick Search there.
+   headless Chrome on macOS, with the default font set, all three show from 252px wide
+   (the default 300px among them) and Shift and Help from the 180px minimum; with the
+   system font set, Shift and Help from 180px and all three from 275px.
    tests/test_shortcut_strip_chrome.py holds every width from 180 to 300px in both
    font sets to the rule. Safari's widths are not yet measured. */
 .nav-shortcut-hints[hidden] {
@@ -4067,7 +4159,11 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
   inherits: true;
   initial-value: 0px;
 }
-.container[data-nav-collapsed] .preview-pane > * {
+.container[data-nav-collapsed]
+  :is(
+    .preview-pane > :not(.preview-surface-host),
+    .preview-pane > .preview-surface-host[data-surface-state="active"] > *
+  ) {
   --reading-inset: max(0px, (100cqi - var(--reading-unit, 100cqi)) / 2 - var(--content-padding-x));
 }
 
@@ -4097,14 +4193,16 @@ html:not([data-app-font="system"]) .tree-pane #tab-files {
    literals fights them. The external source is authoritative:
    https://github.com/jlevy/kpress/blob/v0.3.4/src/kpress/format/static/css/components.css */
 
-/* Font-set rules (settings dropdown). The default "clean" set needs no rule —
-   it is the :root base above. Each additional set repoints the tokens here;
-   "system" swaps the chrome sans and bridges the platform sans/serif into the
-   embedded document. Declared before the reading-font rule below so an explicit
-   "sans" reading choice still wins for prose. Set on <html> by the pre-paint
-   boot script (server.py) and the settings control (app.js). */
+/* Fontset rules (settings dropdown). The default "kpress" set needs no base
+   rule — it is the :root base above (and overlays compiled blobs via
+   #app-fontset-css when cached). "system" swaps the chrome sans and bridges the
+   platform sans/serif into the embedded document. Declared before the
+   reading-font rule below so an explicit "sans" reading choice still wins for
+   prose. Set on <html> by the pre-paint boot script (server.py) and the
+   settings control (fontset-switch.js). */
 html[data-app-font="system"] {
   --font-sans: var(--app-sans-system);
+  --font-serif: var(--app-serif-system);
   --font-sans-ex-height: var(--app-sans-system-ex-height);
   --prose-sans-font: var(--app-sans-system);
   --kpress-host-font-sans: var(--app-sans-system);
@@ -4177,7 +4275,7 @@ html[data-prose-font="sans"] .kpress-prose h2,
   min-height: 0;
   overflow-y: auto;
   /* A classic scrollbar: a file that overflows would otherwise be narrowed by
-     --scrollbar-width compared with one that does not, and every line would
+     --scrollbar-width-main compared with one that does not, and every line would
      rewrap on the switch. */
   scrollbar-gutter: stable;
   padding: 0;
@@ -4214,7 +4312,31 @@ html[data-prose-font="sans"] .kpress-prose h2,
   pointer-events: none;
   z-index: var(--z-overlay);
 }
-.preview-file-stage {
+.preview-surface-host[data-surface-state="active"] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-height: 0;
+  min-width: 0;
+}
+.preview-pane > .preview-surface-host[data-surface-state="suspended"],
+[data-subtab-state="suspended"] {
+  content-visibility: hidden;
+  flex: 0 0 0;
+  min-height: 0;
+  overflow: hidden;
+  margin-block: 0;
+  padding-block: 0;
+  border-block-width: 0;
+  pointer-events: none;
+}
+.preview-pane [data-tab-content].view-tab-panel-hidden,
+.view-tab-panel-hidden {
+  /* biome-ignore lint/complexity/noImportantStyles: hidden view-tab panels stay out of flow without creating a fixed-position containing block. */
+  display: none !important;
+}
+.preview-file-stage,
+.preview-surface-host[data-surface-state="staged"] {
   position: absolute;
   inset: 0;
   display: flex;
@@ -4293,6 +4415,9 @@ html[data-prose-font="sans"] .kpress-prose h2,
   gap: var(--tree-icon-gap);
   font-size: var(--nav-font-size);
   transition: background var(--transition-fast);
+  /* Isolate per-row layout and style work during large-tree updates without
+     paint containment so focus rings and icon badges are never clipped. */
+  contain: layout style;
 }
 .tree-item:hover {
   background: var(--hover-bg);
@@ -4441,9 +4566,7 @@ html[data-prose-font="sans"] .kpress-prose h2,
    bolder stop of the same hue above the shared threshold (see
    MetabrowserFormatters.sizeClass() in formatters.js). Callers add a
    site-specific class for positioning (.tree-item-size,
-   .file-header-size) but NEVER for weight/color. The one exception is
-   the navigation metadata line (`.nav-metadata`), whose totals are a
-   phrase in its own type, "4 files (38 B)", not a column of chips. */
+   .file-header-size, .tree-summary-bytes) but NEVER for weight/color. */
 .size {
   color: var(--size-color);
   font-variant-numeric: var(--tabular-numerals);
@@ -4549,6 +4672,9 @@ html[data-prose-font="sans"] .kpress-prose h2,
   transition:
     height var(--transition-disclosure),
     visibility var(--transition-disclosure) allow-discrete;
+  /* Scope subtree layout/style work per expanded directory while preserving
+     intrinsic height: auto disclosure transitions. */
+  contain: layout style;
 }
 .tree-folder .tree-item-icon {
   color: var(--text);
@@ -4751,7 +4877,11 @@ a.tab-btn {
    before inheriting as a resolved length into nested containers. Typical main
    views (>= 480 px) and wide nav columns keep the full --file-tab-padding-x. */
 @container tab-host (width < 480px) {
-  :is(.tree-pane, .preview-pane) > * {
+  :is(
+    .tree-pane > *,
+    .preview-pane > :not(.preview-surface-host),
+    .preview-pane > .preview-surface-host[data-surface-state="active"] > *
+  ) {
     --tab-padding-x: clamp(var(--tab-compact-padding-x), 2.5cqi, var(--file-tab-padding-x));
   }
 }
@@ -5027,13 +5157,15 @@ a.tab-btn {
 .chip-menu-item {
   gap: 6px;
 }
-/* Fixed-width check column so the labels line up whether or not a row
-   is selected — a list that shifts sideways as you tick things is
-   hard to scan. */
+/* Fixed-width, fixed-height check column so selected (`✓`) and unselected iconless rows
+   stay identical in height and never shift labels horizontally (`mb-tuut`). */
 .chip-menu-check {
   display: inline-flex;
+  align-items: center;
   justify-content: center;
   width: 12px;
+  height: var(--icon-box);
+  line-height: 1;
   flex-shrink: 0;
   color: var(--link);
 }
@@ -5052,6 +5184,8 @@ a.tab-btn {
   color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
   font-size: var(--ui-small-font-size);
+  line-height: 1;
+  text-box: var(--text-box-trim);
 }
 /* Age menu rows inherit the same foreground as tree and header ages.
    There are no menu-only color corrections. */
@@ -5379,6 +5513,13 @@ a.tab-btn {
   background: var(--sidebar-bg);
   transition: box-shadow var(--transition-fast);
 }
+/* Match the right edge of rows inside `.tree-content` (which reserves `--scrollbar-width`
+   via `scrollbar-gutter: stable`) so right-aligned totals in the metadata band align flush
+   with file and folder sizes below while the bottom border still spans the full pane width
+   (`mb-fgca`). */
+.nav-metadata-band > .nav-metadata {
+  padding-inline-end: calc(var(--pane-header-padding-x) + var(--scrollbar-width));
+}
 [data-nav-toolbar][hidden] + .nav-metadata-band {
   display: none;
 }
@@ -5390,6 +5531,7 @@ a.tab-btn {
    list, which replaces the alert. */
 .nav-metadata-band:has(~ .tree-content > [role="alert"]),
 #nav-metadata-files:has(~ .tree-content > #tab-files > [role="alert"]),
+#nav-metadata-git:has(~ .tree-content > #tab-git > [role="alert"]),
 #nav-metadata-pulls:has(~ .tree-content > #tab-pulls > [role="alert"]),
 #nav-metadata-issues:has(~ .tree-content > #tab-issues > [role="alert"]) {
   display: none;
@@ -5588,22 +5730,28 @@ a.tab-btn {
    It takes the shared tokens, not an .age-* class, because the name is not an age: the
    heading keeps its size, weight, caps, and tracking, and its tally stays muted.
    tests/test_tree_groups.py holds the mapping to the menu's and to the tiers. */
-.tree-section[data-tree-group="age:live"] .tree-section-label {
+.tree-section[data-tree-group="age:live"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:live"] {
   color: var(--file-age-live);
 }
-.tree-section[data-tree-group="age:1h"] .tree-section-label {
+.tree-section[data-tree-group="age:1h"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:1h"] {
   color: var(--file-age-min);
 }
-.tree-section[data-tree-group="age:24h"] .tree-section-label {
+.tree-section[data-tree-group="age:24h"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:24h"] {
   color: var(--file-age-hr);
 }
-.tree-section[data-tree-group="age:7d"] .tree-section-label {
+.tree-section[data-tree-group="age:7d"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:7d"] {
   color: var(--file-age-day);
 }
-.tree-section[data-tree-group="age:30d"] .tree-section-label {
+.tree-section[data-tree-group="age:30d"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:30d"] {
   color: var(--file-age-wk);
 }
-.tree-section[data-tree-group="age:older"] .tree-section-label {
+.tree-section[data-tree-group="age:older"] .tree-section-label,
+.mb-object-section-heading[data-section-id="age:older"] {
   color: var(--file-age-old);
 }
 /* Regrouping (docs/project/architecture/arch-interface-files.md,
@@ -5646,6 +5794,7 @@ a.tab-btn {
    The block's rules are on .view-header, the structure a kind's header takes;
    .file-header names a file's or a folder's for the keymap and the key badges. */
 .view-header {
+  --view-header-standing-gap: 6px;
   display: flex;
   flex-direction: column;
   padding-block-end: var(--view-header-padding-bottom);
@@ -5846,7 +5995,6 @@ a.tab-btn {
    bar or README. Never uses baseline alignment on `.view-header*` so row-baseline invariants
    hold cleanly. */
 .view-header-standing {
-  --view-header-standing-gap: 6px;
   --page-header-row-height: max(
     calc(1lh + 2 * var(--btn-padding-y) + 2 * var(--btn-border-width)),
     calc(1.5 * var(--body-font-size)),
@@ -5920,6 +6068,106 @@ a.tab-btn {
 .view-header-standing-pending > .recent-loading {
   height: var(--ui-row-height);
   margin: 0;
+}
+/* Repository description and topic tags directly below `.view-header-standing`, sharing
+   the exact same vertical gap (`--view-header-standing-gap`) and horizontal reading inset
+   (`mb-jwe0`, `mb-duym`). Reserve one line from first paint through a pending or empty
+   reply. Collapsing an empty description moved the tabs by a line and a gap when
+   signed out. Topics may still wrap when the pane is narrow. */
+.view-header-description {
+  margin: var(--view-header-standing-gap) 0 0;
+  padding-inline: calc(var(--content-padding-x) + var(--reading-inset, 0px))
+    var(--content-padding-x);
+  min-width: 0;
+  min-height: var(--ui-row-height);
+  color: var(--text);
+  font-size: var(--body-font-size);
+  line-height: var(--ui-row-height);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.view-header-description[hidden] {
+  visibility: hidden;
+}
+.view-header-description-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.view-header-topics {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.view-header-topic {
+  display: inline-block;
+  block-size: var(--compact-chip-height);
+  padding: 0 var(--compact-chip-padding-inline);
+  border: var(--chip-border) solid var(--viz-border);
+  border-radius: var(--radius-chrome);
+  background: var(--viz-surface-sunken);
+  color: var(--muted);
+  font-size: var(--ui-small-font-size);
+  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
+  white-space: nowrap;
+  align-content: center;
+  text-box: var(--text-box-trim);
+}
+.view-header-topic-more {
+  border-style: dashed;
+}
+/* Repository homepage URL directly below `.view-header-description` (or below
+   `.view-header-standing` when there is no description), sharing the same vertical gap
+   (`--view-header-standing-gap`) and horizontal reading inset (`mb-uxcv`). */
+.view-header-homepage {
+  margin: var(--view-header-standing-gap) 0 0;
+  padding-inline: calc(var(--content-padding-x) + var(--reading-inset, 0px))
+    var(--content-padding-x);
+  min-width: 0;
+  min-height: var(--ui-row-height);
+  font-size: var(--body-font-size);
+  line-height: var(--ui-row-height);
+}
+.view-header-homepage[hidden] {
+  display: none;
+}
+.view-header-homepage-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  color: var(--link);
+  text-decoration: none;
+  vertical-align: top;
+}
+.view-header-homepage-link:hover {
+  text-decoration: underline;
+}
+.view-header-homepage-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.view-header-homepage-icon {
+  flex: none;
+  margin-inline-end: 0;
+  vertical-align: initial;
+}
+.view-header-homepage-link:hover .view-header-homepage-icon {
+  color: currentColor;
+}
+.view-header-homepage-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* A page's external counterpart, its View on GitHub button (plugin-sdk-views.js,
    `counterpartButton`; docs/design-system.md, "View on GitHub"): a split button, a joined
@@ -6709,6 +6957,7 @@ a.tab-btn {
   :root
     :is(
       .kpress-code,
+      .kpress-code:has(> .kpress-code-copy) > code,
       .kpress-code-scroll,
       .kpress-table-wrap,
       .kpress-math-display,
@@ -7191,6 +7440,10 @@ pre.code-block.metabrowser-source-lines > code {
   position: relative;
   grid-column: 1;
   grid-row: 1 / span var(--mb-source-parts, 1);
+  /* Reserve expected max line-number digits for truncated files so clicking
+     "Load more" past 99,999 lines never widens the gutter and triggers a
+     full-file WebKit reflow. */
+  min-width: calc(var(--mb-gutter-digits, 0) * 1ch + 2ch);
   padding-right: 2ch;
   color: var(--muted);
   font-family: var(--font-mono);
@@ -7377,9 +7630,10 @@ code:not(pre *):not(.git-commit-sha) {
 
 /* Prose inline code keeps its tinted box; chrome inline code stays unboxed. */
 :is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) code:not(pre *) {
-  /* Keep the typographic baseline and center the background on the capital
-     letters. WebKit and Chrome showed the symmetric box about 1px low. */
-  padding-block: 0.15em 0.05em;
+  /* Keep the typographic baseline while leaving >=2.5px vertical clearance
+     between wrapped inline-code borders on tall-em-box webfont monos (measured
+     in headless Chrome at 15px prose across all 7 curated fontsets). */
+  padding-block: 0.08em 0.02em;
 }
 
 /* Role 2 — Prose-embedded monospace blocks: <pre> reads enclosing prose's 1ex
@@ -8244,6 +8498,25 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   display: none;
 }
 
+.mb-infinite-scroll-sentinel {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: 1px;
+  padding: 0;
+}
+.mb-infinite-scroll-sentinel[data-state="loading"],
+.mb-infinite-scroll-sentinel[data-state="error"] {
+  padding: 8px 0;
+}
+.mb-infinite-scroll-sentinel[hidden],
+.mb-infinite-scroll-sentinel [hidden] {
+  display: none;
+}
+.mb-infinite-scroll-error {
+  width: 100%;
+}
+
 .mb-delayed-loading {
   visibility: hidden;
   animation: mb-delayed-loading-reveal 0s linear var(--loading-state-delay) forwards;
@@ -8932,6 +9205,22 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
     container-type: normal;
   }
 
+  .preview-surface-host[data-surface-state="active"] {
+    display: block;
+    width: auto;
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+
+  .preview-surface-host[data-surface-state="suspended"],
+  .preview-surface-host[data-surface-state="staged"],
+  [data-subtab-state="suspended"],
+  .view-tab-panel-hidden {
+    /* biome-ignore lint/complexity/noImportantStyles: suspended/staged hosts, suspended sub-tabs, and hidden view-tab panels must never print regardless of view-specific print rules. */
+    display: none !important;
+  }
+
   .preview-pane [data-tab-content] {
     display: none;
   }
@@ -9068,6 +9357,23 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   animation: tally-pending-pulse 1.6s ease-in-out infinite;
 }
 
+.git-history-skeleton.mb-delayed-loading,
+.git-history-skeleton-more.mb-delayed-loading,
+.git-history-summary .tally-pending.mb-delayed-loading {
+  animation:
+    mb-delayed-loading-reveal 0s linear var(--loading-state-delay) forwards,
+    tally-pending-pulse 1.6s ease-in-out var(--loading-state-delay) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .git-history-skeleton.mb-delayed-loading,
+  .git-history-skeleton-more.mb-delayed-loading,
+  .git-history-summary .tally-pending.mb-delayed-loading {
+    animation: mb-delayed-loading-reveal 0s linear var(--loading-state-delay) forwards;
+    opacity: 0.7;
+  }
+}
+
 .git-history-skeleton-first {
   flex: 0 0 auto;
   margin: 0 12px;
@@ -9081,13 +9387,50 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 .git-graph-row {
   display: flex;
   align-items: center;
-  height: 22px;
+  height: var(--git-row-height, 22px);
   padding-right: 12px;
   border-left: 2px solid transparent;
   cursor: pointer;
   -webkit-user-select: var(--toggle-user-select);
   user-select: var(--toggle-user-select);
   font-size: var(--nav-font-size);
+}
+
+.git-graph-list[data-graph-side="left"] .git-graph-row-compact {
+  padding-right: 0;
+}
+
+/* Right-aligned commit graph (swappable from default "left" via data-graph-side="right"):
+   commits left-align on the nav column's shared inset (--pane-header-padding-x) and
+   expand across the available width, while the horizontally mirrored graph sits flush
+   on the right edge with trunk (lane 0) anchored on one vertical spine and side
+   branches growing leftward. */
+.git-graph-list[data-graph-side="right"] .git-graph-row {
+  flex-direction: row-reverse;
+  padding-left: calc(var(--pane-header-padding-x) - 2px);
+  padding-right: 4px;
+}
+
+.git-graph-list[data-graph-side="right"] .git-graph-body {
+  padding-left: 2px;
+  margin-left: -2px;
+  padding-right: 6px;
+  /* Prevent narrow panes or wide multi-branch graphs from spilling text or
+     author/age metadata onto the right-aligned graph gutter while keeping
+     vertical room (and the 2px left padding/negative-margin) for HEAD ref rings. */
+  overflow-x: clip;
+  overflow-y: visible;
+}
+
+/* The 8ch subject floor only exists so ref chips yield before the subject
+   disappears; rows with no ref chips let the subject shrink freely so the
+   author icon and age stay visible beside wide graphs on narrow panes. */
+.git-graph-body:not(:has(.git-graph-refs)) > .git-graph-subject {
+  min-width: 0;
+}
+
+.git-graph-list[data-graph-side="right"] .git-graph-svg {
+  transform: scaleX(-1);
 }
 
 .git-graph-row:hover {
@@ -9113,7 +9456,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 .git-graph-gutter {
   display: flex;
   flex: none;
-  height: 22px;
+  height: var(--git-row-height, 22px);
 }
 
 .git-graph-body {
@@ -9168,6 +9511,13 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
      The row keeps its 22px and the subject its one
      line: the bolder face is only wider, so a long subject is cut short sooner. */
   font-weight: var(--weight-bold);
+}
+
+/* Merge commits (two or more parents) are usually integration plumbing rather than
+   primary authored changes, so their Commits-tab subject defaults to regular weight
+   while ordinary commits remain bold (docs/design-system.md, Principle 10). */
+.git-graph-row-merge .git-graph-subject {
+  font-weight: var(--weight-normal);
 }
 
 .git-graph-meta {
@@ -9478,16 +9828,58 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   padding: var(--view-header-padding-top) var(--content-padding-x) var(--content-padding-y);
 }
 .git-commit-title-row {
-  font-size: var(--page-title-font-size);
-  line-height: var(--page-title-line-height);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: auto;
+  align-items: start;
+  column-gap: 8px;
 }
 .git-commit-title-row > .git-commit-subject {
-  display: inline;
   margin: 0;
-  padding-inline-end: 8px;
+}
+.git-commit-title-row > .view-header-end {
+  display: inline-block;
+  block-size: auto;
+  font-size: var(--page-title-font-size);
+  line-height: var(--page-title-line-height);
+  white-space: nowrap;
+}
+.git-commit-title-row > .view-header-end::before {
+  content: "\200b";
+}
+.git-commit-title-row > .view-header-end > .counterpart {
+  vertical-align: middle;
+  font-size: var(--body-font-size);
+  line-height: normal;
 }
 .git-commit-subject {
   margin: 0 0 8px;
+}
+.git-commit-subject-with-icon {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  column-gap: 0.35em;
+}
+.git-commit-title-icon {
+  display: inline-block;
+  width: 1em;
+  height: auto;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.git-commit-title-icon::before {
+  content: "\200b";
+}
+.git-commit-title-icon > svg {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  vertical-align: middle;
+}
+.git-commit-subject-text {
+  min-width: 0;
 }
 
 .git-commit-meta {
@@ -9681,6 +10073,42 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 .git-commit-trailers {
   white-space: pre-wrap;
   overflow-wrap: break-word;
+}
+
+/* Embedded commit-body Markdown headings sit inside a card beneath the 24 px commit
+   subject (`.git-commit-subject.page-heading`). Step KPress's proportional heading ramp
+   down one tier so even an intentional `# Heading` never exceeds or overwhelms the commit
+   subject above it, while preserving visual hierarchy across h1–h6. `:root` raises the
+   font-size rules to (0, 4, 1) so they outrank compiled fontset heading rules
+   (`html[data-app-font="..."] .kpress .kpress-prose h1..h4`, specificity (0, 3, 2)), while
+   margin-block stays at (0, 2, 1) so `:first-child` (0, 3, 0) still trims top margin to 0. */
+:root .git-commit-body .kpress .kpress-prose h1 {
+  font-size: var(--kpress-font-size-h2);
+}
+
+:root .git-commit-body .kpress .kpress-prose h2 {
+  font-size: var(--kpress-font-size-h3);
+}
+
+:root .git-commit-body .kpress .kpress-prose h3 {
+  font-size: var(--kpress-font-size-h4);
+}
+
+:root .git-commit-body .kpress .kpress-prose h4 {
+  font-size: var(--document-body-font-size);
+}
+
+.git-commit-body .kpress-prose h1,
+.git-commit-body .kpress-prose h2 {
+  margin-block: 1.4rem 0.7rem;
+}
+
+.git-commit-body .kpress-prose h3 {
+  margin-block: 1rem 0.5rem;
+}
+
+.git-commit-body .kpress-prose h4 {
+  margin-block: 0.7rem 0.5rem;
 }
 
 /* The card's padding is the space around the body, so the first and last block have none of
@@ -9991,7 +10419,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   color: var(--muted);
 }
 .git-graph-item {
-  height: 22px;
+  height: var(--git-row-height, 22px);
 }
 
 /* ── Clickable and static chips ───────────────────────────────────
@@ -10157,9 +10585,12 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 }
 .mb-object-section-heading {
   padding: 10px var(--content-padding-x) 4px;
+  font-family: var(--font-sans);
   font-size: var(--label-font-size);
   font-weight: var(--label-font-weight);
-  color: var(--muted);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+  color: var(--label-color);
   border-bottom: 1px solid var(--border);
   background: var(--bg);
 }
@@ -10196,6 +10627,70 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   appearance: none;
   color: var(--muted);
   cursor: pointer;
+}
+.mb-object-disclosure[hidden] {
+  display: none;
+}
+.mb-object-disclosure:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.mb-object-disclosure-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--toggle-chevron-size);
+  height: var(--toggle-chevron-size);
+}
+.mb-object-disclosure-chevron > svg {
+  width: 100%;
+  height: 100%;
+}
+.mb-object-disclosure-row {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--content-padding-x) 8px calc(var(--content-padding-x) + var(--icon-glyph) + 10px);
+}
+.mb-object-disclosure-row[hidden] {
+  display: none;
+}
+.mb-object-disclosure--labeled {
+  width: auto;
+  height: auto;
+  min-block-size: var(--ui-row-height);
+  margin: 0;
+  padding: 2px 6px;
+  gap: 5px;
+  font-family: var(--font-sans);
+  font-size: var(--body-font-size);
+  font-weight: var(--weight-medium);
+  line-height: 1.25;
+}
+.mb-object-list--nav-row .mb-object-disclosure--labeled {
+  font-size: var(--nav-font-size);
+}
+.mb-object-disclosure-label {
+  text-box: var(--text-box-trim);
+}
+.mb-object-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.mb-object-divider::before,
+.mb-object-divider::after {
+  content: "";
+  flex: 1 1 24px;
+  height: 1px;
+  background: var(--border);
+}
+.mb-object-divider-label {
+  flex: 0 1 auto;
+  text-align: center;
 }
 .mb-object-row-line:has(> :is(.mb-object-row--compact, .mb-object-row--nav-row))
   > .mb-object-disclosure {

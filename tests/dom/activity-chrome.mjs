@@ -48,9 +48,10 @@ const COMMITTED_VIEW = `(() => {
   if (!pane || pane.querySelector(":scope > .preview-file-stage")) {
     return null;
   }
-  const tab = pane.querySelector(":scope > .tab-bar > .tab-btn.active");
-  const view = pane.querySelector(':scope > [data-active-view="true"]');
-  return tab && view && tab.dataset.tab === view.dataset.tabContent ? { pane, tab, view } : null;
+  const host = pane.querySelector(':scope > .preview-surface-host[data-surface-state="active"]') ?? pane;
+  const tab = host.querySelector(":scope > .tab-bar > .tab-btn.active");
+  const view = host.querySelector(':scope > [data-active-view="true"]');
+  return tab && view && tab.dataset.tab === view.dataset.tabContent ? { pane: host, tab, view } : null;
 })()`;
 
 const MEASURE_ACTIVITY = `(() => {
@@ -73,12 +74,36 @@ const MEASURE_ACTIVITY = `(() => {
   const sectionHeadings = [...view.querySelectorAll(".mb-object-section-heading")].map((el) =>
     el.textContent?.trim() ?? "",
   );
+  const sectionHeadingStyles = [...view.querySelectorAll(".mb-object-section-heading")].map((el) => {
+    const s = getComputedStyle(el);
+    return {
+      id: el.getAttribute("data-section-id"),
+      text: el.textContent?.trim() ?? "",
+      textTransform: s.textTransform,
+      color: s.color,
+    };
+  });
+  const disclosureFontSizes = [...view.querySelectorAll(".mb-object-disclosure--labeled")]
+    .filter((b) => !b.hidden && getComputedStyle(b).display !== "none")
+    .map((b) => Number.parseFloat(getComputedStyle(b).fontSize));
+  const entityRefStyles = [...view.querySelectorAll(".folder-activity-entity-ref")]
+    .filter((el) => !el.hidden && (el.textContent?.trim() ?? "").length > 0)
+    .map((el) => {
+      const s = getComputedStyle(el);
+      return {
+        text: el.textContent?.trim() ?? "",
+        inTrail: el.closest(".mb-object-slot-trail") !== null,
+        inTitle: el.closest(".mb-object-slot-title") !== null,
+        color: s.color,
+        fontWeight: Number.parseInt(s.fontWeight, 10),
+      };
+    });
   const feedRowCount = view.querySelectorAll(".mb-object-item").length;
   const visibleDisclosures = [...view.querySelectorAll(".mb-object-disclosure")].filter(
     (b) => !b.hidden && getComputedStyle(b).display !== "none",
   ).length;
   const loadMoreVisible = Boolean(
-    view.querySelector(".folder-activity-load-more") &&
+    view.querySelector(".folder-activity-pagination-sentinel .mb-infinite-scroll-sentinel") &&
       !view.querySelector(".folder-activity-pagination")?.hidden,
   );
   let nestedScrollboxes = 0;
@@ -98,6 +123,23 @@ const MEASURE_ACTIVITY = `(() => {
     checked: el.getAttribute("aria-checked"),
     text: el.textContent?.trim() ?? "",
   }));
+  const activeWindow =
+    view
+      .querySelector('[data-chip-key="activity-window"][aria-checked="true"]')
+      ?.getAttribute("data-chip-value") ?? null;
+  const rawToggleVisible = Boolean(
+    view.querySelector(".folder-activity-raw-toggle") &&
+      !view.querySelector(".folder-activity-raw-toggle")?.hidden,
+  );
+  const verbBadgesCount = [...view.querySelectorAll(".folder-activity-kind-badge")].filter(
+    (el) => !el.hidden && (el.textContent?.trim() ?? "").length > 0,
+  ).length;
+  const mergedCheckGlyphCount = [...view.querySelectorAll(".folder-activity-feed-icon")].filter(
+    (el) => (el.innerHTML ?? "").includes("m15 6.5 2 2 4-4"),
+  ).length;
+  const commentTallyCount = [...view.querySelectorAll(".folder-activity-comment-tally")].filter(
+    (el) => !el.hidden && getComputedStyle(el).display !== "none",
+  ).length;
   const actorChip = view.querySelector(".folder-activity-actor-chip")?.textContent?.trim() ?? null;
   const coverageText = view.querySelector(".folder-activity-coverage")?.textContent?.trim() ?? null;
   const toolbarHasRefresh = [...view.querySelectorAll(".folder-activity-toolbar button")].some(
@@ -108,9 +150,17 @@ const MEASURE_ACTIVITY = `(() => {
     theme: document.documentElement.getAttribute("data-theme") || "light",
     paneOverflowPx: pane.scrollWidth - pane.clientWidth,
     counterpartHref,
+    activeWindow,
+    rawToggleVisible,
+    verbBadgesCount,
+    mergedCheckGlyphCount,
+    commentTallyCount,
     telemetryBandsAboveFeed,
     gapBelowToolbarPx,
     sectionHeadings,
+    sectionHeadingStyles,
+    disclosureFontSizes,
+    entityRefStyles,
     feedRowCount,
     visibleDisclosures,
     loadMoreVisible,
@@ -190,11 +240,12 @@ function reach(name, expression) {
       const diag = await d
         .evaluate(`(() => ({
           url: location.href,
-          activeTab: document.querySelector(".preview-pane > .tab-bar > .tab-btn.active")?.dataset.tab ?? null,
-          tabs: [...document.querySelectorAll(".preview-pane > .tab-bar > .tab-btn")].map((b) => b.dataset.tab),
-          counterpart: document.querySelector(".preview-pane > .view-header .counterpart-open")?.getAttribute("href") ?? null,
+          activeTab: document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn.active')?.dataset.tab ?? null,
+          tabs: [...document.querySelectorAll('.preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn')].map((b) => b.dataset.tab),
+          counterpart: document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .view-header .counterpart-open')?.getAttribute("href") ?? null,
           feedRows: document.querySelectorAll(".mb-object-item").length,
           notices: [...document.querySelectorAll(".notice")].map((n) => n.textContent?.trim()),
+          measured: ${MEASURE_ACTIVITY},
         }))()`)
         .catch((err) => ({ evalError: String(err) }));
       assert.fail(
@@ -309,15 +360,29 @@ try {
       return Boolean(
         m &&
           m.counterpartHref === "https://github.com/octo/demo/activity" &&
-          m.feedRowCount >= 10 &&
+          m.activeWindow === "all" &&
+          m.feedRowCount >= 6 &&
           m.visibleDisclosures >= 1 &&
-          m.kindChips.length >= 5,
+          m.kindChips.length >= 6 &&
+          m.verbBadgesCount >= 1,
       );
     })()`,
   );
 
   const light = await d.evaluate(MEASURE_ACTIVITY);
   assert.equal(light.toolbarHasRefresh, false, "Activity toolbar must not render a Refresh button");
+  assert.equal(light.activeWindow, "all", "Activity (Y) must default to All window (D10)");
+  assert.equal(light.rawToggleVisible, true, "Raw toggle must be visible under All chip (D8)");
+  assert.ok(
+    light.kindChips.some((c) => c.value === "comments"),
+    `expected dedicated Comments filter chip (D9), got ${JSON.stringify(light.kindChips)}`,
+  );
+  assert.ok(light.verbBadgesCount >= 1, "expected verb-first event badges");
+  assert.ok(
+    light.mergedCheckGlyphCount >= 1,
+    `expected merged PR icon with upper-right checkmark (got ${light.mergedCheckGlyphCount})`,
+  );
+  assert.ok(light.commentTallyCount >= 1, "expected [💬 N] comment tally cue on commented PR");
   assert.equal(
     light.telemetryBandsAboveFeed,
     0,
@@ -331,8 +396,25 @@ try {
   assert.equal(light.nestedScrollboxes, 0, "Activity feed must not create a nested scrollbox");
   assert.ok(light.paneOverflowPx <= 1, `wide viewport overflowed by ${light.paneOverflowPx}px`);
   assert.ok(light.sectionHeadings.length >= 2);
+  assert.ok(
+    light.sectionHeadingStyles.every(
+      (h) => h.id?.startsWith("age:") && h.textTransform === "uppercase",
+    ),
+    `Activity age section headings must use uppercase age-band contract (mb-9eof): ${JSON.stringify(light.sectionHeadingStyles)}`,
+  );
   assert.ok(light.visibleDisclosures >= 1);
-  assert.equal(light.loadMoreVisible, true, "expected Load more pagination button on >50 rows");
+  assert.ok(
+    light.disclosureFontSizes.length >= 1 && light.disclosureFontSizes.every((px) => px >= 13),
+    `Associated events disclosure buttons must use body type scale (mb-tpz1): ${JSON.stringify(light.disclosureFontSizes)}`,
+  );
+  assert.ok(
+    light.entityRefStyles.length >= 1 &&
+      light.entityRefStyles.every(
+        (r) => r.inTrail && !r.inTitle && r.fontWeight >= 600 && r.color === light.colors.text,
+      ),
+    `Activity PR/Issue #N refs must sit right-aligned in bold text ink (mb-uvc1): ${JSON.stringify(light.entityRefStyles)}`,
+  );
+  assert.equal(light.loadMoreVisible, true, "expected infinite-scroll sentinel on >50 rows");
 
   const leadAlign = await d.evaluate(`(() => {
     const rows = [...document.querySelectorAll(".mb-object-row--wide-row")].filter(
@@ -368,6 +450,10 @@ try {
 
   report.githubLight = {
     counterpartHref: light.counterpartHref,
+    activeWindow: light.activeWindow,
+    verbBadgesCount: light.verbBadgesCount,
+    mergedCheckGlyphCount: light.mergedCheckGlyphCount,
+    commentTallyCount: light.commentTallyCount,
     telemetryBandsAboveFeed: light.telemetryBandsAboveFeed,
     gapBelowToolbarPx: light.gapBelowToolbarPx,
     sectionHeadings: light.sectionHeadings.slice(0, 4),
@@ -376,7 +462,8 @@ try {
     paneOverflowPx: light.paneOverflowPx,
   };
 
-  // Kind filter chip: filter to Pulls, then return to All.
+  // Kind filter chips: Pull Requests, dedicated Comments chip (D9), Commits auto-ungroup (D8),
+  // Raw toggle under All (D8), and 30d end-of-window expansion control.
   await d.evaluate(
     `document.querySelector('.folder-activity-kind-chip[data-chip-value="pulls"]').click()`,
   );
@@ -388,36 +475,161 @@ try {
     `document.querySelectorAll(".mb-object-item").length`,
   );
   assert.ok(pullsFilteredCount >= 1 && pullsFilteredCount < light.feedRowCount);
+
+  // End-of-window expansion control on 30d (while filtered to Pulls so complete=true immediately).
+  await d.evaluate(
+    `document.querySelector('[data-chip-key="activity-window"][data-chip-value="30d"]').click()`,
+  );
+  await reach(
+    "interact",
+    `Boolean(document.querySelector(".folder-activity-end-footer") && !document.querySelector(".folder-activity-end-footer").hidden && document.querySelector('.folder-activity-window-expand[data-expand-window="90d"]'))`,
+  );
+  const endOfWindow30dShown = await d.evaluate(
+    `Boolean(document.querySelector('.folder-activity-window-expand[data-expand-window="90d"]') && document.querySelector('.folder-activity-window-expand[data-expand-window="all"]'))`,
+  );
+  assert.equal(endOfWindow30dShown, true, "expected Switch to 90d and Show all history controls");
+  await d.evaluate(
+    `document.querySelector('.folder-activity-window-expand[data-expand-window="all"]').click()`,
+  );
+  await reach(
+    "interact",
+    `document.querySelector('[data-chip-key="activity-window"][data-chip-value="all"]')?.getAttribute("aria-checked") === "true"`,
+  );
+
+  // Dedicated Comments filter chip (D9).
+  await d.evaluate(
+    `document.querySelector('.folder-activity-kind-chip[data-chip-value="comments"]').click()`,
+  );
+  await reach(
+    "interact",
+    `document.querySelector('.folder-activity-kind-chip[data-chip-value="comments"]')?.getAttribute("aria-checked") === "true" && document.querySelectorAll(".mb-object-item").length >= 1`,
+  );
+  const commentsFilteredCount = await d.evaluate(
+    `document.querySelectorAll(".mb-object-item").length`,
+  );
+  assert.ok(commentsFilteredCount >= 1);
+
+  // Commits chip auto-ungroups on the server via Tier-2 `kinds` without sending `grouped=0`
+  // so grouped chip counts (`All`, `Pull Requests`, conditional `Stacks`) stay intact.
+  const beforeCommitsReqIdx = recordedUrls.length;
+  await d.evaluate(
+    `document.querySelector('.folder-activity-kind-chip[data-chip-value="commits"]').click()`,
+  );
+  await reach(
+    "interact",
+    `document.querySelector('.folder-activity-kind-chip[data-chip-value="commits"]')?.getAttribute("aria-checked") === "true" && document.querySelectorAll(".mb-object-item").length >= 1`,
+  );
+  const commitsAutoUngrouped = recordedUrls
+    .slice(beforeCommitsReqIdx)
+    .some(
+      (u) => u.includes("/api/updates") && u.includes("kinds=commit") && !u.includes("grouped=0"),
+    );
+  assert.equal(
+    commitsAutoUngrouped,
+    true,
+    "Commits chip must request Tier-2 kinds without grouped=0 so grouped chip tallies stay intact",
+  );
+
+  // Return to All and toggle Raw (`grouped=0`), then toggle Raw back off.
   await d.evaluate(
     `document.querySelector('.folder-activity-kind-chip[data-chip-value="all"]').click()`,
   );
   await reach(
     "interact",
-    `document.querySelectorAll(".mb-object-item").length >= ${light.feedRowCount}`,
+    `document.querySelector('.folder-activity-kind-chip[data-chip-value="all"]')?.getAttribute("aria-checked") === "true" && document.querySelector(".folder-activity-raw-chip") !== null`,
+  );
+  const beforeRawReqIdx = recordedUrls.length;
+  await d.evaluate(`document.querySelector(".folder-activity-raw-chip").click()`);
+  await reach(
+    "interact",
+    `document.querySelector(".folder-activity-raw-chip")?.getAttribute("aria-pressed") === "true"`,
+  );
+  const rawToggleRequestedUngrouped = recordedUrls
+    .slice(beforeRawReqIdx)
+    .some((u) => u.includes("/api/updates") && u.includes("grouped=0"));
+  assert.equal(rawToggleRequestedUngrouped, true, "Raw toggle under All must request grouped=0");
+  await d.evaluate(`document.querySelector(".folder-activity-raw-chip").click()`);
+  await reach(
+    "interact",
+    `document.querySelector(".folder-activity-raw-chip")?.getAttribute("aria-pressed") === "false" && document.querySelectorAll(".mb-object-item").length >= 6`,
   );
 
-  // Expand clumped UpdateRow inline via `/api/updates/item` -> child commit summaries appear!
+  // Expand `Associated events (N)` disclosure while slightly scrolled -> zero unexpected scroll jump!
+  const scrollBeforeDisclosure = await d.evaluate(`(() => {
+    const pane = document.getElementById("preview-pane");
+    if (pane) pane.scrollTop = 120;
+    return pane ? pane.scrollTop : 0;
+  })()`);
+  await d.frames(2);
   await d.evaluate(`(() => {
     const btn = [...document.querySelectorAll(".mb-object-disclosure")].find(
       (b) => !b.hidden && getComputedStyle(b).display !== "none",
     );
     btn.click();
   })()`);
-  await reach("interact", `document.querySelectorAll(".folder-activity-child-title").length >= 2`);
-  const clumpedChildCount = await d.evaluate(
-    `document.querySelectorAll(".folder-activity-child-title").length`,
-  );
-  assert.ok(clumpedChildCount >= 2);
-
-  // Click `Load more` -> appends page 2 rows!
-  const beforeLoadMore = await d.evaluate(`document.querySelectorAll(".mb-object-item").length`);
-  await d.evaluate(`document.querySelector(".folder-activity-load-more").click()`);
   await reach(
     "interact",
-    `document.querySelectorAll(".mb-object-item").length > ${beforeLoadMore}`,
+    `document.querySelectorAll(".folder-activity-associated-item, .folder-activity-child-title").length >= 1`,
   );
-  const afterLoadMore = await d.evaluate(`document.querySelectorAll(".mb-object-item").length`);
-  assert.ok(afterLoadMore > beforeLoadMore);
+  await d.frames(2);
+  const disclosureDiag = await d.evaluate(`(() => {
+    const pane = document.getElementById("preview-pane");
+    return {
+      childCount: document.querySelectorAll(".folder-activity-associated-item, .folder-activity-child-title").length,
+      scrollTopAfter: pane ? pane.scrollTop : 0,
+    };
+  })()`);
+  const scrollJumpOnDisclosurePx = Math.abs(disclosureDiag.scrollTopAfter - scrollBeforeDisclosure);
+  assert.ok(disclosureDiag.childCount >= 1);
+  assert.ok(
+    scrollJumpOnDisclosurePx <= 2,
+    `expanding disclosure jumped scrollTop by ${scrollJumpOnDisclosurePx}px`,
+  );
+
+  // Scroll `#preview-pane` to bottom -> virtualized auto-scroll sentinel fetches page 2 with
+  // pinned `now=<anchored_now>`, grows scrollHeight, and keeps mounted DOM rows bounded!
+  const scrollHeightBeforePage2 = await d.evaluate(
+    `document.getElementById("preview-pane")?.scrollHeight ?? 0`,
+  );
+  const beforePage2UrlIdx = recordedUrls.length;
+  await d.evaluate(`(() => {
+    const pane = document.getElementById("preview-pane");
+    if (pane) {
+      pane.scrollTop = pane.scrollHeight;
+    }
+  })()`);
+  await reach(
+    "interact",
+    `(document.getElementById("preview-pane")?.scrollHeight ?? 0) > ${scrollHeightBeforePage2}`,
+  );
+  await d.frames(2);
+  const scrollHeightAfterPage2 = await d.evaluate(
+    `document.getElementById("preview-pane")?.scrollHeight ?? 0`,
+  );
+  const mountedWhileScrolled = await d.evaluate(
+    `document.querySelectorAll(".mb-object-item").length`,
+  );
+  const page2Urls = recordedUrls
+    .slice(beforePage2UrlIdx)
+    .filter((u) => u.includes("/api/updates") && u.includes("after="));
+  const page2PinnedNow = page2Urls.some((u) => u.includes("now="));
+  const virtualizedMountedBounded = mountedWhileScrolled >= 4 && mountedWhileScrolled < 48;
+  assert.ok(page2Urls.length >= 1, "expected auto-scroll page-2 /api/updates?after= fetch");
+  assert.equal(page2PinnedNow, true, `page-2 request must pin now=: ${JSON.stringify(page2Urls)}`);
+  assert.ok(scrollHeightAfterPage2 > scrollHeightBeforePage2);
+  assert.equal(
+    virtualizedMountedBounded,
+    true,
+    `windowed list must keep mounted rows bounded (mounted=${mountedWhileScrolled})`,
+  );
+
+  // Scroll back to top so top rows (with OctoAlice avatar <img>) are mounted for Shell Refresh check.
+  await d.evaluate(`(() => {
+    const pane = document.getElementById("preview-pane");
+    if (pane) pane.scrollTop = 0;
+  })()`);
+  await d.frames(2);
+  await reach("interact", `Boolean(document.querySelector(".mb-object-item img"))`);
 
   // Shell Refresh (`1`): re-fetches `/api/updates` and preserves decoded feed avatar `<img>` identity!
   await d.evaluate(`(() => {
@@ -457,9 +669,17 @@ try {
   );
   report.interactions = {
     pullsFilteredCount,
-    clumpedChildCount,
-    beforeLoadMore,
-    afterLoadMore,
+    commentsFilteredCount,
+    commitsAutoUngrouped,
+    rawToggleRequestedUngrouped,
+    endOfWindow30dShown,
+    clumpedChildCount: disclosureDiag.childCount,
+    scrollJumpOnDisclosurePx,
+    scrollHeightBeforePage2,
+    scrollHeightAfterPage2,
+    mountedWhileScrolled,
+    virtualizedMountedBounded,
+    page2PinnedNow,
     avatarPreserved,
   };
 

@@ -13,16 +13,33 @@ $ node tests/dom/softschema-collection-session.js
 {
   "cold index": "Indexing the collection",
   "collection discovery": "512 paths checked",
+  "single-table auto-open": {
+    "table": "person/v2",
+    "live": "external",
+    "catalog": "/view/people?catalog=1#table"
+  },
+  "multi-table catalog": {
+    "href": "/view/people#table",
+    "sections": [
+      "Tables",
+      "Problems (1)"
+    ]
+  },
+  "unknown table alert": "Table “missing-table” was not found in this folder.",
+  "lru eviction": {
+    "max": 4,
+    "evictedOldest": true
+  },
   "partial index": "Some records may be missing because the scan reached its total size limit and 2 paths could not be read.",
   "bounded scan": "Some records may be missing because the scan reached its file and folder limit and 1 file was too large to read.",
-  "published table": {
-    "label": "Person",
-    "count": "577 records",
-    "href": "/view/people?table=person%2Fv2"
+  "record file view": {
+    "action": "Open in table",
+    "href": "/view/people?table=example%3APerson%2Fv1&record=r.ada"
   },
-  "background refresh": "the catalog stays visible during a quiet refresh",
-  "return before the renderer arrives": "the catalog keeps the same links",
-  "return from a mounted table": "/view/people?table="
+  "schema file view": {
+    "title": "Person",
+    "stats": "2 fields · 1 required · 1 definition"
+  }
 }
 ? 0
 ```
@@ -232,7 +249,7 @@ $ node tests/dom/table-view-session.js
         "2 | Bob |  [empty] | 2.25 [num] | 2021-03-04 [mono] | false |  [empty] | — [absent]",
         "3 | Cy | unknown | Infinity [num] | 2019-12-31 [mono] | true | quoted, with a comma | — [absent]",
         "4 | Dee | 99999999999999999999 | 0.5 [num] | 2022-07-08 [mono] | false | — [absent] | — [absent]",
-        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y, z"
+        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y z"
       ]
     },
     "record": null,
@@ -268,7 +285,7 @@ $ node tests/dom/table-view-session.js
         "4 | Dee | 99999999999999999999 | 0.5 [num] | 2022-07-08 [mono] | false | — [absent] | — [absent]",
         "1 | Ada | 36 | 1.5 [num] | 2020-01-02 [mono] | true | first | — [absent]",
         "2 | Bob |  [empty] | 2.25 [num] | 2021-03-04 [mono] | false |  [empty] | — [absent]",
-        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y, z",
+        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y z",
         "3 | Cy | unknown | Infinity [num] | 2019-12-31 [mono] | true | quoted, with a comma | — [absent]"
       ]
     },
@@ -303,7 +320,7 @@ $ node tests/dom/table-view-session.js
       "spacers": [],
       "rows": [
         "3 | Cy | unknown | Infinity [num] | 2019-12-31 [mono] | true | quoted, with a comma | — [absent]",
-        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y, z",
+        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y z",
         "2 | Bob |  [empty] | 2.25 [num] | 2021-03-04 [mono] | false |  [empty] | — [absent]",
         "1 | Ada | 36 | 1.5 [num] | 2020-01-02 [mono] | true | first | — [absent]",
         "4 | Dee | 99999999999999999999 | 0.5 [num] | 2022-07-08 [mono] | false | — [absent] | — [absent]"
@@ -359,7 +376,7 @@ $ node tests/dom/table-view-session.js
       "rows": [
         "1 | Ada | 36 | 1.5 [num] | 2020-01-02 [mono] | true | first | — [absent]",
         "3 | Cy | unknown | Infinity [num] | 2019-12-31 [mono] | true | quoted, with a comma | — [absent]",
-        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y, z"
+        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y z"
       ]
     },
     "record": null,
@@ -416,9 +433,9 @@ $ node tests/dom/table-view-session.js
       "tabStops": 1
     },
     "after Right": {
-      "on": "td",
+      "on": "a",
       "row": "1",
-      "text": "Bob",
+      "text": "2",
       "tabStops": 1
     },
     "after Left, Left": {
@@ -460,7 +477,7 @@ $ node tests/dom/table-view-session.js
         "2 | Bob |  [empty] | 2.25 [num] | 2021-03-04 [mono] | false |  [empty] | — [absent]",
         "3 | Cy | unknown | Infinity [num] | 2019-12-31 [mono] | true | quoted, with a comma | — [absent]",
         "4 | Dee | 99999999999999999999 | 0.5 [num] | 2022-07-08 [mono] | false | — [absent] | — [absent]",
-        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y, z"
+        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y z"
       ]
     },
     "record": {
@@ -767,7 +784,7 @@ $ node tests/dom/table-view-session.js
         "2 | Bob |  [empty] | 2.25 [num] | 2021-03-04 [mono] | false |  [empty] | — [absent]",
         "3 | Cy | unknown | Infinity [num] | 2019-12-31 [mono] | true | quoted, with a comma | — [absent]",
         "4 | Dee | 99999999999999999999 | 0.5 [num] | 2022-07-08 [mono] | false | — [absent] | — [absent]",
-        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y, z"
+        "5 | Eve | 41 | 3 [num] | 2018-05-06 [mono] | true | x | y z"
       ]
     },
     "record": {
@@ -1090,7 +1107,12 @@ $ node tests/dom/table-view-session.js
       ]
     },
     "record": null,
-    "focus": null
+    "focus": {
+      "on": "button",
+      "row": null,
+      "text": "▾",
+      "tabStops": 1
+    }
   },
   "a search the time budget stopped: the matches it found, said as such": {
     "requests": [

@@ -1,5 +1,5 @@
 /** @typedef {{key: string, data: unknown} | null} PanelResolution */
-/** @typedef {{dispose: () => void, ready?: Promise<void>, refresh?: () => Promise<void>, update?: (context: {path?: string, raw?: unknown}, data: unknown) => void | Promise<void>}} PanelHandle */
+/** @typedef {{dispose: () => void, suspend?: () => void, resume?: () => void, preferDetached?: boolean, dependentPaths?: Set<string> | ReadonlyArray<string>, ready?: Promise<void>, refresh?: () => Promise<void>, update?: (context: {path?: string, raw?: unknown}, data: unknown) => void | Promise<void>}} PanelHandle */
 /** @typedef {{label: string, href: string, className?: string, viewId?: string, fragment?: string}} PanelHeadingAction */
 /** @typedef {{id: string, label: string, placement: "summary" | "content" | "supplemental", presentation: "surface" | "document", collapsible?: boolean, defaultExpanded?: boolean, persistCollapsed?: boolean, sectionName?: string, headingAction?: PanelHeadingAction, printable?: boolean, required?: boolean, classifyError?: (error: unknown) => {message: string, retryable: boolean}, resolve: (context: {path?: string, raw?: unknown}, options: {signal: AbortSignal}) => PanelResolution | Promise<PanelResolution>, mount: (container: HTMLElement, context: {path?: string, raw?: unknown}, data: unknown, options: {signal?: AbortSignal}) => void | PanelHandle | Promise<void | PanelHandle>}} PanelDescriptor */
 /** @typedef {{descriptor: PanelDescriptor, slot: HTMLElement, body: HTMLElement, disposeDisclosure: () => void, generation: number, resolveController: AbortController | null, mountController: AbortController | null, handle: PanelHandle | null, key: string | null, retry: (() => void) | null, mounted: boolean}} PanelRecord */
@@ -202,12 +202,29 @@ export function mountOverview(container, initialContext, mb, registry) {
   stack.className = "folder-overview-stack";
   container.append(stack);
   let disposed = false;
+  let suspended = false;
   let active = mb.viewState.isActive(container);
   let stale = false;
   let rereadOnReveal = false;
   let context = initialContext;
   /** @type {Promise<void> | null} */
   let initialReady = null;
+  /** @type {Set<string>} */
+  const dependentPaths = new Set();
+
+  function syncRetentionMetadata() {
+    dependentPaths.clear();
+    for (const record of records) {
+      if (!record.mounted || !record.handle?.dependentPaths) {
+        continue;
+      }
+      for (const dep of record.handle.dependentPaths) {
+        if (typeof dep === "string" && dep) {
+          dependentPaths.add(dep);
+        }
+      }
+    }
+  }
 
   /** @type {Array<PanelRecord>} */
   const records = registry.listPanels().map((descriptor) => {
@@ -242,6 +259,7 @@ export function mountOverview(container, initialContext, mb, registry) {
       handle.dispose();
     }
     record.mounted = false;
+    syncRetentionMetadata();
   }
 
   /** @param {PanelRecord} record @param {unknown} error */
@@ -331,6 +349,10 @@ export function mountOverview(container, initialContext, mb, registry) {
       }
       record.handle = handle || { dispose() {} };
       record.mounted = true;
+      syncRetentionMetadata();
+      if (suspended) {
+        record.handle.suspend?.();
+      }
       publishPrintState(container, records, mb);
     } catch (error) {
       mountController.abort();
@@ -375,7 +397,7 @@ export function mountOverview(container, initialContext, mb, registry) {
       return;
     }
     context = { ...context, path: envelope.path, raw: envelope };
-    if (active) {
+    if (active && !suspended) {
       void reconcile();
     } else {
       stale = true;
@@ -383,7 +405,7 @@ export function mountOverview(container, initialContext, mb, registry) {
   });
   const unsubscribeActive = mb.viewState.subscribeActive(container, (nextActive) => {
     active = nextActive;
-    if (active && stale) {
+    if (active && !suspended && stale) {
       void reconcile(rereadOnReveal);
     }
   });
@@ -395,10 +417,39 @@ export function mountOverview(container, initialContext, mb, registry) {
   publishPrintState(container, records, mb);
   return Object.freeze({
     ready,
+    dependentPaths,
+    get preferDetached() {
+      return records.some((record) => record.mounted && record.handle?.preferDetached === true);
+    },
+    suspend() {
+      if (disposed || suspended) {
+        return;
+      }
+      suspended = true;
+      for (const record of records) {
+        if (record.mounted) {
+          record.handle?.suspend?.();
+        }
+      }
+    },
+    resume() {
+      if (disposed || !suspended) {
+        return;
+      }
+      suspended = false;
+      for (const record of records) {
+        if (record.mounted) {
+          record.handle?.resume?.();
+        }
+      }
+      if (active && stale) {
+        void reconcile(rereadOnReveal);
+      }
+    },
     /** @param {MetabrowserPublicRenderContext} next */
     async refresh(next) {
       context = next;
-      if (active) {
+      if (active && !suspended) {
         await reconcile(true);
       } else {
         stale = true;
@@ -411,6 +462,7 @@ export function mountOverview(container, initialContext, mb, registry) {
         return;
       }
       disposed = true;
+      suspended = false;
       unsubscribeActive();
       unsubscribeContext();
       for (const record of [...records].reverse()) {

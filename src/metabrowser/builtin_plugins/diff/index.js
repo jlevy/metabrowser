@@ -853,9 +853,32 @@ function mountTypeFiltered(container, whole, revision, options, ctx, module, kep
   });
   control.attachKey();
   const { facade } = filter;
+  let disposed = false;
+  let suspended = false;
   return {
     ...facade,
+    suspend() {
+      if (disposed || suspended) {
+        return;
+      }
+      suspended = true;
+      facade.suspend?.();
+      control.detachKey();
+    },
+    resume() {
+      if (disposed || !suspended) {
+        return;
+      }
+      suspended = false;
+      facade.resume?.();
+      control.attachKey();
+    },
     dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      suspended = false;
       facade.dispose();
       control.dispose();
     },
@@ -1106,37 +1129,69 @@ const diffView = {
       comparison.group ? { group: comparison.group } : {},
     ),
   /**
-   * The modules a diff of this comparison mounts with, for a page whose reader is about to
-   * open it (a pull request's page before Changes): diff-view-file.js and diff-type-filter.js,
-   * which `render` imports on demand and awaits before it draws. Opened with the diff, they
-   * were two local requests after the key, 7 to 25 ms of it the diff's whole wait, serial
-   * with the mount (docs/dev-workflow.md, Asset Loading Tiers). Nothing is read from the
-   * server; each import is the one `render` would make, so it finds the module in hand. A
-   * failure is `render`'s to report when it asks again.
+   * The modules a diff of this comparison or commit revision mounts with, for a page whose
+   * reader is about to open it (a pull request's page before Changes, or the Commits tab
+   * while a commit's comparison is in flight): changed-files-tree, diff-view-file.js (when
+   * the page has file controls), and diff-type-filter.js, which `render` imports on demand
+   * and awaits before it draws. Opened with the diff, they were local requests after the
+   * key, 7 to 25 ms of it the diff's whole wait, serial with the mount
+   * (docs/dev-workflow.md, Asset Loading Tiers). Nothing is read from the server; each import
+   * is the one `render` would make, so it finds the module in hand. A failure is `render`'s
+   * to report when it asks again.
    *
-   * @param {Comparison} comparison
-   * @returns {void}
+   * @param {Comparison | {revision: string}} [target]
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<unknown>}
    */
-  preloadChanges: (comparison) => {
-    viewFileOpener(comparison, undefined).catch(() => {});
-    typeFilterModule(comparisonKey(comparison), undefined)?.catch(() => {});
+  preloadChanges: (target, signal) => {
+    const isComparison = target !== undefined && "left" in target;
+    const comparison = isComparison ? target : undefined;
+    const revision = isComparison ? undefined : target?.revision;
+    const key = isComparison ? comparisonKey(target) : (revision ?? "");
+    void changedFilesTree();
+    void viewFileOpener(comparison, revision).catch(() => {});
+    void import("./diff-summary.js").catch(() => {});
+    void import("./diff-markdown.js").catch(() => {});
+    if (key) {
+      void typeFilterModule(key, undefined)?.catch(() => {});
+      if (
+        !isComparison &&
+        typeof revision === "string" &&
+        revision &&
+        !signal?.aborted &&
+        typeof mb.filterControls?.typeMenu === "object"
+      ) {
+        return fetchComparison(key, signal === undefined ? undefined : { signal }, undefined, {
+          view: "types",
+        }).catch(() => {});
+      }
+    }
+    return Promise.resolve();
   },
   /**
-   * A comparison's File type counts, the route's `view=types` answer at the address
-   * `prefetch` asks, for a page that decides what to offer by them: a pull request's page
-   * shows its Docs tab only where the comparison changes a document.
+   * A comparison's or commit revision's File type counts, the route's `view=types` answer
+   * at the address `prefetch` asks, for a page that decides what to offer by them: a pull
+   * request's page shows its Docs tab only where the comparison changes a document, and the
+   * Commits panel can prefetch or cancel it on preemption.
    *
-   * @param {Comparison} comparison
+   * @param {Comparison | {revision: string}} comparison
    * @param {AbortSignal} [signal]
    * @returns {Promise<unknown>}
    */
   typeCounts: (comparison, signal) =>
-    fetchComparison(
-      comparisonKey(comparison),
-      signal === undefined ? undefined : { signal },
-      undefined,
-      { view: "types" },
-    ),
+    "left" in comparison
+      ? fetchComparison(
+          comparisonKey(comparison),
+          signal === undefined ? undefined : { signal },
+          undefined,
+          { view: "types" },
+        )
+      : fetchComparison(
+          comparison.revision,
+          signal === undefined ? undefined : { signal },
+          undefined,
+          { view: "types" },
+        ),
   /**
    * The first screen's Markdown projections of a comparison a page shows, asked for while
    * the reader is still on another tab, for the comparison *raw* is the answer to. Nothing
@@ -1165,7 +1220,7 @@ const diffView = {
    *
    * @param {HTMLElement} slot
    * @param {{raw: unknown, openFile: (path: string) => void}} ctx
-   * @returns {Promise<{dispose: () => void} | null>}
+   * @returns {Promise<{suspend: () => void, resume: () => void, dispose: () => void} | null>}
    */
   summary: async (slot, ctx) => {
     const result = validateManifest(ctx.raw);

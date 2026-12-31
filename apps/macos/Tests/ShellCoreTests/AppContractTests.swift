@@ -151,7 +151,9 @@ nonisolated enum ContractGolden {
         "cache-sources/none", "cache-sources/held", "cache-sources/batch",
         "cache-sources-future-format",
         "event-log/found", "event-log/empty",
-        "doctor/clean", "doctor/offline", "doctor/as-the-app", "acquire/in-terminal",
+        "font-pull-all",
+        "doctor/clean", "doctor/offline", "doctor/as-the-app",
+        "acquire/in-terminal", "help/in-terminal", "open-with-destination/in-terminal",
     ]
 
     @Test func everyScenarioOfTheGoldenIsReadHere() {
@@ -226,6 +228,12 @@ nonisolated enum ContractGolden {
         #expect(listed.plugins.first { $0.name == "agents" }?.requires == ["structured"])
         #expect(listed.plugins.first { $0.name == "sqlite" }?.requires == ["table"])
         #expect(listed.plugins.first { $0.name == "fsqlite" }?.requires == ["sqlite", "table"])
+        let codePlugin = try #require(listed.plugins.first { $0.name == "code-analysis" })
+        #expect(!codePlugin.isEnabled)
+        #expect(codePlugin.availabilitySummary == ContractGolden.text)
+        #expect(codePlugin.remedy == PluginInventory.Remedy(
+            text: ContractGolden.text, command: ContractGolden.text, url: ContractGolden.text))
+        #expect(listed.disabledCount == 1)
         #expect(listed.errors.isEmpty)
         #expect(listed.builtinPluginsDirectory == URL(
             filePath: "/selected/metabrowser/builtin_plugins", directoryHint: .isDirectory))
@@ -499,6 +507,27 @@ nonisolated enum ContractGolden {
             URL(filePath: ContractGolden.sandbox + "/quiet-state/events", directoryHint: .isDirectory)))
     }
 
+    // MARK: - Font Cache Warmup
+
+    @Test func fontWarmupPullsCuratedFontsetsWithDeclaredArguments() throws {
+        let pull = try block("font-pull-all")
+        let setup = RuntimeSetup(
+            runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .chosen),
+            tools: ToolPaths())
+        let spec = FontWarmup.spec(
+            setup: setup,
+            inherited: [
+                "HOME": "\(ContractGolden.sandbox)/home",
+                "METABROWSER_CACHE_DIR": "\(ContractGolden.sandbox)/ignored-cache",
+            ])
+        #expect(spec.executable == "/opt/metab")
+        #expect(spec.arguments == pull.words)
+        #expect(spec.environment["HOME"] == "\(ContractGolden.sandbox)/home")
+        #expect(spec.environment["METABROWSER_CACHE_DIR"] == nil)
+        #expect(pull.words == FontWarmup.arguments)
+        #expect(pull.result.succeeded)
+    }
+
     // MARK: - Check Setup
 
     /// Help > Check Setup… runs the doctor as `DoctorRun.spec` writes it, naming this
@@ -511,7 +540,7 @@ nonisolated enum ContractGolden {
                 runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .chosen),
                 tools: ToolPaths()),
             inherited: [:], appBundle: bundle)
-        let ids = ["plugins", "open_in", "metab", "git", "config", "cache", "event_log", "github"]
+        let ids = ["plugins", "open_in", "metab", "git", "config", "cache", "fonts", "event_log", "fdu", "github"]
 
         let clean = try block("doctor/clean")
         #expect(clean.words == spec.arguments)
@@ -531,6 +560,9 @@ nonisolated enum ContractGolden {
         }
         #expect(offlineReport.ok && offlineReport.hasChecks)
         #expect(offlineReport.rows.map(\.id) == ids)
+        let fduRow = try #require(offlineReport.rows.first { $0.id == "fdu" })
+        #expect(fduRow.state == .info)
+        #expect(fduRow.remedy == DoctorReport.Remedy(text: ContractGolden.text, command: ContractGolden.text))
         #expect(offlineReport.rows.last?.state == .info)
         #expect(offlineReport.attentionRows.isEmpty)
 
@@ -543,7 +575,7 @@ nonisolated enum ContractGolden {
         }
         #expect(!found.ok && found.hasChecks)
         #expect(found.rows.map(\.id) == ids)
-        #expect(found.rows.map(\.state) == [.ok, .ok, .warning, .ok, .ok, .problem, .ok, .warning])
+        #expect(found.rows.map(\.state) == [.ok, .ok, .warning, .ok, .ok, .problem, .warning, .ok, .ok, .warning])
         let fixes = Dictionary(uniqueKeysWithValues: found.rows.map { ($0.id, $0.remedy) })
         let step = DoctorReport.Remedy(text: ContractGolden.text, command: ContractGolden.text)
         #expect(fixes["metab"] == DoctorReport.Remedy(
@@ -556,13 +588,29 @@ nonisolated enum ContractGolden {
 
     // MARK: - Shown, not read
 
-    /// The app reads nothing of this: the status view shows the clone command for a person
-    /// to run.
+    /// The app reads nothing of these: the status view and CLI Setup agent instructions
+    /// show commands for a person or coding agent to run in Terminal.
     @Test func whatTheAppOnlyShowsIsNotRecorded() throws {
         let acquire = try block("acquire/in-terminal")
         #expect(acquire.stdout == [ContractGolden.shown])
         let failure = GitHubFailure(kind: .network, state: "timed_out", message: "", repository: demo)
         #expect(failure.steps.map(\.command)
             == ["metab " + (Array(acquire.words.prefix(1)) + [demo.absoluteString]).joined(separator: " ")])
+
+        let help = try block("help/in-terminal")
+        #expect(help.stdout == [ContractGolden.shown])
+        let openWithDestination = try block("open-with-destination/in-terminal")
+        #expect(openWithDestination.stdout == [ContractGolden.shown])
+        let app = AppIdentity(infoDictionary: [
+            "CFBundleName": "Metabrowser",
+            "CFBundleShortVersionString": "0.2.0",
+            AppIdentity.variantKey: "release",
+        ])
+        let instructions = SetupGuide(
+            tried: [], binDirectory: "/Volumes/Home/.local/bin", home: "/Volumes/Home"
+        ).agentInstructions(app: app)
+        #expect(instructions.contains("metab " + help.words.joined(separator: " ")))
+        #expect(instructions.contains("--open-in"))
+        #expect(openWithDestination.words.contains("--open-in"))
     }
 }

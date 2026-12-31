@@ -805,6 +805,650 @@ for (const name of [
     String(detachedScroller.scrollTop),
   );
 
+  // ── mountInfiniteScrollSentinel (Automatic Scroll-Driven Pagination) ───────────
+  {
+    const { FakeElement } = require("./pulls-test-dom.js");
+    const makeDom = () => {
+      const domDoc = {
+        defaultView: null,
+        createElement(tag) {
+          const el = new FakeElement(tag);
+          el.ownerDocument = domDoc;
+          el.scrollTop = 0;
+          el.clientHeight = 0;
+          el.scrollHeight = 0;
+          const listenerMap = new Map();
+          el.addEventListener = (type, fn) => {
+            let set = listenerMap.get(type);
+            if (!set) {
+              set = new Set();
+              listenerMap.set(type, set);
+            }
+            set.add(fn);
+            el.listeners.set(type, fn);
+          };
+          el.removeEventListener = (type, fn) => {
+            listenerMap.get(type)?.delete(fn);
+          };
+          el.dispatch = (type) => {
+            for (const fn of [...(listenerMap.get(type) ?? [])]) {
+              fn({ type, target: el });
+            }
+          };
+          el.listenerCount = (type) => listenerMap.get(type)?.size ?? 0;
+          return el;
+        },
+        createTextNode(text) {
+          return String(text);
+        },
+      };
+      domDoc.body = domDoc.createElement("body");
+      return domDoc;
+    };
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 6; i += 1) {
+        await Promise.resolve();
+      }
+    };
+
+    // 1. IntersectionObserver lookahead, compact rootMargin, persistent spinner, error Retry pause, & disposal.
+    const ioInstances = [];
+    class MockIntersectionObserver {
+      constructor(callback, options) {
+        this.callback = callback;
+        this.options = options;
+        this.observed = [];
+        this.observeCalls = 0;
+        this.disconnected = false;
+        ioInstances.push(this);
+      }
+      observe(target) {
+        this.observeCalls += 1;
+        this.observed.push(target);
+      }
+      disconnect() {
+        this.disconnected = true;
+        this.observed = [];
+      }
+      fire(isIntersecting) {
+        this.callback([{ isIntersecting }]);
+      }
+    }
+
+    const ioDoc = makeDom();
+    const ioSandbox = createSdkSandbox({
+      document: ioDoc,
+      IntersectionObserver: MockIntersectionObserver,
+    });
+    ioDoc.defaultView = ioSandbox;
+    const scrollerEl = ioDoc.createElement("div");
+    const hostEl = ioDoc.createElement("div");
+    scrollerEl.append(hostEl);
+    ioDoc.body.append(scrollerEl);
+
+    let canMore = true;
+    let loading = false;
+    let errorMsg = null;
+    let loadCalls = 0;
+    let retryCalls = 0;
+    const abortCtrl = new AbortController();
+
+    const handle = ioSandbox.metabrowser.mountInfiniteScrollSentinel(hostEl, {
+      scroller: scrollerEl,
+      label: "Loading more rows",
+      canLoadMore: () => canMore,
+      isLoading: () => loading,
+      hasError: () => errorMsg !== null,
+      errorMessage: () => errorMsg,
+      onLoadMore() {
+        loadCalls += 1;
+        loading = true;
+        handle.sync();
+      },
+      onRetry() {
+        retryCalls += 1;
+        errorMsg = null;
+        loading = true;
+        handle.sync();
+      },
+      signal: abortCtrl.signal,
+      doc: ioDoc,
+    });
+
+    const io = ioInstances.at(-1);
+    check(
+      "mountInfiniteScrollSentinel configures default 400px lookahead IO rooted at scroller",
+      io?.options?.root === scrollerEl && io?.options?.rootMargin === "0px 0px 400px 0px",
+      `rootMatch=${io?.options?.root === scrollerEl} rootMargin=${io?.options?.rootMargin}`,
+    );
+    check(
+      "mountInfiniteScrollSentinel starts ready with hidden spinner and no error",
+      handle.element.hidden === false &&
+        handle.element.dataset.state === "ready" &&
+        handle.element.childNodes[0].hidden === true &&
+        handle.element.childNodes[1].hidden === true,
+    );
+    const spinnerNode = handle.element.childNodes[0];
+
+    // Non-intersecting callback does not trigger.
+    io.fire(false);
+    check("non-intersecting IO callback does not trigger load", loadCalls === 0);
+
+    // Entering lookahead band triggers once and shows persistent spinner.
+    io.fire(true);
+    io.fire(true);
+    check(
+      "intersecting IO callback triggers once while loading and keeps spinner node identity",
+      loadCalls === 1 &&
+        handle.element.dataset.state === "loading" &&
+        handle.element.childNodes[0] === spinnerNode &&
+        spinnerNode.hidden === false &&
+        spinnerNode.getAttribute("aria-label") === "Loading more rows",
+    );
+
+    // Finishing load transitions loading -> ready and re-observes for short-viewport recheck.
+    const observesBeforeFinish = io.observeCalls;
+    loading = false;
+    handle.sync();
+    await flushMicrotasks();
+    check(
+      "finishing load returns to ready and re-observes sentinel for short-viewport check",
+      handle.element.dataset.state === "ready" &&
+        spinnerNode.hidden === true &&
+        io.observeCalls > observesBeforeFinish,
+    );
+
+    // Error state pauses auto-load and renders inline Retry button.
+    errorMsg = "Network hiccup.";
+    handle.sync();
+    io.fire(true);
+    const retryBtn = (function findButton(node) {
+      if (node.localName === "button") {
+        return node;
+      }
+      for (const child of node.childNodes ?? []) {
+        if (typeof child === "object" && child !== null) {
+          const found = findButton(child);
+          if (found) {
+            return found;
+          }
+        }
+      }
+      return null;
+    })(handle.element.childNodes[1]);
+    check(
+      "error state pauses automatic loads and renders inline Retry button",
+      loadCalls === 1 &&
+        handle.element.dataset.state === "error" &&
+        handle.element.childNodes[1].hidden === false &&
+        handle.element.childNodes[1].textContent.includes("Network hiccup.") &&
+        retryBtn?.textContent === "Retry",
+    );
+
+    // Clicking Retry invokes onRetry and returns to loading state.
+    retryBtn.listeners.get("click")();
+    check(
+      "clicking Retry invokes onRetry and resumes loading",
+      retryCalls === 1 && handle.element.dataset.state === "loading",
+    );
+
+    // Exhausting pages hides sentinel cleanly.
+    loading = false;
+    canMore = false;
+    handle.sync();
+    check(
+      "sentinel hides when no more pages remain",
+      handle.element.hidden === true && handle.element.dataset.state === "idle",
+    );
+
+    // Signal abort disposes observer and removes sentinel node.
+    abortCtrl.abort();
+    canMore = true;
+    io.fire(true);
+    check(
+      "AbortSignal disposal disconnects IO, removes sentinel, and ignores late callbacks",
+      io.disconnected === true && hostEl.childNodes.length === 0 && loadCalls === 1,
+    );
+
+    // 2. Fallback geometry mode (no IntersectionObserver): short-viewport refill + scroll lookahead.
+    const fbDoc = makeDom();
+    const fbSandbox = createSdkSandbox({ document: fbDoc });
+    fbDoc.defaultView = fbSandbox;
+    const fbScroller = fbDoc.createElement("div");
+    fbScroller.clientHeight = 900;
+    fbScroller.scrollHeight = 400;
+    fbScroller.scrollTop = 0;
+    const fbHost = fbDoc.createElement("div");
+    fbScroller.append(fbHost);
+    fbDoc.body.append(fbScroller);
+
+    let fbPages = 1;
+    let fbLoading = false;
+    const fbHandle = fbSandbox.metabrowser.mountInfiniteScrollSentinel(fbHost, {
+      scroller: fbScroller,
+      label: "Loading more entries",
+      rootMargin: "0px 0px 160px 0px",
+      canLoadMore: () => fbPages < 5,
+      isLoading: () => fbLoading,
+      onLoadMore() {
+        fbLoading = true;
+        fbHandle.sync();
+        fbPages += 1;
+        fbScroller.scrollHeight = fbPages === 2 ? 750 : fbPages === 3 ? 2200 : 3000;
+        fbLoading = false;
+        fbHandle.sync();
+      },
+      doc: fbDoc,
+    });
+    await flushMicrotasks();
+    check(
+      "short-viewport refill auto-fetches until content overflows scroller + lookahead",
+      fbPages === 3,
+      `fbPages=${fbPages} scrollHeight=${fbScroller.scrollHeight}`,
+    );
+
+    // Scrolling above lookahead (2200 - (500 + 900) = 800 > 160) does not trigger.
+    fbScroller.scrollTop = 500;
+    fbScroller.dispatch("scroll");
+    await flushMicrotasks();
+    check("scroll outside lookahead does not trigger load", fbPages === 3, `fbPages=${fbPages}`);
+
+    // Scrolling inside 160px lookahead (2200 - (1200 + 900) = 100 <= 160) triggers page 4.
+    fbScroller.scrollTop = 1200;
+    fbScroller.dispatch("scroll");
+    await flushMicrotasks();
+    check(
+      "scroll inside compact 160px lookahead triggers next page",
+      fbPages === 4,
+      `fbPages=${fbPages}`,
+    );
+
+    // Disposal removes fallback scroll listener cleanly.
+    fbHandle.dispose();
+    check(
+      "dispose removes fallback scroll listener cleanly",
+      fbScroller.listenerCount("scroll") === 0 && fbHost.childNodes.length === 0,
+    );
+
+    // 3. Zero-geometry fake DOM (clientHeight=0, scrollHeight=0) never spuriously auto-loads on sync().
+    const zeroDoc = makeDom();
+    const zeroSandbox = createSdkSandbox({ document: zeroDoc });
+    zeroDoc.defaultView = zeroSandbox;
+    const zeroScroller = zeroDoc.createElement("div");
+    const zeroHost = zeroDoc.createElement("div");
+    zeroScroller.append(zeroHost);
+    zeroDoc.body.append(zeroScroller);
+    let zeroLoads = 0;
+    const zeroHandle = zeroSandbox.metabrowser.mountInfiniteScrollSentinel(zeroHost, {
+      scroller: zeroScroller,
+      label: "Loading more items",
+      canLoadMore: () => true,
+      isLoading: () => false,
+      onLoadMore() {
+        zeroLoads += 1;
+      },
+      doc: zeroDoc,
+    });
+    await flushMicrotasks();
+    check(
+      "zero-geometry hidden/fake scroller does not spuriously auto-load on mount/sync",
+      zeroLoads === 0,
+      `zeroLoads=${zeroLoads}`,
+    );
+    zeroHandle.check();
+    check(
+      "explicit check() advances pagination in minimal zero-geometry harnesses",
+      zeroLoads === 1,
+      `zeroLoads=${zeroLoads}`,
+    );
+    zeroHandle.dispose();
+
+    // 3b. Zero-progress / early-return auto-loads pause instead of looping unboundedly (A2),
+    // unexpected rejections surface error even with custom hasError (A2), Retry invokes once (A6),
+    // and CSS-hidden inactive tabs (`style.display = "none"`) do not fetch on scroll (A7).
+    {
+      const guardDoc = makeDom();
+      const guardSandbox = createSdkSandbox({ document: guardDoc });
+      guardDoc.defaultView = guardSandbox;
+      const guardScroller = guardDoc.createElement("div");
+      guardScroller.clientHeight = 500;
+      guardScroller.scrollHeight = 520;
+      guardScroller.scrollTop = 20;
+      const guardHost = guardDoc.createElement("div");
+      guardScroller.append(guardHost);
+      guardDoc.body.append(guardScroller);
+
+      let earlyCalls = 0;
+      const earlyHandle = guardSandbox.metabrowser.mountInfiniteScrollSentinel(guardHost, {
+        scroller: guardScroller,
+        label: "Loading more rows",
+        canLoadMore: () => true,
+        isLoading: () => false,
+        async onLoadMore() {
+          earlyCalls += 1;
+          // Early return without height growth or loading state.
+        },
+        doc: guardDoc,
+      });
+      await flushMicrotasks();
+      await flushMicrotasks();
+      await flushMicrotasks();
+      check(
+        "early-return zero-progress onLoadMore pauses after one call instead of looping",
+        earlyCalls === 1,
+        `earlyCalls=${earlyCalls}`,
+      );
+      earlyHandle.dispose();
+
+      // Unexpected rejection with custom hasError pauses auto-loading in error state.
+      const errHost = guardDoc.createElement("div");
+      guardScroller.append(errHost);
+      let rejectCalls = 0;
+      let retryCalls = 0;
+      const errHandle = guardSandbox.metabrowser.mountInfiniteScrollSentinel(errHost, {
+        scroller: guardScroller,
+        label: "Loading more rows",
+        canLoadMore: () => true,
+        isLoading: () => false,
+        hasError: () => false,
+        onLoadMore() {
+          rejectCalls += 1;
+          return Promise.reject(new Error("boom"));
+        },
+        onRetry() {
+          retryCalls += 1;
+        },
+        doc: guardDoc,
+      });
+      await flushMicrotasks();
+      await flushMicrotasks();
+      check(
+        "unexpected rejection enters error state even when hasError is provided",
+        rejectCalls === 1 && errHandle.element.dataset.state === "error",
+        `rejectCalls=${rejectCalls} state=${errHandle.element.dataset.state}`,
+      );
+      const findRetry = (node) => {
+        if (node?.tagName === "BUTTON") {
+          return node;
+        }
+        for (const c of node?.childNodes ?? []) {
+          const hit = findRetry(c);
+          if (hit) {
+            return hit;
+          }
+        }
+        return null;
+      };
+      findRetry(errHandle.element)?.listeners?.get("click")?.();
+      await flushMicrotasks();
+      check(
+        "Retry with void onRetry does not trigger duplicate onLoadMore",
+        retryCalls === 1 && rejectCalls === 1,
+        `retryCalls=${retryCalls} rejectCalls=${rejectCalls}`,
+      );
+      errHandle.dispose();
+
+      // Inactive folder tab hidden via style.display = "none" does not load on scroll.
+      const hiddenTab = guardDoc.createElement("div");
+      hiddenTab.style.display = "none";
+      const hiddenHost = guardDoc.createElement("div");
+      hiddenTab.append(hiddenHost);
+      guardScroller.append(hiddenTab);
+      let hiddenLoads = 0;
+      const hiddenHandle = guardSandbox.metabrowser.mountInfiniteScrollSentinel(hiddenHost, {
+        scroller: guardScroller,
+        label: "Loading hidden tab",
+        canLoadMore: () => true,
+        isLoading: () => false,
+        onLoadMore() {
+          hiddenLoads += 1;
+        },
+        doc: guardDoc,
+      });
+      guardScroller.dispatch("scroll");
+      await flushMicrotasks();
+      check(
+        "style.display=none inactive tab sentinel ignores scroll events",
+        hiddenLoads === 0,
+        `hiddenLoads=${hiddenLoads}`,
+      );
+      hiddenHandle.dispose();
+    }
+
+    // 4. agents/session.js automatic scroll-driven pagination (auto-load, error Retry pause, completion, dispose).
+    const { pathToFileURL } = require("node:url");
+    const agentDoc = makeDom();
+    const origDocument = globalThis.document;
+    const origWindow = globalThis.window;
+    const agentIoByTarget = new Map();
+    class AgentMockIO {
+      constructor(callback) {
+        this.callback = callback;
+        this.targets = new Set();
+      }
+      observe(target) {
+        this.targets.add(target);
+        agentIoByTarget.set(target, this);
+      }
+      disconnect() {
+        for (const t of this.targets) {
+          if (agentIoByTarget.get(t) === this) {
+            agentIoByTarget.delete(t);
+          }
+        }
+        this.targets.clear();
+      }
+      fire(isIntersecting) {
+        this.callback([{ isIntersecting }]);
+      }
+    }
+    const agentSandbox = createSdkSandbox({
+      document: agentDoc,
+      IntersectionObserver: AgentMockIO,
+    });
+    agentDoc.defaultView = agentSandbox;
+    const baseCreateElement = agentDoc.createElement.bind(agentDoc);
+    const makeRichEl = (tag) => {
+      const el = baseCreateElement(tag);
+      el._html = "";
+      Object.defineProperty(el, "innerHTML", {
+        get() {
+          return el._html;
+        },
+        set(val) {
+          el._html = String(val);
+          el.childNodes = [];
+          if (el._html.includes("agents-more")) {
+            for (const cls of [
+              "agents-session-header",
+              "agents-event-filter",
+              "agents-loading",
+              "agents-empty",
+              "agents-events",
+              "agents-events-note",
+              "agents-more",
+            ]) {
+              const child = makeRichEl(cls === "agents-events" ? "ol" : "div");
+              child.className = cls;
+              if (cls === "agents-more" || cls === "agents-empty" || cls === "agents-events-note") {
+                child.hidden = true;
+              }
+              el.append(child);
+            }
+          }
+        },
+      });
+      el.insertAdjacentHTML = (_pos, html) => {
+        const matches = String(html).match(/<li\b/g) ?? [];
+        for (let i = 0; i < matches.length; i += 1) {
+          el.append(makeRichEl("li"));
+        }
+      };
+      Object.defineProperty(el, "childElementCount", {
+        get() {
+          return el.childNodes.length;
+        },
+      });
+      el.querySelector = (sel) => {
+        const cls = sel.startsWith(".") ? sel.slice(1) : sel;
+        const walk = (node) => {
+          for (const child of node.childNodes ?? []) {
+            if (child?.classes?.has?.(cls)) {
+              return child;
+            }
+            const nested = walk(child);
+            if (nested) {
+              return nested;
+            }
+          }
+          return null;
+        };
+        return walk(el);
+      };
+      return el;
+    };
+    agentDoc.createElement = makeRichEl;
+    agentDoc.head = makeRichEl("head");
+    const origHeadAppend = agentDoc.head.append.bind(agentDoc.head);
+    agentDoc.head.append = (...nodes) => {
+      origHeadAppend(...nodes);
+      for (const n of nodes) {
+        if (n?.localName === "link") {
+          Promise.resolve().then(() => n.dispatch?.("load"));
+        }
+      }
+    };
+    agentDoc.getElementById = () => ({});
+    agentDoc.body = makeRichEl("body");
+    globalThis.document = agentDoc;
+    globalThis.window = {
+      location: { origin: "http://localhost" },
+      setTimeout,
+      clearTimeout,
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    try {
+      const sessionMod = await import(
+        pathToFileURL(path.join(repoRoot, "src/metabrowser/builtin_plugins/agents/session.js")).href
+      );
+      const container = makeRichEl("div");
+      container.id = "preview-pane";
+      agentDoc.body.append(container);
+      const requestedCursors = [];
+      let failCursor20 = true;
+      const agentMb = {
+        ...agentSandbox.metabrowser,
+        escapeHtml: (s) => String(s),
+        formatInteger: (n) => String(n),
+        formatSize: (n) => `${n} B`,
+        ageLabelHtml: () => "1m ago",
+        moduleUrl: (_p, rel) => `/${rel}`,
+        async fetchPluginData(_plugin, route, params) {
+          if (route === "records") {
+            requestedCursors.push(params.cursor);
+            if (params.cursor === 0) {
+              return {
+                events: [
+                  { locator: "s:1", timestamp: 1, kind: "prompt", summary: "p1", replay: false },
+                  { locator: "s:2", timestamp: 2, kind: "reply", summary: "r1", replay: false },
+                ],
+                next_cursor: 20,
+                truncated: false,
+              };
+            }
+            if (params.cursor === 20 && failCursor20) {
+              failCursor20 = false;
+              throw Object.assign(new Error("boom"), {
+                payload: { error: "Temporary read error." },
+              });
+            }
+            return {
+              events: [
+                { locator: "s:3", timestamp: 3, kind: "reply", summary: "r2", replay: false },
+              ],
+              next_cursor: null,
+              truncated: false,
+            };
+          }
+          throw new Error(`unexpected route ${route}`);
+        },
+      };
+      const sessionHandle = sessionMod.mountSession(
+        container,
+        { path: "s.jsonl", kind: "agent-log" },
+        agentMb,
+        false,
+      );
+      await sessionHandle.ready;
+      await flushMicrotasks();
+
+      const moreHost = container.querySelector(".agents-more");
+      const agentSentinel = moreHost?.querySelector(".mb-infinite-scroll-sentinel");
+      const agentList = container.querySelector(".agents-events");
+      check(
+        "agents/session.js mounts infinite-scroll sentinel with no manual button after page 1",
+        agentList?.childElementCount === 2 &&
+          moreHost?.hidden === false &&
+          agentSentinel?.dataset?.state === "ready" &&
+          !moreHost.textContent.includes("Load more"),
+      );
+
+      // Intersecting triggers page 2 (which fails once -> error state with Retry).
+      agentIoByTarget.get(agentSentinel)?.fire(true);
+      await flushMicrotasks();
+      await new Promise((r) => setImmediate(r));
+      await flushMicrotasks();
+      check(
+        "agents/session.js enters error state with Retry on page 2 failure and pauses auto-load",
+        agentSentinel?.dataset?.state === "error" &&
+          agentSentinel.textContent.includes("Temporary read error.") &&
+          requestedCursors.join(",") === "0,20",
+        `state=${agentSentinel?.dataset?.state} cursors=${requestedCursors}`,
+      );
+
+      // Re-intersecting while errored does NOT loop.
+      agentIoByTarget.get(agentSentinel)?.fire(true);
+      await flushMicrotasks();
+      check(
+        "agents/session.js stays paused while errored",
+        requestedCursors.length === 2,
+        `cursors=${requestedCursors}`,
+      );
+
+      // Clicking Retry loads page 2 cleanly and hides sentinel when next_cursor === null.
+      const agentRetryBtn = (function findBtn(node) {
+        if (node?.localName === "button") {
+          return node;
+        }
+        for (const child of node?.childNodes ?? []) {
+          const found = findBtn(child);
+          if (found) {
+            return found;
+          }
+        }
+        return null;
+      })(agentSentinel);
+      agentRetryBtn?.listeners?.get("click")?.();
+      await flushMicrotasks();
+      await new Promise((r) => setImmediate(r));
+      await flushMicrotasks();
+      check(
+        "agents/session.js Retry appends final page and hides sentinel at end",
+        agentList?.childElementCount === 3 &&
+          moreHost?.hidden === true &&
+          agentSentinel?.hidden === true &&
+          agentSentinel?.dataset?.state === "idle",
+        `count=${agentList?.childElementCount} hidden=${moreHost?.hidden} state=${agentSentinel?.dataset?.state}`,
+      );
+
+      sessionHandle.dispose();
+    } finally {
+      globalThis.document = origDocument;
+      globalThis.window = origWindow;
+    }
+  }
+
   if (failures.length) {
     console.error(`browser primitives FAILURES:\n- ${failures.join("\n- ")}`);
     process.exit(1);

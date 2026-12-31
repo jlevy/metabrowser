@@ -10,6 +10,7 @@ import { mountFileOverviewPanel } from "/plugin-static/folder/file-overview-pane
 import { createFolderRollupControls } from "/plugin-static/folder/rollup-controls.js";
 import { createFolderRollupProjectionPool } from "/plugin-static/folder/rollup-projection.js";
 import { mountPullPage } from "/plugin-static/github/pull-page.js";
+import { renderFontMatrixTab } from "./matrix.js";
 
 const config = window.PLAYGROUND_CONFIG;
 const mb = window.metabrowser;
@@ -109,9 +110,43 @@ async function renderOverviewTab(panel) {
     `    <div class="pg-nav-box" id="pg-nav-preview"><p class="pg-muted-note" style="padding:10px">Loading commits…</p></div>` +
     `  </div>` +
     `  <div class="pg-card">` +
-    `    <h3 class="pg-card-title">Commit Message &amp; Inline Monospace Scale Check</h3>` +
+    `    <h3 class="pg-card-title">Commit Message, Optical A/s Alignment &amp; Inline Monospace Check</h3>` +
+    `    <div class="pg-caps-strip" aria-label="All-caps label scale preview">` +
+    `      <span class="pg-caps-item is-active">Files</span>` +
+    `      <span class="pg-caps-item">Commits</span>` +
+    `      <span class="pg-caps-item">Pulls</span>` +
+    `      <span class="pg-caps-item">Contents</span>` +
+    `      <span class="pg-caps-item">Overview</span>` +
+    `    </div>` +
+    `    <div class="pg-optical-strip" aria-label="Sans, Serif, and Mono A/s baseline comparison">` +
+    `      <span class="pg-optical-sample"><span class="pg-optical-tag">Sans</span><span class="pg-optical-sans">AAss Hamburge</span></span>` +
+    `      <span class="pg-optical-sample"><span class="pg-optical-tag">Serif</span><span class="pg-optical-serif">AAss Hamburge</span></span>` +
+    `      <span class="pg-optical-sample"><span class="pg-optical-tag">Mono</span><span class="pg-optical-mono">AAss 0123</span></span>` +
+    `    </div>` +
+    `    <div class="pg-numeral-strip" aria-label="Sans numeral stem, zero style, and tabular alignment comparison">` +
+    `      <div class="pg-numeral-main">` +
+    `        <div class="pg-numeral-stem"><span class="pg-optical-tag">0–9</span>HOno 0123456789</div>` +
+    `        <div class="pg-numeral-prose">Released v2.4.0 on 2026-12-29: 1,234.56 MB, 98.7%, 04:05:09, #1284</div>` +
+    `        <div class="pg-numeral-weights">` +
+    `          <span class="pg-num-light">L: 0123456789</span>` +
+    `          <span class="pg-num-med">M: 1,234.56 MB</span>` +
+    `          <span class="pg-num-bold">B: 1,234.56 MB</span>` +
+    `          <em>It: v2.4.0 (#1284)</em>` +
+    `        </div>` +
+    `      </div>` +
+    `      <div class="pg-numeral-tnum" aria-label="Tabular column bold-shift check">` +
+    `        <div>1,234.56 MB</div>` +
+    `        <div class="pg-num-med">8,901.20 MB</div>` +
+    `        <div class="pg-num-bold">10,135.76 MB</div>` +
+    `      </div>` +
+    `    </div>` +
     `    <div class="chrome-prose metabrowser-kpress-host"><article class="kpress pg-inline-prose"><div class="kpress-prose">` +
     `      <p>Commit <code class="git-commit-sha">c2fd743</code> updates <code>filter-controls.js</code> and <code>--scrollbar-width</code> so inline code aligns optically with enclosing prose (compare <code>1ex</code> ratios in the bar above).</p>` +
+    `      <div class="pg-wrap-stress-head">` +
+    `        <span class="pg-wrap-stress-label">Wrapped inline code in UI Sans (340px)</span>` +
+    `        <span class="file-header-badge file-header-badge-compact" id="pg-wrap-gap-chrome">gap —</span>` +
+    `      </div>` +
+    `      <p class="pg-wrap-stress-box" id="pg-wrap-stress-chrome">Check <code>prose_line_height</code> beside <code>--label-caps-scale</code> and <code>mono_regular</code> plus <code>padding-block</code> across consecutive wrapped lines with <code>font-size-adjust</code> and <code>size-adjust</code> tokens.</p>` +
     `      <pre class="kpress-code"><code class="hljs">${highlightCode('def verify_optical_scale(prose_ex: float, mono_ex: float) -> bool:\n    return 0.90 <= (mono_ex / prose_ex) <= 1.05  # == != => -> <= >=', "python")}</code></pre>` +
     `      <p>Toggle <strong>Ligatures On</strong> to inspect <code>-&gt;</code>, <code>=&gt;</code>, <code>!==</code>, and <code>&lt;=</code> on Fira Code, JetBrains Mono, or Google Sans Code.</p>` +
     `    </div></article></div>` +
@@ -202,6 +237,7 @@ async function renderOverviewTab(panel) {
     navBox.innerHTML =
       rows.join("") || `<p class="pg-muted-note pg-commit-row">No commits loaded.</p>`;
   }
+  tuner?.measureMetrics();
 }
 
 async function renderDocsTab(panel) {
@@ -216,10 +252,18 @@ async function renderDocsTab(panel) {
     `<div class="pg-card">` +
     `  <article class="kpress pg-specimen-prose"><div class="kpress-prose">` +
     `    <h1>Heading 1 — Typography Specimen</h1>` +
-    `    <h2>Heading 2 — Inline <code>code_scale</code> &amp; Variable Weight</h2>` +
-    `    <h3>Heading 3 — Document Reading Rhythm</h3>` +
-    `    <h4>Heading 4 — Dense Technical Notes</h4>` +
-    `    <p>The quick brown fox inspects <code>--app-mono</code>, <strong>bold emphasis</strong>, and <em>italic prose</em> inside KPress’s real stylesheet. Numbers <code>0123456789</code>, punctuation <code>{} [] () =&gt; !=</code>, and identifiers like <code>kpress_static_url("css/style-tokens.css")</code> test optical balance immediately.</p>` +
+    `    <h2>A2 · High — <code>mountRefMenu()</code> &amp; Variable Weight</h2>` +
+    `    <h3>Heading 3 — <code>parseTokens()</code> Reading Rhythm</h3>` +
+    `    <h4>Heading 4 — Dense Technical Notes (<code>--weight-medium</code>)</h4>` +
+    `    <h5>Heading 5 — Bold Prose Subheading with <code>mono_bold</code></h5>` +
+    `    <h6>Heading 6 — Italic Fine-Print Heading</h6>` +
+    `    <p><strong>Comparing Python <code>flock</code>-free locks too?</strong> Adjacent regular prose with <code>flock</code>, <strong>bold emphasis</strong>, <em>italic prose</em>, and inline numerals (v2.4.0 · 1,234.56 MB · 98.7% · 04:05:09 · #1284) inside KPress’s real stylesheet.</p>` +
+    `    <p>The quick brown fox inspects <code>--app-mono</code>, numbers <code>0123456789</code>, punctuation <code>{} [] () =&gt; !=</code>, and identifiers like <code>kpress_static_url("css/style-tokens.css")</code> to test optical balance immediately.</p>` +
+    `    <div class="pg-wrap-stress-head">` +
+    `      <span class="pg-wrap-stress-label">Wrapped inline code in Document Prose (toggles Serif / Sans)</span>` +
+    `      <span class="file-header-badge file-header-badge-compact" id="pg-wrap-gap-doc">gap —</span>` +
+    `    </div>` +
+    `    <p class="pg-wrap-stress-box" id="pg-wrap-stress-doc">Wrap <code>prose_line_height</code> beside <code>--kpress-line-height-normal</code> and <code>mono_regular</code> plus <code>padding-block</code> across consecutive lines with <code>font-size-adjust</code> and <code>size-adjust</code> tokens.</p>` +
     `    <blockquote><p>Blockquote prose paired with inline <code>--kpress-host-font-serif</code> and <code>--kpress-host-font-mono</code>.</p></blockquote>` +
     `    <pre class="kpress-code"><code class="hljs">${highlightCode('// Fenced code block specimen\nconst ratio = measureEx("mono") / measureEx("prose");\nif (ratio >= 0.92 && ratio <= 1.04) return "balanced";', "javascript")}</code></pre>` +
     `  </div></article>` +
@@ -238,6 +282,7 @@ async function renderDocsTab(panel) {
         `/api/kpress/render?path=${encodeURIComponent(docPath)}&view=document`,
       );
       host.innerHTML = data.html || `<p class="pg-muted-note">Empty render.</p>`;
+      void mb.kpressInitMath?.(host);
       tuner?.measureMetrics();
     } catch (err) {
       host.innerHTML = `<div class="notice notice-error">${esc(err.message)}</div>`;
@@ -741,6 +786,18 @@ function renderMonoCompareTab(panel) {
     });
   };
 
+  const proofFeaturesFor = (opt, isCurrent) => {
+    if (isCurrent) {
+      return "var(--font-mono-features, normal)";
+    }
+    const base =
+      tuner.state.ligatures === "on"
+        ? '"liga" 1, "clig" 1, "calt" 1, "dlig" 1'
+        : '"liga" 0, "calt" 0';
+    const extra = String(opt?.feature_settings || "").trim();
+    return extra && extra !== "normal" ? `${base}, ${extra}` : base;
+  };
+
   const paintGrid = () => {
     if (!grid) {
       return;
@@ -772,10 +829,13 @@ function renderMonoCompareTab(panel) {
         const weightBadge = tuner.describeFontWeights ? tuner.describeFontWeights(opt) : "";
         const isCurrent = tuner.state.mono === opt.id;
         const inlineHtml = showInlineProse
-          ? `<div class="pg-proof-prose-inline">In prose: inspect <code>filter-controls.js</code>, <code>--app-mono</code>, and <code>0O Il1| =&gt; !=</code> beside running text.</div>`
+          ? `<div class="pg-proof-prose-inline">In prose: inspect <code>filter-controls.js</code>, <strong><code>--app-mono</code></strong>, and <code>0O Il1| =&gt; !=</code> beside running text.</div>`
           : "";
+        const stretchStyle = opt.stretch ? `;--pg-proof-stretch:${esc(opt.stretch)}` : "";
+        const fvsStyle = opt.variation ? `;--pg-proof-fvs:${esc(opt.variation)}` : "";
+        const featuresStyle = `;--pg-proof-features:${esc(proofFeaturesFor(opt, isCurrent))}`;
         return (
-          `<section class="pg-proof-card" data-active-mono="${isCurrent}" style="--pg-proof-font:${esc(opt.stack)};--pg-proof-advance-scale:${advScale};--pg-proof-xheight-scale:${xhScale}">` +
+          `<section class="pg-proof-card" data-pg-card-id="${esc(opt.id)}" data-active-mono="${isCurrent}" style="--pg-proof-font:${esc(opt.stack)};--pg-proof-advance-scale:${advScale};--pg-proof-xheight-scale:${xhScale}${stretchStyle}${fvsStyle}${featuresStyle}">` +
           `  <div class="pg-proof-head">` +
           `    <div>` +
           `      <span class="pg-proof-title">${esc(opt.label)}</span> ` +
@@ -926,6 +986,35 @@ function renderMonoCompareTab(panel) {
       paintGrid();
     }
   });
+  const syncProofCards = () => {
+    if (!grid) {
+      return;
+    }
+    for (const card of grid.querySelectorAll(".pg-proof-card[data-pg-card-id]")) {
+      if (!(card instanceof HTMLElement)) {
+        continue;
+      }
+      const id = card.getAttribute("data-pg-card-id");
+      if (!id) {
+        continue;
+      }
+      const opt = monoList.find((m) => m.id === id);
+      const isCurrent = tuner.state.mono === id;
+      card.setAttribute("data-active-mono", String(isCurrent));
+      if (opt) {
+        card.style.setProperty("--pg-proof-features", proofFeaturesFor(opt, isCurrent));
+      }
+      const btn = card.querySelector("[data-pg-apply-mono]");
+      if (btn) {
+        btn.textContent = isCurrent ? "Active Mono" : "Use in Playground";
+      }
+      const badgeEl = card.querySelector("[data-pg-card-weight]");
+      if (badgeEl && opt && tuner.describeFontWeights) {
+        badgeEl.textContent = tuner.describeFontWeights(opt);
+      }
+    }
+  };
+
   grid?.addEventListener("click", (event) => {
     const btn =
       event.target instanceof Element ? event.target.closest("[data-pg-apply-mono]") : null;
@@ -933,21 +1022,23 @@ function renderMonoCompareTab(panel) {
     if (!monoId) {
       return;
     }
-    tuner.state.mono = monoId;
-    tuner.syncDrawerInputs();
-    tuner.applyState();
-    paintGrid();
-  });
-  window.addEventListener("playground:state", () => {
-    if (tuner.state.tab === "mono") {
-      paintGrid();
+    if (tuner.setFont) {
+      tuner.setFont("mono", monoId);
+    } else {
+      tuner.state.mono = monoId;
+      tuner.syncDrawerInputs();
+      tuner.applyState();
     }
   });
+  window.addEventListener("playground:state", syncProofCards);
 
   paintGrid();
 }
 
-async function activateTab(tabId) {
+const VALID_TABS = new Set(["overview", "docs", "diffs", "pr", "mono", "matrix", "widgets"]);
+
+async function activateTab(rawTabId) {
+  const tabId = VALID_TABS.has(rawTabId) ? rawTabId : "overview";
   const buttons = document.querySelectorAll("[data-pg-tab]");
   const panels = document.querySelectorAll("[data-pg-panel]");
   for (const btn of buttons) {
@@ -980,6 +1071,8 @@ async function activateTab(tabId) {
     await renderPrTab(panel);
   } else if (tabId === "mono") {
     renderMonoCompareTab(panel);
+  } else if (tabId === "matrix") {
+    renderFontMatrixTab(panel, { config, mb, tuner });
   } else if (tabId === "widgets") {
     renderWidgetsTab(panel);
   }

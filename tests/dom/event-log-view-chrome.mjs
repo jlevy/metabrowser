@@ -78,7 +78,7 @@ async function serve() {
 }
 
 // In the page: what each check reads.
-const TABS = `[...document.querySelectorAll(".tab-bar:not(.nav-tab-bar) .tab-btn")].map((tab) => ({
+const TABS = `[...document.querySelectorAll("#preview-pane .tab-bar:not(.nav-tab-bar) .tab-btn")].map((tab) => ({
   text: tab.textContent.trim(),
   selected: tab.getAttribute("aria-selected") === "true" || tab.classList.contains("active"),
 }))`;
@@ -182,7 +182,10 @@ async function main() {
     await chrome.send("Page.navigate", { url: `${base}/view/${file}` });
     await chrome.evaluate(`window.__v = () => {
       const body = [...document.querySelectorAll(".event-log-body")].find(
-        (candidate) => candidate.getClientRects().length > 0,
+        (candidate) =>
+          candidate.closest('[data-active-view="true"]') !== null &&
+          !candidate.closest(".view-tab-panel-hidden, .preview-surface-host[data-surface-state='suspended'], .preview-surface-host[data-surface-state='staged']") &&
+          candidate.getClientRects().length > 0,
       );
       const root = body?.closest(".content-body") ?? document;
       return {
@@ -449,7 +452,7 @@ async function main() {
       );
     } catch (error) {
       const seen = await chrome.evaluate(
-        `JSON.stringify({rows: __v().qa(".event-log-row").length, chips: [...__v().qa('.event-log-filters .chip[aria-pressed="true"]')].map((c) => c.textContent), body: __v().body?.textContent.slice(0, 160), tab: [...document.querySelectorAll(".tab-bar:not(.nav-tab-bar) .tab-btn.active")].map((t) => t.textContent)})`,
+        `JSON.stringify({rows: __v().qa(".event-log-row").length, chips: [...__v().qa('.event-log-filters .chip[aria-pressed="true"]')].map((c) => c.textContent), body: __v().body?.textContent.slice(0, 160), tab: [...document.querySelectorAll("#preview-pane .tab-bar:not(.nav-tab-bar) .tab-btn.active")].map((t) => t.textContent)})`,
       );
       throw new Error(`${error.message}; the page: ${seen}`);
     }
@@ -466,11 +469,11 @@ async function main() {
     await shot("7-filtered");
 
     // Raw JSON is the JSONL renderer's.
-    const rawPane = `[...document.querySelectorAll(".content-body")].find(
-      (pane) => pane.getClientRects().length > 0 && pane.querySelector(".event-log-body") === null,
+    const rawPane = `[...document.querySelectorAll('.content-body[data-active-view="true"]')].find(
+      (pane) => !pane.classList.contains("view-tab-panel-hidden") && pane.querySelector(".event-log-body") === null,
     )`;
     await chrome.evaluate(
-      `[...document.querySelectorAll(".tab-bar:not(.nav-tab-bar) .tab-btn")].find((tab) => tab.textContent.trim().startsWith("Raw"))?.click()`,
+      `[...document.querySelectorAll("#preview-pane .tab-bar:not(.nav-tab-bar) .tab-btn")].find((tab) => tab.textContent.trim().startsWith("Raw"))?.click()`,
     );
     await chrome.waitFor(`(${rawPane})?.textContent.includes("server.start") === true`);
     measured.raw = true;

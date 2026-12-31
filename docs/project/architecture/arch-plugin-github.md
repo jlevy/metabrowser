@@ -22,12 +22,14 @@ a pull request’s **data**, which `gh api` reads into files beside the source, 
 its **commits**, which Git fetches into the repository store, so a page reads both
 offline and neither waits on the network.
 The store, its layout, and its locks are in
-[Repository Cache](arch-repository-cache.md); the end-to-end map of all storage roots,
-SQLite schemas, blobs, and data flows is in
-[Storage, Caching, Schemas, and Data Flow](arch-storage-and-data-flow.md); fetching and
-refresh cadence are in
-[Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md); the comparison
-service the Changes tab uses is in [Diff Pipeline](arch-diff-pipeline.md).
+[Repository Stores and Cache Layout](arch-repository-stores.md); the end-to-end map of
+all storage roots, SQLite schemas, blobs, and data flows is in
+[Storage, Caching, Schemas, and Data Flow](arch-storage-and-data-flow.md); the
+cross-tier caching, prefetching, and invalidation map is in
+[Caching and Prefetching Architecture](../../arch-caching.md); fetching and refresh
+cadence are in [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md);
+the comparison service the Changes tab uses is in
+[Diff Pipeline](arch-diff-pipeline.md).
 The designs come from the
 [Pulls tab plan](../specs/done/plan-2026-10-01-github-pulls-tab.md) and the
 [pull-request review plan](../specs/done/plan-2026-11-02-pr-review-mirror-and-checkout.md);
@@ -1505,18 +1507,32 @@ in `repo_ops` (`catalog.sqlite3`, under `repo_activity:<reader>`), decoupled fro
 - **Unified `/api/updates` sources.** `GithubProvider.update_sources` (`provider.py`)
   lazily imports `activity:github_update_sources` only when `/api/updates` serves a Git
   repository, keeping plain-folder startup free of GitHub modules.
-  On a GitHub repository it returns `PullRequestsUpdateSource` (`pull-requests`, reading
-  cached `pulls` without extra API calls, reporting `truncated` and `covers_since` when
-  the scan cap is reached or `checkpoint.done["all"]` is false, and supplying
-  `actor_map` and `actor_aliases` from `commit_attributions` and `contributor_profiles`)
-  and `GithubActivityUpdateSource` (`github-activity`, projecting `repo_ops` activity
-  and `repo_metadata` releases, forwarding `actor_map` and `actor_aliases`, emitting
-  `is_activity_merge` merge OIDs for Tier 1 squash-merge pairing, reporting
-  `covers_since`, and superseding fallback `("refs", "ref-moved")` via
-  `supersedes_kinds` while `state` is `ready`), sharing one request-scoped read-only
-  SQLite snapshot. With no activity cached, `github-activity` is `held`, its `reason` the
-  hold’s, when the [refresh hold](#refresh-holds) would refuse the automatic ask, and
-  `pending` only when that ask would go ahead.
+  On a GitHub repository it shares one request-scoped read-only SQLite snapshot
+  (`_SharedUpdatesSnapshot`, reading `include_stacks=True` so cached `NativeStack`
+  memberships load offline with zero extra API calls) across three sources:
+  - `PullRequestsUpdateSource` (`pull-requests`): reads cached `pulls` without extra API
+    calls, emits clean subject titles with `comments_count`, `draft`, `base_ref`,
+    `head_ref`, and stack membership metadata alongside `PullContext` records for R2–R6
+    subsumption, reports `truncated` and `covers_since` when the scan cap is reached or
+    `checkpoint.done["all"]` is false, and supplies `actor_map` and `actor_aliases` from
+    `commit_attributions` and `contributor_profiles`.
+  - `IssuesUpdateSource` (`issues`): reads cached SQLite `issues` with `comments_count`
+    and `state_reason`, enriches `issue-closed` closer actors from matching
+    `IssuesEvent` records in the shared `ActivitySnapshot`, and supersedes fallback
+    `("github-activity", "issue-opened" | "issue-closed")` rows.
+  - `GithubActivityUpdateSource` (`github-activity`): projects `repo_ops` `/activity`
+    and `/events` plus `repo_metadata` non-draft releases, normalizing
+    `IssueCommentEvent`, inline diff `PullRequestReviewCommentEvent` (clumped with
+    `UPDATES_COMMENT_GAP_S`), `PullRequestReviewEvent` (`approved`, `changes-requested`,
+    and non-empty review comments separate from semantic review verdicts), and
+    `PullRequestEvent` `ready_for_review` transitions while keeping clean subject titles
+    free of baked-in verbs, forwarding `actor_map` and `actor_aliases`, emitting
+    `is_activity_merge` merge OIDs for merge pairing, reporting `covers_since` for
+    inline source-horizon dividers, and superseding fallback `("refs", "ref-moved")` via
+    `supersedes_kinds` while `state` is `ready`. With no activity cached,
+    `github-activity` is `held`, its `reason` the hold’s, when the
+    [refresh hold](#refresh-holds) would refuse the automatic ask, and `pending` only
+    when that ask would go ahead.
 
 ## Refresh Holds
 

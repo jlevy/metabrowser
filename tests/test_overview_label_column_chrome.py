@@ -232,7 +232,7 @@ def test_the_overview_bars_start_at_one_place_and_the_legend_wraps_whole_in_chro
         start = at["rows"][0]["barLeft"]
         assert before - start >= _MOVED_LEFT_PX, (font, before, start)
         # In the default pane the legend of ten entries is two lines at most.
-        if font == "clean":
+        if font == "kpress":
             tops = {entry["top"] for entry in at["legend"]["entries"]}
             assert len(tops) <= 2, (font, sorted(tops))
 
@@ -246,7 +246,7 @@ def test_the_overview_bars_start_at_one_place_and_the_legend_wraps_whole_in_chro
                 label = at[name]
                 assert label is not None and label["inside"], (width, font, name, label)
                 if (
-                    font == "clean"
+                    font == "kpress"
                     and name in ("documentation", "markdown")
                     and at["host"] - 2 * _HOST_PADDING >= _ONE_WIDTH_FROM
                 ):

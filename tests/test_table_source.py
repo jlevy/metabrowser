@@ -8,29 +8,39 @@ so these pin its rules apart from any source: the delimited source's behavior is
 
 from __future__ import annotations
 
+import asyncio
+import json
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
 from metabrowser import plugin_api, table_source
 from metabrowser.plugin_loader.manifest import PLUGIN_SDK_VERSION, PluginManifest
+from metabrowser.source import ContentRef
 from metabrowser.table_source import (
     MAX_SAFE_INTEGER,
     TABLE_PAGE_CELLS_MAX,
     TABLE_PAGE_ROWS_DEFAULT,
     TABLE_PAGE_ROWS_MAX,
     TABLE_TOKEN_MAX_CHARS,
+    BackrefCount,
     FieldRef,
     Filter,
     RecordNotFoundError,
     RefFilter,
+    SourceUnreadableError,
     TableField,
+    TableHandle,
     TableQuery,
     TableQueryError,
+    TableRecord,
     TableSchema,
     TableSourceError,
+    blob_cell,
     check_table_query,
     coerce_filter_value,
+    content_generation,
     cut_utf8,
     decode_cursor,
     decode_key,
@@ -45,6 +55,7 @@ from metabrowser.table_source import (
     position_key,
     positional_cursor,
     real_cell,
+    record_wire,
     stat_generation,
     stored_cell,
     text_cell,
@@ -83,6 +94,99 @@ def test_a_byte_cut_never_splits_a_character() -> None:
 
 def test_a_stored_type_is_shown_rather_than_coerced() -> None:
     assert stored_cell("abc", "text") == {"value": "abc", "stored": "text"}
+
+
+def test_blob_cell_bounds_hex_and_preserves_total_length() -> None:
+    assert blob_cell(b"\x00\xff\x10", max_bytes=8) == {
+        "blob": True,
+        "length": 3,
+        "hex": "00ff10",
+    }
+    assert blob_cell(b"\xde\xad\xbe\xef", max_bytes=2) == {
+        "blob": True,
+        "length": 4,
+        "hex": "dead",
+    }
+    assert blob_cell(b"\xaa\xbb", length=1024, max_bytes=2) == {
+        "blob": True,
+        "length": 1024,
+        "hex": "aabb",
+    }
+    assert blob_cell(b"\xaa\xbb", max_bytes=0) == {"blob": True, "length": 2, "hex": ""}
+
+
+def test_content_generation_uses_stat_locally_and_sanitizes_pin_fingerprints(
+    tmp_path: Path,
+) -> None:
+    loop = asyncio.new_event_loop()
+    try:
+        local = tmp_path / "data.csv"
+        local.write_text("a\n1\n")
+        ref = ContentRef(
+            identity="data.csv",
+            logical_ext=".csv",
+            fingerprint="blob:abc/123",
+            stored_size=4,
+            reader=cast(Any, object()),
+        )
+        handle = TableHandle(ref=ref, name="data.csv", local_path=local, loop=loop)
+        assert content_generation(handle) == stat_generation(local)
+
+        local.unlink()
+        with pytest.raises(SourceUnreadableError):
+            content_generation(handle)
+
+        pinned = TableHandle(ref=ref, name="data.csv", local_path=None, loop=loop)
+        assert content_generation(pinned) == "blob_abc_123"
+
+        empty_ref = ContentRef(
+            identity="data.csv",
+            logical_ext=".csv",
+            fingerprint="",
+            stored_size=0,
+            reader=cast(Any, object()),
+        )
+        assert (
+            content_generation(
+                TableHandle(ref=empty_ref, name="data.csv", local_path=None, loop=loop)
+            )
+            == "0"
+        )
+    finally:
+        loop.close()
+
+
+def test_record_wire_omits_optional_slots_when_unset_and_includes_when_populated() -> None:
+    ref = FieldRef(table="orders", fields=("user_id",), to=("id",))
+    minimal = TableRecord(
+        key="k.WzFd",
+        cells={"id": 1},
+        generation="g1",
+        positional=False,
+        referenced_by=(BackrefCount(ref=ref, count=2, count_complete=True),),
+        body_markdown="",
+        field_diagnostics={"id": ()},
+    )
+    minimal_wire = record_wire("app.db/users", "users", minimal, requested_generation="g1")
+    assert "body_markdown" not in minimal_wire
+    assert "field_diagnostics" not in minimal_wire
+    assert "table_label" not in minimal_wire["referenced_by"][0]
+    assert minimal_wire["generation_moved"] is False
+
+    rich = TableRecord(
+        key="k.WzFd",
+        cells={"id": 1},
+        generation="g2",
+        positional=True,
+        referenced_by=(BackrefCount(ref=ref, count=2, count_complete=True, table_label="Orders"),),
+        body_markdown="# Details\n\nBody text.",
+        field_diagnostics={"id": ("repaired",), "empty": ()},
+    )
+    rich_wire = record_wire("app.db/users", "users", rich, requested_generation="g1")
+    assert rich_wire["body_markdown"] == "# Details\n\nBody text."
+    assert rich_wire["field_diagnostics"] == {"id": ["repaired"]}
+    assert rich_wire["referenced_by"][0]["table_label"] == "Orders"
+    assert rich_wire["generation_moved"] is True
 
 
 # ── Tokens ───────────────────────────────────────────────────
@@ -282,9 +386,37 @@ def test_the_schema_refuses_what_it_cannot_serve(query: TableQuery, message: str
 
 def test_the_schema_admits_what_it_states() -> None:
     check_table_query(
-        TableQuery(sort="n", filters=(Filter("owner", "eq", "1"),), ref=RefFilter("users", "@1")),
+        TableQuery(
+            sort="n",
+            filters=(Filter("owner", "eq", "1"),),
+            ref=RefFilter("users", "@1", via=(("owner",), ("id",))),
+        ),
         _schema(),
     )
+
+
+def test_via_query_parsing_and_schema_validation() -> None:
+    query = parse_table_query([("ref", "users:k.WzFd"), ("via", json.dumps([["owner"], ["id"]]))])
+    assert query.ref == RefFilter(table="users", key="k.WzFd", via=(("owner",), ("id",)))
+    check_table_query(query, _schema())
+
+    with pytest.raises(TableQueryError, match="via does not name a declared relationship"):
+        check_table_query(
+            TableQuery(ref=RefFilter("users", "@1", via=(("other",), ("id",)))),
+            _schema(),
+        )
+
+    for bad_items in (
+        [("via", json.dumps([["owner"], ["id"]]))],
+        [("ref", "users:@1"), ("via", "{not-json")],
+        [("ref", "users:@1"), ("via", json.dumps([["owner"]]))],
+        [("ref", "users:@1"), ("via", json.dumps([[], []]))],
+        [("ref", "users:@1"), ("via", json.dumps([["owner", "extra"], ["id"]]))],
+        [("ref", "users:@1"), ("via", json.dumps([[1], ["id"]]))],
+    ):
+        with pytest.raises(TableQueryError) as caught:
+            parse_table_query(bad_items)
+        assert caught.value.details["param"] == "via"
 
 
 def test_filter_values_are_typed_by_their_field() -> None:
@@ -347,3 +479,36 @@ def test_a_table_source_declaration_validates() -> None:
 def test_a_table_source_declaration_is_checked(fields: dict[str, object], problem: str) -> None:
     problems = _manifest(**fields).validate_consistency()
     assert any(found.startswith(problem) for found in problems), problems
+
+
+@pytest.mark.parametrize(
+    ("spec", "problem"),
+    [
+        ({"kind": "folder", "adapter": "m:a", "offer": "m:o"}, None),
+        ({"kind": "folder", "adapter": "m:a", "directory_offer": "m:d"}, None),
+        (
+            {"kind": "folder", "adapter": "m:a"},
+            "a folder table source requires exactly one offer",
+        ),
+        (
+            {"kind": "folder", "adapter": "m:a", "offer": "m:o", "directory_offer": "m:d"},
+            "a folder table source requires exactly one offer",
+        ),
+        (
+            {"kind": "csvish", "adapter": "m:a", "offer": "m:o"},
+            "only a folder table source can declare an offer",
+        ),
+        (
+            {"kind": "csvish", "adapter": "m:a", "directory_offer": "m:d"},
+            "only a folder table source can declare an offer",
+        ),
+    ],
+)
+def test_folder_table_source_manifest_rules(spec: dict[str, object], problem: str | None) -> None:
+    kind_list = [] if spec["kind"] == "folder" else [{"id": "csvish", "match": {"ext": ".csvish"}}]
+    manifest = _manifest(kind=kind_list, table_source=[spec])
+    problems = manifest.validate_consistency()
+    if problem is None:
+        assert problems == []
+    else:
+        assert any(found.startswith(problem) for found in problems), problems

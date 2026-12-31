@@ -127,10 +127,10 @@ def test_the_untrusted_shell_runs_only_this_servers_scripts(untrusted: None) -> 
     assert "'unsafe-hashes'" not in policy and "script-src 'self'" not in policy
     for directive in (
         "style-src http://testserver/static/ http://testserver/plugin-static/"
-        " http://testserver/kpress-static/",
+        " http://testserver/kpress-static/ http://testserver/api/fonts/fontsets/",
         "img-src 'self' data: https:",
         "connect-src 'self'",
-        "worker-src http://testserver/plugin-static/",
+        "worker-src http://testserver/static/ http://testserver/plugin-static/",
         "frame-src http://testserver/raw;",
         "frame-ancestors 'none'",
         # Frames and objects only from `/raw` itself, by exact path: never a prefix

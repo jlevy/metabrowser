@@ -232,11 +232,11 @@ try {
   const header = "a pull request's header";
   await role(header, "page title", ".github-pull-header .github-pull-title-text");
   await role(header, "reading text", ".github-pull-header .github-pull-action");
-  await role(header, "reading text", ".github-pull-opened .github-pull-age");
+  await role(header, "reading text", ".github-pull-meta .github-pull-age");
   await role(header, "control", ".github-pull-header .github-pull-state");
   await role(header, "control", ".github-pull-label");
   await role(header, "label", "#preview-pane .tab-bar .tab-btn");
-  await accompanies(header, ".github-pull-opened .github-pull-quiet", ".github-pull-action");
+  await accompanies(header, ".github-pull-meta .github-pull-quiet", ".github-pull-action");
   await waitFor(
     "/^(Refreshed|Last fetched) /.test(document.querySelector('#nav-refresh')?.getAttribute('aria-description') ?? '')",
   );
@@ -482,9 +482,11 @@ try {
       marker.remove();
       return y;
     };
-    const rows = [...document.querySelectorAll(".git-graph-row")].filter(
-      (row) => row.getClientRects().length,
-    );
+    const rows = [
+      ...document.querySelectorAll(
+        ".git-graph-row:not(.git-graph-row-compact):not(.git-graph-row-merge-refs-only)",
+      ),
+    ].filter((row) => row.getClientRects().length);
     return rows.map((row) => {
       const identity = row.querySelector(".git-graph-meta > .actor-identity");
       const avatar = identity?.querySelector(".actor-avatar");
@@ -540,7 +542,11 @@ try {
     const pane = document.querySelector(".tree-pane");
     pane.style.width = "${NARROWEST + 1}px";
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-    const rows = [...document.querySelectorAll(".git-graph-row")].filter((row) => row.getClientRects().length);
+    const rows = [
+      ...document.querySelectorAll(
+        ".git-graph-row:not(.git-graph-row-compact):not(.git-graph-row-merge-refs-only)",
+      ),
+    ].filter((row) => row.getClientRects().length);
     const cut = rows.map((row) => {
       const avatar = row.querySelector(".git-graph-meta .actor-avatar").getBoundingClientRect();
       const age = row.querySelector(".git-graph-age").getBoundingClientRect();

@@ -78,9 +78,11 @@ const RECORDER = (root) => `(() => {
     const lines = header === null ? null : [...header.children].map((child) => [describe(child), box(child), child.textContent.slice(0, 60)]);
     const held = header !== null && getComputedStyle(header).opacity === "0";
     const body = page?.querySelector(".github-pull-body") ?? null;
-    const first = body?.firstElementChild ?? null;
-    const loading = body?.querySelector(".github-pull-diff-loading") ?? null;
-    const files = [...(body?.querySelectorAll(".diff-file") ?? [])].slice(0, 4).map((file) => [
+    const activeBody =
+      body?.querySelector('.github-pull-subtab[data-subtab-state="active"]') ?? body;
+    const first = activeBody?.firstElementChild ?? null;
+    const loading = activeBody?.querySelector(".github-pull-diff-loading") ?? null;
+    const files = [...(activeBody?.querySelectorAll(".diff-file") ?? [])].slice(0, 4).map((file) => [
       file.querySelector(".diff-file-path")?.textContent ?? null,
       box(file),
       describe(file.querySelector(".diff-file-body")?.firstElementChild ?? null),
@@ -442,7 +444,7 @@ try {
       const probe = document.createElement("span");
       probe.className = "file-header-badge github-pull-badge github-pull-state";
       probe.dataset.state = badge.dataset.state;
-      page.querySelector(".github-pull-opened").append(probe);
+      page.querySelector(".github-pull-labels").append(probe);
       const ink = getComputedStyle(probe).color;
       probe.remove();
       return { state: badge.dataset.state, text: badge.textContent, ink: getComputedStyle(badge).color, pullInk: ink };
@@ -590,7 +592,7 @@ try {
       copy.remove();
       return r(width);
     };
-    const row = page.querySelector(".github-pull-opened");
+    const row = page.querySelector(".github-pull-labels");
     const tally = row.querySelector(".github-pull-stack-tally");
     const badges = [...tally.querySelectorAll(".github-pull-badge")].map((badge) => {
       const style = getComputedStyle(badge);
@@ -654,7 +656,7 @@ try {
     };
   })()`;
   measured.narrow = {};
-  for (const width of [560, 375]) {
+  for (const width of [560, 420, 375]) {
     await evaluate(`(() => {
       const pane = document.getElementById("preview-pane");
       pane.style.flex = "none";

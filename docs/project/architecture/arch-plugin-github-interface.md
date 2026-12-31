@@ -18,18 +18,16 @@ tests named beside each primitive.
 
 The page is a header, a [tab bar](../../design-system.md#the-tab-bar), and a body, in
 that order; native stack navigation is part of the header.
-The header is a [page header](../../design-system.md#page-headers), as a commit’s
-summary is: the title, then the row of ages, which ends in the stack chip, the labels,
-the author’s row, the branches, the status line while it has something to say, and the
-Diff summary, every line under the title at the body size and one gap under the one
-before. It shares the title, the author, the age, and the Diff summary with a commit’s
-page, in that order, and keeps the state, the branches, the labels, the stack chip, and
-the status line, which a commit does not have; the table there says where the two
-diverge and why. The author is the shell’s
-[actor identity](../../design-system.md#actor-identity), its avatar’s box holding the
-person glyph where GitHub gave no usable avatar, as a commit’s author’s does.
-The header, tabs, Conversation, and Checks use `.page-reading-column` and start at the
-same pane gutter as the commit summary.
+The header is a [page header](../../design-system.md#page-headers) following the
+five-tier hierarchy: the title, then the author and ages row (`.github-pull-meta`,
+ending in the stack chip slot), the unified wrapping badges and labels row
+(`.github-pull-labels`), the branches and Browse code row (`.github-pull-branches`), the
+status line while it has something to say, the change size line, and the Diff summary.
+Every text line under the title sits at the body size, one gap under the one before.
+The author is the shell’s [actor identity](../../design-system.md#actor-identity), its
+avatar’s box holding the person glyph where GitHub gave no usable avatar, as a commit’s
+author’s does. The header, tabs, Conversation, and Checks use `.page-reading-column` and
+start at the same pane gutter as the commit summary.
 The first tab aligns with the content in narrow and wide panes.
 The column includes the card’s insets so its text can reach the same measure as the
 rendered README. Both headers use `.page-heading`. The title begins with the Pulls state
@@ -37,46 +35,50 @@ icon at the title’s font size.
 The text wraps under its first line while the icon stays beside the first line, to two
 lines at most, and one cut short there carries the whole of it in its tooltip.
 The title is as tall as its own lines.
-The state and ages sit `--page-title-gap` below it, followed by any labels, the author,
-and the branches ([Page Headers](../../design-system.md#page-headers)). A two-line title
-puts the tab bar one line lower.
-The cold page’s title is the Pulls tab’s row for the pull request where the list has
-one, icon, text, and number, so it takes the record’s lines.
+The author and ages row sits `--page-title-gap` below it, followed by the unified badges
+and labels row and the branches row
+([Page Headers](../../design-system.md#page-headers)). A two-line title puts the tab bar
+one line lower. The cold page’s title is the Pulls tab’s row for the pull request where
+the list has one, icon, text, and number, so it takes the record’s lines.
 Where the list has none it is “Pull request #7”, held at two lines, the most a record’s
 title takes, and a record that lands after the cold page was seen keeps those two lines
 on that page, so it lands moving nothing; a one-line title then has an empty second line
 there alone. A record that lands within the quiet period was never seen cold, and takes
 its own lines. The icon and the text start at the header’s left edge, and the number,
-outside the clamped text, ends on the header’s right edge, level with the title’s last
-line, over the stack chip’s slot, which ends the row of ages, whatever the title’s
-length. Where the title leaves the View on GitHub button its room, the row of ages keeps
-that width, so the chip ends at the content edge, that room past the number’s end:
-taking the room from the row too cut its ages and Browse code short in a narrow pane.
-The colored badge that leads the row of ages gives the state in text and the title icon
-is decorative. The header’s box is decided at first paint, on every tab, but for the
-title’s lines and two rows.
-The labels row is there only while a pull request has labels, so the tab bar under it
-moves when a pull request gains its first label or loses its last.
+outside the clamped text, anchors to the upper-right corner on line 1 beside the View on
+GitHub button (or flush on the header’s right edge when no counterpart exists), whatever
+the title’s length. Where the title leaves the View on GitHub button its room, the row
+keeps that width, so the stack chip ends at the content edge.
+The colored badge that leads the badges and labels row gives the state in text and the
+title icon is decorative.
+The header’s box is decided at first paint, on every tab, including for unlabelled pull
+requests: because the unified badges and labels row always carries the state badge, it
+is present on both cold and loaded headers, so both labelled and unlabelled pull
+requests land with zero vertical shift unless a large set of labels wraps onto
+additional chip lines.
 The status line is there only while it has something to say, so the tab bar moves as a
 failure, a message, or an offer comes and goes, and for nothing else: never between
 tabs, nor as the age ticks, or a rate limit’s hold begins or lifts.
-Otherwise it is decided in every state: the row of ages begins with the state’s badge,
-as wide as the widest state, then an open pull request’s readiness badge, as wide as the
-widest verdict, or its glyph alone in a narrow row
-([A Pull Request’s Readiness](#a-pull-requests-readiness)), then “Opened”, the ages, and
-Browse code, and ends in the stack chip’s slot (see native stack navigation below), one
-line at a chip’s height whose ages are cut short at their end, the links after them
-whole down to 420 px, or 560 px beside two stacks’ chips, below which they are clipped
-at the row’s end; a pull request with labels has a row of them directly below the row of
-ages, one line at a label’s height, and one with none has no labels row and no gap for
-it; the author’s row is one line with the author and the sentence, followed by a
-progress or connectivity note when needed; where that row has no room left, the note
-leaves it first, whole, and then the sentence is cut short at its end, the action first
-and then the author, never moved or wrapped; the branches have the line under it to
-themselves, one line in every state, their names cut short rather than wrapping it; and
-a cold page keeps every row, empty, at its height.
+Otherwise every tier is decided in every state: the author and ages row
+(`.github-pull-meta`) leads with the actor identity and sentence
+(`<avatar> jlevy wants to merge N commits` or `<avatar> merger merged N commits`), then
+`· Opened …`, any updated/merged/closed ages, the canonical `[💬 N comments]`
+conversation anchor (`createDetailCommentAnchor` in `entity-presentation.js`), an
+optional progress or connectivity note, and the stack chip slot (or hidden chip-height
+strut) at the right end; in a narrow row, routine notes leave first (whole or gone),
+then ages ellipsize while the comment tally stays whole, then the action and author give
+way down to the author’s floor, and only once the lead has no width left is a stack
+chip’s position cut short.
+The unified badges and labels row (`.github-pull-labels`) renders the state badge, an
+open pull request’s full readiness badge, and all GitHub labels side by side in one
+wrapping flex row at uniform `--badge-height` sizing.
+The branches row (`.github-pull-branches`) places `<head> → <base>` on the left and
+**Browse code** at the right end (`justify-content: space-between; flex-wrap: wrap`),
+ellipsizing long branch names inside `.merge-refs` and wrapping Browse code cleanly on
+ultra-narrow panes so the two never overlap.
+A cold page keeps every row, empty, at its height.
 The notice is muted after a muted dot, at the sentence’s size.
-In steady state the author’s row ends with the author’s sentence.
+In steady state the author and ages row carries no freshness note.
 The navigation’s Refresh tooltip reports when the displayed record was fetched and shows
 the provider and measurements when available.
 A later verification of an unchanged record leaves its fetch timestamp intact.
@@ -115,20 +117,16 @@ only while it has something to say: a failure and its remedy, a message, and the
 at its end, its text and then its offers’ sentences cut short, never their controls.
 A comparison’s refusal is said in the Changes body, beside its Retry, not on the status
 row, which would then show it on Changes alone and move the tab bar between tabs.
-A pull request that cannot be shown has no author’s row and no row of ages, so its
-message and its remedy are on the status row.
+A pull request that cannot be shown has no author and ages row, so its message and its
+remedy are on the status row.
 Only a failure, which says what to do, wraps the status row.
 Retry or Fetch is a [text action](../../design-system.md#control-families), a line tall,
 as Browse code is, so its row is no taller than its text.
-A cold page holds the labels row while the labels are unknown, since the record may
-bring some: a record with labels lands moving nothing, and one with none takes the row
-and its gap away in the paint that lands it, the one paint that changes the header and
-the body together. A record’s labels come with it or its core, and a label’s color and
-tooltip, which the repository’s label set may bring later, change no chip’s box.
-A refreshed record that gains a pull request’s first label, or loses its last, adds or
-takes away the row and its gap on a loaded page, and the tab bar moves with them; only
-GitHub changing the labels does that, so the header follows it rather than hold an empty
-row for every pull request.
+A cold page holds the unified badges and labels row at `--page-header-row-height`, and
+because every loaded pull request carries a state badge, both labelled and unlabelled
+pull requests keep the row on landing with zero vertical shift.
+A record’s labels come with it or its core, and a label’s color and tooltip, which the
+repository’s label set may bring later, change no chip’s box.
 A page mounted with no record in hand, as a direct load or a reload mounts it, keeps its
 header and tab column out of sight for the shell’s quiet period
 (`--loading-state-delay`), by opacity alone, so its rows keep their layout and the tab
@@ -137,14 +135,10 @@ A read that lands within the quiet period never shows the cold header.
 When the conversation’s first paint then waits for its texts’ Markdown
 (`DESCRIPTION_HOLD_MS`), only the body waits: the header paints the record at once, so
 the title shows as soon as the record is in hand, and the body follows below the
-header’s held rows (exp-099). So the one move left on a cold page is a slow read of a
-pull request with no labels: past the quiet period the cold page shows, rows held,
-rather than a blank pane, and the record that lands later takes the labels row and its
-gap away, moving the tab bar up by their height.
-A pull request with labels lands moving nothing.
-A Pulls open whose read answers within its wait hands the page its record, and a
-retained navigation keeps the page out of sight until it has one, so neither shows a
-cold page. The header’s rows are one gap apart (`.page-header`), whatever its state
+header’s held rows (exp-099). A Pulls open whose read answers within its wait hands the
+page its record, and a retained navigation keeps the page out of sight until it has one,
+so neither shows a cold page.
+The header’s rows are one gap apart (`.page-header`), whatever its state
 ([measurements](../../../explorations/performance-loop/design-rule-measurements.md#the-pull-request-header)).
 A cold landing measured in place, read by read, is recorded beside `.github-pull-cold`
 in `builtin_plugins/github/styles.css`, and `tests/test_github_pull_header_chrome.py`’s
@@ -232,22 +226,23 @@ Stack endpoints consume the shortcut without moving.
 A member selection preserves the current PR tab and clears the previous file selection.
 Unknown membership and unavailable optional tooling add no placeholder or setup notice;
 known cached membership remains visible during refresh or failure.
-Membership has its slot at the right end of the row of ages, with the state and ages it
-belongs with, under the end of the title, and it ends the row at the content edge, where
-the title’s number ends unless the title leaves the View on GitHub button room.
-Its chip, which arrives from its own answer after the page, lands in the row’s empty end
-and moves nothing. The chip keeps its whole width while any of the ages or Browse code
-shows: where the row has no room left for it, the ages are cut short at their end, then
-Browse code, and only once they have no width left is a chip’s position cut short, its
-tip saying the whole of it, so the row never ends past the header.
-The slot’s strut holds the row at a chip’s height from first paint, and the author’s row
-is a line. Its menu hangs from the row’s end.
+Membership has its slot at the right end of the author and ages row
+(`.github-pull-meta`), under the end of the title, and it ends the row at the content
+edge, where the title’s number ends unless the title leaves the View on GitHub button
+room. Its chip, which arrives from its own answer after the page, lands in the row’s
+empty end and moves nothing vertically.
+The chip keeps its whole width while any of the lead shows: where the row has no room
+left for it, routine notes leave first, then ages, action, and author give way, and only
+once the lead has no width left is a chip’s position cut short, its tip saying the whole
+of it, so the row never ends past the header.
+The slot’s strut holds the row at a chip’s height from first paint.
+Its menu hangs from the row’s end.
 Its `details` is no taller than the strut it replaces there, since the slot sets the
 chip’s own size. `tests/dom/github-pull-header-chrome.mjs` holds, in Chrome, on
-Conversation and on Changes, that a late chip moves nothing in the header, every row
-included, shows whole, ends the row of ages on the content edge, the title’s room past
-the end of its number, does not overlap the ages, and has its position cut short only
-once the ages and Browse code have no width left
+Conversation and on Changes, that a late chip moves nothing outside Tier 2’s trailing
+content, keeps every row height and the tab bar stationary, shows whole, ends the row on
+the content edge, does not overlap the lead, and cuts its position short only once the
+lead has no width left
 ([measurements](../../../explorations/performance-loop/design-rule-measurements.md#pull-request-stacks-and-the-timeline)).
 
 ### Text
@@ -446,7 +441,7 @@ what a reader does with it.
 | Document | A whole file in the same collapsible card as Changes or Docs, with Rendered and Source where available. A failed read keeps the file name and Open full diff above its notice. | `mountRenderedFile`, `DOCS_DRAWING`, `CHANGES_DRAWING` |
 | Out of date | One warning notice above the guide and its one remedy, or a quiet line when no file it cites changed; a step that cites a changed file is marked “changed” in the list and on its card, in muted text | `OUTDATED`, `CHANGED`, `.github-pull-guide-stale`, `.github-pull-guide-step-changed` |
 | Another pull request’s file | An excerpt or a document, as a file of this pull request is drawn, under a bar that names that pull request’s number before the path, in a pull request number’s weight and muted ink; its Open full diff opens the file in that pull request’s Changes | `referenceBar`, `.github-pull-guide-reference-pull` |
-| Pull request | One row in an excerpt’s card, a stack’s [member row](#stacks) in its order: the state icon and the title, which alone gives way, then at the row’s end its place in a stack, its number after a muted dot, and its author after another; the place is bare in the guide’s own stack, “1/3”, names any other stack by the Layers glyph and its number, “⧉300 2/2”, and says its stack in its tip and its accessible name, “Stack #71, position 1 of 3”; one in no stack has no place, and one this copy has not read keeps the icon’s slot empty and names itself by its number | `pullRow`, `stackMemberRow`, `namedStackPositionNodes`, `stackPlaceHint`, `.github-pull-guide-row`, `.github-pull-stack-member` |
+| Pull request | One row in an excerpt’s card, a stack’s [member row](#stacks) in its order: the state icon, the wrapping middle column with the title, stack position (when in a stack), and author separated by muted dots, and the bold PR number anchored upper-right on line 1; the place is bare in the guide’s own stack, “1/3”, names any other stack by the Layers glyph and its number, “⧉300 2/2”, and says its stack in its tip and its accessible name, “Stack #71, position 1 of 3”; one in no stack has no place, and one this copy has not read keeps the icon’s slot empty and names itself by its number | `pullRow`, `stackMemberRow`, `namedStackPositionNodes`, `stackPlaceHint`, `.github-pull-guide-row`, `.github-pull-stack-member` |
 | Commit | One such row, as the Commits tab lists a commit: its [short ID](arch-interface-git-history.md#short-commit-ids), its subject, and at the row’s end when it was committed, the age in its freshness ink ([Ages End the Row](../../design-system.md#ages-end-the-row)); a plain link to the commit’s page; one the store lacks says it is unavailable beside its ID, and one this checkout cannot open says so after its subject | `commitRow`, `COMMIT_UNAVAILABLE`, `.github-pull-guide-commit` |
 
 A new part of the guide takes its words from these constants and its look from an
@@ -490,10 +485,11 @@ who knows a repository’s labels by their colors on github.com should find the 
 colors here. Colored and neutral detail-page labels share `.file-header-badge`’s
 [standard badge box](../../design-system.md#chip-sizes) (`--badge-height`,
 `--badge-padding-inline`, `--weight-bold`, `--radius-chrome`) and
-`--ui-small-font-size`, and sit directly below the status/ages row (`[ Open ]`) on pull
-request, issue, and stack headers.
-Pull-request and stack headers reserve `--page-header-row-height` for
-`.github-pull-labels` while waiting for labels on a cold load.
+`--ui-small-font-size`, and sit beside the state badge (and readiness or issue type
+badge) in the unified wrapping badges and labels row (`.github-pull-labels`) directly
+below the author and ages row on pull request, issue, and stack headers.
+Pull request, issue, and stack headers reserve `--page-header-row-height` for
+`.github-pull-labels` from first paint.
 Dense `/pulls` and `/issues` overview rows opt into `.github-pull-label-compact`
 (`--compact-chip-height`).
 
@@ -954,11 +950,15 @@ requests’ state instead, fresher than its record’s, as once the list has lea
 merge or a draft first, it draws no badge and no Merge status section until a read
 judges the state it shows.
 
-- **The header’s chip** follows the state’s badge in the row of ages: “[Open]
-  [Merge conflicts] Opened 3 days ago”, the chip leading with the conflict’s glyph.
+- **The header’s chip** follows the state’s badge in the unified wrapping badges and
+  labels row (`.github-pull-labels`): `[ Open ] [ Merge conflicts ] [ label1 ] …`, the
+  chip leading with the conflict’s glyph.
   It is the verdict’s chip, a link to the Checks tab, which the Merge status section
   opens, and so a [clickable chip](../../design-system.md#clickable-and-static-chips):
   the pointer, the chip’s hover ground, and no underline.
+  Because it sits on the wrapping chip row rather than sharing a single line with ages
+  and stack chips, it always renders its full legible badge across all viewport widths
+  without collapsing to an unlabeled icon.
   Its accessible name adds auto-merge’s sentence while auto-merge is on, “Checks
   pending. Auto-merge enabled (squash).”, and its tooltip, also its accessible
   description, lists the requirements that are not met, which the badge abbreviates.
@@ -966,16 +966,9 @@ judges the state it shows.
   glyph with no invisible sizers stretching shorter labels.
   `SLOT_LABELS` in `pull-readiness.js` remains the module’s copy of the server’s
   readiness labels (`LABELS` in `pull_readiness.py`), checked by
-  `tests/test_github_pull_readiness_js.py`.
-- **In a narrow row** the chip gives way to its glyph alone, the compact form
-  (`readinessIcon`, in the tone’s ink), and the slot is the glyph’s width.
-  The link, its accessible name, and its tooltip are the chip’s, and the glyph is hidden
-  from assistive technology, so the two forms say the same.
-  A container query on the row of ages (`@container github-pull-opened` in the plugin’s
-  `styles.css`) draws the full chip when the row is wide enough for the widest verdict;
-  the comment beside the rule records the bound and its measurement.
-  `tests/dom/github-pull-header-chrome.mjs` (its `readiness` part) holds each form to
-  its side of the bound and confirms natural badge sizing with no sizers.
+  `tests/test_github_pull_readiness_js.py`, and
+  `tests/dom/github-pull-header-chrome.mjs` (its `readiness` part) checks full-badge
+  rendering, chip height parity, and zero overflow across viewport widths.
 - **The Merge status section** opens the Checks tab: the verdict’s chip and the sentence
   of the requirement that heads it, the first at the worst status, then a row for each
   requirement and one for auto-merge while it is on.
@@ -1006,10 +999,9 @@ its state: the glyph in the list, the word on the page.
 draws (`GET pull-statuses`), and `stackMemberRow` in `stack-member-row.js` draws it, so
 a Pulls row and a stack’s member draw one thing one way.
 
-The readiness glyph sits immediately before the right-aligned PR number.
-In the sidebar both sit on the summary line.
-A stack menu member and the Pulls list on Stack Overview keep the author and stack
-position inline with the title, with the glyph and PR number on the last wrapped line.
+The readiness glyph sits immediately before the upper-right PR number aligned with the
+first line of the title across the Pulls sidebar, `/pulls` overview rows, stack menu
+members, and the Pulls list on Stack Overview.
 An unread, closed, or merged PR keeps the glyph’s slot empty so the number stays put
 when readiness arrives.
 A Guided Review reference uses the wider row’s field order and has no readiness slot.
@@ -1040,43 +1032,120 @@ the inks in Chrome.
 
 ### Pull Request Numbers
 
-A pull request’s number, “#455”, is bold wherever it names the pull request, at the
-weight of a stack’s position, “1/6”, so the two identifiers read alike.
-One token sets it, `--pull-number-weight` in the shell’s stylesheet, and every surface
-that shows a number takes it:
+A pull request’s or issue’s number, “#455”, is bold in normal text ink (`--text`) with
+tabular numerals wherever it identifies the pull request or issue, at the weight of a
+stack’s position, “1/6”, so the two identifiers read alike.
+Never render `#N` in muted gray and never prefix `#N` in front of a row’s title: titles
+lead, and list rows right-align `#N` consistently across navigation, overview, activity,
+and highlight surfaces.
+One token sets its weight, `--pull-number-weight` in the shell’s stylesheet, and every
+surface that shows a number takes it:
 
 | Surface | Class |
 | --- | --- |
-| The pull request page’s title | `.github-pull-number`, after the title |
-| A Pulls row | `.github-pulls-number`, at the right edge of the heading after the readiness glyph |
-| A stack menu’s member | `.github-pull-stack-member-number`, after its title, its place, and a muted dot, before its author, in the Pulls row’s ink |
+| The pull request or issue page’s title | `.github-pull-number`, upper-right aligned on line 1 beside View on GitHub |
+| A Pulls nav row | `.github-pulls-number`, upper-right aligned on line 1 after the readiness glyph |
+| An Issues nav row | `.github-issue-row-number`, upper-right aligned on line 1 |
+| A `/pulls` or `/issues` overview wide row | `.github-pull-wide-number` / `.github-issue-wide-number`, upper-right aligned (preceded by the readiness glyph on pull requests), with `+N −M` right-aligned directly below it on pull requests |
+| An Activity feed row or associated child row | `.folder-activity-entity-ref` / `.folder-activity-child-entity-ref`, upper-right aligned on feed rows and trailing on associated child rows |
+| A Repository Overview Recent Activity row | `.pulse-digest-entity-ref`, trailing at the right end of the row |
+| A stack menu’s member | `.github-pull-stack-member-number`, upper-right aligned on line 1 after the readiness glyph |
 | A Quick Search result | `.search-palette-pull-number` |
 | The ref selector, on a pull request’s head | `.source-ref-selector-pull-number`, after “Pull request:” |
 | The ref selector, on a branch’s row | `.source-ref-selector-pull-number`, after the state icon |
 | A guide’s pull request row | `.github-pull-stack-member-number`, as a stack menu’s member has it |
 | A guide’s file of another pull request | `.github-pull-guide-reference-pull`, before the path |
 
-The GitHub plugin’s three are one rule.
 A number in prose, a commit subject, or a tooltip is text, and keeps its line’s weight.
 A count’s numeral, such as a heading’s tally, is not a pull request’s number and takes
 its own token, `--count-numeral-weight`
 ([Heading Tallies](../../design-system.md#heading-tallies)). A stack’s own number, in
 “Stack #286”, is part of the stack’s label, in the label register ([Stacks](#stacks)).
-`test_the_pulls_tab_carries_the_shells_primitives` holds the rules to the token, and
-`tests/dom/github-pulls-stacks-chrome.mjs` and `tests/dom/github-pull-header-chrome.mjs`
-read each surface’s computed weight in Chrome.
+`test_count_summaries_bold_their_numbers_through_one_token` holds every listed selector
+to `--pull-number-weight`, and `tests/dom/github-pulls-stacks-chrome.mjs` and
+`tests/dom/github-pull-header-chrome.mjs` read computed weights in Chrome.
 
 ### One Order for a Pull Request’s Fields
 
-The Pulls sidebar shows the state icon and wrapping title, then a muted dot and the
-author’s avatar. The summary line puts the change toggle and age on the left and the
-readiness glyph and bold PR number on the right.
+The Pulls sidebar mirrors the Issues sidebar and the `/pulls` overview wide rows.
+Row 1 places the state icon, wrapping title, and upper-right readiness glyph plus bold
+PR number on line 1. Row 2 starts in the text column with the icon-only author avatar,
+age, and compact comment tally (`[💬 N]` via `renderCommentTally`, shown whenever
+`comments_count > 0` and hidden when zero), and right-aligns the change summary and
+chevron toggle directly below `#N`.
 
 The stack menu, the expanded Pulls list on Stack Overview, and Guided Review references
-have more room. After the state icon, they show the title, stack position when
-applicable, and author, followed by readiness when available and the PR number.
-The readiness glyph and number align to the right on the last wrapped line.
-All four surfaces use `stackMemberRow` in `stack-member-row.js`.
+have more room. After the state icon, the middle column shows the title, stack position
+when applicable, and author, while readiness (when available) and the bold PR number
+anchor to the upper-right corner on line 1. All four surfaces use `stackMemberRow` in
+`stack-member-row.js`.
+
+### Unified Issue and Pull Request Presentation Across Densities
+
+`builtin_plugins/github/entity-presentation.js` owns the canonical
+`GitHubEntityDescriptor` (`describeGitHubEntity`), `pullCommentsCount`,
+`pullCommentBreakdown`, `formatCommentBreakdown`, and the shared `renderCommentTally` /
+`createDetailCommentAnchor` primitives so Issues and Pull Requests present one coherent
+vocabulary at every density (`tests/test_github_entity_presentation.py` holds the
+contract):
+
+- **Faithful discussion comment counts (`pullCommentsCount`).** Issues report
+  `comments_count` (or `record.comments.length`). Pull Requests report total discussion
+  comments from loaded `PullRecord` objects as
+  `issue_comments.length + review_comments.length + nonEmptyReviewBodies` (falling back
+  to the catalog’s `comments_count` during core preview, and taking the larger of the
+  loaded sum and catalog count when a record’s comment lists were truncated at the
+  server bound). Loaded PR records include non-empty formal review summary bodies even
+  when GitHub’s catalog `totalCommentsCount` omits them; empty-body wrapper `Review`
+  records are never counted as raw `len(reviews)`; reviews surface strictly as semantic
+  verdict indicators (`Approved`, `Changes requested`, `Review required` on `/pulls`;
+  header readiness and per-reviewer verdicts in `metadata-rail.js` on `/pull/<n>`). When
+  multiple GitHub discussion object types contribute to a loaded pull request’s total,
+  `formatCommentBreakdown` names them in `aria-label` and `data-tip-text` (for example,
+  `5 comments (2 conversation, 2 inline review, 1 review summary)`).
+- **Per-density zero and label policy (`DENSITY_COMMENT_POLICY`).**
+  - **Compact nav (`nav`), overview wide rows (`overview`), and event rows (`event`):**
+    `showZero: false`, `verbose: false` — render the Lucide `message-square` glyph plus
+    a tabular numeral (`[💬 N]`) only when `N > 0`, hidden when `N === 0`.
+  - **Full detail page headers (`detail` on `/issue/<n>` and `/pull/<n>`):**
+    `showZero: true`, `verbose: true` — always render `[💬 0 comments]`, `[💬 1 comment]`,
+    or `[💬 N comments]` on its own dark-font `.github-pull-comments.page-header-line`
+    row (`color: var(--text)`, bold `.summary-number` numeral matching `N commits`
+    below) directly above `.github-pull-size` on `/pull/<n>` and directly below
+    `.github-pull-labels` on `/issue/<n>`, wired as a smooth-scroll conversation anchor
+    (on `/pull/<n>`, switching to the `Conversation` tab first when invoked from
+    `Changes`, `Commits`, `Checks`, `Docs`, or `Guided Review`). Tier 2
+    (`.github-pull-meta`) stays focused on who opened and when, and on `/pull/<n>`,
+    **Browse code** sits at the right end of Tier 4 (`.github-pull-branches`).
+- **Consistent row layout across nav, overview, and activity (`issues-panel.js`,
+  `pulls-panel.js`, `issues-page.js`, `pulls-page.js`, `activity-view.js`, and
+  `pulse-digest-rows.js`).** Every multi-line Issue and Pull Request row places the
+  state or event icon and title on Row 1 with bold `#N` anchored to the upper-right
+  corner (preceded by assignees on overview rows and the readiness glyph on pull
+  requests), and follows one Row 2 metadata sequence: author (icon-only avatar in
+  compact sidebars; avatar and name on wide rows), optional context (branches,
+  milestone, review decision, sub-issues, ref chips, commit SHA, or stack chip), bare
+  age (with opened/closed/updated detail in the tooltip), and `[💬 N]` comment tally when
+  `N > 0`. On pull request rows (`pulls-panel.js` and `pulls-page.js`), `+N −M` (with
+  its changed-files chevron toggle in the sidebar) sits lower-right directly below `#N`.
+  Compact single-line rows (Overview’s `Recent Activity` and expanded Activity
+  associated child rows) keep the same trailing `[Actor] [Age] [💬 N] [#N]` order.
+  Sidebar updates patch `[💬 N]` in place without rebuilding the author avatar `<img>`.
+- **No scroll-triggered headroom bar.** `/pull/<n>` and `/issue/<n>` keep their full
+  page header without a sticky scroll context bar, matching documents, source files,
+  commits, stacks, Overview, and Activity (the navigation column holds active page
+  context).
+- **Activity and Overview event rows (`activity-view.js` and `pulse-digest-rows.js`).**
+  Issue and pull request rows on the `Activity` (`Y`) tab and Repository Overview’s
+  `Recent Activity` panel follow the exact same title-first, right-aligned bold dark
+  `#N` convention (`mb.titleNodes` for titles, `--pull-number-weight` in `--text` for
+  `#N`) and consume `detail.comments_count` / `comment_count` (and clumped
+  `IssueCommentEvent` / `PullRequestReviewCommentEvent` / non-empty
+  `PullRequestReviewEvent` comment counts) using the same `messageSquare` glyph and
+  zero-hidden compact `[💬 N]` cue linking straight to `#conversation` (while landed
+  stack rows link directly to `/stack/<n>`), keeping formal review verdicts (`Approved`,
+  `Changes requested`) as distinct Tier-1 event verbs rather than inflating comment
+  counts with empty wrapper reviews.
 
 ### Authors Follow Pull Requests
 
@@ -1140,12 +1209,12 @@ holds the one helper and the one rule in source.
 | Tab | `.tab-btn` in the nav’s `.tab-bar` | [The Tab Bar](../../design-system.md#the-tab-bar) |
 | Row | The item, `.github-pulls-entry`, around its link, the run and the last line: the link’s `min-height: --ui-row-height`; one `--hover-bg` under it all, the -2px focus ring round it, and `--highlight-bg` when current, with the 2px `--highlight-bar` down the link’s edge, as on a Files row (`.tree-item`) | [One Row Contract](../../design-system.md#one-chevron-one-row-contract) |
 | State icon | The tree’s icon slot, `--tree-icon-slot`, around `--icon-glyph`, on the row’s inset, in the run’s start padding, centered on its first line, so every line of the run starts in the text column past it | [One Glyph Size](../../design-system.md#one-glyph-size) |
-| Readiness | The verdict glyph immediately before the right-aligned PR number on the summary line. The row’s accessible name includes the verdict. | [In the Pulls Tab and on Stacks](#in-the-pulls-tab-and-on-stacks) |
-| Lines and chevron | The row’s last line, `.github-pulls-change` in `.github-pulls-tail`, from the text column, before the age, and one line tall whatever it holds: the [brief change line](arch-plugin-diff-interface.md#brief-change-line) of the line totals alone, or the pending placeholder (`.tally-pending` in `.mb-delayed-loading`) while it is read, then the registry’s chevron, a space’s width on; with no lines, the chevron alone; no ground or stop of its own, and hidden from assistive technology, its words describing the link: under the pointer its chevron stands on a `--border` plate in `--text` ink, the inner target’s hover inside the item’s | The toggle, the summary the chevron expands, so a click on it toggles the changed files, and a click elsewhere on the item opens it ([A Click on the Toggle’s Line Toggles](../../design-system.md#a-click-on-the-toggles-line-toggles)); a diff summary’s toggle ends with its chevron ([Diff Summary](arch-plugin-diff-interface.md#diff-summary)) |
-| Title | `--nav-font-size`, `--weight-bold` in `--text`, set on the title itself; the run’s first part, after the state icon, wrapping in the text column and never cut short (`.github-pulls-heading`) | It is the row’s identity, and a pull request’s title is bold wherever it appears, with a conventional-commit prefix regular ([Titles](#titles)) |
-| Updated time | `metabrowser.ageLabel`, in its freshness ink, after the diff toggle with the Files tree’s age gap. The page gives the exact time | [Age](../../design-system.md#age), with no tooltip ([Tooltips Add Information](../../design-system.md#tooltips-add-information)) |
-| PR number | `--nav-font-size`, text ink, bold (`--pull-number-weight`), at the summary line’s right edge after the status glyph, never breaking | Shares the title’s primary navigation size, and names the pull request ([Pull Request Numbers](#pull-request-numbers)) |
-| Author | The avatar follows the title after a muted dot. The accessible name includes the login. | [Authors Follow Pull Requests](#authors-follow-pull-requests) |
+| Readiness | The verdict glyph immediately before the upper-right PR number on line 1. The row’s accessible name includes the verdict. | [In the Pulls Tab and on Stacks](#in-the-pulls-tab-and-on-stacks) |
+| Lines and chevron | The lower-right end of Row 2, `.github-pulls-change` in `.github-pulls-tail`, directly below `#N`, and one line tall whatever it holds: the [brief change line](arch-plugin-diff-interface.md#brief-change-line) of the line totals alone, or the pending placeholder (`.tally-pending` in `.mb-delayed-loading`) while it is read, then the registry’s chevron, a space’s width on; with no lines, the chevron alone; no ground or stop of its own, and hidden from assistive technology, its words describing the link: under the pointer its chevron stands on a `--border` plate in `--text` ink, the inner target’s hover inside the item’s | The toggle, the summary the chevron expands, so a click on it toggles the changed files, and a click elsewhere on the item opens it ([A Click on the Toggle’s Line Toggles](../../design-system.md#a-click-on-the-toggles-line-toggles)); a diff summary’s toggle ends with its chevron ([Diff Summary](arch-plugin-diff-interface.md#diff-summary)) |
+| Title | `--nav-font-size`, `--weight-bold` in `--text`, set on the title itself; the middle column of Row 1, after the state icon and before `#N`, wrapping cleanly and never cut short (`.github-pulls-heading`) | It is the row’s identity, and a pull request’s title is bold wherever it appears, with a conventional-commit prefix regular ([Titles](#titles)) |
+| Updated time | `metabrowser.ageLabel`, in its freshness ink, on Row 2 after the author avatar (and before `[💬 N]` when comments exist) with the Files tree’s age gap. The page gives the exact time | [Age](../../design-system.md#age), with no tooltip ([Tooltips Add Information](../../design-system.md#tooltips-add-information)) |
+| PR number | `--nav-font-size`, text ink, bold (`--pull-number-weight`), upper-right aligned on line 1 after the readiness glyph, never breaking | Shares the title’s primary navigation size, and names the pull request ([Pull Request Numbers](#pull-request-numbers)) |
+| Author | Icon-only avatar at the start of Row 2 (`.github-pulls-tail`), aligned with the title’s text column, mirroring `.github-issues-row-author`. The accessible name includes the login. | [Authors Follow Pull Requests](#authors-follow-pull-requests) |
 | Stack place | `.github-pulls-place` adds the stack position to the accessible name. | [Stacks](#stacks) |
 | Stack group | A row of the tree: the chevron, then “Stack #N” in the label register (`.group-heading.github-pull-stack-label`), with no icon, the stack’s size as a count summary, “· 4 pulls” ([Heading Tallies](../../design-system.md#heading-tallies)), and its age just after the count; its Stack Overview row and its pull requests one icon slot and gap in, that row’s Layers glyph and each state icon under the label’s start, and each title under “Stack Overview” | [Stack Groups in the Pulls Tab](#stack-groups-in-the-pulls-tab) |
 | Open, Closed, All | `metabrowser.filterControls.groupHtml`, joined and exclusive, the tab’s toolbar in the navigation’s toolbar slot; Open is the default | Small, muted tallies show each filter’s exact catalog total. Zero is visible and unknown is distinct. See [Choosing Among Values](../../design-system.md#choosing-among-values). |
@@ -1154,13 +1223,13 @@ holds the one helper and the one rule in source.
 | Connection | The shared operational status shows actionable copy when a load is incomplete or fails. The list reserves breathing rows during the first load and uses the Files-scan spinner when more rows arrive. | Cached rows stay visible. See [Loading States Are Shapes, Not Sentences](../../design-system.md#loading-states-are-shapes-not-sentences). |
 | Progress below the rows | The delayed Files-scan mark while more results arrive. “~N pull requests fetched” when the scan has a count. | The mark clears when the filter’s last row arrives. |
 
-A pull request is a run and a last line, one item, and two targets, because a pane is
-narrower than its parts.
-The state icon aligns with the first line of the wrapping heading.
-The readiness glyph and PR number align to the right of the heading’s last line.
-Under the heading, the diff summary and chevron toggle the changed files and the age
-sits at the right edge.
-A click elsewhere opens the PR. The keyboard treats the entire item as one row.
+A pull request is a heading row and a metadata row, one item, and two targets, because a
+pane is narrower than its parts.
+The state icon, wrapping title, and upper-right readiness glyph plus PR number share the
+heading row aligned to line 1. Under the heading, Row 2 starts in the text column with
+the author avatar, age, and comment tally, and places the diff summary and chevron
+toggle at the lower-right edge directly below `#N`. A click elsewhere opens the PR. The
+keyboard treats the entire item as one row.
 The keys see the item as one row of the list.
 The title is the link’s first shown text, so the row’s accessible name gives the state,
 from the state icon’s label, and the readiness’s label after it, out of view, then the
@@ -1294,8 +1363,8 @@ copy of either.
 | Part | Primitive | Where |
 | --- | --- | --- |
 | Label, “Stack #N” | `.group-heading.github-pull-stack-label`: the shell’s [group heading](../../design-system.md#groups-in-a-menu), so the label register (`--label-color`, `--label-font-size`, `--label-font-weight`, `--label-letter-spacing`, `--label-text-transform`): gray, all caps, and tracked | The stack menu’s heading; a stack group’s row in the Pulls tab |
-| Position, “2/4” | `.github-pull-stack-position`, tabular, at the pull request number’s weight (`--pull-number-weight`); on the stack button, after the Layers icon, `.github-pull-stack-icon`, at `--icon-glyph`, and after its stack’s number when the pull request is in another stack too, “⧉300 2/2” | The stack button on the page, at the right end of the row of ages; a Pulls row’s place, after its title and a muted dot, before the number, as a stack menu’s member line has it, with no icon |
-| Member row | The PR state icon, wrapping title, stack position, author avatar and login, readiness glyph, and bold PR number. The readiness glyph and number align to the right on the last line of the heading. The current PR has `aria-current="page"` and the same highlight and bar as a Pulls row. | The stack menu and the Pulls list on Stack Overview |
+| Position, “2/4” | `.github-pull-stack-position`, tabular, at the pull request number’s weight (`--pull-number-weight`); on the stack button, after the Layers icon, `.github-pull-stack-icon`, at `--counterpart-icon-size` (matching View on GitHub’s `--view-header-counterpart-height` pill), and after its stack’s number when the pull request is in another stack too, “⧉300 2/2” | The stack button on the page, on line 1 in `.github-pull-title-row` beside View on GitHub; a Pulls row’s place, after its title and a muted dot, before the number, as a stack menu’s member line has it, with no icon; Activity PR rows, directly below `#N` in the trailing column as a clickable `[Layers] 1/3` pill |
+| Member row | The PR state icon, wrapping middle column (title, stack position, author avatar and login), and upper-right trailing column (readiness glyph and bold PR number aligned to line 1). The current PR has `aria-current="page"` and the same highlight and bar as a Pulls row. | The stack menu and the Pulls list on Stack Overview |
 | Stack Overview row | The stack’s Layers glyph, `.github-pull-stack-icon`, in normal text ink, in the state icon’s slot, and “Stack Overview” where a member’s title starts, in a member row’s gap. In the Pulls tab, `.github-pulls-whole-row`, after its words and a muted dot is the stack’s [brief change line](arch-plugin-diff-interface.md#brief-change-line) and then the registry’s chevron, the two the toggle of the stack’s changed files (`.github-pulls-whole-change`), as a pull request’s row’s last line ends | The first of a stack’s rows, above its members, in the stack menu and under an open stack in the Pulls tab; each opens the stack’s page |
 | Stack group row | The registry’s chevron and the label, with no icon, the Stack Overview row under it being the stack’s own; then, after a muted dot, the stack’s size, a count summary with its number bold, “· 4 pulls” ([Heading Tallies](../../design-system.md#heading-tallies)); then the age of the stack’s newest update with the Files tree’s age gap | The Pulls tab |
 
@@ -1329,17 +1398,16 @@ copy of either.
   the link’s blue.
 - **Member row.** Stack members use the shared
   [PR field order](#one-order-for-a-pull-requests-fields).
-  The title wraps beside the state icon.
-  The author follows the stack position, and the readiness glyph and PR number stay
-  together at the right of the last line.
-  The icon is the state the page shows for its own pull request, and for each other
-  member the state the Pulls list last read for it (`stackMemberState` in
-  `pull-page.js`); a member the list has not reached keeps the icon’s slot empty.
-  The author is the page’s own for its pull request, and for each other member the one
-  the stacks route reads with its title from the repository’s cached list of pull
-  requests (`authors` and `avatars` beside `titles`, `pull_stacks_route.py`;
-  `stackMemberAuthor`), so a member the list does not hold has no author and no dot
-  before one.
+  The title, stack position, and author wrap in the middle column beside the state icon,
+  while the readiness glyph and bold PR number stay together in the upper-right trailing
+  column aligned with line 1. The icon is the state the page shows for its own pull
+  request, and for each other member the state the Pulls list last read for it
+  (`stackMemberState` in `pull-page.js`); a member the list has not reached keeps the
+  icon’s slot empty. The author is the page’s own for its pull request, and for each
+  other member the one the stacks route reads with its title from the repository’s
+  cached list of pull requests (`authors` and `avatars` beside `titles`,
+  `pull_stacks_route.py`; `stackMemberAuthor`), so a member the list does not hold has
+  no author and no dot before one.
 - **Stack Overview.** The menu’s first row opens the stack’s page.
   It is in a member row’s grid: the stack’s Layers glyph, in normal text ink, the ink of
   the stack page’s title glyph, in the state icon’s slot, the glyph the stack button
@@ -1402,10 +1470,9 @@ draws its members.
 
 ```text
  [Layers] Stack Overview  #70                              ( [GitHub] View on GitHub | v )
- [1 Pull Draft] [1 Pull Merged] · Last opened 2mo ago · Last update 2mo ago
- (o) maintainer wants to merge 2 commits
+ (o) maintainer wants to merge 2 commits · Last opened 2mo ago · Last update 2mo ago
+ [1 Pull Draft] [1 Pull Merged] [enhancement]
  wip -> main
- [enhancement]
  #8 joined the stack.  Show the new comparison
  2 commits · 1 file changed · 741 B compressed (289 B raw diff)
  2 Pulls v
@@ -1421,7 +1488,7 @@ The members’ card is shown open; it is closed at first paint, as the Diff summ
 
 Each part of a pull request’s page, and what the stack’s page does with it:
 
-- **Eyebrow:** none on either page.
+- **Eyebrow:** shared `.view-header-eyebrow` breadcrumb.
 - **Title:** adapted. The pull request’s title heading,
   `.page-heading.github-pull-title`, with the Layers glyph in the state icon’s slot,
   since a stack has no one state, “Stack Overview” in the title’s place, and the number
@@ -1431,54 +1498,35 @@ Each part of a pull request’s page, and what the stack’s page does with it:
   page of the whole stack, `stack/<n>`
   ([Where It Appears](../../design-system.md#where-it-appears)), not the top member’s
   pull request.
-- **Row of ages, with the state badge:** adapted.
-  In the state badge’s place, a tally of the members’ states (`stateTally`): a pull
-  request’s state badge (`stateBadge`) for each state some member is in, in the order a
-  stack’s members run from its top, drafts, open ones, merged ones, then closed ones
-  (`STACK_STATE_ORDER` in `pull-state.js`), each saying how many, “5 Pulls Draft”, in
-  that state’s ink, and none for a state no member is in.
-  In a narrow pane the ages give way first, and then the tally, its badges together,
-  each cut short at its end down to a floor that keeps its count
-  (`--github-pull-tally-badge-floor`). A tally of all four states in a row too narrow
-  for it leaves out each badge’s noun first, “12 Merged”, so the badges differ by their
-  words and not by ink alone (`tallyBadge`). That is set for four badges in a phone’s
-  375 px pane, the case measured; a narrower pane, or a longer count, still cuts a badge
-  short, and a badge cut short says its whole label in its tooltip.
-  After them and a dot, when a member was last opened and when one was last updated, the
-  latest of each, “Last opened 3d ago · Last update 1h ago”, in a pull request’s ages’
-  freshness ink and told again as time passes (`pullAge`, `retellAges`). The answer’s
-  `states`, `opened_at`, and `updated_at` say them, each member counted from its record
-  or else its cached list row.
-- **Browse code, Refresh, and the stack chip:** dropped.
-  No one branch holds a stack, the page reads the stack on its own poll, and the page is
-  the stack the chip would open; the row ends in the chip’s hidden strut (`rowStrut`),
-  so it is as tall as a pull request’s.
-- **Labels:** adapted, placed directly below the row of ages.
-  Every label a member carries, top first, each once by its name, in a pull request’s
-  chips (`labelChip`); a label read from a cached list row alone has no color or
-  description, and is the neutral chip until a record gives it one (`labels`). The
-  answer says `null` while any member has neither a record nor a list row.
-  The row is decided at first paint from the labels the Pulls tab’s snapshot of the
-  stack names (`knownLabels`: the stacks route’s `labels`, each member’s record’s or
-  list row’s, by name), so a stack whose members carry none has no labels row from first
-  paint. Where the snapshot does not know every member’s labels the row is held a line
-  tall, empty, as a pull request’s is while its record is on its way, and an answer that
-  says the stack has none takes it away, as a pull request’s record does.
-- **Author’s row and its offline notice:** adapted.
+- **Who and when row (`.github-pull-meta`):** adapted.
   The pull request’s sentence (`actorSentence`), said of the stack (`stackSentence`):
   every member’s author, top first, each once and a comma between, then “wants to merge”
   or, for several, “want to merge” the commits the top contains, “maintainer, forker
   want to merge 12 commits”; once every member is merged, each one’s merger and
   “merged”, and with no merger known, as list rows alone leave it, “merged 12 commits”
-  alone, crediting no one, as a pull request’s record that names no merger says it
-  (`headerSentence`). The answer’s `authors`, `mergers`, and `commits` say them; with no
-  author known the row has the note alone, and with any member’s commits uncounted the
-  sentence names no commits (`actionWords`). In a narrow pane a sentence of several
+  alone, crediting no one (`headerSentence`). Directly after it on the same line, when a
+  member was last opened and when one was last updated, “· Last opened 3d ago · Last
+  update 1h ago”, in freshness ink and told again as time passes (`pullAge`,
+  `retellAges`). In a narrow pane, ages give way first, and then a sentence of several
   names gives way in its names and its action together, each name down to a pull
-  request’s author’s floor, so neither is cut to nothing while the other is whole, and a
-  name cut short says itself in its tooltip (`sentenceActor`). If a member needs
-  refreshing while offline, the notice names the oldest cached record’s fetch as
-  “Offline · fetched 3d ago via GitHub CLI” (`offlineFetchNote`).
+  request’s author’s floor (`sentenceActor`). If a member needs refreshing while
+  offline, the notice names the oldest cached record’s fetch as “Offline · fetched 3d
+  ago via GitHub CLI” (`offlineFetchNote`). The row ends in the stack chip’s hidden
+  strut (`rowStrut`) so its height matches a pull request’s.
+- **All badges and labels row (`.github-pull-labels`):** adapted.
+  Unites the tally of members’ states (`stateTally`) and every union label a member
+  carries, top first, each once by name (`labelChip`), on one wrapping chip row.
+  Each state badge (`stateBadge`) appears in stack order—drafts, open ones, merged ones,
+  then closed ones (`STACK_STATE_ORDER` in `pull-state.js`)—saying how many, “5 Pulls
+  Draft”, in that state’s ink.
+  A tally of all four states in a narrow row (`@container github-pull-stack-labels`)
+  leaves out each badge’s noun first, “12 Merged”, so the four stay legible on one line
+  and differ by words rather than ink alone (`tallyBadge`). Because every stack with
+  members carries state tally badges, the row is held from first paint and stays present
+  even when members carry no GitHub labels, avoiding vertical shift on landing.
+- **Browse code, Refresh, and the stack chip:** dropped.
+  No one branch holds a stack, the page reads the stack on its own poll, and the page is
+  the stack the chip would open.
 - **Branches:** kept. The merge the stack makes, the top member’s head → the stack’s
   base, in the shell’s merge refs, held a line tall until the stack’s answer names the
   head.
@@ -1558,14 +1606,12 @@ Each part of a pull request’s page, and what the stack’s page does with it:
 - **Details for a late or failed read:** dropped for now.
   The page offers no Details; its failures are said in notice boxes.
 
-Every header row but the notices and the labels is decided at first paint
-(`stackHeader`): the row of ages and the author’s row stand empty at their heights until
-the stack’s answer fills them, the members come from the repository’s stack snapshot
-before it, and the size line and the Diff summary hold the shell’s pending placeholder
-until theirs, so the answer lands moving nothing under the title.
-The labels row is held while the labels are not known, and kept once seen (Labels,
-above).
-`tests/dom/github-stack-page-session.js` runs the header’s rows, from first paint
+Every header row but the notices is decided at first paint (`stackHeader`): the author
+and ages row, the unified badges and labels row, and the branches row stand empty at
+their heights until the stack’s answer fills them, the members come from the
+repository’s stack snapshot before it, and the size line and the Diff summary hold the
+shell’s pending placeholder until theirs, so the answer lands moving nothing under the
+title. `tests/dom/github-stack-page-session.js` runs the header’s rows, from first paint
 to settled, with the tally, the ages, the sentence, the note, and the labels each answer
 gives; the sentence of a merged stack, of several authors, of uncounted commits, and of
 no members; the size line’s input in each state; and the drawings the page asks for,
@@ -1869,26 +1915,28 @@ against a running server with two native stacks: the shared label tokens, a stac
 that shows its label, its size, and its age, with the count in its accessible name,
 where rows start, hover and focus, the toolbar’s fit, real keys and presses, a row’s
 toggle among them, the scroll, a pull request’s row with the state icon centered on its
-run’s first line, the number and the author in its run, and the toggle and the age at
-the row’s end on its last line, a member’s place and dot after its title and its missing
-icon, and the menu’s order and ink, each member’s author after its number, on its
-baseline, and cut short at a third of the line for GitHub’s longest login, and the
-menu’s Stack Overview row’s glyph and words where the members’ icons and titles start.
+heading’s first line, readiness and `#N` anchored upper-right on line 1, and Row 2
+showing `[Avatar] [Age] ([💬 N])` on the left with `[+N −M ▾]` lower-right below `#N`, a
+member’s place and dot after its title and its missing icon, and the menu’s order and
+ink, each member’s author after its stack position in the wrapping middle column (on its
+baseline and cut short at a third of the line for GitHub’s longest login) with readiness
+and `#N` anchored upper-right on line 1, and the menu’s Stack Overview row’s glyph and
+words where the members’ icons and titles start.
 `tests/dom/github-pull-header-chrome.mjs` lays out members’ rows at every width down to
 the pane’s minimum and holds that a place sits after the title with its dot before it,
-and the run ends inside the row with nothing scrolling sideways; that one stack’s place
-shows whole; that every line of the run starts in the text column, the icon centered on
-its first line, and the run ends with the author, the last line under it with the
-chevron in the text column and the age at the row’s end; and that the author follows the
-number and ends the run inside the row.
-`tests/dom/github-pulls-row-lines-session.js` runs what each row’s run and last line
+and the row stays inside its pane with nothing scrolling sideways; that one stack’s
+place shows whole; that every line of the heading starts in the text column, the icon
+centered on line 1 with `#N` upper-right on line 1, and Row 2 sits under it with
+`[Avatar] [Age]` in the text column and the diff toggle lower-right below `#N`.
+`tests/dom/github-pulls-row-lines-session.js` runs what each row’s heading and Row 2
 show, when it is read, and what a press and each key do, against the production code on
 the summary route’s recorded answers, and `tests/test_github_pulls_row_lines_chrome.py`
 measures in headless Chrome, at every width down to the pane’s minimum in both themes,
-that nothing in a row moves when its lines arrive, that every line of its run starts in
-the text column and the run ends with the author, the lines and the chevron after them
-on the last line and the age at its end, that its inks and weights are the component’s,
-and that a press, Right, and Left keep the row in place.
+that nothing in a row moves when its lines arrive, that every line of its heading starts
+in the text column with `#N` upper-right on line 1, that Row 2 shows `[Avatar] [Age]` on
+the left with the lines and chevron aligned lower-right (and stays inside the 180 px
+minimum pane even on an indented stack member with a comment tally), that its inks and
+weights are the component’s, and that a press, Right, and Left keep the row in place.
 `tests/test_github_stack_design.py` holds the source to one label class and one place
 for every stack word.
 

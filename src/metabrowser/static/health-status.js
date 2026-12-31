@@ -734,7 +734,7 @@
     if (inFlightApi > 0 || inFlightGitSync > 0 || opts.refreshing === true) {
       detailLines.push("Remote updates in progress.");
     } else if (inFlightLocal > 0) {
-      detailLines.push("Reading local project data.");
+      detailLines.push("Local project updates in progress.");
     }
     for (const subsystem of allSubsystems) {
       if (detailLines.length >= 2) {
@@ -1935,7 +1935,10 @@
   function createHealthMonitor(deps = {}) {
     const fetchImpl =
       deps.fetch ??
-      (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : null);
+      (typeof globalThis.fetch === "function"
+        ? (/** @type {RequestInfo | URL} */ input, /** @type {RequestInit | undefined} */ init) =>
+            globalThis.fetch(input, init)
+        : null);
     const setTimer = deps.setTimeout ?? globalThis.setTimeout.bind(globalThis);
     const clearTimer = deps.clearTimeout ?? globalThis.clearTimeout.bind(globalThis);
     const isHidden =
@@ -3099,7 +3102,10 @@
         : defaultFormatBytes;
     const fetchImpl =
       deps.fetch ??
-      (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : null);
+      (typeof globalThis.fetch === "function"
+        ? (/** @type {RequestInfo | URL} */ input, /** @type {RequestInit | undefined} */ init) =>
+            globalThis.fetch(input, init)
+        : null);
     const monitor =
       deps.monitor ?? createHealthMonitor(deps.monitorDeps ?? { fetch: fetchImpl ?? undefined });
     const ownedMonitor = deps.monitor === undefined;
@@ -4235,7 +4241,7 @@
         inflightChip.dataset.tipText = detail;
         inflightChip.setAttribute("aria-label", detail);
       } else if (snap.refreshing) {
-        inflightChip.textContent = "Refreshing";
+        inflightChip.textContent = "Active";
         inflightChip.dataset.active = "true";
         inflightChip.dataset.tipText = "Refreshing view";
         inflightChip.setAttribute("aria-label", "Refreshing view");

@@ -159,13 +159,13 @@ const fontBridge = fontPage.window.MetabrowserNativeNavigation;
 fontPage.messages.length = 0;
 fontPage.document.documentElement.setAttribute("data-app-font", "system");
 fontBridge.setState({ back: false, forward: false });
-fontPage.document.documentElement.setAttribute("data-app-font", "clean");
+fontPage.document.documentElement.setAttribute("data-app-font", "kpress");
 for (const report of fontPage.fontObservers) {
   report();
 }
 assert.deepEqual(fontPage.messages, [
   { kind: "interface-font", url: firstUrl, font: "system" },
-  { kind: "interface-font", url: firstUrl, font: "clean" },
+  { kind: "interface-font", url: firstUrl, font: "kpress" },
 ]);
 const preparedDirections = [];
 fontPage.window.MetabrowserPageLabels = {

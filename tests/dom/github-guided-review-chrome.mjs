@@ -275,14 +275,16 @@ try {
 
   // 2. Rows after the shell's highlighter. Wait until it has loaded, put a control block beside
   // the excerpt, and run the shell's own pass over the page.
-  await waitFor(`typeof hljs !== "undefined" && typeof highlightCode === "function"`);
+  await waitFor(
+    `typeof hljs !== "undefined" && typeof window.MetabrowserViewComposition?.highlightCode === "function"`,
+  );
   const pass = await evaluate(`(() => {
     const pre = document.createElement("pre");
     const code = document.createElement("code");
     code.textContent = "function control() { return 1; }";
     pre.append(code);
     document.body.append(pre);
-    highlightCode(document);
+    window.MetabrowserViewComposition.highlightCode(document);
     const highlighted = code.classList.contains("hljs");
     pre.remove();
     return { highlighted, excerpt: document.querySelectorAll(".github-pull-guide-excerpt pre").length };

@@ -3,11 +3,75 @@
    zero literal colors, zero custom select/badge/pill widgets. */
 
 :root {
-  --pg-prose-body-weight: 400;
-  --pg-prose-heading-weight: 400;
-  --pg-mono-body-weight: 400;
-  --pg-mono-bold-weight: 600;
+  --mb-sans-light-weight: 410;
+  --mb-prose-body-weight: 400;
+  --mb-prose-heading-weight: 400;
+  --mb-prose-bold-weight: 650;
+  --mb-mono-body-weight: 400;
+  --mb-mono-bold-weight: 600;
+  --pg-h1-family: var(--kpress-font-prose);
+  --pg-h1-size: 1.68;
+  --pg-h1-style: normal;
+  --pg-h1-transform: none;
+  --pg-h1-caps: normal;
+  --pg-h1-features: normal;
+  --pg-h1-spacing: 0em;
+  --pg-h2-family: var(--kpress-font-prose);
+  --pg-h2-size: 1.38;
+  --pg-h2-style: italic;
+  --pg-h2-transform: none;
+  --pg-h2-caps: normal;
+  --pg-h2-features: normal;
+  --pg-h2-spacing: 0em;
+  --pg-h3-family: var(--kpress-font-sans);
+  --pg-h3-size: 1.18;
+  --pg-h3-style: normal;
+  --pg-h3-transform: none;
+  --pg-h3-caps: normal;
+  --pg-h3-features: normal;
+  --pg-h3-spacing: 0em;
+  --pg-h4-family: var(--kpress-font-sans);
+  --pg-h4-size: 1.08;
+  --pg-h4-style: italic;
+  --pg-h4-transform: none;
+  --pg-h4-caps: normal;
+  --pg-h4-features: normal;
+  --pg-h4-spacing: 0em;
+  --pg-h5-family: var(--kpress-font-prose);
+  --pg-h5-size: 1;
+  --pg-h5-style: normal;
+  --pg-h5-transform: none;
+  --pg-h5-caps: normal;
+  --pg-h5-features: normal;
+  --pg-h5-spacing: 0em;
+  --pg-h6-family: var(--kpress-font-prose);
+  --pg-h6-size: 1;
+  --pg-h6-style: italic;
+  --pg-h6-transform: none;
+  --pg-h6-caps: normal;
+  --pg-h6-features: normal;
+  --pg-h6-spacing: 0em;
   --pg-guide-color: color-mix(in srgb, var(--status-error) 70%, transparent);
+}
+
+/* Fix production styles.css interaction: .menu-item-label uses text-box-trim (~6px),
+   while .chip-menu-check had no fixed height (0px empty vs 17px when checked), causing
+   selected menu rows to grow +11px taller than unselected rows. Pin both to --icon-box
+   so every menu row has identical height and padding regardless of selection state. */
+.menu-item {
+  min-height: calc(var(--icon-box) + 12px);
+}
+
+.chip-menu-check {
+  height: var(--icon-box);
+  align-items: center;
+  line-height: 1;
+}
+
+/* .file-header-badge sets display: inline-block, which overrides UA [hidden]. */
+.file-header-badge[hidden],
+.icon-btn[hidden] {
+  display: none;
 }
 
 .pg-body {
@@ -22,20 +86,178 @@
   overflow: auto;
 }
 
-/* Live weight overrides only — all font families, optical inline/block scales
-   (--inline-code-scale, --code-block-scale, --mono-block-font-size,
-   --document-body-font-size, --scrollbar-width) drive styles.css directly so
-   there is one single source of truth with zero fighting selectors. */
-html[data-pg-override-prose-body="on"] .kpress,
-html[data-pg-override-prose-body="on"] .kpress :is(p, li, td, blockquote) {
-  font-weight: var(--pg-prose-body-weight);
+/* Unified Metabrowser + KPress weight bridge (bijective, zero orphans, zero cross-bleed).
+   All font families and optical inline/block scales drive styles.css directly.
+   KPress redeclares --kpress-font-weight-sans-* on .kpress, so bridge them there. */
+.kpress,
+.kpress-page-main,
+.kpress-tooltip {
+  --kpress-line-height-normal: var(--pg-prose-line-height, 1.5);
+  --kpress-font-weight-sans-light: var(--mb-sans-light-weight);
+  --kpress-font-weight-sans-regular: var(--weight-normal);
+  --kpress-font-weight-sans-medium: var(--weight-medium);
+  --kpress-font-weight-sans-bold: var(--weight-bold);
+  --_kpress-font-weight-prose: var(--mb-prose-body-weight);
 }
 
-html[data-pg-override-prose-heading="on"] .kpress :is(h1, h2, h3, h4, h5, h6) {
-  font-weight: var(--pg-prose-heading-weight);
+/* Chrome-prose (PR commentary, commit messages) is UI Sans, never Document Serif prose. */
+.chrome-prose .kpress {
+  --_kpress-font-weight-prose: var(--weight-normal);
 }
 
-html[data-pg-override-mono-body="on"] :is(
+/* Document heading layers (full KPress H1–H6 coverage). */
+.kpress .kpress-doc-header h1,
+.kpress .kpress-source-header h1,
+.kpress .kpress-prose h1 {
+  font-family: var(--pg-h1-family);
+  font-weight: var(--pg-h1-weight, var(--mb-prose-heading-weight));
+  font-style: var(--pg-h1-style);
+  text-transform: var(--pg-h1-transform);
+  font-variant-caps: var(--pg-h1-caps);
+  font-feature-settings: var(--pg-h1-features);
+  letter-spacing: var(--pg-h1-spacing);
+}
+
+.kpress .kpress-prose h1 {
+  font-size: calc(var(--kpress-font-size-base) * var(--pg-h1-size));
+}
+
+.kpress .kpress-doc-header h1,
+.kpress .kpress-source-header h1 {
+  font-size: clamp(
+    calc(var(--kpress-font-size-base) * var(--pg-h1-size) * 1.03),
+    4.5vw,
+    calc(var(--kpress-font-size-base) * var(--pg-h1-size) * 1.35)
+  );
+}
+
+.kpress .kpress-prose h2 {
+  font-family: var(--pg-h2-family);
+  font-size: calc(var(--kpress-font-size-base) * var(--pg-h2-size));
+  font-weight: var(--pg-h2-weight, var(--mb-prose-heading-weight));
+  font-style: var(--pg-h2-style);
+  text-transform: var(--pg-h2-transform);
+  font-variant-caps: var(--pg-h2-caps);
+  font-feature-settings: var(--pg-h2-features);
+  letter-spacing: var(--pg-h2-spacing);
+}
+
+.kpress .kpress-prose h3 {
+  font-family: var(--pg-h3-family);
+  font-size: calc(var(--kpress-font-size-base) * var(--pg-h3-size));
+  font-weight: var(--pg-h3-weight, var(--weight-medium));
+  font-style: var(--pg-h3-style);
+  text-transform: var(--pg-h3-transform);
+  font-variant-caps: var(--pg-h3-caps);
+  font-feature-settings: var(--pg-h3-features);
+  letter-spacing: var(--pg-h3-spacing);
+}
+
+.kpress .kpress-prose h4 {
+  font-family: var(--pg-h4-family);
+  font-size: calc(var(--kpress-font-size-base) * var(--pg-h4-size));
+  font-weight: var(--pg-h4-weight, var(--weight-medium));
+  font-style: var(--pg-h4-style);
+  text-transform: var(--pg-h4-transform);
+  font-variant-caps: var(--pg-h4-caps);
+  font-feature-settings: var(--pg-h4-features);
+  letter-spacing: var(--pg-h4-spacing);
+}
+
+.kpress .kpress-prose h5 {
+  font-family: var(--pg-h5-family);
+  font-size: calc(var(--kpress-font-size-base) * var(--pg-h5-size));
+  font-weight: var(--pg-h5-weight, var(--mb-prose-bold-weight));
+  font-style: var(--pg-h5-style);
+  text-transform: var(--pg-h5-transform);
+  font-variant-caps: var(--pg-h5-caps);
+  font-feature-settings: var(--pg-h5-features);
+  letter-spacing: var(--pg-h5-spacing);
+}
+
+.kpress .kpress-prose h6 {
+  font-family: var(--pg-h6-family);
+  font-size: calc(var(--kpress-font-size-base) * var(--pg-h6-size));
+  font-weight: var(--pg-h6-weight, var(--mb-prose-heading-weight));
+  font-style: var(--pg-h6-style);
+  text-transform: var(--pg-h6-transform);
+  font-variant-caps: var(--pg-h6-caps);
+  font-feature-settings: var(--pg-h6-features);
+  letter-spacing: var(--pg-h6-spacing);
+}
+
+.kpress .kpress-prose :is(strong, b) {
+  font-weight: var(--mb-prose-bold-weight);
+}
+
+/* Sans reading mode binds document prose regular/bold to UI Sans weights so bold sans
+   and bold inline code share one weight scale instead of inheriting serif prose_bold. */
+html[data-prose-font="sans"] .kpress .kpress-prose {
+  --_kpress-font-weight-prose: var(--weight-normal);
+}
+
+html[data-prose-font="sans"] .kpress .kpress-prose :is(strong, b) {
+  font-weight: var(--weight-bold);
+}
+
+/* KPress tables and footnote refs read in UI Sans, not Document Prose. */
+.kpress .kpress-table :is(strong, b),
+.kpress .kpress-footnote-ref a,
+.kpress a.kpress-footnote-backref {
+  font-weight: var(--weight-bold);
+}
+
+/* Keep .chrome-prose headings & bold bound to UI Sans weights and sizes, isolated from Document Prose. */
+.chrome-prose .kpress .kpress-doc-header h1,
+.chrome-prose .kpress .kpress-prose :is(h1, h2, h6) {
+  font-family: var(--kpress-font-sans);
+  font-weight: var(--weight-normal);
+  font-style: normal;
+  text-transform: none;
+  font-variant-caps: normal;
+  font-feature-settings: normal;
+  letter-spacing: normal;
+}
+
+.chrome-prose .kpress .kpress-prose h1 { font-size: calc(var(--kpress-font-size-base) * 1.4); }
+.chrome-prose .kpress .kpress-prose h2 { font-size: calc(var(--kpress-font-size-base) * 1.2); }
+.chrome-prose .kpress .kpress-prose h3 { font-size: calc(var(--kpress-font-size-base) * 1.08); }
+.chrome-prose .kpress .kpress-prose h4 { font-size: var(--kpress-font-size-base); }
+.chrome-prose .kpress .kpress-prose :is(h5, h6) { font-size: var(--kpress-font-size-base); }
+
+.chrome-prose .kpress .kpress-prose :is(h3, h4) {
+  font-family: var(--kpress-font-sans);
+  font-weight: var(--weight-medium);
+  font-style: normal;
+  text-transform: none;
+  font-variant-caps: normal;
+  font-feature-settings: normal;
+  letter-spacing: normal;
+}
+
+.chrome-prose .kpress .kpress-prose :is(strong, b, h5) {
+  font-family: var(--kpress-font-sans);
+  font-weight: var(--weight-bold);
+  font-style: normal;
+  text-transform: none;
+  font-variant-caps: normal;
+  font-feature-settings: normal;
+  letter-spacing: normal;
+}
+
+/* Bind UA-default chrome buttons and table headers so no Sans surface is orphaned. */
+.pg-stage :where(.summary-toggle, .icon-btn, button.btn) {
+  font-weight: var(--weight-normal);
+}
+
+.pg-stage :where(th) {
+  font-weight: var(--weight-bold);
+}
+
+/* Monospace Regular — unconditional with :where() (0 specificity) so monospace NEVER
+   inherits --weight-normal from body or --mb-prose-body-weight from prose, while
+   never fighting Mono Bold selectors below. */
+:where(
   code,
   pre,
   pre code,
@@ -47,38 +269,114 @@ html[data-pg-override-mono-body="on"] :is(
   .diff-line,
   .diff-split-side,
   .diff-code,
-  .diff-line-num,
+  .diff-line-number,
+  .diff-line-marker,
+  .diff-line-text,
   .github-pull-hunk,
   .github-pull-hunk-line,
   .git-commit-sha,
   .data-literal,
-  .git-ref,
+  .pg-scrollbox-code,
+  .pg-shift-readout,
+  .pg-proof-meta,
   .pg-proof-sample,
-  .pg-mono-editor
+  .pg-mono-editor,
+  .pg-proof-prose-inline code
 ) {
-  font-weight: var(--pg-mono-body-weight);
+  font-weight: var(--mb-mono-body-weight);
+  font-stretch: var(--font-mono-stretch, 100%);
+  font-variation-settings: var(--pg-mono-fvs, normal);
+  font-feature-settings: var(--font-mono-features, normal);
 }
 
-html[data-pg-override-mono-bold="on"] :is(
-  .kpress strong code,
-  code strong,
-  pre strong,
-  .hljs-keyword,
-  .hljs-title,
-  .hljs-section,
-  .diff-hunk-header
-) {
-  font-weight: var(--pg-mono-bold-weight);
+/* Inline code inside headings tracks the enclosing heading's weight while staying
+   upright and literal-case so identifiers like mountRefMenu() stay balanced. */
+.kpress :is(h1, h2, h3, h4, h6, dt) code:not(pre *) {
+  font-weight: inherit;
+  font-style: normal;
+  text-transform: none;
+  font-variant-caps: normal;
+  font-feature-settings: var(--font-mono-features, normal);
+  letter-spacing: normal;
+}
+
+.kpress h5 code:not(pre *) {
+  font-weight: var(--mb-mono-bold-weight);
+  font-style: normal;
+  text-transform: none;
+  font-variant-caps: normal;
+  font-feature-settings: var(--font-mono-features, normal);
+  letter-spacing: normal;
+}
+
+/* Override styles.css's --weight-normal on JSON/YAML keys so they stay in Mono Regular. */
+.hljs:is(.language-json, .language-yaml, .language-yml) .hljs-attr {
+  font-weight: var(--mb-mono-body-weight);
+}
+
+/* Monospace Bold — covers KPress syntax.css bold tokens, bold inline code, kbd, and hljs bold. */
+.kpress-code :is(
+  .kpress-token-cp,
+  .kpress-token-cs,
+  .kpress-token-k,
+  .kpress-token-kc,
+  .kpress-token-kd,
+  .kpress-token-kn,
+  .kpress-token-kr,
+  .kpress-token-o,
+  .kpress-token-ow,
+  .kpress-token-ges,
+  .kpress-token-gh,
+  .kpress-token-gp,
+  .kpress-token-gu,
+  .kpress-token-gs,
+  .kpress-token-se,
+  .kpress-token-nc,
+  .kpress-token-nd,
+  .kpress-token-ni,
+  .kpress-token-ne,
+  .kpress-token-nf,
+  .kpress-token-fm,
+  .kpress-token-nn,
+  .kpress-token-nt
+),
+.kpress :is(strong, b) code,
+.kpress code :is(strong, b),
+.pg-stage :is(strong, b) code,
+.pg-stage code :is(strong, b),
+.pg-stage pre :is(strong, b),
+.pg-stage kbd,
+.hljs .hljs-strong,
+.hljs .hljs-section,
+.pg-mono-bold-sample {
+  font-weight: var(--mb-mono-bold-weight);
 }
 
 html[data-pg-ligatures="off"] :is(code, pre, .diff-code, .data-literal) {
   font-variant-ligatures: none;
-  font-feature-settings: "liga" 0, "calt" 0;
+  font-feature-settings: var(--pg-proof-features, var(--font-mono-features, "liga" 0, "calt" 0));
 }
 
 html[data-pg-ligatures="on"] :is(code, pre, .diff-code, .data-literal, .pg-proof-sample) {
   font-variant-ligatures: contextual common-ligatures discretionary-ligatures;
-  font-feature-settings: "liga" 1, "clig" 1, "calt" 1, "dlig" 1;
+  font-feature-settings: var(--pg-proof-features, var(--font-mono-features, "liga" 1, "clig" 1, "calt" 1, "dlig" 1));
+}
+
+.pg-mono-feat-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.pg-mono-feat-input {
+  flex: 1 1 110px;
+  min-width: 96px;
+  height: 24px;
+  padding: 2px 7px;
+  font-family: var(--app-mono);
+  font-size: var(--ui-small-font-size);
 }
 
 /* Global check-mark preview override without clobbering explicit opt-out demos. */
@@ -270,6 +568,7 @@ html[data-pg-guides="on"] .pg-topbar :is(
 
 .pg-menu-slot .chip-menu-wrap,
 .pg-menu-slot .chip-menu-trigger {
+  width: 100%;
   max-width: 100%;
 }
 
@@ -290,15 +589,40 @@ html[data-pg-guides="on"] .pg-topbar :is(
 .pg-slider-grid {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
+}
+
+.pg-weight-subgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 4px;
+}
+
+.pg-weight-subgroup:first-child {
+  padding-top: 0;
+}
+
+.pg-weight-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: var(--ui-small-font-size);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
 }
 
 .pg-slider-row {
   display: grid;
-  grid-template-columns: 128px minmax(0, 1fr) 48px;
+  grid-template-columns: minmax(150px, 1.35fr) minmax(80px, 1fr) 44px;
   align-items: center;
   gap: 8px;
   font-size: var(--ui-small-font-size);
+}
+
+.pg-slider-row[data-fixed-hint="true"] {
+  opacity: 0.78;
 }
 
 .pg-slider-row input[type="range"] {
@@ -312,6 +636,92 @@ html[data-pg-guides="on"] .pg-topbar :is(
   font-variant-numeric: var(--tabular-numerals);
   text-align: right;
   color: var(--muted);
+}
+
+/* Expandable Document Headings (H1–H4) section */
+.pg-headings-section {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+
+.pg-headings-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pg-headings-panel {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pg-headings-panel[hidden] {
+  display: none;
+}
+
+.pg-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--sidebar-bg);
+  font-size: var(--ui-small-font-size);
+}
+
+.pg-heading-tag {
+  font-family: var(--app-mono);
+  font-weight: var(--weight-bold);
+  color: var(--text);
+  min-width: 22px;
+}
+
+.pg-heading-weight,
+.pg-heading-size,
+.pg-heading-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pg-heading-size input[type="range"] {
+  width: 68px;
+  margin: 0;
+  accent-color: var(--link);
+}
+
+.pg-heading-weight input[type="range"] {
+  width: 76px;
+  margin: 0;
+  accent-color: var(--link);
+}
+
+.pg-heading-track input[type="range"] {
+  width: 64px;
+  margin: 0;
+  accent-color: var(--link);
+}
+
+.pg-heading-weight-val {
+  font-family: var(--app-mono);
+  font-variant-numeric: var(--tabular-numerals);
+  color: var(--muted);
+  min-width: 38px;
+  text-align: right;
+}
+
+.pg-heading-track .pg-heading-weight-val {
+  min-width: 48px;
+}
+
+.pg-heading-unlink {
+  padding: 0 3px;
+  font-size: var(--ui-small-font-size);
+  line-height: 1;
 }
 
 .pg-metrics-bar {
@@ -617,8 +1027,11 @@ html[data-pg-guides="on"] .pg-topbar :is(
   max-height: 280px;
   overflow: auto;
   font-family: var(--pg-proof-font, var(--app-mono));
+  font-stretch: var(--pg-proof-stretch, 100%);
+  font-variation-settings: var(--pg-proof-fvs, normal);
+  font-feature-settings: var(--pg-proof-features, var(--font-mono-features, normal));
   font-size: var(--pg-proof-size, var(--mono-block-font-size));
-  font-weight: var(--pg-mono-body-weight);
+  font-weight: var(--mb-mono-body-weight);
   line-height: var(--pg-proof-line-height, 1.5);
   color: var(--text);
   background: var(--code-bg);
@@ -647,13 +1060,25 @@ html[data-pg-guides="on"] .pg-topbar :is(
   border-top: 1px solid var(--border);
   font-size: var(--document-body-font-size, 15px);
   font-family: var(--kpress-host-font-prose, var(--font-sans));
+  font-weight: var(--mb-prose-body-weight);
   background: var(--bg);
 }
 
-.pg-proof-prose-inline code {
+.pg-proof-card .pg-proof-prose-inline code {
   font-family: var(--pg-proof-font, var(--font-mono));
+  font-stretch: var(--pg-proof-stretch, 100%);
+  font-variation-settings: var(--pg-proof-fvs, normal);
+  font-feature-settings: var(--pg-proof-features, var(--font-mono-features, normal));
   font-size: var(--inline-code-font-size, 0.92em);
   font-size-adjust: var(--inline-code-x-height-ratio, none);
+}
+
+.pg-proof-prose-inline strong {
+  font-weight: var(--mb-prose-bold-weight);
+}
+
+.pg-proof-prose-inline strong code {
+  font-weight: var(--mb-mono-bold-weight);
 }
 
 .pg-proof-diff-line {
@@ -680,4 +1105,786 @@ html[data-pg-guides="on"] .pg-topbar :is(
   border-radius: var(--radius-chrome);
   background: var(--bg);
   overflow: hidden;
+}
+
+/* Font Matrix & Design-Space Similarity Explorer */
+.pg-matrix-bar {
+  margin-bottom: 10px;
+}
+
+.pg-mx-ref-slot {
+  min-width: 185px;
+}
+
+.pg-mx-search {
+  min-width: 220px;
+  flex: 1 1 220px;
+}
+
+.pg-matrix-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 1020px) {
+  .pg-matrix-top {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pg-matrix-axis-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pg-matrix-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-bottom: 8px;
+  font-size: var(--ui-small-font-size);
+  color: var(--muted);
+}
+
+.pg-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pg-legend-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.pg-matrix-plot {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--sidebar-bg);
+  padding: 6px;
+  box-sizing: border-box;
+}
+
+.pg-plot-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.pg-plot-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.pg-plot-tick {
+  fill: var(--muted);
+  font-size: 10px;
+  font-family: var(--app-mono);
+}
+
+.pg-plot-axis {
+  fill: var(--muted);
+  font-size: 11px;
+  font-weight: var(--weight-medium);
+}
+
+.pg-plot-link {
+  stroke: var(--link);
+  stroke-width: 1.2;
+  stroke-dasharray: 4 3;
+  opacity: 0.65;
+}
+
+.pg-plot-node {
+  cursor: pointer;
+}
+
+.pg-plot-ref-ring {
+  fill: none;
+  stroke: var(--link);
+  stroke-width: 1.6;
+}
+
+.pg-plot-dot {
+  stroke: var(--bg);
+  stroke-width: 1.2;
+}
+
+.pg-plot-leader {
+  stroke: var(--muted);
+  stroke-width: 0.75;
+  opacity: 0.55;
+}
+
+.pg-plot-label {
+  fill: var(--text);
+  font-size: 10.5px;
+  font-weight: var(--weight-normal);
+  paint-order: stroke;
+  stroke: var(--sidebar-bg);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
+.pg-plot-label.is-strong {
+  font-weight: var(--weight-bold);
+}
+
+.pg-sim-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pg-sim-bar-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 54px;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--ui-small-font-size);
+}
+
+.pg-sim-bar-label {
+  color: var(--muted);
+}
+
+.pg-sim-bar-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.pg-sim-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--link);
+}
+
+.pg-sim-bar-val {
+  font-family: var(--app-mono);
+  font-variant-numeric: var(--tabular-numerals);
+  text-align: right;
+  color: var(--text);
+}
+
+.pg-sim-neighbors {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pg-sim-neighbor {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--sidebar-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pg-sim-neighbor-main,
+.pg-sim-neighbor-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pg-sim-neighbor-main {
+  justify-content: flex-start;
+}
+
+.pg-sim-neighbor-name {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-family: var(--font-sans);
+  font-size: var(--ui-small-font-size);
+  font-weight: var(--weight-bold);
+  color: var(--link);
+  cursor: pointer;
+}
+
+.pg-sim-neighbor-name:hover {
+  text-decoration: underline;
+}
+
+.pg-matrix-table-wrap {
+  overflow-x: auto;
+}
+
+.pg-matrix-table {
+  width: 100%;
+  font-size: var(--ui-small-font-size);
+}
+
+.pg-matrix-table th,
+.pg-matrix-table td {
+  padding: 6px 8px;
+  white-space: nowrap;
+}
+
+.pg-matrix-table .num {
+  text-align: right;
+  font-variant-numeric: var(--tabular-numerals);
+}
+
+.pg-sort-btn {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pg-sort-btn:hover {
+  color: var(--link);
+}
+
+.pg-mx-name {
+  font-weight: var(--weight-bold);
+  color: var(--text);
+}
+
+.pg-mx-specimen {
+  margin-top: 3px;
+  font-size: var(--body-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+  color: var(--text);
+}
+
+.pg-mx-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.pg-mx-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pg-mx-mini-btn {
+  padding: 2px 7px;
+  min-height: 22px;
+  font-size: var(--ui-small-font-size);
+}
+
+.pg-mx-row-ref {
+  background: var(--highlight-bg);
+}
+
+.pg-mx-row-active .pg-mx-name {
+  color: var(--link);
+}
+
+/* Cross-Role Typographic Harmony & Pairing Finder */
+.pg-harmony-trio {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.35fr);
+  gap: 12px 16px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--sidebar-bg);
+  align-items: center;
+}
+
+@media (max-width: 960px) {
+  .pg-harmony-trio {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pg-harmony-trio-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pg-harmony-trio-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pg-harmony-pairs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pg-harmony-trio-specimen {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pg-harmony-spec-h3 {
+  font-size: 14px;
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.pg-harmony-spec-prose {
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.pg-harmony-spec-prose code {
+  background: var(--code-bg);
+  padding: 1px 4px;
+  border-radius: var(--radius-chrome);
+  font-feature-settings: var(--font-mono-features, normal);
+  font-size: var(--inline-code-font-size, 0.92em);
+  font-size-adjust: var(--inline-code-x-height-ratio, none);
+}
+
+.pg-harmony-spec-code {
+  font-feature-settings: var(--font-mono-features, normal);
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pg-harmony-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+@media (max-width: 960px) {
+  .pg-harmony-cols {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pg-harmony-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pg-harmony-item {
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--sidebar-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pg-harmony-item[data-active="true"] {
+  border-color: var(--link);
+  background: var(--highlight-bg);
+}
+
+.pg-harmony-item-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pg-harmony-item-left {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pg-harmony-item-specimen {
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pg-harmony-item-specimen code {
+  background: var(--code-bg);
+  padding: 1px 4px;
+  border-radius: var(--radius-chrome);
+  font-size: 0.92em;
+}
+
+.pg-factor-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.pg-factor-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--font-size-ui-small, 12px);
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.pg-factor-check input[type="checkbox"] {
+  accent-color: var(--link);
+  margin: 0;
+  cursor: pointer;
+}
+
+.pg-harmony-trio-inline {
+  margin-bottom: 0;
+}
+
+.pg-mx-font-cell {
+  min-width: 280px;
+  max-width: 420px;
+}
+
+.pg-mx-match-note {
+  margin-top: 2px;
+  white-space: normal;
+}
+
+.pg-harmony-item-slant {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.pg-harmony-breakdown {
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+}
+
+.pg-anatomy-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 6px 0 8px;
+}
+
+/* Registry dialogs and status toast */
+.pg-dialog {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--bg);
+  color: var(--text);
+  padding: 0;
+  width: min(520px, calc(100vw - 32px));
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+.pg-dialog::backdrop {
+  background: color-mix(in srgb, var(--text) 32%, transparent);
+}
+
+.pg-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+}
+
+.pg-dialog-title {
+  margin: 0;
+  font-size: var(--body-font-size);
+  font-weight: var(--weight-bold);
+  color: var(--text);
+}
+
+.pg-dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--ui-small-font-size);
+  color: var(--text);
+}
+
+.pg-dialog-textarea {
+  font-family: var(--font-mono);
+  font-size: var(--mono-block-font-size);
+  resize: vertical;
+}
+
+.pg-dialog-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--ui-small-font-size);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.pg-dialog-note {
+  margin: 0;
+  font-size: var(--ui-small-font-size);
+  color: var(--muted);
+}
+
+.pg-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 4px -18px -16px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--border);
+  background: var(--sidebar-bg);
+}
+
+.pg-dialog-error {
+  margin: 0;
+  color: var(--status-error);
+  font-size: var(--ui-small-font-size);
+}
+
+.pg-dialog-error[hidden] {
+  display: none;
+}
+
+.pg-dialog-note {
+  color: var(--muted);
+  font-size: var(--ui-small-font-size);
+}
+
+.pg-dialog-textarea {
+  font-family: var(--app-mono);
+  font-size: var(--ui-small-font-size);
+  min-height: 220px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--bg);
+  color: var(--text);
+  resize: vertical;
+}
+
+.pg-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 60;
+  padding: 9px 14px;
+  border-radius: var(--radius-chrome);
+  border: 1px solid var(--border);
+  background: var(--sidebar-bg);
+  color: var(--text);
+  font-size: var(--ui-small-font-size);
+  max-width: 420px;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--text) 14%, transparent);
+}
+
+.pg-toast[hidden] {
+  display: none;
+}
+
+.pg-toast[data-tone="error"] {
+  border-color: var(--status-error);
+  color: var(--status-error);
+}
+
+.pg-toast[data-tone="ok"] {
+  border-color: var(--link);
+}
+
+.pg-btn-danger {
+  color: var(--status-error);
+  border-color: color-mix(in srgb, var(--status-error) 45%, var(--border));
+}
+
+.pg-caps-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--sidebar-bg);
+}
+
+.pg-caps-item {
+  color: var(--label-color);
+  font-family: var(--font-sans);
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+}
+
+.pg-caps-item.is-active {
+  color: var(--text);
+  border-bottom: 2px solid var(--link);
+  padding-bottom: 2px;
+}
+
+.pg-optical-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 14px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--bg);
+  font-size: 20px;
+  line-height: 1.4;
+}
+
+.pg-optical-sample {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.pg-optical-tag {
+  font-family: var(--font-sans);
+  font-size: var(--ui-small-font-size);
+  color: var(--muted);
+}
+
+.pg-optical-sans {
+  font-family: var(--font-sans);
+  font-weight: var(--weight-normal);
+}
+
+.pg-optical-serif {
+  font-family: var(--kpress-host-font-serif);
+  font-weight: var(--mb-prose-body-weight);
+}
+
+.pg-optical-mono {
+  font-family: var(--font-mono);
+  font-weight: var(--mb-mono-body-weight);
+}
+
+.pg-numeral-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 18px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--bg);
+  font-family: var(--font-sans);
+}
+
+.pg-numeral-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pg-numeral-stem {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 18px;
+  font-weight: var(--weight-normal);
+  font-variant-numeric: var(--tabular-numerals);
+  line-height: 1.3;
+}
+
+.pg-numeral-prose {
+  font-size: var(--body-font-size);
+  font-weight: var(--weight-normal);
+  line-height: 1.4;
+}
+
+.pg-numeral-weights {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: var(--ui-small-font-size);
+  color: var(--muted);
+}
+
+.pg-num-light {
+  font-weight: var(--mb-sans-light-weight);
+}
+
+.pg-num-med {
+  font-weight: var(--weight-medium);
+}
+
+.pg-num-bold {
+  font-weight: var(--weight-bold);
+}
+
+.pg-numeral-tnum {
+  text-align: right;
+  font-size: var(--body-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+  line-height: 1.45;
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
+}
+
+.pg-wrap-stress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  margin-bottom: 4px;
+}
+
+.pg-wrap-stress-label {
+  font-family: var(--font-sans);
+  font-size: var(--ui-small-font-size);
+  color: var(--muted);
+}
+
+.pg-wrap-stress-box {
+  max-width: 340px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-chrome);
 }

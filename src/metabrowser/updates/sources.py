@@ -137,13 +137,31 @@ def _in_time_bounds(ts: int, query: UpdateSourceRequest) -> bool:
     return not (query.window is not UpdatesWindow.all and ts > query.now_s)
 
 
-def _time_range_args(query: UpdateSourceRequest) -> list[str]:
+def _effective_commits_until_s(query: UpdateSourceRequest) -> int | None:
+    if query.commits_until_s is None:
+        return query.until_s
+    if query.until_s is None:
+        return query.commits_until_s
+    return min(query.until_s, query.commits_until_s)
+
+
+def _in_commits_bounds(ts: int, query: UpdateSourceRequest) -> bool:
+    if query.since_s is not None and ts < query.since_s:
+        return False
+    effective_until = _effective_commits_until_s(query)
+    if effective_until is not None:
+        return ts < effective_until
+    return not (query.window is not UpdatesWindow.all and ts > query.now_s)
+
+
+def _time_range_args(query: UpdateSourceRequest, *, for_commits: bool = False) -> list[str]:
     args: list[str] = []
     if query.since_s is not None:
         args.append(f"--since=@{max(0, query.since_s)}")
-    if query.until_s is not None:
-        # Half-open [bucket_start, bucket_end) -> Git's inclusive --until takes end - 1.
-        args.append(f"--until=@{max(0, query.until_s - 1)}")
+    effective_until = _effective_commits_until_s(query) if for_commits else query.until_s
+    if effective_until is not None:
+        # Half-open [start, end) -> Git's inclusive --until takes end - 1.
+        args.append(f"--until=@{max(0, effective_until - 1)}")
     elif query.window is not UpdatesWindow.all:
         args.append(f"--until=@{max(0, query.now_s)}")
     return args
@@ -309,7 +327,7 @@ async def _default_branch_first_parent_oids(
         "rev-list",
         "--first-parent",
         f"-n{cap + 1}",
-        *_time_range_args(query),
+        *_time_range_args(query, for_commits=True),
         tip_oid,
     ]
     try:
@@ -408,6 +426,15 @@ class CommitsUpdateSource:
                 )
             stdin_revisions = (walk_tip,)
             source_token = f"default:{walk_tip}"
+
+        effective_until = _effective_commits_until_s(query)
+        if effective_until is not None and (
+            effective_until <= 0 or (query.since_s is not None and query.since_s >= effective_until)
+        ):
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="ready"),
+                token=source_token,
+            )
 
         common_dir = await _resolve_common_git_dir(location)
         boundary = (
@@ -516,6 +543,7 @@ class CommitsUpdateSource:
             changes=tuple(changes),
             truncated=truncated,
             token=source_token,
+            oldest_kept_ts=oldest_kept_ts,
         )
 
     async def _stream_commits(
@@ -538,7 +566,7 @@ class CommitsUpdateSource:
             *GIT_NO_DRIVER_ARGS,
             "-z",
             f"-n{cap + 1}",
-            *_time_range_args(query),
+            *_time_range_args(query, for_commits=True),
             f"--format={_UPDATES_LOG_FORMAT}",
             "--stdin",
         ]
@@ -575,7 +603,7 @@ class CommitsUpdateSource:
             ):
                 min_boundary_ts = committed_at
 
-            if not _in_time_bounds(committed_at, query):
+            if not _in_commits_bounds(committed_at, query):
                 return False
 
             if len(kept) >= cap:
@@ -788,7 +816,7 @@ class RefsUpdateSource:
                     subject=Reference(type="ref", id=ref_id),
                     at=creator_ts,
                     kind="tag-created",
-                    title=f"Tag {tag_name}",
+                    title=tag_name,
                     href=f"/commit/{revision}" if is_commit_target else "/view/",
                     actor=actor,
                     clumping=False,
@@ -799,6 +827,7 @@ class RefsUpdateSource:
                         "short_id": short_commit(revision),
                     },
                     tie_key=f"tag:{tag_name}:{revision}",
+                    tag_name=tag_name,
                 )
             )
 
@@ -813,7 +842,7 @@ class RefsUpdateSource:
                     subject=Reference(type="ref", id=ref_id),
                     at=creator_ts,
                     kind="ref-moved",
-                    title=f"Branch {branch_name} updated",
+                    title=branch_name,
                     href=f"/commit/{revision}",
                     actor=actor,
                     clumping=False,
@@ -824,6 +853,7 @@ class RefsUpdateSource:
                         "short_id": short_commit(revision),
                     },
                     tie_key=f"branch:{branch_name}:{revision}",
+                    head_ref=branch_name,
                 )
             )
 

@@ -284,8 +284,8 @@ $ grep -A12 '"rows"' page.txt
 
 A sort puts a typed column’s nulls first ascending and last descending, with the row’s
 position breaking ties in the same direction.
-A filter compares typed values (`f.<field>=<op>:<value>`), and a search reads text
-fields only and names them.
+A filter compares typed values (`f.<field>=<op>:<value>`), and a search reads every
+searchable scalar or list field and names them.
 
 ```console
 $ metab api '/api/plugin/table/rows?path=people.csv&sort=score&cols=name&cols=score' -C tableroot > sorted.txt
@@ -352,7 +352,7 @@ $ grep -E '"key"|"searched"' -A3 searched.txt
   "searched": [
     "name",
     "age",
-    "note"
+    "score",
 ? 0
 ```
 

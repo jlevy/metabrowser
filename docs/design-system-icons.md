@@ -302,12 +302,12 @@ in `/`, so neither draws a folder icon.
 | --- | --- | --- | --- | --- | --- |
 | `gitPullRequest`, Lucide `git-pull-request` | Plugin | An open pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-open` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `gitPullRequestDraft`, Lucide `git-pull-request-draft` | Plugin | A draft pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-draft` | `--icon-glyph` in a row; `1em` of the page’s title |
-| `gitMerge`, Lucide `git-merge` | Plugin | A merged pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-merged` | `--icon-glyph` in a row; `1em` of the page’s title |
+| `gitMerge`, Lucide git-merge with upper-right check | Plugin | A merged pull request (merge glyph with upper-right completion check) | `builtin_plugins/github/pull-state.js` | `--github-pull-merged` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `gitPullRequestClosed`, Lucide `git-pull-request-closed` | Plugin | A closed pull request | `builtin_plugins/github/pull-state.js` | `--github-pull-closed` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `circleDot`, Lucide `circle-dot` | Plugin | An open issue | `builtin_plugins/github/issue-state.js` | `--github-issue-open` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `circleCheck`, Lucide `circle-check` | Plugin | An issue closed as completed | `builtin_plugins/github/issue-state.js` | `--github-issue-completed` | `--icon-glyph` in a row; `1em` of the page’s title |
 | `circleSlash`, Lucide `circle-slash` | Plugin | An issue closed as not planned | `builtin_plugins/github/issue-state.js` | `--github-issue-not-planned` | `--icon-glyph` in a row; `1em` of the page’s title |
-| `messageSquare`, Lucide `message-square` | Plugin | Comment count cue on an issue or pull request list row | `builtin_plugins/github/github-list-chrome.js` | `--muted` | `--icon-glyph` |
+| `messageSquare`, Lucide `message-square` | Plugin | Comment count cue on an issue or pull request across nav, overview, and detail headers | `builtin_plugins/github/entity-presentation.js` | `--muted` | `--icon-glyph` |
 | `milestone`, Lucide `milestone` | Plugin | Milestone cue on an issue or pull request list row | `builtin_plugins/github/github-list-chrome.js` | `--muted` | `--icon-glyph` |
 | `listTodo`, Lucide `list-todo` | Plugin | Sub-issue progress cue on an issue list row | `builtin_plugins/github/github-list-chrome.js` | `--muted` | `--icon-glyph` |
 | `checkCheck`, Lucide `check-check` | Plugin | GitHub reports no pending merge requirements. A draft still has to leave draft mode. | `builtin_plugins/github/pull-readiness.js` | The mark’s tone | `--icon-glyph` |
@@ -334,18 +334,26 @@ in `/`, so neither draws a folder icon.
 | `github`, Octicons `mark-github-16` | View bundle | GitHub: the View on GitHub button’s mark, and a link to any other GitHub page | `static/plugin-sdk-views.js` | `--text` on View on GitHub; the link’s elsewhere | `--counterpart-icon-size` on View on GitHub; `--icon-glyph` elsewhere; smaller in a rendered document (`.kpress .external-link-icon`) |
 | `arrowRight`, Lucide `arrow-right` | View bundle | Navigate within Metabrowser from a menu, including View This Branch, View This Tag, and View PR Head in Metabrowser | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` in `.menu-item-icon` |
 | `arrowUpRight`, Lucide `arrow-up-right` | View bundle | Browser and GitHub menu actions and external-link tooltips | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
-| `layers`, Lucide `layers` | View bundle | A stack of pull requests: a stack’s row, the page’s stack button, another stack a member is in, and a link card’s stack | `static/plugin-sdk-views.js` | `--muted` on a row, the button’s text ink on the stack button, the tooltip’s muted ink in a link card | `--icon-glyph`; the text’s `1em` in a member’s place |
+| `layers`, Lucide `layers` | View bundle | A stack of pull requests: a stack’s row, the page’s stack button, an Activity stack position pill, another stack a member is in, and a link card’s stack | `static/plugin-sdk-views.js` | `--muted` on a row, `--status-success-text` on `stack-opened` and `--status-merged-text` on `stack-merged` Activity/Overview events, the button’s text ink on the stack button and Activity stack pill, and the tooltip’s muted ink in a link card | `--counterpart-icon-size` on the PR page stack button; `--icon-glyph` on rows and Activity stack pills; the text’s `1em` in a stack title or member’s place |
 | `PERSON_GLYPH`, Lucide `circle-user-round` | View bundle | A person with no avatar, in an actor identity’s box | `static/plugin-sdk-views.js` | `--muted` | `--actor-avatar-size`, the avatar it stands in for |
 | `star`, Lucide `star` | View bundle | Repository star count in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 | `gitFork`, Lucide `git-fork` | View bundle | Repository fork count in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 | `eye`, Lucide `eye` | View bundle | Repository watcher count in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 | `scale`, Lucide `scale` | View bundle | Repository license indicator in the root view header standing line | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `link`, Lucide `link` | View bundle | Repository homepage URL mark directly below the description in the root view header | `static/plugin-sdk-views.js` | `--muted`, `--link` on hover | `--icon-glyph` |
 | `tag`, Lucide `tag` | View bundle | Repository release or tag mark in the root view header standing line and Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
-| `gitCommitHorizontal`, Lucide `git-commit-horizontal` | View bundle | Commit activity row mark in Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `gitCommitVertical`, Lucide `git-commit-vertical` | View bundle | Commit mark on commit pages, PR commits, Activity, and Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` in a row; `1em` of a commit page’s title |
 | `gitBranch`, Lucide `git-branch` | View bundle | Branch activity row mark in Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 | `circleCheck`, Lucide `circle-check` | View bundle | Passing default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-success-text` | `--icon-glyph` |
 | `circleX`, Lucide `circle-x` | View bundle | Failing default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-error-text` | `--icon-glyph` |
 | `clock`, Lucide `clock` | View bundle | Pending default-branch CI status in the root view header standing line | `static/plugin-sdk-views.js` | `--status-warning-text` | `--icon-glyph` |
+| `gitMerge`, Lucide git-merge with upper-right check | View bundle | Merged pull request row mark in Activity and Repository Pulse (merge glyph with upper-right completion check) | `static/plugin-sdk-views.js` | `--status-merged-text` | `--icon-glyph` |
+| `gitPullRequestDraft`, Lucide `git-pull-request-draft` | View bundle | Draft pull request row mark in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `gitPullRequestClosed`, Lucide `git-pull-request-closed` | View bundle | Closed unmerged pull request row mark in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--status-error-text` | `--icon-glyph` |
+| `circleSlash`, Lucide `circle-slash` | View bundle | Issue closed as not planned row mark in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
+| `fileCheck`, Lucide `file-check` | View bundle | Approved pull request review mark in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--status-success-text` | `--icon-glyph` |
+| `fileDiff`, Lucide `file-diff` | View bundle | Changes-requested pull request review mark in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--status-error-text` | `--icon-glyph` |
+| `messageSquare`, Lucide `message-square` | View bundle | Comment event mark and comment tally cue in Activity and Repository Pulse | `static/plugin-sdk-views.js` | `--muted` | `--icon-glyph` |
 
 <!-- END GENERATED ICON TABLE: git-and-github-objects -->
 
@@ -397,6 +405,7 @@ heading with Apple’s warning triangle.
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `exclamationmark.triangle.fill` | SF Symbol | The server could not serve the folder: the heading of the app’s failure screen | `apps/macos/Sources/Metabrowser/StatusView.swift` | Its own colors, as a multicolor symbol | The heading’s `.title3` font |
+| `xmark.octagon.fill` | SF Symbol | An error in File > Open URL… beside primary-ink error prose | `apps/macos/Sources/Metabrowser/OpenURLWindow.swift` | AppKit’s `.systemRed` | 14 pt beside body-sized error text |
 
 <!-- END GENERATED ICON TABLE: status-failure-screen -->
 
@@ -407,6 +416,8 @@ individual checks. The result and each row also name the state in words.
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
+| `exclamationmark.triangle.fill` | SF Symbol | A runtime selection notice in Settings > CLI Setup beside primary-ink prose | `apps/macos/Sources/Metabrowser/CLISetupPane.swift` | SwiftUI’s `.orange` | The pane’s body font |
+| `exclamationmark.triangle.fill` | SF Symbol | Plugin discovery problems heading in Settings > Plugins beside primary-ink prose | `apps/macos/Sources/Metabrowser/PluginsPane.swift` | SwiftUI’s `.orange` | The pane’s body font |
 | `checkmark.circle.fill` | SF Symbol | A successful check or a report with no problems | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.green` | The check row’s font or the verdict’s `.headline` |
 | `exclamationmark.triangle.fill` | SF Symbol | A warning about a setup capability | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.orange` | The check row’s font |
 | `xmark.octagon.fill` | SF Symbol | A reported setup problem or unreadable report | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.red` | The check row’s font or the verdict’s `.headline` |
@@ -422,7 +433,9 @@ The title carries the meaning; the symbol only marks the tab.
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
-| `gearshape` | SF Symbol | Settings > Setup | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
+| `terminal` | SF Symbol | Settings > CLI Setup | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
+| `gearshape` | SF Symbol | Settings > General | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
+| `folder` | SF Symbol | Settings > Folders | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
 | `puzzlepiece.extension` | SF Symbol | Settings > Plugins | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
 | `stethoscope` | SF Symbol | Settings > Check Setup: the setup report | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
 
@@ -481,7 +494,7 @@ The title carries the meaning; the symbol only marks the tab.
 | `sans`, KPress `sans` | Registry | The sans reading font: a vector “A” matching KPress’s `sans` icon | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
 | `↑` | Text | The parent folder or overview page, in the parent navigation button | `static/view-header.js`, `builtin_plugins/folder/treemap.js`, `builtin_plugins/github/github-ui.js` | `--muted` | `--ui-small-font-size` |
 | `✓` | Text | A chosen value in a filter chip’s menu | `static/filter-controls.js` | `--link`, in `.chip-menu-check` | The text’s, in a fixed column |
-| `→` | Text | From one to the other: a rename, a mode or type change, a title rename, and a merge’s source and target | `builtin_plugins/diff/diff-model.js`, `builtin_plugins/github/conversation-view.js`, `builtin_plugins/github/pull-page.js`, `static/git-panel.js`, `static/plugin-sdk-views.js` | The text’s | The text’s |
+| `→` | Text | From one to the other: a rename, a mode or type change, a title rename, and a merge’s source and target | `builtin_plugins/diff/diff-model.js`, `builtin_plugins/github/conversation-view.js`, `static/git-panel.js`, `static/plugin-sdk-views.js` | The text’s | The text’s |
 | `→` | Text | A SQLite foreign key from its columns to the referenced table | `builtin_plugins/sqlite/tables-model.js` | The text’s | The text’s |
 | `→` | Text | An agent log’s tool call, going out, in an event’s kind | `builtin_plugins/agents/agent-log.js` | The kind badge’s | The text’s |
 | `←` | Text | An agent log’s tool result, coming back, in an event’s kind | `builtin_plugins/agents/agent-log.js` | The kind badge’s | The text’s |
@@ -522,6 +535,7 @@ caller never types an arrow or a modifier itself
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `⌃` | Text | The Control key, in a Control chord | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |
+| `⇧` | Text | The Shift key, on its key cap | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |
 | `↑` | Text | The Up arrow key | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |
 | `↓` | Text | The Down arrow key | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |
 | `←` | Text | The Left arrow key | `static/keyboard-shortcuts.js` | The key cap’s | The key cap’s |

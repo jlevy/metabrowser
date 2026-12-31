@@ -296,8 +296,6 @@ const FILE_FAILURES = Object.freeze({
 });
 const LISTING_FAILED = "Could not list the changed files.";
 
-export const LISTING_FILES = "Listing changed files…";
-
 /**
  * What a list's last refresh says to a reader, or null when it says nothing: one that
  * succeeded, or one still running. A rate limit holds a reader's Retry too, since each
@@ -404,7 +402,7 @@ export function describeFileTree(envelope, held) {
     if (held.error !== null) {
       model.notice = { severity: "error", text: held.error, action: "retry", help: null };
     }
-    model.live = model.notice?.text ?? LISTING_FILES;
+    model.live = model.notice?.text ?? "";
     return model;
   }
   const said = describeFileList(envelope, held.formatCount);
@@ -442,7 +440,7 @@ export function describeFileTree(envelope, held) {
         help: null,
       };
     }
-    model.live = model.notice?.text ?? LISTING_FILES;
+    model.live = model.notice?.text ?? "";
   } else {
     if (said.status === "filling") {
       model.line = said.count;

@@ -304,8 +304,7 @@ $ node tests/dom/contributors-session.js
       "counterpart": {
         "fetches": [
           "/api/counterpart?page=%2Fview%2F",
-          "/api/counterpart?page=%2Fview%2F&view=contributors",
-          "/api/counterpart?page=%2Fview%2F"
+          "/api/counterpart?page=%2Fview%2F&view=contributors"
         ],
         "defaultHref": "https://github.com/octo/demo",
         "contributorsHref": "https://github.com/octo/demo/graphs/contributors",

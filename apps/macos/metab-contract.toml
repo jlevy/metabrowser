@@ -137,10 +137,31 @@ note = "Help > Open Event Log: where Metabrowser's own event log is and which se
 id = "plugins"
 argv = ["plugins", "list", "--json"]
 source = "Sources/ShellCore/Setup/PluginInventory.swift"
-json = ["plugins[].name", "plugins[].display_name", "plugins[].version", "plugins[].source", "plugins[].static_root", "plugins[].requires[]", "errors[]"]
-shown = ["plugins[].display_name", "plugins[].version", "errors[]"]
+json = [
+    "plugins[].name",
+    "plugins[].display_name",
+    "plugins[].version",
+    "plugins[].source",
+    "plugins[].enabled",
+    "plugins[].availability_summary",
+    "plugins[].remedy.text",
+    "plugins[].remedy.command",
+    "plugins[].remedy.url",
+    "plugins[].static_root",
+    "plugins[].requires[]",
+    "errors[]",
+]
+shown = [
+    "plugins[].display_name",
+    "plugins[].version",
+    "plugins[].availability_summary",
+    "plugins[].remedy.text",
+    "plugins[].remedy.command",
+    "plugins[].remedy.url",
+    "errors[]",
+]
 values = { "plugins[].source" = ["builtin"] }
-note = "Settings > Plugins uses the selected metab and the server's environment, when the tab first shows it and on Refresh. Built-in static roots must agree on a parent before Open Built-in Plugins Folder opens it in Metabrowser. A partial discovery exits 1 and still prints the plugin list with its errors."
+note = "Settings > Plugins uses the selected metab and the server's environment, when the tab first shows it and on Refresh. Built-in static roots must agree on a parent before Open Built-in Plugins Folder opens it in Metabrowser. A partial discovery exits 1 and still prints the plugin list with its errors. Optional availability fields (`enabled`, `availability_summary`, `remedy`) allow plugins that self-disable via `[plugin] availability` to surface their reason and fix."
 
 [[command]]
 id = "doctor"
@@ -168,7 +189,7 @@ json = [
     "github.gh_minimum",
     "github.account",
 ]
-values = { "checks[].state" = ["ok", "warning", "problem"], "github.state" = ["ok", "network_error"] }
+values = { "checks[].state" = ["ok", "info", "warning", "problem"], "github.state" = ["ok", "network_error"] }
 shown = [
     "problems[]",
     "checks[].title",
@@ -190,11 +211,33 @@ shown = [
 note = "Settings > Check Setup, which Help > Check Setup… opens: one row of the report per entry of `checks`, the plugins and `open_in` among them, then GitHub CLI, each with its step from a `remedy` object; `problems` is read only from a report without `checks`, and a check's `id` names its row. A report with a problem exits 1 and is still a report. It runs with a server's environment (`ChildEnvironment`, the behavior python-environment) and no working directory, so a folder's `.env` never reaches it, and it names the app's bundle in METABROWSER_DOCTOR_APP."
 
 [[command]]
+id = "font-pull-all"
+argv = ["font", "pull", "--all"]
+source = "Sources/ShellCore/Setup/FontWarmup.swift"
+note = "Warms the local font cache asynchronously once a runtime is adopted so Clean and Noto render offline from local blobs. Only the exit status is observed; offline or older-runtime failures are silent."
+
+[[command]]
 id = "acquire"
 argv = ["fetch", "{url}"]
 source = "Sources/ShellCore/Folders/GitHubFailure.swift"
 app_runs = false
 because = "The app never runs it: it is the command the status view tells a person to try in Terminal when a clone failed on the network."
+output = "shown"
+
+[[command]]
+id = "help"
+argv = ["--help"]
+source = "Sources/ShellCore/Setup/SetupGuide.swift"
+app_runs = false
+because = "The app never runs it: Settings > CLI Setup's agent instructions tell a coding agent to run `metab --help` for full CLI usage."
+output = "shown"
+
+[[command]]
+id = "open-with-destination"
+argv = ["open", "{target}", "--open-in", "browser", "--dry-run"]
+source = "Sources/ShellCore/Setup/SetupGuide.swift"
+app_runs = false
+because = "The app never runs it: Settings > CLI Setup's agent instructions tell a coding agent that `metab open` accepts `--open-in auto|app|browser` to target the native app or a browser."
 output = "shown"
 
 # ── Routes ──────────────────────────────────────────────────────────────────────────────
@@ -569,6 +612,7 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 "Sources/ShellCore/Folders/EventLogLocation.swift" = { sites = 1, runs = ["event-log"] }
 "Sources/ShellCore/Folders/RepositoryCache.swift" = { sites = 1, runs = ["cache-sources", "cache-sources-future-format"] }
 "Sources/ShellCore/Setup/DoctorReport.swift" = { sites = 1, runs = ["doctor"] }
+"Sources/ShellCore/Setup/FontWarmup.swift" = { sites = 1, runs = ["font-pull-all"] }
 
 # In a file that reads one of the contract's answers, every key it names in a subscript
 # or as a coding key's raw value is one the answer's entry declares. A subscript of
@@ -584,6 +628,7 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 "Sources/ShellCore/Setup/DoctorReport.swift" = ["doctor"]
 "Sources/ShellCore/Folders/SavedSession.swift" = ["own: the app's saved session"]
 "Sources/ShellCore/Runtime/Runtime.swift" = ["own: the runtime the app last settled on"]
+"Sources/ShellCore/Supervision/StickyPortStore.swift" = ["own: the app's persisted sticky loopback port map per root key"]
 
 [files.http]
 "Sources/ShellCore/Folders/FolderIdentity.swift" = ["identity", "source-status"]
@@ -606,6 +651,7 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 "Sources/Metabrowser/WebPane.swift" = ["own: whether the pane's page holds text not yet sent"]
 "Sources/ShellCore/Web/PageFind.swift" = ["own: the page's selection, which find reads and starts from, through the DOM's own Selection"]
 "Sources/ShellCore/Web/HorizontalScrollProbe.swift" = ["own: reads horizontal scroll boundaries under the pointer in WKContentWorld.defaultClient before claiming a trackpad history swipe"]
+"Sources/ShellCore/Web/PageReadyRequests.swift" = ["own: listens for metabrowser:first-view-settled or non-SPA DOMContentLoaded in WKContentWorld.defaultClient to lift the status cover"]
 
 # ── What the scans pass over ────────────────────────────────────────────────────────────
 #

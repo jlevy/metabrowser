@@ -381,7 +381,7 @@ The session/content seams live outside the cache package:
 
 The exact types, invariants, and phase ownership live in the
 [repository plan](../active/plan-2026-08-11-open-repo-from-git-url.md) and
-[repository-source architecture](../../architecture/arch-repository-cache.md).
+[repository-source architecture](../../architecture/arch-repository-stores.md).
 This map deliberately links to those authorities instead of duplicating signatures that
 can drift.
 

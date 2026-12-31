@@ -49,8 +49,9 @@ const COMMITTED = `(() => {
   if (!pane || pane.querySelector(":scope > .preview-file-stage")) {
     return null;
   }
-  const tab = pane.querySelector(":scope > .tab-bar > .tab-btn.active");
-  const view = pane.querySelector(':scope > [data-active-view="true"]');
+  const host = pane.querySelector(':scope > .preview-surface-host[data-surface-state="active"]') ?? pane;
+  const tab = host.querySelector(":scope > .tab-bar > .tab-btn.active");
+  const view = host.querySelector(':scope > [data-active-view="true"]');
   return tab && view && tab.dataset.tab === view.dataset.tabContent ? { pane, tab, view } : null;
 })()`;
 

@@ -120,6 +120,20 @@ $ node tests/dom/object-list-session.js
       "scrollTopAfterBottomPrepend": 1100,
       "anchorMountedAtBottom": true,
       "bottomRowsMounted": true
+    },
+    {
+      "step": "windowed labeled disclosures remeasure dynamically, preserve focus/scroll, and virtualize inline dividers",
+      "dividerRendered": true,
+      "labeledToggleOk": true,
+      "heightBeforeExpand": 600,
+      "heightAfterSyncExpand": 640,
+      "heightAfterAsyncExpand": 740,
+      "heightAfterCollapse": 1100,
+      "focusKeptOnToggleAfterSync": true,
+      "focusKeptOnToggleAfterAsync": true,
+      "scrollBeforeAppend": 260,
+      "scrollAfterAppend": 260,
+      "heightAfterAppend": 1240
     }
   ]
 }

@@ -27,7 +27,9 @@ and the same measure-before-you-bound rule that
 [Rendering Large Content](arch-large-content-rendering.md) applies to one file, applied
 to the number of files.
 How to measure a claim under it is in
-[Benchmarking Scan and Serve](dev-workflow.md#benchmarking-scan-and-serve).
+[Benchmarking Scan and Serve](dev-workflow.md#benchmarking-scan-and-serve), and
+[Performance Engineering and Testing Architecture](arch-performance.md) ties it into the
+overarching frontend, backend, and testing architecture.
 
 ## The Per-Entry Rule
 

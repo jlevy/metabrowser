@@ -357,7 +357,13 @@ def test_every_browser_allowlist_entry_is_still_needed(shipped_findings: list[Fi
 
 def test_the_scan_reads_the_shipped_scripts(shipped_findings: list[Finding]) -> None:
     """A scan that read nothing would pass: it must see the shell and a plugin's copy."""
-    records = extract([STATIC / "app.js", BUILTIN_PLUGINS / "diff" / "diff-view.js"])
+    records = extract(
+        [
+            STATIC / "app.js",
+            STATIC / "view-composition.js",
+            BUILTIN_PLUGINS / "diff" / "diff-view.js",
+        ]
+    )
     texts = {record["text"] for record in records if _readable(record)}
     assert "Could not preview this file." in texts
     assert any(record["context"] == "console" for record in records)

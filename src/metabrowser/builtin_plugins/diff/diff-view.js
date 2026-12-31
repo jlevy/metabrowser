@@ -95,7 +95,10 @@ function repositoryLinksSdk(api) {
  * @property {GapLines} gapLines What has been read of them.
  * @property {FullSource | null} fullSource
  * @property {(() => HTMLElement) | null} patchNotice The mounted comparison's recovery action.
+ * @property {boolean} [pendingIntralineApply] Set when intraline refinement completed while a mount was interrupted (e.g. `suspend()`), so `resume()` still paints the refined hosts/layout.
+ * @property {boolean} [pendingSplitLayoutChanged] Retained alongside `pendingIntralineApply` when similarity pairing altered split row alignment.
  * @property {{rows: DiffLine[] | null, message: string, stop: (() => void) | null}} full
+ * @property {boolean} enhanced Whether intraline and syntax enhancement have completed.
  */
 
 /**
@@ -160,6 +163,8 @@ function repositoryLinksSdk(api) {
  * @property {number} deferredFailed Files of this comparison that could not be loaded.
  * @property {Map<HTMLElement, string>} deferredBySection
  * @property {boolean} disposed
+ * @property {boolean} suspended
+ * @property {Set<AbortController>} settleListeners
  * @property {FileViewState[]} files
  * @property {number} generation
  * @property {ReturnType<typeof createHydrationScheduler>} hydration
@@ -539,9 +544,14 @@ const INTRALINE_WORK_BUDGET = 1_000_000;
 // succeeds: a reader watching a spinner deserves a diagnosable stall.
 const SLOW_LOAD_MS = 4000;
 
-// Match the Pulls list's short forward lookahead. Only one nearby file is worked on,
-// and extending the bottom edge keeps on-screen files ahead of off-screen files.
-const HYDRATION_AHEAD_PX = 240;
+// Asymmetric hydration lookahead: prepare further ahead in the dominant downward
+// reading direction while keeping a shorter upward margin for scroll-back so wheel
+// scrolling does not hit unhydrated stubs.
+export const HYDRATION_BEHIND_PX = 400;
+export const HYDRATION_AHEAD_PX = 1200;
+// Frame time budget for batch-hydrating already-held in-memory files in a single rAF.
+// At least one file always hydrates per frame so progress is guaranteed.
+export const HYDRATION_FRAME_BUDGET_MS = 8;
 
 /**
  * The app's standard progress box: hidden until --loading-state-delay,
@@ -985,10 +995,12 @@ function renderSplitSide(state, line, side) {
 
 /** @param {FileViewState} state @param {SplitRow} row */
 function renderSplitLine(state, row) {
+  const refined =
+    row.refined || row.old?.intralineRefined === true || row.new?.intralineRefined === true;
   const className =
     row.changedRun === null
       ? "diff-split-context"
-      : `diff-split-change${row.refined ? " diff-line-refined" : ""}`;
+      : `diff-split-change${refined ? " diff-line-refined" : ""}`;
   const element = el("div", `diff-split-row ${className}`);
   element.append(renderSplitSide(state, row.old, "old"), renderSplitSide(state, row.new, "new"));
   return element;
@@ -1258,17 +1270,26 @@ function queueFullSource(state) {
   let stopped = false;
   /** @type {IntersectionObserver | null} */
   let observer = null;
+  /** @type {HTMLElement | null} */
+  let progress = null;
   const stop = () => {
     stopped = true;
     observer?.disconnect();
+    observer = null;
+    progress?.remove();
+    progress = null;
     source.signal.removeEventListener("abort", stop);
     state.full.stop = null;
   };
   state.full.stop = stop;
   source.signal.addEventListener("abort", stop, { once: true });
   const read = async () => {
+    if (stopped || progress !== null) {
+      return;
+    }
     observer?.disconnect();
-    const progress = progressBox("Full source is loading");
+    observer = null;
+    progress = progressBox("Full source is loading");
     state.body.append(progress);
     try {
       const payload = await source.load();
@@ -1294,6 +1315,7 @@ function queueFullSource(state) {
       if (!stopped) {
         stop();
         source.keep(state, () => renderFileBody(state, "current"));
+        notifySurfaceGrowth(state.body);
         if (state.full.rows !== null) {
           void highlightGapLines(
             state,
@@ -1346,6 +1368,7 @@ export function createFileState(change, patch, api, body, unfold = false, gaps =
     fullSource: null,
     patchNotice: null,
     full: { rows: null, message: "", stop: null },
+    enhanced: false,
     unfold,
     foldsOpened: new Set(),
     patch,
@@ -1549,6 +1572,70 @@ export function mountFilePatch(body, change, patch, api, fullFile = null) {
 }
 
 /**
+ * Whether *node* contains rendered Markdown heading IDs, inline SVG IDs, or Mermaid
+ * diagrams that could collide across connected-hidden preview surfaces.
+ *
+ * @param {Element} node
+ * @returns {boolean}
+ */
+function hasGlobalDomIds(node) {
+  if (typeof node.querySelector !== "function") {
+    return false;
+  }
+  try {
+    if (node.querySelector(".diff-markdown [id], svg [id], .mermaid") !== null) {
+      return true;
+    }
+  } catch {
+    // Minimal DOM test doubles may not support compound selectors.
+  }
+  if (node.querySelector(".mermaid") !== null) {
+    return true;
+  }
+  if (node.matches?.(".diff-markdown") && node.querySelector("[id]") !== null) {
+    return true;
+  }
+  if (typeof node.querySelectorAll === "function") {
+    for (const md of node.querySelectorAll(".diff-markdown")) {
+      if (md.querySelector("[id]") !== null) {
+        return true;
+      }
+    }
+    for (const svg of node.querySelectorAll("svg")) {
+      if (svg.querySelector("[id]") !== null) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Notify the shell's preview surface store after async diff DOM growth inside a
+ * `.preview-surface-host`, marking cached weight dirty and upgrading `preferDetached`
+ * whenever document-global IDs or Mermaid diagrams appear.
+ *
+ * @param {Element | null | undefined} node
+ * @param {{checkGlobalIds?: boolean, preferDetached?: boolean}} [options]
+ */
+function notifySurfaceGrowth(node, options = {}) {
+  const store =
+    typeof window === "undefined" ? undefined : window.MetabrowserSurfaceStore?.shell?.();
+  if (!store || typeof store.updateEntryMeta !== "function" || !node) {
+    return;
+  }
+  const host = /** @type {HTMLElement | null} */ (
+    typeof node.closest === "function" ? node.closest(".preview-surface-host") : null
+  );
+  if (!host) {
+    return;
+  }
+  const preferDetached =
+    options.preferDetached === true || (options.checkGlobalIds === true && hasGlobalDomIds(node));
+  store.updateEntryMeta(host, preferDetached ? { preferDetached: true } : {});
+}
+
+/**
  * Record synchronous projection work when the host profiler is present.
  * @template T
  * @param {DiffViewApi | undefined} api
@@ -1590,6 +1677,37 @@ function refreshTextHosts(state) {
 }
 
 /**
+ * Refresh split text hosts and refined row/side classes in place when similarity
+ * pairing kept positional alignment, avoiding a full `renderFileBody` rebuild.
+ * @param {FileViewState} state
+ */
+function refreshSplitHosts(state) {
+  /** @type {Set<Element>} */
+  const refinedRows = new Set();
+  /** @type {Set<Element>} */
+  const changeRows = new Set();
+  for (const { host, line, side } of state.textHosts) {
+    const runs = sideTokens(line, side);
+    const ranges = sideIntralineRanges(line, side);
+    if (runs !== null || ranges.length > 0) {
+      renderComposedText(host, line.text, runs, ranges);
+    }
+    const splitSide = host.closest(".diff-split-side");
+    splitSide?.classList.toggle("diff-line-refined", line.intralineRefined);
+    const splitRow = splitSide?.closest(".diff-split-row") ?? host.closest(".diff-split-row");
+    if (splitRow?.classList.contains("diff-split-change")) {
+      changeRows.add(splitRow);
+      if (line.intralineRefined) {
+        refinedRows.add(splitRow);
+      }
+    }
+  }
+  for (const splitRow of changeRows) {
+    splitRow.classList.toggle("diff-line-refined", refinedRows.has(splitRow));
+  }
+}
+
+/**
  * Attach browser-local changed ranges before syntax for the same file.
  * @param {FileViewState} state
  * @param {DiffViewApi} api
@@ -1599,18 +1717,31 @@ function refreshTextHosts(state) {
  */
 async function enhanceFileIntraline(state, api, signal, isCurrent, currentLayout) {
   try {
-    const enhanced = await measureEnhancement(
+    const { enhanced, splitLayoutChanged } = await measureEnhancement(
       api,
       "diffIntraline:file",
       async () =>
         refineFileChangedRuns(state.renderModel, { maxWork: INTRALINE_WORK_BUDGET }, signal),
       { hunk_count: state.renderModel.hunks.length },
     );
-    if (!enhanced || !isCurrent()) {
+    if (enhanced) {
+      state.pendingIntralineApply = true;
+      if (splitLayoutChanged) {
+        state.pendingSplitLayoutChanged = true;
+      }
+    }
+    if ((!enhanced && !state.pendingIntralineApply) || !isCurrent()) {
       return;
     }
+    const layoutChanged = splitLayoutChanged || Boolean(state.pendingSplitLayoutChanged);
+    state.pendingIntralineApply = false;
+    state.pendingSplitLayoutChanged = false;
     if (currentLayout() === "split") {
-      renderFileBody(state, "split");
+      if (layoutChanged || state.drawn !== "split") {
+        renderFileBody(state, "split");
+      } else {
+        refreshSplitHosts(state);
+      }
     } else {
       refreshTextHosts(state);
     }
@@ -1670,6 +1801,9 @@ async function enhanceFileSyntax(state, api, signal, isCurrent) {
         renderComposedText(host, line.text, runs, sideIntralineRanges(line, side));
       }
     }
+    if (state.textHosts.length > 0) {
+      notifySurfaceGrowth(state.body);
+    }
   } catch (error) {
     if (signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
       return;
@@ -1680,7 +1814,7 @@ async function enhanceFileSyntax(state, api, signal, isCurrent) {
 
 /** @param {MountedDiffState} view @param {number} generation */
 function mountIsCurrent(view, generation) {
-  return !view.disposed && view.generation === generation;
+  return !view.disposed && !view.suspended && view.generation === generation;
 }
 
 /**
@@ -1710,10 +1844,13 @@ function yieldForEnhancement(view, generation) {
  * @param {FileViewState} state
  */
 function scheduleFileEnhancement(view, state) {
+  if (state.enhanced) {
+    return;
+  }
   const api = view.api ?? plainSyntaxApi();
   const generation = view.generation;
   view.enhancementTail = view.enhancementTail.then(async () => {
-    if (!(await yieldForEnhancement(view, generation))) {
+    if (state.enhanced || !(await yieldForEnhancement(view, generation))) {
       return;
     }
     await enhanceFileIntraline(
@@ -1723,9 +1860,15 @@ function scheduleFileEnhancement(view, state) {
       () => mountIsCurrent(view, generation),
       () => (view.awaitingWidth ? null : projectionOf(view)),
     );
+    if (!mountIsCurrent(view, generation)) {
+      return;
+    }
     await enhanceFileSyntax(state, api, view.controller.signal, () =>
       mountIsCurrent(view, generation),
     );
+    if (mountIsCurrent(view, generation)) {
+      state.enhanced = true;
+    }
   });
 }
 
@@ -1786,6 +1929,7 @@ function renderFoldControl(id, hiddenRows, renderRow, state, key) {
       }
       const end = Math.min(index + FOLD_MATERIALIZATION_BATCH_ROWS, hiddenRows.length);
       group.append(...hiddenRows.slice(index, end).map(renderRow));
+      notifySurfaceGrowth(state.body);
       index = end;
       if (index >= hiddenRows.length) {
         state.foldTasks.delete(key);
@@ -2119,6 +2263,7 @@ async function highlightGapLines(state, records) {
       record.oldTokens = tokens[index];
     }
     const highlighted = new Set(records);
+    let updated = false;
     for (const { host, line, side } of state.textHosts) {
       if (highlighted.has(line)) {
         renderComposedText(
@@ -2127,7 +2272,11 @@ async function highlightGapLines(state, records) {
           sideTokens(line, side),
           sideIntralineRanges(line, side),
         );
+        updated = true;
       }
+    }
+    if (updated) {
+      notifySurfaceGrowth(state.body);
     }
   } catch (error) {
     if (!source.signal.aborted) {
@@ -2427,6 +2576,7 @@ function materializeGapRows(state, key, group, records, renderRow, before) {
     } else {
       before.control.before(...rows);
     }
+    notifySurfaceGrowth(state.body);
     index = end;
     if (index >= records.length) {
       state.foldTasks.delete(key);
@@ -3138,6 +3288,9 @@ function showKeyOption(view) {
  * @param {MountedDiffState} view
  */
 function attachShowKey(view) {
+  if (view.showKey !== null) {
+    return;
+  }
   const shortcuts = view.api?.shortcuts;
   const option = typeof shortcuts?.attach === "function" ? showKeyOption(view) : null;
   if (!shortcuts || !option) {
@@ -3201,7 +3354,7 @@ function drawShow(view, anchor) {
  * @param {number} width
  */
 function fitLayout(view, width) {
-  if (view.disposed) {
+  if (view.disposed || view.suspended) {
     return;
   }
   const narrow = tooNarrowForSplit(width, fontSizeOf(view.root), view.narrow);
@@ -3276,7 +3429,7 @@ function reproject(view, anchor) {
  * @param {Place | null} [anchor] Held after each batch.
  */
 function projectLayoutBatch(view, layout, layoutGeneration, start, anchor) {
-  if (view.disposed || view.layoutGeneration !== layoutGeneration) {
+  if (view.disposed || view.suspended || view.layoutGeneration !== layoutGeneration) {
     return;
   }
   const end = Math.min(start + LAYOUT_PROJECTION_BATCH_FILES, view.files.length);
@@ -3476,7 +3629,7 @@ function summaryOwnerOf(view, countsFiles = true) {
  * @param {SummaryOwner} view
  * @param {MetabrowserChangedFilesTree} model
  * @param {WholeTotals | null} [whole]
- * @returns {{element: HTMLElement, dispose: () => void}}
+ * @returns {{element: HTMLElement, suspend: () => void, resume: () => void, dispose: () => void}}
  */
 function renderDiffSummary(totals, files, view, model, whole = null) {
   const formatCount = countFormatter(view.api);
@@ -3508,7 +3661,7 @@ function renderDiffSummary(totals, files, view, model, whole = null) {
   if (rows.length === 0) {
     const line = el("div", "diff-summary");
     line.append(...parts);
-    return { element: line, dispose: () => {} };
+    return { element: line, suspend: () => {}, resume: () => {}, dispose: () => {} };
   }
   const toggle = el(
     "button",
@@ -3531,6 +3684,7 @@ function renderDiffSummary(totals, files, view, model, whole = null) {
   /** @type {Promise<typeof import("./diff-summary.js")> | null} */
   let loading = null;
   let disposed = false;
+  let suspended = false;
   let failures = 0;
   const load = () => {
     // A module that did not load is asked for again at an address of its own: a browser keeps
@@ -3616,6 +3770,9 @@ function renderDiffSummary(totals, files, view, model, whole = null) {
         // Under the toolbar in a diff; under the header itself where a page places the
         // summary at its top (mb-pb35).
         (toggle.closest(".diff-toolbar") ?? toggle).after(tree.body);
+        if (suspended) {
+          tree.suspend();
+        }
       }
       const open = !tree.isOpen();
       const shown = tree;
@@ -3631,8 +3788,17 @@ function renderDiffSummary(totals, files, view, model, whole = null) {
   );
   return {
     element: toggle,
+    suspend() {
+      suspended = true;
+      tree?.suspend();
+    },
+    resume() {
+      suspended = false;
+      tree?.resume();
+    },
     dispose() {
       disposed = true;
+      suspended = false;
       listening.abort();
       tree?.dispose();
       tree = null;
@@ -3649,7 +3815,7 @@ function renderDiffSummary(totals, files, view, model, whole = null) {
  * @param {Record<string, unknown>[]} files
  * @param {SummaryOwner} view
  * @param {WholeTotals | null} [whole]
- * @returns {{element: HTMLElement, dispose: () => void}}
+ * @returns {{element: HTMLElement, suspend: () => void, resume: () => void, dispose: () => void}}
  */
 function summaryOrTotals(totals, files, view, whole = null) {
   if (view.changedFiles !== null) {
@@ -3671,7 +3837,7 @@ function summaryOrTotals(totals, files, view, whole = null) {
   if (whole !== null) {
     line.append(listedNote(formatCount(files.length), paint.countPartsNodes));
   }
-  return { element: line, dispose: () => {} };
+  return { element: line, suspend: () => {}, resume: () => {}, dispose: () => {} };
 }
 
 /**
@@ -3723,7 +3889,7 @@ function wholeTotalsOf(manifest, given) {
  * @param {HTMLElement | null} [hostControl]
  * @param {boolean} [chooseLayout] Whether the reader chooses the layout here, with the
  *   control and `L`.
- * @returns {{toolbar: HTMLElement, unbind: () => void}}
+ * @returns {{toolbar: HTMLElement, unbind: () => void, suspendSummary: () => void, resumeSummary: () => void}}
  */
 function renderDiffToolbar(
   totals,
@@ -3736,27 +3902,23 @@ function renderDiffToolbar(
   chooseLayout = true,
 ) {
   const toolbar = el("div", "diff-toolbar");
-  /** @type {(() => void) | null} */
-  let disposeSummary = null;
+  /** @type {ReturnType<typeof summaryOrTotals> | null} */
+  let summary = null;
   if (showSummary && (summaryHost !== null || Number(totals.files) !== 1)) {
     // A page that places the summary at its own top says its file count on the size line
     // above it.
-    const summary = summaryOrTotals(
-      totals,
-      files,
-      summaryOwnerOf(view, summaryHost === null),
-      whole,
-    );
-    disposeSummary = summary.dispose;
+    summary = summaryOrTotals(totals, files, summaryOwnerOf(view, summaryHost === null), whole);
     if (summaryHost !== null) {
       summaryHost.replaceChildren(summary.element);
     } else {
       toolbar.append(summary.element);
     }
   }
+  const suspendSummary = () => summary?.suspend();
+  const resumeSummary = () => summary?.resume();
   const filterControls = view.api?.filterControls;
   if (!filterControls) {
-    return { toolbar, unbind: () => disposeSummary?.() };
+    return { toolbar, unbind: () => summary?.dispose(), suspendSummary, resumeSummary };
   }
   if (hostControl !== null) {
     toolbar.append(hostControl);
@@ -3785,8 +3947,10 @@ function renderDiffToolbar(
       toolbar,
       unbind: () => {
         unbindShow();
-        disposeSummary?.();
+        summary?.dispose();
       },
+      suspendSummary,
+      resumeSummary,
     };
   }
   const control = el("div", "diff-layout-control");
@@ -3803,11 +3967,26 @@ function renderDiffToolbar(
   const unbind = () => {
     unbindShow();
     unbindControls();
-    disposeSummary?.();
+    summary?.dispose();
   };
   // Once, after the first draw; each later draw retargets it, and dispose() detaches it.
   // Every host reaches this view through the plugin's render, so a diff file, the Git
   // commit view, and a pull request's Changes all have `L`.
+  attachLayoutKey(view);
+  return { toolbar, unbind, suspendSummary, resumeSummary };
+}
+
+/**
+ * Give the diff its `L`, once, on the toolbar's layout control, drawn before this runs.
+ * Each later draw retargets it (`renderLayoutControl`), `suspend()` detaches it, `resume()`
+ * re-attaches it, and `dispose()` detaches it.
+ *
+ * @param {MountedDiffState} view
+ */
+function attachLayoutKey(view) {
+  if (view.layoutKey !== null) {
+    return;
+  }
   const shortcuts = view.api?.shortcuts;
   const option = typeof shortcuts?.attach === "function" ? layoutKeyOption(view) : null;
   if (shortcuts && option) {
@@ -3824,7 +4003,6 @@ function renderDiffToolbar(
       order: 40,
     });
   }
-  return { toolbar, unbind };
 }
 
 // ── Which deferred file is asked for next ───────────────────────
@@ -3861,6 +4039,11 @@ export const JUMP_QUIET_MS = 50;
  * @typedef {{
  *   load(id: string, signal: AbortSignal): Promise<unknown>,
  *   render(id: string, payload: unknown): JumpOutcome,
+ *   takeHeld?(id: string): unknown | null,
+ *   orderNearby?(ids: string[]): string[],
+ *   beginBatch?(): unknown,
+ *   endBatch?(anchor: unknown, applyAnchor?: boolean): void,
+ *   frameBudgetMs?: number,
  *   fail(id: string, error: unknown): void,
  *   abandon(id: string): void,
  *   frame(callback: () => void): unknown,
@@ -3879,7 +4062,7 @@ export const JUMP_QUIET_MS = 50;
 export function createHydrationScheduler(deps) {
   /** @type {Map<string, HydrationEntry>} */
   const entries = new Map();
-  /** Files in or immediately below the viewport. @type {Set<HydrationEntry>} */
+  /** Files in or near the viewport. @type {Set<HydrationEntry>} */
   const nearby = new Set();
   /**
    * The request in flight. A request, not its file: an abandoned request's rejection
@@ -3891,6 +4074,8 @@ export function createHydrationScheduler(deps) {
   let active = null;
   /** A request that answered, waiting for its frame. @type {{entry: HydrationEntry, frame: unknown} | null} */
   let arrived = null;
+  /** A synchronous held-file batch waiting for its frame. @type {unknown} */
+  let heldFrame = null;
   /** A passive continuation waiting one frame for updated observations. @type {unknown} */
   let continuation = null;
   /** @type {{entry: HydrationEntry, settle: (outcome: JumpOutcome) => void} | null} */
@@ -3900,6 +4085,8 @@ export function createHydrationScheduler(deps) {
   let lastJumpAt = Number.NEGATIVE_INFINITY;
   let requests = 0;
   let disposed = false;
+  let paused = false;
+  let flushing = false;
 
   /** @param {JumpOutcome} outcome */
   function settleTarget(outcome) {
@@ -3916,8 +4103,16 @@ export function createHydrationScheduler(deps) {
     }
   }
 
+  function clearHeldFrame() {
+    if (heldFrame !== null) {
+      deps.cancelFrame(heldFrame);
+      heldFrame = null;
+    }
+  }
+
   /** Forget the request or the answer in hand, and leave its file to be asked for again. */
   function abandonWork() {
+    clearHeldFrame();
     if (active !== null) {
       const { entry, controller } = active;
       active = null;
@@ -3945,6 +4140,10 @@ export function createHydrationScheduler(deps) {
       entry,
       frame: deps.frame(() => {
         arrived = null;
+        if (disposed || paused) {
+          entry.state = "pending";
+          return;
+        }
         entry.state = "done";
         nearby.delete(entry);
         /** @type {JumpOutcome} */
@@ -3975,7 +4174,7 @@ export function createHydrationScheduler(deps) {
     requests += 1;
     deps.load(entry.id, controller.signal).then(
       (payload) => {
-        if (active !== ticket) {
+        if (active !== ticket || disposed || paused) {
           return;
         }
         active = null;
@@ -4007,20 +4206,142 @@ export function createHydrationScheduler(deps) {
     );
   }
 
-  /** The first pending file in or below the viewport. @returns {HydrationEntry | null} */
-  function nextNearby() {
-    /** @type {HydrationEntry | null} */
-    let best = null;
+  /**
+   * Pending nearby files ordered by priority (visible first when `orderNearby` is supplied,
+   * otherwise document order).
+   * @returns {HydrationEntry[]}
+   */
+  function orderedNearby() {
+    /** @type {HydrationEntry[]} */
+    const pending = [];
     for (const entry of nearby) {
-      if (entry.state === "pending" && (best === null || entry.index < best.index)) {
-        best = entry;
+      if (entry.state === "pending") {
+        pending.push(entry);
       }
     }
-    return best;
+    pending.sort((left, right) => left.index - right.index);
+    if (!deps.orderNearby || pending.length <= 1) {
+      return pending;
+    }
+    const orderedIds = deps.orderNearby(pending.map((entry) => entry.id));
+    /** @type {HydrationEntry[]} */
+    const ordered = [];
+    for (const id of orderedIds) {
+      const entry = entries.get(id);
+      if (entry !== undefined && entry.state === "pending" && nearby.has(entry)) {
+        ordered.push(entry);
+      }
+    }
+    return ordered;
+  }
+
+  /** The first pending file in or near the viewport. @returns {HydrationEntry | null} */
+  function nextNearby() {
+    return orderedNearby()[0] ?? null;
+  }
+
+  /**
+   * Batch-hydrate already-held in-memory files in a single rAF under `frameBudgetMs`
+   * (always hydrating at least one file), bracketing the whole batch in one scroll-anchor
+   * read/restore and one current-file notification.
+   */
+  function flushHeldBatch() {
+    heldFrame = null;
+    if (disposed || paused || flushing || active !== null || arrived !== null || target !== null) {
+      return;
+    }
+    const queue = orderedNearby();
+    if (queue.length === 0) {
+      return;
+    }
+    const firstPayload = deps.takeHeld?.(queue[0].id) ?? null;
+    if (firstPayload === null) {
+      pump();
+      return;
+    }
+    const budgetMs = deps.frameBudgetMs ?? HYDRATION_FRAME_BUDGET_MS;
+    const startedAt = deps.now();
+    flushing = true;
+    /** @type {unknown} */
+    let anchor = null;
+    let batchBegun = false;
+    let hydrated = 0;
+    try {
+      anchor = deps.beginBatch?.();
+      batchBegun = true;
+      for (let index = 0; index < queue.length; index += 1) {
+        if (disposed || paused || target !== null) {
+          break;
+        }
+        const entry = queue[index];
+        if (entry.state !== "pending" || !nearby.has(entry)) {
+          continue;
+        }
+        const payload = index === 0 ? firstPayload : (deps.takeHeld?.(entry.id) ?? null);
+        if (payload === null) {
+          break;
+        }
+        if (hydrated > 0 && deps.now() - startedAt >= budgetMs) {
+          break;
+        }
+        entry.state = "done";
+        nearby.delete(entry);
+        hydrated += 1;
+        try {
+          deps.render(entry.id, payload);
+        } catch (error) {
+          deps.fail(entry.id, error);
+        }
+      }
+    } finally {
+      flushing = false;
+      if (batchBegun) {
+        deps.endBatch?.(anchor, hydrated > 0 && !disposed && !paused);
+      }
+    }
+    if (disposed || paused) {
+      return;
+    }
+    if (target !== null) {
+      pump();
+      return;
+    }
+    // Avoid calling `orderNearby()` synchronously right after batch DOM insertion: check
+    // pending entries without layout reads and defer ordering to the next animation frame.
+    let hasPending = false;
+    let hasHeldPending = false;
+    for (const entry of nearby) {
+      if (entry.state === "pending") {
+        hasPending = true;
+        if (deps.takeHeld && deps.takeHeld(entry.id) !== null) {
+          hasHeldPending = true;
+          break;
+        }
+      }
+    }
+    if (!hasPending) {
+      return;
+    }
+    if (hasHeldPending) {
+      heldFrame = deps.frame(flushHeldBatch);
+    } else if (continuation === null) {
+      continuation = deps.frame(() => {
+        continuation = null;
+        pump();
+      });
+    }
   }
 
   function pump() {
-    if (disposed || active !== null || arrived !== null || quietTimer !== null) {
+    if (
+      disposed ||
+      paused ||
+      flushing ||
+      active !== null ||
+      arrived !== null ||
+      heldFrame !== null ||
+      quietTimer !== null
+    ) {
       return;
     }
     if (target !== null) {
@@ -4039,9 +4360,14 @@ export function createHydrationScheduler(deps) {
       return;
     }
     const entry = nextNearby();
-    if (entry !== null) {
-      begin(entry);
+    if (entry === null) {
+      return;
     }
+    if (deps.takeHeld && deps.takeHeld(entry.id) !== null) {
+      heldFrame = deps.frame(flushHeldBatch);
+      return;
+    }
+    begin(entry);
   }
 
   return Object.freeze({
@@ -4058,7 +4384,7 @@ export function createHydrationScheduler(deps) {
      * @param {[id: string, inRange: boolean][]} changes
      */
     setNearby(changes) {
-      if (disposed) {
+      if (disposed || paused) {
         return;
       }
       for (const [id, inRange] of changes) {
@@ -4072,10 +4398,24 @@ export function createHydrationScheduler(deps) {
           nearby.delete(entry);
         }
       }
+      if (nearby.size === 0) {
+        clearHeldFrame();
+      }
       if (active !== null && target === null) {
-        const first = nextNearby();
-        if (!nearby.has(active.entry) || (first !== null && first.index < active.entry.index)) {
+        if (!nearby.has(active.entry)) {
           abandonWork();
+        } else {
+          const candidates = [
+            active.entry,
+            ...[...nearby].filter((entry) => entry.state === "pending"),
+          ].sort((left, right) => left.index - right.index);
+          const firstId =
+            deps.orderNearby && candidates.length > 1
+              ? deps.orderNearby(candidates.map((entry) => entry.id))[0]
+              : candidates[0]?.id;
+          if (firstId !== active.entry.id) {
+            abandonWork();
+          }
         }
       }
       pump();
@@ -4088,13 +4428,14 @@ export function createHydrationScheduler(deps) {
      *   nothing left to ask for.
      */
     jump(id) {
-      if (disposed) {
+      if (disposed || paused) {
         return null;
       }
       const quiet = deps.now() - lastJumpAt >= JUMP_QUIET_MS;
       lastJumpAt = deps.now();
       settleTarget("superseded");
       clearQuiet();
+      clearHeldFrame();
       const entry = entries.get(id);
       const working = active?.entry ?? arrived?.entry ?? null;
       if (working !== null && working !== entry) {
@@ -4120,8 +4461,30 @@ export function createHydrationScheduler(deps) {
       }
       return lines;
     },
+    pause() {
+      if (disposed || paused) {
+        return;
+      }
+      paused = true;
+      clearQuiet();
+      if (continuation !== null) {
+        deps.cancelFrame(continuation);
+        continuation = null;
+      }
+      abandonWork();
+      settleTarget("superseded");
+      nearby.clear();
+    },
+    resume() {
+      if (disposed || !paused) {
+        return;
+      }
+      paused = false;
+      pump();
+    },
     dispose() {
       disposed = true;
+      paused = false;
       clearQuiet();
       if (continuation !== null) {
         deps.cancelFrame(continuation);
@@ -4481,16 +4844,18 @@ function settleDeferred(file, view) {
 }
 
 /**
- * Splice an answer in. Runs in its own frame, and what the reader is looking at stays where it
- * is: a jump's file, or the first file at the top of the pane.
+ * Splice an answer in. Runs in its own frame (or inside a held-file batch), and what the
+ * reader is looking at stays where it is: a jump's file, or the first file at the top of
+ * the pane.
  *
  * @param {DeferredFile} file
  * @param {OneFileAnswer} loaded
  * @param {MountedDiffState} view
+ * @param {boolean} [batched]
  * @returns {JumpOutcome}
  */
-function renderDeferred(file, loaded, view) {
-  const anchor = view.pinned === null ? placeOfTopFile(view, true) : null;
+function renderDeferred(file, loaded, view, batched = false) {
+  const anchor = !batched && view.pinned === null ? placeOfTopFile(view, true) : null;
   settleDeferred(file, view);
   /** @type {JumpOutcome} */
   let outcome;
@@ -4501,8 +4866,13 @@ function renderDeferred(file, loaded, view) {
     // own failure path looks the file up by id and would find nothing (review of #284, D4).
     outcome = failDeferred(file, error, view);
   }
-  holdPlace(view, anchor);
-  view.notifyCurrentFile();
+  if (!batched) {
+    holdPlace(view, anchor);
+    view.notifyCurrentFile();
+  }
+  if (outcome === "painted") {
+    notifySurfaceGrowth(file.body, { checkGlobalIds: true });
+  }
   return outcome;
 }
 
@@ -4625,7 +4995,7 @@ function observeHydration(view) {
   const root = pane === view.root.ownerDocument?.scrollingElement ? null : pane;
   view.hydrationObserver = new IntersectionObserver(
     (entries) => {
-      if (view.disposed || view.controller.signal.aborted) {
+      if (view.disposed || view.suspended || view.controller.signal.aborted) {
         return;
       }
       /** @type {[string, boolean][]} */
@@ -4643,7 +5013,7 @@ function observeHydration(view) {
       }
       view.hydration.setNearby(changes);
     },
-    { root, rootMargin: `0px 0px ${HYDRATION_AHEAD_PX}px 0px` },
+    { root, rootMargin: `${HYDRATION_BEHIND_PX}px 0px ${HYDRATION_AHEAD_PX}px 0px` },
   );
   for (const section of view.deferredBySection.keys()) {
     view.hydrationObserver.observe(section);
@@ -4685,13 +5055,83 @@ function bodyShownChanged(view, id) {
 function hydrationHost(view) {
   /** @param {string} id */
   const fileOf = (id) => /** @type {DeferredFile} */ (view.deferred.get(id));
+  let inBatch = false;
   return {
+    takeHeld(id) {
+      const file = view.deferred.get(id);
+      return file?.held ?? null;
+    },
+    orderNearby(ids) {
+      if (ids.length <= 1) {
+        return ids;
+      }
+      const pane = scrollerOf(view);
+      if (pane === null) {
+        return ids;
+      }
+      const isDocumentScroller =
+        typeof document !== "undefined" &&
+        (pane === document.scrollingElement ||
+          pane === document.documentElement ||
+          pane === document.body);
+      const paneRect = isDocumentScroller ? null : pane.getBoundingClientRect();
+      const paneTop = paneRect ? paneRect.top : 0;
+      const paneBottom = paneRect
+        ? paneRect.bottom
+        : typeof window !== "undefined"
+          ? window.innerHeight
+          : 0;
+      if (paneBottom <= paneTop) {
+        return ids;
+      }
+      /** @type {string[]} */
+      const visible = [];
+      /** @type {string[]} */
+      const below = [];
+      /** @type {string[]} */
+      const above = [];
+      for (const id of ids) {
+        const file = view.deferred.get(id);
+        if (file === undefined) {
+          continue;
+        }
+        const rect = file.section.getBoundingClientRect();
+        if (rect.bottom <= paneTop) {
+          above.push(id);
+        } else if (rect.top >= paneBottom) {
+          below.push(id);
+        } else {
+          visible.push(id);
+        }
+      }
+      above.reverse();
+      return [...visible, ...below, ...above];
+    },
+    beginBatch() {
+      inBatch = true;
+      try {
+        return view.pinned === null ? placeOfTopFile(view, true) : null;
+      } catch (error) {
+        inBatch = false;
+        throw error;
+      }
+    },
+    endBatch(anchor, applyAnchor = true) {
+      inBatch = false;
+      if (!applyAnchor) {
+        return;
+      }
+      holdPlace(view, /** @type {Place | null} */ (anchor));
+      view.notifyCurrentFile();
+    },
+    frameBudgetMs: HYDRATION_FRAME_BUDGET_MS,
     load: (id, signal) => loadDeferred(fileOf(id), signal, view),
     render: (id, payload) =>
       renderDeferred(
         fileOf(id),
         /** @type {Parameters<typeof renderDeferred>[1]} */ (payload),
         view,
+        inBatch,
       ),
     fail(id, error) {
       const file = view.deferred.get(id);
@@ -4702,13 +5142,15 @@ function hydrationHost(view) {
         reportLoad("file hydration", { fileId: id, hook: "diff/comparison" }, error);
         return;
       }
-      const anchor = view.pinned === null ? placeOfTopFile(view, true) : null;
+      const anchor = !inBatch && view.pinned === null ? placeOfTopFile(view, true) : null;
       settleDeferred(file, view);
       try {
         failDeferred(file, error, view);
       } finally {
-        holdPlace(view, anchor);
-        view.notifyCurrentFile();
+        if (!inBatch) {
+          holdPlace(view, anchor);
+          view.notifyCurrentFile();
+        }
       }
     },
     abandon: (id) => stopLoading(fileOf(id)),
@@ -5268,11 +5710,16 @@ function settlePlace(view, anchor, drawing = null) {
   const generation = view.layoutGeneration;
   const since = eventClockNow();
   const listening = new AbortController();
+  view.settleListeners.add(listening);
+  const cleanup = () => {
+    view.settleListeners.delete(listening);
+    listening.abort();
+  };
   const options = { capture: true, passive: true, signal: listening.signal };
   /** @param {{timeStamp?: number}} [event] */
   const releaseHold = (event) => {
     if (typeof event?.timeStamp !== "number" || event.timeStamp >= since) {
-      listening.abort();
+      cleanup();
     }
   };
   for (const type of ["wheel", "touchstart", "pointerdown"]) {
@@ -5281,13 +5728,18 @@ function settlePlace(view, anchor, drawing = null) {
   pane.ownerDocument?.defaultView?.addEventListener("keydown", releaseHold, options);
   const step = () => {
     view.timers.delete(timer);
-    if (listening.signal.aborted || view.disposed || view.layoutGeneration !== generation) {
-      listening.abort();
+    if (
+      listening.signal.aborted ||
+      view.disposed ||
+      view.suspended ||
+      view.layoutGeneration !== generation
+    ) {
+      cleanup();
       return;
     }
     holdPlace(view, anchor);
     if (state.foldTasks.size === 0) {
-      listening.abort();
+      cleanup();
       return;
     }
     timer = setTimeout(step, 0);
@@ -5662,7 +6114,7 @@ function measureInContainer(root, container) {
  *   (`validateManifest`).
  * @param {DiffViewApi | undefined} api
  * @param {{changedFiles: MetabrowserChangedFilesTree | null, openFile: (path: string) => void}} options
- * @returns {{dispose: () => void}}
+ * @returns {{suspend: () => void, resume: () => void, dispose: () => void}}
  */
 export function mountDiffSummary(slot, document_, api, options) {
   const manifest =
@@ -5681,6 +6133,16 @@ export function mountDiffSummary(slot, document_, api, options) {
   const summary = summaryOrTotals(manifest.totals, manifest.files, owner);
   slot.replaceChildren(summary.element);
   return {
+    suspend() {
+      if (!owner.disposed) {
+        summary.suspend();
+      }
+    },
+    resume() {
+      if (!owner.disposed) {
+        summary.resume();
+      }
+    },
     dispose() {
       owner.disposed = true;
       summary.dispose();
@@ -5754,7 +6216,7 @@ export function mountDiffSummary(slot, document_, api, options) {
  *   is not a choice reads as *show*. A pull request's Docs tab opens on Current and
  *   remembers its choice as `github.docs.show`, so neither its choice nor Changes' moves
  *   the other.
- * @returns {{scrollToFile: (path: string) => FileJump, fileForPath: (path: string) => FileLookup, sectionForPath: (path: string) => HTMLElement | null, pathForSection: (section: Element) => string | null, currentFile: () => Extract<FileLookup, {kind: "file"}> | null, onCurrentFile: (listener: (file: Extract<FileLookup, {kind: "file"}> | null) => void) => () => void, firstScreen: () => Promise<void>, cancelPending: () => void, show: (mode: Shown) => void, dispose: () => void}}
+ * @returns {{scrollToFile: (path: string) => FileJump, fileForPath: (path: string) => FileLookup, sectionForPath: (path: string) => HTMLElement | null, pathForSection: (section: Element) => string | null, currentFile: () => Extract<FileLookup, {kind: "file"}> | null, onCurrentFile: (listener: (file: Extract<FileLookup, {kind: "file"}> | null) => void) => () => void, firstScreen: () => Promise<void>, cancelPending: () => void, show: (mode: Shown) => void, suspend: () => void, resume: () => void, dispose: () => void}}
  */
 export function mountDiffView(container, document_, api, options = {}) {
   if (typeof container.classList?.add === "function") {
@@ -5763,7 +6225,8 @@ export function mountDiffView(container, document_, api, options = {}) {
   const root = el("div", "diff-root");
   const fixedLayout = options.layout === "unified" ? options.layout : null;
   const presentation = options.presentation ?? {};
-  const chosenLayout = fixedLayout ?? presentation.layout ?? readLayoutPreference(api);
+  let lastLayoutPref = fixedLayout === null ? readLayoutPreference(api) : null;
+  const chosenLayout = fixedLayout ?? presentation.layout ?? lastLayoutPref ?? "split";
   const showPreference =
     typeof options.showPreference === "string" && options.showPreference !== ""
       ? options.showPreference
@@ -5789,6 +6252,8 @@ export function mountDiffView(container, document_, api, options = {}) {
     deferredBySection: new Map(),
     deferredFailed: 0,
     disposed: false,
+    suspended: false,
+    settleListeners: new Set(),
     files: [],
     generation: 1,
     hydration: /** @type {MountedDiffState["hydration"]} */ (/** @type {unknown} */ (null)),
@@ -5903,6 +6368,7 @@ export function mountDiffView(container, document_, api, options = {}) {
             ?.then((markdown) => {
               if (!stopped) {
                 drawn = markdown.drawDiagrams(root, { isolated: true });
+                notifySurfaceGrowth(root, { preferDetached: true });
               }
             })
             .catch((error) => {
@@ -5930,8 +6396,36 @@ export function mountDiffView(container, document_, api, options = {}) {
       }),
     };
   }
+  let pinDirty = false;
+  let needsReproject = false;
+  let needsEnhancementOnFirstWidth = false;
+  /** @type {Set<FileViewState>} */
+  const suspendedFoldFiles = new Set();
+
+  function resumePendingFileWork() {
+    for (const state of view.files) {
+      if (
+        view.show === "full" &&
+        state.fullSource?.wanted() === true &&
+        state.full.rows === null &&
+        state.full.message === "" &&
+        currentAbsence(state.change, state.renderModel.hunks) === null
+      ) {
+        queueFullSource(state);
+      }
+      if (!state.enhanced) {
+        scheduleFileEnhancement(view, state);
+      }
+    }
+  }
   const unwatchMarkdownPin = view.markdown
-    ? options.onPinChanged?.(() => view.markdown?.controller.closeHeadLinks())
+    ? options.onPinChanged?.(() => {
+        if (view.suspended) {
+          pinDirty = true;
+          return;
+        }
+        view.markdown?.controller.closeHeadLinks();
+      })
     : undefined;
   if (options.viewFile) {
     view.viewFile = options.viewFile({
@@ -5940,11 +6434,16 @@ export function mountDiffView(container, document_, api, options = {}) {
         view.viewFileBusy = null;
       },
       changed() {
+        if (view.suspended) {
+          pinDirty = true;
+          return;
+        }
         repaintViewFileControls(view);
       },
     });
   }
-  const removeSelectionGate = installSplitSelectionGate(root);
+  /** @type {(() => void) | null} */
+  let removeSelectionGate = installSplitSelectionGate(root);
   root.dataset.show = view.show;
   if (!view.awaitingWidth) {
     root.dataset.layout = view.layout;
@@ -5957,8 +6456,13 @@ export function mountDiffView(container, document_, api, options = {}) {
   view.listTruncated = manifest.truncated === true;
   // A diff narrowed to some file types describes the whole change set in its summary.
   const described = /** @type {typeof manifest} */ (options.summaryManifest ?? manifest);
-  const { toolbar, unbind } = options.embedded
-    ? { toolbar: el("div", "diff-toolbar"), unbind: () => {} }
+  const { toolbar, unbind, suspendSummary, resumeSummary } = options.embedded
+    ? {
+        toolbar: el("div", "diff-toolbar"),
+        unbind: () => {},
+        suspendSummary: () => {},
+        resumeSummary: () => {},
+      }
     : renderDiffToolbar(
         described.totals,
         described.files,
@@ -6052,6 +6556,9 @@ export function mountDiffView(container, document_, api, options = {}) {
   const widths =
     typeof ResizeObserver === "function"
       ? new ResizeObserver((entries) => {
+          if (view.disposed || view.suspended) {
+            return;
+          }
           // Before this frame paints: a height that changed does not show a place that moved.
           holdPlace(view);
           view.notifyCurrentFile();
@@ -6092,7 +6599,11 @@ export function mountDiffView(container, document_, api, options = {}) {
   function drawAtFirstWidth(width) {
     view.narrow = opensTooNarrowForSplit(width, fontSizeOf(root));
     widths?.unobserve(root);
-    drawLayout(view, drawnLayout(view.chosenLayout, view.narrow, false));
+    drawLayout(view, drawnLayout(view.chosenLayout, view.narrow, view.insistedOnSplit));
+    if (needsEnhancementOnFirstWidth) {
+      needsEnhancementOnFirstWidth = false;
+      resumePendingFileWork();
+    }
     const timer = setTimeout(() => {
       view.timers.delete(timer);
       widths?.observe(root);
@@ -6135,16 +6646,17 @@ export function mountDiffView(container, document_, api, options = {}) {
   }
   /** @type {Map<(file: Extract<FileLookup, {kind: "file"}> | null) => void, string | null>} */
   const currentListeners = new Map();
-  const currentController = new AbortController();
+  /** @type {AbortController | null} */
+  let currentController = null;
   /** @type {number | null} */
   let currentFrame = null;
   view.notifyCurrentFile = () => {
-    if (view.disposed || currentListeners.size === 0 || currentFrame !== null) {
+    if (view.disposed || view.suspended || currentListeners.size === 0 || currentFrame !== null) {
       return;
     }
     const report = () => {
       currentFrame = null;
-      if (view.disposed) {
+      if (view.disposed || view.suspended) {
         return;
       }
       const file = currentFile();
@@ -6161,10 +6673,17 @@ export function mountDiffView(container, document_, api, options = {}) {
         ? requestAnimationFrame(report)
         : setTimeout(report, 0);
   };
-  scrollerOf(view)?.addEventListener("scroll", view.notifyCurrentFile, {
-    passive: true,
-    signal: currentController.signal,
-  });
+  function attachCurrentScroll() {
+    if (view.disposed || view.suspended || currentController !== null) {
+      return;
+    }
+    currentController = new AbortController();
+    scrollerOf(view)?.addEventListener("scroll", view.notifyCurrentFile, {
+      passive: true,
+      signal: currentController.signal,
+    });
+  }
+  attachCurrentScroll();
 
   function cancelPendingWork() {
     view.generation += 1;
@@ -6178,7 +6697,12 @@ export function mountDiffView(container, document_, api, options = {}) {
     view.pinListeners?.abort();
     view.pinListeners = null;
     view.pinned = null;
+    for (const listener of view.settleListeners) {
+      listener.abort();
+    }
+    view.settleListeners.clear();
     for (const file of view.files) {
+      file.full.stop?.();
       cancelFoldMaterializations(file);
     }
     for (const timer of view.timers) {
@@ -6247,13 +6771,175 @@ export function mountDiffView(container, document_, api, options = {}) {
         cancelPendingWork();
       }
     },
+    suspend() {
+      if (view.disposed || view.suspended) {
+        return;
+      }
+      view.suspended = true;
+      view.hydrationObserver?.disconnect();
+      view.hydrationObserver = null;
+      view.reached.clear();
+      view.hydration.pause();
+      for (const state of view.files) {
+        state.full.stop?.();
+      }
+      widths?.disconnect();
+      if (fitTimer !== null) {
+        clearTimeout(fitTimer);
+        view.timers.delete(/** @type {number} */ (fitTimer));
+        fitTimer = null;
+      }
+      observedWidth = null;
+      currentController?.abort();
+      currentController = null;
+      if (currentFrame !== null) {
+        if (typeof cancelAnimationFrame === "function") {
+          cancelAnimationFrame(currentFrame);
+        } else {
+          clearTimeout(currentFrame);
+        }
+        currentFrame = null;
+      }
+      removeSelectionGate?.();
+      removeSelectionGate = null;
+      view.pinListeners?.abort();
+      view.pinListeners = null;
+      view.pinned = null;
+      for (const listener of view.settleListeners) {
+        listener.abort();
+      }
+      view.settleListeners.clear();
+      if (view.root.dataset.layoutPending === "true") {
+        needsReproject = true;
+        view.layoutGeneration += 1;
+      }
+      for (const timer of view.timers) {
+        clearTimeout(timer);
+      }
+      view.timers.clear();
+      view.generation += 1;
+      for (const waiter of view.yielders) {
+        clearTimeout(waiter.timer);
+        waiter.resolve(false);
+      }
+      view.yielders.clear();
+      for (const file of view.files) {
+        if (file.foldTasks.size > 0) {
+          cancelFoldMaterializations(file);
+          suspendedFoldFiles.add(file);
+        }
+      }
+      view.layoutKey?.detach();
+      view.layoutKey = null;
+      view.showKey?.detach();
+      view.showKey = null;
+      view.markdown?.controller.suspend?.();
+      suspendSummary();
+    },
+    resume() {
+      if (view.disposed || !view.suspended) {
+        return;
+      }
+      view.suspended = false;
+      removeSelectionGate = installSplitSelectionGate(root);
+      let reprojected = false;
+      const currentWidth = root.getBoundingClientRect?.().width ?? 0;
+      if (fixedLayout === null) {
+        const nextPref = readLayoutPreference(api);
+        if (nextPref !== lastLayoutPref) {
+          lastLayoutPref = nextPref;
+          view.chosenLayout = nextPref;
+          view.insistedOnSplit = false;
+          view.presentation.layout = nextPref;
+        }
+      }
+      if (view.awaitingWidth) {
+        if (currentWidth > 0) {
+          observedWidth = currentWidth;
+          view.narrow = opensTooNarrowForSplit(currentWidth, fontSizeOf(root));
+          drawLayout(view, drawnLayout(view.chosenLayout, view.narrow, view.insistedOnSplit));
+          reprojected = true;
+        }
+      } else {
+        const prevLayout = view.layout;
+        if (currentWidth > 0) {
+          observedWidth = currentWidth;
+          const nextNarrow = tooNarrowForSplit(currentWidth, fontSizeOf(root), view.narrow);
+          view.narrow = nextNarrow;
+          view.insistedOnSplit = view.insistedOnSplit && nextNarrow;
+        }
+        const nextLayout = drawnLayout(view.chosenLayout, view.narrow, view.insistedOnSplit);
+        if (nextLayout !== prevLayout) {
+          drawLayout(view, nextLayout);
+          reprojected = view.show === "diff";
+        } else if (view.layoutControl !== null) {
+          renderLayoutControl(view);
+        }
+      }
+      if (needsReproject && !reprojected && !view.awaitingWidth) {
+        needsReproject = false;
+        reproject(view);
+        reprojected = true;
+      } else if (reprojected) {
+        needsReproject = false;
+      }
+      if (view.showControl) {
+        attachShowKey(view);
+      }
+      if (view.layoutControl) {
+        attachLayoutKey(view);
+      }
+      view.hydration.resume();
+      if (view.deferred.size > 0) {
+        observeHydration(view);
+      }
+      if (view.markdown !== null) {
+        const pane = scrollerOf(view);
+        const observerRoot = pane === view.root.ownerDocument?.scrollingElement ? null : pane;
+        view.markdown.controller.resume?.(observerRoot);
+      }
+      resumeSummary();
+      if (suspendedFoldFiles.size > 0) {
+        const toRedraw = [...suspendedFoldFiles];
+        suspendedFoldFiles.clear();
+        if (!reprojected && !view.awaitingWidth) {
+          const projection = projectionOf(view);
+          for (const file of toRedraw) {
+            if (view.files.includes(file)) {
+              renderFileBody(file, projection);
+            }
+          }
+        }
+      }
+      if (!view.awaitingWidth) {
+        needsEnhancementOnFirstWidth = false;
+        resumePendingFileWork();
+      } else {
+        needsEnhancementOnFirstWidth = true;
+      }
+      if (pinDirty) {
+        pinDirty = false;
+        view.markdown?.controller.closeHeadLinks();
+        repaintViewFileControls(view);
+      }
+      widths?.observe(root);
+      attachCurrentScroll();
+      view.notifyCurrentFile();
+    },
     dispose() {
       if (view.disposed) {
         return;
       }
       view.disposed = true;
+      view.suspended = false;
+      suspendedFoldFiles.clear();
       widths?.disconnect();
-      currentController.abort();
+      if (fitTimer !== null) {
+        clearTimeout(fitTimer);
+        fitTimer = null;
+      }
+      currentController?.abort();
+      currentController = null;
       currentListeners.clear();
       if (currentFrame !== null) {
         if (typeof cancelAnimationFrame === "function") {
@@ -6274,7 +6960,8 @@ export function mountDiffView(container, document_, api, options = {}) {
       view.showKey?.detach();
       view.showKey = null;
       unbind();
-      removeSelectionGate();
+      removeSelectionGate?.();
+      removeSelectionGate = null;
       root.remove();
     },
   };

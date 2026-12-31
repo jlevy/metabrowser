@@ -80,7 +80,7 @@ const READ = `async (text, waitMs, pollMs) => {
     html: [document.documentElement.dataset.proseFont, document.documentElement.dataset.appFont],
     family: node === null ? null : getComputedStyle(node).fontFamily,
     stacks: {
-      "sans clean": reference("--app-sans-clean"),
+      "sans kpress": reference("--app-sans-kpress"),
       "sans system": reference("--app-sans-system"),
       "serif system": reference("--app-serif-system"),
     },
@@ -175,7 +175,7 @@ async function main() {
       }
     };
     for (const prose of ["serif", "sans"]) {
-      for (const set of ["clean", "system"]) {
+      for (const set of ["kpress", "system"]) {
         await browser.send("Network.clearBrowserCookies");
         const host = new URL(base).hostname;
         for (const [name, value] of [
@@ -206,8 +206,8 @@ async function main() {
           );
           check(`${where}: the diff warns of nothing`, warnings.length === 0, warnings.join("; "));
           const serif = prose === "serif";
-          const faces = set === "clean" ? await drawn() : null;
-          if (serif && set === "clean") {
+          const faces = set === "kpress" ? await drawn() : null;
+          if (serif && set === "kpress") {
             check(
               `${where}: the document is drawn in the vendored serif`,
               /PT Serif/.test(faces) && !/Source Sans/.test(faces),

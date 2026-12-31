@@ -73,6 +73,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal, TypedDict
 
@@ -91,9 +92,12 @@ from metabrowser.git.process import (
     git_executable,
     run_git_at,
 )
+from metabrowser.git.ref_state import ref_state
 from metabrowser.git.wire import is_full_revision
 from metabrowser.mirror_refresh import MirrorSession, SelectionError, mirror_session
+from metabrowser.paths_safe import register_root_callback
 from metabrowser.repository_context import RepositoryContext, discover_repository_context
+from metabrowser.settings import COUNTERPART_CACHE_ENTRIES
 from metabrowser.source import (
     RepositorySubject,
     UnsupportedSourceCapabilityError,
@@ -324,36 +328,50 @@ class _OriginRef:
     default: bool = False
 
 
-async def page_counterpart(
+type _CacheKey = tuple[str, str, str, str, str, TreeRoute | None]
+
+# Working-tree negative answers whose state can change via ``git add`` or file creation
+# without moving ``HEAD`` or ``refs/``. Never cached when serving the live working tree.
+_MUTABLE_WORKTREE_NEGATIVE_REASONS: Final[frozenset[CounterpartReason]] = frozenset(
+    {"uncommitted", "untracked", "ignored", "missing"}
+)
+
+_COUNTERPART_CACHE: OrderedDict[_CacheKey, CounterpartAnswer] = OrderedDict()
+_COUNTERPART_INFLIGHT: dict[_CacheKey, asyncio.Task[CounterpartAnswer]] = {}
+_cache_generation = 0
+
+
+def clear_counterpart_cache() -> None:
+    """Clear the process-level counterpart LRU and in-flight coalescing tables."""
+
+    global _cache_generation
+    _cache_generation += 1
+    _COUNTERPART_CACHE.clear()
+    _COUNTERPART_INFLIGHT.clear()
+
+
+register_root_callback(clear_counterpart_cache)
+
+
+def _should_cache_answer(answer: CounterpartAnswer, parsed: _Page, repository: _Repository) -> bool:
+    """Return False for mutable working-tree negative answers that ``ref_state`` cannot see."""
+
+    return not (
+        answer["counterpart"] is None
+        and repository.pin is None
+        and parsed.kind == "view"
+        and answer["reason"] in _MUTABLE_WORKTREE_NEGATIVE_REASONS
+    )
+
+
+async def _resolve_counterpart(
     page: str,
-    mirror: MirrorSession | None,
-    *,
-    view: str = "",
-    tree: TreeRoute | None = None,
+    view: str,
+    parsed: _Page,
+    repository: _Repository,
+    host: CounterpartHost,
+    clone_url: str,
 ) -> CounterpartAnswer:
-    """What *page* maps to on github.com, for the subject served now.
-
-    Raises :class:`~metabrowser.git.process.GitError` for a Git failure that is not an
-    answer, such as a timeout.
-    """
-
-    subject = get_source_session().subject
-    pin = as_git_revision_subject(subject)
-    parsed = _parse(page, pin, tree=tree)
-    if parsed is None:
-        return _none(page, "not_a_page")
-    repository = await _served_repository(subject, pin, mirror)
-    if repository is None:
-        return _none(page, "no_repository")
-    # Imported once a repository is found, so a plain folder's server loads no provider
-    # module (tests/test_plugin_public_api.py).
-    from metabrowser.cache.providers import counterpart_host_for
-
-    hosted = counterpart_host_for(repository.context)
-    if hosted is None:
-        # No provider hosts it, or its owner or name is not one the provider admits.
-        return _none(page, "no_repository")
-    host, clone_url = hosted
     if (
         parsed.kind == "view"
         and not parsed.path
@@ -385,6 +403,89 @@ async def page_counterpart(
         page=page,
         counterpart=Counterpart(provider=host.provider, label=host.label, url=url),
         reason=None,
+    )
+
+
+async def page_counterpart(
+    page: str,
+    mirror: MirrorSession | None,
+    *,
+    view: str = "",
+    tree: TreeRoute | None = None,
+) -> CounterpartAnswer:
+    """What *page* maps to on github.com, for the subject served now.
+
+    Raises :class:`~metabrowser.git.process.GitError` for a Git failure that is not an
+    answer, such as a timeout.
+    """
+
+    generation = _cache_generation
+    subject = get_source_session().subject
+    pin = as_git_revision_subject(subject)
+    parsed = _parse(page, pin, tree=tree)
+    if parsed is None:
+        return _none(page, "not_a_page")
+    repository = await _served_repository(subject, pin, mirror)
+    if repository is None:
+        return _none(page, "no_repository")
+    # Imported once a repository is found, so a plain folder's server loads no provider
+    # module (tests/test_plugin_public_api.py).
+    from metabrowser.cache.providers import counterpart_host_for
+
+    hosted = counterpart_host_for(repository.context)
+    if hosted is None:
+        # No provider hosts it, or its owner or name is not one the provider admits.
+        return _none(page, "no_repository")
+    host, clone_url = hosted
+    origin_refs_stamp = None if git_executable() is None else await ref_state(repository.location)
+    if origin_refs_stamp is None or generation != _cache_generation:
+        return await _resolve_counterpart(page, view, parsed, repository, host, clone_url)
+
+    root_id = repository.location.identity
+    head_oid = (
+        f"{repository.pin.commit_oid}\0{repository.pin.ref or ''}"
+        if repository.pin is not None
+        else repository.context["revision"]
+    )
+    cache_key: _CacheKey = (root_id, head_oid, origin_refs_stamp, page, view, tree)
+    cached = _COUNTERPART_CACHE.get(cache_key)
+    if cached is not None:
+        _COUNTERPART_CACHE.move_to_end(cache_key)
+        return CounterpartAnswer(
+            page=cached["page"],
+            counterpart=cached["counterpart"],
+            reason=cached["reason"],
+        )
+
+    loop = asyncio.get_running_loop()
+    task = _COUNTERPART_INFLIGHT.get(cache_key)
+    if task is None or task.done() or task.get_loop() is not loop:
+
+        async def _compute() -> CounterpartAnswer:
+            answer = await _resolve_counterpart(page, view, parsed, repository, host, clone_url)
+            if generation == _cache_generation and _should_cache_answer(answer, parsed, repository):
+                _COUNTERPART_CACHE[cache_key] = answer
+                _COUNTERPART_CACHE.move_to_end(cache_key)
+                while len(_COUNTERPART_CACHE) > COUNTERPART_CACHE_ENTRIES:
+                    _COUNTERPART_CACHE.popitem(last=False)
+            return answer
+
+        task = loop.create_task(_compute())
+        _COUNTERPART_INFLIGHT[cache_key] = task
+
+        def _cleanup(done_task: asyncio.Task[CounterpartAnswer]) -> None:
+            if _COUNTERPART_INFLIGHT.get(cache_key) is done_task:
+                _COUNTERPART_INFLIGHT.pop(cache_key, None)
+            if not done_task.cancelled():
+                done_task.exception()
+
+        task.add_done_callback(_cleanup)
+
+    resolved = await asyncio.shield(task)
+    return CounterpartAnswer(
+        page=resolved["page"],
+        counterpart=resolved["counterpart"],
+        reason=resolved["reason"],
     )
 
 
@@ -910,5 +1011,6 @@ __all__ = [
     "PageCounterpart",
     "PageKind",
     "api_counterpart",
+    "clear_counterpart_cache",
     "page_counterpart",
 ]

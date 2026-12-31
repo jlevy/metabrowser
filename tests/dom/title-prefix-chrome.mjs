@@ -370,6 +370,9 @@ const MEASURE = `async (titles) => {
       const title = link.querySelector(".github-pull-stack-member-title");
       const number = link.querySelector(".github-pull-stack-member-number");
       const copy = link.querySelector(".github-pull-row-copy");
+      const end = link.querySelector(":scope > .github-pull-row-end");
+      const linkRight =
+        link.getBoundingClientRect().right - parseFloat(getComputedStyle(link).paddingRight);
       return {
         height: Math.round(link.getBoundingClientRect().height * 100) / 100,
         title: title.textContent,
@@ -378,8 +381,8 @@ const MEASURE = `async (titles) => {
         number: number === null ? null : {
           text: number.textContent,
           whole: number.scrollWidth <= number.clientWidth,
-          afterTitle: copy.lastElementChild?.contains(number) === true,
-          endGap: Math.round((copy.getBoundingClientRect().right - number.getBoundingClientRect().right) * 100) / 100,
+          afterTitle: copy.nextElementSibling === end && end?.contains(number) === true,
+          endGap: Math.round((linkRight - number.getBoundingClientRect().right) * 100) / 100,
         },
       };
     });
@@ -540,7 +543,9 @@ const MEASURE = `async (titles) => {
     const summary = (subject, compact) => {
       const host = compact ? tip : view;
       host.innerHTML = compact ? internals.renderCommitTooltip(detail(subject)) : internals.renderCommitSummary(detail(subject));
-      return read(host.querySelector(".git-commit-subject"));
+      return read(
+        host.querySelector(".git-commit-subject-text") ?? host.querySelector(".git-commit-subject"),
+      );
     };
     await document.fonts.ready;
     out.commitPage = { prefixed: summary(COMMIT, false), plain: summary(COMMIT_PLAIN, false) };

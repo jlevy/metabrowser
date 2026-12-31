@@ -29,6 +29,7 @@ from tests.required_tools import require_node
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SHIM = Path(__file__).resolve().parent / "dom" / "kpress-plugin-sdk-behavior.js"
 SYNTAX_SHIM = Path(__file__).resolve().parent / "dom" / "syntax-token-sdk-behavior.js"
+SYNTAX_WORKER_SHIM = Path(__file__).resolve().parent / "dom" / "syntax-worker-behavior.js"
 
 
 def test_plugin_sdk_behavior_contracts() -> None:
@@ -89,3 +90,19 @@ def test_plugin_sdk_syntax_token_contracts() -> None:
         f"syntax token SDK shim failed:\nstdout: {result.stdout!r}\nstderr: {result.stderr!r}"
     )
     assert "syntax token SDK OK" in result.stdout
+
+
+def test_syntax_worker_behavior_contracts() -> None:
+    require_node()
+
+    result = subprocess.run(
+        ["node", str(SYNTAX_WORKER_SHIM), str(REPO_ROOT)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, (
+        f"syntax worker behavioral shim failed:\nstdout: {result.stdout!r}\nstderr: {result.stderr!r}"
+    )
+    assert "syntax worker behavior OK" in result.stdout

@@ -6,6 +6,7 @@
 // capping (+N), stacked assignee avatars, comment/milestone/sub-issue cues, and truthful
 // empty-state descriptions.
 
+import { renderCommentTally } from "./entity-presentation.js";
 import { avatarUrl } from "./pull-page.js";
 
 /**
@@ -80,8 +81,6 @@ const STROKE =
   'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
 /** @type {Readonly<Record<string, string>>} */
 const GLYPHS = Object.freeze({
-  messageSquare: // Lucide `message-square`
-    '<svg viewBox="0 0.5 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg>',
   milestone: // Lucide `milestone`
   `<svg ${STROKE}><path d="M12 13v8"/><path d="M12 3v3"/><path d="M4 6a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h13a2 2 0 0 0 1.152-.365l3.424-2.317a1 1 0 0 0 0-1.635l-3.424-2.318A2 2 0 0 0 17 6z"/></svg>`,
   listTodo: // Lucide `list-todo`
@@ -97,7 +96,7 @@ const parsedGlyphs = new Map();
  * Clone a cached Lucide glyph into *doc* (returns null in minimal DOM shims without DOMParser).
  *
  * @param {Document} doc
- * @param {"messageSquare" | "milestone" | "listTodo" | "LIST_CLEAR_GLYPH"} name
+ * @param {"milestone" | "listTodo" | "LIST_CLEAR_GLYPH"} name
  * @returns {Node | null}
  */
 function cloneGlyph(doc, name) {
@@ -414,8 +413,8 @@ export function describeListEmptyState(entity, info) {
 
 /**
  * Create the shared wide-row list-page shell used by both `/pulls` and `/issues` so both
- * pages share one DOM structure, class contract, status/advisory placement, and footer
- * Load More control by construction.
+ * pages share one DOM structure, class contract, status/advisory placement, and automatic
+ * scroll-driven pagination sentinel by construction.
  *
  * @param {HTMLElement} container
  * @param {Document} doc
@@ -423,6 +422,9 @@ export function describeListEmptyState(entity, info) {
  *   entity: ListEntity,
  *   mb: MetabrowserPublicSdk,
  *   onLoadMore: () => void,
+ *   onRetry?: () => void,
+ *   scroller?: HTMLElement | null,
+ *   signal?: AbortSignal,
  * }} options
  */
 export function createListPageShell(container, doc, options) {
@@ -451,58 +453,44 @@ export function createListPageShell(container, doc, options) {
   listHost.className = "github-pulls-page-list";
   const footHost = doc.createElement("div");
   footHost.className = "github-pulls-page-foot";
+  footHost.hidden = true;
   bodyHost.append(listHost, footHost);
   root.append(headerHost, toolbarHost, statusHost, advisoryEl, bodyHost);
-
-  const loadMoreBtn = doc.createElement("button");
-  loadMoreBtn.type = "button";
-  loadMoreBtn.className = "btn github-pulls-load-more";
-  loadMoreBtn.textContent = `Load more ${plural}`;
-  loadMoreBtn.hidden = true;
-  loadMoreBtn.addEventListener("click", onLoadMore);
-  const loadMoreProgress =
-    typeof mb.createLoadingProgress === "function"
-      ? mb.createLoadingProgress("updating", `Loading more ${plural}`, doc)
-      : null;
-  if (loadMoreProgress) {
-    loadMoreProgress.hidden = true;
-  }
-  footHost.hidden = true;
-  footHost.replaceChildren(...(loadMoreProgress ? [loadMoreBtn, loadMoreProgress] : [loadMoreBtn]));
 
   container.removeAttribute("data-preview-empty");
   container.replaceChildren(root);
 
+  let canLoadMoreState = false;
+  let loadingMoreState = false;
+  let hasErrorState = false;
+  /** @type {string | null} */
+  let errorMessageState = null;
+
+  const sentinel = mb.mountInfiniteScrollSentinel(footHost, {
+    ...(options.scroller !== undefined ? { scroller: options.scroller } : {}),
+    label: `Loading more ${plural}`,
+    canLoadMore: () => canLoadMoreState,
+    isLoading: () => loadingMoreState,
+    hasError: () => hasErrorState,
+    errorMessage: () => errorMessageState,
+    onLoadMore,
+    onRetry: options.onRetry ?? onLoadMore,
+    signal: options.signal,
+    doc,
+  });
+
   /**
    * @param {boolean} canLoadMore
    * @param {boolean} loadingMore
+   * @param {boolean | string | null} [error]
    */
-  function syncLoadMore(canLoadMore, loadingMore) {
-    if (canLoadMore) {
-      footHost.hidden = false;
-      loadMoreBtn.hidden = false;
-      loadMoreBtn.disabled = false;
-      loadMoreBtn.removeAttribute("aria-busy");
-      if (loadMoreProgress) {
-        loadMoreProgress.hidden = true;
-      }
-    } else if (loadingMore) {
-      footHost.hidden = false;
-      loadMoreBtn.hidden = false;
-      loadMoreBtn.disabled = true;
-      loadMoreBtn.setAttribute("aria-busy", "true");
-      if (loadMoreProgress) {
-        loadMoreProgress.hidden = false;
-      }
-    } else {
-      footHost.hidden = true;
-      loadMoreBtn.hidden = true;
-      loadMoreBtn.disabled = false;
-      loadMoreBtn.removeAttribute("aria-busy");
-      if (loadMoreProgress) {
-        loadMoreProgress.hidden = true;
-      }
-    }
+  function syncLoadMore(canLoadMore, loadingMore, error = false) {
+    canLoadMoreState = Boolean(canLoadMore);
+    loadingMoreState = Boolean(loadingMore);
+    hasErrorState = Boolean(error);
+    errorMessageState = typeof error === "string" && error.trim() ? error.trim() : null;
+    footHost.hidden = !(canLoadMoreState || loadingMoreState || hasErrorState);
+    sentinel.sync();
   }
 
   return Object.freeze({
@@ -514,8 +502,11 @@ export function createListPageShell(container, doc, options) {
     bodyHost,
     listHost,
     footHost,
-    loadMoreBtn,
+    sentinel,
     syncLoadMore,
+    dispose() {
+      sentinel.dispose();
+    },
   });
 }
 
@@ -577,10 +568,14 @@ export function formatMatchingCountParts(entity, count, whole, mb) {
   return [{ number: `${formatted}${whole ? "" : "+"}` }, label];
 }
 
+/** @type {WeakMap<HTMLElement, HTMLElement>} */
+const headerProgressNodes = new WeakMap();
+
 /**
  * Paint `.view-header-line` identically for `/pulls` and `/issues`: only non-duplicative
  * filtered match counts (bold numerals via `mb.countPartsNodes`) and live refresh/update
- * progress (delayed by `--loading-state-delay` so fast local reads never flash).
+ * progress (a delayed neutral spinner kept mounted across updates so `--loading-state-delay`
+ * holds cleanly without flashing; zero visible status prose).
  *
  * @param {HTMLElement} lineSlot
  * @param {{
@@ -593,8 +588,8 @@ export function formatMatchingCountParts(entity, count, whole, mb) {
  * @param {Document} doc
  */
 export function renderListHeaderLine(lineSlot, { entity, count, refreshing, replacing }, mb, doc) {
-  /** @type {Node[]} */
-  const nodes = [];
+  /** @type {HTMLElement | null} */
+  let countEl = null;
   if (count !== null) {
     const item = doc.createElement("span");
     item.className = "view-header-item";
@@ -616,26 +611,36 @@ export function renderListHeaderLine(lineSlot, { entity, count, refreshing, repl
         .join("");
     }
     if (item.childNodes.length > 0 || (item.textContent ?? "").length > 0) {
-      nodes.push(item);
+      countEl = item;
     }
   }
-  if (refreshing) {
-    if (nodes.length > 0) {
-      const sep = doc.createElement("span");
-      sep.className = "summary-punctuation view-header-sep mb-delayed-loading";
-      sep.setAttribute("aria-hidden", "true");
-      sep.textContent = "·";
-      nodes.push(sep);
-    }
-    const status = doc.createElement("span");
-    status.className = "view-header-item mb-refreshing-text mb-delayed-loading";
-    status.textContent = "Refreshing…";
-    nodes.push(status);
-  } else if (replacing && typeof mb.createLoadingProgress === "function") {
+  const active = Boolean(refreshing || replacing);
+  if (active && typeof mb.createLoadingProgress === "function") {
     const plural = entity === "issue" ? "issues" : "pull requests";
-    nodes.push(mb.createLoadingProgress("updating", `Loading matching ${plural}`, doc));
+    const label = refreshing ? `Refreshing ${plural}` : `Loading matching ${plural}`;
+    let progress = headerProgressNodes.get(lineSlot) ?? null;
+    if (progress === null) {
+      progress = mb.createLoadingProgress("updating", label, doc);
+      headerProgressNodes.set(lineSlot, progress);
+    } else if (progress.getAttribute("aria-label") !== label) {
+      progress.setAttribute("aria-label", label);
+    }
+    if (progress.parentNode === lineSlot) {
+      for (const child of [...lineSlot.childNodes]) {
+        if (child !== progress) {
+          child.remove();
+        }
+      }
+      if (countEl !== null) {
+        lineSlot.insertBefore(countEl, progress);
+      }
+    } else {
+      lineSlot.replaceChildren(...(countEl === null ? [] : [countEl]), progress);
+    }
+    return;
   }
-  lineSlot.replaceChildren(...nodes);
+  headerProgressNodes.delete(lineSlot);
+  lineSlot.replaceChildren(...(countEl === null ? [] : [countEl]));
 }
 
 /**
@@ -793,6 +798,7 @@ export function renderAssigneeStack(host, assignees, doc) {
 
 /**
  * Render a muted tabular comment count badge with Lucide `message-square` glyph when `count > 0`.
+ * Delegates to the canonical `renderCommentTally` primitive in `entity-presentation.js`.
  *
  * @param {HTMLElement} host
  * @param {number} count
@@ -800,30 +806,7 @@ export function renderAssigneeStack(host, assignees, doc) {
  * @param {MetabrowserPublicSdk | null} mb
  */
 export function renderCommentCount(host, count, doc, mb) {
-  if (typeof count !== "number" || count <= 0) {
-    host.hidden = true;
-    host.replaceChildren();
-    return;
-  }
-  host.hidden = false;
-  const formatted = mb ? mb.formatInteger(count) : String(count);
-  host.setAttribute("aria-label", `${formatted} ${count === 1 ? "comment" : "comments"}`);
-  host.setAttribute("data-tip-text", `${formatted} ${count === 1 ? "comment" : "comments"}`);
-  /** @type {Node[]} */
-  const children = [];
-  const glyph = cloneGlyph(doc, "messageSquare");
-  if (glyph !== null) {
-    const icon = doc.createElement("span");
-    icon.className = "github-inline-meta-icon";
-    icon.setAttribute("aria-hidden", "true");
-    icon.append(glyph);
-    children.push(icon);
-  }
-  const num = doc.createElement("span");
-  num.className = "github-comment-count-num";
-  num.textContent = formatted;
-  children.push(num);
-  host.replaceChildren(...children);
+  renderCommentTally(host, count, { doc, mb, density: "overview" });
 }
 
 /**
@@ -922,6 +905,7 @@ export function mountListToolbar(host, options) {
   let openMenu = null;
   /** @type {(() => void) | null} */
   let unbindMenus = null;
+  let suspended = false;
   let stopped = false;
   let disposed = false;
 
@@ -973,7 +957,7 @@ export function mountListToolbar(host, options) {
 
   /** @param {Partial<ListQueryState>} patch */
   function emit(patch) {
-    if (stopped || disposed) {
+    if (stopped || suspended || disposed) {
       return;
     }
     const next = {
@@ -991,7 +975,7 @@ export function mountListToolbar(host, options) {
       clearTimeout(searchTimer);
       searchTimer = null;
     }
-    if (stopped || disposed) {
+    if (stopped || suspended || disposed) {
       return;
     }
     const nextQ = searchInput.value.trim();
@@ -1002,7 +986,7 @@ export function mountListToolbar(host, options) {
   }
 
   searchInput.addEventListener("input", () => {
-    if (stopped || disposed) {
+    if (stopped || suspended || disposed) {
       return;
     }
     searchClear.hidden = searchInput.value.length === 0;
@@ -1012,7 +996,7 @@ export function mountListToolbar(host, options) {
     searchTimer = setTimeout(flushSearch, SEARCH_DEBOUNCE_MS);
   });
   searchInput.addEventListener("keydown", (event) => {
-    if (stopped || disposed) {
+    if (stopped || suspended || disposed) {
       return;
     }
     if (event.altKey || event.ctrlKey || event.metaKey) {
@@ -1032,7 +1016,7 @@ export function mountListToolbar(host, options) {
     }
   });
   searchInput.addEventListener("focus", () => {
-    if (stopped || disposed) {
+    if (stopped || suspended || disposed) {
       return;
     }
     if (openMenu !== null) {
@@ -1041,7 +1025,7 @@ export function mountListToolbar(host, options) {
     }
   });
   searchClear.addEventListener("click", () => {
-    if (stopped || disposed) {
+    if (stopped || suspended || disposed) {
       return;
     }
     searchInput.value = "";
@@ -1098,8 +1082,83 @@ export function mountListToolbar(host, options) {
     return "";
   }
 
+  function bindMenus() {
+    if (!fc || stopped || suspended || disposed) {
+      return;
+    }
+    unbindMenus?.();
+    unbindMenus = fc.bind(bar, {
+      onChange(key, value) {
+        if (key === "substate") {
+          emit({ substate: value === "all" || value === "" ? null : value });
+        } else if (key === "density") {
+          if (value === "comfortable" || value === "compact") {
+            emit({ density: value });
+          }
+        }
+      },
+      onMenuToggle(key, open) {
+        if (stopped || suspended || disposed) {
+          return;
+        }
+        openMenu = open ? key : openMenu === key ? null : openMenu;
+        renderFilters();
+      },
+      onMenuPick(key, value) {
+        if (key === "label") {
+          if (value === null || value === "") {
+            openMenu = null;
+            emit({ labels: [] });
+          } else {
+            const exists = current.labels.some((l) => l.toLowerCase() === value.toLowerCase());
+            const nextLabels = exists
+              ? current.labels.filter((l) => l.toLowerCase() !== value.toLowerCase())
+              : [...current.labels, value].slice(0, 8);
+            emit({ labels: nextLabels });
+          }
+          return;
+        }
+        openMenu = null;
+        if (key === "author") {
+          emit({ author: value && value.length > 0 ? value : null });
+        } else if (key === "assignee") {
+          emit({ assignee: value && value.length > 0 ? value : null });
+        } else if (key === "milestone") {
+          emit({ milestone: value && value.length > 0 ? value : null });
+        } else if (key === "type") {
+          emit({ type: value && value.length > 0 ? value : null });
+        } else if (key === "review") {
+          emit({ review: value && VALID_REVIEWS.has(value) ? value : null });
+        } else if (key === "sort" && typeof value === "string" && value.includes(":")) {
+          const [s, o] = value.split(":", 2);
+          if (VALID_SORTS.has(s) && VALID_ORDERS.has(o)) {
+            emit({
+              sort: /** @type {ListSortField} */ (s),
+              order: /** @type {ListSortOrder} */ (o),
+            });
+          }
+        }
+      },
+      onClear() {
+        openMenu = null;
+        if (searchTimer !== null) {
+          clearTimeout(searchTimer);
+          searchTimer = null;
+        }
+        const defaults = defaultListQuery(entity);
+        searchInput.value = "";
+        searchClear.hidden = true;
+        emit({
+          ...defaults,
+          state: current.state,
+          density: current.density,
+        });
+      },
+    });
+  }
+
   function renderFilters() {
-    if (!fc || stopped || disposed) {
+    if (!fc || stopped || suspended || disposed) {
       return;
     }
     const restoreFocus =
@@ -1283,78 +1342,38 @@ export function mountListToolbar(host, options) {
       ],
     });
     filtersWrap.innerHTML = parts.filter(Boolean).join("");
-    unbindMenus = fc.bind(bar, {
-      onChange(key, value) {
-        if (key === "substate") {
-          emit({ substate: value === "all" || value === "" ? null : value });
-        } else if (key === "density") {
-          if (value === "comfortable" || value === "compact") {
-            emit({ density: value });
-          }
-        }
-      },
-      onMenuToggle(key, open) {
-        if (stopped || disposed) {
-          return;
-        }
-        openMenu = open ? key : openMenu === key ? null : openMenu;
-        renderFilters();
-      },
-      onMenuPick(key, value) {
-        if (key === "label") {
-          if (value === null || value === "") {
-            openMenu = null;
-            emit({ labels: [] });
-          } else {
-            const exists = current.labels.some((l) => l.toLowerCase() === value.toLowerCase());
-            const nextLabels = exists
-              ? current.labels.filter((l) => l.toLowerCase() !== value.toLowerCase())
-              : [...current.labels, value].slice(0, 8);
-            emit({ labels: nextLabels });
-          }
-          return;
-        }
-        openMenu = null;
-        if (key === "author") {
-          emit({ author: value && value.length > 0 ? value : null });
-        } else if (key === "assignee") {
-          emit({ assignee: value && value.length > 0 ? value : null });
-        } else if (key === "milestone") {
-          emit({ milestone: value && value.length > 0 ? value : null });
-        } else if (key === "type") {
-          emit({ type: value && value.length > 0 ? value : null });
-        } else if (key === "review") {
-          emit({ review: value && VALID_REVIEWS.has(value) ? value : null });
-        } else if (key === "sort" && typeof value === "string" && value.includes(":")) {
-          const [s, o] = value.split(":", 2);
-          if (VALID_SORTS.has(s) && VALID_ORDERS.has(o)) {
-            emit({
-              sort: /** @type {ListSortField} */ (s),
-              order: /** @type {ListSortOrder} */ (o),
-            });
-          }
-        }
-      },
-      onClear() {
-        openMenu = null;
-        if (searchTimer !== null) {
-          clearTimeout(searchTimer);
-          searchTimer = null;
-        }
-        const defaults = defaultListQuery(entity);
-        searchInput.value = "";
-        searchClear.hidden = true;
-        emit({
-          ...defaults,
-          state: current.state,
-          density: current.density,
-        });
-      },
-    });
+    bindMenus();
     restoreFocus?.();
   }
 
   renderFilters();
+
+  /** Pause timers and close open dropdown menus while keeping DOM intact for surface retention. */
+  function suspend() {
+    if (suspended || disposed) {
+      return;
+    }
+    if (searchTimer !== null) {
+      clearTimeout(searchTimer);
+      searchTimer = null;
+    }
+    if (openMenu !== null && !stopped) {
+      openMenu = null;
+      renderFilters();
+    }
+    suspended = true;
+    unbindMenus?.();
+    unbindMenus = null;
+  }
+
+  /** Re-enable `sync()`, input, and menu handlers when a retained surface returns to view. */
+  function resume() {
+    if (!suspended || stopped || disposed) {
+      return;
+    }
+    suspended = false;
+    bindMenus();
+  }
 
   /** Stop pending timers and interactive bindings while keeping DOM intact for staged handoff. */
   function cancelPending() {
@@ -1377,7 +1396,7 @@ export function mountListToolbar(host, options) {
      * @param {{cancelSearch?: boolean}} [options]
      */
     sync(nextQuery, nextFacets, options = {}) {
-      if (stopped || disposed) {
+      if (stopped || suspended || disposed) {
         return;
       }
       const next = { ...nextQuery, labels: [...nextQuery.labels] };
@@ -1413,6 +1432,8 @@ export function mountListToolbar(host, options) {
         renderFilters();
       }
     },
+    suspend,
+    resume,
     cancelPending,
     dispose() {
       if (disposed) {

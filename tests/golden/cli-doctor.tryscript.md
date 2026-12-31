@@ -3,6 +3,7 @@ sandbox: true
 path:
   - ../fixtures/doctor
   - ../fixtures/github-status
+  - ../fixtures/fdu-status
   - ../../.venv/bin
 env:
   TERM: "dumb"
@@ -18,6 +19,7 @@ env:
   SOFTSCHEMA_PURE_YAML: "1"
 patterns:
   FAKE_GH: '[^\s"]+/fixtures/github-status/gh'
+  FAKE_FDU: '[^\s"]+/fixtures/fdu-status/fdu'
   FAKE_GIT: '[^\s"]+/fixtures/doctor/git'
   METAB_VERSION: '[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+]*'
   EXECUTABLE: '[^\s"]+/bin/metab'
@@ -62,7 +64,7 @@ A source checkout may keep its Python virtual environment on an external scratch
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab doctor 2>/dev/null
 metab doctor: open_in browser (environment); --present looks for no app
-metab doctor: 18 plugin(s) OK
+metab doctor: 19 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table
@@ -72,10 +74,10 @@ plugin requirements:
   fsqlite: requires sqlite, table
   github: requires markdown, diff
   markdown: requires pdf
-  softschema: requires structured, table
+  softschema: requires markdown, structured, table
   sqlite: requires table
   structured: requires table
-  unknown-jsonl: requires agents
+  unknown-jsonl: requires agents, table
 github: ok: GitHub CLI is signed in to github.com as octo-reader.
   gh: [FAKE_GH] (version 2.98.0; needs 2.81.0 or later)
   account: octo-reader (token from keyring)
@@ -112,12 +114,25 @@ cache: ok: the cache directory is private and writable
   directory: [SANDBOX]/cache
   source: METABROWSER_CACHE_DIR
   free space: [FREE]
+fonts: ok: no cached fontsets yet; run metab font pull --all to cache curated fontsets locally
+  directory: [SANDBOX]/cache/fonts
+  kpress: not cached
+  public: not cached
+  hanken: not cached
+  hyperlegible: not cached
+  noto: not cached
+  plex: not cached
+  system: system (zero network)
 event_log: ok: this environment allows event logging; no saved event-log directory exists yet
   directory: /tmp/metabrowser-doctor-golden-never-created/state/events
   source: METABROWSER_STATE_DIR
   policy: enabled (default)
   not recorded: a server whose folder is the events directory or inside it suppresses event logging so browsing the log does not change it; an ancestor folder suppresses only requests for the log's own files
   scope: this process's environment and saved storage; does not observe a running server
+fdu: ok: fdu 0.8.1 is available; the Code Analysis tab is enabled.
+  executable: [FAKE_FDU]
+  version: 0.8.1 (needs 0.8.0 or later)
+  code tab: enabled
 ? 0
 ```
 
@@ -129,7 +144,7 @@ This is the report the app’s Check Setup… reads.
 $ metab doctor --json
 {
   "ok": true,
-  "plugin_count": 18,
+  "plugin_count": 19,
   "problems": [],
   "open_in": {
     "value": "browser",
@@ -160,11 +175,11 @@ $ metab doctor --json
       "id": "plugins",
       "title": "Plugins",
       "state": "ok",
-      "summary": "18 plugins and the packaged cache record contracts check out",
+      "summary": "19 plugins and the packaged cache record contracts check out",
       "details": [
         {
           "name": "plugins",
-          "value": "18"
+          "value": "19"
         }
       ],
       "remedy": null
@@ -339,6 +354,47 @@ $ metab doctor --json
       "remedy": null
     },
     {
+      "id": "fonts",
+      "title": "Fonts",
+      "state": "ok",
+      "summary": "no cached fontsets yet; run metab font pull --all to cache curated fontsets locally",
+      "details": [
+        {
+          "name": "directory",
+          "value": "/tmp/metabrowser-doctor-golden-never-created/cache/fonts"
+        },
+        {
+          "name": "kpress",
+          "value": "not cached"
+        },
+        {
+          "name": "public",
+          "value": "not cached"
+        },
+        {
+          "name": "hanken",
+          "value": "not cached"
+        },
+        {
+          "name": "hyperlegible",
+          "value": "not cached"
+        },
+        {
+          "name": "noto",
+          "value": "not cached"
+        },
+        {
+          "name": "plex",
+          "value": "not cached"
+        },
+        {
+          "name": "system",
+          "value": "system (zero network)"
+        }
+      ],
+      "remedy": null
+    },
+    {
       "id": "event_log",
       "title": "Event log",
       "state": "ok",
@@ -363,6 +419,27 @@ $ metab doctor --json
         {
           "name": "scope",
           "value": "this process's environment and saved storage; does not observe a running server"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "fdu",
+      "title": "fdu (Code Analysis)",
+      "state": "ok",
+      "summary": "fdu 0.8.1 is available; the Code Analysis tab is enabled.",
+      "details": [
+        {
+          "name": "executable",
+          "value": "[FAKE_FDU]"
+        },
+        {
+          "name": "version",
+          "value": "0.8.1 (needs 0.8.0 or later)"
+        },
+        {
+          "name": "code tab",
+          "value": "enabled"
         }
       ],
       "remedy": null
@@ -523,7 +600,7 @@ cache: ok: the cache directory is private and writable
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor --json 2>/dev/null
 {
   "ok": false,
-  "plugin_count": 18,
+  "plugin_count": 19,
   "problems": [
     "cache: METABROWSER_CACHE_DIR must be a nonempty absolute path without '..' components."
   ],
@@ -556,11 +633,11 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor
       "id": "plugins",
       "title": "Plugins",
       "state": "ok",
-      "summary": "18 plugins and the packaged cache record contracts check out",
+      "summary": "19 plugins and the packaged cache record contracts check out",
       "details": [
         {
           "name": "plugins",
-          "value": "18"
+          "value": "19"
         }
       ],
       "remedy": null
@@ -731,6 +808,14 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor
       }
     },
     {
+      "id": "fonts",
+      "title": "Fonts",
+      "state": "warning",
+      "summary": "the cache directory, which holds local fonts, does not resolve: METABROWSER_CACHE_DIR must be a nonempty absolute path without '..' components.",
+      "details": [],
+      "remedy": null
+    },
+    {
       "id": "event_log",
       "title": "Event log",
       "state": "ok",
@@ -755,6 +840,27 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor
         {
           "name": "scope",
           "value": "this process's environment and saved storage; does not observe a running server"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "fdu",
+      "title": "fdu (Code Analysis)",
+      "state": "ok",
+      "summary": "fdu 0.8.1 is available; the Code Analysis tab is enabled.",
+      "details": [
+        {
+          "name": "executable",
+          "value": "[FAKE_FDU]"
+        },
+        {
+          "name": "version",
+          "value": "0.8.1 (needs 0.8.0 or later)"
+        },
+        {
+          "name": "code tab",
+          "value": "enabled"
         }
       ],
       "remedy": null
@@ -873,6 +979,7 @@ event_log: ok: this environment allows event logging and saved storage exists he
   not recorded: a server whose folder is the events directory or inside it suppresses event logging so browsing the log does not change it; an ancestor folder suppresses only requests for the log's own files
   segments: 1
   scope: this process's environment and saved storage; does not observe a running server
+...
 ? 0
 ```
 

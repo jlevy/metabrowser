@@ -1067,3 +1067,223 @@ const settle = async (turns = 16) => {
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "OK"
+
+
+def test_issues_panel_overview_settled_non_overview_start_and_t2_t4_warmup() -> None:
+    """issues-panel checks isOverviewPrimarySettled(), skips deferral on non-Overview routes,
+    registers T2 top-row warming even while hidden, and pauses warmup on pointerdown."""
+    script = r"""
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { openPage } = require("./tests/dom/github-issues-page-session.js");
+
+const makeRow = (n) => ({
+  type: "issue",
+  id: String(n),
+  number: n,
+  title: `Issue ${n}`,
+  state: "open",
+  state_reason: null,
+  href: `/issue/${n}`,
+  created_at: "2026-12-24T11:00:00Z",
+  updated_at: "2026-12-24T11:00:00Z",
+  closed_at: null,
+  actor: { login: "alice", avatar_url: null },
+  labels: [],
+  assignees: [],
+  comments_count: 0,
+});
+const makeEnv = (rows) => ({
+  state: "current",
+  reason: null,
+  source: "https://github.com/octo/demo",
+  has_issues_enabled: true,
+  list: "open",
+  refreshing: false,
+  last_refresh: { outcome: "succeeded", message: null, at: "2026-12-24T12:00:00Z" },
+  total: rows.length,
+  matched: rows.length,
+  repository_total: rows.length,
+  filter_totals: { open: rows.length, closed: 0, all: rows.length },
+  facets: {},
+  catalog_fetched: rows.length,
+  backfill_capped: false,
+  complete: true,
+  generation: "1:1",
+  limit: 100,
+  next_after: null,
+  rows,
+});
+
+(async () => {
+  const panelMod = await import(
+    pathToFileURL(path.join(process.cwd(), "src/metabrowser/builtin_plugins/github/issues-panel.js")).href
+  );
+  const issuePageMod = await import(
+    pathToFileURL(path.join(process.cwd(), "src/metabrowser/builtin_plugins/github/issue-page.js")).href
+  );
+  issuePageMod.issueKeep.clear();
+
+  // 1. Pure deferral predicate: only unsettled Overview (/view/ or /view) defers.
+  const unsettled = { peekProjection: () => undefined };
+  const settled = {
+    peekProjection: ({ name }) =>
+      name === "git-pulse" ? { is_repo: true, progress: { state: "ready" } } : { ok: true },
+  };
+  assert.equal(panelMod.shouldDeferHiddenIssuesStart("/view/", false, null, unsettled), true);
+  assert.equal(panelMod.shouldDeferHiddenIssuesStart("/view/", false, null, settled), false);
+  assert.equal(
+    panelMod.shouldDeferHiddenIssuesStart("/view/README.md", false, null, unsettled),
+    false,
+    "non-Overview route must not stall hidden Issues panel startup",
+  );
+
+  // 2. Hidden mount on /view/ with Overview ALREADY settled starts immediately and registers T2 top-row warmup!
+  const page = await openPage();
+  page.sandbox.location.pathname = "/view/";
+  const warmups = [];
+  const paused = [];
+  const fetched = [];
+  const panelObjects = Object.create(page.sandbox.metabrowser.objects, {
+    peekProjection: {
+      value: ({ name }) =>
+        name === "git-pulse" ? { is_repo: true, progress: { state: "ready" } } : { ok: true },
+    },
+  });
+  const panelMb = Object.create(page.sandbox.metabrowser, {
+    objects: { value: panelObjects },
+    warmup: {
+      value: {
+        registerWarmup(tier, id, fn, options) {
+          warmups.push({ tier, id, fn, options });
+          return () => {};
+        },
+        pauseForNavigation(reason) {
+          paused.push(reason);
+          return paused.length;
+        },
+        cancelScope() {},
+      },
+    },
+  });
+
+  page.serve(async (url, init = {}) => {
+    const method = init.method ?? "GET";
+    fetched.push(`${method} ${url}`);
+    if (String(url).startsWith("/api/plugin/github/issues?")) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => '"e1"' },
+        json: async () => makeEnv([makeRow(101), makeRow(102)]),
+      };
+    }
+    if (String(url).startsWith("/api/plugin/github/issue?")) {
+      const n = Number(new URL(url, "http://localhost").searchParams.get("number"));
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => `"ie-${n}"` },
+        json: async () => ({
+          state: "current",
+          reason: null,
+          source: "https://github.com/octo/demo",
+          number: n,
+          has_issues_enabled: true,
+          fetched_at: "2026-12-24T12:00:00Z",
+          verified_at: "2026-12-24T12:00:00Z",
+          verified_by: "record",
+          record_revision: "a".repeat(64),
+          fresh_for_s: 300,
+          refreshing: false,
+          last_refresh: { outcome: "succeeded", at: "2026-12-24T12:00:00Z" },
+          record: {
+            issue: { number: n, title: `Issue ${n}`, body: "", state: "open", author: "alice", created_at: "2026-12-24T11:00:00Z", updated_at: "2026-12-24T11:00:00Z", labels: [], assignees: [], reactions: [], participants: [], comments_count: 0, html_url: `https://github.com/octo/demo/issues/${n}` },
+            comments: [],
+          },
+        }),
+      };
+    }
+    if (String(url).startsWith("/api/plugin/github/issue-timeline")) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ state: "complete", record_revision: "a".repeat(64), events: [] }),
+      };
+    }
+    return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({}) };
+  });
+
+  const panelHost = page.doc.createElement("div");
+  const handle = page.panelMod.mountIssuesPanel(
+    panelHost,
+    {
+      issuesNav: {
+        filter: "open",
+        current: null,
+        shown: false,
+        checkout: false,
+        toolbar: page.doc.createElement("div"),
+        metadata: page.doc.createElement("div"),
+        operationalStatus: null,
+        refreshParts: null,
+        scrollRoot: panelHost,
+        open() {},
+        pageFor: () => null,
+        onPageChange: () => () => {},
+        filterChanged() {},
+        onIssuesDisabled() {},
+      },
+    },
+    panelMb,
+  );
+  for (let i = 0; i < 12; i += 1) await new Promise((r) => setImmediate(r));
+
+  assert.ok(
+    fetched.some((r) => r.startsWith("GET /api/plugin/github/issues?")),
+    "already-settled Overview must start Issues panel immediately",
+  );
+  const t2 = warmups.find((w) => w.tier === "T2" && w.id === "issues:top-rows");
+  assert.ok(t2, "hidden Issues panel must register T2 issues:top-rows warmup");
+
+  // Run T2 warmup -> populates issueKeep for top rows 101 and 102!
+  await t2.fn({ signal: new AbortController().signal, generation: 1 });
+  assert.ok(issuePageMod.issueKeep.get(101), "T2 warmup must populate issueKeep for #101");
+  assert.ok(issuePageMod.issueKeep.get(102), "T2 warmup must populate issueKeep for #102");
+
+  // T4 pointerdown on row triggers pauseForNavigation.
+  const rows = [];
+  const walk = (n) => {
+    if (n?.classList?.contains?.("github-issues-row")) rows.push(n);
+    for (const c of n?.childNodes ?? []) walk(c);
+  };
+  walk(panelHost);
+  assert.ok(rows.length >= 1);
+  const listEl = rows[0].parentNode?.parentNode;
+  if (listEl?.dispatch) {
+    rows[0].closest = (sel) => (sel.includes("github-issues-row") ? rows[0] : null);
+    globalThis.Element = rows[0].constructor;
+    listEl.dispatch("pointerdown", { target: rows[0] });
+    assert.ok(paused.includes("issue-row-intent"));
+  }
+
+  handle.dispose();
+  issuePageMod.issueKeep.clear();
+  process.stdout.write("OK\n");
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
+"""
+    result = subprocess.run(
+        ["node", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=SESSION_TIMEOUT_S,
+        check=False,
+        cwd=ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "OK"

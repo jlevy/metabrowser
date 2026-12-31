@@ -482,7 +482,7 @@ def test_host_resets_every_non_toc_kpress_scrollbar_width_rule() -> None:
     styles = (SOURCE_DIR / "static" / "styles.css").read_text(encoding="utf-8")
     uncommented_styles = re.sub(r"/\*.*?\*/", "", styles, flags=re.DOTALL)
     reset_match = re.search(
-        r"@supports\s+selector\(::-webkit-scrollbar\)\s*\{\s*:root\s*:is\(([^)]+)\)\s*\{([^}]*)\}\s*\}",
+        r"@supports\s+selector\(::-webkit-scrollbar\)\s*\{\s*:root\s*:is\((.+?)\)\s*\{([^}]*)\}\s*\}",
         uncommented_styles,
         re.DOTALL,
     )
@@ -499,3 +499,33 @@ def test_host_resets_every_non_toc_kpress_scrollbar_width_rule() -> None:
         "KPress non-TOC scrollbar-width selectors missing from styles.css ::-webkit-scrollbar reset: "
         f"{missing}"
     )
+
+
+def test_kpress_renders_latex_delimiters_fenced_math_and_leading_dollar_cells() -> None:
+    """KPress renders \\(...\\), block \\[...\\], ```math, inline $$, and leading-$ cells."""
+
+    source = (
+        "# Review of \\(s(11) \\ge 3.81\\)\n\n"
+        "Prior work (Nagamochi \\[7\\], Stromquist \\[8\\]) stays literal.\n\n"
+        "We obtain\n\\[\ns(11) \\ge \\frac{191}{50}\n\\]\n"
+        "so that $$s(n + 2k + 1) \\le s(n) + 1.$$\n\n"
+        "```math\ns(40) > \\frac{335427}{50000}\n```\n\n"
+        "| Bound |\n| --- |\n| $g_0$ from Lemma 5.4 |\n"
+    )
+    rendered = render_kpress_view(
+        source_text=source,
+        source_path="math-delimiters.md",
+        kind="markdown",
+        view="document",
+        ext=".md",
+        mtime_hash="math-delimiters-v1",
+        size=len(source.encode("utf-8")),
+    )
+    html = rendered["html"]
+    assert any("katex" in a["public_url"] for a in rendered["assets"]["assets"])
+    assert html.count('class="kpress-math kpress-math-inline"') == 2
+    assert html.count('class="kpress-math kpress-math-display"') == 3
+    assert "(Nagamochi [7], Stromquist [8])" in html
+    assert 'class="language-math"' not in html
+    assert ">$g_0$" not in html
+    assert not rendered.get("diagnostics")

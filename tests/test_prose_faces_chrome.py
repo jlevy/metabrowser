@@ -83,7 +83,7 @@ _METAB = Path(sys.executable).with_name("metab")
 # four passes, a reading font and a font set, checks <html> on each of its 3 pages, the
 # face of each of its 8 probes, the style of the h2 in each of the 6 that hold Markdown,
 # and that chrome prose's KPress h2 has the Document view h2's size, weight and margins;
-# in the clean set it also checks the face Chrome drew for each probe set in the sans,
+# in the kpress set it also checks the face Chrome drew for each probe set in the sans,
 # which is all 8 under the sans reading font and the 4 chrome probes under the serif one;
 # and in each set, under the sans reading font, that each of the 6 h2s keeps its size,
 # weight and margins: 4 * (3 + 8 + 6 + 1) + 8 + 4 + 2 * 6.
@@ -96,7 +96,7 @@ _METAB = Path(sys.executable).with_name("metab")
 CHECKS = 96 + 4 * 55
 # The rendered diff session's checks: in each of its four passes, on each of its 2 pages,
 # that KPress's document.css loaded from the local version's address and that the diff
-# warned of nothing, and the face of the added paragraph, which in the clean set under the
+# warned of nothing, and the face of the added paragraph, which in the kpress set under the
 # sans reading font is also the face Chrome drew: 2 * (4 * 2 + 1 + 1 + 2 + 1).
 DIFF_CHECKS = 26
 

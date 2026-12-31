@@ -64,7 +64,7 @@ function createHarness({ reducedMotion = false, direction = "ltr" } = {}) {
   const document = {
     title: "demo",
     documentElement: {
-      getAttribute: () => "clean",
+      getAttribute: () => "kpress",
     },
     getElementById: (id) =>
       id === "preview-pane" ? preview : id === "tree-pane" ? treePane : null,

@@ -526,7 +526,30 @@ def test_activity_tab_bands_handoffs_themes_and_isolation_in_chrome(
                     "html_url": f"{CANONICAL}/issues/101",
                 },
             },
-        }
+        },
+        {
+            "id": "ev-act-comment-1",
+            "type": "IssueCommentEvent",
+            "created_at": _iso(now - timedelta(hours=2, minutes=45)),
+            "actor": {
+                "login": "OctoAlice",
+                "type": "User",
+                "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
+            },
+            "payload": {
+                "action": "created",
+                "issue": {
+                    "number": 101,
+                    "title": "Verify Activity tab cadence chart",
+                    "html_url": f"{CANONICAL}/issues/101",
+                },
+                "comment": {
+                    "id": 7701,
+                    "body": "Verified the virtualized timeline in Chrome.",
+                    "html_url": f"{CANONICAL}/issues/101#issuecomment-7701",
+                },
+            },
+        },
     ]
 
     fake_dir = tmp_path / "fake-gh"
@@ -560,6 +583,7 @@ def test_activity_tab_bands_handoffs_themes_and_isolation_in_chrome(
             items = [
                 {
                     **head_item(42, "feat/activity", "Add Activity tab"),
+                    "comments_count": 2,
                     "updated_at": _iso(now - timedelta(hours=1)),
                     "created_at": _iso(now - timedelta(days=1)),
                     "user": {
@@ -575,9 +599,10 @@ def test_activity_tab_bands_handoffs_themes_and_isolation_in_chrome(
                         state="closed",
                         merged=True,
                     ),
-                    "updated_at": _iso(now - timedelta(days=2)),
+                    "comments_count": 3,
+                    "updated_at": _iso(now - timedelta(hours=1, minutes=10)),
                     "created_at": _iso(now - timedelta(days=4)),
-                    "merged_at": _iso(now - timedelta(days=2)),
+                    "merged_at": _iso(now - timedelta(hours=1, minutes=10)),
                     "user": {
                         "login": "OctoAlice",
                         "avatar_url": "https://avatars.githubusercontent.com/u/583231?v=4",
@@ -635,10 +660,24 @@ def test_activity_tab_bands_handoffs_themes_and_isolation_in_chrome(
         )
         report = json.loads(result.stdout)
         assert report["githubLight"]["counterpartHref"] == "https://github.com/octo/demo/activity"
+        assert report["githubLight"]["activeWindow"] == "all"
         assert report["githubLight"]["telemetryBandsAboveFeed"] == 0
         assert report["githubLight"]["nestedScrollboxes"] == 0
+        assert report["githubLight"]["verbBadgesCount"] >= 1
+        assert report["githubLight"]["mergedCheckGlyphCount"] >= 1
+        assert report["githubLight"]["commentTallyCount"] >= 1
         assert report["interactions"]["avatarPreserved"] is True
-        assert report["interactions"]["afterLoadMore"] > report["interactions"]["beforeLoadMore"]
+        assert report["interactions"]["scrollJumpOnDisclosurePx"] <= 2
+        assert report["interactions"]["page2PinnedNow"] is True
+        assert (
+            report["interactions"]["scrollHeightAfterPage2"]
+            > report["interactions"]["scrollHeightBeforePage2"]
+        )
+        assert report["interactions"]["virtualizedMountedBounded"] is True
+        assert report["interactions"]["commentsFilteredCount"] >= 1
+        assert report["interactions"]["commitsAutoUngrouped"] is True
+        assert report["interactions"]["rawToggleRequestedUngrouped"] is True
+        assert report["interactions"]["endOfWindow30dShown"] is True
         assert report["contributorsHandoff"]["actorChip"]
         assert report["directHash"]["ok"] is True
         assert report["subfolder"]["activityRequests"] == 0

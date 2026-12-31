@@ -29,9 +29,9 @@ REPOSITORY_ONLY_PARTS = {
 }
 # Repository-root directories that never ship, matched only at the top of the archive
 # (after the sdist's `metabrowser-<version>/` prefix), so a package directory of the
-# same name deeper in the tree is not flagged. Native app shells such as apps/macos
-# build with their own toolchains.
-REPOSITORY_ONLY_TOP_LEVEL = {"apps"}
+# same name deeper in the tree (such as `metabrowser/static/vendor/`) is not flagged.
+# Native app shells (`apps/macos`) and vendored submodules (`vendor/`) never ship.
+REPOSITORY_ONLY_TOP_LEVEL = {"apps", "vendor"}
 REPOSITORY_ONLY_NAMES = {".copier-answers.yml", "AGENTS.md", "CLAUDE.md", "skills-lock.json"}
 EXPECTED_LICENSE_METADATA = {
     "License-Expression: AGPL-3.0-or-later",
@@ -95,10 +95,11 @@ WHEEL_SMOKE_SCRIPT = dedent(
 
     registry = load_file_type_registry()
     plugins = discover_plugins()
-    names = {plugin.name for plugin in plugins.plugins}
+    names = {plugin.name for plugin, _ in plugins.all_plugins()}
     required = {
         "agents",
         "binary",
+        "code-analysis",
         "delimited",
         "diff",
         "event-log",
@@ -138,6 +139,11 @@ WHEEL_SMOKE_SCRIPT = dedent(
         "static/tree-keyboard-navigation.js",
         "static/view-composition.js",
         "static/view-header.js",
+        "builtin_plugins/code_analysis/manifest.toml",
+        "builtin_plugins/code_analysis/index.js",
+        "builtin_plugins/code_analysis/code-analysis-model.js",
+        "builtin_plugins/code_analysis/code-analysis-view.js",
+        "builtin_plugins/code_analysis/code-analysis.css",
         "builtin_plugins/folder/overview.js",
         "builtin_plugins/fsqlite/reader.py",
         "builtin_plugins/diff/diff-view.js",

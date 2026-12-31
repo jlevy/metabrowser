@@ -63,9 +63,10 @@ const COMMITTED_OVERVIEW = `(() => {
   if (!pane || pane.querySelector(":scope > .preview-file-stage")) {
     return null;
   }
-  const tab = pane.querySelector(":scope > .tab-bar > .tab-btn.active");
-  const view = pane.querySelector(':scope > [data-active-view="true"]');
-  return tab && view && tab.dataset.tab === view.dataset.tabContent ? { pane, tab, view } : null;
+  const host = pane.querySelector(':scope > .preview-surface-host[data-surface-state="active"]') ?? pane;
+  const tab = host.querySelector(":scope > .tab-bar > .tab-btn.active");
+  const view = host.querySelector(':scope > [data-active-view="true"]');
+  return tab && view && tab.dataset.tab === view.dataset.tabContent ? { pane: host, scroller: pane, tab, view } : null;
 })()`;
 
 const MEASURE_GITHUB_LAYOUT = `(() => {
@@ -82,8 +83,12 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
   };
   const shown = ${COMMITTED_OVERVIEW};
   if (!shown) return null;
-  const { pane, tab, view } = shown;
+  const { pane, scroller, tab, view } = shown;
   const standing = pane.querySelector(":scope > .view-header .view-header-standing");
+  const headerHeading = pane.querySelector(":scope > .view-header .view-header-heading");
+  const headerDesc = pane.querySelector(":scope > .view-header .view-header-description");
+  const headerHomepage = pane.querySelector(":scope > .view-header .view-header-homepage");
+  const headerHomepageLink = headerHomepage?.querySelector(".view-header-homepage-link") ?? null;
   const tabBar = pane.querySelector(":scope > .tab-bar");
   const visiblePanels = [...view.querySelectorAll(":scope > .folder-overview-stack > .folder-overview-panel")].filter((p) => !p.hidden);
   const panelInfo = visiblePanels.map((p) => {
@@ -115,6 +120,11 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
   const legendRail = view.querySelector(".file-overview-body .file-type-summary-share");
   const readmeToc = view.querySelector(".folder-overview-panel-document .kpress-toc");
   const standingRect = standing?.getBoundingClientRect() ?? null;
+  const headerHeadingRect = headerHeading?.getBoundingClientRect() ?? null;
+  const headerDescRect =
+    headerDesc && !headerDesc.hidden ? headerDesc.getBoundingClientRect() : null;
+  const headerHomepageRect =
+    headerHomepage && !headerHomepage.hidden ? headerHomepage.getBoundingClientRect() : null;
   const tabBarRect = tabBar?.getBoundingClientRect() ?? null;
   const readmeRect = readmeProse?.getBoundingClientRect() ?? null;
   const cardRect = readmeCard?.getBoundingClientRect() ?? null;
@@ -129,7 +139,7 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
   const rootStyle = getComputedStyle(document.documentElement);
   return {
     theme: document.documentElement.getAttribute("data-theme") || "light",
-    paneOverflowPx: pane.scrollWidth - pane.clientWidth,
+    paneOverflowPx: scroller.scrollWidth - scroller.clientWidth,
     tabX: textX(tab),
     standingMode: standing?.getAttribute("data-standing-mode") ?? null,
     standingText: standing?.textContent?.replace(/\\s+/g, " ").trim() ?? "",
@@ -137,6 +147,34 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
     hasRelease: Boolean(standing?.querySelector(".view-header-standing-release")),
     hasCi: Boolean(standing?.querySelector("[data-standing-ci]")),
     standingHeight: standingRect ? standingRect.height : null,
+    headerStandingGapPx:
+      standingRect && headerHeadingRect ? standingRect.top - headerHeadingRect.bottom : null,
+    headerDescriptionGapPx:
+      headerDescRect && standingRect ? headerDescRect.top - standingRect.bottom : null,
+    headerDescriptionHeight: headerDescRect ? headerDescRect.height : null,
+    headerDescriptionLeft: headerDescRect ? headerDescRect.left : null,
+    headerHomepageGapPx:
+      headerHomepageRect && (headerDescRect || standingRect)
+        ? headerHomepageRect.top - (headerDescRect ?? standingRect).bottom
+        : null,
+    headerHomepageHeight: headerHomepageRect ? headerHomepageRect.height : null,
+    headerHomepageLeft: headerHomepageRect ? headerHomepageRect.left : null,
+    homepageHref:
+      headerHomepage && !headerHomepage.hidden
+        ? (headerHomepageLink?.getAttribute("href") ?? null)
+        : null,
+    homepageLabel:
+      headerHomepage && !headerHomepage.hidden
+        ? (headerHomepageLink?.querySelector(".view-header-homepage-label")?.textContent?.trim() ??
+          null)
+        : null,
+    homepageHasIcon: Boolean(
+      headerHomepage &&
+        !headerHomepage.hidden &&
+        headerHomepageLink?.querySelector(".view-header-homepage-icon > svg"),
+    ),
+    hasRailHomepage: Boolean(pulseRail?.querySelector(".repo-pulse-homepage")),
+    hasOverviewDuplicateDescription: Boolean(view.querySelector(".repo-pulse-description, .repo-pulse-about")),
     tabBarTop: tabBarRect ? tabBarRect.top : null,
     readmeTop: readmeRect ? readmeRect.top : null,
     cardLeft: cardRect ? cardRect.left : null,
@@ -303,10 +341,26 @@ const MEASURE_GITHUB_LAYOUT = `(() => {
       }),
     contributorRows: view.querySelectorAll(".repo-pulse-contributor-row").length,
     recentRows: view.querySelectorAll(".repo-pulse-activity-row").length,
-    topicChips: view.querySelectorAll(".repo-pulse-rail .repo-pulse-topic").length,
+    topicChips: headerDesc
+      ? headerDesc.querySelectorAll(".view-header-topic").length
+      : 0,
     topicMoreText:
-      view.querySelector(".repo-pulse-rail .repo-pulse-topic-more")?.textContent?.trim() ?? null,
-    descriptionText: view.querySelector(".repo-pulse-description")?.textContent?.trim() ?? null,
+      headerDesc?.querySelector(".view-header-topic-more")?.textContent?.trim() ?? null,
+    hasRailTopics: Boolean(pulseRail?.querySelector(".repo-pulse-topic, .repo-pulse-topics")),
+    topicsBesideDescription: (() => {
+      const descText = headerDesc?.querySelector(".view-header-description-text");
+      const topicsWrap = headerDesc?.querySelector(".view-header-topics");
+      if (!descText || !topicsWrap) return false;
+      const tr = descText.getBoundingClientRect();
+      const pr = topicsWrap.getBoundingClientRect();
+      return pr.left >= tr.right - 0.5 && Math.abs(pr.top - tr.top) <= 8;
+    })(),
+    descriptionText:
+      headerDesc && !headerDesc.hidden
+        ? (headerDesc.querySelector(".view-header-description-text")?.textContent?.trim() ??
+          headerDesc.textContent?.trim() ??
+          null)
+        : null,
     colors: {
       bg: getComputedStyle(document.body).backgroundColor,
       text: getComputedStyle(document.body).color,
@@ -356,8 +410,13 @@ function reach(name, expression) {
           contributors: document.querySelectorAll(".repo-pulse-contributor-row").length,
           hasLegend: Boolean(document.querySelector(".file-overview-body .file-type-summary-legend-item")),
           hasToc: Boolean(document.querySelector(".folder-overview-panel-document .kpress-toc")),
-          hasDesc: Boolean(document.querySelector(".repo-pulse-description")),
-          hasTopic: Boolean(document.querySelector(".repo-pulse-rail:not([hidden]) .repo-pulse-topic")),
+          hasDesc: Boolean(
+            document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .view-header .view-header-description:not([hidden])')
+              ?.textContent?.trim(),
+          ),
+          hasTopic: Boolean(
+            document.querySelector(".preview-pane > .view-header .view-header-description .view-header-topic"),
+          ),
           panels: [...document.querySelectorAll(".folder-overview-panel")].map((p) => ({
             hidden: p.hidden,
             label: p.querySelector(".folder-overview-panel-toggle")?.textContent?.trim() ?? null,
@@ -417,6 +476,9 @@ try {
   const heldPostRequestIds = [];
   let augmentPulseWithAvatar = false;
   let avatarPulseRevision = 0;
+  let mockUpdatesHighlights = false;
+  let mockUpdatesCommentCount = 4;
+  let mockUpdatesRevision = 0;
 
   cdp.on("Fetch.requestPaused", async (params) => {
     const url = params.request.url;
@@ -436,6 +498,127 @@ try {
       }
       if (url.includes("/api/plugin/github/repo-metadata-refresh") && holdMetadataPost) {
         heldPostRequestIds.push(params.requestId);
+        return;
+      }
+      if (url.includes("/api/updates") && mockUpdatesHighlights && !params.responseStatusCode) {
+        mockUpdatesRevision += 1;
+        const nowEpoch = Math.floor(Date.now() / 1000);
+        const isoAgo = (secs) =>
+          new Date((nowEpoch - secs) * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+        const payload = {
+          is_repo: true,
+          generation: `p3-chrome-${mockUpdatesRevision}`,
+          window: "30d",
+          scope: "default",
+          grouped: true,
+          anchored_now: nowEpoch,
+          next_after: null,
+          complete: true,
+          truncated: false,
+          sources: [],
+          counts_by_kind: {},
+          raw_counts_by_kind: {},
+          bucket: null,
+          rows: [
+            {
+              type: "event",
+              id: "ref/refs/heads/noise/branch-created@1",
+              kind: "branch-created",
+              tier: 3,
+              verb: "created branch",
+              title: "noise/branch-created",
+              href: "/view/",
+              updated_at: isoAgo(120),
+              subject: { type: "ref", id: "refs/heads/noise/branch-created" },
+              detail: { branch: "noise/branch-created" },
+            },
+            {
+              type: "event",
+              id: "pull-stack/12/stack-merged@2",
+              kind: "stack-merged",
+              tier: 1,
+              verb: "landed stack",
+              title: "Stack #12 · Unified repository events model",
+              href: "/stack/12",
+              updated_at: isoAgo(300),
+              actor: {
+                name: "Alice",
+                login: "octo-alice",
+                avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+              },
+              subject: { type: "pull-stack", id: "12" },
+              associated_count: 15,
+              detail: { stack_number: 12, base_ref: "trunk", pr_count: 5, comments_count: 6 },
+            },
+            {
+              type: "event",
+              id: "pull-request/42/merged@3",
+              kind: "merged",
+              tier: 1,
+              verb: "merged",
+              title:
+                "Enclose wrapped button text and preserve optical centerline across narrow and wide reading columns with single-line ellipsis truncation",
+              href: "/pull/42",
+              updated_at: isoAgo(600),
+              actor: {
+                name: "Alice",
+                login: "octo-alice",
+                avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+              },
+              subject: { type: "pull-request", id: "42" },
+              associated_count: 2,
+              detail: { number: 42, base_ref: "trunk", comments_count: mockUpdatesCommentCount },
+            },
+            {
+              type: "event",
+              id: "ref/refs/heads/noise/branch-deleted@4",
+              kind: "branch-deleted",
+              tier: 3,
+              verb: "deleted branch",
+              title: "noise/branch-deleted",
+              href: "/view/",
+              updated_at: isoAgo(720),
+              subject: { type: "ref", id: "refs/heads/noise/branch-deleted" },
+              detail: { branch: "noise/branch-deleted" },
+            },
+            {
+              type: "event",
+              id: "pull-request/43/opened@5",
+              kind: "opened",
+              tier: 1,
+              verb: "opened",
+              title: "Follow-up polish with zero comments",
+              href: "/pull/43",
+              updated_at: isoAgo(900),
+              actor: { name: "Bob", login: "bob", avatar_url: null },
+              subject: { type: "pull-request", id: "43" },
+              detail: { number: 43, comments_count: 0 },
+            },
+            {
+              type: "event",
+              id: "release/RE_2/release@6",
+              kind: "release",
+              tier: 1,
+              verb: "published release",
+              title: "Demo 1.2.0",
+              href: "/view/#pulse-releases",
+              updated_at: isoAgo(1200),
+              actor: { name: "Alice", login: "octo-alice", avatar_url: null },
+              subject: { type: "release", id: "RE_2" },
+              associated_count: 1,
+              detail: { tag_name: "v1.2.0", is_prerelease: false },
+            },
+          ],
+        };
+        await cdp.send("Fetch.fulfillRequest", {
+          requestId: params.requestId,
+          responseCode: 200,
+          responseHeaders: [
+            { name: "content-type", value: "application/json" },
+            { name: "cache-control", value: "no-store" },
+          ],
+          body: Buffer.from(JSON.stringify(payload), "utf8").toString("base64"),
+        });
         return;
       }
       if (url.includes("/api/git/pulse?") && augmentPulseWithAvatar && params.responseStatusCode) {
@@ -483,6 +666,7 @@ try {
     patterns: [
       { urlPattern: "https://avatars.githubusercontent.com/*", requestStage: "Request" },
       { urlPattern: "*/api/plugin/github/repo-metadata-refresh*", requestStage: "Request" },
+      { urlPattern: "*/api/updates*", requestStage: "Request" },
       { urlPattern: "*/api/git/pulse*", requestStage: "Response" },
     ],
   });
@@ -522,27 +706,44 @@ try {
       if (!shown) return false;
       const standing = shown.pane.querySelector(":scope > .view-header .view-header-standing");
       const ready = standing?.getAttribute("data-standing-mode") === "ready";
-      const hasDesc = Boolean(shown.view.querySelector(".repo-pulse-description"));
-      const hasRail = Boolean(shown.view.querySelector(".repo-pulse-rail:not([hidden]) .repo-pulse-topic"));
-      return Boolean(ready && hasDesc && hasRail);
+      const desc = shown.pane.querySelector(":scope > .view-header .view-header-description");
+      const hasDesc = Boolean(
+        desc && !desc.hidden && desc.querySelector(".view-header-description-text")?.textContent?.trim(),
+      );
+      const hasTopics = Boolean(desc && !desc.hidden && desc.querySelector(".view-header-topic"));
+      const hasRail = Boolean(
+        shown.view.querySelector(".repo-pulse-rail:not([hidden]) .repo-pulse-rail-releases"),
+      );
+      return Boolean(ready && hasDesc && hasTopics && hasRail);
     })()`,
   );
   await d.frames(2);
   const afterLight = await d.evaluate(MEASURE_GITHUB_LAYOUT);
   assert.ok(afterLight, "failed to measure GitHub layout after standing arrival");
 
-  // Zero layout shift assertions (standing height, tabBarTop, readmeTop).
+  // Layout stability assertions on standing arrival: standing height stays fixed, the
+  // tab bar moves only by the optional homepage row when a repository carries one (0 px
+  // on cached reloads), and Overview panels + README do not shift relative to the tab bar.
   assert.ok(
     Math.abs(afterLight.standingHeight - beforeStanding.standingHeight) <= TOLERANCE_PX,
     `standing height shifted: ${beforeStanding.standingHeight} -> ${afterLight.standingHeight}`,
   );
+  const expectedHomepageDelta =
+    afterLight.headerHomepageHeight !== null && afterLight.headerHomepageGapPx !== null
+      ? afterLight.headerHomepageGapPx + afterLight.headerHomepageHeight
+      : 0;
   assert.ok(
-    Math.abs(afterLight.tabBarTop - beforeStanding.tabBarTop) <= TOLERANCE_PX,
-    `tab bar shifted on standing arrival: ${beforeStanding.tabBarTop} -> ${afterLight.tabBarTop}`,
+    Math.abs(afterLight.tabBarTop - beforeStanding.tabBarTop - expectedHomepageDelta) <=
+      TOLERANCE_PX,
+    `tab bar shifted unexpectedly on standing arrival: ${beforeStanding.tabBarTop} -> ${afterLight.tabBarTop} (expected delta ${expectedHomepageDelta})`,
   );
   assert.ok(
-    Math.abs(afterLight.readmeTop - beforeStanding.readmeTop) <= TOLERANCE_PX,
-    `README shifted on standing arrival: ${beforeStanding.readmeTop} -> ${afterLight.readmeTop}`,
+    Math.abs(
+      afterLight.readmeTop -
+        afterLight.tabBarTop -
+        (beforeStanding.readmeTop - beforeStanding.tabBarTop),
+    ) <= TOLERANCE_PX,
+    `README shifted relative to tab bar on standing arrival: ${beforeStanding.readmeTop - beforeStanding.tabBarTop} -> ${afterLight.readmeTop - afterLight.tabBarTop}`,
   );
   const recreatedOverviewLoading = await d.evaluate(`window.__recreatedLoading ?? 0`);
   assert.equal(
@@ -563,6 +764,39 @@ try {
   assert.equal(afterLight.hasRelease, false);
   assert.equal(afterLight.hasCi, false);
   assert.equal(afterLight.starsTip, "12,400 stars");
+  assert.equal(
+    afterLight.hasOverviewDuplicateDescription,
+    false,
+    "Overview Repo Summary must not duplicate the repository description",
+  );
+  assert.ok(
+    afterLight.descriptionText && afterLight.descriptionText.length > 0,
+    `expected root view-header description, got: ${afterLight.descriptionText}`,
+  );
+  assert.ok(
+    Math.abs(afterLight.headerDescriptionGapPx - afterLight.headerStandingGapPx) <= 1.0,
+    `header description gap (${afterLight.headerDescriptionGapPx}) must match standing gap (${afterLight.headerStandingGapPx})`,
+  );
+  assert.equal(
+    afterLight.hasRailHomepage,
+    false,
+    "Pulse right rail must not render the homepage URL above Releases",
+  );
+  assert.equal(afterLight.homepageHref, "https://example.com/demo");
+  assert.equal(afterLight.homepageLabel, "example.com/demo");
+  assert.equal(
+    afterLight.homepageHasIcon,
+    true,
+    "root view-header homepage link must include a link SVG icon",
+  );
+  assert.ok(
+    Math.abs(afterLight.headerHomepageGapPx - afterLight.headerStandingGapPx) <= 1.0,
+    `header homepage gap (${afterLight.headerHomepageGapPx}) must match standing gap (${afterLight.headerStandingGapPx})`,
+  );
+  assert.ok(
+    Math.abs(afterLight.headerHomepageLeft - afterLight.headerDescriptionLeft) <= 1.0,
+    `header homepage left (${afterLight.headerHomepageLeft}) must align with description (${afterLight.headerDescriptionLeft})`,
+  );
 
   // Panel ordering (amended RP-1), sibling sections, heading actions, default expansion, and alignment.
   assert.deepEqual(
@@ -645,21 +879,107 @@ try {
       afterLight.railReleases.headingText.includes("Total"),
     `expected Releases Total heading, got: ${afterLight.railReleases.headingText}`,
   );
-  const railReleasesHeadBounds = await d.evaluate(`(() => {
-    const head = document.querySelector(".repo-pulse-rail-releases-head");
-    const link = head?.querySelector(".repo-pulse-all-releases");
-    const hr = head?.getBoundingClientRect();
-    const lr = link?.getBoundingClientRect();
-    return {
-      headRight: hr?.right ?? Infinity,
-      linkRight: lr?.right ?? Infinity,
-    };
-  })()`);
-  assert.ok(
-    railReleasesHeadBounds.headRight <= afterLight.pulseRail.right + 1.0 &&
-      railReleasesHeadBounds.linkRight <= afterLight.pulseRail.right + 1.0,
-    `Releases heading row overflowed right rail: ${JSON.stringify(railReleasesHeadBounds)} vs ${afterLight.pulseRail.right}`,
-  );
+  const assertHeadingActionRowsNeverCollide = async (label, { stressRailTallies = false } = {}) => {
+    const rows = await d.evaluate(`(() => {
+      const textBounds = (el) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+          acceptNode: (n) =>
+            n.textContent.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,
+        });
+        let left = Infinity;
+        let right = -Infinity;
+        let top = Infinity;
+        let bottom = -Infinity;
+        let node = walker.nextNode();
+        while (node) {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          for (const rect of range.getClientRects()) {
+            if (rect.width === 0 && rect.height === 0) continue;
+            if (rect.left < left) left = rect.left;
+            if (rect.right > right) right = rect.right;
+            if (rect.top < top) top = rect.top;
+            if (rect.bottom > bottom) bottom = rect.bottom;
+          }
+          node = walker.nextNode();
+        }
+        return Number.isFinite(right) ? { left, right, top, bottom } : null;
+      };
+      const measurePair = (name, container, heading, action) => {
+        const cr = container.getBoundingClientRect();
+        const ar = action.getBoundingClientRect();
+        const tb = textBounds(heading);
+        return {
+          name,
+          headText: heading.textContent?.replace(/\\s+/g, " ").trim() ?? "",
+          actionText: action.textContent?.trim() ?? "",
+          containerRight: cr.right,
+          textRight: tb ? tb.right : -Infinity,
+          textBottom: tb ? tb.bottom : -Infinity,
+          actionLeft: ar.left,
+          actionRight: ar.right,
+          actionTop: ar.top,
+          actionTruncatedPx: action.scrollWidth - action.clientWidth,
+        };
+      };
+      const out = [];
+      for (const row of document.querySelectorAll(".section-heading-row")) {
+        if (row.closest("[hidden]")) continue;
+        const heading = row.querySelector(":scope > .section-heading");
+        const action = row.querySelector(":scope > a, :scope > button");
+        if (heading && action) {
+          out.push(measurePair(row.className, row, heading, action));
+        }
+      }
+      for (const panelHead of document.querySelectorAll(".folder-overview-panel-heading")) {
+        if (panelHead.closest("[hidden]")) continue;
+        const toggle = panelHead.querySelector(
+          ":scope > .folder-overview-panel-toggle, :scope > .folder-overview-panel-label",
+        );
+        const action = panelHead.querySelector(":scope > .folder-overview-panel-action");
+        if (toggle && action) {
+          out.push(measurePair(panelHead.className, panelHead, toggle, action));
+        }
+      }
+      if (${JSON.stringify(stressRailTallies)}) {
+        const railHead = document.querySelector(".repo-pulse-rail-releases-head");
+        const railHeading = railHead?.querySelector(".repo-pulse-rail-label");
+        const railAction = railHead?.querySelector(".repo-pulse-all-releases");
+        const figure = railHeading?.querySelector(".heading-tally-figure");
+        if (railHead && railHeading && railAction && figure) {
+          const original = figure.textContent;
+          for (const sample of ["10", "1,234"]) {
+            figure.textContent = sample;
+            out.push(measurePair(\`rail-releases-\${sample}\`, railHead, railHeading, railAction));
+          }
+          figure.textContent = original;
+        }
+      }
+      return out;
+    })()`);
+    assert.ok(rows.length >= 5, `${label}: expected >= 5 heading-action rows, got ${rows.length}`);
+    for (const row of rows) {
+      assert.ok(
+        row.textRight <= row.containerRight + 1.0,
+        `${label} (${row.name}): heading text overflowed container (${row.textRight} > ${row.containerRight})`,
+      );
+      assert.ok(
+        row.actionRight <= row.containerRight + 1.0,
+        `${label} (${row.name}): action link overflowed container (${row.actionRight} > ${row.containerRight})`,
+      );
+      assert.ok(
+        row.actionTruncatedPx <= 1.0,
+        `${label} (${row.name}): action link "${row.actionText}" truncated by ${row.actionTruncatedPx}px`,
+      );
+      const clearHorizontally = row.textRight + 4 <= row.actionLeft;
+      const wrappedCleanly = row.textBottom <= row.actionTop + 1.0;
+      assert.ok(
+        clearHorizontally || wrappedCleanly,
+        `${label} (${row.name}): heading "${row.headText}" collided with action "${row.actionText}": ${JSON.stringify(row)}`,
+      );
+    }
+  };
+  await assertHeadingActionRowsNeverCollide("wide light", { stressRailTallies: true });
   const branchesHeadingText = await d.evaluate(
     `document.querySelector(".repo-pulse-branches .repo-pulse-col-heading")?.textContent?.replace(/\\s+/g, " ").trim() ?? ""`,
   );
@@ -744,8 +1064,18 @@ try {
     afterLight.pulseRail.bottom <= afterLight.tocRail.top + TOLERANCE_PX,
     `pulse rail bottom ${afterLight.pulseRail.bottom} collided with README TOC top ${afterLight.tocRail.top}`,
   );
+  assert.equal(
+    afterLight.hasRailTopics,
+    false,
+    "Pulse right rail must not render repository topic tags above Releases",
+  );
   assert.equal(afterLight.topicChips, 7, "expected 6 visible topics plus +4 more chip");
   assert.equal(afterLight.topicMoreText, "+4 more");
+  assert.equal(
+    afterLight.topicsBesideDescription,
+    true,
+    "repository topic tags must sit directly beside the description in the wide root view header",
+  );
   assert.ok(
     afterLight.stackedCommitBars === 20 && afterLight.stackedAddSegs >= 20,
     `expected 20 stacked commit bars on bounded Overview repo, got bars=${afterLight.stackedCommitBars} addSegs=${afterLight.stackedAddSegs}`,
@@ -803,7 +1133,7 @@ try {
   // Invariant (E1): `[hidden]` on `.repo-pulse-rail` and `.repo-pulse-digest` must compute
   // `display: none` with zero phantom flex-gap height shift on README when hidden -> shown.
   const hiddenInvariant = await d.evaluate(`(() => {
-    const view = document.querySelector('.preview-pane > [data-active-view="true"]');
+    const view = document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > [data-active-view="true"]');
     const rail = view?.querySelector(".repo-pulse-body > .repo-pulse-rail");
     const digest = view?.querySelector(".repo-pulse-body .repo-pulse-digest");
     const readme = view?.querySelector(".folder-overview-panel-document .kpress-prose");
@@ -917,8 +1247,15 @@ try {
           const t1 = panels[1].querySelector(".folder-overview-panel-toggle")?.getAttribute("aria-expanded");
           const b0 = panels[0].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
           const b1 = panels[1].querySelector(".folder-overview-panel-body").getBoundingClientRect().height;
-          const hasDesc = Boolean(shown.view.querySelector(".repo-pulse-description"));
-          return t0 === "true" && t1 === "false" && b0 > 50 && b1 < 1 && hasDesc;
+          const desc = shown.pane.querySelector(":scope > .view-header .view-header-description");
+          const hasDesc = Boolean(desc && !desc.hidden && desc.textContent?.trim());
+          const homepage = shown.pane.querySelector(":scope > .view-header .view-header-homepage");
+          const hasHomepage = Boolean(
+            homepage &&
+              !homepage.hidden &&
+              homepage.querySelector(".view-header-homepage-link")?.getAttribute("href"),
+          );
+          return t0 === "true" && t1 === "false" && b0 > 50 && b1 < 1 && hasDesc && hasHomepage;
         })()`,
         budgets.interact * 1000,
       ),
@@ -950,14 +1287,21 @@ try {
   // ── 3. Standing persists across root tabs (Overview -> Treemap -> Overview) and refreshes on Treemap ──
   await within("treemap_tab", budgets.interact, async () => {
     await d.evaluate(
-      `document.querySelector('.preview-pane > .tab-bar > .tab-btn[data-tab="treemap"]')?.click()`,
+      `document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn[data-tab="treemap"]')?.click()`,
     );
     assert.ok(
       await d.waitFor(
         `(() => {
-          const active = document.querySelector(".preview-pane > .tab-bar > .tab-btn.active");
-          const standing = document.querySelector(".preview-pane > .view-header .view-header-standing");
-          return active?.dataset.tab === "treemap" && standing?.textContent?.includes("12.4k");
+          const active = document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn.active');
+          const standing = document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .view-header .view-header-standing');
+          const desc = document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .view-header .view-header-description');
+          const homepage = document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .view-header .view-header-homepage');
+          return (
+            active?.dataset.tab === "treemap" &&
+            standing?.textContent?.includes("12.4k") &&
+            Boolean(desc && !desc.hidden && desc.textContent?.trim()) &&
+            Boolean(homepage && !homepage.hidden && homepage.querySelector(".view-header-homepage-link"))
+          );
         })()`,
         budgets.interact * 1000,
       ),
@@ -985,11 +1329,11 @@ try {
       `expected shell Refresh on root Treemap to refresh repo-metadata (${postsBeforeTreemapRefresh} -> ${postsAfterTreemapRefresh})`,
     );
     await d.evaluate(
-      `document.querySelector('.preview-pane > .tab-bar > .tab-btn[data-tab="overview"]')?.click()`,
+      `document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn[data-tab="overview"]')?.click()`,
     );
     assert.ok(
       await d.waitFor(
-        `document.querySelector(".preview-pane > .tab-bar > .tab-btn.active")?.dataset.tab === "overview"`,
+        `document.querySelector('.preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn.active')?.dataset.tab === "overview"`,
         budgets.interact * 1000,
       ),
       "did not switch back to Overview tab",
@@ -1057,6 +1401,7 @@ try {
       `narrow release ${relRow.tag} overflowed rail (${relRow.right} > ${narrow.pulseRail.right})`,
     );
   }
+  await assertHeadingActionRowsNeverCollide("narrow light");
   assert.ok(
     narrow.contributorTracks.maxLeftDelta <= TOLERANCE_PX &&
       narrow.contributorTracks.maxRightDelta <= TOLERANCE_PX,
@@ -1127,6 +1472,222 @@ try {
     report.avatarPreserved = avatarCheck;
   });
 
+  // ── 5a: Verb-first Recent Activity rows in light, dark, and narrow panes ──
+  await within("recent_activity_highlights", budgets.interact, async () => {
+    const refreshMockUpdates = async () => {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const revBefore = mockUpdatesRevision;
+        await d.evaluate(`(() => {
+          const h = window.metabrowser.objects.projection({
+            name: "updates",
+            params: { window: "30d", scope: "default" },
+          });
+          return h.refresh().finally(() => h.release());
+        })()`);
+        if (mockUpdatesRevision > revBefore) {
+          return;
+        }
+      }
+    };
+    mockUpdatesHighlights = true;
+    mockUpdatesCommentCount = 4;
+    await refreshMockUpdates();
+    assert.ok(
+      await d.waitFor(
+        `(() => {
+          const rows = [...document.querySelectorAll(".repo-recent-activity-list .repo-pulse-activity-row")];
+          if (rows.length !== 4) return false;
+          const badge0 = rows[0].querySelector(".pulse-digest-verb-badge")?.textContent?.trim();
+          const img = rows[1].querySelector(".repo-pulse-activity-actor img");
+          return badge0 === "Stack landed" && Boolean(img && img.complete && img.naturalWidth > 0);
+        })()`,
+        budgets.interact * 1000,
+      ),
+      "Recent Activity verb-first rows did not paint",
+    );
+    await d.frames(2);
+
+    const measureRecentRows = `(() => {
+      const pane = document.querySelector(".preview-pane");
+      const rows = [...document.querySelectorAll(".repo-recent-activity-list .repo-pulse-activity-row")];
+      return {
+        theme: document.documentElement.getAttribute("data-theme") || "light",
+        paneOverflowPx: pane ? pane.scrollWidth - pane.clientWidth : 0,
+        bodyBg: getComputedStyle(document.body).backgroundColor,
+        rows: rows.map((row) => {
+          const rect = row.getBoundingClientRect();
+          const icon = row.querySelector(".repo-pulse-activity-icon");
+          const badge = row.querySelector(".pulse-digest-verb-badge");
+          const entityRef = row.querySelector(".pulse-digest-entity-ref");
+          const title = row.querySelector(".repo-pulse-activity-title");
+          const comment = row.querySelector(".pulse-digest-comment-tally");
+          const commentNum = row.querySelector(".pulse-digest-comment-tally-num");
+          const iconRect = icon?.getBoundingClientRect();
+          const badgeRect = badge?.getBoundingClientRect();
+          const commentRect = comment && !comment.hidden ? comment.getBoundingClientRect() : null;
+          const rowMid = (rect.top + rect.bottom) / 2;
+          return {
+            badgeText: badge?.textContent?.trim() ?? "",
+            badgeBg: badge ? getComputedStyle(badge).backgroundColor : null,
+            badgeColor: badge ? getComputedStyle(badge).color : null,
+            iconColor: icon ? getComputedStyle(icon).color : null,
+            iconHasCheckmark: Boolean(
+              icon?.querySelector('svg path[d="m15 6.5 2 2 4-4"]') &&
+                icon?.querySelectorAll("svg circle").length === 2,
+            ),
+            entityRef: entityRef && !entityRef.hidden ? entityRef.textContent?.trim() : null,
+            entityRefColor: entityRef && !entityRef.hidden ? getComputedStyle(entityRef).color : null,
+            entityRefWeight:
+              entityRef && !entityRef.hidden
+                ? Number.parseInt(getComputedStyle(entityRef).fontWeight, 10)
+                : null,
+            entityRefAfterTitle: Boolean(
+              entityRef &&
+                !entityRef.hidden &&
+                title &&
+                entityRef.getBoundingClientRect().left >= title.getBoundingClientRect().right - 1,
+            ),
+            bodyColor: getComputedStyle(document.body).color,
+            titleTruncated: Boolean(title && title.scrollWidth > title.clientWidth + 1),
+            commentVisible: Boolean(comment && getComputedStyle(comment).display !== "none"),
+            commentText: commentNum?.textContent?.trim() ?? "",
+            commentHasSvg: Boolean(comment?.querySelector("svg")),
+            height: Number(rect.height.toFixed(2)),
+            overflowPx: Math.max(0, row.scrollWidth - row.clientWidth),
+            iconMidDelta: iconRect ? Math.abs((iconRect.top + iconRect.bottom) / 2 - rowMid) : 0,
+            badgeMidDelta: badgeRect ? Math.abs((badgeRect.top + badgeRect.bottom) / 2 - rowMid) : 0,
+            commentMidDelta: commentRect
+              ? Math.abs((commentRect.top + commentRect.bottom) / 2 - rowMid)
+              : 0,
+          };
+        }),
+      };
+    })()`;
+
+    const recentLight = await d.evaluate(measureRecentRows);
+    assert.equal(recentLight.rows.length, 4);
+    assert.deepEqual(
+      recentLight.rows.map((r) => r.badgeText),
+      ["Stack landed", "Merged", "Opened", "Released"],
+    );
+    assert.equal(recentLight.rows[0].entityRef, "Stack #12");
+    assert.equal(recentLight.rows[1].entityRef, "#42");
+    for (const r of recentLight.rows.filter((row) => row.entityRef !== null)) {
+      assert.equal(
+        r.entityRefColor,
+        r.bodyColor,
+        `Overview entity ref ${r.entityRef} must use normal text ink (mb-uvc1)`,
+      );
+      assert.ok(
+        (r.entityRefWeight ?? 0) >= 600,
+        `Overview entity ref ${r.entityRef} must be bold (got ${r.entityRefWeight})`,
+      );
+      assert.equal(
+        r.entityRefAfterTitle,
+        true,
+        `Overview entity ref ${r.entityRef} must follow the title on the right`,
+      );
+    }
+    assert.equal(recentLight.rows[1].iconHasCheckmark, true);
+    assert.equal(recentLight.rows[1].commentVisible, true);
+    assert.equal(recentLight.rows[1].commentText, "4");
+    assert.equal(recentLight.rows[1].commentHasSvg, true);
+    assert.equal(recentLight.rows[1].titleTruncated, true);
+    assert.equal(recentLight.rows[2].commentVisible, false);
+    assert.ok(recentLight.paneOverflowPx <= 1);
+    for (const row of recentLight.rows) {
+      assert.ok(
+        row.height <= 36,
+        `Overview activity row wrapped (${row.height}px): ${JSON.stringify(row)}`,
+      );
+      assert.ok(
+        row.overflowPx <= 1,
+        `Overview activity row overflowed (${row.overflowPx}px): ${JSON.stringify(row)}`,
+      );
+      assert.ok(row.iconMidDelta <= 2.5, `icon centerline drifted (${row.iconMidDelta}px)`);
+      assert.ok(row.badgeMidDelta <= 2.5, `badge centerline drifted (${row.badgeMidDelta}px)`);
+      assert.ok(
+        row.commentMidDelta <= 2.5,
+        `comment tally centerline drifted (${row.commentMidDelta}px)`,
+      );
+      assert.notEqual(row.badgeBg, recentLight.bodyBg, "verb badge background must stand off --bg");
+    }
+
+    // Preserve Recent Activity actor avatar <img> DOM identity across a live /api/updates repaint.
+    await d.evaluate(`(() => {
+      const rows = document.querySelectorAll(".repo-recent-activity-list .repo-pulse-activity-row");
+      window.__recentActivityAvatarBefore = rows[1]?.querySelector(".repo-pulse-activity-actor img") ?? null;
+    })()`);
+    mockUpdatesCommentCount = 5;
+    await refreshMockUpdates();
+    assert.ok(
+      await d.waitFor(
+        `document.querySelectorAll(".repo-recent-activity-list .repo-pulse-activity-row")[1]?.querySelector(".pulse-digest-comment-tally-num")?.textContent?.trim() === "5"`,
+        budgets.interact * 1000,
+      ),
+      "Recent Activity merged pull request comment count did not repaint to 5",
+    );
+    const recentAvatarCheck = await d.evaluate(`(() => {
+      const img = document.querySelectorAll(".repo-recent-activity-list .repo-pulse-activity-row")[1]?.querySelector(".repo-pulse-activity-actor img");
+      return {
+        preserved: Boolean(img && img === window.__recentActivityAvatarBefore),
+        complete: Boolean(img && img.complete && img.naturalWidth > 0),
+      };
+    })()`);
+    assert.equal(
+      recentAvatarCheck.preserved,
+      true,
+      "Recent Activity avatar <img> recreated on repaint",
+    );
+    assert.equal(
+      recentAvatarCheck.complete,
+      true,
+      "Recent Activity avatar <img> lost decoded state",
+    );
+
+    // Dark theme verification for verb badges and semantic icon tones.
+    await cdp.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-color-scheme", value: "dark" }],
+    });
+    await d.evaluate(`document.documentElement.setAttribute("data-theme", "dark")`);
+    await d.frames(2);
+    const recentDark = await d.evaluate(measureRecentRows);
+    assert.equal(recentDark.rows.length, 4);
+    assert.notEqual(recentDark.rows[1].badgeBg, recentLight.rows[1].badgeBg);
+    assert.notEqual(recentDark.rows[1].badgeColor, recentLight.rows[1].badgeColor);
+    assert.notEqual(recentDark.rows[1].badgeBg, recentDark.bodyBg);
+
+    // Narrow pane (900px) single-line & zero-overflow check.
+    await cdp.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-color-scheme", value: "light" }],
+    });
+    await d.evaluate(`document.documentElement.setAttribute("data-theme", "light")`);
+    await resize(900, 900);
+    await d.frames(2);
+    const recentNarrow = await d.evaluate(measureRecentRows);
+    assert.ok(recentNarrow.paneOverflowPx <= 1);
+    for (const row of recentNarrow.rows) {
+      assert.ok(row.height <= 36, `narrow Overview activity row wrapped (${row.height}px)`);
+      assert.ok(
+        row.overflowPx <= 1,
+        `narrow Overview activity row overflowed (${row.overflowPx}px)`,
+      );
+    }
+
+    await resize(1920, 900);
+    await d.frames(2);
+    mockUpdatesHighlights = false;
+    report.recentActivityHighlights = {
+      badges: recentLight.rows.map((r) => r.badgeText),
+      mergedCheckmark: recentLight.rows[1].iconHasCheckmark,
+      commentShownFor42: recentLight.rows[1].commentVisible,
+      commentHiddenFor43: !recentLight.rows[2].commentVisible,
+      avatarPreserved: recentAvatarCheck.preserved,
+      lightDarkBadgeBgDistinct: recentDark.rows[1].badgeBg !== recentLight.rows[1].badgeBg,
+      narrowMaxOverflowPx: Math.max(...recentNarrow.rows.map((r) => r.overflowPx)),
+    };
+  });
+
   // ── 5b. Clicking a release row in Overview's right rail opens Pulse (L) at #pulse-releases ──
   await within("rail_release_nav", budgets.interact, async () => {
     await d.evaluate(`document.querySelector(".repo-pulse-rail-release-link")?.click()`);
@@ -1134,8 +1695,9 @@ try {
       await d.waitFor(
         `(() => {
           const pane = document.querySelector(".preview-pane");
-          const active = pane?.querySelector(":scope > .tab-bar > .tab-btn.active");
-          const view = pane?.querySelector(':scope > [data-active-view="true"]');
+          const activeHost = pane?.querySelector(':scope > .preview-surface-host[data-surface-state="active"]') ?? pane;
+          const active = activeHost?.querySelector(":scope > .tab-bar > .tab-btn.active");
+          const view = activeHost?.querySelector(':scope > [data-active-view="true"]');
           if (!active || active.dataset.tab !== "pulse" || !view) return false;
           const toggle = view.querySelector(".folder-pulse-releases .folder-pulse-section-toggle");
           const body = view.querySelector(".folder-pulse-releases .folder-pulse-section-body");
@@ -1276,8 +1838,17 @@ try {
 
   report.githubShift = {
     standingHeightDelta: Math.abs(afterLight.standingHeight - beforeStanding.standingHeight),
-    tabBarTopDelta: Math.abs(afterLight.tabBarTop - beforeStanding.tabBarTop),
-    readmeTopDelta: Math.abs(afterLight.readmeTop - beforeStanding.readmeTop),
+    tabBarTopUnexpectedDelta: Math.abs(
+      afterLight.tabBarTop - beforeStanding.tabBarTop - expectedHomepageDelta,
+    ),
+    readmeOffsetDelta: Math.abs(
+      afterLight.readmeTop -
+        afterLight.tabBarTop -
+        (beforeStanding.readmeTop - beforeStanding.tabBarTop),
+    ),
+    homepageHeight: afterLight.headerHomepageHeight,
+    homepageHasIcon: afterLight.homepageHasIcon,
+    hasRailHomepage: afterLight.hasRailHomepage,
   };
   report.themes = { light: afterLight.colors, dark: afterDark.colors };
   report.localCheck = localCheck;

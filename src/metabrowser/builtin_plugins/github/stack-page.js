@@ -102,6 +102,7 @@ import {
   retellAges,
   rowStrut,
   SLOW_POLL_MS,
+  setSubTabHostState,
   showNote,
   stackMemberAuthor,
   stackMemberIdentity,
@@ -124,6 +125,302 @@ import { stackMemberRow } from "./stack-member-row.js";
 
 export const STACK_ROUTE = "/api/plugin/github/stack";
 const REFRESH_ROUTE = "/api/plugin/github/pull-refresh";
+const STACK_KEEP_MAX = 12;
+
+/**
+ * @param {unknown} sdk
+ * @returns {{
+ *   registerWarmup?: (
+ *     tier: "T1" | "T2" | "T3",
+ *     id: string,
+ *     fn: (ctx: {signal: AbortSignal, generation: number}) => void | Promise<unknown>,
+ *     options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
+ *   ) => () => void,
+ *   pauseForNavigation?: (reason?: string) => number,
+ *   resumeWhenIdle?: () => void,
+ *   generation?: () => number,
+ *   cancelScope?: (scope: string) => void,
+ * } | null}
+ */
+function warmupOf(sdk) {
+  const api = /** @type {any} */ (sdk)?.warmup;
+  return api && typeof api === "object" ? api : null;
+}
+
+/**
+ * @param {ReturnType<typeof warmupOf>} warmup
+ * @param {number | undefined} pauseGen
+ */
+function resumeWarmupIfCurrent(warmup, pauseGen) {
+  if (
+    typeof warmup?.resumeWhenIdle === "function" &&
+    (pauseGen === undefined ||
+      typeof warmup?.generation !== "function" ||
+      warmup.generation() === pauseGen)
+  ) {
+    warmup.resumeWhenIdle();
+  }
+}
+
+/**
+ * @typedef {{
+ *   envelope: StackEnvelope,
+ *   etag: string | null,
+ *   fetchedAt: number,
+ *   fromPrefetch?: boolean,
+ * }} KeptStackEntry
+ */
+
+/**
+ * Bounded LRU keep of recently prefetched or viewed stack envelopes (max 12 stacks),
+ * cleared automatically on `mb.savedGitHubData` reset so opening a warmed stack renders
+ * frame 0 with 0 post-click fetches.
+ *
+ * @param {{max?: number}} [options]
+ */
+export function createStackKeep(options = {}) {
+  const max = options.max ?? STACK_KEEP_MAX;
+  /** @type {Map<number, KeptStackEntry>} */
+  const entries = new Map();
+  /** @type {WeakSet<object>} */
+  const boundSavedData = new WeakSet();
+  let gen = 0;
+
+  /** @param {number} number */
+  function get(number) {
+    const entry = entries.get(number);
+    if (entry === undefined) {
+      return undefined;
+    }
+    entries.delete(number);
+    entries.set(number, entry);
+    return entry;
+  }
+
+  /** @param {number} number @param {KeptStackEntry} entry */
+  function set(number, entry) {
+    if (entries.has(number)) {
+      entries.delete(number);
+    }
+    entries.set(number, entry);
+    while (entries.size > max) {
+      const oldest = entries.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      entries.delete(oldest);
+    }
+  }
+
+  /** @param {number} number */
+  function del(number) {
+    entries.delete(number);
+  }
+
+  function clear() {
+    gen += 1;
+    entries.clear();
+  }
+
+  /** @param {Pick<MetabrowserSavedGitHubData, "subscribe"> | null | undefined} savedData */
+  function bindSavedData(savedData) {
+    if (!savedData || typeof savedData.subscribe !== "function" || boundSavedData.has(savedData)) {
+      return;
+    }
+    boundSavedData.add(savedData);
+    savedData.subscribe(() => {
+      clear();
+    });
+  }
+
+  return Object.freeze({
+    get,
+    set,
+    delete: del,
+    clear,
+    bindSavedData,
+    generation: () => gen,
+    size: () => entries.size,
+  });
+}
+
+export const documentStacks = createStackKeep({ max: STACK_KEEP_MAX });
+
+/** @type {Map<number, {promise: Promise<StackEnvelope | null>, responsePromise: Promise<{status: number, etag: string | null, body: StackEnvelope} | null>, controller: AbortController, askers: number, generation: number}>} */
+const inflightStackPrefetches = new Map();
+
+/**
+ * Join an in-flight `prefetchStack` GET for *number* if active for the current `documentStacks`
+ * generation, preserving its ref-count until settled or *signal* aborts. Returns `null`
+ * synchronously when no matching prefetch is in flight.
+ *
+ * @param {number} number
+ * @param {AbortSignal | undefined} signal
+ * @returns {Promise<{status: number, etag: string | null, body: StackEnvelope} | null> | null}
+ */
+function joinInflightStack(number, signal) {
+  const active = inflightStackPrefetches.get(number);
+  if (
+    active === undefined ||
+    active.generation !== documentStacks.generation() ||
+    active.controller.signal.aborted
+  ) {
+    return null;
+  }
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException("The stack read was cancelled.", "AbortError"));
+  }
+  active.askers += 1;
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const detach = () => {
+      if (done) {
+        return;
+      }
+      done = true;
+      active.askers -= 1;
+      if (active.askers <= 0) {
+        active.controller.abort();
+      }
+      reject(new DOMException("The stack read was cancelled.", "AbortError"));
+    };
+    signal?.addEventListener("abort", detach, { once: true });
+    active.responsePromise.then(
+      (result) => {
+        if (done) {
+          return;
+        }
+        done = true;
+        signal?.removeEventListener("abort", detach);
+        active.askers -= 1;
+        resolve(result);
+      },
+      () => {
+        if (done) {
+          return;
+        }
+        done = true;
+        signal?.removeEventListener("abort", detach);
+        active.askers -= 1;
+        resolve(null);
+      },
+    );
+  });
+}
+
+/**
+ * Single-flight, abortable warmer for `GET /api/plugin/github/stack?number=<n>` into
+ * `documentStacks` plus `mb.prefetchCounterpart('/stack/<n>')`.
+ *
+ * @param {number} number
+ * @param {AbortSignal} [signal]
+ * @param {Partial<MetabrowserPublicSdk> | null | undefined} [mb]
+ * @returns {Promise<StackEnvelope | null>}
+ */
+export function prefetchStack(number, signal = undefined, mb = undefined) {
+  if (!Number.isSafeInteger(number) || number <= 0 || signal?.aborted) {
+    return Promise.resolve(null);
+  }
+  documentStacks.bindSavedData(mb?.savedGitHubData ?? null);
+  void mb?.prefetchCounterpart?.(`/stack/${number}`)?.catch?.(() => {});
+  const gen = documentStacks.generation();
+  const existing = documentStacks.get(number);
+  if (existing !== undefined) {
+    const windowMs =
+      existing.envelope.probe !== null &&
+      typeof existing.envelope.probe.every_s === "number" &&
+      existing.envelope.probe.every_s > 0
+        ? existing.envelope.probe.every_s * 1000
+        : SLOW_POLL_MS;
+    const isFresh =
+      existing.envelope.state === "current" &&
+      existing.envelope.pending.length === 0 &&
+      !existing.envelope.members.some((m) => m.fetching === true) &&
+      Date.now() - existing.fetchedAt < windowMs;
+    if (isFresh) {
+      return Promise.resolve(existing.envelope);
+    }
+  }
+  const active = inflightStackPrefetches.get(number);
+  if (active !== undefined && active.generation === gen && !active.controller.signal.aborted) {
+    active.askers += 1;
+    const detach = () => {
+      active.askers -= 1;
+      if (active.askers <= 0) {
+        active.controller.abort();
+      }
+    };
+    signal?.addEventListener("abort", detach, { once: true });
+    return active.promise.finally(() => {
+      signal?.removeEventListener("abort", detach);
+    });
+  }
+
+  const controller = new AbortController();
+  /** @type {(value: {status: number, etag: string | null, body: StackEnvelope} | null) => void} */
+  let resolveResponse = () => {};
+  /** @type {Promise<{status: number, etag: string | null, body: StackEnvelope} | null>} */
+  const responsePromise = new Promise((resolve) => {
+    resolveResponse = resolve;
+  });
+  const entry = {
+    promise: /** @type {Promise<StackEnvelope | null>} */ (Promise.resolve(null)),
+    responsePromise,
+    controller,
+    askers: 1,
+    generation: gen,
+  };
+  const detach = () => {
+    entry.askers -= 1;
+    if (entry.askers <= 0) {
+      controller.abort();
+    }
+  };
+  signal?.addEventListener("abort", detach, { once: true });
+
+  entry.promise = (async () => {
+    try {
+      const response = await fetch(`${STACK_ROUTE}?number=${encodeURIComponent(String(number))}`, {
+        method: "GET",
+        signal: controller.signal,
+      });
+      if (!response.ok || controller.signal.aborted || gen !== documentStacks.generation()) {
+        resolveResponse(null);
+        return null;
+      }
+      const body = await response.json().catch(() => null);
+      if (
+        !isStackEnvelope(body) ||
+        controller.signal.aborted ||
+        gen !== documentStacks.generation()
+      ) {
+        resolveResponse(null);
+        return null;
+      }
+      const etag = response.headers.get("etag");
+      documentStacks.set(number, {
+        envelope: body,
+        etag,
+        fetchedAt: Date.now(),
+        fromPrefetch: true,
+      });
+      resolveResponse({ status: 200, etag, body });
+      return body;
+    } catch {
+      resolveResponse(null);
+      return null;
+    } finally {
+      resolveResponse(null);
+      signal?.removeEventListener("abort", detach);
+      if (inflightStackPrefetches.get(number) === entry) {
+        inflightStackPrefetches.delete(number);
+      }
+    }
+  })();
+
+  inflightStackPrefetches.set(number, entry);
+  return entry.promise;
+}
 // How long an ask the server refused (`too_many` while its reader jobs are all taken,
 // `MAX_PULL_JOBS` in mirror_refresh.py), or that did not reach it, waits before it is sent
 // again: doubling from the pull page's fast poll to its slow one, so a cold stack of more
@@ -1185,6 +1482,7 @@ export function bodyMounted(body, key) {
  * @typedef {{
  *   requests?: import("./operational-requests.js").OperationalRequests,
  *   savedData?: Pick<MetabrowserSavedGitHubData, "subscribe">,
+ *   keep?: ReturnType<typeof createStackKeep> | null,
  *   request(method: "GET" | "POST", route: string, options: {etag?: string | null, body?: unknown, signal: AbortSignal}): Promise<StackResponse>,
  *   schedule(callback: () => void, delayMs: number): unknown,
  *   cancel(handle: unknown): void,
@@ -1204,24 +1502,25 @@ export function bodyMounted(body, key) {
  * that changed and each change in which members it could not fetch.
  *
  * @param {StackDependencies} deps
- * @param {{number: number}} options
+ * @param {{number: number, initial?: KeptStackEntry | null}} options
  */
 export function createStackController(deps, options) {
   const requests = deps.requests ?? browserRequests;
   const online = () => deps.isOnline?.() !== false;
   const stackRoute = `${STACK_ROUTE}?number=${options.number}`;
+  const seeded = options.initial ?? null;
   /** @type {StackEnvelope | null} */
-  let envelope = null;
+  let envelope = seeded?.envelope ?? null;
   /** The `since` key that produced `envelope`. @type {string | null} */
   let answeredSince = null;
   /** @type {string | null} */
   let error = null;
   let consecutiveReadErrors = 0;
   /** @type {string | null} */
-  let etag = null;
+  let etag = seeded?.etag ?? null;
   /** The exact request route (including `since`) that `etag` and `envelope` belong to.
    * @type {string | null} */
-  let etagRoute = null;
+  let etagRoute = seeded !== null ? stackRoute : null;
   /** Each member's ask, by its number and the head its record has. @type {Map<string, MemberAsk>} */
   const asks = new Map();
   /** The members whose fetch ended without a usable record, as last rendered. */
@@ -1231,6 +1530,11 @@ export function createStackController(deps, options) {
   /** @type {unknown} */
   let timer = null;
   let disposed = false;
+  let paused = false;
+  let dirty = false;
+  /** When the controller last confirmed the stack with a 200 or 304 answer, by `deps.now()`.
+   * @type {number | null} */
+  let lastAnsweredAt = seeded?.fetchedAt ?? null;
   const owner = new AbortController();
   // One read at a time: a read asked for while one is on its way is made after it, since
   // the one on its way may have left before what the new one is for.
@@ -1251,15 +1555,55 @@ export function createStackController(deps, options) {
     }
   }
 
-  function schedulePoll() {
+  /** @param {number | null} [maxDelay] */
+  function schedulePoll(maxDelay = null) {
     cancelTimer();
-    const delay = nextDelay();
-    if (delay !== null && !disposed) {
+    let delay = nextDelay();
+    if (delay !== null && maxDelay !== null) {
+      delay = Math.min(delay, Math.max(0, maxDelay));
+    }
+    if (delay !== null && !disposed && !paused) {
       timer = deps.schedule(() => {
         timer = null;
         void start();
       }, delay);
     }
+  }
+
+  /**
+   * Milliseconds remaining in the current stack's freshness window, or <= 0 when the
+   * controller must poll immediately on resume (`C2`).
+   */
+  function freshnessRemainingMs() {
+    if (
+      envelope === null ||
+      envelope.state !== "current" ||
+      envelope.pending.length > 0 ||
+      envelope.members.some((member) => member.fetching === true) ||
+      /** @type {{ refreshing?: boolean }} */ (envelope).refreshing === true ||
+      consecutiveReadErrors > 0 ||
+      error !== null
+    ) {
+      return 0;
+    }
+    const fetchedMs =
+      typeof envelope.fetched_at === "string" ? Date.parse(envelope.fetched_at) : Number.NaN;
+    if (!Number.isFinite(fetchedMs)) {
+      return 0;
+    }
+    const explicitFreshS = /** @type {{ fresh_for_s?: unknown }} */ (envelope).fresh_for_s;
+    if (typeof explicitFreshS === "number" && Number.isFinite(explicitFreshS)) {
+      return fetchedMs + explicitFreshS * 1000 - deps.now();
+    }
+    const windowMs =
+      envelope.probe !== null &&
+      typeof envelope.probe.every_s === "number" &&
+      Number.isFinite(envelope.probe.every_s) &&
+      envelope.probe.every_s > 0
+        ? envelope.probe.every_s * 1000
+        : SLOW_POLL_MS;
+    const anchorMs = lastAnsweredAt !== null ? Math.max(lastAnsweredAt, fetchedMs) : fetchedMs;
+    return anchorMs + windowMs - deps.now();
   }
 
   /**
@@ -1332,7 +1676,7 @@ export function createStackController(deps, options) {
   }
 
   function askWhatIsDue() {
-    if (!online()) {
+    if (paused || !online()) {
       return;
     }
     for (const due of refreshAsks(envelope, asks, deps.now())) {
@@ -1368,7 +1712,7 @@ export function createStackController(deps, options) {
 
   async function poll() {
     cancelTimer();
-    if (disposed) {
+    if (disposed || paused) {
       return;
     }
     reads += 1;
@@ -1395,12 +1739,14 @@ export function createStackController(deps, options) {
         answeredSince = since;
         etag = response.etag;
         etagRoute = route;
+        lastAnsweredAt = deps.now();
         error = null;
         consecutiveReadErrors = 0;
         changed = true;
         answered = true;
       } else if (response.status === 304) {
         answered = true;
+        lastAnsweredAt = deps.now();
         consecutiveReadErrors = 0;
         if (answeredSince !== since) {
           answeredSince = since;
@@ -1441,6 +1787,9 @@ export function createStackController(deps, options) {
     if (changed) {
       deps.render({ envelope, error, failed, since: answeredSince });
     }
+    if (disposed || paused) {
+      return;
+    }
     askWhatIsDue();
     if (readAgain) {
       readAgain = false;
@@ -1474,25 +1823,89 @@ export function createStackController(deps, options) {
     if (disposed) {
       return;
     }
+    deps.keep?.clear();
     cancelTimer();
     readAgain = false;
     activeAbort?.abort();
     etag = null;
     etagRoute = null;
+    lastAnsweredAt = null;
     asks.clear();
     probedAt = null;
+    if (paused) {
+      dirty = true;
+      return;
+    }
     void trackRead(poll());
   }
   const unsubscribeSavedData = deps.savedData?.subscribe(savedDataCleared) ?? (() => {});
 
-  /** Read the stack now, as the first read and a page coming back into sight do. */
-  function start() {
+  /**
+   * Read the stack now, as the first read and a page coming back into sight do.
+   *
+   * @param {{skipIfFresh?: boolean}} [startOpts]
+   */
+  function start(startOpts = {}) {
+    if (disposed || paused) {
+      return Promise.resolve();
+    }
     cancelTimer();
+    const currentSince = deps.since();
+    if (
+      startOpts.skipIfFresh === true &&
+      !dirty &&
+      envelope !== null &&
+      (currentSince === null || currentSince === envelope.comparison?.key) &&
+      freshnessRemainingMs() > 0
+    ) {
+      const remaining = freshnessRemainingMs();
+      schedulePoll(remaining > 0 ? remaining : null);
+      return Promise.resolve();
+    }
     if (activeRead !== null) {
       readAgain = true;
       return activeRead;
     }
     return trackRead(poll());
+  }
+
+  /**
+   * Pause polling timers and cancel the active GET read without disposing the controller or
+   * unsubscribing `savedData`.
+   */
+  function pause() {
+    if (disposed || paused) {
+      return;
+    }
+    paused = true;
+    cancelTimer();
+    readAgain = false;
+    activeAbort?.abort();
+  }
+
+  /**
+   * Resume a paused controller, optionally polling immediately when stale or empty.
+   *
+   * @param {{pollIfStale?: boolean}} [options]
+   */
+  function resume({ pollIfStale = false } = {}) {
+    if (disposed || !paused) {
+      return;
+    }
+    paused = false;
+    const wasDirty = dirty;
+    dirty = false;
+    if (!deps.isVisible()) {
+      dirty = wasDirty;
+      return;
+    }
+    const remaining = freshnessRemainingMs();
+    const stale = wasDirty || envelope === null || remaining <= 0;
+    if ((pollIfStale && stale) || envelope === null || wasDirty) {
+      void start();
+    } else {
+      schedulePoll(remaining > 0 ? remaining : null);
+    }
   }
 
   /**
@@ -1507,7 +1920,7 @@ export function createStackController(deps, options) {
    * ) => "applied" | "repoll" | "retired" | "ignore"} onProbed
    */
   function probe(earlierKey, onProbed) {
-    if (disposed) {
+    if (disposed || paused) {
       return Promise.resolve();
     }
     cancelTimer();
@@ -1539,6 +1952,7 @@ export function createStackController(deps, options) {
               answeredSince = earlierKey;
               etag = response.etag;
               etagRoute = route;
+              lastAnsweredAt = deps.now();
               error = null;
               consecutiveReadErrors = 0;
               const { failed } = finishRead(read, true);
@@ -1575,7 +1989,7 @@ export function createStackController(deps, options) {
 
   /** The browser's network came or went: online resets backoff/asks and polls; offline stops waiting-ask wakeups. */
   function onConnectivityChange() {
-    if (disposed) {
+    if (disposed || paused) {
       return Promise.resolve();
     }
     if (online()) {
@@ -1599,11 +2013,16 @@ export function createStackController(deps, options) {
 
   return Object.freeze({
     start,
+    pause,
+    resume,
     probe,
     reading: () => activeRead !== null,
     onConnectivityChange,
     /** Ask again for each member whose fetch failed, as the reader's Retry does. */
     retry() {
+      if (disposed || paused) {
+        return Promise.resolve();
+      }
       consecutiveReadErrors = 0;
       for (const [key, ask] of asks) {
         if (ask.phase === "failed") {
@@ -1619,6 +2038,7 @@ export function createStackController(deps, options) {
     envelope: () => envelope,
     dispose() {
       disposed = true;
+      paused = false;
       unsubscribeSavedData();
       owner.abort();
       cancelTimer();
@@ -1881,27 +2301,28 @@ export function stackSizeInput(answer, files) {
 
 /**
  * The header a paint draws, row by row, a pull request's page's header made of the parts a
- * stack has, in a pull request's order (docs/design-system.md, "Stacks", "The Stack Page"):
- * its title and its View on GitHub button; the row of ages, led by the tally of its members'
- * states (`stateTally`), when a member was last opened and last updated (`ages`); the
- * author's row, its sentence (`stackSentence`) and the offline note when needed; the merge
- * the stack makes; the labels its members carry, each
- * once; the status line; the size line; the members, a toggle that shows them, "**12**
- * Pulls"; and the Diff summary. *rows* names them in order, and the rest is what they hold:
- * `status` the status line's notices, there only while it has something to say, and
- * `comparison` whether the size line and the Diff summary hold the comparison's pending
+ * stack has, in the five-tier order (docs/design-system.md, "Page Headers" and
+ * arch-plugin-github-interface.md, "The Stack Page"):
+ * 1. its title and its View on GitHub button (`title`);
+ * 2. the author and ages row (`meta`): its sentence (`stackSentence`), when a member was last
+ *    opened and last updated (`ages`), and the offline note when needed;
+ * 3. the unified badges and labels row (`labels`): led by the tally of its members' states
+ *    (`stateTally`) followed by the union of labels its members carry, each once;
+ * 4. the merge the stack makes (`merge`);
+ * 5. the status line (`status`, only while it has something to say), the size line (`size`),
+ *    the members toggle (`members`, "**12** Pulls"), and the Diff summary (`summary`).
+ * `comparison` says whether the size line and the Diff summary hold the comparison's pending
  * placeholder (`pending`), their lines (`drawn`), or are not there (`none`), for a stack that
  * cannot be shown as one comparison and has none drawn.
  *
  * Every row but the status line is decided at first paint, as a pull request's are: the
  * members and the labels from what the Pulls tab knows of the stack (`knownLabels`), and the
  * rest held a line tall until the answer fills them. The members' toggle is held, its words
- * empty, while neither the Pulls tab nor the answer names a member. The labels row is there
- * for a stack whose members carry labels, as a pull request's is, and held while they are not
- * known (`labels` null): an answer that says the stack has none then takes it away, as a
- * pull request's record does. Until the answer the page is `cold`, held out of sight for the
- * quiet period as a pull request's page with no record in hand is (`.github-pull-cold`), so
- * an answer that lands within it is the first header the reader sees.
+ * empty, while neither the Pulls tab nor the answer names a member. The unified badges and
+ * labels row (`labels`) is always present because every loaded stack carries state tally badges.
+ * Until the answer the page is `cold`, held out of sight for the quiet period as a pull
+ * request's page with no record in hand is (`.github-pull-cold`), so an answer that lands
+ * within it is the first header the reader sees.
  *
  * The notice gives the oldest cached record's fetch when the browser reports no network
  * (*offline*) and a member's record needs refreshing (`pending`).
@@ -1924,23 +2345,25 @@ export function stackHeader(envelope, known, listed, status, drawn, nowMs, offli
     : envelope === null || envelope.state !== "absent"
       ? "pending"
       : "none";
+  const tally = stateTally(envelope);
   const labels =
     (envelope?.labels ?? knownLabels(known))?.map((label) => describeLabel(label)) ?? null;
   const sized = comparison === "none" ? [] : ["size"];
+  const hasBadgesOrLabels =
+    envelope === null || tally.length > 0 || labels === null || labels.length > 0;
   return {
     cold: envelope === null,
     rows: [
       "title",
-      "opened",
-      ...(labels === null || labels.length > 0 ? ["labels"] : []),
       "meta",
+      ...(hasBadgesOrLabels ? ["labels"] : []),
       "merge",
       ...(status.length === 0 ? [] : ["status"]),
       ...sized,
       ...(members === null && envelope !== null ? [] : ["members"]),
       ...(comparison === "none" ? [] : ["summary"]),
     ],
-    tally: stateTally(envelope),
+    tally,
     ages: envelope === null ? null : { opened: envelope.opened_at, updated: envelope.updated_at },
     sentence: stackSentence(envelope),
     note:
@@ -2030,10 +2453,20 @@ export function mountStackPage(container, ctx, mb) {
         )
       : async () => undefined;
   const listening = new AbortController();
+  let sessionAbort = new AbortController();
+  let pageSuspended = false;
+  let disposed = false;
+  let cancelled = false;
   container.classList.add("github-pull", "github-pull-stack-page");
 
   /** @param {{number: number, tab: string, file?: string, stack?: boolean}} route */
-  const open = (route) => void openRoute(route);
+  const open = (route) => {
+    const warmup = warmupOf(mb);
+    const openGen = warmup?.pauseForNavigation?.("stack-tab");
+    void Promise.resolve(openRoute(route)).finally(() => {
+      resumeWarmupIfCurrent(warmup, openGen);
+    });
+  };
 
   /**
    * @param {{number: number, tab: string, file?: string, stack?: boolean}} route
@@ -2071,22 +2504,20 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   // The header: a pull request's page's (docs/design-system.md, "Page Headers"), made of
-  // the rows a stack has, in the order a pull request's come (`stackHeader`).
+  // the rows a stack has, in the shared 5-tier hierarchy (`stackHeader`).
   const {
     header,
-    opened: openedRow,
     meta,
-    branches: branchesRow,
     labels: { row: labelsRow, list: labelList },
+    branches: branchesRow,
     status,
     size: sizeRow,
     summary: summaryRow,
   } = pageHeaderParts();
-  // The row of ages: the tally of the members' states where a pull request's badge is, the
-  // ages, and at its end a strut where a pull request's stack chip is, which holds the row at
-  // a chip's height, as on a pull request's page (`rowStrut`).
+  // Tier 2 holds a hidden chip-height strut (`rowStrut`) matching a pull request's stack chip
+  // slot, and Tier 3 (`labelsRow`) unites the state tally badges (`tallySlot`) and union labels.
   const tallySlot = h("span", { class: "github-pull-stack-tally" });
-  const openedStrut = rowStrut();
+  const metaStrut = rowStrut();
   // The Layers glyph in the title's icon slot, where a pull request's state is, then the
   // stack's label, its number where a pull request's is.
   const layersMarkup = mb.pulseGlyph?.("layers") || "";
@@ -2166,21 +2597,28 @@ export function mountStackPage(container, ctx, mb) {
   const tabBar = h("div", { class: "tab-bar", role: "tablist", "aria-label": "Stack" });
   const tabColumn = h("div", { class: "page-reading-column" }, [tabBar]);
   // In the reading column until a diff tab draws (`bodyInColumn`), as a pull request's is.
-  const body = h("div", { class: "github-pull-body page-reading-column" });
+  const body = h("div", { class: "github-pull-body github-pull-body-tabbed page-reading-column" });
   const bodyProgress = mb.createLoadingProgress("missing", "Loading the stack comparison");
   const headerProgress = mb.createLoadingProgress("updating", "Updating the stack comparison");
   const eyebrow = detailEyebrow({ entity: "pull", mb, signal: listening.signal });
   const live = h("span", { class: "sr-only", "aria-live": "polite", "aria-atomic": "true" });
   container.replaceChildren(eyebrow.element, header, tabColumn, body, live);
 
+  documentStacks.bindSavedData(mb.savedGitHubData);
+  const cachedStack = documentStacks.get(number) ?? null;
+  const initialStack = cachedStack?.fromPrefetch === true ? cachedStack : null;
+  if (initialStack !== null) {
+    documentStacks.set(number, { ...initialStack, fromPrefetch: false });
+  }
+
   // The route's tab, "" for the front page, and the tab it shows, which the front page's
   // choice decides once the stack is read.
   let routeTab = typeof ctx.tab === "string" ? ctx.tab : "";
-  /** The guide the page shows (`guideShown`). @type {StackGuide | null} */
-  let guide = null;
-  let tab = shownTab(routeTab, null, guide);
   /** @type {StackEnvelope | null} */
-  let envelope = null;
+  let envelope = initialStack?.envelope ?? null;
+  /** The guide the page shows (`guideShown`). @type {StackGuide | null} */
+  let guide = envelope !== null ? guideShown(null, envelope) : null;
+  let tab = shownTab(routeTab, envelope, guide);
   /** @type {string | null} */
   let error = null;
   /** @type {number[]} */
@@ -2195,35 +2633,265 @@ export function mountStackPage(container, ctx, mb) {
   let knownSource = null;
   /** What the body shows (`bodyPlan`). @type {StackBody} */
   let shown = NO_BODY;
-  /** @type {{
+  const createClaim = mb.createMountClaim ?? window.metabrowser.createMountClaim;
+  /**
+   * 3 independent sibling sub-tab slots (`guided`, `docs`, `changes`) inside `body`,
+   * suspended in-flow so switching tabs for the same `shown.drawn.key` preserves mounted
+   * diff and guided-review DOM trees with 0 rebuild.
+   *
+   * @typedef {"guided" | "docs" | "changes"} StackSubTabId
+   * @typedef {{
    *   dispose?: () => void,
+   *   suspend?: () => void,
+   *   resume?: () => void,
    *   scrollToFile?: (path: string) => unknown,
    *   pathForSection?: (section: Element) => string | null,
    *   sectionForPath?: (path: string) => Element | null,
-   * } | null} */
-  let handle = null;
-  const bodyMount = (mb.createMountClaim ?? window.metabrowser.createMountClaim)();
+   * }} StackSlotHandle
+   * @typedef {{
+   *   id: StackSubTabId,
+   *   host: HTMLElement,
+   *   mounted: boolean,
+   *   dirty: boolean,
+   *   suspended: boolean,
+   *   themeDirty: boolean,
+   *   comparisonKey: string | null,
+   *   renderedKey: string | null,
+   *   renderAbort: AbortController | null,
+   *   mountClaim: ReturnType<typeof createClaim>,
+   *   handle: StackSlotHandle | null,
+   * }} StackSubTabSlot
+   */
+  /** @type {Map<StackSubTabId, StackSubTabSlot>} */
+  const slots = new Map();
+  /** @type {StackSubTabId | null} */
+  let activeSlotId = null;
+
+  /** @param {Element} host @param {Node} node */
+  function hostContains(host, node) {
+    if (typeof host.contains === "function") {
+      return host.contains(node);
+    }
+    for (
+      let cur = node;
+      cur !== null && cur !== undefined;
+      cur = /** @type {Node} */ (cur.parentNode)
+    ) {
+      if (cur === host) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** @type {Map<Element, {suspend(): void, resume(): void, dispose(): void}>} */
+  const noteDiagrams = new Map();
+
+  /** @param {Element} prose */
+  function disposeNoteDiagrams(prose) {
+    noteDiagrams.get(prose)?.dispose();
+    noteDiagrams.delete(prose);
+  }
+
+  /** @param {HTMLElement} prose */
+  function drawNoteDiagrams(prose) {
+    disposeNoteDiagrams(prose);
+    if (
+      typeof prose.querySelector !== "function" ||
+      prose.querySelector('pre[lang="mermaid"]') === null ||
+      typeof mb.plugins?.load !== "function"
+    ) {
+      return;
+    }
+    let diagramDisposed = false;
+    let diagramSuspended = pageSuspended;
+    /** @type {{suspend?: () => void, resume?: () => void, dispose(): void} | null} */
+    let drawn = null;
+    noteDiagrams.set(prose, {
+      suspend() {
+        diagramSuspended = true;
+        drawn?.suspend?.();
+      },
+      resume() {
+        diagramSuspended = false;
+        drawn?.resume?.();
+      },
+      dispose() {
+        diagramDisposed = true;
+        drawn?.dispose();
+        drawn = null;
+      },
+    });
+    void mb.plugins
+      .load("markdown")
+      .then((markdown) => {
+        if (!diagramDisposed && !listening.signal.aborted) {
+          drawn = markdown.drawDiagrams(prose, { isolated: true });
+          if (diagramSuspended) {
+            drawn?.suspend?.();
+          }
+        }
+      })
+      .catch((error) => {
+        console.warn("metabrowser github: a stack note's diagrams could not be drawn", error);
+      });
+  }
+
+  /** @param {StackSubTabSlot} slot */
+  function refreshSlotTheme(slot) {
+    for (const [prose] of [...noteDiagrams.entries()]) {
+      if (hostContains(slot.host, prose)) {
+        drawNoteDiagrams(/** @type {HTMLElement} */ (prose));
+      }
+    }
+    if (
+      typeof slot.host.querySelector === "function" &&
+      slot.host.querySelector(".kpress-math-render") !== null
+    ) {
+      if (typeof mb.kpressInitMath === "function") {
+        void mb.kpressInitMath(slot.host, { force: true });
+      } else {
+        const kpressMath =
+          /** @type {{ kpressInitMath?: (el: Element, opts?: { force?: boolean }) => void }} */ (
+            window
+          ).kpressInitMath;
+        if (typeof kpressMath === "function") {
+          kpressMath(slot.host, { force: true });
+        }
+      }
+    }
+  }
+
+  /** @returns {StackSubTabSlot | null} */
+  function activeSlot() {
+    return activeSlotId === null ? null : (slots.get(activeSlotId) ?? null);
+  }
+
+  /** @param {StackSubTabId} id @returns {StackSubTabSlot} */
+  function ensureSlot(id) {
+    let slot = slots.get(id);
+    if (slot !== undefined) {
+      if (slot.host.parentNode !== body) {
+        body.append(slot.host);
+      }
+      return slot;
+    }
+    const host = h("div", {
+      class: "github-pull-subtab",
+      "data-subtab": id,
+      "data-subtab-state": "suspended",
+    });
+    setSubTabHostState(host, "suspended");
+    body.append(host);
+    slot = {
+      id,
+      host,
+      mounted: false,
+      dirty: true,
+      suspended: false,
+      themeDirty: false,
+      comparisonKey: null,
+      renderedKey: null,
+      renderAbort: null,
+      mountClaim: createClaim(),
+      handle: null,
+    };
+    slots.set(id, slot);
+    return slot;
+  }
+
+  /** @param {StackSubTabSlot} slot */
+  function suspendSlot(slot) {
+    setSubTabHostState(slot.host, "suspended");
+    if (!slot.mounted && slot.handle === null) {
+      disposeSlot(slot.id);
+      return;
+    }
+    if (!slot.suspended) {
+      slot.suspended = true;
+      slot.handle?.suspend?.();
+    }
+    for (const [prose, entry] of noteDiagrams) {
+      if (hostContains(slot.host, prose)) {
+        entry.suspend();
+      }
+    }
+  }
+
+  /** @param {StackSubTabSlot} slot */
+  function resumeSlot(slot) {
+    if (slot.suspended) {
+      slot.suspended = false;
+      slot.handle?.resume?.();
+    }
+    if (slot.id === "guided") {
+      syncGuidedRevision();
+    }
+    if (slot.themeDirty) {
+      slot.themeDirty = false;
+      refreshSlotTheme(slot);
+    } else {
+      for (const [prose, entry] of noteDiagrams) {
+        if (hostContains(slot.host, prose)) {
+          entry.resume();
+        }
+      }
+    }
+    retellAges(mb, slot.host);
+  }
+
+  /** @param {StackSubTabId} nextId */
+  function activateSlot(nextId) {
+    if (activeSlotId === nextId) {
+      const existing = ensureSlot(nextId);
+      if (!pageSuspended && existing.host.getAttribute("data-subtab-state") !== "active") {
+        setSubTabHostState(existing.host, "active");
+        scrollPlace?.invalidate?.();
+      }
+      return { slot: existing, switched: false };
+    }
+    if (activeSlotId !== null) {
+      const outgoing = slots.get(activeSlotId);
+      if (outgoing !== undefined) {
+        suspendSlot(outgoing);
+      }
+    }
+    const incoming = ensureSlot(nextId);
+    activeSlotId = nextId;
+    if (!pageSuspended) {
+      setSubTabHostState(incoming.host, "active");
+    }
+    scrollPlace?.invalidate?.();
+    return { slot: incoming, switched: true };
+  }
+
   const pane = /** @type {HTMLElement | null} */ (
     typeof container.closest === "function" ? container.closest("[data-kpress-viewport]") : null
   );
-  const scrollPlace =
-    pane === null
-      ? null
-      : keepPlace(
-          pane,
-          body,
-          () =>
-            !listening.signal.aborted &&
-            (tab === "changes" || tab === "docs") &&
-            onStackRoute(window.location.pathname, number, tab),
-          {
-            pathOf: (block) => handle?.pathForSection?.(block) ?? null,
-            sectionOf(path) {
-              const section = handle?.sectionForPath;
-              return typeof section === "function" ? section(path) : undefined;
-            },
-          },
-        );
+  /** @type {ReturnType<typeof keepPlace> | null} */
+  let scrollPlace = null;
+  function attachScrollPlace() {
+    if (pane === null || scrollPlace !== null || pageSuspended || listening.signal.aborted) {
+      return;
+    }
+    scrollPlace = keepPlace(
+      pane,
+      body,
+      () =>
+        !pageSuspended &&
+        !listening.signal.aborted &&
+        (tab === "changes" || tab === "docs") &&
+        onStackRoute(window.location.pathname, number, tab),
+      {
+        pathOf: (block) => activeSlot()?.handle?.pathForSection?.(block) ?? null,
+        sectionOf(path) {
+          const section = activeSlot()?.handle?.sectionForPath;
+          return typeof section === "function" ? section(path) : undefined;
+        },
+      },
+      () => activeSlot()?.host ?? body,
+    );
+  }
   let keptThrough = false;
   let preservedGuideStep = 1;
   /** @type {StackTab | null} */
@@ -2264,10 +2932,10 @@ export function mountStackPage(container, ctx, mb) {
    */
   const memberRows = new Map();
   let mergeKey = "";
-  let openedKey = "";
-  /** The ages the row of ages shows, kept while they are the same (`paintOpened`).
-   * @type {HTMLElement | null} */
-  let agesNode = null;
+  let agesKey = "";
+  /** The ages shown on Tier 2 (`paintMeta`), kept while the same.
+   * @type {HTMLElement[]} */
+  let agesNodes = [];
   let metaKey = "";
   /** The sentence's actors, by login and avatar, kept while they are, so an avatar keeps its
    * image. @type {Map<string, HTMLElement>} */
@@ -2299,7 +2967,9 @@ export function mountStackPage(container, ctx, mb) {
   let summary = {
     key: "",
     claim: 0,
-    handle: /** @type {{dispose: () => void} | null} */ (null),
+    handle: /** @type {{suspend?: () => void, resume?: () => void, dispose: () => void} | null} */ (
+      null
+    ),
     files: /** @type {number | null} */ (null),
     failed: false,
   };
@@ -2310,10 +2980,19 @@ export function mountStackPage(container, ctx, mb) {
   /** The reader's File type choice in Changes, kept across tabs as a pull request's is.
    * @type {string[] | null} */
   let diffTypes = null;
+  const pageWarmup = warmupOf(mb);
+  const mountWarmupGen = pageWarmup?.generation?.();
+  let settledReady = false;
   let resolveReady = () => {};
   /** @type {Promise<void>} */
   const ready = new Promise((resolve) => {
-    resolveReady = () => resolve(undefined);
+    resolveReady = () => {
+      if (!settledReady) {
+        settledReady = true;
+        resumeWarmupIfCurrent(pageWarmup, mountWarmupGen);
+      }
+      resolve(undefined);
+    };
   });
 
   const take = h("button", { type: "button", class: "btn github-pull-stack-take" }, [
@@ -2350,23 +3029,27 @@ export function mountStackPage(container, ctx, mb) {
   // a member's record moves to a new head in the stack's answer, and otherwise at most once a
   // minute as the page polls, and kept for the document with what the Pulls tab and the stack
   // menus read. An SDK without `whenIdle` reads none, and the members draw no readiness.
-  const memberReadiness =
-    typeof mb.whenIdle !== "function"
-      ? null
-      : createRowReadiness({
-          requests,
-          async read(numbers, signal) {
-            const response = await fetch(`${PULL_STATUSES_ROUTE}?numbers=${numbers.join(",")}`, {
-              signal,
-            });
-            return { status: response.status, body: response.ok ? await response.json() : null };
-          },
-          schedule: (callback) => mb.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
-          cancel: (cancel) => /** @type {() => void} */ (cancel)(),
-          isVisible: () => document.visibilityState === "visible",
-          now: () => Date.now(),
-          changed: () => paintMembers(drawnLines),
+  /** @type {ReturnType<typeof createRowReadiness> | null} */
+  let memberReadiness = null;
+  function createMemberReadiness() {
+    if (typeof mb.whenIdle !== "function") {
+      return null;
+    }
+    return createRowReadiness({
+      requests,
+      async read(numbers, signal) {
+        const response = await fetch(`${PULL_STATUSES_ROUTE}?numbers=${numbers.join(",")}`, {
+          signal,
         });
+        return { status: response.status, body: response.ok ? await response.json() : null };
+      },
+      schedule: (callback) => mb.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
+      cancel: (cancel) => /** @type {() => void} */ (cancel)(),
+      isVisible: () => !pageSuspended && document.visibilityState === "visible",
+      now: () => Date.now(),
+      changed: () => paintMembers(drawnLines),
+    });
+  }
   /** The members' lines last drawn, without their readiness. @type {StackMemberLine[] | null} */
   let drawnLines = null;
   /** Each member's record's head in the stack's answer last drawn. @type {Map<number, string | null>} */
@@ -2407,12 +3090,13 @@ export function mountStackPage(container, ctx, mb) {
       knownSource,
     );
     memberReadiness?.refresh(rows, knownSource);
+    const activeReadiness = memberReadiness;
     const lines =
-      given === null || memberReadiness === null
+      given === null || activeReadiness === null
         ? given
         : given.map((line, at) => ({
             ...line,
-            readiness: memberReadiness.readiness(rows[at], knownSource),
+            readiness: activeReadiness.readiness(rows[at], knownSource),
           }));
     const key = JSON.stringify(lines);
     if (key === membersKey) {
@@ -2477,48 +3161,17 @@ export function mountStackPage(container, ctx, mb) {
   }
 
   /**
-   * The row of ages: the tally's badges (`tallyBadge`), then when a member was last opened
-   * and last updated, each in its freshness ink (`pullAge`), held a line tall while the
-   * answer is on its way. Kept while the same, and their ages told again as time passes.
-   *
-   * @param {ReturnType<typeof stackHeader>} model
-   */
-  function paintOpened(model) {
-    const key = JSON.stringify([model.tally, model.ages]);
-    if (key === openedKey && agesNode !== null) {
-      retellAges(mb, agesNode);
-      return;
-    }
-    openedKey = key;
-    tallySlot.replaceChildren(...model.tally.map(tallyBadge));
-    const opened = model.ages?.opened ?? null;
-    const updated = model.ages?.updated ?? null;
-    /** @type {Array<Node | string>} */
-    const ages = [];
-    if (opened !== null) {
-      ages.push("Last opened ", pullAge(mb, opened));
-    }
-    if (updated !== null) {
-      ages.push(ages.length === 0 ? "Last update " : " · Last update ", pullAge(mb, updated));
-    }
-    agesNode =
-      ages.length === 0
-        ? h("div", { class: "github-pull-quiet" }, [" "])
-        : agesLine([...(model.tally.length === 0 ? [] : ["· "]), ...ages]);
-    place(openedRow, [...(model.tally.length === 0 ? [] : [tallySlot]), agesNode, openedStrut]);
-  }
-
-  /**
-   * The author's row: its sentence (`actorSentence`), each actor kept while the same so its
-   * avatar keeps its image, and the freshness note (`showNote`).
+   * Tier 2 (Who & when): the stack's author sentence (`actorSentence`), each actor kept while
+   * the same so its avatar keeps its image, followed by when a member was last opened and
+   * updated (`pullAge`), the offline freshness note (`showNote`), and the chip-height strut.
    *
    * @param {ReturnType<typeof stackHeader>} model
    */
   function paintMeta(model) {
     const sentence = model.sentence;
-    const key = JSON.stringify(sentence);
-    if (key !== metaKey) {
-      metaKey = key;
+    const sentenceKey = JSON.stringify(sentence);
+    if (sentenceKey !== metaKey) {
+      metaKey = sentenceKey;
       meta.details.hidden = sentence === null;
       /** @type {Map<string, HTMLElement>} */
       const kept = new Map();
@@ -2538,19 +3191,48 @@ export function mountStackPage(container, ctx, mb) {
       actorNodes = kept;
       place(meta.details, nodes);
     }
-    showNote(meta, model.note, { sized: true, after: sentence !== null });
+    const opened = model.ages?.opened ?? null;
+    const updated = model.ages?.updated ?? null;
+    const nextAgesKey = JSON.stringify([sentence !== null, opened, updated]);
+    if (nextAgesKey !== agesKey) {
+      agesKey = nextAgesKey;
+      /** @type {Array<Node | string>} */
+      const ages = [];
+      if (opened !== null) {
+        ages.push(`${sentence !== null ? " · " : ""}Last opened `, pullAge(mb, opened));
+      }
+      if (updated !== null) {
+        ages.push(
+          ages.length === 0 ? `${sentence !== null ? " · " : ""}Last update ` : " · Last update ",
+          pullAge(mb, updated),
+        );
+      }
+      agesNodes = agesLine(ages);
+    } else {
+      for (const node of agesNodes) {
+        retellAges(mb, node);
+      }
+    }
+    const hasPrimary = sentence !== null || agesNodes.length > 0;
+    meta.primary.hidden = !hasPrimary;
+    place(meta.primary, [meta.details, ...agesNodes]);
+    showNote(meta, model.note, { sized: true, after: hasPrimary });
+    place(meta.row, [meta.lead, metaStrut]);
   }
 
   /**
-   * The labels row's chips (`labelChip`), the members' labels each once.
+   * Tier 3 (Badges & labels): the state tally badges (`tallyBadge`) and the members' union
+   * labels (`labelChip`) together on one unified wrapping chip row.
    *
    * @param {ReturnType<typeof stackHeader>} model
    */
   function paintLabels(model) {
-    const key = JSON.stringify(model.labels);
+    const key = JSON.stringify([model.tally, model.labels]);
     if (key !== labelsKey) {
       labelsKey = key;
-      labelList.replaceChildren(...(model.labels ?? []).map((label) => labelChip(label)));
+      tallySlot.replaceChildren(...model.tally.map(tallyBadge));
+      const chips = (model.labels ?? []).map((label) => labelChip(label));
+      place(labelList, [...(model.tally.length === 0 ? [] : [tallySlot]), ...chips]);
     }
   }
 
@@ -2743,7 +3425,9 @@ export function mountStackPage(container, ctx, mb) {
     } else if (notices.some((notice) => notice.action === "earlier")) {
       numbered.set("earlier", { element: earlier, run: showEarlierComparison });
     }
-    numberHeaderControls(mb.shortcuts, headerNumbers, numbered, listening.signal);
+    if (!pageSuspended && !sessionAbort.signal.aborted) {
+      numberHeaderControls(mb.shortcuts, headerNumbers, numbered, sessionAbort.signal);
+    }
   }
 
   /**
@@ -2801,7 +3485,6 @@ export function mountStackPage(container, ctx, mb) {
       offline,
     );
     holdCold(model.cold);
-    paintOpened(model);
     paintMeta(model);
     paintMembers(model.members);
     paintMembersCount(model.members?.length ?? null);
@@ -2816,10 +3499,9 @@ export function mountStackPage(container, ctx, mb) {
     /** @type {Record<string, HTMLElement>} */
     const rows = {
       title: titleRow,
-      opened: openedRow,
       meta: meta.row,
-      merge: branchesRow,
       labels: labelsRow,
+      merge: branchesRow,
       status,
       size: sizeRow,
       members: membersRow,
@@ -2905,7 +3587,7 @@ export function mountStackPage(container, ctx, mb) {
   function askMarkdown(comparison, raw, opens = "concise") {
     if (
       listening.signal.aborted ||
-      typeof mb.whenIdle !== "function" ||
+      (typeof mb.whenIdle !== "function" && warmupOf(mb)?.registerWarmup === undefined) ||
       typeof comparison.rendered_route !== "string" ||
       comparison.rendered_route === ""
     ) {
@@ -2920,18 +3602,39 @@ export function mountStackPage(container, ctx, mb) {
     slot.controller?.abort();
     const controller = new AbortController();
     markdownAsked[opens] = { key, controller };
-    const cancel = mb.whenIdle(
-      () => {
-        const view =
-          /** @type {{prefetchMarkdown?: (comparison: object, raw: unknown, signal: AbortSignal, view?: "concise" | "prefer-full") => Promise<void>} | null} */ (
-            mb.getRegisteredView("diff", "diff")
-          );
-        if (!controller.signal.aborted && typeof view?.prefetchMarkdown === "function") {
-          void view.prefetchMarkdown(target, raw, controller.signal, opens).catch(() => {});
-        }
-      },
-      { timeout: PREFETCH_IDLE_TIMEOUT_MS },
-    );
+    const runPrefetch = (/** @type {AbortSignal | undefined} */ warmSignal) => {
+      if (warmSignal?.aborted || controller.signal.aborted) {
+        return;
+      }
+      const onWarmAbort = () => controller.abort();
+      warmSignal?.addEventListener("abort", onWarmAbort, { once: true });
+      const view =
+        /** @type {{prefetchMarkdown?: (comparison: object, raw: unknown, signal: AbortSignal, view?: "concise" | "prefer-full") => Promise<void>} | null} */ (
+          mb.getRegisteredView("diff", "diff")
+        );
+      if (typeof view?.prefetchMarkdown !== "function") {
+        warmSignal?.removeEventListener("abort", onWarmAbort);
+        return;
+      }
+      return Promise.resolve(view.prefetchMarkdown(target, raw, controller.signal, opens))
+        .catch(() => {})
+        .finally(() => {
+          warmSignal?.removeEventListener("abort", onWarmAbort);
+        });
+    };
+    const warmup = warmupOf(mb);
+    const cancel =
+      typeof warmup?.registerWarmup === "function"
+        ? warmup.registerWarmup(
+            "T3",
+            `stack:${number}:md:${opens}`,
+            ({ signal: s }) => runPrefetch(s),
+            {
+              scope: `stack:${number}`,
+              timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
+            },
+          )
+        : mb.whenIdle(() => void runPrefetch(undefined), { timeout: PREFETCH_IDLE_TIMEOUT_MS });
     controller.signal.addEventListener("abort", () => cancel(), { once: true });
   }
 
@@ -3000,35 +3703,43 @@ export function mountStackPage(container, ctx, mb) {
       askMarkdown(comparison, kept, "prefer-full");
       return;
     }
-    if (docsPrefetch.key === key || typeof mb.whenIdle !== "function") {
+    const warmup = warmupOf(mb);
+    if (
+      docsPrefetch.key === key ||
+      (typeof warmup?.registerWarmup !== "function" && typeof mb.whenIdle !== "function")
+    ) {
       return;
     }
     docsPrefetch.cancel?.();
     const prefetchView =
       /** @type {{prefetch: (comparison: any, signal: AbortSignal) => Promise<unknown>}} */ (view);
-    const cancel = mb.whenIdle(
-      () => {
-        if (docsPrefetch.key === key) {
-          docsPrefetch.cancel = null;
-        }
-        if (listening.signal.aborted) {
-          return;
-        }
-        void readComparison(prefetchView, comparison, DOCS_GROUP).then(
-          (raw) => {
-            if (!listening.signal.aborted) {
-              askMarkdown(comparison, raw, "prefer-full");
-            }
-          },
-          () => {
-            if (docsPrefetch.key === key) {
-              docsPrefetch = { key: "", cancel: null };
-            }
-          },
-        );
-      },
-      { timeout: PREFETCH_IDLE_TIMEOUT_MS },
-    );
+    const runDocs = (/** @type {AbortSignal | undefined} */ warmSignal) => {
+      if (docsPrefetch.key === key) {
+        docsPrefetch.cancel = null;
+      }
+      if (listening.signal.aborted || warmSignal?.aborted) {
+        return;
+      }
+      return readComparison(prefetchView, comparison, DOCS_GROUP).then(
+        (raw) => {
+          if (!listening.signal.aborted && !warmSignal?.aborted) {
+            askMarkdown(comparison, raw, "prefer-full");
+          }
+        },
+        () => {
+          if (docsPrefetch.key === key) {
+            docsPrefetch = { key: "", cancel: null };
+          }
+        },
+      );
+    };
+    const cancel =
+      typeof warmup?.registerWarmup === "function"
+        ? warmup.registerWarmup("T3", `stack:${number}:docs`, ({ signal: s }) => runDocs(s), {
+            scope: `stack:${number}`,
+            timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
+          })
+        : mb.whenIdle(() => void runDocs(undefined), { timeout: PREFETCH_IDLE_TIMEOUT_MS });
     docsPrefetch = { key, cancel };
   }
 
@@ -3195,6 +3906,9 @@ export function mountStackPage(container, ctx, mb) {
       }
       summary.handle?.dispose();
       summary = { ...summary, handle: mounted, files: manifestFiles(raw) };
+      if (pageSuspended) {
+        mounted.suspend?.();
+      }
       summaryRow.replaceChildren(...stage.childNodes);
       paintSize();
     } catch {
@@ -3210,22 +3924,6 @@ export function mountStackPage(container, ctx, mb) {
     tabBar.append(anchor);
     return { id, anchor };
   });
-  // The tab keys a pull request's page gives its own tabs: Guided Review's R, Docs's D, and
-  // Changes's G, Changes being the pull request's `files` tab.
-  attachTabKeys(
-    mb.shortcuts,
-    tabLinks.map(({ id, anchor }) => ({ id: id === "changes" ? "files" : id, link: anchor })),
-    (id) => {
-      // A hidden tab's key does nothing, as its link offers nothing; the shell lands the
-      // page on the tab, as a press of its link does.
-      const next = id === "files" ? "changes" : id;
-      if (!tabLinks.some((entry) => entry.id === next && entry.anchor.hidden)) {
-        open({ number, tab: next, stack: true });
-      }
-    },
-    listening.signal,
-    "stack",
-  );
 
   function paintTabs() {
     for (const { id, anchor } of tabLinks) {
@@ -3247,6 +3945,22 @@ export function mountStackPage(container, ctx, mb) {
    */
   async function fetchStack(method, route, options) {
     const generation = connectionGeneration;
+    if (method === "GET" && route === `${STACK_ROUTE}?number=${number}` && !options.etag) {
+      const pendingJoin = joinInflightStack(number, options.signal);
+      if (pendingJoin !== null) {
+        const joined = await pendingJoin;
+        if (joined !== null) {
+          const cached = documentStacks.get(number);
+          if (cached?.fromPrefetch === true) {
+            documentStacks.set(number, { ...cached, fromPrefetch: false });
+          }
+          if (generation === connectionGeneration && globalThis.navigator?.onLine !== false) {
+            activityConfirmed = true;
+          }
+          return joined;
+        }
+      }
+    }
     /** @type {Record<string, string>} */
     const headers = {};
     if (method === "GET" && options.etag) {
@@ -3285,6 +3999,9 @@ export function mountStackPage(container, ctx, mb) {
     earlierProbeToken += 1;
     const prev = shown.drawn?.key ?? null;
     shown = bodyTaken(shown, envelope);
+    if (shown.drawn?.key !== prev) {
+      disposeStaleSlots(shown.drawn?.key ?? null);
+    }
     paintHeader();
     void paintBody();
     if (shown.drawn?.key !== prev && controller.reading()) {
@@ -3386,30 +4103,33 @@ export function mountStackPage(container, ctx, mb) {
     }
   }
 
-  /** Capture focus inside the diff body before a replacement so surviving files keep focus. */
+  /** Capture focus inside the active diff slot before a replacement so surviving files keep focus. */
   function captureDiffFocus() {
+    const slot = activeSlot();
+    const root = slot?.host ?? body;
     const active = document.activeElement;
     if (
       active === null ||
       active === undefined ||
       active === document.body ||
-      !body.contains?.(active)
+      !root.contains?.(active)
     ) {
       return null;
     }
     const section = typeof active.closest === "function" ? active.closest(".diff-file") : null;
-    const file = section !== null ? (handle?.pathForSection?.(section) ?? null) : null;
+    const file = section !== null ? (slot?.handle?.pathForSection?.(section) ?? null) : null;
     return { file };
   }
 
   /**
    * Restore focus inside the settled replacement diff when the reader did not move focus
-   * outside the body during the load.
+   * outside the active slot during the load.
    *
    * @param {{file: string | null} | null} saved
    * @param {HTMLElement} host
+   * @param {StackSlotHandle | null} slotHandle
    */
-  function restoreDiffFocus(saved, host) {
+  function restoreDiffFocus(saved, host, slotHandle) {
     if (saved === null) {
       return;
     }
@@ -3422,7 +4142,7 @@ export function mountStackPage(container, ctx, mb) {
     ) {
       return;
     }
-    const section = saved.file !== null ? (handle?.sectionForPath?.(saved.file) ?? null) : null;
+    const section = saved.file !== null ? (slotHandle?.sectionForPath?.(saved.file) ?? null) : null;
     const selector =
       "button:not([disabled]), a[href], summary, input:not([disabled]), [tabindex]:not([tabindex='-1'])";
     const target =
@@ -3442,17 +4162,88 @@ export function mountStackPage(container, ctx, mb) {
     return controller.retry();
   }
 
-  function disposeBody() {
-    // The guide's notes take their links' cards with them (`linkNote`), and the one up on
-    // any of them.
-    for (const prose of body.querySelectorAll(".kpress-prose")) {
-      if (noteProses.has(prose)) {
-        mb.disposePreviews(prose);
+  /** Dispose one sub-tab slot and clear its DOM. @param {StackSubTabId} id */
+  function disposeSlot(id) {
+    const slot = slots.get(id);
+    if (slot === undefined) {
+      return;
+    }
+    slot.renderAbort?.abort();
+    slot.renderAbort = null;
+    if (id === "guided") {
+      for (const prose of slot.host.querySelectorAll(".kpress-prose")) {
+        disposeNoteDiagrams(prose);
+        if (noteProses.has(prose)) {
+          mb.disposePreviews(prose);
+        }
+      }
+      guidedView = null;
+    }
+    slot.mountClaim.invalidate();
+    slot.handle = null;
+    slot.mounted = false;
+    slot.dirty = true;
+    slot.suspended = false;
+    slot.themeDirty = false;
+    slot.comparisonKey = null;
+    slot.renderedKey = null;
+    slot.host.replaceChildren();
+  }
+
+  /** Dispose any mounted slot whose comparison no longer matches *currentKey*.
+   * Captures scroll place and focus before disposing an active diff slot so comparison
+   * updates (auto-follow or Show the new comparison) restore the reader's place.
+   * @param {string | null} currentKey
+   */
+  function disposeStaleSlots(currentKey) {
+    for (const [id, slot] of slots) {
+      if (slot.comparisonKey !== null && slot.comparisonKey !== currentKey) {
+        if (id === "guided" && guidedView !== null) {
+          preservedGuideStep = guidedView.currentStep();
+        } else if (
+          !pageSuspended &&
+          id === activeSlotId &&
+          (id === "changes" || id === "docs") &&
+          slot.handle !== null
+        ) {
+          scrollPlace?.keeper.holdThrough(true);
+          keptThrough = scrollPlace !== null;
+          preservedFocus = captureDiffFocus();
+        }
+        disposeSlot(id);
       }
     }
-    bodyMount.invalidate();
-    handle = null;
-    guidedView = null;
+  }
+
+  function disposeAllSlots() {
+    if (activeSlotId !== null) {
+      const outgoing = slots.get(activeSlotId);
+      if (outgoing !== undefined) {
+        suspendSlot(outgoing);
+      }
+      activeSlotId = null;
+    }
+    for (const id of [...slots.keys()]) {
+      disposeSlot(id);
+      slots.get(id)?.host.remove();
+    }
+    slots.clear();
+  }
+
+  function removeDirectBodyNotices() {
+    bodyNotices.clear();
+    bodyProgress.remove();
+    for (const child of [...body.childNodes]) {
+      const el = /** @type {HTMLElement} */ (child);
+      const isSubTab =
+        typeof el.classList?.contains === "function"
+          ? el.classList.contains("github-pull-subtab")
+          : el.getAttribute?.("data-subtab") !== null;
+      if (!isSubTab) {
+        el.remove();
+      }
+    }
+    announceNotices();
   }
 
   /**
@@ -3466,12 +4257,13 @@ export function mountStackPage(container, ctx, mb) {
    * of the member that carries the guide, and marked as a description's are.
    *
    * @param {StackComparison} comparison
+   * @param {HTMLElement} slotHost
    * @param {() => boolean} owns Whether the body still shows what this was drawn for.
    * @param {number} [initialStep] The step to preserve across compatible comparison updates.
    * @returns {Promise<ReturnType<import("./guided-review.js").mountGuidedReview> | null>} The
    *   guide's view, which the caller tells the guide's revision, or null when the body moved on.
    */
-  async function paintGuided(comparison, owns, initialStep = 1) {
+  async function paintGuided(comparison, slotHost, owns, initialStep = 1) {
     /** @type {import("./guided-review.js").GuideSubject} */
     const subject = {
       kind: "stack",
@@ -3498,7 +4290,7 @@ export function mountStackPage(container, ctx, mb) {
         ),
       ],
     );
-    body.replaceChildren(host);
+    slotHost.replaceChildren(host);
     const { mountGuidedReview } = await import("./guided-review.js");
     if (!owns()) {
       return null;
@@ -3604,11 +4396,15 @@ export function mountStackPage(container, ctx, mb) {
           );
           noteProses.set(prose, comparison);
           linkNote(prose, noteText(comparison));
+          drawNoteDiagrams(prose);
           return prose;
         };
       },
       // A note the guide lets go, its step left for another, takes its links' cards with it.
-      releaseProse: (prose) => mb.disposePreviews(prose),
+      releaseProse: (prose) => {
+        disposeNoteDiagrams(prose);
+        mb.disposePreviews(prose);
+      },
       refusalNote: textRefusalNote,
       // The comparison drawn has moved, and may be gone: the stack is read now, so the
       // page draws its own comparison in its place or offers it (`answerAction`).
@@ -3640,6 +4436,9 @@ export function mountStackPage(container, ctx, mb) {
   let guideAhead = "";
   /** @type {(() => void) | null} */
   let cancelGuideAhead = null;
+  let counterpartsAheadKey = "";
+  /** @type {(() => void) | null} */
+  let cancelCounterpartsAhead = null;
 
   /**
    * Read the guide ahead of the reader: while Docs or Changes shows a comparison and the
@@ -3666,17 +4465,73 @@ export function mountStackPage(container, ctx, mb) {
       number,
       at: { left: drawn.left, right: drawn.right, key: drawn.key },
     };
-    cancelGuideAhead = mb.whenIdle(
-      () => {
-        cancelGuideAhead = null;
-        if (listening.signal.aborted) {
+    const runGuide = async (/** @type {AbortSignal | undefined} */ warmSignal) => {
+      cancelGuideAhead = null;
+      if (listening.signal.aborted || warmSignal?.aborted) {
+        return;
+      }
+      guideReads.prefetch(guideAsks(subject), 1, revision, false);
+      await import("./guided-review.js").catch(() => {});
+    };
+    const warmup = warmupOf(mb);
+    cancelGuideAhead =
+      typeof warmup?.registerWarmup === "function"
+        ? warmup.registerWarmup("T3", `stack:${number}:guide`, ({ signal: s }) => runGuide(s), {
+            scope: `stack:${number}`,
+            timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
+          })
+        : mb.whenIdle(() => void runGuide(undefined), { timeout: PREFETCH_IDLE_TIMEOUT_MS });
+  }
+
+  /** Warm sibling stack tab counterparts in T3 idle time so tab switches never refetch counterpart. */
+  function warmSiblingCounterparts() {
+    if (listening.signal.aborted || pageSuspended || typeof mb.prefetchCounterpart !== "function") {
+      return;
+    }
+    /** @type {string[]} */
+    const pages = [];
+    if (guide !== null && tab !== "guided") {
+      pages.push(`/stack/${number}/guided`);
+    }
+    if (docsChanged !== false && tab !== "docs") {
+      pages.push(`/stack/${number}/docs`);
+    }
+    if (tab !== "changes") {
+      pages.push(`/stack/${number}/changes`);
+    }
+    const key = pages.join("|");
+    if (key === "" || key === counterpartsAheadKey) {
+      return;
+    }
+    counterpartsAheadKey = key;
+    cancelCounterpartsAhead?.();
+    const run = async (/** @type {AbortSignal | undefined} */ warmSignal) => {
+      cancelCounterpartsAhead = null;
+      for (const page of pages) {
+        if (listening.signal.aborted || pageSuspended || warmSignal?.aborted) {
           return;
         }
-        guideReads.prefetch(guideAsks(subject), 1, revision, false);
-        void import("./guided-review.js").catch(() => {});
-      },
-      { timeout: PREFETCH_IDLE_TIMEOUT_MS },
-    );
+        await Promise.resolve(mb.prefetchCounterpart?.(page)).catch(() => {});
+      }
+    };
+    const warmup = warmupOf(mb);
+    if (typeof warmup?.registerWarmup === "function") {
+      cancelCounterpartsAhead = warmup.registerWarmup(
+        "T3",
+        `stack:${number}:counterparts`,
+        ({ signal: s }) => run(s),
+        { scope: `stack:${number}`, timeoutMs: PREFETCH_IDLE_TIMEOUT_MS },
+      );
+    } else if (typeof mb.whenIdle === "function") {
+      const ac = new AbortController();
+      const cancelIdle = mb.whenIdle(() => void run(ac.signal), {
+        timeout: PREFETCH_IDLE_TIMEOUT_MS,
+      });
+      cancelCounterpartsAhead = () => {
+        ac.abort();
+        cancelIdle();
+      };
+    }
   }
 
   /**
@@ -3688,15 +4543,35 @@ export function mountStackPage(container, ctx, mb) {
    *
    * @param {"docs" | "changes"} which
    * @param {StackComparison} comparison
+   * @param {HTMLElement} slotHost
    * @param {() => boolean} owns
-   * @param {(mounted: {dispose?: () => void, scrollToFile?: (path: string) => unknown} | null) => boolean} adopt
+   * @param {(mounted: StackSlotHandle | null) => boolean} adopt
    * @param {() => Promise<void>} retryMount
-   * @param {(host: HTMLElement) => void} [onSettled]
+   * @param {(host: HTMLElement, mounted: StackSlotHandle | null) => void} [onSettled]
+   * @param {AbortSignal} [renderSignal]
    */
-  async function paintDiff(which, comparison, owns, adopt, retryMount, onSettled) {
-    const held = holdDiff(body);
-    const { host, loading } = held;
+  async function paintDiff(
+    which,
+    comparison,
+    slotHost,
+    owns,
+    adopt,
+    retryMount,
+    onSettled,
+    renderSignal = listening.signal,
+  ) {
     const docs = which === "docs";
+    const held = holdDiff(slotHost, {
+      inHand:
+        documentComparisons.held(
+          comparisonKey(
+            docs
+              ? { ...diffComparison(comparison), group: DOCS_GROUP }
+              : diffComparison(comparison),
+          ),
+        ) !== undefined,
+    });
+    const { host, loading } = held;
     /** A view the diff drew and the page has not adopted yet, which a failure disposes.
      * @type {{dispose?: () => void} | null} */
     let unadopted = null;
@@ -3706,7 +4581,7 @@ export function mountStackPage(container, ctx, mb) {
     try {
       await mb.ensureKindAssets("diff");
       const view = /** @type {any} */ (mb.getRegisteredView("diff", "diff"));
-      if (!owns()) {
+      if (!owns() || renderSignal.aborted) {
         return;
       }
       if (!view) {
@@ -3728,7 +4603,7 @@ export function mountStackPage(container, ctx, mb) {
         typeof view.prefetch !== "function"
           ? undefined
           : await readComparison(view, comparison, docs ? DOCS_GROUP : null).catch(() => undefined);
-      if (!owns()) {
+      if (!owns() || renderSignal.aborted) {
         return;
       }
       held.hold();
@@ -3736,7 +4611,7 @@ export function mountStackPage(container, ctx, mb) {
       const mounted = await view.render(
         host,
         diffDrawing(which, comparison, {
-          signal: listening.signal,
+          signal: renderSignal,
           ...(raw === undefined ? {} : { raw }),
           ...(docs
             ? {
@@ -3752,10 +4627,13 @@ export function mountStackPage(container, ctx, mb) {
               }),
         }),
       );
-      if (!owns()) {
+      if (!owns() || renderSignal.aborted) {
         loading.remove();
         mounted?.dispose?.();
         return;
+      }
+      if (pageSuspended) {
+        mounted?.suspend?.();
       }
       unadopted = mounted;
       if (emptied) {
@@ -3779,7 +4657,7 @@ export function mountStackPage(container, ctx, mb) {
       await held.firstScreen(mounted);
       if (owns()) {
         held.release();
-        onSettled?.(host);
+        onSettled?.(host, mounted);
       } else {
         loading.remove();
       }
@@ -3829,6 +4707,22 @@ export function mountStackPage(container, ctx, mb) {
     }
   }
 
+  function syncGuidedRevision() {
+    if (guidedView === null) {
+      return;
+    }
+    const current = drawnCurrent(shown, envelope);
+    if (current === true) {
+      guidedView.behind(null);
+      if (guide !== null) {
+        guideRead = guide.revision;
+        guidedView.show(guide.revision, false);
+      }
+    } else if (current === false) {
+      guidedView.behind(guideRead);
+    }
+  }
+
   async function paintBody() {
     const plan = bodyPlan(
       shown,
@@ -3837,11 +4731,25 @@ export function mountStackPage(container, ctx, mb) {
       failed,
       globalThis.navigator?.onLine !== false && activityConfirmed && error === null,
     );
-    shown = plan.body;
     const action = plan.action;
+    if (pageSuspended) {
+      if (shown.drawn !== null) {
+        disposeStaleSlots(shown.drawn.key);
+      }
+      if (action.do === "mount") {
+        const targetSlot = slots.get(action.tab);
+        if (targetSlot !== undefined && targetSlot.comparisonKey !== action.comparison.key) {
+          targetSlot.dirty = true;
+        }
+      }
+      return;
+    }
+    shown = plan.body;
     body.classList.toggle("page-reading-column", bodyInColumn(shown, tab));
     readGuideAhead();
+    warmSiblingCounterparts();
     if (shown.drawn !== null) {
+      disposeStaleSlots(shown.drawn.key);
       void showSummary(shown.drawn);
     }
     if (action.do === "keep") {
@@ -3850,36 +4758,46 @@ export function mountStackPage(container, ctx, mb) {
       // new comparison is offered, not swapped in: until the reader takes it, the guide
       // stays as it was read at the drawn one, as Docs and Changes stay, and a guide its
       // carrier's move changed is not read there (`behind` in guided-review.js).
-      const current = drawnCurrent(shown, envelope);
-      if (current === true) {
-        guidedView?.behind(null);
-        if (guide !== null) {
-          guideRead = guide.revision;
-          guidedView?.show(guide.revision, false);
-        }
-      } else if (current === false) {
-        guidedView?.behind(guideRead);
-      }
+      syncGuidedRevision();
       return;
     }
     if (action.do === "wait") {
       return;
     }
     if (action.do === "scroll") {
-      handle?.scrollToFile?.(action.file);
+      slots.get("changes")?.handle?.scrollToFile?.(action.file);
       return;
     }
     if (action.do === "notice") {
       preservedTab = null;
       preservedGuideStep = 1;
       clearHold();
-      disposeBody();
+      disposeAllSlots();
       paintNotices(body, action.notices, bodyNotices, action.pending ? bodyProgress : null);
       return;
     }
-    bodyNotices.clear();
-    announceNotices();
+    removeDirectBodyNotices();
     const key = action.key;
+    const { slot } = activateSlot(action.tab);
+
+    // 0-rebuild sibling retention hit: same comparison already mounted cleanly in this slot.
+    if (
+      slot.mounted &&
+      !slot.dirty &&
+      slot.comparisonKey === action.comparison.key &&
+      slot.handle !== null
+    ) {
+      preservedTab = action.tab;
+      clearHold();
+      resumeSlot(slot);
+      const done = bodyMounted(shown, key);
+      shown = done.body;
+      if (action.tab !== "guided" && done.scroll !== null) {
+        slot.handle.scrollToFile?.(done.scroll);
+      }
+      return;
+    }
+
     if (action.tab === "guided") {
       if (guidedView !== null) {
         preservedGuideStep = guidedView.currentStep();
@@ -3890,37 +4808,48 @@ export function mountStackPage(container, ctx, mb) {
     } else {
       preservedGuideStep = 1;
       if (preservedTab === action.tab) {
-        scrollPlace?.keeper.holdThrough(handle !== null);
-        keptThrough = scrollPlace !== null;
-        preservedFocus = captureDiffFocus();
+        if (!keptThrough && slot.handle !== null) {
+          scrollPlace?.keeper.holdThrough(true);
+          keptThrough = scrollPlace !== null;
+          preservedFocus = captureDiffFocus();
+        }
       } else {
         clearHold();
       }
     }
     preservedTab = action.tab;
     if (action.tab === "guided") {
-      disposeBody();
+      disposeSlot("guided");
       const carried = guide;
       if (carried === null) {
         return;
       }
-      const claim = bodyMount.claim();
-      const owns = () => !listening.signal.aborted && bodyMount.isCurrent(claim);
-      /** @param {{dispose?: () => void} | null} mounted */
+      const claim = slot.mountClaim.claim();
+      const owns = () => !listening.signal.aborted && slot.mountClaim.isCurrent(claim);
+      /** @param {StackSlotHandle | null} mounted */
       const adoptGuided = (mounted) => {
         if (listening.signal.aborted) {
-          bodyMount.invalidate();
+          slot.mountClaim.invalidate();
         }
-        if (!bodyMount.commit(claim, mounted)) {
+        if (!slot.mountClaim.commit(claim, mounted)) {
           return false;
         }
-        handle = mounted;
+        slot.handle = mounted;
+        slot.mounted = true;
+        slot.dirty = false;
+        slot.themeDirty = false;
+        slot.suspended = activeSlotId !== "guided" || pageSuspended;
+        slot.comparisonKey = action.comparison.key;
+        slot.renderedKey = key;
         const done = bodyMounted(shown, key);
         shown = done.body;
+        if (slot.suspended) {
+          mounted?.suspend?.();
+        }
         return true;
       };
       try {
-        const view = await paintGuided(action.comparison, owns, preservedGuideStep);
+        const view = await paintGuided(action.comparison, slot.host, owns, preservedGuideStep);
         if (view !== null && adoptGuided(view)) {
           guidedView = view;
           // An answer that came while the guide was imported may name a newer revision,
@@ -3945,9 +4874,9 @@ export function mountStackPage(container, ctx, mb) {
               doc: document,
             });
             row.firstElementChild?.classList.add("github-pull-notice");
-            body.replaceChildren(row);
+            slot.host.replaceChildren(row);
           } else {
-            body.replaceChildren(
+            slot.host.replaceChildren(
               h(
                 "div",
                 { class: "notice github-pull-notice", "data-severity": "error", role: "alert" },
@@ -3961,41 +4890,84 @@ export function mountStackPage(container, ctx, mb) {
     }
     const diffTab = action.tab;
     const diffComparisonTarget = action.comparison;
-    /** Issue a fresh mount claim for this diff attempt or an explicit Retry. */
+    /** Issue a fresh mount claim for this diff attempt or an explicit Retry.
+     * @returns {Promise<void>}
+     */
     const runDiffMount = () => {
-      disposeBody();
-      const claim = bodyMount.claim();
-      const owns = () => !listening.signal.aborted && bodyMount.isCurrent(claim);
-      /** @param {{dispose?: () => void, scrollToFile?: (path: string) => unknown} | null} mounted */
+      disposeSlot(diffTab);
+      const renderAbort = new AbortController();
+      slot.renderAbort = renderAbort;
+      const onListenAbort = () => renderAbort.abort();
+      listening.signal.addEventListener("abort", onListenAbort, { once: true });
+      const claim = slot.mountClaim.claim();
+      const owns = () =>
+        !listening.signal.aborted &&
+        !renderAbort.signal.aborted &&
+        slot.mountClaim.isCurrent(claim);
+      /** @param {StackSlotHandle | null} mounted */
       const adopt = (mounted) => {
-        if (listening.signal.aborted) {
-          bodyMount.invalidate();
+        if (listening.signal.aborted || renderAbort.signal.aborted) {
+          slot.mountClaim.invalidate();
         }
-        if (!bodyMount.commit(claim, mounted)) {
+        if (!slot.mountClaim.commit(claim, mounted)) {
           return false;
         }
-        handle = mounted;
+        slot.handle = mounted;
+        slot.mounted = true;
+        slot.dirty = false;
+        slot.themeDirty = false;
+        slot.comparisonKey = diffComparisonTarget.key;
+        slot.renderedKey = key;
         const done = bodyMounted(shown, key);
         shown = done.body;
-        if (done.scroll !== null) {
-          if (keptThrough) {
-            clearHold();
+        if (activeSlotId === diffTab && !pageSuspended) {
+          slot.suspended = false;
+          if (done.scroll !== null) {
+            if (keptThrough) {
+              clearHold();
+            }
+            mounted?.scrollToFile?.(done.scroll);
+          } else if (keptThrough) {
+            scrollPlace?.keeper.contentChanged();
           }
-          handle?.scrollToFile?.(done.scroll);
-        } else if (keptThrough) {
-          scrollPlace?.keeper.contentChanged();
+        } else {
+          slot.suspended = true;
+          if (!pageSuspended) {
+            mounted?.suspend?.();
+          }
         }
         return true;
       };
-      return paintDiff(diffTab, diffComparisonTarget, owns, adopt, runDiffMount, (host) => {
-        if (keptThrough) {
-          scrollPlace?.keeper.contentChanged();
-          keptThrough = false;
-        }
-        if (preservedFocus !== null) {
-          const saved = preservedFocus;
-          preservedFocus = null;
-          restoreDiffFocus(saved, host);
+      return paintDiff(
+        diffTab,
+        diffComparisonTarget,
+        slot.host,
+        owns,
+        adopt,
+        () => {
+          if (!listening.signal.aborted && !pageSuspended && activeSlotId === diffTab) {
+            return runDiffMount();
+          }
+          return Promise.resolve();
+        },
+        (host, mounted) => {
+          if (activeSlotId === diffTab && !pageSuspended) {
+            if (keptThrough) {
+              scrollPlace?.keeper.contentChanged();
+              keptThrough = false;
+            }
+            if (preservedFocus !== null) {
+              const saved = preservedFocus;
+              preservedFocus = null;
+              restoreDiffFocus(saved, host, mounted);
+            }
+          }
+        },
+        renderAbort.signal,
+      ).finally(() => {
+        listening.signal.removeEventListener("abort", onListenAbort);
+        if (slot.renderAbort === renderAbort) {
+          slot.renderAbort = null;
         }
       });
     };
@@ -4055,8 +5027,10 @@ export function mountStackPage(container, ctx, mb) {
     });
   }
 
-  const releaseHealth =
-    mb.objects?.registerHealthProvider?.("github-stack", stackHealthSnapshot) ?? (() => {});
+  /** @type {() => void} */
+  let releaseHealth = () => {};
+  /** @type {ReturnType<typeof watchStacks> | null} */
+  let stacks = null;
 
   /** @type {Set<() => void>} */
   const refreshDetailListeners = new Set();
@@ -4064,48 +5038,26 @@ export function mountStackPage(container, ctx, mb) {
     {
       requests,
       savedData: mb.savedGitHubData,
+      keep: documentStacks,
       request: fetchStack,
       schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
       cancel: (timer) => window.clearTimeout(/** @type {number} */ (timer)),
       now: () => Date.now(),
-      isVisible: () => document.visibilityState === "visible",
+      isVisible: () => !pageSuspended && document.visibilityState === "visible",
       isOnline: () => !isOffline(),
       since: () => shown.drawn?.key ?? null,
       render(model) {
         applyModel(model, (body, env, fail, since) => bodyAnswered(body, env, fail, { since }));
       },
     },
-    { number },
+    { number, initial: initialStack },
   );
-  // The stack as the Pulls tab knows it, which the first paint lists its members from; told
-  // synchronously, so the first paint below has it.
-  const stacks = watchStacks(
-    (index) => {
-      known = knownStack(index, number);
-      knownSource = index.source;
-      if (!listening.signal.aborted) {
-        paintHeader();
-      }
-    },
-    true,
-    false,
-    requests,
-  );
-  paintHeader();
-  paintTabs();
-  void paintBody();
-  void controller.start().finally(resolveReady);
-  const onVisible = () => {
-    if (document.visibilityState === "visible") {
-      void controller.start();
-    }
-  };
-  document.addEventListener("visibilitychange", onVisible, { signal: listening.signal });
+
   // The browser's network came or went: the freshness note says "Offline" while a member's
   // record is behind and none can be refreshed, as a pull request's page does. The
   // browserless sessions' window has no event target; a browser's always does.
   const handleStackConnectivity = (/** @type {boolean} */ nowOnline) => {
-    if (!listening.signal.aborted) {
+    if (!listening.signal.aborted && !pageSuspended) {
       connectionGeneration += 1;
       activityConfirmed = false;
       paintHeader();
@@ -4116,7 +5068,13 @@ export function mountStackPage(container, ctx, mb) {
           docsFor = "";
         }
         void resumed.then(() => {
-          if (!listening.signal.aborted && !isOffline() && activityConfirmed && error === null) {
+          if (
+            !listening.signal.aborted &&
+            !pageSuspended &&
+            !isOffline() &&
+            activityConfirmed &&
+            error === null
+          ) {
             paintHeader();
             void paintBody();
           }
@@ -4124,25 +5082,88 @@ export function mountStackPage(container, ctx, mb) {
       }
     }
   };
-  for (const type of ["online", "offline"]) {
-    window.addEventListener?.(
-      type,
-      () => {
-        handleStackConnectivity(type === "online" && !isOffline());
+
+  /**
+   * Attach active-session shortcuts, health provider, listeners, stack watcher, member
+   * readiness, and `keepPlace`. Called on initial mount and on `resume()`.
+   */
+  function attachActiveSession() {
+    sessionAbort.abort();
+    sessionAbort = new AbortController();
+    const { signal } = sessionAbort;
+    // The tab keys a pull request's page gives its own tabs: Guided Review's R, Docs's D, and
+    // Changes's G, Changes being the pull request's `files` tab.
+    attachTabKeys(
+      mb.shortcuts,
+      tabLinks.map(({ id, anchor }) => ({ id: id === "changes" ? "files" : id, link: anchor })),
+      (id) => {
+        // A hidden tab's key does nothing, as its link offers nothing; the shell lands the
+        // page on the tab, as a press of its link does.
+        const next = id === "files" ? "changes" : id;
+        if (!tabLinks.some((entry) => entry.id === next && entry.anchor.hidden)) {
+          open({ number, tab: next, stack: true });
+        }
       },
-      { signal: listening.signal },
+      signal,
+      "stack",
+    );
+    releaseHealth();
+    releaseHealth =
+      mb.objects?.registerHealthProvider?.("github-stack", stackHealthSnapshot) ?? (() => {});
+    attachScrollPlace();
+    memberReadiness?.dispose();
+    memberReadiness = createMemberReadiness();
+    stacks?.dispose();
+    // The stack as the Pulls tab knows it, which the first paint lists its members from; told
+    // synchronously, so the first paint below has it.
+    stacks = watchStacks(
+      (index) => {
+        known = knownStack(index, number);
+        knownSource = index.source;
+        if (!listening.signal.aborted && !pageSuspended) {
+          paintHeader();
+        }
+      },
+      true,
+      false,
+      requests,
+    );
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void controller.start();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible, { signal });
+    for (const type of ["online", "offline"]) {
+      window.addEventListener?.(
+        type,
+        () => {
+          handleStackConnectivity(type === "online" && !isOffline());
+        },
+        { signal },
+      );
+    }
+    window.addEventListener?.(
+      "metabrowser:connectivity",
+      () => {
+        handleStackConnectivity(!isOffline());
+      },
+      { signal },
     );
   }
-  window.addEventListener?.(
-    "metabrowser:connectivity",
-    () => {
-      handleStackConnectivity(!isOffline());
-    },
-    { signal: listening.signal },
-  );
+
+  attachActiveSession();
+  if (initialStack !== null) {
+    shown = bodyAnswered(shown, initialStack.envelope, failed, { since: null });
+  }
+  paintHeader();
+  paintTabs();
+  void paintBody();
+  void controller.start({ skipIfFresh: initialStack !== null }).finally(resolveReady);
 
   /** @param {string} next */
   function setTab(next) {
+    const tabGen = pageWarmup?.generation?.();
     const before = tab;
     routeTab = next;
     tab = shownTab(next, envelope, guide);
@@ -4151,7 +5172,9 @@ export function mountStackPage(container, ctx, mb) {
     }
     shown = bodyOpened(shown, "");
     paintTabs();
-    void paintBody();
+    void paintBody().finally(() => {
+      resumeWarmupIfCurrent(pageWarmup, tabGen);
+    });
   }
 
   /** @param {string} path */
@@ -4166,21 +5189,245 @@ export function mountStackPage(container, ctx, mb) {
     void paintBody();
   }
 
-  function stop() {
-    listening.abort();
+  function stopActiveSession() {
+    sessionAbort.abort();
+    headerNumbers.clear();
     releaseHealth();
+    releaseHealth = () => {};
     earlierProbeToken += 1;
     scrollPlace?.dispose();
+    scrollPlace = null;
     cancelGuideAhead?.();
     cancelGuideAhead = null;
+    guideAhead = "";
+    cancelCounterpartsAhead?.();
+    cancelCounterpartsAhead = null;
+    counterpartsAheadKey = "";
     docsPrefetch.cancel?.();
     docsPrefetch = { key: "", cancel: null };
     markdownAsked.concise.controller?.abort();
+    markdownAsked.concise = { key: "", controller: null };
     markdownAsked["prefer-full"].controller?.abort();
+    markdownAsked["prefer-full"] = { key: "", controller: null };
+    warmupOf(mb)?.cancelScope?.(`stack:${number}`);
+    controller.pause();
+    stacks?.dispose();
+    stacks = null;
+    memberReadiness?.dispose();
+    memberReadiness = null;
+  }
+
+  /** Reversible surface suspension preserving mounted sibling sub-tab DOM trees. */
+  function suspend() {
+    if (disposed || pageSuspended) {
+      return;
+    }
+    pageSuspended = true;
+    stopActiveSession();
+    summary.handle?.suspend?.();
+    const current = activeSlot();
+    if (current !== null) {
+      suspendSlot(current);
+    }
+  }
+
+  /**
+   * Apply a route passed via `resume(ctx)`.
+   *
+   * @param {Record<string, unknown> | undefined} resumeCtx
+   * @returns {boolean}
+   */
+  function applyResumeRoute(resumeCtx) {
+    if (!resumeCtx || typeof resumeCtx !== "object") {
+      return false;
+    }
+    const raw =
+      "route" in resumeCtx && resumeCtx.route && typeof resumeCtx.route === "object"
+        ? /** @type {{ tab?: string, file?: string }} */ (resumeCtx.route)
+        : typeof resumeCtx.tab === "string"
+          ? /** @type {{ tab: string, file?: string }} */ (resumeCtx)
+          : null;
+    if (raw === null || typeof raw.tab !== "string") {
+      return false;
+    }
+    if (raw.file) {
+      showFile(raw.file);
+    } else {
+      setTab(raw.tab);
+    }
+    return true;
+  }
+
+  /**
+   * Resume a suspended stack surface, re-attaching session shortcuts, health provider,
+   * listeners, `keepPlace`, and active sub-tab slot.
+   *
+   * @param {Record<string, unknown>} [resumeCtx]
+   */
+  function resume(resumeCtx = {}) {
+    if (disposed) {
+      return;
+    }
+    if (!pageSuspended) {
+      applyResumeRoute(resumeCtx);
+      return;
+    }
+    pageSuspended = false;
+    attachActiveSession();
+    summary.handle?.resume?.();
+    retellAges(mb, header);
+    paintHeader();
+    paintTabs();
+    if (resumeCtx?.themeEpochChanged === true) {
+      for (const slot of slots.values()) {
+        if (slot.mounted) {
+          slot.themeDirty = true;
+        }
+      }
+    }
+    const current = activeSlot();
+    const rawResumeRoute =
+      resumeCtx && typeof resumeCtx === "object"
+        ? "route" in resumeCtx && resumeCtx.route && typeof resumeCtx.route === "object"
+          ? /** @type {{ tab?: string, file?: string }} */ (resumeCtx.route)
+          : typeof resumeCtx.tab === "string"
+            ? /** @type {{ tab: string, file?: string }} */ (resumeCtx)
+            : null
+        : null;
+    const targetTab =
+      typeof rawResumeRoute?.file === "string" && rawResumeRoute.file !== ""
+        ? "changes"
+        : typeof rawResumeRoute?.tab === "string"
+          ? shownTab(rawResumeRoute.tab, envelope, guide)
+          : null;
+    const switchingToOtherTab =
+      targetTab !== null && targetTab !== "" && current !== null && targetTab !== current.id;
+    if (
+      current !== null &&
+      !switchingToOtherTab &&
+      (current.host.getAttribute("data-subtab-state") !== "active" || current.suspended)
+    ) {
+      setSubTabHostState(current.host, "active");
+      scrollPlace?.invalidate?.();
+      if (current.dirty || !current.mounted || current.comparisonKey !== shown.drawn?.key) {
+        shown = { ...shown, shown: "", ready: false };
+        void paintBody();
+      } else {
+        resumeSlot(current);
+      }
+    } else if (current === null && shown.drawn !== null) {
+      void paintBody();
+    }
+    applyResumeRoute(resumeCtx);
+    const visibleSlot = activeSlot();
+    if (
+      visibleSlot !== null &&
+      (visibleSlot.host.getAttribute("data-subtab-state") !== "active" || visibleSlot.suspended)
+    ) {
+      setSubTabHostState(visibleSlot.host, "active");
+      scrollPlace?.invalidate?.();
+      if (
+        visibleSlot.dirty ||
+        !visibleSlot.mounted ||
+        visibleSlot.comparisonKey !== shown.drawn?.key
+      ) {
+        shown = { ...shown, shown: "", ready: false };
+        void paintBody();
+      } else {
+        resumeSlot(visibleSlot);
+      }
+    } else if (visibleSlot?.mounted && visibleSlot.themeDirty) {
+      visibleSlot.themeDirty = false;
+      refreshSlotTheme(visibleSlot);
+    }
+    controller.resume({ pollIfStale: true });
+  }
+
+  /**
+   * Evict one heavy diff sub-tab slot under weight pressure (`changes` -> `docs`, inactive
+   * first, then active when suspended).
+   *
+   * @returns {boolean}
+   */
+  function trim() {
+    if (disposed) {
+      return false;
+    }
+    /** @type {Array<"changes" | "docs">} */
+    const candidates = [];
+    for (const id of /** @type {const} */ (["changes", "docs"])) {
+      if (id !== activeSlotId) {
+        candidates.push(id);
+      }
+    }
+    if (pageSuspended && (activeSlotId === "changes" || activeSlotId === "docs")) {
+      candidates.push(activeSlotId);
+    }
+    for (const id of candidates) {
+      const slot = slots.get(id);
+      if (
+        slot !== undefined &&
+        (slot.handle !== null || slot.mounted || slot.host.childNodes.length > 0)
+      ) {
+        disposeSlot(id);
+        if (id === activeSlotId) {
+          shown = { ...shown, shown: "", ready: false };
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function stop() {
+    if (cancelled || disposed) {
+      return;
+    }
+    cancelled = true;
+    pageSuspended = true;
+    stopActiveSession();
+    listening.abort();
     controller.dispose();
     refreshDetailListeners.clear();
-    stacks.dispose();
-    memberReadiness?.dispose();
+  }
+
+  function dispose() {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    pageSuspended = true;
+    stopActiveSession();
+    listening.abort();
+    controller.dispose();
+    refreshDetailListeners.clear();
+    for (const [id, slot] of slots) {
+      slot.renderAbort?.abort();
+      slot.renderAbort = null;
+      if (id === "guided") {
+        for (const prose of slot.host.querySelectorAll(".kpress-prose")) {
+          disposeNoteDiagrams(prose);
+          if (noteProses.has(prose)) {
+            mb.disposePreviews(prose);
+          }
+        }
+        guidedView = null;
+      }
+      slot.mountClaim.invalidate();
+      slot.handle = null;
+      slot.mounted = false;
+      slot.dirty = true;
+      slot.suspended = false;
+      slot.themeDirty = false;
+      slot.comparisonKey = null;
+      slot.renderedKey = null;
+    }
+    for (const prose of [...noteDiagrams.keys()]) {
+      disposeNoteDiagrams(prose);
+    }
+    slots.clear();
+    activeSlotId = null;
+    summary.handle?.dispose();
   }
 
   return {
@@ -4195,7 +5442,11 @@ export function mountStackPage(container, ctx, mb) {
       }
     },
     showFile,
-    canRefresh: () => !listening.signal.aborted && globalThis.navigator?.onLine !== false,
+    suspend,
+    resume,
+    trim,
+    canRefresh: () =>
+      !listening.signal.aborted && !pageSuspended && globalThis.navigator?.onLine !== false,
     refresh: retryStack,
     refreshDetail() {
       return envelope?.fetched_at == null
@@ -4211,10 +5462,6 @@ export function mountStackPage(container, ctx, mb) {
       scrollPlace?.keeper.flush();
     },
     cancelPending: stop,
-    dispose() {
-      stop();
-      disposeBody();
-      summary.handle?.dispose();
-    },
+    dispose,
   };
 }

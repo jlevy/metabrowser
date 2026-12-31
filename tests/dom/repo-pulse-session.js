@@ -3,10 +3,13 @@
 // deterministic panel ordering (`overview-registry.js`), and the `Repository Pulse`
 // Overview panel (`RP-1 = B`, `repo-pulse-panel.js`) on exact production sources.
 //
-// `node tests/dom/repo-pulse-session.js` prints one JSON record, and
+// `node tests/dom/repo-pulse-session.js` prints one JSON record,
 // `node tests/dom/repo-pulse-session.js identities` prints Overview's asks about its top
-// contributors' GitHub accounts as stories. `tests/test_repo_pulse_session.py` holds both
-// to invariants and `tests/golden/cli-ui-repo-pulse.tryscript.md` pins the transcripts.
+// contributors' GitHub accounts as stories, and
+// `node tests/dom/repo-pulse-session.js highlights` pins `selectOverviewEvents`
+// tier filtering and verb-first Overview rows. `tests/test_repo_pulse_session.py` holds
+// all three to invariants and `tests/golden/cli-ui-repo-pulse.tryscript.md` pins the
+// transcripts.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -196,6 +199,9 @@ function createMiniDocument(rootKind = "git") {
         }
         return child;
       },
+      get parentElement() {
+        return node.parentNode && node.parentNode.nodeType === 1 ? node.parentNode : null;
+      },
       remove() {
         if (node.parentNode) {
           node.parentNode.removeChild(node);
@@ -258,6 +264,7 @@ function createMiniDocument(rootKind = "git") {
         }
         const results = [];
         const clsMatch = /^\.([a-zA-Z0-9_-]+)$/.exec(selector);
+        const attrMatch = /^\[([a-zA-Z0-9_-]+)\]$/.exec(selector);
         const tagMatch = /^[a-zA-Z]+$/.exec(selector);
         const walk = (el) => {
           for (const child of el.childNodes) {
@@ -265,6 +272,8 @@ function createMiniDocument(rootKind = "git") {
               continue;
             }
             if (clsMatch && child.classList.contains(clsMatch[1])) {
+              results.push(child);
+            } else if (attrMatch && child.hasAttribute(attrMatch[1])) {
               results.push(child);
             } else if (tagMatch && child.tagName === selector.toUpperCase()) {
               results.push(child);
@@ -612,6 +621,420 @@ async function main() {
     const stories = await overviewIdentityStories(sandbox, pulseMod);
     process.stdout.write(`${JSON.stringify({ stories }, null, 2)}\n`);
     return;
+  }
+  if (PART === "highlights") {
+    const storeApi = sandbox.MetabrowserObjectStore;
+    const mb = sandbox.metabrowser;
+    const prevDoc = globalThis.document;
+    const p3Doc = createMiniDocument("git");
+    globalThis.document = p3Doc;
+    try {
+      const mixedFeed = [
+        {
+          type: "event",
+          id: "ref/refs/heads/feat/a/branch-created@2026-12-29T12:10:00Z",
+          kind: "branch-created",
+          tier: 3,
+          verb: "created branch",
+          title: "feat/a",
+          href: "/commit/1111111111111111111111111111111111111111",
+          updated_at: "2026-12-29T12:10:00Z",
+          subject: { type: "ref", id: "refs/heads/feat/a" },
+          detail: { branch: "feat/a" },
+        },
+        {
+          type: "event",
+          id: "pull-stack/12/stack-merged@2026-12-29T12:08:00Z",
+          kind: "stack-merged",
+          tier: 1,
+          verb: "landed stack",
+          title: "Stack #12 · Unified events model",
+          href: "/stack/12",
+          updated_at: "2026-12-29T12:08:00Z",
+          actor: {
+            name: "Alice Octocat",
+            login: "OctoAlice",
+            avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+          },
+          subject: { type: "pull-stack", id: "12" },
+          associated_count: 15,
+          detail: {
+            stack_number: 12,
+            base_ref: "main",
+            pr_count: 5,
+            comments_count: 6,
+          },
+        },
+        {
+          type: "event",
+          id: "pull-request/42/merged@2026-12-29T12:06:00Z",
+          kind: "merged",
+          tier: 1,
+          verb: "merged",
+          title: "Enclose wrapped button text and align Overview rows",
+          href: "/pull/42",
+          updated_at: "2026-12-29T12:06:00Z",
+          actor: {
+            name: "Alice Octocat",
+            login: "OctoAlice",
+            avatar_url: "https://avatars.githubusercontent.com/u/1?s=40",
+          },
+          subject: { type: "pull-request", id: "42" },
+          associated_count: 2,
+          detail: { number: 42, base_ref: "main", comments_count: 4 },
+        },
+        {
+          type: "event",
+          id: "ref/refs/heads/feat/old/branch-deleted@2026-12-29T12:05:00Z",
+          kind: "branch-deleted",
+          tier: 3,
+          verb: "deleted branch",
+          title: "feat/old",
+          href: "/view/",
+          updated_at: "2026-12-29T12:05:00Z",
+          subject: { type: "ref", id: "refs/heads/feat/old" },
+          detail: { branch: "feat/old" },
+        },
+        {
+          type: "event",
+          id: "commit/deadbeef/commit@2026-12-29T12:04:00Z",
+          kind: "commit",
+          tier: 2,
+          verb: "committed",
+          title: "Subsumed merge commit",
+          href: "/commit/deadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+          updated_at: "2026-12-29T12:04:00Z",
+          subject: { type: "commit", id: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef" },
+          subsumed_by: { type: "event", id: "pull-request/42/merged@2026-12-29T12:06:00Z" },
+          detail: {
+            parent_event: {
+              type: "event",
+              id: "pull-request/42/merged@2026-12-29T12:06:00Z",
+              kind: "merged",
+              href: "/pull/42",
+            },
+          },
+        },
+        {
+          type: "event",
+          id: "pull-request/43/opened@2026-12-29T12:03:00Z",
+          kind: "opened",
+          tier: 1,
+          verb: "opened draft",
+          title: "Draft follow-up cleanup",
+          href: "/pull/43",
+          updated_at: "2026-12-29T12:03:00Z",
+          actor: { name: "Bob", login: "bob", avatar_url: null },
+          subject: { type: "pull-request", id: "43" },
+          detail: { number: 43, draft: true, comments_count: 0 },
+        },
+        {
+          type: "event",
+          id: "release/RE_2/release@2026-12-29T12:02:00Z",
+          kind: "release",
+          tier: 1,
+          verb: "published release",
+          title: "Demo 2.0",
+          href: "/view/",
+          updated_at: "2026-12-29T12:02:00Z",
+          actor: { name: "Alice Octocat", login: "OctoAlice", avatar_url: null },
+          subject: { type: "release", id: "RE_2" },
+          associated_count: 1,
+          detail: { tag_name: "v2.0.0", is_prerelease: false },
+        },
+        {
+          type: "event",
+          id: "issue/9/issue-closed@2026-12-29T12:01:00Z",
+          kind: "issue-closed",
+          tier: 1,
+          verb: "completed issue",
+          title: "Older completed issue beyond 4-row cap",
+          href: "/issue/9",
+          updated_at: "2026-12-29T12:01:00Z",
+          subject: { type: "issue", id: "9" },
+          detail: { number: 9, state_reason: "completed", comments_count: 3 },
+        },
+        {
+          type: "event",
+          id: "commit/abcdef01/commit@2026-12-29T12:00:00Z",
+          kind: "commit",
+          tier: 2,
+          verb: "committed",
+          title: "Standalone direct commit",
+          href: "/commit/abcdef0123456789abcdef0123456789abcdef01",
+          updated_at: "2026-12-29T12:00:00Z",
+          subject: { type: "commit", id: "abcdef0123456789abcdef0123456789abcdef01" },
+          detail: { branch: "main" },
+        },
+      ];
+
+      const tier1Selection = pulseMod
+        .selectOverviewEvents(mixedFeed)
+        .map((r) => `${r.kind}:${r.id}`);
+      assert.equal(tier1Selection.length, pulseMod.OVERVIEW_PREVIEW_LIMIT);
+
+      const sparseWithNoise = [
+        mixedFeed[0],
+        mixedFeed[8],
+        mixedFeed[2],
+        mixedFeed[3],
+        {
+          type: "event",
+          id: "ref/refs/tags/v2.0.0-rc1/tag-created@2026-12-29T12:09:00Z",
+          kind: "tag-created",
+          tier: 2,
+          title: "v2.0.0-rc1",
+          href: "/commit/2222222222222222222222222222222222222222",
+          updated_at: "2026-12-29T12:09:00Z",
+          subject: { type: "ref", id: "refs/tags/v2.0.0-rc1" },
+          detail: { tag_name: "v2.0.0-rc1", oid: "2222222222222222222222222222222222222222" },
+        },
+      ];
+      const sparseSelection = pulseMod
+        .selectOverviewEvents(sparseWithNoise)
+        .map((r) => `${r.kind}@${r.updated_at}`);
+
+      const localGitMixed = [
+        {
+          type: "event",
+          id: "ref/refs/heads/feat/local/ref-moved@2026-12-29T11:10:00Z",
+          kind: "ref-moved",
+          title: "feat/local",
+          href: "/commit/3333333333333333333333333333333333333333",
+          updated_at: "2026-12-29T11:10:00Z",
+          subject: { type: "ref", id: "refs/heads/feat/local" },
+          detail: { branch: "feat/local" },
+        },
+        {
+          type: "event",
+          id: "ref/refs/tags/v1.0.0/tag-created@2026-12-29T11:05:00Z",
+          kind: "tag-created",
+          title: "v1.0.0",
+          href: "/commit/4444444444444444444444444444444444444444",
+          updated_at: "2026-12-29T11:05:00Z",
+          subject: { type: "ref", id: "refs/tags/v1.0.0" },
+          detail: { tag_name: "v1.0.0" },
+        },
+        {
+          type: "event",
+          id: "commit/55555555/commit@2026-12-29T11:00:00Z",
+          kind: "commit",
+          title: "Local commit on trunk",
+          href: "/commit/5555555555555555555555555555555555555555",
+          updated_at: "2026-12-29T11:00:00Z",
+          subject: { type: "commit", id: "5555555555555555555555555555555555555555" },
+          detail: { branch: "trunk" },
+        },
+      ];
+      const localGitMixedSelection = pulseMod
+        .selectOverviewEvents(localGitMixed)
+        .map((r) => `${r.kind}:${r.title}`);
+      const branchOnlyFallback = pulseMod
+        .selectOverviewEvents([mixedFeed[0], mixedFeed[3]])
+        .map((r) => `${r.kind}:${r.title}`);
+
+      let p3Comments = 4;
+      const p3NavCalls = [];
+      const p3Store = storeApi.createObjectStore({
+        getScope: () => ({ revision: "rev-p3", repository: "github.com/octo/demo" }),
+      });
+      storeApi.registerPulseProjections(p3Store, {
+        fetch: async (url) => {
+          const u = String(url);
+          if (u.startsWith("/api/updates")) {
+            const rows = mixedFeed.map((row) =>
+              row.id === "pull-request/42/merged@2026-12-29T12:06:00Z"
+                ? {
+                    ...row,
+                    comment_count: p3Comments,
+                    detail: { ...row.detail, comments_count: p3Comments },
+                  }
+                : row,
+            );
+            return makeResponse(200, {
+              is_repo: true,
+              generation: `p3-updates-${p3Comments}`,
+              window: "30d",
+              scope: "default",
+              grouped: true,
+              anchored_now: 1798546800,
+              rows,
+              sources: [],
+              counts_by_kind: {},
+              raw_counts_by_kind: {},
+            });
+          }
+          if (u.startsWith("/api/git/pulse")) {
+            return makeResponse(200, {
+              is_repo: true,
+              generation: "p3-pulse",
+              scope: "default",
+              window: "all",
+              default_branch: "main",
+              progress: { state: "ready", commits_scanned: 10, truncated: false },
+              totals: {
+                commits_default: 10,
+                commits_all: 10,
+                branches: 2,
+                tags: 1,
+                contributors_total: 2,
+              },
+              timeframe: {
+                first_commit_at: "2026-11-01T00:00:00Z",
+                last_commit_at: "2026-12-29T12:00:00Z",
+              },
+              cadence: { unit: "week", buckets: [] },
+              active_branches: [],
+              top_contributors: [],
+            });
+          }
+          return makeResponse(200, {
+            state: "current",
+            revision: "p3-meta",
+            refreshing: false,
+            repository: { type: "repository", id: "root", standing: {} },
+          });
+        },
+        gitPollIntervalMs: 5,
+        metadataPollIntervalMs: 5,
+      });
+
+      const p3Mb = Object.assign(Object.create(mb), {
+        objects: p3Store,
+        navigation: {
+          ...mb.navigation,
+          openRoute: (href) => {
+            p3NavCalls.push(href);
+            return true;
+          },
+        },
+      });
+      const p3Host = p3Doc.createElement("div");
+      const p3Handle = pulseMod.mountRepoRecentActivityPanel(
+        p3Host,
+        { path: "" },
+        { root: true, isGithub: true },
+        p3Mb,
+        {},
+      );
+      await waitUntil(
+        () => p3Host.querySelectorAll(".repo-pulse-activity-row").length === 4,
+        "Recent Activity 4 high-signal rows",
+      );
+
+      const rowsBefore = p3Host.querySelectorAll(".repo-pulse-activity-row");
+      const renderedRows = rowsBefore.map((row) => {
+        const icon = row.querySelector(".repo-pulse-activity-icon");
+        const badge = row.querySelector(".pulse-digest-verb-badge");
+        const refEl = row.querySelector(".pulse-digest-entity-ref");
+        const titleEl = row.querySelector(".repo-pulse-activity-title");
+        const leadRef = row
+          .querySelector(".pulse-digest-lead-ref")
+          ?.querySelector(".git-ref-label");
+        const trailRef = row
+          .querySelector(".pulse-digest-trail-ref")
+          ?.querySelector(".git-ref-label");
+        const commentEl = row.querySelector(".pulse-digest-comment-tally");
+        const commentNum = row.querySelector(".pulse-digest-comment-tally-num");
+        return {
+          href: row.getAttribute("href"),
+          iconClass: icon?.className ?? "",
+          iconHasCheckmark:
+            (icon?.innerHTML ?? "") === mb.pulseGlyph("gitMerge") &&
+            (icon?.innerHTML ?? "").includes("m15 6.5 2 2 4-4"),
+          badgeText: badge?.textContent ?? "",
+          badgeClass: badge?.className ?? "",
+          entityRef: refEl && !refEl.hidden ? refEl.textContent : null,
+          title: titleEl?.textContent ?? "",
+          leadRef: leadRef?.textContent ?? null,
+          trailRef: trailRef?.textContent ?? null,
+          commentVisible: Boolean(commentEl && !commentEl.hidden),
+          commentText: commentEl && !commentEl.hidden ? (commentNum?.textContent ?? "") : null,
+          commentTip:
+            commentEl && !commentEl.hidden ? commentEl.getAttribute("data-tip-text") : null,
+        };
+      });
+
+      const pr42CommentEl = rowsBefore[1].querySelector(".pulse-digest-comment-tally");
+      // Overview Recent Activity keeps `[Actor] [Age] [💬 N] [#N]` order (`mb-2zu1`).
+      const pr42RowKids = rowsBefore[1].children;
+      const actorPos = pr42RowKids.findIndex((el) =>
+        el.classList?.contains("pulse-digest-activity-actor"),
+      );
+      const agePos = pr42RowKids.findIndex((el) => el.classList?.contains("pulse-digest-age"));
+      const commentPos = pr42RowKids.findIndex((el) =>
+        el.classList?.contains("pulse-digest-comment-tally"),
+      );
+      const entityPos = pr42RowKids.findIndex((el) =>
+        el.classList?.contains("pulse-digest-entity-ref"),
+      );
+      assert.ok(
+        actorPos >= 0 && agePos > actorPos && commentPos > agePos && entityPos > commentPos,
+        `expected [Actor] -> [Age] -> [💬 N] -> [#N] in Recent Activity row (got ${actorPos}, ${agePos}, ${commentPos}, ${entityPos})`,
+      );
+      let defaultPrevented = false;
+      let propagationStopped = false;
+      pr42CommentEl.dispatchEvent({
+        type: "click",
+        button: 0,
+        defaultPrevented: false,
+        preventDefault() {
+          defaultPrevented = true;
+          this.defaultPrevented = true;
+        },
+        stopPropagation() {
+          propagationStopped = true;
+        },
+      });
+
+      const pr42ImgBefore = rowsBefore[1]
+        .querySelector(".repo-pulse-activity-actor")
+        ?.querySelector("img");
+      assert.ok(pr42ImgBefore, "expected avatar <img> on merged pull request Overview row");
+      p3Comments = 5;
+      await p3Handle.refresh();
+      await waitUntil(
+        () =>
+          p3Host
+            .querySelectorAll(".repo-pulse-activity-row")[1]
+            ?.querySelector(".pulse-digest-comment-tally-num")?.textContent === "5",
+        "merged pull request comment count update 4 -> 5",
+      );
+      const pr42ImgAfter = p3Host
+        .querySelectorAll(".repo-pulse-activity-row")[1]
+        .querySelector(".repo-pulse-activity-actor")
+        ?.querySelector("img");
+      const pr42AvatarPreserved = pr42ImgAfter === pr42ImgBefore;
+      assert.equal(
+        pr42AvatarPreserved,
+        true,
+        "Recent Activity avatar <img> was recreated on repaint",
+      );
+
+      p3Handle.dispose();
+      process.stdout.write(
+        `${JSON.stringify(
+          {
+            tier1Selection,
+            sparseSelection,
+            localGitMixedSelection,
+            branchOnlyFallback,
+            renderedRows,
+            commentClick: {
+              defaultPrevented,
+              propagationStopped,
+              navCalls: p3NavCalls,
+            },
+            pr42AvatarPreserved,
+          },
+          null,
+          2,
+        )}\n`,
+      );
+      return;
+    } finally {
+      globalThis.document = prevDoc;
+    }
   }
   assert.equal(PART, "steps", `unknown part ${PART}`);
 
@@ -2536,10 +2959,14 @@ async function main() {
     const treemapStandingEl = doc.createElement("div");
     treemapStandingEl.className = "view-header-standing page-header-line";
     treemapStandingEl.setAttribute("data-repo-standing", "");
+    const treemapDescEl = doc.createElement("div");
+    treemapDescEl.className = "view-header-description";
+    treemapDescEl.setAttribute("data-repo-description", "");
+    treemapDescEl.hidden = true;
     const treemapViewEl = doc.createElement("div");
     treemapViewEl.setAttribute("data-plugin-view", "treemap");
     treemapViewEl.setAttribute("data-active-view", "true");
-    hostEl.append(treemapStandingEl, treemapViewEl);
+    hostEl.append(treemapStandingEl, treemapDescEl, treemapViewEl);
     const treemapStandingHandle = storeApi.mountRepoStanding(treemapStandingEl, {
       store: a6Store,
       repoContext: sandbox.METABROWSER_REPOSITORY_CONTEXT,
@@ -2594,8 +3021,12 @@ async function main() {
     await turn();
     await turn();
 
-    const topicChips = a5PanelEl.querySelectorAll(".repo-pulse-topic");
-    const moreChip = a5PanelEl.querySelector(".repo-pulse-topic-more");
+    const topicChips = treemapDescEl.querySelectorAll(".view-header-topic");
+    const moreChip = treemapDescEl.querySelector(".view-header-topic-more");
+    assert(
+      a5PanelEl.querySelectorAll(".repo-pulse-topic, .view-header-topic").length === 0,
+      "Pulse right rail must not render repository topic chips above Releases",
+    );
     const subheadings = a5PanelEl.querySelectorAll(".repo-pulse-col-heading");
     const contributorsHeadingHasTally = (subheadings[0]?.innerHTML ?? "").includes("heading-tally");
     const activityHeadingHasTally = (subheadings[1]?.innerHTML ?? "").includes("heading-tally");
@@ -2963,7 +3394,13 @@ async function main() {
           href: "/view/",
           title: "octo/demo",
           updated_at: "2026-12-20T15:00:00Z",
-          standing: { stars: 3, forks: 1, open_issues: 0, releases_total: 0 },
+          standing: {
+            stars: 3,
+            forks: 1,
+            open_issues: 0,
+            releases_total: 0,
+            description: "Fast local repository browser",
+          },
         },
         releases: [],
       };
@@ -3001,9 +3438,16 @@ async function main() {
         metadataPollIntervalMs: 5,
       });
       const ivDoc = createMiniDocument("git");
+      const headerEl = ivDoc.createElement("div");
+      headerEl.className = "view-header";
       const standingEl = ivDoc.createElement("div");
       standingEl.className = "view-header-standing page-header-line";
       standingEl.setAttribute("data-repo-standing", "");
+      const descEl = ivDoc.createElement("p");
+      descEl.className = "view-header-description";
+      descEl.setAttribute("data-repo-description", "");
+      descEl.hidden = true;
+      headerEl.append(standingEl, descEl);
       const standingHandle = storeApi.mountRepoStanding(standingEl, {
         store: ivStore,
         repoContext: sandbox.METABROWSER_REPOSITORY_CONTEXT,
@@ -3022,7 +3466,7 @@ async function main() {
         {},
       );
       const probe = ivStore.projection({ name: "repo-metadata" });
-      /** @type {{work: string, standingMode: string | null, hasData: boolean}[]} */
+      /** @type {{work: string, standingMode: string | null, hasData: boolean, descriptionHidden: boolean}[]} */
       const seen = [];
       const record = () => {
         const snap = probe.get();
@@ -3030,6 +3474,7 @@ async function main() {
           work: mb.refreshWork(probe).state,
           standingMode: standingEl.getAttribute("data-standing-mode"),
           hasData: Boolean(snap && typeof snap === "object" && snap.repository),
+          descriptionHidden: descEl.hidden,
         });
       };
       const unsubscribe = probe.subscribe(record);
@@ -3050,12 +3495,16 @@ async function main() {
       await turn();
       record();
       const notice = panelEl.querySelector(".repo-pulse-notice");
+      const descTextEl = descEl.querySelector(".view-header-description-text");
       const afterPostAnswered = {
         work: mb.refreshWork(probe).state,
         standingMode: standingEl.getAttribute("data-standing-mode"),
         noticeText: notice?.textContent ?? null,
         noticeButton: notice?.querySelector("button")?.textContent ?? null,
-        aboutReserved: panelEl.querySelector(".repo-pulse-about")?.hidden === false,
+        descriptionHidden: descEl.hidden,
+        descriptionText: descTextEl ? descTextEl.textContent : descEl.textContent,
+        descriptionTip:
+          descTextEl?.getAttribute("data-tip-text") ?? descEl.getAttribute("data-tip-text"),
       };
       const seenAfter = seen.splice(0);
       unsubscribe();
@@ -4950,7 +5399,8 @@ async function main() {
       pHandle.dispose();
       rHandle.dispose();
 
-      // 14b. Idle preloader runs on GitHub root (`releases_total > 10` warms releases, `<= 10` skips releases),
+      // 14b. Idle preloader runs on GitHub root (warming Treemap/Pulse/Activity/Contributors
+      // exact keys + unconditional `github-releases` + non-blocking stylesheet attach),
       // stays quiet during active `rate_limited` holds (A5), warms local-only Git with 0 GitHub calls,
       // and NEVER runs on plain folders or subfolders!
       async function runPreloadScenario({
@@ -4982,6 +5432,25 @@ async function main() {
             const method = init.method ?? "GET";
             const body = init.body ? JSON.parse(String(init.body)) : null;
             reqs.push({ method, url: u, body });
+            if (u.startsWith("/api/updates")) {
+              return makeResponse(200, {
+                is_repo: rootKind !== "folder",
+                window: u.includes("window=all") ? "all" : "30d",
+                scope: "default",
+                generation: "u-1",
+                anchored_now: 1766242800,
+                sources: [
+                  { id: "git", state: "ready", covers_since: null, reason: null },
+                  ...(isGithub
+                    ? [{ id: "github-activity", state: "ready", covers_since: null, reason: null }]
+                    : []),
+                ],
+                rows: [],
+                counts_by_kind: {},
+                raw_counts_by_kind: {},
+                next_after: null,
+              });
+            }
             if (u.startsWith("/api/git/pulse/commits")) {
               return makeResponse(200, {
                 is_repo: true,
@@ -5155,11 +5624,7 @@ async function main() {
           },
           whenIdle(fn) {
             let active = true;
-            idleQueue.push(() => {
-              if (active) {
-                fn();
-              }
-            });
+            idleQueue.push(() => (active ? fn() : undefined));
             return () => {
               active = false;
             };
@@ -5187,9 +5652,15 @@ async function main() {
         const flushIdle = async () => {
           for (let pass = 0; pass < 4 && idleQueue.length > 0; pass += 1) {
             for (const fn of idleQueue.splice(0)) {
-              fn();
+              await fn();
             }
             await waitForCondition(() => inFlightFetches === 0, `idle pass ${pass} fetches`);
+          }
+          if (expectInitialIdle) {
+            await waitForCondition(
+              () => scenarioDoc.head.children.filter((el) => el.rel === "stylesheet").length === 3,
+              `preloaded stylesheets (${rootKind}/${path})`,
+            );
           }
         };
         await flushIdle();
@@ -5211,24 +5682,58 @@ async function main() {
               inFlightFetches === 0 &&
               reqs.some(
                 (r) => r.method === "POST" && r.url === "/api/plugin/github/activity-refresh",
+              ) &&
+              reqs.some(
+                (r) => r.method === "POST" && r.url === "/api/plugin/github/releases-refresh",
               ),
             "warm-up after the metadata hold lifts",
           );
           await flushIdle();
         }
         const preloadedSheets = scenarioDoc.head.children
-          .filter((el) => el.rel === "preload")
+          .filter((el) => el.rel === "stylesheet")
           .map((el) => String(el.href).split("/").pop());
         handle.dispose();
+        const warmedPulse30dChurn = reqs.some(
+          (r) =>
+            r.url.includes("/api/git/pulse") &&
+            !r.url.includes("/commits") &&
+            r.url.includes("window=30d") &&
+            r.url.includes("include_churn=1"),
+        );
+        const warmedPulse30dCommits = reqs.some(
+          (r) => r.url.includes("/api/git/pulse/commits") && r.url.includes("window=30d"),
+        );
+        const warmedUpdatesAll = reqs.some(
+          (r) => r.url.startsWith("/api/updates") && r.url.includes("window=all"),
+        );
+        const warmedContributors = reqs.some((r) => r.url.startsWith("/api/git/contributors"));
+        const warmedActivityAll = reqs.some(
+          (r) => r.url.startsWith("/api/plugin/github/activity?") && r.url.includes("window=all"),
+        );
+        const warmedActivity30d = reqs.some(
+          (r) => r.url.startsWith("/api/plugin/github/activity?") && r.url.includes("window=30d"),
+        );
+        if (expectInitialIdle) {
+          assert.equal(warmedPulse30dCommits, true);
+          assert.equal(warmedUpdatesAll, true);
+          if (isGithub && metaRateLimitResetAt === null) {
+            assert.equal(warmedActivityAll, true);
+            assert.equal(warmedActivity30d, true);
+          } else {
+            assert.equal(warmedActivityAll, false);
+            assert.equal(warmedActivity30d, false);
+          }
+        } else {
+          assert.equal(warmedPulse30dCommits, false);
+          assert.equal(warmedUpdatesAll, false);
+          assert.equal(warmedActivityAll, false);
+          assert.equal(warmedActivity30d, false);
+        }
         return {
           preloadedSheets,
-          warmedPulse30dChurn: reqs.some(
-            (r) =>
-              r.url.includes("/api/git/pulse") &&
-              r.url.includes("window=30d") &&
-              r.url.includes("include_churn=1"),
-          ),
-          warmedContributors: reqs.some((r) => r.url.startsWith("/api/git/contributors")),
+          warmedPulse30dChurn,
+          warmedContributors,
           activityPostBody:
             reqs.find((r) => r.method === "POST" && r.url === "/api/plugin/github/activity-refresh")
               ?.body ?? null,
@@ -5297,7 +5802,7 @@ async function main() {
       assert.deepEqual(ghManyReleases.releasesPostBody, { speculative: true });
 
       assert.deepEqual(ghFewReleases.activityPostBody, { speculative: true });
-      assert.equal(ghFewReleases.releasesPostBody, null);
+      assert.deepEqual(ghFewReleases.releasesPostBody, { speculative: true });
 
       // A5: active future rate_limited hold keeps idle GitHub activity/releases warming silent.
       assert.equal(ghRateLimited.activityPostBody, null);

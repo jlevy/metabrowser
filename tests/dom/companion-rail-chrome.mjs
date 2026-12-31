@@ -101,10 +101,6 @@ const RUN = `async () => {
     const host = document.createElement("div");
     host.className = "content-body github-pull-host github-pull";
     host.setAttribute("data-active-view", "true");
-    const sticky = document.createElement("div");
-    sticky.className = "github-sticky-slot";
-    sticky.innerHTML =
-      '<div class="github-sticky-header" hidden><span class="github-sticky-icon">●</span><span class="github-sticky-title">Sample pull request</span><span class="github-sticky-number">#1</span><span class="github-sticky-subtitle">Open · 1 comment</span></div>';
     const header = document.createElement("div");
     header.className = "github-pull-header page-header page-reading-column";
     header.innerHTML = '<h1 class="page-heading">Sample pull request</h1>';
@@ -153,7 +149,7 @@ const RUN = `async () => {
     const layout = document.createElement("div");
     layout.className = "github-detail-layout";
     layout.append(body, railSlot);
-    host.append(header, tabCol, sticky, layout);
+    host.append(header, tabCol, layout);
     return { host, header, tabCol, body, railSlot, rail };
   };
 
@@ -220,27 +216,6 @@ const RUN = `async () => {
   const headerAlignLeft =
     shortPr.header.querySelector(".page-heading").getBoundingClientRect().left -
     centered.firstCardLeft;
-  // Real scroll test for sticky bar pinning + symmetric collapsed-nav alignment (B3)
-  pane.replaceChildren(longPr.host);
-  const longStickyEl = longPr.host.querySelector(".github-sticky-header");
-  longStickyEl.hidden = false;
-  pane.scrollTop = 600;
-  await waitFrames();
-  const paneRectScrolled = pane.getBoundingClientRect();
-  const longCardRect = longPr.body.firstElementChild.getBoundingClientRect();
-  const longRailRect = longPr.railSlot.getBoundingClientRect();
-  const longStickyRect = longStickyEl.getBoundingClientRect();
-  const stickyPinned = {
-    topDelta: longStickyRect.top - paneRectScrolled.top,
-    iconLeftDelta:
-      longStickyEl.querySelector(".github-sticky-icon").getBoundingClientRect().left -
-      longCardRect.left,
-    subtitleRightDelta:
-      longStickyEl.querySelector(".github-sticky-subtitle").getBoundingClientRect().right -
-      longRailRect.right,
-  };
-  pane.scrollTop = 0;
-  longStickyEl.hidden = true;
 
   // Stack page (.github-pull.github-pull-stack-page with direct .github-pull > .github-pull-body, B2)
   const stackHost = document.createElement("div");
@@ -266,8 +241,6 @@ const RUN = `async () => {
   const issueHost = document.createElement("div");
   issueHost.className = "content-body github-pull-host github-pull github-issue-page";
   issueHost.setAttribute("data-active-view", "true");
-  const issueSticky = document.createElement("div");
-  issueSticky.className = "github-sticky-slot";
   const issueHeader = document.createElement("div");
   issueHeader.className = "github-pull-header page-header page-reading-column";
   issueHeader.innerHTML = '<h1 class="page-heading">Sample issue</h1>';
@@ -293,7 +266,7 @@ const RUN = `async () => {
   const issueShell = document.createElement("div");
   issueShell.className = "github-detail-shell";
   issueShell.append(issueLayout);
-  issueHost.append(issueSticky, issueHeader, issueShell);
+  issueHost.append(issueHeader, issueShell);
   pane.replaceChildren(issueHost);
   await waitFrames();
   const issueCardRect = issueBody.firstElementChild.getBoundingClientRect();
@@ -463,7 +436,6 @@ const RUN = `async () => {
     wideShort,
     wideLong,
     centered: { leftMargin, rightMargin, headerAlignLeft },
-    stickyPinned,
     stackCentered,
     issueCentered,
     narrowClosed,
@@ -545,13 +517,6 @@ try {
       m.centered.leftMargin > 40 &&
       near(m.centered.headerAlignLeft, 0, 1.0),
     JSON.stringify(m.centered),
-  );
-  check(
-    "scrolled collapsed-nav PR pins sticky header at top of pane aligned symmetrically between cardLeft and railRight (B3)",
-    near(m.stickyPinned.topDelta, 0, 1.0) &&
-      near(m.stickyPinned.iconLeftDelta, 0, 1.0) &&
-      near(m.stickyPinned.subtitleRightDelta, 0, 1.5),
-    JSON.stringify(m.stickyPinned),
   );
   check(
     "collapsed-nav Stack page aligns direct .github-pull > .github-pull-body with its centered header (B2)",

@@ -395,7 +395,15 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
         pad_bottom = _px(tokens["--view-header-padding-bottom"])
         assert abs(heading["top"] - eyebrow["bottom"]) <= TOLERANCE_PX, name
         standing = page["standing"]
+        description = page["description"]
+        homepage = page["homepage"]
         if result["kind"] == "root":
+            loading = result["loading"]
+            for key in ("header", "standing", "bar"):
+                assert _moved(loading[key], page[key]) <= TOLERANCE_PX, (
+                    f"{name}: {key} moved on metadata reply from {loading[key]} to {page[key]}, "
+                    f"description from {loading['description']} to {description}"
+                )
             assert standing is not None, f"{name}: root GitHub header missing standing slot"
             assert standing["height"] >= page["standingRowHeight"] - TOLERANCE_PX > 0, (
                 f"{name}: standing {standing} row {page['standingRowHeight']}"
@@ -403,11 +411,26 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
             assert abs(standing["top"] - heading["bottom"] - page["standingGap"]) <= TOLERANCE_PX, (
                 f"{name}: standing {standing} heading {heading} gap {page['standingGap']}"
             )
-            assert abs(header["bottom"] - standing["bottom"] - pad_bottom) <= TOLERANCE_PX, (
-                f"{name}: standing {standing}, header {header}"
+            bottom_row = standing
+            if description is not None:
+                assert (
+                    abs(description["top"] - bottom_row["bottom"] - page["standingGap"])
+                    <= TOLERANCE_PX
+                ), f"{name}: description {description} above {bottom_row} gap {page['standingGap']}"
+                bottom_row = description
+            if homepage is not None:
+                assert (
+                    abs(homepage["top"] - bottom_row["bottom"] - page["standingGap"])
+                    <= TOLERANCE_PX
+                ), f"{name}: homepage {homepage} above {bottom_row} gap {page['standingGap']}"
+                bottom_row = homepage
+            assert abs(header["bottom"] - bottom_row["bottom"] - pad_bottom) <= TOLERANCE_PX, (
+                f"{name}: bottom row {bottom_row}, header {header}"
             )
         else:
             assert standing is None, f"{name}: non-root header unexpectedly drew standing slot"
+            assert description is None, f"{name}: non-root header unexpectedly drew description"
+            assert homepage is None, f"{name}: non-root header unexpectedly drew homepage"
             assert abs(header["bottom"] - heading["bottom"] - pad_bottom) <= TOLERANCE_PX, (
                 f"{name}: heading {heading}, header {header}"
             )
@@ -548,6 +571,10 @@ def test_view_headers_hold_their_rows_ground_and_values_in_chrome(
                     f"{name}: standing {standing} row {page['standingRowHeight']}"
                 )
                 one_line += page["standingGap"] + standing["height"]
+                if description is not None:
+                    one_line += page["descriptionGap"] + description["height"]
+                if homepage is not None:
+                    one_line += page["homepageGap"] + homepage["height"]
             assert abs(header["height"] - one_line) <= TOLERANCE_PX, f"{name}: {header}"
 
         # Every item is whole inside the header, the age last, after each value the session

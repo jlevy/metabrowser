@@ -223,7 +223,7 @@ $ node tests/dom/revision-ages-session.js
   "what the filtered count says of each state": {
     "absent": null,
     "ready": null,
-    "dating": "Reading file ages…",
+    "dating": null,
     "failedGit": "Git could not read this revision's file ages. Files show no age.",
     "failedTooMany": "This revision has too many files to date. Files show no age.",
     "failedUnknown": "File ages could not be read. Files show no age.",
@@ -258,9 +258,7 @@ $ node tests/dom/revision-ages-session.js
       "timers": 1
     },
     "theShellDrawsTheFilteredLine": {
-      "tallyLine": [
-        "Reading file ages…"
-      ]
+      "tallyLine": []
     },
     "theAnswerLands": {
       "events": [
@@ -306,7 +304,7 @@ $ node tests/dom/revision-ages-session.js
     },
     "theRecentListSaysWhyItIsEmpty": {
       "whole": "<div class=\"recent-empty\">No files were modified during the selected time range.</div>",
-      "dating": "<div class=\"recent-empty\">Reading file ages…</div>",
+      "dating": "<div class=\"recent-empty\"><div class=\"recent-loading mb-delayed-loading\" role=\"status\" aria-label=\"Reading file ages\"></div></div>",
       "failed": "<div class=\"recent-empty\">No file ages to filter by.</div>",
       "ready": "<div class=\"recent-empty\">No files were modified during the selected time range.</div>"
     },

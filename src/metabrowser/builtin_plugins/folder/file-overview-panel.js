@@ -70,7 +70,7 @@ export function mountFileOverviewPanel(
     note.className = "file-type-summary-empty";
     note.textContent = statement;
     container.append(note);
-    return Object.freeze({ dispose() {} });
+    return Object.freeze({ dispose() {}, suspend() {}, resume() {} });
   }
   // The body File Overview fills, which in the Overview's wide band holds the type legend
   // in a rail beside it (overview.css, .file-overview-body).
@@ -136,11 +136,28 @@ export function mountFileOverviewPanel(
   });
 
   let disposed = false;
+  let suspended = false;
+  function suspend() {
+    if (disposed || suspended) {
+      return;
+    }
+    suspended = true;
+    treemap.suspend();
+    mb.tooltip.hide(container);
+  }
+  function resume() {
+    if (disposed || !suspended) {
+      return;
+    }
+    suspended = false;
+    treemap.resume();
+  }
   function dispose() {
     if (disposed) {
       return;
     }
     disposed = true;
+    suspended = false;
     clearTimeout(waiting);
     // Bodies first, then the controls they subscribe to. Each body lets go of the hover
     // it shares as it goes, so nothing is left holding or hearing it.
@@ -151,6 +168,8 @@ export function mountFileOverviewPanel(
   }
   return Object.freeze({
     dispose,
+    suspend,
+    resume,
     ready,
     async refresh() {
       await Promise.all([breakdown.refresh(), treemap.refresh()]);

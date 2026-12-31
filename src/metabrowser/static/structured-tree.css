@@ -192,3 +192,105 @@
 .kpress-frontmatter .srow {
   box-sizing: border-box;
 }
+
+/* Envelope-wrapped record tables in Values: summary strip, inline open action,
+   and compact inline sub-table preview. Every color and size uses existing
+   :root design tokens. */
+.structured-record-tables-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--section-disclosure-chevron-gap);
+  padding: var(--panel-cell-padding);
+  border-bottom: var(--panel-border);
+  background: var(--panel-header-bg);
+}
+
+.structured-record-tables-label {
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+  color: var(--label-color);
+  margin-inline-end: var(--section-disclosure-chevron-gap);
+}
+
+.structured-node-value-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--section-disclosure-chevron-gap);
+  min-inline-size: 0;
+}
+
+.structured-open-table-link {
+  flex-shrink: 0;
+  font-family: var(--font-sans);
+  font-size: var(--body-font-size);
+  color: var(--link);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.structured-open-table-link:hover {
+  text-decoration: underline;
+}
+
+.structured-open-table-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
+.structured-record-table-chip {
+  padding: 2px var(--panel-cell-padding-inline);
+  border: var(--panel-border);
+  border-radius: var(--radius-tag);
+  background: var(--bg);
+}
+
+.structured-record-table-chip:hover {
+  background: var(--hover-bg);
+  text-decoration: none;
+}
+
+.structured-subtable-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--section-disclosure-chevron-gap);
+  overflow-x: auto;
+}
+
+.structured-subtable {
+  width: 100%;
+  border: var(--panel-border);
+  border-collapse: collapse;
+}
+
+.structured-subtable th,
+.structured-subtable td {
+  padding: var(--panel-cell-padding);
+  text-align: start;
+  vertical-align: top;
+}
+
+.structured-subtable-empty {
+  color: var(--muted);
+}
+
+.structured-subtable-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--section-disclosure-chevron-gap);
+}
+
+.structured-node-grid .structured-subtable-toggle,
+.structured-node-grid .structured-open-table-btn {
+  flex-shrink: 0;
+  min-block-size: 0;
+  block-size: 1lh;
+  padding-block: 0;
+  font-size: var(--body-font-size);
+  line-height: inherit;
+  white-space: nowrap;
+}

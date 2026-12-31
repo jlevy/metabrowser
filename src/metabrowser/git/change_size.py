@@ -29,7 +29,7 @@ repository already holds, and the size moved by 0.4% between two clones of one p
 request. So a measured size is kept and never measured again: in memory, and, for a
 repository store, in a bank beside the store (:class:`_StoreBank`). A folder's own
 repository keeps sizes in memory only, since browsing a folder never touches the cache
-(docs/project/architecture/arch-repository-cache.md). :data:`MEASURE` names the pinned
+(docs/project/architecture/arch-repository-stores.md). :data:`MEASURE` names the pinned
 options, so changing one changes every kept size's key.
 
 **What it costs.** Measured 2026-11-20 on this repository (Git 2.43, one thread): 20 to

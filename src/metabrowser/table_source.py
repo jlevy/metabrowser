@@ -37,6 +37,7 @@ import json
 import math
 import os
 import re
+import sys
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -349,6 +350,7 @@ class BackrefCount:
     ref: FieldRef
     count: int
     count_complete: bool
+    table_label: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,6 +363,10 @@ class TableRecord:
     label: str | None = None
     source_path: str | None = None
     diagnostics: tuple[str, ...] = ()
+    body_markdown: str | None = None
+    field_diagnostics: Mapping[str, tuple[str, ...]] = field(
+        default_factory=dict[str, tuple[str, ...]]
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -481,12 +487,24 @@ def content_generation(handle: TableHandle) -> str:
 # ── Cells ──────────────────────────────────────────────────────
 
 
+def _safe_int_text(value: int) -> str:
+    """Format *value* as decimal text, falling back to hex past Python's str-digit limit."""
+
+    limit = sys.get_int_max_str_digits()
+    if limit and value.bit_length() // 3 + 1 > limit:
+        try:
+            return str(value)
+        except ValueError:
+            return hex(value)
+    return str(value)
+
+
 def integer_cell(value: int) -> Cell:
-    """An integer, or `{int: "<decimal>"}` past what a browser number holds exactly."""
+    """An integer, or `{int: "<decimal-or-hex>"}` past what a browser number holds exactly."""
 
     if -MAX_SAFE_INTEGER <= value <= MAX_SAFE_INTEGER:
         return value
-    return {"int": str(value)}
+    return {"int": _safe_int_text(value)}
 
 
 def real_cell(value: float) -> Cell:
@@ -807,6 +825,12 @@ def check_table_query(query: TableQuery, schema: TableSchema) -> None:
             raise TableQueryError(
                 f"field {item.field!r} is not filterable", param=f"f.{item.field}"
             )
+        if target.list and item.op in ("lt", "le", "gt", "ge"):
+            raise TableQueryError(
+                f"field {item.field!r} is a list and does not support ordering filter {item.op!r}",
+                param=f"f.{item.field}",
+                field=item.field,
+            )
     for name in query.cols or ():
         _known_field(schema, name, "cols")
     if query.ref is not None and not any(query.ref.matches(ref) for ref in schema.references):
@@ -834,9 +858,12 @@ def coerce_filter_value(target: TableField, raw: str) -> str | int | float | boo
             raise TableQueryError(f"{raw!r} is not an integer", param=param) from exc
     if target.type == "real":
         try:
-            return float(raw)
+            parsed = float(raw)
         except ValueError as exc:
             raise TableQueryError(f"{raw!r} is not a number", param=param) from exc
+        if math.isnan(parsed):
+            raise TableQueryError("NaN is not a filter value; use null or notnull", param=param)
+        return parsed
     if target.type == "boolean":
         lowered = raw.lower()
         if lowered not in ("true", "false"):
@@ -881,7 +908,12 @@ def field_wire(item: TableField) -> dict[str, Any]:
 
 
 def tables_wire(
-    path: str, generation: str, tables: Sequence[TableInfo], *, folder: bool = False
+    path: str,
+    generation: str,
+    tables: Sequence[TableInfo],
+    *,
+    folder: bool = False,
+    query_addressed: bool = False,
 ) -> dict[str, Any]:
     return {
         "type": "table_list",
@@ -894,7 +926,7 @@ def tables_wire(
                 "group": info.group,
                 "keyed": info.keyed,
                 "estimate": info.estimate,
-                "path": path if folder else table_address(path, info.id),
+                "path": path if (folder or query_addressed) else table_address(path, info.id),
             }
             for info in tables
         ],
@@ -948,6 +980,9 @@ def record_wire(
     the request names the generation its key was read under, `generation_moved` says
     whether the content has changed since, so the row at that position may be another."""
 
+    field_diagnostics = {
+        name: list(messages) for name, messages in record.field_diagnostics.items() if messages
+    }
     return {
         "type": "table_record",
         "path": path,
@@ -962,8 +997,15 @@ def record_wire(
         **({"label": record.label} if record.label else {}),
         **({"source_path": record.source_path} if record.source_path is not None else {}),
         **({"diagnostics": list(record.diagnostics)} if record.diagnostics else {}),
+        **({"body_markdown": record.body_markdown} if record.body_markdown else {}),
+        **({"field_diagnostics": field_diagnostics} if field_diagnostics else {}),
         "referenced_by": [
-            {**_ref_wire(item.ref), "count": item.count, "count_complete": item.count_complete}
+            {
+                **_ref_wire(item.ref),
+                "count": item.count,
+                "count_complete": item.count_complete,
+                **({"table_label": item.table_label} if item.table_label else {}),
+            }
             for item in record.referenced_by
         ],
     }
@@ -1080,12 +1122,15 @@ class OpenedTableSource:
     source: TableSource
     table: str
     folder: bool = False
+    query_addressed: bool = False
 
     @property
     def address(self) -> str:
         """The address the path named: the table's own (:func:`table_address`)."""
 
-        return self.identity if self.folder else table_address(self.identity, self.table)
+        if self.folder or self.query_addressed:
+            return self.identity
+        return table_address(self.identity, self.table)
 
 
 def _open_folder_table_source(
@@ -1164,9 +1209,8 @@ async def open_table_source(
         )
         if folder is not None:
             return folder
-    if selected_table is not None or wait:
-        param = "table" if selected_table is not None else "wait"
-        raise TableQueryError(f"{param} is only accepted for a folder table source", param=param)
+    if wait:
+        raise TableQueryError("wait is only accepted for a folder table source", param="wait")
     table = ""
     ref = await resolve_content(path)
     if ref is None:
@@ -1181,6 +1225,13 @@ async def open_table_source(
         raise TablePathNotFoundError("Not found")
     if declaration is None:
         raise NoTableSourceError(f"files of kind {kind!r} are not tables", kind=kind)
+    is_container = declaration.kind in _REGISTRY.container_kinds
+    if selected_table is not None:
+        if is_container:
+            raise TableQueryError(
+                "table is addressed in the path for this container source", param="table"
+            )
+        table = selected_table
     adapter = load_adapter(declaration)
     handle = TableHandle(
         ref=ref,
@@ -1190,7 +1241,11 @@ async def open_table_source(
         loop=asyncio.get_running_loop(),
     )
     return OpenedTableSource(
-        identity=ref.identity, kind=kind or "", source=adapter(handle), table=table
+        identity=ref.identity,
+        kind=kind or "",
+        source=adapter(handle),
+        table=table,
+        query_addressed=not is_container,
     )
 
 

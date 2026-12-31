@@ -3890,8 +3890,8 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   are keys, where they were identities), and reports `id` as `null` for a store whose
   record cannot be read; `/api/cache/sources` and `/api/cache/source/<slug>` name a
   source by its new slug.
-  See [Store Keys](docs/project/architecture/arch-repository-cache.md#store-keys) and
-  [Slugs](docs/project/architecture/arch-repository-cache.md#slugs).
+  See [Store Keys](docs/project/architecture/arch-repository-stores.md#store-keys) and
+  [Slugs](docs/project/architecture/arch-repository-stores.md#slugs).
 
 - Upgrading to the `f03` cache layout, which names mirrors and sources as above: the
   first `metab` that opens a repository in an older cache renames each source and mirror
@@ -5013,7 +5013,8 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   and the removal runs only while it holds that lock exclusively.
   A write waits for that lock only briefly; if another process keeps it, as a stopped
   one can, the write goes ahead without it and logs a warning.
-  See [Atomic Writes](docs/project/architecture/arch-repository-cache.md#atomic-writes).
+  See
+  [Atomic Writes](docs/project/architecture/arch-repository-stores.md#atomic-writes).
 
 - The agent skill’s commands now produce output an agent can parse, and its recipes stop
   with a nonzero status when `metab` fails.

@@ -30,9 +30,10 @@ metab [GLOBAL OPTIONS] COMMAND [ARGS]... [OPTIONS]
 
 Every operation is a subcommand.
 `metab` with no arguments prints its help.
-Bare resource groups (`metab config`, `metab cache`, `metab recent`, `metab plugins`,
-`metab logs`) print concise subcommand help and exit `0`. Incorrect usage exits `2` with
-the failing command’s usage line, the error, and `Try '<command> --help' for help.`.
+Bare resource groups (`metab config`, `metab cache`, `metab font`, `metab recent`,
+`metab plugins`, `metab logs`) print concise subcommand help and exit `0`. Incorrect
+usage exits `2` with the failing command’s usage line, the error, and
+`Try '<command> --help' for help.`.
 
 Target commands (`open`, `serve`, `walk`, `check`) require an explicit `<target>` such
 as `.` or a path or URL. Inspection commands (`show`, `api`, `diff`) take their primary
@@ -109,6 +110,7 @@ To inspect or serve Metabrowser’s [own event log](#metabrowsers-own-event-log)
 | `metab check TARGET` | Run the navigation scenario as a pass or fail check |
 | `metab config …` | Inspect or change [global settings](#global-settings) (`show`, `get`, `set`, `reset`) |
 | `metab cache …` | Inspect or clean the [repository cache](#repository-cache-cleanup) (`list`, `clean`) |
+| `metab font …` | Inspect, pull, validate, export, or remove [configurable font themes](#font-themes-and-local-font-cache) (`list`, `show`, `pull`, `validate`, `export`, `remove`) |
 | `metab recent …` | Inspect or change [recent targets](#recent-targets) (`list`, `add`, `forget`, `clear`) |
 | `metab plugins …` | Inspect plugins (`list`, `show NAME`) |
 | `metab logs …` | Inspect or serve Metabrowser’s [event log](#metabrowsers-own-event-log) (`list`, `path`, `open`, `serve`) |
@@ -622,6 +624,12 @@ sentence, the details it read, and the step that fixes it:
   free. Less than the reserve a first clone leaves free, `METABROWSER_CACHE_RESERVE_MB`,
   is a warning, since every first clone that does not borrow from a checkout is then
   refused.
+- **`fonts`:** the local font cache (`application_cache() / "fonts"`): whether curated
+  fontsets (`kpress`, `public`, `hanken`, `hyperlegible`, `noto`, `plex`) are cached
+  locally or using offline fallbacks, total cached font size, and warnings when an
+  edited `.fontset.yml` fails validation, has stale source URLs, or a custom fontset is
+  not yet cached, with `metab font pull --all` or `metab font validate <id>` as the
+  remedy.
 - **`event_log`:** whether a server writes its event log: where, and from which variable
   the directory comes.
   `METABROWSER_EVENT_LOG` turning it off is a warning, since no latency or failure is
@@ -826,6 +834,7 @@ still deliver what it was given:
 | `app_not_found` | LaunchServices knows no Metabrowser app |
 | `app_not_installed` | The app LaunchServices names is not at an install location below, as a build left where it was built is not |
 | `app_not_marked` | The app is not named Metabrowser or does not declare the marker below, being an older build or another app |
+| `app_too_old` | The app’s version (`CFBundleShortVersionString`) is missing, unreadable, or older than the minimum compatible macOS app version (`MINIMUM_MACOS_APP_VERSION` in `cli/present.py`); update the app from GitHub Releases |
 | `app_cannot_select_folder` | `--path` names a folder inside TARGET, and the app opens each folder in a window of its own; it is refused before LaunchServices is asked |
 | `lookup_failed` | LaunchServices could not be asked, as when a sandbox denies its database |
 | `open_failed` | `open` failed or did not return in time |
@@ -847,6 +856,9 @@ Every handoff, a file’s or a URL’s, first checks the bundle LaunchServices n
 - **Marked:** its `Info.plist` declares `MetabrowserOpensURLs` true, which every build
   that takes what `metab open` sends declares: an older build drops a URL while `open`
   still succeeds, and an app an override names must not be handed a file it would run.
+- **Current:** its `Info.plist` declares a `CFBundleShortVersionString` meeting
+  `MINIMUM_MACOS_APP_VERSION` in `cli/present.py`; an older or unversioned build is
+  refused with `app_too_old` and a link to GitHub Releases.
 
 Each identifier’s bundle is checked in turn, so a stray registration of the release
 identifier does not hide an installed development build, and the first refusal is
@@ -1127,7 +1139,7 @@ Migration preserves the downloaded mirrors.
 That first open writes to the cache, so it needs a cache you can write once; a read-only
 copy is not migrated.
 Stop older `metab` processes before migrating a shared cache.
-[The repository cache](project/architecture/arch-repository-cache.md) describes the
+[The repository cache](project/architecture/arch-repository-stores.md) describes the
 layout, and the repair for each refusal that concerns it.
 
 ### Repository Cache Cleanup
@@ -1140,13 +1152,14 @@ you want to inspect.
 metab cache list --json
 metab cache clean --older-than 30d --min-size 100m
 metab cache clean --store STORE_KEY --apply
+metab cache clean --fonts --apply
 metab cache clean --all
 ```
 
 `metab cache clean` previews the selected entries.
 Pass `--apply` to permanently remove them.
-Use exact keys from `metab cache list`, age and size thresholds, or `--all`. With both
-thresholds an entry must satisfy both.
+Use exact keys from `metab cache list`, age and size thresholds, `--fonts`, or `--all`.
+With both thresholds an entry must satisfy both.
 The preview reports safety checks that would block removal.
 Apply checks the current selection again.
 The age is recorded cache activity.
@@ -1154,7 +1167,7 @@ Allocation is an estimate of the bytes held by the entry.
 Use the disk’s free-space reading to confirm how much space you recovered.
 
 Close Metabrowser sessions using the cache before applying.
-Whole-cache cleanup clears repository, provider, staging, and plugin payloads and
+Whole-cache cleanup clears repository, provider, staging, plugin, and font payloads and
 preserves configuration, recent targets, and application state.
 After cleanup, opening a repository fetches its mirror again.
 Cached comparisons and revisions that the origin no longer serves may be lost.
@@ -1164,6 +1177,51 @@ app and CLI processes using it, then run
 `metab cache clean --all --apply --admit-legacy`. Use a separate cache root for older
 builds you launch later.
 Legacy admission can run offline without cloning.
+
+### Font Themes and Local Font Cache
+
+Metabrowser ships seven curated fontsets (`kpress`, `public` as the default, `hanken`,
+`hyperlegible`, `noto`, `plex`, and `system`) defined by the `Fontset/v1` schema
+(`src/metabrowser/fonts/schema.py`), supporting per-role `size_adjust`, OpenType
+features, and `unicode-range` glyph overrides (such as `public`’s `Arimo` and
+`hyperlegible`’s `Radio Canada` `U+0030-0039` numeral overrides).
+Pull curated or custom `.fontset.yml` / `.fontset.json` definitions into the
+content-addressed local cache (`application_cache() / "fonts"`) so pages serve every
+`.woff2` binary same-origin from `/api/fonts/blobs/` under `"<Family> (mb cache)"`
+`@font-face` names with zero external network requests:
+
+```shell
+metab font list
+metab font show noto
+metab font pull --all
+metab font validate path/to/custom.fontset.yml
+metab font export --format json
+metab font remove noto
+```
+
+`metab font export --format json` writes a deterministic JSON catalog of all curated
+built-in fontsets (including `contract`, `default`, `schema_sha256`, `builtin_order`,
+and each fontset’s `sources_digest` and validated `Fontset/v1` definition) for
+downstream tools and sync scripts.
+
+The local cache under `<application_cache()>/fonts/` follows a versioned read-only
+cross-tool layout: `blobs/<64-hex-sha256>.woff2` (immutable content-addressed binaries),
+`manifests/<id>.yml` (`schema_version: 1` face tables keyed by `sources_digest`), and
+`installed/<id>.fontset.yml` (editable definitions).
+Downstream tools may read `manifests/` and `blobs/` read-only while leaving writes to
+`metab font pull`.
+
+Editable copies of pulled fontsets live under
+`application_cache() / "fonts/installed/<id>.fontset.yml"`. Editing weights, sizes,
+heading layers, or OpenType features takes effect on browser reload without restarting
+the server; editing a font URL marks the fontset `stale` and re-pulls updated blobs
+while sweeping unreferenced `.woff2` files.
+Each manifest (`fonts/manifests/<id>.yml`) records the `packaged_sha256` of the built-in
+YAML it was materialized from: when `metab` upgrades, untouched built-in fontsets serve
+the new packaged defaults immediately and refresh their cached copy on the next
+`metab font pull` (including the macOS app’s background `FontWarmup`), while any
+user-edited `.fontset.yml` is preserved untouched.
+Run `metab font pull <id> --reset` to restore a built-in fontset’s packaged defaults.
 
 ### Content Trust
 

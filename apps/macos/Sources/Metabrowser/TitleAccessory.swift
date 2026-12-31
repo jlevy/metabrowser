@@ -72,7 +72,7 @@ final class TitleBarTitleView: NSView {
     private static let hoverCornerRadius: CGFloat = 6
 
     private static let systemTitleFont = NSFont.titleBarFont(ofSize: 0)
-    private static let cleanTitleFont = NativeInterfaceFont.font(
+    private static let kpressTitleFont = NativeInterfaceFont.font(
         ofSize: systemTitleFont.pointSize, weight: .semibold)
 
     var usesSystemFont = false {
@@ -346,7 +346,7 @@ final class TitleBarTitleView: NSView {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingTail
         return NSAttributedString(string: text, attributes: [
-            .font: usesSystemFont ? Self.systemTitleFont : Self.cleanTitleFont,
+            .font: usesSystemFont ? Self.systemTitleFont : Self.kpressTitleFont,
             .foregroundColor: active ? NSColor.labelColor : NSColor.tertiaryLabelColor,
             .paragraphStyle: paragraph,
         ])

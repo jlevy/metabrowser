@@ -21,7 +21,15 @@ Select the root folder.
 **Overview** shows recursive totals by file type and renders the folder README when it
 has one. Choose **Treemap** to compare folders by total file sizes or file count, or use
 **Filters > Modified within** to enter the Recent view and find what changed as an agent
-worked.
+worked. When [`fdu`](guide-installation.md#code-analysis-setup-fdu) is installed on
+`PATH`, **Code** (`E`) shows measured code, comment, and blank lines with analysis
+coverage. Compare languages in the table and use the bars to see where the code lives.
+**Other paths** includes files in the selected folder itself and subfolders outside the
+list. **Show ignored** includes files matched by `.gitignore`. Git metadata under `.git`
+stays out of the counts in either mode.
+Expand **Diagnostics** to inspect analysis details, and use **Refresh** to update the
+report after files change.
+If a report fails, select **Retry** in the view.
 
 Open a Markdown report and follow a link to its data or logs.
 Switch to **Source** to check the exact text.

@@ -176,7 +176,12 @@ async function main() {
       const sidebar = document.querySelector("#index-progress");
       const inline = document.createElement("div");
       document.querySelector("#preview-pane").append(inline);
-      window.metabrowser.renderIndexProgress(inline, "Indexing collection…");
+      window.metabrowser.renderIndexProgress(inline, {
+        label: "Indexing collection",
+        count: 42,
+        unit: "file",
+        verb: "scanned",
+      });
       const paint = (status) => {
         const text = getComputedStyle(status.querySelector(".index-progress-text"));
         const spinner = getComputedStyle(status.querySelector(".index-progress-spinner"));
@@ -990,22 +995,11 @@ async function main() {
       searchDb.close();
     }
     await open("search.sqlite/notes?q=needle", 0);
-    const resume = `__t().q(".table-continue")`;
-    const examined = `Number(__t().q(".table-empty")?.textContent.match(/first (.+?) rows\\./)?.[1]?.replace(/\\D/g, "") ?? 0)`;
-    await chrome.waitFor(`${resume}?.textContent === "Continue search" && ${examined} > 0`);
-    const first = await chrome.evaluate(examined);
-    await chrome.evaluate(`${resume}.click()`);
-    // The first click ends before the match. A time budget can shorten any scan window.
-    await chrome.waitFor(`${examined} > ${first}`);
-    const found = hasCell("last needle");
-    for (let step = 0; step < 6 && !(await chrome.evaluate(found)); step++) {
-      await chrome.waitFor(`${resume}?.disabled === false`);
-      const previous = await chrome.evaluate(examined);
-      await chrome.evaluate(`${resume}.click()`);
-      await chrome.waitFor(`${found} || ${examined} > ${previous}`);
-    }
+    // Demand-driven bounded search automatically continues across slices until matches arrive.
     await waitForCell("last needle");
-    measured.sqliteSearch = await chrome.evaluate(`!__t().q(".table-continue")`);
+    measured.sqliteSearch = await chrome.evaluate(
+      `!__t().q(".table-continue") && !__t().q(".table-stop-scan")`,
+    );
     phase("sqlite-search");
     measured.exceptions = problems;
   } finally {

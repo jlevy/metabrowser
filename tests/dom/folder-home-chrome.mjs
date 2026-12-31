@@ -52,7 +52,8 @@ const check = (label, ok, detail = "") => {
 const STATE = `(() => {
   const preview = document.getElementById("preview-pane");
   const scroller = document.getElementById("tree-content");
-  const viewTab = preview.querySelector(":scope > .tab-bar > .tab-btn.active");
+  const activeHost = preview?.querySelector(':scope > .preview-surface-host[data-surface-state="active"]') ?? preview;
+  const viewTab = activeHost?.querySelector(":scope > .tab-bar > .tab-btn.active");
   const filters = window.metabrowser?.filterState?.get() ?? null;
   return {
     address: location.pathname + location.search + location.hash,
@@ -315,7 +316,7 @@ try {
   // ── What a fresh load of the home address shows ──────────────
   await load(`${base}/view/`);
   await waitFor(
-    `document.getElementById("preview-pane").dataset.renderedPath === "" && document.querySelector("#preview-pane > .tab-bar > .tab-btn.active") !== null`,
+    `document.getElementById("preview-pane").dataset.renderedPath === "" && document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn.active') !== null`,
     "the root's view",
   );
   await frames();
@@ -325,7 +326,7 @@ try {
   check("a fresh load: Files is in front", fresh.tab === "files", JSON.stringify(fresh));
   check("a fresh load: nothing is selected", fresh.selected.length === 0, JSON.stringify(fresh));
   const views = await evaluate(
-    `[...document.querySelectorAll("#preview-pane > .tab-bar > .tab-btn")].map((tab) => tab.textContent.trim())`,
+    `[...document.querySelectorAll('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn')].map((tab) => tab.textContent.trim())`,
   );
   measure("root views", views);
 
@@ -548,11 +549,11 @@ try {
   await evaluate(`document.querySelector('#tab-files .tree-item[data-path="README.md"]').click()`);
   await waitFor(`location.pathname === "/view/README.md"`, "README.md opens");
   await waitFor(
-    `[...document.querySelectorAll("#preview-pane > .tab-bar > .tab-btn")].some((tab) => tab.textContent.trim() === "Source")`,
+    `[...document.querySelectorAll('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn')].some((tab) => tab.textContent.trim() === "Source")`,
     "README.md's Source tab",
   );
   await evaluate(
-    `[...document.querySelectorAll("#preview-pane > .tab-bar > .tab-btn")].find((tab) => tab.textContent.trim() === "Source").click()`,
+    `[...document.querySelectorAll('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn')].find((tab) => tab.textContent.trim() === "Source").click()`,
   );
   // Open the long folder, which a first paint leaves closed, and scroll the tree into it.
   await evaluate(
@@ -623,10 +624,10 @@ try {
   if (views.length > 1) {
     const other = views.find((label) => label !== fresh.view);
     await evaluate(
-      `[...document.querySelectorAll("#preview-pane > .tab-bar > .tab-btn")].find((tab) => tab.textContent.trim() === ${JSON.stringify(other)}).click()`,
+      `[...document.querySelectorAll('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn')].find((tab) => tab.textContent.trim() === ${JSON.stringify(other)}).click()`,
     );
     await waitFor(
-      `document.querySelector("#preview-pane > .tab-bar > .tab-btn.active")?.textContent.trim() === ${JSON.stringify(other)}`,
+      `document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .tab-bar > .tab-btn.active')?.textContent.trim() === ${JSON.stringify(other)}`,
       `the root's ${other} view`,
     );
     await evaluate("document.activeElement?.blur?.()");

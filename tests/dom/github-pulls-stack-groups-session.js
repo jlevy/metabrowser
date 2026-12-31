@@ -322,16 +322,20 @@ async function mountStory() {
     const titleLine = (row) => {
       const heading = find(row, "github-pulls-heading");
       const copy = find(heading, "github-pull-row-copy");
-      const end = find(row, "github-pull-row-end");
+      const end = find(heading, "github-pull-row-end");
+      const tail = find(row, "github-pulls-tail");
       assert.deepEqual(copy.childNodes.map(classOf).filter(Boolean), [
         "github-pulls-title",
         "github-pulls-place",
-        "github-pulls-by",
       ]);
       assert.deepEqual(end.childNodes.map(classOf).filter(Boolean), [
-        "github-pull-stack-dot",
         "github-pulls-readiness",
         "github-pulls-number",
+      ]);
+      assert.deepEqual(tail.childNodes.map(classOf).filter(Boolean), [
+        "github-pulls-by",
+        "github-pulls-age",
+        "github-pulls-change",
       ]);
       const place = find(copy, "github-pulls-place");
       const label = find(copy, "github-pulls-title");
@@ -1307,11 +1311,12 @@ async function mountStory() {
   // current one too.
   const elements = (node) => node.childNodes.filter((child) => child instanceof FakeElement);
   const memberLines = links.map((link) => {
-    const [icon, copy] = elements(link);
-    const text = copy.childNodes
+    const [icon, copy, end] = elements(link);
+    const copyText = copy.childNodes
       .map((child) => (typeof child === "string" ? child : child.textContent))
       .join("");
-    return `${icon.dataset.state ?? "(state unknown)"} ${text}`;
+    const endText = end ? end.textContent : "";
+    return `${icon.dataset.state ?? "(state unknown)"} ${copyText}${endText}`;
   });
   const memberLayouts = new Set(
     links.map((link) =>

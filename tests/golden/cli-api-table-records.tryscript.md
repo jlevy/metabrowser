@@ -14,7 +14,8 @@ before: >-
   printf '{"name": "metabrowser", "version": 1}\n' > listroot/package.json &&
   printf '[{"a": 1}, "two"]\n' > listroot/mixed.json &&
   printf '[{"a": ' > listroot/broken.json &&
-  touch -t 202311142213.20 listroot/people.json listroot/cities.yaml listroot/package.json listroot/mixed.json listroot/broken.json
+  printf 'title: Roster\nitems:\n  - name: Ada\n    score: 10\n  - name: Bob\n    score: 20\n' > listroot/envelope.yaml &&
+  touch -t 202311142213.20 listroot/people.json listroot/cities.yaml listroot/package.json listroot/mixed.json listroot/broken.json listroot/envelope.yaml
 ---
 # Golden tests: the table routes over record lists
 
@@ -464,7 +465,7 @@ status: 200
 ? 0
 ```
 
-## Test: a search reads the text fields and says which
+## Test: a search reads searchable scalar and list fields and says which
 
 ```console
 $ metab api '/api/plugin/table/rows?path=people.json&q=b&cols=name' -C listroot
@@ -496,7 +497,10 @@ status: 200
   "skipped": 0,
   "examined": null,
   "searched": [
-    "name"
+    "name",
+    "age",
+    "joined",
+    "active"
   ],
   "sort_refused": null,
   "limit": 100
@@ -655,6 +659,75 @@ status: 422
 }
 Error: /api/plugin/table/schema?path=broken.json returned HTTP 422
 ? 1
+```
+
+## Test: envelope-wrapped record lists are discovered and addressed via `?table=<json-pointer>`
+
+```console
+$ metab api '/api/plugin/table/tables?path=envelope.yaml' -C listroot
+api: /api/plugin/table/tables?path=envelope.yaml
+status: 200
+{
+  "type": "table_list",
+  "path": "envelope.yaml",
+  "generation": "[..]",
+  "tables": [
+    {
+      "id": "/items",
+      "label": "items",
+      "group": "tables",
+      "keyed": false,
+      "estimate": 2,
+      "path": "envelope.yaml"
+    }
+  ]
+}
+? 0
+```
+
+```console
+$ metab api '/api/plugin/table/rows?path=envelope.yaml&table=/items&sort=score&order=desc' -C listroot
+api: /api/plugin/table/rows?path=envelope.yaml&table=/items&sort=score&order=desc
+status: 200
+{
+  "type": "table_rows",
+  "path": "envelope.yaml",
+  "table": "/items",
+  "generation": "[..]",
+  "columns": [
+    "name",
+    "score"
+  ],
+  "rows": [
+    {
+      "key": "@2",
+      "cells": {
+        "name": "Bob",
+        "score": 20
+      }
+    },
+    {
+      "key": "@1",
+      "cells": {
+        "name": "Ada",
+        "score": 10
+      }
+    }
+  ],
+  "next_after": null,
+  "complete": true,
+  "truncated": false,
+  "reason": null,
+  "count": 2,
+  "count_complete": true,
+  "estimate": null,
+  "skipped": 0,
+  "examined": null,
+  "searched": null,
+  "sort_refused": null,
+  "limit": 100
+}
+? 0
 ```
 
 <!-- This document follows common-doc-guidelines.md.

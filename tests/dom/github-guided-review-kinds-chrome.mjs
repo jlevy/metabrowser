@@ -73,17 +73,16 @@ const ROWS = `[...document.querySelectorAll(".github-pull-guide-step:not(.github
   const parts = [...row.children].map((part) => part.getBoundingClientRect());
   const style = title ? getComputedStyle(title) : null;
   // A pull request's run, each part shown, in the order drawn, and the part that ends the
-  // row: the run's last shown, and a commit's age, its own element.
+  // row: the PR number in the upper-right trailing column, or a commit's age.
   const run = row.querySelector(".github-pull-row-copy");
   const shown = (part) => part.getClientRects().length > 0;
   const runParts = run ? [...run.children].filter(shown) : [];
   const age = row.querySelector(".github-pull-age");
-  const last = run ? run.querySelector(".github-pull-stack-member-number") : age;
+  const last = run ? row.querySelector(".github-pull-row-end .github-pull-stack-member-number") : age;
   const edge = box.right - parseFloat(getComputedStyle(row).paddingRight);
   const position = row.querySelector(".github-pull-stack-member-position");
   const place = position?.querySelector(".github-pull-stack-position")?.textContent.trim() ?? "";
   const placed = place !== "";
-  const number = run?.querySelector(".github-pull-stack-member-number") ?? null;
   return {
     text: row.textContent.replace(/\\s+/g, " ").trim(),
     height: Math.round(box.height),
@@ -98,8 +97,8 @@ const ROWS = `[...document.querySelectorAll(".github-pull-guide-step:not(.github
         at === 0 ||
         part.getBoundingClientRect().left >= runParts[at - 1].getBoundingClientRect().right - 0.5,
     ),
-    // Its last part ends where the row's text ends: a pull request's author, or its number
-    // when it has none, and a commit's age.
+    // Its last part ends where the row's text ends: a pull request's upper-right #N, and
+    // a commit's age.
     ends: last ? Math.abs(last.getBoundingClientRect().right - edge) <= 1 : null,
     place: placed ? place : null,
     tip: position?.getAttribute("data-tip-text") ?? null,
@@ -116,9 +115,7 @@ const ROWS = `[...document.querySelectorAll(".github-pull-guide-step:not(.github
     strayDot:
       run === null || placed
         ? null
-        : [...run.children]
-            .slice(0, [...run.children].indexOf(number))
-            .some((part) => part.matches(".github-pull-stack-dot") && shown(part)),
+        : [...row.querySelectorAll(".github-pull-stack-dot")].some(shown),
     cut: title && !run ? title.scrollWidth > title.clientWidth : false,
     wrapped: Boolean(run && title?.getClientRects().length > 1),
     ellipsis: style ? style.textOverflow : null,

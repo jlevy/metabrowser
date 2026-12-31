@@ -48,8 +48,13 @@ async function main() {
   check("refinement starts pending", hunk.refinementComplete === false);
   check("split rows start uncached", hunk.changedRunRows.size === 0);
 
-  const hunkChanged = refineHunkChangedRuns(hunk, {}, undefined);
-  check("hunk reports a refinement", hunkChanged === true);
+  const hunkOutcome = refineHunkChangedRuns(hunk, {}, undefined);
+  check("hunk reports a refinement", hunkOutcome.enhanced === true);
+  check(
+    "shifted alignment reports splitLayoutChanged",
+    hunkOutcome.splitLayoutChanged === true,
+    JSON.stringify(hunkOutcome),
+  );
   check("hunk refinement settles", hunk.refinementComplete === true);
   const rows = hunk.changedRunRows.get(0) ?? [];
   check(
@@ -76,7 +81,35 @@ async function main() {
   );
   check(
     "repeated hunk refinement is idempotent",
-    refineHunkChangedRuns(hunk, {}, undefined) === false,
+    JSON.stringify(refineHunkChangedRuns(hunk, {}, undefined)) ===
+      JSON.stringify({ enhanced: false, splitLayoutChanged: false }),
+  );
+
+  const positionalModel = buildFileRenderModel(
+    { old: { path: "before.js" }, new: { path: "after.js" } },
+    {
+      hunks: [
+        {
+          old_start: 1,
+          old_count: 2,
+          new_start: 1,
+          new_count: 2,
+          lines: [
+            { op: "del", text: "const value = oldName;" },
+            { op: "del", text: "return value + 1;" },
+            { op: "add", text: "const value = newName;" },
+            { op: "add", text: "return value + 2;" },
+          ],
+        },
+      ],
+    },
+    () => "javascript",
+  );
+  const positionalOutcome = refineFileChangedRuns(positionalModel, {}, undefined);
+  check(
+    "positional similarity pairing refines without changing split layout",
+    positionalOutcome.enhanced === true && positionalOutcome.splitLayoutChanged === false,
+    JSON.stringify(positionalOutcome),
   );
 
   const controller = new AbortController();
@@ -128,7 +161,8 @@ async function main() {
   );
   check(
     "one-sided refinement has no visual work",
-    refineFileChangedRuns(oneSidedModel, {}) === false,
+    JSON.stringify(refineFileChangedRuns(oneSidedModel, {})) ===
+      JSON.stringify({ enhanced: false, splitLayoutChanged: false }),
   );
   check(
     "one-sided refinement does not allocate positional row caches",
@@ -184,7 +218,11 @@ async function main() {
     undefined,
   );
   console.warn = originalWarn;
-  check("one failed run does not block later runs", contained === true);
+  check(
+    "one failed run does not block later runs",
+    contained.enhanced === true && contained.splitLayoutChanged === false,
+    JSON.stringify(contained),
+  );
   check("contained failure emits one diagnostic", warnings === 1, String(warnings));
   check(
     "failed run keeps positional plain rows",

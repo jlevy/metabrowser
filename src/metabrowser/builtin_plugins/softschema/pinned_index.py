@@ -25,7 +25,7 @@ from metabrowser.storage_lease import (
 from metabrowser.table_source import NoTableSourceError
 
 from . import offer
-from .indexer import INDEX_LIMIT, INDEX_WAIT_SECONDS, CollectionVersion
+from .indexer import INDEX_LIMIT, INDEX_WAIT_SECONDS, CollectionVersion, _snapshot_indices
 from .pinned_reader import pinned_table, scan_pinned_collection
 
 if TYPE_CHECKING:
@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 
 _CacheKey = tuple[str, str]
+_SKIP_DIR_BYTES = frozenset(name.encode("utf-8") for name in offer.OFFER_SKIP_DIRS)
 
 
 @dataclass
@@ -102,6 +103,18 @@ def _current(folder: DirectoryRef) -> _State:
     return _state
 
 
+async def _has_schema_folder(directory: DirectoryRef) -> bool:
+    for name in (b"_schemas", b"schemas"):
+        try:
+            found = await directory.resolve(name)
+        except ContentReadError:
+            directory.require_active()
+            return False
+        if found is not None and found.directory is not None:
+            return True
+    return False
+
+
 async def _scope(folder: DirectoryRef) -> DirectoryRef | None:
     state = _current(folder)
     key = (folder.source_identity, folder.identity)
@@ -111,36 +124,56 @@ async def _scope(folder: DirectoryRef) -> DirectoryRef | None:
         if depth is None:
             return None
         return folder if depth == len(folder.parts) else await folder.ancestor(depth)
-    remaining = offer.OFFER_ENTRY_LIMIT
-    todo = [folder]
+
     samples = 0
+    reads_left = offer.OFFER_TOTAL_READ_LIMIT
     offered = False
     readable = True
+    pointer_found = False
     prefix = folder.parts
-    while todo and remaining and samples < offer.POINTER_SAMPLE_LIMIT:
-        parent = todo.pop(0)
+
+    async def inspect_directory(
+        parent: DirectoryRef,
+        *,
+        entry_limit: int,
+        depth: int,
+        child_queue: list[tuple[DirectoryRef, int]],
+        child_cap: int,
+    ) -> None:
+        nonlocal samples, reads_left, offered, readable, pointer_found, prefix
         try:
-            listing = await parent.list_entries(max_entries=remaining)
+            listing = await parent.list_entries(max_entries=entry_limit)
         except ContentReadError:
             folder.require_active()
             readable = False
-            continue
-        remaining -= len(listing.entries)
+            return
+        queued = 0
         for entry in listing.entries:
             name = entry.name
             if name.startswith(b"."):
                 continue
             if entry.directory is not None:
-                if parent is folder:
-                    if name in (b"_schemas", b"schemas"):
-                        offered = True
-                    todo.append(entry.directory)
+                if (
+                    depth < offer.OFFER_MAX_DEPTH
+                    and name not in _SKIP_DIR_BYTES
+                    and queued < child_cap
+                ):
+                    child_queue.append((entry.directory, depth + 1))
+                    queued += 1
                 continue
             ref = entry.file
-            if ref is None or not name.endswith((b".md", b".json", b".yaml", b".yml")):
+            if ref is None:
                 continue
             try:
-                text_name = name.decode()
+                text_name = name.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            if not offer.is_data_filename(text_name):
+                continue
+            if reads_left <= 0:
+                break
+            reads_left -= 1
+            try:
                 window = await read_content_window(ref, max_bytes=offer.SNIFF_BYTES)
                 if not offer.has_schema_marker(
                     ref.logical_ext, window.data.removeprefix(b"\xef\xbb\xbf")
@@ -148,27 +181,75 @@ async def _scope(folder: DirectoryRef) -> DirectoryRef | None:
                     continue
                 offered = True
                 samples += 1
-                if (
-                    window.has_more
-                    and ref.stored_size is not None
-                    and ref.stored_size <= offer.POINTER_BYTES
+                is_md = ref.logical_ext.lower() == ".md"
+                if window.has_more and (
+                    is_md
+                    or (ref.stored_size is not None and ref.stored_size <= offer.POINTER_BYTES)
                 ):
                     window = await read_content_window(ref, max_bytes=offer.POINTER_BYTES)
-                if not window.has_more:
+                if not window.has_more or is_md:
                     pointer = await asyncio.to_thread(
                         offer.relative_schema_pointer, text_name, window.data
                     )
-                    if pointer:
-                        target = await parent.resolve(pointer.encode())
-                        if target is not None and target.file is not None:
-                            common = target.parts[:-1]
-                            while prefix != common[: len(prefix)]:
-                                prefix = prefix[:-1]
+                    if pointer and not offer.pointer_enters_denied_dir(pointer.split("/")):
+                        target = await parent.resolve(pointer.encode("utf-8"))
+                        if target is not None and target.file is not None and target.parts:
+                            target_parts = [
+                                part.decode("utf-8", errors="ignore") for part in target.parts
+                            ]
+                            if offer.is_schema_filename(
+                                target_parts[-1]
+                            ) and not offer.pointer_enters_denied_dir(target_parts):
+                                pointer_found = True
+                                common = target.parts[:-1]
+                                while prefix != common[: len(prefix)]:
+                                    prefix = prefix[:-1]
             except (ContentReadError, UnicodeError):
                 folder.require_active()
                 readable = False
             if samples >= offer.POINTER_SAMPLE_LIMIT:
                 break
+
+    # Tier 1: direct entries of `folder` (depth 0).
+    queue: list[tuple[DirectoryRef, int]] = []
+    await inspect_directory(
+        folder,
+        entry_limit=offer.OFFER_DIRECT_ENTRY_LIMIT,
+        depth=0,
+        child_queue=queue,
+        child_cap=offer.OFFER_CHILD_DIR_SAMPLE,
+    )
+
+    # Tier 2: bounded breadth-first sample into child directories up to OFFER_MAX_DEPTH.
+    depth2_queued = 0
+    while queue and reads_left > 0 and samples < offer.POINTER_SAMPLE_LIMIT:
+        parent, dir_depth = queue.pop(0)
+        next_queue: list[tuple[DirectoryRef, int]] = []
+        await inspect_directory(
+            parent,
+            entry_limit=offer.OFFER_PER_DIR_ENTRY_LIMIT,
+            depth=dir_depth,
+            child_queue=next_queue,
+            child_cap=max(0, offer.OFFER_CHILD_DIR_SAMPLE - depth2_queued),
+        )
+        for item in next_queue:
+            if depth2_queued >= offer.OFFER_CHILD_DIR_SAMPLE:
+                break
+            queue.append(item)
+            depth2_queued += 1
+
+    # Ancestor `_schemas`/`schemas` hint ONLY after actual records were found.
+    if offered and not pointer_found:
+        for candidate_depth in range(len(folder.parts), -1, -1):
+            candidate = (
+                folder
+                if candidate_depth == len(folder.parts)
+                else await folder.ancestor(candidate_depth)
+            )
+            if await _has_schema_folder(candidate):
+                prefix = candidate.parts
+                break
+
     try:
         b"/".join(folder.parts[len(prefix) :]).decode("utf-8")
     except UnicodeDecodeError:
@@ -189,6 +270,21 @@ async def _scope(folder: DirectoryRef) -> DirectoryRef | None:
     return root
 
 
+async def peek_pinned_scope(
+    folder: DirectoryRef,
+) -> tuple[DirectoryRef | None, CollectionVersion | None]:
+    """Return ``(collection_root, warm_version)`` for a pinned folder without starting a scan."""
+    root = await _scope(folder)
+    if root is None:
+        return None, None
+    state = _current(folder)
+    key = (folder.source_identity, root.identity)
+    task = state.scans.get(key)
+    if task is not None and task.done() and not task.cancelled() and task.exception() is None:
+        return root, task.result()
+    return root, None
+
+
 async def offers_pinned(folder: DirectoryRef) -> bool:
     return await _scope(folder) is not None
 
@@ -202,12 +298,21 @@ async def _scan(_folder: DirectoryRef, root: DirectoryRef) -> CollectionVersion:
         except Exception:
             scan_root.require_active()
             logging.getLogger(__name__).exception("Pinned collection scan failed")
-            return CollectionVersion(indexing=False, failed=True)
+            return CollectionVersion(indexing=False, failed=True, ignore_scope="pinned")
         generation = await asyncio.to_thread(
             lambda: hashlib.sha256(snapshot.snapshot_json().encode()).hexdigest()[:24]
         )
+        folders, by_path = _snapshot_indices(snapshot)
         scan_root.require_active()
-        return CollectionVersion(snapshot, generation, indexing=False, cache_available=False)
+        return CollectionVersion(
+            snapshot,
+            generation,
+            indexing=False,
+            cache_available=False,
+            ignore_scope="pinned",
+            record_folders=folders,
+            records_by_path=by_path,
+        )
 
 
 def _consume_scan_failure(state: _State, task: asyncio.Task[CollectionVersion]) -> None:
@@ -239,7 +344,7 @@ async def open_pinned(folder: DirectoryRef, wait: bool) -> CollectionSource:
             if key not in state.scans and len(state.scans) >= INDEX_LIMIT:
                 old = next((name for name, scan in state.scans.items() if scan.done()), None)
                 if old is None:
-                    return pinned_table(folder, CollectionVersion(), root=root)
+                    return pinned_table(folder, CollectionVersion(ignore_scope="pinned"), root=root)
                 del state.scans[old]
                 state.refresh.pop(old, None)
             task = asyncio.create_task(_scan(folder, root))
@@ -252,7 +357,7 @@ async def open_pinned(folder: DirectoryRef, wait: bool) -> CollectionSource:
             await asyncio.wait({task}, timeout=INDEX_WAIT_SECONDS)
         folder.require_active()
         if not task.done():
-            return pinned_table(folder, CollectionVersion(), root=root)
+            return pinned_table(folder, CollectionVersion(ignore_scope="pinned"), root=root)
         if task.cancelled() or task.exception() is not None:
             if state.scans.get(key) is task:
                 del state.scans[key]
@@ -260,7 +365,7 @@ async def open_pinned(folder: DirectoryRef, wait: bool) -> CollectionSource:
             if attempt == 0:
                 continue
             if task.cancelled():
-                return pinned_table(folder, CollectionVersion(), root=root)
+                return pinned_table(folder, CollectionVersion(ignore_scope="pinned"), root=root)
             exc = task.exception()
             assert exc is not None
             raise exc
@@ -268,4 +373,4 @@ async def open_pinned(folder: DirectoryRef, wait: bool) -> CollectionSource:
         if version.snapshot is None or not version.snapshot.complete:
             state.refresh.setdefault(key, time.monotonic() + 3.0)
         return pinned_table(folder, version, root=root)
-    return pinned_table(folder, CollectionVersion(), root=root)
+    return pinned_table(folder, CollectionVersion(ignore_scope="pinned"), root=root)

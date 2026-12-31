@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from tests.golden_harness import run_session
 
-EVERYTHING = ["Shift Reveal keys", "? Help", "T Quick Search"]
+EVERYTHING = ["⇧ Reveal keys", "? Help", "T Quick Search"]
 
 
 def test_the_strip_drops_items_from_the_end_and_always_keeps_shift() -> None:

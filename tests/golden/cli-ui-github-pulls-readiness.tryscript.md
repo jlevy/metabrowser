@@ -555,9 +555,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Work item 106 contributor · #106 · 1m"
         },
@@ -567,9 +567,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Work item 105 contributor · #105 · 1m"
         },
@@ -579,9 +579,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Draft WIP: draft the next page maintainer · #10 · 1m"
         },
@@ -591,9 +591,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Closed spam ghost · #9 · 1m"
         },
@@ -603,9 +603,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Merged Say more in the guide maintainer · #8 · 1m"
         },
@@ -615,9 +615,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Count to two in the app forker · #7 · 1m"
         }
@@ -633,9 +633,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Work item 106 contributor · #106 · 1m"
         },
@@ -645,9 +645,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Work item 105 contributor · #105 · 1m"
         },
@@ -657,9 +657,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Draft WIP: draft the next page maintainer · #10 · 1m"
         },
@@ -669,9 +669,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Closed spam ghost · #9 · 1m"
         },
@@ -681,9 +681,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Merged Say more in the guide maintainer · #8 · 1m"
         },
@@ -693,9 +693,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Count to two in the app forker · #7 · 1m"
         }
@@ -713,9 +713,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Work item 106 contributor · #106 · 1m"
         },
@@ -725,9 +725,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Work item 105 contributor · #105 · 1m"
         },
@@ -737,9 +737,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Draft WIP: draft the next page maintainer · #10 · 1m"
         },
@@ -749,9 +749,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Closed spam ghost · #9 · 1m"
         },
@@ -761,9 +761,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Merged Say more in the guide maintainer · #8 · 1m"
         },
@@ -773,9 +773,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Count to two in the app forker · #7 · 1m"
         }
@@ -794,9 +794,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "Ready to merge",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Ready to merge Work item 106 contributor · #106 · 1m"
         },
@@ -806,9 +806,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "Ready to merge",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Ready to merge Work item 105 contributor · #105 · 1m"
         },
@@ -818,9 +818,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "Merge conflicts",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Draft Merge conflicts WIP: draft the next page maintainer · #10 · 1m"
         },
@@ -830,9 +830,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Closed spam ghost · #9 · 1m"
         },
@@ -842,9 +842,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Merged Say more in the guide maintainer · #8 · 1m"
         },
@@ -854,9 +854,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "Checks pending",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Checks pending Count to two in the app forker · #7 · 1m"
         }
@@ -875,9 +875,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "Ready to merge",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Ready to merge Work item 106 contributor · #106 · 1m"
         },
@@ -887,9 +887,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Work item 105 contributor · #105 · 1m"
         },
@@ -899,9 +899,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "Merge conflicts",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Draft Merge conflicts WIP: draft the next page maintainer · #10 · 1m"
         },
@@ -911,9 +911,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Closed spam ghost · #9 · 1m"
         },
@@ -923,9 +923,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Merged Say more in the guide maintainer · #8 · 1m"
         },
@@ -935,9 +935,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "Checks pending",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Checks pending Count to two in the app forker · #7 · 1m"
         }
@@ -961,9 +961,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "Ready to merge",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Ready to merge Work item 106 contributor · #106 · 1m"
         },
@@ -973,9 +973,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Work item 105 contributor · #105 · 1m"
         },
@@ -985,9 +985,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "Merge conflicts",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Draft Merge conflicts WIP: draft the next page maintainer · #10 · 1m"
         },
@@ -997,9 +997,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Closed spam ghost · #9 · 1m"
         },
@@ -1009,9 +1009,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Merged Say more in the guide maintainer · #8 · 1m"
         },
@@ -1021,9 +1021,9 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "hidden": true,
           "words": "Checks pending",
           "last": [
-            "github-pulls-change",
+            "github-pulls-by",
             "github-pulls-age",
-            "github-pull-row-end"
+            "github-pulls-change"
           ],
           "name": "Open Checks pending Count to two in the app forker · #7 · 1m"
         }
@@ -1039,7 +1039,8 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy"
+            "github-pull-row-copy",
+            "github-pull-row-end"
           ],
           "glyph": null,
           "hidden": true,
@@ -1049,7 +1050,8 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy"
+            "github-pull-row-copy",
+            "github-pull-row-end"
           ],
           "glyph": "checks_pending (attention)",
           "hidden": true,
@@ -1059,7 +1061,8 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy"
+            "github-pull-row-copy",
+            "github-pull-row-end"
           ],
           "glyph": null,
           "hidden": true,
@@ -1075,7 +1078,8 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy"
+            "github-pull-row-copy",
+            "github-pull-row-end"
           ],
           "glyph": null,
           "hidden": true,
@@ -1085,7 +1089,8 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy"
+            "github-pull-row-copy",
+            "github-pull-row-end"
           ],
           "glyph": "checks_pending (attention)",
           "hidden": true,
@@ -1095,7 +1100,8 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy"
+            "github-pull-row-copy",
+            "github-pull-row-end"
           ],
           "glyph": "ready (success)",
           "hidden": true,
@@ -1116,7 +1122,8 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy"
+            "github-pull-row-copy",
+            "github-pull-row-end"
           ],
           "glyph": null,
           "hidden": true,
@@ -1126,7 +1133,8 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy"
+            "github-pull-row-copy",
+            "github-pull-row-end"
           ],
           "glyph": "checks_pending (attention)",
           "hidden": true,
@@ -1136,7 +1144,8 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy"
+            "github-pull-row-copy",
+            "github-pull-row-end"
           ],
           "glyph": "ready (success)",
           "hidden": true,

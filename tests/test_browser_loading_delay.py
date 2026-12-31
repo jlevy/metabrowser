@@ -218,38 +218,34 @@ def test_shell_keeps_retained_preview_steady_and_animates_only_arrival() -> None
     assert "getComputedStyle" not in arrival
 
     node_mount = app[app.index("function renderPreviewNode") :][:700]
-    assert node_mount.index("preview.replaceChildren(node)") < node_mount.index(
+    assert node_mount.index("mountUnmanagedPreviewHost(preview, node") < node_mount.index(
         "animatePreviewContentArrival(node)"
     )
     # The whole function, to its closing line: a fixed window measured where it ends.
     render_start = app.index("async function renderFile(data")
     file_render = app[render_start : app.index("\n}\n", render_start)]
-    assert "createFilePreviewStage(preview)" in file_render
-    assert "stagedPluginDisposers" in file_render
+    assert "beginFileStage({" in file_render
+    assert "staged.liveDisposers()" in file_render
     assert "pendingFilePreviewStageCleanup = cleanupStage" in file_render
     assert "cleanupStage()" in file_render
-    assert "preview.replaceChildren(...replacementNodes)" in file_render
-    assert "stagedPluginLifecycle.commit" in file_render
-    commit_block = file_render[file_render.index("stagedPluginLifecycle.commit") :]
-    assert commit_block.index("preview.replaceChildren(...replacementNodes)") < commit_block.index(
-        "options.onCommit?.()"
-    )
-    assert file_render.index("await _perf.measureAsync(") < file_render.index(
-        "preview.replaceChildren(...replacementNodes)"
-    )
+    assert "staged.commit({" in file_render
+    commit_block = file_render[file_render.index("staged.commit({") :]
+    assert "options.onCommit?.()" in commit_block
+    assert file_render.index("await _perf.measureAsync(") < file_render.index("staged.commit({")
     assert "preview.innerHTML = html" not in file_render
     # The view in front at the commit, which a tab chosen during the hold may have changed.
     assert "animatePreviewContentArrival(arrived)" in file_render
     assert "preview.animate(" not in file_render
 
-    stage = app[app.index("function createFilePreviewStage") :][:1_000]
-    assert 'stage.className = "preview-file-stage"' in stage
+    composition = (STATIC_ROOT / "view-composition.js").read_text(encoding="utf-8")
+    stage = composition[composition.index("function createStage(") :][:1_000]
+    assert "preview-file-stage" in stage
     assert 'stage.setAttribute("aria-hidden", "true")' in stage
     assert "stage.inert = true" in stage
     assert "preview.appendChild(stage)" in stage
 
-    assert ".preview-file-stage {" in css
-    stage_css = css[css.index(".preview-file-stage {") :][:600]
+    assert ".preview-file-stage," in css
+    stage_css = css[css.index(".preview-file-stage,") :][:600]
     assert "position: absolute;" in stage_css
     assert "opacity: 0;" in stage_css
     assert "pointer-events: none;" in stage_css
@@ -268,8 +264,8 @@ def test_git_commit_staging_has_one_shell_owned_atomic_handoff() -> None:
     diff = (PLUGIN_ROOT / "diff" / "index.js").read_text(encoding="utf-8")
 
     node_seam = app[app.index("function renderPreviewNode") :][:500]
-    assert "disposeActivePluginViews()" in node_seam
-    assert "preview.replaceChildren(node)" in node_seam
+    assert "mountUnmanagedPreviewHost(preview, node" in node_seam
+    assert "animatePreviewContentArrival(node)" in node_seam
 
     select = git[git.index("async function selectCommit") : git.index("function renderFileRow")]
     assert "disposeCommitDiff();" not in select[: select.index("await preparation.detail")]

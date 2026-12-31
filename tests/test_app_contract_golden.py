@@ -119,6 +119,7 @@ REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 SHELL_CORE: Final = app_contract.APP_ROOT / "Sources" / "ShellCore"
 FIXTURES: Final = Path(__file__).resolve().parent / "fixtures"
 GH_STAND_IN: Final = Path(__file__).resolve().parent / "fixtures" / "github-status"
+FDU_STAND_IN: Final = Path(__file__).resolve().parent / "fixtures" / "fdu-status"
 GIT_STAND_IN: Final = Path(__file__).resolve().parent / "fixtures" / "doctor"
 # A minimum `metab` no release meets, so the doctor's `metab` check warns whatever this
 # checkout's version is.
@@ -307,10 +308,12 @@ class _Sandbox:
         monkeypatch.setenv("METABROWSER_CONFIG_DIR", str(self.config))
         monkeypatch.setenv("METABROWSER_PLUGINS_DIRS", "")
         monkeypatch.setenv(OPEN_IN_ENV, "browser")
-        # The doctor reports GitHub CLI's state, which changes neither its exit status
-        # nor anything the app reads; this gh answers it, so none a developer signed in
-        # is asked.
-        monkeypatch.setenv("PATH", f"{GH_STAND_IN}{os.pathsep}{os.environ.get('PATH', '')}")
+        # The doctor reports GitHub CLI's and fdu's states; these stand-ins answer them
+        # deterministically regardless of what is installed on the host.
+        monkeypatch.setenv(
+            "PATH",
+            f"{GH_STAND_IN}{os.pathsep}{FDU_STAND_IN}{os.pathsep}{os.environ.get('PATH', '')}",
+        )
         # Outside the sandbox, so a folder's full name is its path until a block says
         # otherwise.
         monkeypatch.setenv("HOME", str(tmp_path / "elsewhere"))
@@ -452,6 +455,19 @@ def _connectivity_body(directory: Path) -> str:
     return str(body)
 
 
+def _path_without_fdu(raw_path: str) -> str:
+    """Return *raw_path* stripped of any directory containing an ``fdu`` executable."""
+    kept: list[str] = []
+    for entry in raw_path.split(os.pathsep):
+        if not entry:
+            continue
+        candidate = Path(entry) / "fdu"
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            continue
+        kept.append(entry)
+    return os.pathsep.join(kept)
+
+
 @posix_only
 @needs_git
 def test_golden_app_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -461,13 +477,18 @@ def test_golden_app_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     mirror = sandbox.origin
     folder = {"root": served, "port": FOLDER_PORT}
     repository = {"root": mirror, "port": REPOSITORY_PORT}
+    # Run `plugins` without fdu on PATH so one compact block exercises both enabled
+    # built-in plugins and a self-disabled optional-tool plugin with its remedy.
+    with sandbox.monkeypatch.context() as patched:
+        patched.setenv("PATH", _path_without_fdu(os.environ.get("PATH", "")))
+        plugins_block = run("plugins")
     blocks = [
         # Setup: what a `metab` the app can run answers, and what one built before a
         # flag answers.
         run("version-probe"),
         run("version"),
         run("unknown-option", status=2),
-        run("plugins"),
+        plugins_block,
         # File > Open Recent. Every server the app starts is told not to record
         # (`RecentTargets.serverRecords`), and the list is still empty after one.
         run("serve/folder", folder, env={recent_targets.RECORD_ENV: "0"}),
@@ -513,6 +534,8 @@ def test_golden_app_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
             status=1,
         ),
         run("acquire/in-terminal", {"url": mirror}),
+        run("help/in-terminal"),
+        run("open-with-destination/in-terminal", {"target": served}),
     ]
     # What a GitHub link opens: each kind the app knows, and a refusal.
     for name, link, status in (
@@ -559,9 +582,51 @@ def test_golden_app_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
             "event-log/empty", {"folder": support}, env={"METABROWSER_STATE_DIR": str(quiet.parent)}
         )
     )
+    blocks.append(_font_pull_all(sandbox))
     blocks += _doctor(sandbox)
     assert app_contract.GOLDEN_NAME == "app-contract.txt"
     check_golden("app-contract.txt", "".join(blocks))
+
+
+def _font_pull_all(sandbox: _Sandbox) -> str:
+    """Background font cache warmup (`FontWarmup`): runs offline against a pre-seeded cache."""
+
+    import hashlib
+
+    from metabrowser.fonts import WOFF2_MAGIC, load_builtin_fontset
+    from metabrowser.fonts.cache import _dump_manifest_yaml, write_font_cache_file
+    from metabrowser.fonts.schema import FontsetManifest, ResolvedFontFace
+    from metabrowser.home import CACHEDIR_TAG_CONTENT, CACHEDIR_TAG_PATH
+
+    font_cache = sandbox.root / "font-cache"
+    font_cache.mkdir(mode=0o700)
+    write_font_cache_file(font_cache, CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
+    for fontset_id in ("kpress", "public", "hanken", "hyperlegible", "noto", "plex"):
+        fs = load_builtin_fontset(fontset_id)
+        raw = WOFF2_MAGIC + f"contract-{fontset_id}".encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        write_font_cache_file(font_cache, f"fonts/blobs/{digest}.woff2", raw)
+        manifest = FontsetManifest(
+            fontset_id=fontset_id,
+            sources_digest=fs.sources_digest(),
+            pulled_at="2026-12-28T00:00:00Z",
+            faces=[
+                ResolvedFontFace(
+                    role="sans",
+                    weight="400",
+                    style="normal",
+                    sha256=digest,
+                    size_bytes=len(raw),
+                    source_url=f"https://fonts.gstatic.com/{fontset_id}.woff2",
+                )
+            ],
+        )
+        write_font_cache_file(
+            font_cache,
+            f"fonts/manifests/{fontset_id}.yml",
+            _dump_manifest_yaml(manifest).encode("utf-8"),
+        )
+    return sandbox.run("font-pull-all", cache=font_cache)
 
 
 def _doctor(sandbox: _Sandbox) -> list[str]:
@@ -598,9 +663,14 @@ def _doctor(sandbox: _Sandbox) -> list[str]:
         git_process.git_executable.cache_clear()
         git_process.detect_git_version.cache_clear()
         try:
+            # `doctor/offline` runs with both offline gh and absent optional fdu so the
+            # single calm-status scenario exercises `github: network_error` and `fdu: info`.
+            with sandbox.monkeypatch.context() as no_fdu:
+                no_fdu.setenv("PATH", _path_without_fdu(os.environ["PATH"]))
+                doctor_offline = sandbox.run("doctor/offline", env={"FAKE_GH_STATUS": "offline"})
             return [
                 sandbox.run("doctor/clean"),
-                sandbox.run("doctor/offline", env={"FAKE_GH_STATUS": "offline"}),
+                doctor_offline,
                 sandbox.run(
                     "doctor/as-the-app",
                     env={DOCTOR_APP_ENV: str(bundle), "FAKE_GH_STATUS": "signed-out"},

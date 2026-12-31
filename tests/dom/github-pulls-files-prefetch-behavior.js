@@ -895,19 +895,21 @@ const stories = {
     facts.warmStops = stops;
     assert.deepEqual(facts.warmStops, { hidden: [[]], parked: [[]], offline: [] });
     controller.dispose();
-    // A tab hidden but reading ahead warms what a switch to it opens first: its landing,
-    // the list's top row, and then a pull request picked in Quick Search.
+    // A tab hidden but reading ahead warms the top PRs (`PREFETCH_TOP_ROWS`), starting with
+    // its landing, and puts a pull request picked in Quick Search first.
     const ahead = rig();
     const hidden = panel.createPullsController(ahead.deps, { filter: "open" });
     await hidden.start({ refreshAhead: true });
     await ahead.advance(0);
     const landing = hidden.topPull();
+    const topHidden = inView.slice(0, panel.PREFETCH_TOP_ROWS);
     facts.warmHidden = { landing, named: ahead.warmAsks.at(-1) ?? null };
-    assert.deepEqual(facts.warmHidden.named, [landing]);
+    assert.equal(facts.warmHidden.named[0], landing);
+    assert.deepEqual(facts.warmHidden.named, topHidden);
     hidden.pick(inView[5]);
     await ahead.advance(0);
     facts.warmHiddenPicked = ahead.warmAsks.at(-1);
-    assert.deepEqual(facts.warmHiddenPicked, [landing, inView[5]]);
+    assert.deepEqual(facts.warmHiddenPicked, [inView[5], ...topHidden]);
     hidden.dispose();
   },
 

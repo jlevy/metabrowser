@@ -538,10 +538,23 @@ GIT_REPO_INFO_TTL_S = 5.0
 # entry bound is not walked again (``MAX_REF_ENTRIES``).
 GIT_REPO_INFO_MAX_AGE_S = 60.0
 
-# Client-side pacing for the hover card. The card is backed by the same
-# commit-detail request the detail view uses, so a slow drag across the
-# graph must not issue one request per row.
-GIT_HOVER_DEBOUNCE_MS = 300
+# Client-side pacing for the hover card and speculative commit prefetch. The card is
+# backed by the same commit-detail request the detail view uses, so a fast drag across
+# the graph must not issue one request per row. Pointer-hover intent latency measured in
+# ``explorations/performance-loop/click-audit.mjs`` lands a hover-to-click within
+# ~80-120 ms, so 60 ms filters rapid row drags while still starting hover prefetch before
+# the click lands (the earlier 300 ms delay missed pointer-hover prefetch entirely).
+GIT_HOVER_DEBOUNCE_MS = 60
+
+# Client-side pointer-hover delay before prefetching a file row in the Files tree.
+# Matches ``GIT_HOVER_DEBOUNCE_MS`` for the ~80-120 ms hover-to-click window measured in
+# ``explorations/performance-loop/click-audit.mjs``.
+FILE_PREFETCH_HOVER_DELAY_MS: Final[int] = 60
+
+# Bounded in-memory LRU cache ceiling for ``GET /api/counterpart`` answers keyed by
+# ``(root_id, head_oid, origin_refs_stamp, page, view)``. Each entry holds ~300 bytes
+# (under 100 KB total at the ceiling).
+COUNTERPART_CACHE_ENTRIES: Final[int] = 256
 
 # Bounded client-side commit-detail cache, shared by the hover card and
 # the detail view so hovering then selecting a row is one request.
@@ -757,6 +770,12 @@ UPDATES_MAX_LIMIT: Final[int] = 200
 # ``GET /api/updates/item``.
 UPDATES_MAX_MEMBERS: Final[int] = 20
 
+# Maximum inline subsumed ``EventRow`` entries retained on one ``EventRow.associated`` in
+# ``GET /api/updates``. Larger parent events (such as a 5-PR landed stack carrying 15
+# transitive member PR, merge commit, and branch-deletion events) set
+# ``associated_truncated = True`` and resolve in full via ``GET /api/updates/item?type=event``.
+UPDATES_INLINE_ASSOCIATED_MAX: Final[int] = 12
+
 # Maximum commits read per ``GET /api/updates`` request via streaming ``git log -z``.
 # Measured 2026-12-21 on ``jlevy/metabrowser`` (7,281 default-branch commits, 13,995
 # all-branch commits, 1,451 public refs): at cap=1,000, windowed ``default`` walks take
@@ -902,6 +921,7 @@ def client_settings_dict(
         "GIT_AGES_POLL_MS": GIT_AGES_POLL_MS,
         "GIT_AGES_WATCH_GIVE_UP_MS": GIT_AGES_WATCH_GIVE_UP_MS,
         "GIT_HOVER_DEBOUNCE_MS": GIT_HOVER_DEBOUNCE_MS,
+        "FILE_PREFETCH_HOVER_DELAY_MS": FILE_PREFETCH_HOVER_DELAY_MS,
         "GIT_DETAIL_CACHE_SIZE": GIT_DETAIL_CACHE_SIZE,
         "GIT_COMPARISON_CACHE_BYTES": GIT_COMPARISON_CACHE_BYTES,
         "ROLLUP_DEFAULT_DEPTH": ROLLUP_DEFAULT_DEPTH,
@@ -941,9 +961,11 @@ __all__ = [
     "CONTRIBUTOR_AREAS_TOP_LIMIT",
     "CONTRIBUTOR_RECENT_COMMITS_DEFAULT_LIMIT",
     "CONTRIBUTOR_RECENT_COMMITS_MAX_LIMIT",
+    "COUNTERPART_CACHE_ENTRIES",
     "DEFAULT_BROWSER_PORT",
     "DEFAULT_EXECUTOR_WORKERS",
     "DOC_MAX_CHARS_DEFAULT",
+    "FILE_PREFETCH_HOVER_DELAY_MS",
     "FOLDER_DISCOVERY_MAX_ENTRIES",
     "GIT_COMMIT_BODY_MARKDOWN_MAX_BYTES",
     "GIT_COMMIT_MAX_FILES",
@@ -1035,6 +1057,7 @@ __all__ = [
     "UPDATES_COMMITS_CAP",
     "UPDATES_DEFAULT_LIMIT",
     "UPDATES_GAP_S",
+    "UPDATES_INLINE_ASSOCIATED_MAX",
     "UPDATES_MAX_LIMIT",
     "UPDATES_MAX_MEMBERS",
     "UPDATES_REFS_CAP",

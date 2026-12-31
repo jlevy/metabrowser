@@ -255,11 +255,20 @@ export function updateDistributionView(handle, model) {
   handle.status.hidden = false;
   setStatusNotice(handle.status, null);
   if (model.scanning && model.state !== "truncated" && !model.indexFailed) {
-    if (model.indexedFilesText) {
-      window.metabrowser.renderIndexProgress(
-        handle.status,
-        `~${model.indexedFilesText} files scanned`,
-      );
+    const indexedCount =
+      typeof model.indexedFiles === "number" && model.indexedFiles > 0
+        ? model.indexedFiles
+        : model.indexedFilesText
+          ? Number.parseInt(model.indexedFilesText.replace(/,/g, ""), 10)
+          : null;
+    if (indexedCount !== null && Number.isFinite(indexedCount) && indexedCount > 0) {
+      window.metabrowser.renderIndexProgress(handle.status, {
+        label: "Scanning the folder",
+        count: indexedCount,
+        unit: "file",
+        verb: "scanned",
+        approximate: true,
+      });
     } else if (handle.scanPending.parentNode !== handle.status) {
       handle.status.classList.remove("index-progress");
       handle.status.replaceChildren(handle.scanPending);

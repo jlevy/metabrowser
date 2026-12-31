@@ -7,11 +7,12 @@ Beads track the work.
 ## Release State
 
 The published CLI is
-[0.18.0](https://github.com/jlevy/metabrowser/releases/tag/v0.18.0). The native alpha
-(`macos-v0.1.0`) was qualified against CLI 0.17.0, while `main`’s macOS app targets
-unpublished CLI 0.19.0. Signed macOS distribution has its own
-[publishing plan](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md).
-See [CHANGELOG.md](CHANGELOG.md), [the CLI release queue](changelog.d/README.md), and
+[0.19.0](https://github.com/jlevy/metabrowser/releases/tag/v0.19.0). The native alpha
+(`macos-v0.2.0`) is qualified against CLI 0.19.0. Signed, notarized macOS distribution
+for `macos-v0.3.0` has its own
+[publishing plan](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md)
+(epic `mb-i2tn`). See [CHANGELOG.md](CHANGELOG.md),
+[the CLI release queue](changelog.d/README.md), and
 [the native release queue](apps/macos/changelog.d/README.md) for merged changes that
 have yet to ship.
 
@@ -19,20 +20,37 @@ have yet to ship.
 
 | Workstream | Governing plans and tracking |
 | --- | --- |
-| Native macOS and delivery | [Native app](docs/project/specs/active/plan-2026-11-10-native-macos-app.md) (`mb-1apq`), [CLI and app handoff](docs/project/specs/active/plan-2026-11-17-open-anything-from-cli-and-app.md) (`mb-jl8o`), and [publishing](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md) (`mb-r3gg`). Unsigned alpha `macos-v0.1.0`, desktop handoff, Setup and Doctor, and cached mirror restore ship. Registered-root reuse and signed notarized distribution remain open. |
+| Native macOS and delivery | [Native app](docs/project/specs/active/plan-2026-11-10-native-macos-app.md) (`mb-1apq`), [CLI and app handoff](docs/project/specs/active/plan-2026-11-17-open-anything-from-cli-and-app.md) (`mb-jl8o`), and [publishing](docs/project/specs/active/plan-2026-11-16-macos-app-publishing.md) (`mb-i2tn`, `mb-r3gg`). Unsigned alphas `macos-v0.1.0` and `macos-v0.2.0`, GitHub O5/O4 environment protections (`mb-o68b`), desktop handoff, Setup and Doctor, and cached mirror restore ship. Owner Apple signing setup (`mb-6hsz`, `mb-22t3`), notarized `macos-v0.3.0` (`mb-r3gg`), and registered-root reuse remain open. |
 | Inventory and live files | [Swappable inventory backend on fdu](docs/project/specs/active/plan-2026-12-01-swappable-inventory-backend-on-fdu.md) (`mb-14ro`). The Python provider ships, and Phase 0 steps 0.1 and 0.2 have landed. Remaining contract alignment, conformance, and vendoring stay open. |
 | Performance | [Performance campaigns](docs/project/specs/active/plan-2026-11-14-performance-campaigns.md) (`mb-mpo0`), [load time](docs/project/specs/active/plan-2026-08-21-load-time-performance.md) (`mb-ww58`, `mb-48vd`), [apparent performance](docs/project/specs/active/plan-2026-11-11-ui-apparent-performance.md) (`mb-mpo0`), [post-load performance](docs/project/specs/active/plan-2026-11-26-post-load-performance.md) (`mb-ih4a`), [flat-tree costs](docs/project/specs/active/plan-2026-09-15-flat-tree-delivery-cost.md) (`mb-odrb`), and [visible-first prefetch](docs/project/specs/active/plan-2026-11-30-prefetch-visible-first.md) (`mb-fnfr`). |
 | Repository library and cache | [Repository library and Git URLs](docs/project/specs/active/plan-2026-08-11-open-repo-from-git-url.md) (`mb-k7zy`, `mb-0ybg`) and [cache format isolation](docs/project/specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md) (`mb-x0ay`, `mb-9oao`). Mirror acquisition, pinned reading, cache inventory, explicit cleanup, and format-keyed GitHub stores (Phases 1–2, #1236) ship. Format leases, idle collection, catalog refresh, SSH acquisition, and large repositories remain open. |
 | Git history and comparisons | [General diff rendering](docs/project/specs/active/plan-2026-08-17-general-diff-rendering.md) (`mb-ypme`), [rendered diff parity](docs/project/specs/active/plan-2026-12-04-rendered-diff-parity.md) (`mb-oj6w`), and [working-tree status and diffs](docs/project/specs/active/plan-2026-08-26-git-status-and-working-tree-diffs.md) (`mb-097x`). Commits, comparison views, and rendered diff Layers 1–3 ship. Complete Full Documents, commit rendering parity, working-tree groups, and `/compare/` remain open. |
 | Pull requests and stacks | [Merge readiness](docs/project/specs/active/plan-2026-11-26-pull-request-merge-readiness.md) (`mb-u16j`) and [draft guide validation](docs/project/specs/active/plan-2026-11-24-guided-reviews-skill.md) (`mb-uqwl`). Stack Overview, guided reviews, readiness verdicts (including superseded cancelled-run filtering in #1259), and unified Pulls/Issues list chrome with flicker-free tab switching (#1265) ship. Workload tuning and checking a guide before publication remain open. |
 | Quick Search | [File search](docs/project/specs/active/plan-2026-07-17-scalable-file-search.md) (`mb-qlsx`). File, pull-request, and issue completions ship. Server-side filename and full-text providers remain open. |
-| Views and extension contracts | [Plugin sources and isolation](docs/project/specs/active/plan-2026-11-12-plugin-sources.md) (`mb-xbw3`), [object model](docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md) (`mb-g5d8`), [structured views](docs/project/specs/active/plan-2026-11-26-structured-data-views.md) (`mb-wb0x`), and [SoftSchema collections](docs/project/specs/active/plan-2026-11-26-softschema-collection-tables.md) (`mb-zuiq`). Tables, structured views, and Object Model Phase 1 ship. Isolation, Phases 2–4 model adapters, and large-collection work remain active. |
+| Views and extension contracts | [Plugin sources and isolation](docs/project/specs/active/plan-2026-11-12-plugin-sources.md) (`mb-xbw3`), [object model](docs/project/specs/active/plan-2026-11-14-object-data-model-and-views.md) (`mb-g5d8`), [structured views](docs/project/specs/active/plan-2026-11-26-structured-data-views.md) (`mb-wb0x`), [SoftSchema collections](docs/project/specs/active/plan-2026-11-26-softschema-collection-tables.md) (`mb-zuiq`), and [standalone table and SoftSchema overhaul](docs/project/specs/active/plan-2026-12-30-table-and-softschema-overhaul.md) (`mb-fys4`). Tables, structured views, and Object Model Phase 1 ship. Isolation, Phases 2–4 model adapters, standalone table fixes/formats, honest SoftSchema discovery/projection, and large-collection work remain active. |
 | Agent and operational views | [Agent operations](docs/project/specs/active/plan-2026-11-19-agent-operations-views.md) (`mb-elct`) and [structured event logging](docs/project/specs/active/plan-2026-11-19-structured-event-log.md) (`mb-i2i1`). Catalogs, session views, event reports, Cloud Status MenuMeters popover with `/api/health` activity telemetry (#1242), provider-agnostic `API`/`Git Sync`/`Local` taxonomy, fixed-height request bricks, square fixed-width status badges, and layout-stable popover tabs (#1262, #1260), truthful writer health, in-UI reset, and Doctor compatibility checks ship. Measurement and timeline follow-ups remain open. |
 | Verification and CI | [Functional UI parity](docs/project/specs/active/plan-2026-09-10-functional-ui-cli-parity.md) (`mb-n9xg`) and residual CI maintenance follow-ups (`mb-3mqe`, `mb-m4ct`) following the delivered [fast two-minute CI and release overhaul](docs/project/specs/done/plan-2026-12-23-fast-ci-and-release-engineering.md). Parity migration, runtime tuning, and owner branch protection stay open. |
 | Demos | [Shared demo toolkit](docs/project/specs/active/plan-2026-12-01-shared-demo-toolkit.md) (`mb-jg41`) and [README demo release artifact](docs/project/specs/active/plan-2026-12-01-readme-demo-video-release-artifact.md) (`mb-3fy1`). The demo is published on the `demos` release using locked `vidtk-cli`; `v0.15.0` test-asset cleanup, Safari verification, fdu migration, and release re-recording remain open. |
 
 ## Follow-Ups to Delivered Work
 
+- [Instant navigation and smooth large-page scrolling](docs/project/specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md)
+  and
+  [Phase 2 surface retention architecture](docs/project/specs/done/plan-2026-12-29-phase2-surface-retention-architecture.md)
+  have landed across all five performance-loop phases (#1302, Stack #1314, Stack #1321,
+  #1331, Stack #1337, Stack #1346, and Stack #1350; `mb-5j51`, `mb-mbf4`, `mb-wki1`,
+  `mb-mjc0`, `mb-y04k`, `mb-25nv`, and `mb-w4kd` closed).
+  Quiet-desktop paired `wkprobe.mjs` and `click-audit.mjs --backend macos` captures
+  remain tracked in `mb-fs7m`.
+- [Design-system cleanup, consistent Issue and PR presentation, structured events model, and infinite-scrolling feed](docs/project/specs/done/plan-2026-12-29-events-model-and-activity-feed.md)
+  has landed across #1296–#1299 and #1304–#1306 (`mb-o1k5` closed), with follow-up UI
+  consistency fixes in #1303, #1308, and #1309. Next-phase inline tally formatting
+  harmonization across tabs, choosers, chips, and summaries remains tracked separately
+  in `mb-un65`.
+- [Optical vertical alignment and View on GitHub button polish](docs/project/specs/done/plan-2026-12-28-optical-vertical-alignment-and-github-button.md)
+  (`mb-fs7w`, `mb-pkkb`, `mb-ykf7` closed) and
+  [Pulls and Issues overview page navigation and parity](docs/project/specs/done/plan-2026-12-28-pulls-and-issues-overview-pages.md)
+  (`mb-g06n`, `mb-zyh8`, `mb-mfu6` closed) have landed.
 - [Online performance and offline graceful handling](docs/project/specs/done/plan-2026-12-25-online-offline-graceful-handling.md)
   has landed in #1232, #1238, and #1240–#1244 (`mb-wh0i` closed), with post-merge
   concurrency, Cloud Status taxonomy/fixed-brick, and meter-stability follow-ups in

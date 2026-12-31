@@ -65,754 +65,837 @@
 // against a small fake document, from the command line.
 
 ((global) => {
-  // The same grammar as the GitHub reducer's `_LINE_ANCHOR` in
-  // builtin_plugins/github/urls.py: lines and columns from 1, at most nine digits.
-  const ANCHOR =
-    /^L([1-9][0-9]{0,8})(?:C([1-9][0-9]{0,8}))?(?:-L([1-9][0-9]{0,8})(?:C([1-9][0-9]{0,8}))?)?$/;
-
   /**
-   * @typedef {Readonly<{start: number, end: number}>} LineRange
-   * @typedef {Readonly<{lines: number, truncated: boolean}>} LoadedText
-   * @typedef {Readonly<{
-   *   status: "none" | "shown" | "partial" | "not-loaded" | "past-end",
-   *   start: number,
-   *   end: number,
-   *   message: string,
-   * }>} AnchorState
-   * @typedef {Readonly<{path: string, query?: string, fragment?: string}>} Target
-   * @typedef {Readonly<{
-   *   current(): Target | null,
-   *   open(target: Target, options: {replace: boolean}): Promise<void>,
-   * }>} Navigation
-   * @typedef {{
-   *   pre: HTMLElement,
-   *   gutter: HTMLElement,
-   *   notice: HTMLElement | null,
-   *   status: HTMLElement,
-   *   statusText: string,
-   *   statusLive: boolean,
-   *   target: HTMLElement | null,
-   *   path: string,
-   *   loaded: LoadedText,
-   *   navigation: Navigation | null,
-   *   applied: string,
-   *   chosen: string,
-   *   focus: number,
-   *   state: AnchorState,
-   *   observer: ResizeObserver | null,
-   * }} View
-   */
-
-  /**
-   * The lines a fragment anchors, in order, or null for any other fragment.
+   * Whether *el* sits inside a surface host currently retained off-document by
+   * `MetabrowserSurfaceStore` (Tier 2 detachment), so `!el.isConnected` must not
+   * trigger pruner teardown. Works on detached subtrees and minimal DOM stubs.
    *
-   * @param {string | null | undefined} fragment
-   * @returns {LineRange | null}
+   * @param {Element | Node | null | undefined} el
+   * @returns {boolean}
    */
-  function parse(fragment) {
-    const match = ANCHOR.exec(typeof fragment === "string" ? fragment : "");
-    if (!match) {
-      return null;
+  function isRetainedDetached(el) {
+    if (!el) {
+      return false;
     }
-    const first = Number(match[1]);
-    const last = match[3] ? Number(match[3]) : first;
-    return Object.freeze({ start: Math.min(first, last), end: Math.max(first, last) });
-  }
-
-  /**
-   * Lines in a text as a source view shows them: a final newline ends the last line
-   * rather than starting another, and a partial last line still counts.
-   *
-   * @param {string} text
-   */
-  function countLines(text) {
-    if (!text) {
-      return 0;
+    if (typeof global.MetabrowserSurfaceStore?.isRetainedDetached === "function") {
+      return global.MetabrowserSurfaceStore.isRetainedDetached(/** @type {Element} */ (el));
     }
-    let lines = 0;
-    let index = text.indexOf("\n");
-    while (index !== -1) {
-      lines += 1;
-      index = text.indexOf("\n", index + 1);
-    }
-    return text.endsWith("\n") ? lines : lines + 1;
-  }
-
-  /**
-   * A source view's text with every line ending as LF: CRLF and a lone CR each become
-   * one LF. It is what countLines counts and what a copy takes. A view's first render
-   * and each part Load more appends go through this one function, so the text reads
-   * the same however it was loaded.
-   *
-   * A file is loaded in parts cut at byte offsets, which can fall between a CR and its
-   * LF. `afterCarriageReturn` says the text loaded before this one ended with a CR,
-   * which was shown as a line ending already; an LF that starts this text is the rest
-   * of that ending and adds no line. So the parts of a text, each normalized with the
-   * flag for the part before it, join to the whole text normalized.
-   *
-   * @param {string} text
-   * @param {boolean} [afterCarriageReturn]
-   */
-  function normalizeLineEndings(text, afterCarriageReturn = false) {
-    const rest = afterCarriageReturn && text.startsWith("\n") ? text.slice(1) : text;
-    return rest.includes("\r") ? rest.replace(/\r\n?/g, "\n") : rest;
-  }
-
-  /**
-   * The gutter's numbers for lines `from + 1` through `lines`, each on its own line.
-   * After line `from`, the text starts with the newline that ends that line.
-   *
-   * @param {number} lines
-   * @param {number} [from]
-   */
-  function gutterText(lines, from = 0) {
-    const numbers = new Array(Math.max(0, lines - from));
-    for (let index = 0; index < numbers.length; index++) {
-      numbers[index] = from + index + 1;
-    }
-    return (from > 0 && numbers.length > 0 ? "\n" : "") + numbers.join("\n");
-  }
-
-  /** @param {number} value */
-  function grouped(value) {
-    return value.toLocaleString("en-US");
-  }
-
-  /**
-   * What a fragment highlights in a view that has loaded some lines of its file.
-   *
-   * @param {string | null | undefined} fragment
-   * @param {LoadedText} loaded
-   * @returns {AnchorState}
-   */
-  function describe(fragment, loaded) {
-    const range = parse(fragment);
-    if (!range) {
-      return Object.freeze({ status: "none", start: 0, end: 0, message: "" });
-    }
-    const { start, end } = range;
-    const lines = Math.max(0, loaded.lines);
-    const single = start === end;
-    const asked = single ? `Line ${grouped(start)}` : `Lines ${grouped(start)}–${grouped(end)}`;
-    const loadedPart = lines === 1 ? "line 1" : `lines 1–${grouped(lines)}`;
-    if (start > lines && loaded.truncated) {
-      const message =
-        `${asked} ${single ? "is" : "are"} past the part of this file loaded so far ` +
-        `(${loadedPart}). Load more to reach ${single ? "it" : "them"}.`;
-      return Object.freeze({ status: "not-loaded", start, end, message });
-    }
-    if (start > lines) {
-      const fileLines = lines === 1 ? "1 line" : `${grouped(lines)} lines`;
-      const message = `${asked} ${single ? "is" : "are"} past the end of this file, which has ${fileLines}.`;
-      return Object.freeze({ status: "past-end", start, end, message });
-    }
-    if (end > lines) {
-      const message = loaded.truncated
-        ? `${asked} continue past the part of this file loaded so far (${loadedPart}). Load more to see the rest.`
-        : `${asked} run past the end of this file, which ends at line ${grouped(lines)}.`;
-      return Object.freeze({ status: "partial", start, end: lines, message });
-    }
-    return Object.freeze({ status: "shown", start, end, message: "" });
-  }
-
-  /**
-   * The fragment a click on a line number sets. A plain click anchors the line; a
-   * shift-click extends from the current anchor's first line to the clicked one.
-   *
-   * @param {string | null | undefined} current
-   * @param {number} line
-   * @param {boolean} extend
-   */
-  function nextFragment(current, line, extend) {
-    const range = extend ? parse(current) : null;
-    if (!range || range.start === line) {
-      return `L${line}`;
-    }
-    const first = Math.min(range.start, line);
-    const last = Math.max(range.start, line);
-    return `L${first}-L${last}`;
-  }
-
-  /**
-   * The anchor a key on the focused gutter sets, and the line the key moved: Up and
-   * Down move one line, Page Up and Page Down a page, Home and End to the first and
-   * last loaded line. With Shift the key moves only the range's moving end, `focus`,
-   * and keeps the other end; without it the anchor becomes the one line moved to.
-   * With nothing anchored, a key starts from `origin`, the first line in view.
-   *
-   * @param {string | null | undefined} current
-   * @param {number} focus The moving end of the current range, or 0 for its last line.
-   * @param {string} key
-   * @param {boolean} extend
-   * @param {Readonly<{lines: number, page: number, origin: number}>} layout
-   * @returns {Readonly<{fragment: string, focus: number}> | null} Null for any other key.
-   */
-  function keyStep(current, focus, key, extend, layout) {
-    const lines = Math.max(0, layout.lines);
-    if (lines < 1) {
-      return null;
-    }
-    const range = parse(current);
-    const page = Math.max(1, layout.page);
-    const from = range
-      ? focus === range.start || focus === range.end
-        ? focus
-        : range.end
-      : Math.min(lines, Math.max(1, layout.origin));
-    // With nothing anchored, the first move anchors the line it starts from.
-    const step = range ? 1 : 0;
-    /** @type {Record<string, number>} */
-    const moves = {
-      ArrowDown: from + step,
-      ArrowUp: from - step,
-      PageDown: from + page,
-      PageUp: from - page,
-      Home: 1,
-      End: lines,
-    };
-    if (!Object.hasOwn(moves, key)) {
-      return null;
-    }
-    const line = Math.min(lines, Math.max(1, moves[key]));
-    if (!extend || !range) {
-      return Object.freeze({ fragment: `L${line}`, focus: line });
-    }
-    const fixed = from === range.start ? range.end : range.start;
-    const first = Math.min(fixed, line);
-    const last = Math.max(fixed, line);
-    const fragment = first === last ? `L${first}` : `L${first}-L${last}`;
-    return Object.freeze({ fragment, focus: line });
-  }
-
-  /**
-   * The highlighted lines in words, as the gutter's value and the status line say them.
-   *
-   * @param {AnchorState} state
-   */
-  function spoken(state) {
-    if (state.status !== "shown" && state.status !== "partial") {
-      return "No line anchored";
-    }
-    return state.start === state.end
-      ? `Line ${grouped(state.start)}`
-      : `Lines ${grouped(state.start)}–${grouped(state.end)}`;
-  }
-
-  /**
-   * The view an address asks a file to open in: its Source view when the address
-   * anchors lines or carries GitHub's `plain=1`, which on github.com shows a rendered
-   * file's source. `plain=1` is the same test as `_plain` in the GitHub reducer
-   * (builtin_plugins/github/urls.py). Null leaves the choice to the file's views.
-   *
-   * @param {Target | null | undefined} target
-   * @returns {"source" | "table" | null}
-   */
-  function preferredView(target) {
-    if (!target) {
-      return null;
-    }
-    const plain = (target.query || "").split("&").includes("plain=1");
-    if (plain || parse(target.fragment)) {
-      return "source";
-    }
-    if (new URLSearchParams(target.query).has("table")) {
-      return "table";
-    }
-    const frag = typeof target.fragment === "string" ? target.fragment : "";
-    if (!target.path && (frag === "contributors" || /^contributor=[^&]+/.test(frag))) {
-      return /** @type {"source" | "table"} */ (/** @type {unknown} */ ("contributors"));
-    }
-    if (
-      !target.path &&
-      (frag === "pulse" ||
-        frag === "pulse-releases" ||
-        frag === "pulse-refs" ||
-        /^pulse(?:[?&]|$)/.test(frag))
-    ) {
-      return /** @type {"source" | "table"} */ (/** @type {unknown} */ ("pulse"));
-    }
-    if (!target.path && (frag === "activity" || /^activity(?:[?&]|$)/.test(frag))) {
-      return /** @type {"source" | "table"} */ (/** @type {unknown} */ ("activity"));
-    }
-    return null;
-  }
-
-  /**
-   * The line under a point in the gutter, from its offset below the gutter's top.
-   *
-   * @param {number} offsetY
-   * @param {number} lineHeight
-   * @param {number} lines
-   */
-  function lineAt(offsetY, lineHeight, lines) {
-    if (!(lineHeight > 0) || lines < 1) {
-      return 0;
-    }
-    return Math.min(lines, Math.max(1, Math.floor(offsetY / lineHeight) + 1));
-  }
-
-  /**
-   * The gutter's markup for a source view's text: one number per line, as one text
-   * node. It is a slider over the lines, whose children assistive technology does not
-   * read, because the code already has the lines; `mount` sets its value.
-   *
-   * @param {string} text
-   * @param {number} [lineStart] The excerpt's first line in its host document.
-   */
-  function gutterHtml(text, lineStart) {
-    const lines = countLines(text);
-    if (lineStart !== undefined) {
-      const numbers = Array.from({ length: lines }, (_unused, index) => lineStart + index);
-      return `<span class="source-line-numbers" aria-hidden="true">${numbers.join("\n")}</span>`;
-    }
-    return (
-      '<span class="source-line-numbers" role="slider" tabindex="0" aria-label="Line numbers" ' +
-      `aria-orientation="vertical" aria-valuemin="1" aria-valuemax="${Math.max(1, lines)}" ` +
-      `aria-valuenow="1" aria-valuetext="No line anchored">${gutterText(lines)}</span>`
-    );
-  }
-
-  // ── DOM glue ──────────────────────────────────────────────────────────────
-
-  /** @type {Set<View>} */
-  const views = new Set();
-
-  // The anchor a view could not show because Load more had not reached it. Load more
-  // either appends to the view or renders it again; either way `refresh` follows and
-  // scrolls to the anchor once it is there. One file is shown at a time, so one slot.
-  /** @type {{path: string, fragment: string} | null} */
-  let awaiting = null;
-
-  /** @param {string} path */
-  function filePath(path) {
-    return path.endsWith("/") ? path.slice(0, -1) : path;
-  }
-
-  /**
-   * The code blocks under a view's gutter, in order.
-   *
-   * @param {HTMLElement} pre
-   * @returns {HTMLElement[]}
-   */
-  function codeParts(pre) {
-    return /** @type {HTMLElement[]} */ (
-      Array.from(pre.childNodes).filter(
-        (node) => node.nodeType === 1 && /** @type {Element} */ (node).tagName === "CODE",
-      )
-    );
-  }
-
-  /**
-   * Count the lines a view shows, and offset each code block's highlight by the lines
-   * in the blocks above it. Each block starts on a line of its own.
-   *
-   * @param {HTMLElement} pre
-   */
-  function layoutParts(pre) {
-    const parts = codeParts(pre);
-    let lines = 0;
-    for (const code of parts) {
-      if (parts.length > 1) {
-        code.style.setProperty("--mb-line-offset", String(lines));
-      }
-      lines += countLines(code.textContent || "");
-    }
-    if (parts.length > 1) {
-      pre.style.setProperty("--mb-source-parts", String(parts.length));
-    }
-    return lines;
-  }
-
-  /** @param {View} view */
-  function currentTarget(view) {
-    try {
-      const target = view.navigation?.current() ?? null;
-      return target && filePath(target.path) === filePath(view.path) ? target : null;
-    } catch (_error) {
-      // Navigation is not attached yet; the fragment event after the open applies it.
-      return null;
-    }
-  }
-
-  // A view leaves the registry once its container has been replaced. The shell
-  // renders into a connected stage and moves the nodes into the pane, so a view is
-  // connected from mount until its file is closed.
-  function prune() {
-    for (const view of views) {
-      if (!view.pre.isConnected) {
-        view.observer?.disconnect();
-        views.delete(view);
-      }
-    }
-  }
-
-  /** @param {View} view */
-  function paintNotice(view) {
-    if (!view.state.message) {
-      view.notice?.remove();
-      view.notice = null;
-      return;
-    }
-    if (!view.notice) {
-      const notice = view.pre.ownerDocument.createElement("div");
-      notice.className = "notice metabrowser-source-anchor-notice";
-      notice.setAttribute("role", "status");
-      (view.pre.closest(".content-copy-wrap") ?? view.pre).before(notice);
-      view.notice = notice;
-    }
-    view.notice.textContent = view.state.message;
-  }
-
-  /**
-   * The rendered height of one line. The gutter is one text node of the code's line
-   * boxes, so its height over its line count is exact where `1lh` is not: at 110% zoom
-   * a band placed in `lh` units is 32 lines off by line 40,000.
-   *
-   * @param {View} view
-   */
-  function linePitch(view) {
-    const height = view.gutter.getBoundingClientRect().height;
-    return view.loaded.lines > 0 && height > 0 ? height / view.loaded.lines : 0;
-  }
-
-  /** @param {View} view */
-  function measure(view) {
-    const pitch = linePitch(view);
-    if (pitch > 0) {
-      view.pre.style.setProperty("--mb-line-pitch", `${pitch}px`);
-    }
-  }
-
-  /** @param {View} view */
-  function reveal(view) {
-    view.pre.style.removeProperty("--mb-line-focus");
-    view.target?.scrollIntoView({ block: "center", inline: "nearest" });
-  }
-
-  /**
-   * The gutter's value, and the status line, which is empty while the gutter has focus
-   * because a screen reader announces the focused gutter's own value as it changes.
-   *
-   * @param {View} view
-   */
-  function paintValue(view) {
-    const { status, start, end } = view.state;
-    const lit = status === "shown" || status === "partial";
-    const moving = lit && view.focus >= start && view.focus <= end ? view.focus : start;
-    view.gutter.setAttribute("aria-valuemax", String(Math.max(1, view.loaded.lines)));
-    view.gutter.setAttribute("aria-valuenow", String(lit ? moving : 1));
-    view.gutter.setAttribute("aria-valuetext", spoken(view.state));
-    const focused = view.pre.ownerDocument.activeElement === view.gutter;
-    view.statusText = lit && !focused ? `${spoken(view.state)} highlighted.` : "";
-    if (view.statusLive) {
-      view.status.textContent = view.statusText;
-    }
-  }
-
-  /** @param {View} view */
-  function paintHighlight(view) {
-    const { status, start, end } = view.state;
-    const lit = status === "shown" || status === "partial";
-    view.pre.classList.toggle("has-line-anchor", lit);
-    if (!lit) {
-      view.pre.style.removeProperty("--mb-line-first");
-      view.pre.style.removeProperty("--mb-line-last");
-      view.target?.remove();
-      view.target = null;
-      return;
-    }
-    view.pre.style.setProperty("--mb-line-first", String(start));
-    view.pre.style.setProperty("--mb-line-last", String(end));
-    if (!view.target) {
-      const target = view.pre.ownerDocument.createElement("span");
-      target.className = "source-line-anchor-target";
-      view.gutter.appendChild(target);
-      view.target = target;
-    }
-    measure(view);
-  }
-
-  /**
-   * Show a fragment in a view: the highlight and the notice follow it, and the first
-   * anchored line scrolls into view when asked.
-   *
-   * @param {View} view
-   * @param {string} fragment
-   * @param {boolean} scroll
-   */
-  function apply(view, fragment, scroll) {
-    view.applied = fragment;
-    view.state = describe(fragment, view.loaded);
-    if (view.state.status === "not-loaded") {
-      awaiting = { path: filePath(view.path), fragment };
-    } else if (scroll && awaiting?.path === filePath(view.path)) {
-      awaiting = null;
-    }
-    paintHighlight(view);
-    paintNotice(view);
-    paintValue(view);
-    if (scroll) {
-      reveal(view);
-    }
-  }
-
-  /**
-   * Anchor a fragment the reader chose on the gutter, and put it in the address
-   * through the navigation controller, which then delivers it back to this view. A
-   * chosen line stays where the reader is.
-   *
-   * @param {View} view
-   * @param {string} fragment
-   */
-  function choose(view, fragment) {
-    apply(view, fragment, false);
-    const target = currentTarget(view);
-    if (!target || !view.navigation) {
-      return;
-    }
-    view.chosen = fragment;
-    const next = target.query
-      ? { path: target.path, query: target.query, fragment }
-      : { path: target.path, fragment };
-    void view.navigation.open(next, { replace: true }).catch((error) => {
-      view.chosen = "";
-      console.warn("Could not put the line anchor in the address", error);
-    });
-  }
-
-  /**
-   * @param {View} view
-   * @param {MouseEvent} event
-   */
-  function handleGutterClick(view, event) {
-    if (event.button !== 0 || event.target !== view.gutter) {
-      return;
-    }
-    const line = lineAt(event.offsetY, linePitch(view), view.loaded.lines);
-    if (!line) {
-      return;
-    }
-    view.focus = line;
-    choose(view, nextFragment(view.applied, line, event.shiftKey));
-  }
-
-  /**
-   * The nearest element above a view that scrolls vertically, or null.
-   *
-   * @param {HTMLElement} pre
-   * @returns {HTMLElement | null}
-   */
-  function scrollingPane(pre) {
-    const frame = pre.ownerDocument.defaultView;
-    for (let node = pre.parentElement; node; node = node.parentElement) {
-      const overflow = frame?.getComputedStyle(node).overflowY;
-      if ((overflow === "auto" || overflow === "scroll") && node.scrollHeight > node.clientHeight) {
-        return node;
-      }
-    }
-    return null;
-  }
-
-  /**
-   * @param {View} view
-   * @param {KeyboardEvent} event
-   */
-  function handleGutterKey(view, event) {
-    if (event.altKey || event.ctrlKey || event.metaKey) {
-      return;
-    }
-    // A page is what the pane that scrolls the view shows, or the window when the
-    // page itself scrolls; the first line in view is the one at that pane's top.
-    const pitch = linePitch(view);
-    const pane = scrollingPane(view.pre);
-    const height = pane ? pane.clientHeight : global.innerHeight;
-    const above =
-      (pane ? pane.getBoundingClientRect().top : 0) - view.gutter.getBoundingClientRect().top;
-    const step = keyStep(view.applied, view.focus, event.key, event.shiftKey, {
-      lines: view.loaded.lines,
-      page: pitch > 0 && height > 0 ? Math.floor(height / pitch) - 1 : 1,
-      origin: pitch > 0 && above > 0 ? lineAt(above, pitch, view.loaded.lines) : 1,
-    });
-    if (!step) {
-      return;
-    }
-    event.preventDefault();
-    view.focus = step.focus;
-    choose(view, step.fragment);
-    // The line the key moved to comes into view, however little the page scrolls.
-    if (view.target) {
-      view.pre.style.setProperty("--mb-line-focus", String(step.focus));
-      view.target.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
-  }
-
-  /**
-   * Wire line anchors into a source view just rendered into `host`, and paint the
-   * current address's anchor. Scrolling waits for the fragment event the shell
-   * delivers once the view is in the pane.
-   *
-   * @param {ParentNode} host
-   * @param {{path: string, truncated: boolean, navigation: Navigation | null}} options
-   */
-  function mount(host, options) {
-    prune();
-    const pre = /** @type {HTMLElement | null} */ (
-      host.querySelector("pre.metabrowser-source-lines")
-    );
-    const gutter = /** @type {HTMLElement | null} */ (
-      pre?.querySelector(".source-line-numbers") ?? null
-    );
-    if (!pre || !gutter || codeParts(pre).length === 0) {
-      return;
-    }
-    const status = pre.ownerDocument.createElement("span");
-    status.className = "visually-hidden metabrowser-source-anchor-status";
-    status.setAttribute("role", "status");
-    (pre.closest(".content-copy-wrap") ?? pre).before(status);
-    /** @type {View} */
-    const view = {
-      pre,
-      gutter,
-      notice: null,
-      status,
-      statusText: "",
-      statusLive: false,
-      target: null,
-      path: options.path,
-      loaded: Object.freeze({ lines: layoutParts(pre), truncated: options.truncated }),
-      navigation: options.navigation,
-      applied: "",
-      chosen: "",
-      focus: 0,
-      state: describe("", { lines: 0, truncated: false }),
-      observer: null,
-    };
-    views.add(view);
-    // A live region created and filled in one task is not announced, so the status
-    // line takes its first words in a later task, and every change after that at once.
-    global.setTimeout(() => {
-      view.statusLive = true;
-      view.status.textContent = view.statusText;
-    }, 0);
-    if (typeof global.ResizeObserver === "function") {
-      // Zoom, a late web font, or a tab shown for the first time changes the line
-      // box; measure again so the highlight stays on its lines.
-      view.observer = new global.ResizeObserver(() => {
-        if (view.target) {
-          measure(view);
+    const element = /** @type {HTMLElement} */ (el);
+    if (typeof element.closest === "function") {
+      try {
+        if (element.closest('[data-surface-disposed="true"]') !== null) {
+          return false;
         }
-      });
-      view.observer.observe(gutter);
-    }
-    // A shift-click would otherwise extend the page's text selection to the gutter.
-    gutter.addEventListener("mousedown", (event) => {
-      if (event.shiftKey) {
-        event.preventDefault();
+        if (element.closest('[data-surface-retained="true"]') !== null) {
+          return true;
+        }
+      } catch {
+        // Minimal DOM stubs may not support attribute selectors in closest().
       }
-    });
-    gutter.addEventListener("click", (event) => handleGutterClick(view, event));
-    gutter.addEventListener("keydown", (event) => handleGutterKey(view, event));
-    // Outside the shell's inert stage, the view is being shown now, when its tab is
-    // first opened, and no fragment event will follow; scroll to the anchor at once.
-    apply(view, currentTarget(view)?.fragment || "", !pre.closest("[inert]"));
+    }
+    /** @type {Node | null} */
+    let cur = el;
+    while (cur) {
+      const node = /** @type {HTMLElement} */ (cur);
+      if (
+        node.dataset?.surfaceDisposed === "true" ||
+        node.getAttribute?.("data-surface-disposed") === "true"
+      ) {
+        return false;
+      }
+      if (
+        node.dataset?.surfaceRetained === "true" ||
+        node.getAttribute?.("data-surface-retained") === "true"
+      ) {
+        return true;
+      }
+      cur = node.parentElement ?? node.parentNode ?? null;
+    }
+    return false;
   }
 
-  /**
-   * Number the lines Load more appended to a view. An append only adds lines (a view
-   * rendered again is a new view), so the numbers after the ones the gutter shows are
-   * appended as the text is, in text nodes of at most 64 KiB (source-append.js, which
-   * Load more loads before it refreshes). Writing every number into the gutter's first
-   * text node instead cost a node of millions of characters per click, which WebKit
-   * lays out slowly, and in WebKit left the rest of the nodes its HTML parser had split
-   * the gutter into on screen after the new numbers.
-   *
-   * @param {View} view
-   * @param {number} lines
-   */
-  function appendNumbers(view, lines) {
-    const { gutter } = view;
-    const owner = gutter.ownerDocument;
-    const fragment = owner.createDocumentFragment();
-    const added = gutterText(lines, view.loaded.lines);
-    for (const piece of global.MetabrowserSourceAppend.textPieces(added)) {
-      fragment.appendChild(owner.createTextNode(piece));
-    }
-    // Before the scroll target, which follows the numbers it is placed over.
-    gutter.insertBefore(fragment, view.target?.parentNode === gutter ? view.target : null);
-  }
+  (() => {
+    // The same grammar as the GitHub reducer's `_LINE_ANCHOR` in
+    // builtin_plugins/github/urls.py: lines and columns from 1, at most nine digits.
+    const ANCHOR =
+      /^L([1-9][0-9]{0,8})(?:C([1-9][0-9]{0,8}))?(?:-L([1-9][0-9]{0,8})(?:C([1-9][0-9]{0,8}))?)?$/;
 
-  /**
-   * Bring the views under `root` in line with what Load more loaded, whether it
-   * appended to the view or rendered it again: renumber the gutter and reapply the
-   * anchor, scrolling to it if it has just been reached.
-   *
-   * @param {ParentNode} root
-   * @param {{content_truncated?: boolean}} loaded The cache value after the append.
-   */
-  function refresh(root, loaded) {
-    prune();
-    for (const view of views) {
-      if (!root.contains(view.pre)) {
-        continue;
+    /**
+     * @typedef {Readonly<{start: number, end: number}>} LineRange
+     * @typedef {Readonly<{lines: number, truncated: boolean}>} LoadedText
+     * @typedef {Readonly<{
+     *   status: "none" | "shown" | "partial" | "not-loaded" | "past-end",
+     *   start: number,
+     *   end: number,
+     *   message: string,
+     * }>} AnchorState
+     * @typedef {Readonly<{path: string, query?: string, fragment?: string}>} Target
+     * @typedef {Readonly<{
+     *   current(): Target | null,
+     *   open(target: Target, options: {replace: boolean}): Promise<void>,
+     * }>} Navigation
+     * @typedef {{
+     *   pre: HTMLElement,
+     *   gutter: HTMLElement,
+     *   notice: HTMLElement | null,
+     *   status: HTMLElement,
+     *   statusText: string,
+     *   statusLive: boolean,
+     *   target: HTMLElement | null,
+     *   path: string,
+     *   loaded: LoadedText,
+     *   navigation: Navigation | null,
+     *   applied: string,
+     *   chosen: string,
+     *   focus: number,
+     *   state: AnchorState,
+     *   observer: ResizeObserver | null,
+     * }} View
+     */
+
+    /**
+     * The lines a fragment anchors, in order, or null for any other fragment.
+     *
+     * @param {string | null | undefined} fragment
+     * @returns {LineRange | null}
+     */
+    function parse(fragment) {
+      const match = ANCHOR.exec(typeof fragment === "string" ? fragment : "");
+      if (!match) {
+        return null;
       }
-      const lines = layoutParts(view.pre);
-      if (lines > view.loaded.lines) {
-        appendNumbers(view, lines);
+      const first = Number(match[1]);
+      const last = match[3] ? Number(match[3]) : first;
+      return Object.freeze({ start: Math.min(first, last), end: Math.max(first, last) });
+    }
+
+    /**
+     * Lines in a text as a source view shows them: a final newline ends the last line
+     * rather than starting another, and a partial last line still counts.
+     *
+     * @param {string} text
+     */
+    function countLines(text) {
+      if (!text) {
+        return 0;
       }
-      view.loaded = Object.freeze({ lines, truncated: !!loaded.content_truncated });
-      const reached = awaiting?.path === filePath(view.path) && awaiting.fragment === view.applied;
-      apply(view, view.applied, false);
-      if (reached && view.state.status !== "not-loaded") {
+      let lines = 0;
+      let index = text.indexOf("\n");
+      while (index !== -1) {
+        lines += 1;
+        index = text.indexOf("\n", index + 1);
+      }
+      return text.endsWith("\n") ? lines : lines + 1;
+    }
+
+    /**
+     * A source view's text with every line ending as LF: CRLF and a lone CR each become
+     * one LF. It is what countLines counts and what a copy takes. A view's first render
+     * and each part Load more appends go through this one function, so the text reads
+     * the same however it was loaded.
+     *
+     * A file is loaded in parts cut at byte offsets, which can fall between a CR and its
+     * LF. `afterCarriageReturn` says the text loaded before this one ended with a CR,
+     * which was shown as a line ending already; an LF that starts this text is the rest
+     * of that ending and adds no line. So the parts of a text, each normalized with the
+     * flag for the part before it, join to the whole text normalized.
+     *
+     * @param {string} text
+     * @param {boolean} [afterCarriageReturn]
+     */
+    function normalizeLineEndings(text, afterCarriageReturn = false) {
+      const rest = afterCarriageReturn && text.startsWith("\n") ? text.slice(1) : text;
+      return rest.includes("\r") ? rest.replace(/\r\n?/g, "\n") : rest;
+    }
+
+    /**
+     * The gutter's numbers for lines `from + 1` through `lines`, each on its own line.
+     * After line `from`, the text starts with the newline that ends that line.
+     *
+     * @param {number} lines
+     * @param {number} [from]
+     */
+    function gutterText(lines, from = 0) {
+      const numbers = new Array(Math.max(0, lines - from));
+      for (let index = 0; index < numbers.length; index++) {
+        numbers[index] = from + index + 1;
+      }
+      return (from > 0 && numbers.length > 0 ? "\n" : "") + numbers.join("\n");
+    }
+
+    /** @param {number} value */
+    function grouped(value) {
+      return value.toLocaleString("en-US");
+    }
+
+    /**
+     * What a fragment highlights in a view that has loaded some lines of its file.
+     *
+     * @param {string | null | undefined} fragment
+     * @param {LoadedText} loaded
+     * @returns {AnchorState}
+     */
+    function describe(fragment, loaded) {
+      const range = parse(fragment);
+      if (!range) {
+        return Object.freeze({ status: "none", start: 0, end: 0, message: "" });
+      }
+      const { start, end } = range;
+      const lines = Math.max(0, loaded.lines);
+      const single = start === end;
+      const asked = single ? `Line ${grouped(start)}` : `Lines ${grouped(start)}–${grouped(end)}`;
+      const loadedPart = lines === 1 ? "line 1" : `lines 1–${grouped(lines)}`;
+      if (start > lines && loaded.truncated) {
+        const message =
+          `${asked} ${single ? "is" : "are"} past the part of this file loaded so far ` +
+          `(${loadedPart}). Load more to reach ${single ? "it" : "them"}.`;
+        return Object.freeze({ status: "not-loaded", start, end, message });
+      }
+      if (start > lines) {
+        const fileLines = lines === 1 ? "1 line" : `${grouped(lines)} lines`;
+        const message = `${asked} ${single ? "is" : "are"} past the end of this file, which has ${fileLines}.`;
+        return Object.freeze({ status: "past-end", start, end, message });
+      }
+      if (end > lines) {
+        const message = loaded.truncated
+          ? `${asked} continue past the part of this file loaded so far (${loadedPart}). Load more to see the rest.`
+          : `${asked} run past the end of this file, which ends at line ${grouped(lines)}.`;
+        return Object.freeze({ status: "partial", start, end: lines, message });
+      }
+      return Object.freeze({ status: "shown", start, end, message: "" });
+    }
+
+    /**
+     * The fragment a click on a line number sets. A plain click anchors the line; a
+     * shift-click extends from the current anchor's first line to the clicked one.
+     *
+     * @param {string | null | undefined} current
+     * @param {number} line
+     * @param {boolean} extend
+     */
+    function nextFragment(current, line, extend) {
+      const range = extend ? parse(current) : null;
+      if (!range || range.start === line) {
+        return `L${line}`;
+      }
+      const first = Math.min(range.start, line);
+      const last = Math.max(range.start, line);
+      return `L${first}-L${last}`;
+    }
+
+    /**
+     * The anchor a key on the focused gutter sets, and the line the key moved: Up and
+     * Down move one line, Page Up and Page Down a page, Home and End to the first and
+     * last loaded line. With Shift the key moves only the range's moving end, `focus`,
+     * and keeps the other end; without it the anchor becomes the one line moved to.
+     * With nothing anchored, a key starts from `origin`, the first line in view.
+     *
+     * @param {string | null | undefined} current
+     * @param {number} focus The moving end of the current range, or 0 for its last line.
+     * @param {string} key
+     * @param {boolean} extend
+     * @param {Readonly<{lines: number, page: number, origin: number}>} layout
+     * @returns {Readonly<{fragment: string, focus: number}> | null} Null for any other key.
+     */
+    function keyStep(current, focus, key, extend, layout) {
+      const lines = Math.max(0, layout.lines);
+      if (lines < 1) {
+        return null;
+      }
+      const range = parse(current);
+      const page = Math.max(1, layout.page);
+      const from = range
+        ? focus === range.start || focus === range.end
+          ? focus
+          : range.end
+        : Math.min(lines, Math.max(1, layout.origin));
+      // With nothing anchored, the first move anchors the line it starts from.
+      const step = range ? 1 : 0;
+      /** @type {Record<string, number>} */
+      const moves = {
+        ArrowDown: from + step,
+        ArrowUp: from - step,
+        PageDown: from + page,
+        PageUp: from - page,
+        Home: 1,
+        End: lines,
+      };
+      if (!Object.hasOwn(moves, key)) {
+        return null;
+      }
+      const line = Math.min(lines, Math.max(1, moves[key]));
+      if (!extend || !range) {
+        return Object.freeze({ fragment: `L${line}`, focus: line });
+      }
+      const fixed = from === range.start ? range.end : range.start;
+      const first = Math.min(fixed, line);
+      const last = Math.max(fixed, line);
+      const fragment = first === last ? `L${first}` : `L${first}-L${last}`;
+      return Object.freeze({ fragment, focus: line });
+    }
+
+    /**
+     * The highlighted lines in words, as the gutter's value and the status line say them.
+     *
+     * @param {AnchorState} state
+     */
+    function spoken(state) {
+      if (state.status !== "shown" && state.status !== "partial") {
+        return "No line anchored";
+      }
+      return state.start === state.end
+        ? `Line ${grouped(state.start)}`
+        : `Lines ${grouped(state.start)}–${grouped(state.end)}`;
+    }
+
+    const ROOT_ONLY_FOLDER_VIEWS = new Set(["contributors", "pulse", "activity"]);
+    const VIEW_ID_FRAGMENT = /^([a-z][a-z0-9_-]*)(?:[?&]|$)/;
+
+    /**
+     * The view an address asks a file or folder to open in: its Source view when the
+     * address anchors lines or carries GitHub's `plain=1`, Table when `?table=` is set,
+     * root-only Git views (`pulse`, `activity`, `contributors`) on the root folder, or
+     * any offered folder view ID whose fragment starts with `#<viewId>` (optionally
+     * followed by `?` or `&` parameters) when *offeredViews* is supplied. Null leaves
+     * the choice to the item's views.
+     *
+     * @param {Target | null | undefined} target
+     * @param {ReadonlyArray<string | {id?: string}> | null} [offeredViews]
+     * @returns {"source" | "table" | null}
+     */
+    function preferredView(target, offeredViews) {
+      if (!target) {
+        return null;
+      }
+      const plain = (target.query || "").split("&").includes("plain=1");
+      if (plain || parse(target.fragment)) {
+        return "source";
+      }
+      if (new URLSearchParams(target.query).has("table")) {
+        return "table";
+      }
+      const frag = typeof target.fragment === "string" ? target.fragment : "";
+      if (!target.path && (frag === "contributors" || /^contributor=[^&]+/.test(frag))) {
+        return /** @type {"source" | "table"} */ (/** @type {unknown} */ ("contributors"));
+      }
+      if (
+        !target.path &&
+        (frag === "pulse" ||
+          frag === "pulse-releases" ||
+          frag === "pulse-refs" ||
+          /^pulse(?:[?&]|$)/.test(frag))
+      ) {
+        return /** @type {"source" | "table"} */ (/** @type {unknown} */ ("pulse"));
+      }
+      if (!target.path && (frag === "activity" || /^activity(?:[?&]|$)/.test(frag))) {
+        return /** @type {"source" | "table"} */ (/** @type {unknown} */ ("activity"));
+      }
+      if (offeredViews && frag) {
+        const match = VIEW_ID_FRAGMENT.exec(frag);
+        if (match) {
+          const candidate = match[1];
+          if (!(target.path && ROOT_ONLY_FOLDER_VIEWS.has(candidate))) {
+            for (const entry of offeredViews) {
+              const id = typeof entry === "string" ? entry : entry?.id;
+              if (id === candidate) {
+                return /** @type {"source" | "table"} */ (/** @type {unknown} */ (candidate));
+              }
+            }
+          }
+        }
+      }
+      return null;
+    }
+
+    /**
+     * The line under a point in the gutter, from its offset below the gutter's top.
+     *
+     * @param {number} offsetY
+     * @param {number} lineHeight
+     * @param {number} lines
+     */
+    function lineAt(offsetY, lineHeight, lines) {
+      if (!(lineHeight > 0) || lines < 1) {
+        return 0;
+      }
+      return Math.min(lines, Math.max(1, Math.floor(offsetY / lineHeight) + 1));
+    }
+
+    /**
+     * The gutter's markup for a source view's text: one number per line, as one text
+     * node. It is a slider over the lines, whose children assistive technology does not
+     * read, because the code already has the lines; `mount` sets its value.
+     *
+     * @param {string} text
+     * @param {number} [lineStart] The excerpt's first line in its host document.
+     */
+    function gutterHtml(text, lineStart) {
+      const lines = countLines(text);
+      if (lineStart !== undefined) {
+        const numbers = Array.from({ length: lines }, (_unused, index) => lineStart + index);
+        return `<span class="source-line-numbers" aria-hidden="true">${numbers.join("\n")}</span>`;
+      }
+      return (
+        '<span class="source-line-numbers" role="slider" tabindex="0" aria-label="Line numbers" ' +
+        `aria-orientation="vertical" aria-valuemin="1" aria-valuemax="${Math.max(1, lines)}" ` +
+        `aria-valuenow="1" aria-valuetext="No line anchored">${gutterText(lines)}</span>`
+      );
+    }
+
+    // ── DOM glue ──────────────────────────────────────────────────────────────
+
+    /** @type {Set<View>} */
+    const views = new Set();
+
+    // The anchor a view could not show because Load more had not reached it. Load more
+    // either appends to the view or renders it again; either way `refresh` follows and
+    // scrolls to the anchor once it is there. One file is shown at a time, so one slot.
+    /** @type {{path: string, fragment: string} | null} */
+    let awaiting = null;
+
+    /** @param {string} path */
+    function filePath(path) {
+      return path.endsWith("/") ? path.slice(0, -1) : path;
+    }
+
+    /**
+     * The code blocks under a view's gutter, in order.
+     *
+     * @param {HTMLElement} pre
+     * @returns {HTMLElement[]}
+     */
+    function codeParts(pre) {
+      return /** @type {HTMLElement[]} */ (
+        Array.from(pre.childNodes).filter(
+          (node) => node.nodeType === 1 && /** @type {Element} */ (node).tagName === "CODE",
+        )
+      );
+    }
+
+    /**
+     * Count the lines a view shows, and offset each code block's highlight by the lines
+     * in the blocks above it. Each block starts on a line of its own.
+     *
+     * @param {HTMLElement} pre
+     */
+    function layoutParts(pre) {
+      const parts = codeParts(pre);
+      let lines = 0;
+      for (const code of parts) {
+        if (parts.length > 1) {
+          code.style.setProperty("--mb-line-offset", String(lines));
+        }
+        lines += countLines(code.textContent || "");
+      }
+      if (parts.length > 1) {
+        pre.style.setProperty("--mb-source-parts", String(parts.length));
+      }
+      return lines;
+    }
+
+    /** @param {View} view */
+    function currentTarget(view) {
+      try {
+        const target = view.navigation?.current() ?? null;
+        return target && filePath(target.path) === filePath(view.path) ? target : null;
+      } catch (_error) {
+        // Navigation is not attached yet; the fragment event after the open applies it.
+        return null;
+      }
+    }
+
+    // A view leaves the registry once its container has been replaced. The shell
+    // renders into a connected stage and moves the nodes into the pane, so a view is
+    // connected from mount until its file is closed; retained Tier 2 surfaces stay
+    // registered while detached and are disposed explicitly on eviction.
+    function prune() {
+      for (const view of views) {
+        if (!view.pre.isConnected && !isRetainedDetached(view.pre)) {
+          view.observer?.disconnect();
+          views.delete(view);
+        }
+      }
+    }
+
+    /** @param {View} view */
+    function paintNotice(view) {
+      if (!view.state.message) {
+        view.notice?.remove();
+        view.notice = null;
+        return;
+      }
+      if (!view.notice) {
+        const notice = view.pre.ownerDocument.createElement("div");
+        notice.className = "notice metabrowser-source-anchor-notice";
+        notice.setAttribute("role", "status");
+        (view.pre.closest(".content-copy-wrap") ?? view.pre).before(notice);
+        view.notice = notice;
+      }
+      view.notice.textContent = view.state.message;
+    }
+
+    /**
+     * The rendered height of one line. The gutter is one text node of the code's line
+     * boxes, so its height over its line count is exact where `1lh` is not: at 110% zoom
+     * a band placed in `lh` units is 32 lines off by line 40,000.
+     *
+     * @param {View} view
+     */
+    function linePitch(view) {
+      const height = view.gutter.getBoundingClientRect().height;
+      return view.loaded.lines > 0 && height > 0 ? height / view.loaded.lines : 0;
+    }
+
+    /** @param {View} view */
+    function measure(view) {
+      const pitch = linePitch(view);
+      if (pitch > 0) {
+        view.pre.style.setProperty("--mb-line-pitch", `${pitch}px`);
+      }
+    }
+
+    /** @param {View} view */
+    function reveal(view) {
+      view.pre.style.removeProperty("--mb-line-focus");
+      view.target?.scrollIntoView({ block: "center", inline: "nearest" });
+    }
+
+    /**
+     * The gutter's value, and the status line, which is empty while the gutter has focus
+     * because a screen reader announces the focused gutter's own value as it changes.
+     *
+     * @param {View} view
+     */
+    function paintValue(view) {
+      const { status, start, end } = view.state;
+      const lit = status === "shown" || status === "partial";
+      const moving = lit && view.focus >= start && view.focus <= end ? view.focus : start;
+      view.gutter.setAttribute("aria-valuemax", String(Math.max(1, view.loaded.lines)));
+      view.gutter.setAttribute("aria-valuenow", String(lit ? moving : 1));
+      view.gutter.setAttribute("aria-valuetext", spoken(view.state));
+      const focused = view.pre.ownerDocument.activeElement === view.gutter;
+      view.statusText = lit && !focused ? `${spoken(view.state)} highlighted.` : "";
+      if (view.statusLive) {
+        view.status.textContent = view.statusText;
+      }
+    }
+
+    /** @param {View} view */
+    function paintHighlight(view) {
+      const { status, start, end } = view.state;
+      const lit = status === "shown" || status === "partial";
+      view.pre.classList.toggle("has-line-anchor", lit);
+      if (!lit) {
+        view.pre.style.removeProperty("--mb-line-first");
+        view.pre.style.removeProperty("--mb-line-last");
+        view.target?.remove();
+        view.target = null;
+        return;
+      }
+      view.pre.style.setProperty("--mb-line-first", String(start));
+      view.pre.style.setProperty("--mb-line-last", String(end));
+      if (!view.target) {
+        const target = view.pre.ownerDocument.createElement("span");
+        target.className = "source-line-anchor-target";
+        view.gutter.appendChild(target);
+        view.target = target;
+      }
+      measure(view);
+    }
+
+    /**
+     * Show a fragment in a view: the highlight and the notice follow it, and the first
+     * anchored line scrolls into view when asked.
+     *
+     * @param {View} view
+     * @param {string} fragment
+     * @param {boolean} scroll
+     */
+    function apply(view, fragment, scroll) {
+      view.applied = fragment;
+      view.state = describe(fragment, view.loaded);
+      if (view.state.status === "not-loaded") {
+        awaiting = { path: filePath(view.path), fragment };
+      } else if (scroll && awaiting?.path === filePath(view.path)) {
         awaiting = null;
+      }
+      paintHighlight(view);
+      paintNotice(view);
+      paintValue(view);
+      if (scroll) {
         reveal(view);
       }
     }
-  }
 
-  /** @param {Event} event */
-  function handleFragment(event) {
-    const detail = /** @type {CustomEvent<{target?: Target}>} */ (event).detail;
-    const target = detail?.target;
-    if (!target) {
-      return;
-    }
-    prune();
-    for (const view of views) {
-      if (filePath(target.path) === filePath(view.path)) {
-        const fragment = target.fragment || "";
-        const own = fragment === view.chosen;
+    /**
+     * Anchor a fragment the reader chose on the gutter, and put it in the address
+     * through the navigation controller, which then delivers it back to this view. A
+     * chosen line stays where the reader is.
+     *
+     * @param {View} view
+     * @param {string} fragment
+     */
+    function choose(view, fragment) {
+      apply(view, fragment, false);
+      const target = currentTarget(view);
+      if (!target || !view.navigation) {
+        return;
+      }
+      view.chosen = fragment;
+      const next = target.query
+        ? { path: target.path, query: target.query, fragment }
+        : { path: target.path, fragment };
+      void view.navigation.open(next, { replace: true }).catch((error) => {
         view.chosen = "";
-        if (!own) {
-          view.focus = 0;
+        console.warn("Could not put the line anchor in the address", error);
+      });
+    }
+
+    /**
+     * @param {View} view
+     * @param {MouseEvent} event
+     */
+    function handleGutterClick(view, event) {
+      if (event.button !== 0 || event.target !== view.gutter) {
+        return;
+      }
+      const line = lineAt(event.offsetY, linePitch(view), view.loaded.lines);
+      if (!line) {
+        return;
+      }
+      view.focus = line;
+      choose(view, nextFragment(view.applied, line, event.shiftKey));
+    }
+
+    /**
+     * The nearest element above a view that scrolls vertically, or null.
+     *
+     * @param {HTMLElement} pre
+     * @returns {HTMLElement | null}
+     */
+    function scrollingPane(pre) {
+      const frame = pre.ownerDocument.defaultView;
+      for (let node = pre.parentElement; node; node = node.parentElement) {
+        const overflow = frame?.getComputedStyle(node).overflowY;
+        if (
+          (overflow === "auto" || overflow === "scroll") &&
+          node.scrollHeight > node.clientHeight
+        ) {
+          return node;
         }
-        apply(view, fragment, !own);
+      }
+      return null;
+    }
+
+    /**
+     * @param {View} view
+     * @param {KeyboardEvent} event
+     */
+    function handleGutterKey(view, event) {
+      if (event.altKey || event.ctrlKey || event.metaKey) {
+        return;
+      }
+      // A page is what the pane that scrolls the view shows, or the window when the
+      // page itself scrolls; the first line in view is the one at that pane's top.
+      const pitch = linePitch(view);
+      const pane = scrollingPane(view.pre);
+      const height = pane ? pane.clientHeight : global.innerHeight;
+      const above =
+        (pane ? pane.getBoundingClientRect().top : 0) - view.gutter.getBoundingClientRect().top;
+      const step = keyStep(view.applied, view.focus, event.key, event.shiftKey, {
+        lines: view.loaded.lines,
+        page: pitch > 0 && height > 0 ? Math.floor(height / pitch) - 1 : 1,
+        origin: pitch > 0 && above > 0 ? lineAt(above, pitch, view.loaded.lines) : 1,
+      });
+      if (!step) {
+        return;
+      }
+      event.preventDefault();
+      view.focus = step.focus;
+      choose(view, step.fragment);
+      // The line the key moved to comes into view, however little the page scrolls.
+      if (view.target) {
+        view.pre.style.setProperty("--mb-line-focus", String(step.focus));
+        view.target.scrollIntoView({ block: "nearest", inline: "nearest" });
       }
     }
-  }
 
-  if (typeof global.addEventListener === "function") {
-    global.addEventListener("metabrowser:navigation-fragment", handleFragment);
-  }
+    /**
+     * Wire line anchors into a source view just rendered into `host`, and paint the
+     * current address's anchor. Scrolling waits for the fragment event the shell
+     * delivers once the view is in the pane.
+     *
+     * @param {ParentNode} host
+     * @param {{path: string, truncated: boolean, navigation: Navigation | null}} options
+     */
+    function mount(host, options) {
+      prune();
+      const pre = /** @type {HTMLElement | null} */ (
+        host.querySelector("pre.metabrowser-source-lines")
+      );
+      const gutter = /** @type {HTMLElement | null} */ (
+        pre?.querySelector(".source-line-numbers") ?? null
+      );
+      if (!pre || !gutter || codeParts(pre).length === 0) {
+        return;
+      }
+      const status = pre.ownerDocument.createElement("span");
+      status.className = "visually-hidden metabrowser-source-anchor-status";
+      status.setAttribute("role", "status");
+      (pre.closest(".content-copy-wrap") ?? pre).before(status);
+      /** @type {View} */
+      const view = {
+        pre,
+        gutter,
+        notice: null,
+        status,
+        statusText: "",
+        statusLive: false,
+        target: null,
+        path: options.path,
+        loaded: Object.freeze({ lines: layoutParts(pre), truncated: options.truncated }),
+        navigation: options.navigation,
+        applied: "",
+        chosen: "",
+        focus: 0,
+        state: describe("", { lines: 0, truncated: false }),
+        observer: null,
+      };
+      views.add(view);
+      // A live region created and filled in one task is not announced, so the status
+      // line takes its first words in a later task, and every change after that at once.
+      global.setTimeout(() => {
+        view.statusLive = true;
+        view.status.textContent = view.statusText;
+      }, 0);
+      if (typeof global.ResizeObserver === "function") {
+        // Zoom, a late web font, or a tab shown for the first time changes the line
+        // box; measure again so the highlight stays on its lines.
+        view.observer = new global.ResizeObserver(() => {
+          if (view.target) {
+            measure(view);
+          }
+        });
+        view.observer.observe(gutter);
+      }
+      // A shift-click would otherwise extend the page's text selection to the gutter.
+      gutter.addEventListener("mousedown", (event) => {
+        if (event.shiftKey) {
+          event.preventDefault();
+        }
+      });
+      gutter.addEventListener("click", (event) => handleGutterClick(view, event));
+      gutter.addEventListener("keydown", (event) => handleGutterKey(view, event));
+      // Outside the shell's inert stage, the view is being shown now, when its tab is
+      // first opened, and no fragment event will follow; scroll to the anchor at once.
+      apply(view, currentTarget(view)?.fragment || "", !pre.closest("[inert]"));
+    }
 
-  global.MetabrowserSourceLineAnchors = Object.freeze({
-    countLines,
-    describe,
-    gutterHtml,
-    keyStep,
-    lineAt,
-    mount,
-    nextFragment,
-    normalizeLineEndings,
-    parse,
-    preferredView,
-    refresh,
-    spoken,
-  });
-})(/** @type {Window & typeof globalThis} */ (typeof window !== "undefined" ? window : globalThis));
+    /**
+     * Number the lines Load more appended to a view. An append only adds lines (a view
+     * rendered again is a new view), so the numbers after the ones the gutter shows are
+     * appended as the text is, in text nodes of at most 64 KiB (source-append.js, which
+     * Load more loads before it refreshes). Writing every number into the gutter's first
+     * text node instead cost a node of millions of characters per click, which WebKit
+     * lays out slowly, and in WebKit left the rest of the nodes its HTML parser had split
+     * the gutter into on screen after the new numbers.
+     *
+     * @param {View} view
+     * @param {number} lines
+     */
+    function appendNumbers(view, lines) {
+      const { gutter } = view;
+      const owner = gutter.ownerDocument;
+      const fragment = owner.createDocumentFragment();
+      const added = gutterText(lines, view.loaded.lines);
+      for (const piece of global.MetabrowserSourceAppend.textPieces(added)) {
+        fragment.appendChild(owner.createTextNode(piece));
+      }
+      // Before the scroll target, which follows the numbers it is placed over.
+      gutter.insertBefore(fragment, view.target?.parentNode === gutter ? view.target : null);
+    }
 
-// ── SDK view helpers and the syntax service ───────────────────────────────────
+    /**
+     * Bring the views under `root` in line with what Load more loaded, whether it
+     * appended to the view or rendered it again: renumber the gutter and reapply the
+     * anchor, scrolling to it if it has just been reached.
+     *
+     * @param {ParentNode} root
+     * @param {{content_truncated?: boolean}} loaded The cache value after the append.
+     */
+    function refresh(root, loaded) {
+      prune();
+      for (const view of views) {
+        if (!root.contains(view.pre)) {
+          continue;
+        }
+        const lines = layoutParts(view.pre);
+        if (lines > view.loaded.lines) {
+          appendNumbers(view, lines);
+        }
+        view.loaded = Object.freeze({ lines, truncated: !!loaded.content_truncated });
+        const reached =
+          awaiting?.path === filePath(view.path) && awaiting.fragment === view.applied;
+        apply(view, view.applied, false);
+        if (reached && view.state.status !== "not-loaded") {
+          awaiting = null;
+          reveal(view);
+        }
+      }
+    }
 
-((global) => {
+    /** @param {Event} event */
+    function handleFragment(event) {
+      const detail = /** @type {CustomEvent<{target?: Target}>} */ (event).detail;
+      const target = detail?.target;
+      if (!target) {
+        return;
+      }
+      prune();
+      for (const view of views) {
+        if (!view.pre.isConnected) {
+          continue;
+        }
+        if (
+          typeof view.pre.closest === "function" &&
+          view.pre.closest('[data-surface-state="suspended"], [data-surface-state="staged"]')
+        ) {
+          continue;
+        }
+        if (filePath(target.path) === filePath(view.path)) {
+          const fragment = target.fragment || "";
+          const own = fragment === view.chosen;
+          view.chosen = "";
+          if (!own) {
+            view.focus = 0;
+          }
+          apply(view, fragment, !own);
+        }
+      }
+    }
+
+    if (typeof global.addEventListener === "function") {
+      global.addEventListener("metabrowser:navigation-fragment", handleFragment);
+    }
+
+    global.MetabrowserSourceLineAnchors = Object.freeze({
+      countLines,
+      describe,
+      gutterHtml,
+      keyStep,
+      lineAt,
+      mount,
+      nextFragment,
+      normalizeLineEndings,
+      parse,
+      preferredView,
+      refresh,
+      spoken,
+    });
+  })();
+
+  // ── SDK view helpers and the syntax service ───────────────────────────────────
+
   const mb = global.metabrowser;
   if (!mb || typeof mb.registerView !== "function") {
     throw new Error("plugin-sdk-views.js requires window.metabrowser");
@@ -1875,7 +1958,9 @@
       return;
     }
     refMenuIsSwitching = true;
-    status.textContent = "Opening…";
+    status.replaceChildren(
+      createLoadingProgress("updating", "Opening revision", status.ownerDocument),
+    );
     /** @type {(leaving: boolean) => void} */
     let decided = () => {};
     let leaving = false;
@@ -2548,7 +2633,7 @@
    * Record one safe plain-text fallback without making diagnostics part of
    * the syntax service's correctness path. Labels are fixed-cardinality and
    * metadata never includes source text.
-   * @param {"over_limit" | "no_grammar" | "markup_rejected" | "lexer_threw"} reason
+   * @param {"over_limit" | "no_grammar" | "markup_rejected" | "lexer_threw" | "timeout"} reason
    * @param {string} language
    * @param {number} inputBytes
    */
@@ -2687,7 +2772,7 @@
         const classes = match?.[1].split(" ") ?? [];
         if (
           classes.length === 0 ||
-          !classes.some((name) => name.startsWith("hljs-")) ||
+          !classes.some((name) => name.startsWith("hljs-") || name.startsWith("language-")) ||
           !classes.every((name) => HIGHLIGHT_TOKEN_CLASS_RE.test(name))
         ) {
           return null;
@@ -2730,7 +2815,493 @@
   }
 
   /**
+   * Minimum UTF-8 byte size for routing syntax highlighting to the shared classic
+   * Web Worker (`static/syntax-worker.js`). Below 4 KiB main-thread Highlight.js
+   * completes in < 2 ms without postMessage overhead; above it (up to the 512 KiB
+   * highlight cutoff, where `static/app.js` measured 233–245 ms synchronously),
+   * highlighting runs completely off the main thread.
+   */
+  const SYNTAX_WORKER_MIN_BYTES = 4 * 1024;
+  /** Safety timeout per active worker highlight so a stalled worker never blocks the queue. */
+  const SYNTAX_WORKER_TIMEOUT_MS = 10_000;
+  const ENCODED_TRAVERSAL_RE = /%2e|%2f|%5c/i;
+  /** Minimum reserved gutter digits for truncated files (covers up to 999,999 lines). */
+  const MIN_TRUNCATED_GUTTER_DIGITS = 6;
+  /** Maximum reserved gutter digits (matches the 9-digit `#L` anchor grammar). */
+  const MAX_GUTTER_DIGITS = 9;
+
+  /**
+   * Create a tagged TimeoutError so callers distinguish worker timeouts from
+   * worker unavailability and never re-run a timed-out grammar on the main thread.
+   * @returns {Error}
+   */
+  function syntaxTimeoutError() {
+    const error = new Error("Syntax worker timed out");
+    error.name = "TimeoutError";
+    return error;
+  }
+
+  /**
+   * Validate a same-origin `/static/*.js` asset URL for the syntax worker,
+   * rejecting opaque origins, protocol-relative URLs, and path traversal.
+   * @param {unknown} rawUrl
+   * @returns {string}
+   */
+  function validatedStaticWorkerUrl(rawUrl) {
+    if (
+      typeof rawUrl !== "string" ||
+      !rawUrl ||
+      rawUrl.startsWith("//") ||
+      ENCODED_TRAVERSAL_RE.test(rawUrl)
+    ) {
+      return "";
+    }
+    const rawOrigin = global.location?.origin;
+    if (rawOrigin === "null") {
+      return "";
+    }
+    const origin = typeof rawOrigin === "string" && rawOrigin ? rawOrigin : "";
+    if (!origin && !rawUrl.startsWith("/static/")) {
+      return "";
+    }
+    const base = origin ? `${origin}/` : "http://localhost/";
+    let parsed;
+    try {
+      parsed = new global.URL(rawUrl, base);
+    } catch {
+      return "";
+    }
+    if (origin && parsed.origin !== origin) {
+      return "";
+    }
+    if (
+      !parsed.pathname.startsWith("/static/") ||
+      !parsed.pathname.endsWith(".js") ||
+      parsed.pathname.includes("..")
+    ) {
+      return "";
+    }
+    return origin ? parsed.href : `${parsed.pathname}${parsed.search}`;
+  }
+
+  /**
+   * Resolve the shell-published stamped Highlight.js runtime and grammar script URLs
+   * for `syntax-worker.js` from `window.METABROWSER_SYNTAX_SCRIPT_ASSETS`,
+   * decoupling worker imports from any future DOM-touching optional scripts.
+   * @returns {string[]}
+   */
+  function defaultSyntaxWorkerScriptUrls() {
+    const sourceEntries = Array.isArray(global.METABROWSER_SYNTAX_SCRIPT_ASSETS)
+      ? global.METABROWSER_SYNTAX_SCRIPT_ASSETS
+      : global.METABROWSER_OPTIONAL_SCRIPT_ASSETS;
+    if (!Array.isArray(sourceEntries)) {
+      return [];
+    }
+    /** @type {string[]} */
+    const urls = [];
+    for (const entry of sourceEntries) {
+      const src =
+        typeof entry === "string"
+          ? entry
+          : entry && typeof entry === "object" && typeof entry.src === "string"
+            ? entry.src
+            : "";
+      const valid = validatedStaticWorkerUrl(src);
+      if (valid) {
+        urls.push(valid);
+      }
+    }
+    return urls;
+  }
+
+  /**
+   * @typedef {
+   *   | { ok: true, lines: MetabrowserSyntaxTokenLines }
+   *   | { ok: false, reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+   * } SyntaxWorkerTokensOutcome
+   * @typedef {
+   *   | { ok: true, html: string, language: string }
+   *   | { ok: false, reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+   * } SyntaxWorkerHtmlOutcome
+   * @typedef {{
+   *   abort: () => void,
+   *   id: number,
+   *   op: "highlight-tokens" | "highlight-html",
+   *   payload: unknown,
+   *   reject: (reason: unknown) => void,
+   *   resolve: (value: unknown) => void,
+   *   signal?: AbortSignal,
+   * }} SyntaxWorkerRequest
+   */
+
+  /**
+   * Create a lazy single-in-flight classic Web Worker client for Highlight.js.
+   *
+   * Mirrors `markdown-worker-client.js`: lazy construction on the first request,
+   * FIFO dispatch, generation-checked event handlers, abort-by-termination for an
+   * active synchronous highlight, per-request timeout protection, and fatal
+   * failure latching so callers fall back cleanly to main-thread Highlight.js.
+   *
+   * @param {{
+   *   workerUrl?: string,
+   *   scriptUrls?: ReadonlyArray<string>,
+   *   WorkerConstructor?: typeof Worker,
+   *   timeoutMs?: number,
+   * }=} options
+   */
+  function createSyntaxWorkerClient(options = {}) {
+    const rawWorkerUrl =
+      options.workerUrl ?? global.METABROWSER_ASSET_BUNDLES?.["syntax-worker"]?.[0]?.src ?? "";
+    const workerUrl = validatedStaticWorkerUrl(rawWorkerUrl);
+    const scriptUrls = (options.scriptUrls ?? defaultSyntaxWorkerScriptUrls())
+      .map((entry) => validatedStaticWorkerUrl(entry))
+      .filter(Boolean);
+    const WorkerCtor = options.WorkerConstructor ?? global.Worker;
+    const timeoutMs =
+      typeof options.timeoutMs === "number" &&
+      Number.isFinite(options.timeoutMs) &&
+      options.timeoutMs > 0
+        ? options.timeoutMs
+        : SYNTAX_WORKER_TIMEOUT_MS;
+
+    let sequence = 0;
+    let disposed = false;
+    /** @type {Error | null} */
+    let fatalError = null;
+    /** @type {Worker | null} */
+    let worker = null;
+    let workerGeneration = 0;
+    /** @type {SyntaxWorkerRequest | null} */
+    let active = null;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let activeTimer = null;
+    /** @type {SyntaxWorkerRequest[]} */
+    const queue = [];
+
+    function clearActiveTimer() {
+      if (activeTimer !== null) {
+        global.clearTimeout(activeTimer);
+        activeTimer = null;
+      }
+    }
+
+    /** @param {SyntaxWorkerRequest} request */
+    function detachAbort(request) {
+      request.signal?.removeEventListener("abort", request.abort);
+    }
+
+    function drainRequests() {
+      const requests = [...(active ? [active] : []), ...queue];
+      active = null;
+      queue.length = 0;
+      clearActiveTimer();
+      return requests;
+    }
+
+    function terminateWorker() {
+      workerGeneration += 1;
+      const current = worker;
+      worker = null;
+      try {
+        current?.terminate();
+      } catch {
+        // Ignore termination failures on an already-closed worker.
+      }
+    }
+
+    /** @param {Error} error */
+    function fail(error) {
+      if (fatalError || disposed) {
+        return;
+      }
+      fatalError = error;
+      terminateWorker();
+      for (const request of drainRequests()) {
+        detachAbort(request);
+        request.reject(error);
+      }
+    }
+
+    function ensureWorker() {
+      if (worker) {
+        return worker;
+      }
+      if (typeof WorkerCtor !== "function" || !workerUrl || scriptUrls.length === 0) {
+        throw new Error("Syntax worker unavailable");
+      }
+      let created;
+      try {
+        created = new WorkerCtor(workerUrl);
+      } catch (error) {
+        const failure = error instanceof Error ? error : new Error("Syntax worker init failed");
+        fail(failure);
+        throw failure;
+      }
+      worker = created;
+      workerGeneration += 1;
+      const generation = workerGeneration;
+      created.onmessage = (event) => {
+        if (worker === created && workerGeneration === generation) {
+          handleMessage(event);
+        }
+      };
+      created.onerror = () => {
+        if (worker === created && workerGeneration === generation) {
+          fail(new Error("Syntax worker failed"));
+        }
+      };
+      created.onmessageerror = () => {
+        if (worker === created && workerGeneration === generation) {
+          fail(new Error("Syntax worker message error"));
+        }
+      };
+      created.postMessage({ id: 0, op: "init", payload: { scripts: scriptUrls } });
+      return created;
+    }
+
+    /** @param {MessageEvent} event */
+    function handleMessage(event) {
+      const message = event?.data;
+      if (!message || typeof message !== "object") {
+        fail(new Error("Syntax worker protocol error"));
+        return;
+      }
+      if (message.fatal === true) {
+        fail(new Error("Syntax worker fatal error"));
+        return;
+      }
+      if (!active || message.id !== active.id || !("result" in message)) {
+        fail(new Error("Syntax worker protocol error"));
+        return;
+      }
+      const request = active;
+      active = null;
+      clearActiveTimer();
+      detachAbort(request);
+      request.resolve(message.result);
+      pump();
+    }
+
+    function pump() {
+      while (!disposed && !fatalError && !active && queue.length > 0) {
+        const request = queue.shift();
+        if (!request) {
+          return;
+        }
+        if (request.signal?.aborted) {
+          detachAbort(request);
+          request.reject(syntaxAbortError());
+          continue;
+        }
+        active = request;
+        activeTimer = global.setTimeout(() => {
+          if (active !== request || disposed) {
+            return;
+          }
+          active = null;
+          clearActiveTimer();
+          detachAbort(request);
+          terminateWorker();
+          request.reject(syntaxTimeoutError());
+          pump();
+        }, timeoutMs);
+        try {
+          const currentWorker = ensureWorker();
+          currentWorker.postMessage({ id: request.id, op: request.op, payload: request.payload });
+        } catch (error) {
+          const failure = error instanceof Error ? error : new Error("Syntax worker post failed");
+          if (!fatalError) {
+            fail(failure);
+          }
+        }
+      }
+    }
+
+    /** @param {SyntaxWorkerRequest} request */
+    function abortRequest(request) {
+      if (active === request) {
+        active = null;
+        clearActiveTimer();
+        detachAbort(request);
+        request.reject(syntaxAbortError());
+        terminateWorker();
+        pump();
+        return;
+      }
+      const index = queue.indexOf(request);
+      if (index === -1) {
+        return;
+      }
+      queue.splice(index, 1);
+      detachAbort(request);
+      request.reject(syntaxAbortError());
+    }
+
+    function isAvailable() {
+      return (
+        !disposed &&
+        fatalError === null &&
+        typeof WorkerCtor === "function" &&
+        workerUrl.length > 0 &&
+        scriptUrls.length > 0
+      );
+    }
+
+    /**
+     * @param {"highlight-tokens" | "highlight-html"} op
+     * @param {unknown} payload
+     * @param {{ signal?: AbortSignal }=} requestOptions
+     * @returns {Promise<unknown>}
+     */
+    function run(op, payload, requestOptions = {}) {
+      if (requestOptions.signal?.aborted) {
+        return Promise.reject(syntaxAbortError());
+      }
+      if (disposed) {
+        return Promise.reject(syntaxAbortError());
+      }
+      if (fatalError) {
+        return Promise.reject(fatalError);
+      }
+      if (!isAvailable()) {
+        return Promise.reject(new Error("Syntax worker unavailable"));
+      }
+      sequence += 1;
+      return new Promise((resolve, reject) => {
+        /** @type {SyntaxWorkerRequest} */
+        const request = {
+          abort: () => abortRequest(request),
+          id: sequence,
+          op,
+          payload,
+          reject,
+          resolve,
+          signal: requestOptions.signal,
+        };
+        request.signal?.addEventListener("abort", request.abort, { once: true });
+        queue.push(request);
+        pump();
+      });
+    }
+
+    return Object.freeze({
+      isAvailable,
+      failed() {
+        return fatalError !== null;
+      },
+      dispose() {
+        if (disposed) {
+          return;
+        }
+        disposed = true;
+        terminateWorker();
+        const reason = syntaxAbortError();
+        for (const request of drainRequests()) {
+          detachAbort(request);
+          request.reject(reason);
+        }
+      },
+      /**
+       * @param {string} source
+       * @param {string} language
+       * @param {{ signal?: AbortSignal }=} requestOptions
+       * @returns {Promise<SyntaxWorkerTokensOutcome>}
+       */
+      highlightTokens(source, language, requestOptions = {}) {
+        return /** @type {Promise<SyntaxWorkerTokensOutcome>} */ (
+          run("highlight-tokens", { source, language }, requestOptions)
+        );
+      },
+      /**
+       * @param {string} source
+       * @param {string} classNames
+       * @param {{ signal?: AbortSignal }=} requestOptions
+       * @returns {Promise<SyntaxWorkerHtmlOutcome>}
+       */
+      highlightHtml(source, classNames, requestOptions = {}) {
+        return /** @type {Promise<SyntaxWorkerHtmlOutcome>} */ (
+          run("highlight-html", { source, classNames }, requestOptions)
+        );
+      },
+    });
+  }
+
+  /** @type {ReturnType<typeof createSyntaxWorkerClient> | null} */
+  let sharedSyntaxWorkerClient = null;
+
+  function sharedSyntaxWorker() {
+    if (!sharedSyntaxWorkerClient) {
+      sharedSyntaxWorkerClient = createSyntaxWorkerClient();
+    }
+    return sharedSyntaxWorkerClient;
+  }
+
+  /**
+   * Whether *source* exceeds the configured UTF-8 syntax-highlighting byte cutoff.
+   * Uses UTF-16 length bounds to avoid encoding short ASCII strings unnecessarily.
+   * @param {string} source
+   * @param {number} [inputBytes]
+   * @returns {boolean}
+   */
+  function isSyntaxOverLimit(source, inputBytes) {
+    const maxBytes = syntaxHighlightMaxBytes();
+    if (typeof inputBytes === "number") {
+      return inputBytes > maxBytes;
+    }
+    if (source.length > maxBytes) {
+      return true;
+    }
+    // A UTF-16 code unit encodes to at most 3 UTF-8 bytes (or 4 per surrogate pair = 2/unit).
+    if (source.length * 3 <= maxBytes) {
+      return false;
+    }
+    return utf8ByteLength(source) > maxBytes;
+  }
+
+  /**
+   * Whether *source* should be routed to the shared syntax worker.
+   * Uses UTF-16 length as an O(1) lower bound before encoding multibyte strings.
+   * @param {string} source
+   * @param {number} [inputBytes]
+   * @returns {boolean}
+   */
+  function shouldUseSyntaxWorker(source, inputBytes) {
+    if (!sharedSyntaxWorker().isAvailable()) {
+      return false;
+    }
+    const maxBytes = syntaxHighlightMaxBytes();
+    if (typeof inputBytes === "number") {
+      return inputBytes >= SYNTAX_WORKER_MIN_BYTES && inputBytes <= maxBytes;
+    }
+    if (source.length > maxBytes) {
+      return false;
+    }
+    // A UTF-16 code unit encodes to at most 3 UTF-8 bytes (or 4 per surrogate pair = 2/unit).
+    if (source.length * 3 < SYNTAX_WORKER_MIN_BYTES) {
+      return false;
+    }
+    const bytes = utf8ByteLength(source);
+    return bytes >= SYNTAX_WORKER_MIN_BYTES && bytes <= maxBytes;
+  }
+
+  global.MetabrowserSyntaxWorker = Object.freeze({
+    MIN_BYTES: SYNTAX_WORKER_MIN_BYTES,
+    MAX_BYTES: () => syntaxHighlightMaxBytes(),
+    TIMEOUT_MS: SYNTAX_WORKER_TIMEOUT_MS,
+    createClient: createSyntaxWorkerClient,
+    isAvailable: () => sharedSyntaxWorker().isAvailable(),
+    isOverLimit: isSyntaxOverLimit,
+    shouldUseWorker: shouldUseSyntaxWorker,
+    highlightTokens: (source, language, requestOptions) =>
+      sharedSyntaxWorker().highlightTokens(source, language, requestOptions),
+    highlightHtml: (source, classNames, requestOptions) =>
+      sharedSyntaxWorker().highlightHtml(source, classNames, requestOptions),
+  });
+
+  /**
    * Highlight source through the host grammar registry and return DOM-free token lines.
+   * Large inputs (>= SYNTAX_WORKER_MIN_BYTES) run off the main thread in the shared
+   * classic syntax worker when available, with transparent main-thread fallback.
    * @param {string} source
    * @param {string} language
    * @param {{signal?: AbortSignal}} [options]
@@ -2744,6 +3315,41 @@
     if (inputBytes > syntaxHighlightMaxBytes()) {
       recordSyntaxFallback("over_limit", language, inputBytes);
       return null;
+    }
+    if (shouldUseSyntaxWorker(source, inputBytes)) {
+      try {
+        const outcome = await sharedSyntaxWorker().highlightTokens(source, language, {
+          signal: options.signal,
+        });
+        if (options.signal?.aborted) {
+          throw syntaxAbortError();
+        }
+        if (outcome && outcome.ok === true && Array.isArray(outcome.lines)) {
+          return outcome.lines;
+        }
+        if (outcome && outcome.ok === false && outcome.reason) {
+          recordSyntaxFallback(outcome.reason, language, inputBytes);
+          return null;
+        }
+      } catch (error) {
+        if (
+          options.signal?.aborted ||
+          (error && typeof error === "object" && "name" in error && error.name === "AbortError")
+        ) {
+          throw syntaxAbortError();
+        }
+        if (
+          error &&
+          typeof error === "object" &&
+          "name" in error &&
+          error.name === "TimeoutError"
+        ) {
+          // Never re-run a grammar that hung the worker synchronously on the main thread.
+          recordSyntaxFallback("timeout", language, inputBytes);
+          return null;
+        }
+        // Worker unavailable or fatal init failure: fall through to main-thread hljs.
+      }
     }
     if (!(await waitForSyntaxAssets(language, options.signal))) {
       recordSyntaxFallback("no_grammar", language, inputBytes);
@@ -3041,6 +3647,46 @@
   }
 
   /**
+   * Estimate the maximum line-number digit count for a truncated Source view so
+   * `.source-line-numbers` can reserve its width up front via `--mb-gutter-digits`
+   * and avoid a full-file WebKit reflow when Load more crosses 99,999 lines.
+   *
+   * @param {string} normalizedText
+   * @param {Record<string, unknown>} data
+   * @returns {number | null}
+   */
+  function expectedSourceGutterDigits(normalizedText, data) {
+    const truncated = Boolean(data.content_truncated) || textPreviewProgress(data) !== null;
+    if (!truncated) {
+      return null;
+    }
+    const loadedLines = lineAnchors.countLines(normalizedText);
+    let estimatedTotalLines = Math.max(1, loadedLines);
+    const declaredLines = Number(data.total_lines);
+    if (Number.isFinite(declaredLines) && declaredLines > estimatedTotalLines) {
+      estimatedTotalLines = Math.ceil(declaredLines);
+    }
+    const totalBytes = Number(data.size_uncompressed || data.logical_size || data.size || 0);
+    const bytesRead = Number(data.bytes_read || data.content_bytes || 0);
+    if (
+      Number.isFinite(totalBytes) &&
+      Number.isFinite(bytesRead) &&
+      totalBytes > bytesRead &&
+      bytesRead > 0 &&
+      loadedLines > 0
+    ) {
+      const extrapolated = Math.ceil(loadedLines * (totalBytes / bytesRead));
+      if (Number.isFinite(extrapolated) && extrapolated > estimatedTotalLines) {
+        estimatedTotalLines = extrapolated;
+      }
+    }
+    return Math.min(
+      MAX_GUTTER_DIGITS,
+      Math.max(String(estimatedTotalLines).length, MIN_TRUNCATED_GUTTER_DIGITS),
+    );
+  }
+
+  /**
    * Render the shared bounded Source surface used by generic text-like views.
    *
    * `options.parts` shows the text in consecutive code blocks under one gutter, each
@@ -3122,6 +3768,12 @@
         ? `${payload}<pre class="code-block metabrowser-source-lines">${lineAnchors.gutterHtml(text)}${codes}</pre>`
         : `<pre class="code-block metabrowser-source-lines source-excerpt" style="--mb-excerpt-digits:${String(nextLine - 1).length}ch">${codes}</pre>`;
     container.classList.add("metabrowser-source-host");
+    const gutterDigits = lineStart === undefined ? expectedSourceGutterDigits(text, data) : null;
+    if (gutterDigits !== null) {
+      container.style?.setProperty("--mb-gutter-digits", String(gutterDigits));
+    } else {
+      container.style?.removeProperty("--mb-gutter-digits");
+    }
     container.innerHTML = truncationWarning + wrapWithCopy(code) + loadMoreFooter;
     if (lineStart !== undefined) {
       const exact = container.ownerDocument.createElement("code");
@@ -3251,9 +3903,10 @@
     eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>', // Lucide `eye`
     scale: // Lucide `scale`
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></svg>',
+    link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>', // Lucide `link`
     tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/></svg>', // Lucide `tag`
-    gitCommitHorizontal: // Lucide `git-commit-horizontal`
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/></svg>',
+    gitCommitVertical: // Lucide `git-commit-vertical`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v6"/><circle cx="12" cy="12" r="3"/><path d="M12 15v6"/></svg>',
     gitBranch: // Lucide `git-branch`
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
     circleCheck: // Lucide `circle-check`
@@ -3264,6 +3917,20 @@
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>',
     layers: // Lucide `layers`
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></svg>',
+    gitMerge: // Bespoke: Lucide git-merge with upper-right completion check mark (Principle 10)
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/><path d="m15 6.5 2 2 4-4"/></svg>',
+    gitPullRequestDraft: // Lucide `git-pull-request-draft`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M18 6V5"/><path d="M18 11v-1"/><line x1="6" x2="6" y1="9" y2="21"/></svg>',
+    gitPullRequestClosed: // Lucide `git-pull-request-closed`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><path d="M6 9v12"/><path d="m21 3-6 6"/><path d="m21 9-6-6"/><path d="M18 11.5V15"/><circle cx="18" cy="18" r="3"/></svg>',
+    circleSlash: // Lucide `circle-slash`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="9" x2="15" y1="15" y2="9"/></svg>',
+    fileCheck: // Lucide `file-check`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="m9 15 2 2 4-4"/></svg>',
+    fileDiff: // Lucide `file-diff`
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M9 10h6"/><path d="M12 13V7"/><path d="M9 17h6"/></svg>',
+    messageSquare: // Lucide `message-square`
+      '<svg viewBox="-3 -2.5 30 30" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg>',
   });
 
   /**
@@ -3794,19 +4461,33 @@
   }
 
   /** The page each slot last asked for, so a repaint of the same page asks once. */
-  /** @type {WeakMap<Element, string>} */
+  /** @type {WeakMap<Element, { pageKey: string, slotKey: string }>} */
   const counterpartAsked = new WeakMap();
   /**
-   * The pages answered or asked for lately, most recent last: the last answer, whether no
-   * drawing has used it yet (`fresh`), and the request in flight. Each answer serves one
-   * drawing as it is: a page drawn again, by a return to it or a repaint with a new header,
-   * draws its last answer with the header and asks again, unless that answer is fresh, as
-   * one `prefetchCounterpart` asked for is. The button had come about 30 ms after the
-   * header on a return to a file's page (median of 7, a mutation observer timing both,
-   * Chrome 152, 2026-11-18).
-   * @type {Map<string, {answer?: MetabrowserCounterpart | null, fresh?: boolean, asking?: Promise<MetabrowserCounterpart | null>}>}
+   * The pages answered or asked for lately, most recent last: the last answer, the
+   * server reason (so mutable negative answers like `untracked` or `not_on_origin`
+   * revalidate on the next mount instead of staying stale), the revision + invalidation
+   * generation it was answered at, and the request in flight.
+   * Within one revision, a cached answer serves subsequent slots with zero fetches; when
+   * the revision changes or `invalidateCounterpartCache()` fires, the stale answer is
+   * drawn synchronously while a fresh request revalidates it.
+   * @type {Map<string, {
+   *   answer?: MetabrowserCounterpart | null,
+   *   reason?: string | null,
+   *   revision?: string,
+   *   generation?: number,
+   *   asking?: Promise<MetabrowserCounterpart | null>,
+   *   askingKey?: string,
+   * }>}
    */
   const counterpartPages = new Map();
+  /**
+   * Negative reasons that remain immutable for the lifetime of a revision/session.
+   * Mutable working-tree / origin-reachability negatives (`uncommitted`, `untracked`,
+   * `ignored`, `missing`, `not_on_origin`) must revalidate rather than being served fresh
+   * from cache so `git add` / `git commit` / `git push` immediately surfaces View on GitHub.
+   */
+  const IMMUTABLE_NEGATIVE_COUNTERPART_REASONS = new Set(["no_repository", "not_a_page"]);
   /**
    * How many pages `counterpartPages` keeps: more than a session goes back to. An entry is
    * the address and the answer's three strings. In Node 24 on 2026-11-18, 64 entries of
@@ -3814,12 +4495,41 @@
    * `MAX_PAGE_CHARS` (16 KiB), 2.1 MB, with every string flat and distinct.
    */
   const COUNTERPART_PAGES_MAX = 64;
+  let counterpartCacheGeneration = 0;
 
-  /** @param {string} page @returns {NonNullable<ReturnType<typeof counterpartPages.get>>} */
-  function counterpartPage(page) {
-    const kept = counterpartPages.get(page) ?? {};
-    counterpartPages.delete(page);
-    counterpartPages.set(page, kept);
+  /** @returns {string} */
+  function currentCounterpartRevision() {
+    const scopeRev =
+      /** @type {{ scope?: () => { revision?: string } | null } | undefined} */ (objects)?.scope?.()
+        ?.revision ?? "";
+    const ctxRev = global.METABROWSER_REPOSITORY_CONTEXT?.revision ?? "";
+    return `${scopeRev}\0${ctxRev}`;
+  }
+
+  /**
+   * Invalidate all cached counterpart answers while retaining their last known links for
+   * stale-while-revalidate drawing on the next mount.
+   */
+  function invalidateCounterpartCache() {
+    counterpartCacheGeneration += 1;
+    for (const entry of counterpartPages.values()) {
+      delete entry.asking;
+      delete entry.askingKey;
+    }
+  }
+
+  global.addEventListener?.("metabrowser:pin-changed", () => {
+    invalidateCounterpartCache();
+  });
+  global.addEventListener?.("metabrowser:file-cache-cleared", () => {
+    invalidateCounterpartCache();
+  });
+
+  /** @param {string} key @returns {NonNullable<ReturnType<typeof counterpartPages.get>>} */
+  function counterpartPage(key) {
+    const kept = counterpartPages.get(key) ?? {};
+    counterpartPages.delete(key);
+    counterpartPages.set(key, kept);
     for (const oldest of counterpartPages.keys()) {
       if (counterpartPages.size <= COUNTERPART_PAGES_MAX) {
         break;
@@ -3842,41 +4552,92 @@
   }
 
   /**
-   * Ask for *page*'s counterpart, once while a request is in flight.
+   * Whether *kept* holds a fresh revision-scoped answer at *revision*.
+   *
+   * @param {NonNullable<ReturnType<typeof counterpartPages.get>> | undefined} kept
+   * @param {string} revision
+   * @param {number} generation
+   * @param {{ revalidate?: boolean }} [options]
+   * @returns {boolean}
+   */
+  function isCounterpartCacheFresh(kept, revision, generation, options) {
+    if (!kept || kept.answer === undefined) {
+      return false;
+    }
+    if (
+      kept.answer === null &&
+      (typeof kept.reason !== "string" || !IMMUTABLE_NEGATIVE_COUNTERPART_REASONS.has(kept.reason))
+    ) {
+      return false;
+    }
+    if (kept.revision !== revision || kept.generation !== generation) {
+      return false;
+    }
+    if (options?.revalidate === true) {
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Ask for *page*'s counterpart, returning a cached revision-scoped answer with zero
+   * fetches when fresh and coalescing concurrent requests for the same revision.
    * @param {string} page
    * @param {string} [view]
+   * @param {{ revalidate?: boolean }} [options]
    * @returns {Promise<MetabrowserCounterpart | null>}
    */
-  function askCounterpart(page, view = "") {
+  function askCounterpart(page, view = "", options) {
     const cleanView = typeof view === "string" ? view.trim() : "";
     const key = counterpartKey(page, cleanView);
+    const revision = currentCounterpartRevision();
+    const generation = counterpartCacheGeneration;
     const kept = counterpartPage(key);
-    if (kept.asking === undefined) {
+    if (isCounterpartCacheFresh(kept, revision, generation, options)) {
+      return Promise.resolve(/** @type {MetabrowserCounterpart | null} */ (kept.answer));
+    }
+    const flightKey = `${revision}\0${generation}`;
+    if (kept.asking === undefined || kept.askingKey !== flightKey) {
       const asking = (async () => {
-        /** @type {{counterpart?: MetabrowserCounterpart | null} | null} */
+        /** @type {{counterpart?: MetabrowserCounterpart | null, reason?: string | null} | null} */
         let answer = null;
+        let ok = false;
         try {
           const url = `/api/counterpart?page=${encodeURIComponent(page)}${
             cleanView ? `&view=${encodeURIComponent(cleanView)}` : ""
           }`;
           const response = await global.fetch(url);
+          ok = response.ok;
           answer = response.ok ? await response.json() : null;
         } catch {
           // A server that went away draws no button; the next page asks again.
           answer = null;
         }
         const counterpart = answer?.counterpart ?? null;
-        return counterpart !== null && /^https:\/\//.test(counterpart.url) ? counterpart : null;
+        const resolved =
+          counterpart !== null && /^https:\/\//.test(counterpart.url) ? counterpart : null;
+        const reason = typeof answer?.reason === "string" ? answer.reason : null;
+        return { ok, resolved, reason };
       })();
-      kept.asking = asking;
-      // Registered before any drawing waits for the request, so it runs first.
-      asking.then((counterpart) => {
-        kept.answer = counterpart;
-        kept.fresh = true;
-        if (kept.asking === asking) {
-          delete kept.asking;
+      const resultPromise = asking.then(({ ok, resolved, reason }) => {
+        if (
+          ok &&
+          generation === counterpartCacheGeneration &&
+          revision === currentCounterpartRevision()
+        ) {
+          kept.answer = resolved;
+          kept.reason = reason;
+          kept.revision = revision;
+          kept.generation = generation;
         }
+        if (kept.asking === resultPromise) {
+          delete kept.asking;
+          delete kept.askingKey;
+        }
+        return resolved;
       });
+      kept.asking = resultPromise;
+      kept.askingKey = flightKey;
     }
     return /** @type {Promise<MetabrowserCounterpart | null>} */ (kept.asking);
   }
@@ -3886,11 +4647,11 @@
    * arrive with it: the shell calls this as a file's or a folder's page starts loading.
    * `mountCounterpart` then waits for this request rather than making another.
    * @param {string} page
-   * @param {{view?: string}} [options]
+   * @param {{view?: string, revalidate?: boolean}} [options]
    * @returns {Promise<void>} Resolves when the counterpart request finishes.
    */
   async function prefetchCounterpart(page, options) {
-    await askCounterpart(page, options?.view ?? "");
+    await askCounterpart(page, options?.view ?? "", options);
   }
 
   /**
@@ -3927,10 +4688,11 @@
    * page's title. *page* is the page's address as `location.pathname` spells it. A page
    * with none, or an answer that does not arrive, leaves the slot empty. Asked
    * again for the page a slot already asked for, it asks nothing; a slot asked for
-   * another page before an answer lands drops that answer. A page answered before is
-   * drawn at once, before this returns its promise, and asked again unless its answer is
-   * fresh; the new answer replaces the button only when it differs. A request
-   * `prefetchCounterpart` started is waited for, not repeated.
+   * another page before an answer lands drops that answer. A page answered for the active
+   * revision is drawn synchronously with zero fetches; after a revision change or cache
+   * invalidation, the previous answer is drawn synchronously while revalidating, and the
+   * new answer replaces the button only when it differs. A request `prefetchCounterpart`
+   * started is waited for, not repeated.
    *
    * When a deactivating view passes `releaseView`, the slot is restored to *page*'s
    * default counterpart only if that view is still the current owner of *slot*, so a
@@ -3938,7 +4700,7 @@
    *
    * @param {Element} slot
    * @param {string} page
-   * @param {{view?: string, releaseView?: string}} [options]
+   * @param {{view?: string, releaseView?: string, revalidate?: boolean}} [options]
    * @returns {Promise<HTMLElement | null>}
    */
   async function mountCounterpart(slot, page, options) {
@@ -3958,32 +4720,36 @@
     const releaseView = typeof options?.releaseView === "string" ? options.releaseView.trim() : "";
     if (releaseView) {
       const currentOwner = counterpartAsked.get(slot);
-      if (currentOwner !== undefined && currentOwner !== counterpartKey(page, releaseView)) {
+      if (
+        currentOwner !== undefined &&
+        currentOwner.pageKey !== counterpartKey(page, releaseView)
+      ) {
         return /** @type {HTMLElement | null} */ (slot.querySelector(".counterpart"));
       }
     }
     const view = typeof options?.view === "string" ? options.view.trim() : "";
-    const key = counterpartKey(page, view);
-    if (counterpartAsked.get(slot) === key) {
+    const pageKey = counterpartKey(page, view);
+    const revision = currentCounterpartRevision();
+    const generation = counterpartCacheGeneration;
+    const slotKey = `${revision}\0${generation}\0${pageKey}`;
+    if (options?.revalidate !== true && counterpartAsked.get(slot)?.slotKey === slotKey) {
       return /** @type {HTMLElement | null} */ (slot.querySelector(".counterpart"));
     }
-    counterpartAsked.set(slot, key);
-    const kept = counterpartPages.get(key);
+    counterpartAsked.set(slot, { pageKey, slotKey });
+    const kept = counterpartPages.get(pageKey);
     if (kept?.answer !== undefined) {
       const drawn = drawCounterpart(slot, kept.answer);
-      if (kept.fresh && kept.asking === undefined) {
-        kept.fresh = false;
-        counterpartPage(key);
+      if (
+        isCounterpartCacheFresh(kept, revision, generation, options) &&
+        kept.asking === undefined
+      ) {
+        counterpartPage(pageKey);
         return drawn;
       }
     }
-    const counterpart = await askCounterpart(page, view);
-    if (counterpartAsked.get(slot) !== key) {
+    const counterpart = await askCounterpart(page, view, options);
+    if (counterpartAsked.get(slot)?.slotKey !== slotKey) {
       return null;
-    }
-    const answered = counterpartPages.get(key);
-    if (answered !== undefined) {
-      answered.fresh = false;
     }
     return drawCounterpart(slot, counterpart);
   }
@@ -4814,22 +5580,74 @@
   }
 
   /**
+   * Format a factual measured-progress count from a typed descriptor, or `""` when no
+   * measured count exists yet (so the caller paints only the neutral spinner + `aria-label`).
+   *
+   * @param {MetabrowserIndexProgress} progress
+   * @returns {string}
+   */
+  function formatIndexProgressText(progress) {
+    const fmt = (/** @type {number} */ n) =>
+      typeof mb.formatInteger === "function" ? mb.formatInteger(n) : n.toLocaleString("en-US");
+    const plural = progress.pluralUnit ?? `${progress.unit}s`;
+    if (
+      typeof progress.total === "number" &&
+      Number.isFinite(progress.total) &&
+      progress.total > 0 &&
+      typeof progress.count === "number" &&
+      Number.isFinite(progress.count) &&
+      progress.count >= 0
+    ) {
+      const done = Math.trunc(progress.count);
+      const total = Math.trunc(progress.total);
+      const noun = progress.showUnit === true ? ` ${total === 1 ? progress.unit : plural}` : "";
+      return `${fmt(done)} of ${fmt(total)}${noun} ${progress.verb ?? "checked"}`;
+    }
+    if (
+      typeof progress.count === "number" &&
+      Number.isFinite(progress.count) &&
+      progress.count > 0
+    ) {
+      const count = Math.trunc(progress.count);
+      const prefix = progress.approximate ? "~" : "";
+      const noun = count === 1 ? progress.unit : plural;
+      return `${prefix}${fmt(count)} ${noun} ${progress.verb ?? "scanned"}`;
+    }
+    return "";
+  }
+
+  /**
    * Paint an inline index status with the same spinner and typography as the Files scan.
-   * Repeated calls keep the nodes and change the live text only when needed.
+   * Repeated calls keep the nodes mounted and change the live text only when a factual
+   * measured count exists; when no count is known yet, paints only the neutral spinner
+   * with `aria-label` and zero visible status prose.
    * A dedicated count slot can opt into the quiet period when it first mounts.
    * @param {HTMLElement} container
-   * @param {string} message
+   * @param {MetabrowserIndexProgress} progress
    * @param {{ delayed?: boolean }} [options]
    */
-  function renderIndexProgress(container, message, options) {
+  function renderIndexProgress(container, progress, options) {
     container.classList.add("index-progress");
     if (options?.delayed) {
       container.classList.add("mb-delayed-loading");
     }
-    const previous = container.querySelector(".index-progress-text");
+    const message = formatIndexProgressText(progress);
+    const previous = /** @type {HTMLElement | null} */ (
+      container.querySelector(".index-progress-text")
+    );
     if (previous) {
-      if (previous.textContent !== message) {
-        previous.textContent = message;
+      if (message === "") {
+        container.setAttribute("aria-label", progress.label);
+        if (previous.textContent !== "") {
+          previous.textContent = "";
+        }
+        previous.hidden = true;
+      } else {
+        container.removeAttribute("aria-label");
+        previous.hidden = false;
+        if (previous.textContent !== message) {
+          previous.textContent = message;
+        }
       }
       return;
     }
@@ -4838,7 +5656,14 @@
     const spinner = indexProgressGlyph(container.ownerDocument);
     const text = container.ownerDocument.createElement("span");
     text.className = "index-progress-text";
-    text.textContent = message;
+    if (message === "") {
+      container.setAttribute("aria-label", progress.label);
+      text.textContent = "";
+      text.hidden = true;
+    } else {
+      container.removeAttribute("aria-label");
+      text.textContent = message;
+    }
     container.replaceChildren(spinner, text);
   }
 
@@ -5277,6 +6102,625 @@
     if (Number.isFinite(delta) && Math.abs(delta) > 0.5) {
       scroller.scrollTop = Math.max(0, scroller.scrollTop + delta);
     }
+  };
+
+  const DEFAULT_INFINITE_SCROLL_ROOT_MARGIN = "0px 0px 400px 0px";
+
+  /**
+   * Parse the bottom pixel lookahead from a CSS `rootMargin` string (1–4 values).
+   *
+   * @param {string} margin
+   * @returns {number}
+   */
+  function parseBottomMarginPx(margin) {
+    const parts = String(margin || "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const bottomToken = parts.length >= 3 ? parts[2] : (parts[0] ?? "400px");
+    const parsed = Number.parseFloat(bottomToken);
+    return Number.isFinite(parsed) ? Math.max(0, parsed) : 400;
+  }
+
+  /**
+   * @param {Node | null | undefined} ancestor
+   * @param {Node | null | undefined} node
+   * @returns {boolean}
+   */
+  function isNodeAncestor(ancestor, node) {
+    if (!ancestor || !node) {
+      return false;
+    }
+    /** @type {Node | null} */
+    let cur = node;
+    while (cur) {
+      if (cur === ancestor) {
+        return true;
+      }
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  /**
+   * @param {HTMLElement} node
+   * @returns {boolean}
+   */
+  function isHiddenInTree(node) {
+    /** @type {Node | null} */
+    let cur = node;
+    while (cur) {
+      const el = /** @type {HTMLElement} */ (cur);
+      const surfaceState =
+        el.dataset?.surfaceState ?? el.getAttribute?.("data-surface-state") ?? null;
+      const subtabState = el.dataset?.subtabState ?? el.getAttribute?.("data-subtab-state") ?? null;
+      if (
+        el.hidden === true ||
+        el.hasAttribute?.("hidden") === true ||
+        el.inert === true ||
+        el.hasAttribute?.("inert") === true ||
+        el.style?.display === "none" ||
+        surfaceState === "suspended" ||
+        surfaceState === "staged" ||
+        subtabState === "suspended" ||
+        el.classList?.contains("preview-file-stage") ||
+        el.classList?.contains("view-tab-panel-hidden")
+      ) {
+        return true;
+      }
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  /**
+   * Find the nearest scrollable ancestor containing *node*, or `null` for the viewport.
+   *
+   * @param {HTMLElement} node
+   * @returns {HTMLElement | null}
+   */
+  function findInfiniteScrollRoot(node) {
+    const view = node.ownerDocument?.defaultView ?? global;
+    const getStyle = typeof view?.getComputedStyle === "function" ? view.getComputedStyle : null;
+    /** @type {Node | null} */
+    let cur = node.parentNode;
+    /** @type {HTMLElement | null} */
+    let measuredFallback = null;
+    /** @type {HTMLElement | null} */
+    let topElement = null;
+    while (
+      cur &&
+      (cur.nodeType === 1 ||
+        typeof (/** @type {HTMLElement} */ (cur).tagName) === "string" ||
+        typeof (/** @type {HTMLElement} */ (cur).localName) === "string")
+    ) {
+      const el = /** @type {HTMLElement} */ (cur);
+      if (
+        el.id === "preview-pane" ||
+        el.classList?.contains("preview-pane") ||
+        el.classList?.contains("network-status-body") ||
+        el.classList?.contains("tree-content")
+      ) {
+        return el;
+      }
+      if (el.localName !== "body" && el.localName !== "html") {
+        if (getStyle) {
+          try {
+            const overflowY = getStyle(el)?.overflowY;
+            if (overflowY === "auto" || overflowY === "scroll") {
+              return el;
+            }
+          } catch {
+            // Minimal fake DOM elements may not support getComputedStyle.
+          }
+        } else if (typeof el.scrollHeight === "number" && el.scrollHeight > 0) {
+          measuredFallback = el;
+        }
+        topElement = el;
+      }
+      cur = cur.parentNode;
+    }
+    if (getStyle !== null) {
+      return null;
+    }
+    return measuredFallback ?? topElement;
+  }
+
+  /**
+   * Evaluate whether *scroller* has measured geometry and is within *lookaheadPx* of its
+   * bottom (including short viewports whose rendered rows do not yet overflow *scroller*).
+   *
+   * @param {HTMLElement | null} scroller
+   * @param {number} lookaheadPx
+   * @returns {"near" | "far" | "unknown"}
+   */
+  function checkScrollGeometry(scroller, lookaheadPx) {
+    if (!scroller) {
+      return "unknown";
+    }
+    const clientHeight = scroller.clientHeight;
+    const scrollHeight = scroller.scrollHeight;
+    if (
+      typeof clientHeight !== "number" ||
+      typeof scrollHeight !== "number" ||
+      !Number.isFinite(clientHeight) ||
+      !Number.isFinite(scrollHeight) ||
+      clientHeight <= 0 ||
+      scrollHeight <= 0
+    ) {
+      return "unknown";
+    }
+    const scrollTop =
+      typeof scroller.scrollTop === "number" && Number.isFinite(scroller.scrollTop)
+        ? scroller.scrollTop
+        : 0;
+    return scrollHeight - (scrollTop + clientHeight) <= lookaheadPx ? "near" : "far";
+  }
+
+  /**
+   * Mount an automatic scroll-driven pagination sentinel inside *host*
+   * (docs/design-system.md, "Automatic Scroll-Driven Pagination").
+   *
+   * @type {Window["metabrowser"]["mountInfiniteScrollSentinel"]}
+   */
+  const mountInfiniteScrollSentinel = (host, options) => {
+    const doc = options.doc ?? host.ownerDocument ?? global.document;
+    const rootMargin =
+      typeof options.rootMargin === "string" && options.rootMargin.trim()
+        ? options.rootMargin.trim()
+        : DEFAULT_INFINITE_SCROLL_ROOT_MARGIN;
+    const lookaheadPx = parseBottomMarginPx(rootMargin);
+    const hasCustomError = typeof options.hasError === "function";
+
+    const sentinel = doc.createElement("div");
+    sentinel.className = "mb-infinite-scroll-sentinel";
+    sentinel.setAttribute("data-mb-infinite-sentinel", "");
+    sentinel.setAttribute("data-state", "idle");
+    sentinel.hidden = true;
+
+    const progress = createLoadingProgress("updating", options.label, doc);
+    progress.hidden = true;
+
+    const errorHost = doc.createElement("div");
+    errorHost.className = "mb-infinite-scroll-error";
+    errorHost.hidden = true;
+
+    sentinel.append(progress, errorHost);
+
+    const MAX_CONSECUTIVE_AUTO_REFILLS = 4;
+    let disposed = options.signal?.aborted === true;
+    let intersecting = false;
+    let prevLoading = false;
+    let prevReady = false;
+    let recheckQueued = false;
+    let requestToken = 0;
+    let activeToken = 0;
+    let sawLoadingDuringRequest = false;
+    let pausedForScroll = false;
+    /** @type {number | null} */
+    let pausedHeight = null;
+    let consecutiveAutoRefills = 0;
+    /** @type {string | null} */
+    let internalError = null;
+    /** @type {string | null} */
+    let renderedErrorText = null;
+    /** @type {IntersectionObserver | null} */
+    let observer = null;
+    /** @type {HTMLElement | null | undefined} */
+    let observedRoot;
+    /** @type {HTMLElement | null} */
+    let scrollListenerTarget = null;
+
+    if (!disposed) {
+      host.append(sentinel);
+    }
+
+    /** @returns {HTMLElement | null} */
+    function resolveScroller() {
+      if (options.scroller !== undefined) {
+        return options.scroller;
+      }
+      return findInfiniteScrollRoot(sentinel);
+    }
+
+    /** @returns {number | null} */
+    function measureScrollHeight() {
+      const scroller = resolveScroller();
+      const target = scroller ?? doc.documentElement ?? doc.body ?? null;
+      const height = target?.scrollHeight;
+      return typeof height === "number" && Number.isFinite(height) ? height : null;
+    }
+
+    function resetAutoPause() {
+      pausedForScroll = false;
+      pausedHeight = null;
+      consecutiveAutoRefills = 0;
+    }
+
+    /** @returns {boolean} */
+    function currentHasError() {
+      return (hasCustomError && Boolean(options.hasError?.())) || internalError !== null;
+    }
+
+    /** @returns {string} */
+    function currentErrorText() {
+      const fromOpt = options.errorMessage?.();
+      if (typeof fromOpt === "string" && fromOpt.trim()) {
+        return fromOpt.trim();
+      }
+      if (typeof internalError === "string" && internalError.trim()) {
+        return internalError.trim();
+      }
+      return "Could not read the next page.";
+    }
+
+    function detachScrollListener() {
+      if (scrollListenerTarget !== null) {
+        scrollListenerTarget.removeEventListener?.("scroll", onScrollFallback);
+        scrollListenerTarget = null;
+      }
+    }
+
+    function ensureObserver() {
+      if (disposed) {
+        return;
+      }
+      const view = doc.defaultView ?? global;
+      const IO =
+        typeof view?.IntersectionObserver === "function"
+          ? view.IntersectionObserver
+          : typeof global.IntersectionObserver === "function"
+            ? global.IntersectionObserver
+            : null;
+      const scroller = resolveScroller();
+      const validRoot = scroller !== null && isNodeAncestor(scroller, sentinel) ? scroller : null;
+
+      if (IO !== null) {
+        detachScrollListener();
+        if (observer === null || observedRoot !== validRoot) {
+          observer?.disconnect();
+          observedRoot = validRoot;
+          observer = new IO(
+            (entries) => {
+              if (disposed) {
+                return;
+              }
+              const nextIntersecting = entries.some((entry) => entry.isIntersecting);
+              if (!nextIntersecting) {
+                resetAutoPause();
+              }
+              intersecting = nextIntersecting;
+              if (intersecting) {
+                triggerLoadMore();
+              }
+            },
+            { root: validRoot, rootMargin },
+          );
+          observer.observe(sentinel);
+        }
+        return;
+      }
+
+      if (scrollListenerTarget !== validRoot) {
+        detachScrollListener();
+        if (validRoot !== null && typeof validRoot.addEventListener === "function") {
+          scrollListenerTarget = validRoot;
+          validRoot.addEventListener("scroll", onScrollFallback, { passive: true });
+        }
+      }
+    }
+
+    /**
+     * @param {() => unknown} invoke
+     * @param {boolean} auto
+     * @returns {boolean} True when *invoke* returned a Promise.
+     */
+    function runRequest(invoke, auto) {
+      if (disposed) {
+        return false;
+      }
+      const token = ++requestToken;
+      activeToken = token;
+      internalError = null;
+      sawLoadingDuringRequest = false;
+      const heightBefore = auto ? measureScrollHeight() : null;
+      const hadHeightMetric = heightBefore !== null && heightBefore > 0;
+      if (auto) {
+        consecutiveAutoRefills += 1;
+      }
+      /** @type {unknown} */
+      let result;
+      try {
+        result = invoke();
+      } catch {
+        if (activeToken === token) {
+          activeToken = 0;
+        }
+        internalError = "Could not read the next page.";
+        sync(false);
+        return false;
+      }
+      if (options.isLoading()) {
+        sawLoadingDuringRequest = true;
+      }
+      if (result && typeof (/** @type {Promise<unknown>} */ (result).then) === "function") {
+        void Promise.resolve(result).then(
+          () => {
+            if (activeToken === token) {
+              activeToken = 0;
+            }
+            if (disposed) {
+              return;
+            }
+            if (auto && options.canLoadMore() && !options.isLoading() && !currentHasError()) {
+              const heightAfter = measureScrollHeight();
+              const noHeightGrowth = hadHeightMetric && heightAfter === heightBefore;
+              const noLoadingTransition = !sawLoadingDuringRequest;
+              const hitCap = consecutiveAutoRefills >= MAX_CONSECUTIVE_AUTO_REFILLS;
+              if (noHeightGrowth || noLoadingTransition || hitCap) {
+                pausedForScroll = true;
+                pausedHeight = heightAfter;
+                sync(false);
+                return;
+              }
+            }
+            sync(true);
+          },
+          () => {
+            if (activeToken === token) {
+              activeToken = 0;
+            }
+            if (!disposed) {
+              internalError = "Could not read the next page.";
+              sync(false);
+            }
+          },
+        );
+        return true;
+      }
+      if (activeToken === token) {
+        activeToken = 0;
+      }
+      if (
+        auto &&
+        !disposed &&
+        options.canLoadMore() &&
+        !options.isLoading() &&
+        !currentHasError()
+      ) {
+        const heightAfter = measureScrollHeight();
+        if (
+          !sawLoadingDuringRequest ||
+          (hadHeightMetric && heightAfter === heightBefore) ||
+          consecutiveAutoRefills >= MAX_CONSECUTIVE_AUTO_REFILLS
+        ) {
+          pausedForScroll = true;
+          pausedHeight = heightAfter;
+        }
+      }
+      return false;
+    }
+
+    function triggerLoadMore() {
+      if (
+        disposed ||
+        pausedForScroll ||
+        activeToken !== 0 ||
+        !options.canLoadMore() ||
+        options.isLoading() ||
+        currentHasError() ||
+        isHiddenInTree(sentinel)
+      ) {
+        return;
+      }
+      runRequest(options.onLoadMore, true);
+    }
+
+    function handleRetry() {
+      if (disposed || activeToken !== 0 || options.isLoading()) {
+        return;
+      }
+      internalError = null;
+      renderedErrorText = null;
+      resetAutoPause();
+      const retryFn = typeof options.onRetry === "function" ? options.onRetry : options.onLoadMore;
+      const isAsync = runRequest(retryFn, false);
+      if (!disposed && !isAsync && !hasCustomError && !options.isLoading()) {
+        sync(false);
+      }
+    }
+
+    function onScrollFallback() {
+      if (disposed || isHiddenInTree(sentinel)) {
+        return;
+      }
+      resetAutoPause();
+      const scroller = resolveScroller();
+      if (checkScrollGeometry(scroller, lookaheadPx) === "near") {
+        triggerLoadMore();
+      }
+    }
+
+    function queueRecheck() {
+      if (disposed || recheckQueued || pausedForScroll) {
+        return;
+      }
+      recheckQueued = true;
+      void Promise.resolve().then(() => {
+        recheckQueued = false;
+        if (
+          disposed ||
+          pausedForScroll ||
+          activeToken !== 0 ||
+          !options.canLoadMore() ||
+          options.isLoading() ||
+          currentHasError() ||
+          isHiddenInTree(sentinel)
+        ) {
+          return;
+        }
+        if (observer !== null) {
+          intersecting = false;
+          observer.disconnect();
+          observer.observe(sentinel);
+          return;
+        }
+        const scroller = resolveScroller();
+        if (checkScrollGeometry(scroller, lookaheadPx) === "near") {
+          triggerLoadMore();
+        }
+      });
+    }
+
+    /** @param {boolean} [allowRecheck] */
+    function sync(allowRecheck = true) {
+      if (disposed) {
+        return;
+      }
+      ensureObserver();
+      const canMore = Boolean(options.canLoadMore());
+      const loading = Boolean(options.isLoading());
+      if (loading) {
+        internalError = null;
+        if (activeToken !== 0) {
+          sawLoadingDuringRequest = true;
+        }
+      }
+      const errored = currentHasError();
+
+      if (!canMore) {
+        resetAutoPause();
+      } else if (pausedForScroll && pausedHeight !== null) {
+        const currentHeight = measureScrollHeight();
+        if (currentHeight !== null && currentHeight !== pausedHeight) {
+          resetAutoPause();
+        }
+      }
+
+      if (prevLoading && !loading) {
+        activeToken = 0;
+      }
+
+      if (errored) {
+        sentinel.hidden = false;
+        sentinel.setAttribute("data-state", "error");
+        progress.hidden = true;
+        const msg = currentErrorText();
+        if (renderedErrorText !== msg || errorHost.hidden) {
+          renderedErrorText = msg;
+          errorHost.replaceChildren(
+            renderInlineNotice({
+              severity: "error",
+              text: msg,
+              actionLabel: "Retry",
+              onAction: handleRetry,
+              doc,
+            }),
+          );
+          errorHost.hidden = false;
+        }
+      } else if (loading) {
+        sentinel.hidden = false;
+        sentinel.setAttribute("data-state", "loading");
+        progress.hidden = false;
+        if (!errorHost.hidden) {
+          errorHost.hidden = true;
+          errorHost.replaceChildren();
+          renderedErrorText = null;
+        }
+      } else if (canMore) {
+        sentinel.hidden = false;
+        sentinel.setAttribute("data-state", "ready");
+        progress.hidden = true;
+        if (!errorHost.hidden) {
+          errorHost.hidden = true;
+          errorHost.replaceChildren();
+          renderedErrorText = null;
+        }
+      } else {
+        sentinel.hidden = true;
+        sentinel.setAttribute("data-state", "idle");
+        progress.hidden = true;
+        if (!errorHost.hidden) {
+          errorHost.hidden = true;
+          errorHost.replaceChildren();
+          renderedErrorText = null;
+        }
+      }
+
+      const nowReady = canMore && !loading && !errored;
+      const becameReady = nowReady && (prevLoading || !prevReady);
+      prevLoading = loading;
+      prevReady = nowReady;
+
+      if (allowRecheck && nowReady && !pausedForScroll && (becameReady || intersecting)) {
+        queueRecheck();
+      }
+    }
+
+    function check() {
+      if (disposed) {
+        return;
+      }
+      resetAutoPause();
+      ensureObserver();
+      if (
+        activeToken !== 0 ||
+        !options.canLoadMore() ||
+        options.isLoading() ||
+        currentHasError() ||
+        isHiddenInTree(sentinel)
+      ) {
+        return;
+      }
+      const scroller = resolveScroller();
+      const geometry = checkScrollGeometry(scroller, lookaheadPx);
+      if (geometry === "near") {
+        triggerLoadMore();
+        return;
+      }
+      if (geometry === "far") {
+        return;
+      }
+      if (observer !== null) {
+        if (intersecting) {
+          triggerLoadMore();
+        } else {
+          intersecting = false;
+          observer.disconnect();
+          observer.observe(sentinel);
+        }
+        return;
+      }
+      triggerLoadMore();
+    }
+
+    function dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      activeToken = 0;
+      intersecting = false;
+      observer?.disconnect();
+      observer = null;
+      observedRoot = undefined;
+      detachScrollListener();
+      options.signal?.removeEventListener("abort", dispose);
+      sentinel.remove();
+    }
+
+    if (!disposed) {
+      options.signal?.addEventListener("abort", dispose, { once: true });
+      sync();
+    }
+
+    return Object.freeze({
+      sync,
+      check,
+      element: sentinel,
+      dispose,
+    });
   };
 
   /** @type {Window["metabrowser"]["mountStructuredNodeTable"]} */
@@ -10427,26 +11871,43 @@
         "bucket_end",
         "limit",
         "sync",
+        "grouped",
         "now",
       ];
       for (const key of optionalKeys) {
         const val = params[key];
-        if (
+        if (typeof val === "boolean") {
+          baseQuery.set(key, val ? "1" : "0");
+        } else if (
           (typeof val === "string" && val.trim()) ||
           (typeof val === "number" && Number.isFinite(val))
         ) {
           baseQuery.set(key, String(val).trim());
         }
       }
-
-      /** @param {string | null} [after] */
-      function routeFor(after = null) {
-        if (!after) {
-          return `/api/updates?${baseQuery.toString()}`;
+      if (!baseQuery.has("kinds") && typeof params.kind === "string" && params.kind.trim()) {
+        baseQuery.set("kinds", params.kind.trim());
+      }
+      if (!baseQuery.has("now")) {
+        const rawAnchored = params.anchored_now;
+        if (
+          (typeof rawAnchored === "string" && rawAnchored.trim()) ||
+          (typeof rawAnchored === "number" && Number.isFinite(rawAnchored))
+        ) {
+          baseQuery.set("now", String(rawAnchored).trim());
         }
-        const paged = new URLSearchParams(baseQuery);
-        paged.set("after", after);
-        return `/api/updates?${paged.toString()}`;
+      }
+
+      /** @param {unknown} snapshot @returns {number | null} */
+      function extractAnchoredNow(snapshot) {
+        if (!snapshot || typeof snapshot !== "object") {
+          return null;
+        }
+        const raw = /** @type {Record<string, unknown>} */ (snapshot).anchored_now;
+        if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) {
+          return Math.trunc(raw);
+        }
+        return null;
       }
 
       /** @type {AbortController | null} */
@@ -10455,10 +11916,25 @@
       let disposed = false;
       /** @type {Record<string, unknown> | null} */
       let lastSnapshot = null;
+      /** @type {number | null} */
+      let anchoredNow = null;
 
-      /** @param {number} token @param {string | null} [after] */
-      async function fetchPage(token, after = null) {
-        const route = routeFor(after);
+      /** @param {string | null} [after] @param {number | null} [pinnedNow] */
+      function routeFor(after = null, pinnedNow = anchoredNow) {
+        if (!after) {
+          return `/api/updates?${baseQuery.toString()}`;
+        }
+        const paged = new URLSearchParams(baseQuery);
+        paged.set("after", after);
+        if (!paged.has("now") && pinnedNow !== null) {
+          paged.set("now", String(pinnedNow));
+        }
+        return `/api/updates?${paged.toString()}`;
+      }
+
+      /** @param {number} token @param {string | null} [after] @param {number | null} [pinnedNow] */
+      async function fetchPage(token, after = null, pinnedNow = anchoredNow) {
+        const route = routeFor(after, pinnedNow);
         const controller = new AbortController();
         activeController = controller;
         try {
@@ -10495,12 +11971,14 @@
         isDisposed: () => disposed,
         getToken: () => runToken,
         async onStep(token) {
-          const next = await fetchPage(token, null);
+          const next = await fetchPage(token, null, null);
           if (disposed || token !== runToken) {
             return true;
           }
           if (next && typeof next === "object") {
-            lastSnapshot = /** @type {Record<string, unknown>} */ (next);
+            const nextRec = /** @type {Record<string, unknown>} */ (next);
+            lastSnapshot = nextRec;
+            anchoredNow = extractAnchoredNow(nextRec);
           }
           const pending = hasCorePendingUpdateSource(next);
           controls?.update(next, { freshness: pending ? "refreshing" : "current" });
@@ -10527,11 +12005,14 @@
 
       async function readOnce() {
         cancelWork();
+        anchoredNow = null;
         const token = runToken;
-        const snapshot = await fetchPage(token, null);
+        const snapshot = await fetchPage(token, null, null);
         if (!disposed && token === runToken) {
           if (snapshot && typeof snapshot === "object") {
-            lastSnapshot = /** @type {Record<string, unknown>} */ (snapshot);
+            const snapRec = /** @type {Record<string, unknown>} */ (snapshot);
+            lastSnapshot = snapRec;
+            anchoredNow = extractAnchoredNow(snapRec);
           }
           if (hasCorePendingUpdateSource(snapshot)) {
             poller.schedule(token);
@@ -10544,7 +12025,9 @@
       async function refreshOrPage(options) {
         const opts =
           options && typeof options === "object"
-            ? /** @type {{after?: unknown, more?: unknown}} */ (options)
+            ? /** @type {{after?: unknown, more?: unknown, preserveOnStale?: unknown, anchored_now?: unknown}} */ (
+                options
+              )
             : null;
         const explicitAfter =
           typeof opts?.after === "string" && opts.after.trim() ? opts.after.trim() : null;
@@ -10556,10 +12039,18 @@
         if (!cursor) {
           return readOnce();
         }
+        const explicitAnchored =
+          typeof opts?.anchored_now === "number" &&
+          Number.isFinite(opts.anchored_now) &&
+          opts.anchored_now >= 0
+            ? Math.trunc(opts.anchored_now)
+            : null;
+        const pinnedNow = explicitAnchored ?? anchoredNow ?? extractAnchoredNow(lastSnapshot);
+        const preserveOnStale = opts?.preserveOnStale === true;
         cancelWork();
         const token = runToken;
         try {
-          const nextPage = await fetchPage(token, cursor);
+          const nextPage = await fetchPage(token, cursor, pinnedNow);
           if (disposed || token !== runToken) {
             return lastSnapshot ?? nextPage;
           }
@@ -10589,11 +12080,36 @@
             }
             combined.push(row);
           }
+          const sameGeneration =
+            typeof lastSnapshot?.generation === "string" &&
+            lastSnapshot.generation.length > 0 &&
+            lastSnapshot.generation === pageRec.generation;
+          const keptAnchoredNow =
+            pinnedNow ?? extractAnchoredNow(pageRec) ?? extractAnchoredNow(lastSnapshot);
+          if (keptAnchoredNow !== null) {
+            anchoredNow = keptAnchoredNow;
+          }
+          /** @type {Record<string, unknown>} */
           const merged = {
             ...(lastSnapshot ?? {}),
             ...pageRec,
             rows: combined,
+            stale_update_available: false,
           };
+          if (keptAnchoredNow !== null) {
+            merged.anchored_now = keptAnchoredNow;
+          }
+          if (sameGeneration && lastSnapshot) {
+            if (lastSnapshot.counts_by_kind && typeof lastSnapshot.counts_by_kind === "object") {
+              merged.counts_by_kind = lastSnapshot.counts_by_kind;
+            }
+            if (
+              lastSnapshot.raw_counts_by_kind &&
+              typeof lastSnapshot.raw_counts_by_kind === "object"
+            ) {
+              merged.raw_counts_by_kind = lastSnapshot.raw_counts_by_kind;
+            }
+          }
           lastSnapshot = merged;
           return merged;
         } catch (error) {
@@ -10602,7 +12118,16 @@
               ? /** @type {{code?: unknown}} */ (error).code
               : null;
           if (errCode === "updates_stale") {
-            // Feed generation moved while paginating: restart cleanly from page 1.
+            if (preserveOnStale && lastSnapshot !== null) {
+              // Surface non-disruptive stale-update indication instead of wiping loaded pages
+              // and yanking scroll depth back to row 1 while the reader is scrolled down.
+              lastSnapshot = {
+                ...lastSnapshot,
+                stale_update_available: true,
+              };
+              return lastSnapshot;
+            }
+            // Near the top (or default caller): restart cleanly from page 1.
             return readOnce();
           }
           throw error;
@@ -10645,7 +12170,9 @@
             return;
           }
           if (snapshot && typeof snapshot === "object") {
-            lastSnapshot = /** @type {Record<string, unknown>} */ (snapshot);
+            const snapRec = /** @type {Record<string, unknown>} */ (snapshot);
+            lastSnapshot = snapRec;
+            anchoredNow = extractAnchoredNow(snapRec);
           }
           if (hasCorePendingUpdateSource(snapshot)) {
             poller.schedule(runToken);
@@ -10654,11 +12181,13 @@
         onVisibilityChange: (visible) => poller.onVisibilityChange(visible),
         onInvalidate() {
           lastSnapshot = null;
+          anchoredNow = null;
           cancelWork();
         },
         dispose() {
           disposed = true;
           lastSnapshot = null;
+          anchoredNow = null;
           cancelWork();
         },
       };
@@ -11965,7 +13494,7 @@
 
   function pruneDisconnectedRepoStandings() {
     for (const entry of [...activeRepoStandings]) {
-      if (entry.element.isConnected === false) {
+      if (entry.element.isConnected === false && !isRetainedDetached(entry.element)) {
         entry.dispose();
       }
     }
@@ -12004,7 +13533,98 @@
    */
   function paintRepoStanding(element, desc) {
     const doc = element.ownerDocument ?? global.document;
+    const descEl =
+      element.parentElement && typeof element.parentElement.querySelector === "function"
+        ? /** @type {HTMLElement | null} */ (
+            element.parentElement.querySelector("[data-repo-description]")
+          )
+        : null;
+    const homepageEl =
+      element.parentElement && typeof element.parentElement.querySelector === "function"
+        ? /** @type {HTMLElement | null} */ (
+            element.parentElement.querySelector("[data-repo-homepage]")
+          )
+        : null;
+    const paintDescription = () => {
+      if (!descEl) {
+        return;
+      }
+      if (desc.mode === "pending") {
+        descEl.replaceChildren();
+        descEl.removeAttribute("data-tip-text");
+        descEl.hidden = false;
+        return;
+      }
+      const topics = Array.isArray(desc.topics) ? desc.topics : [];
+      if (desc.mode === "ready" && (desc.description || topics.length > 0)) {
+        /** @type {Node[]} */
+        const parts = [];
+        if (desc.description) {
+          const textSpan = doc.createElement("span");
+          textSpan.className = "view-header-description-text";
+          textSpan.textContent = desc.description;
+          textSpan.setAttribute("data-tip-text", desc.description);
+          parts.push(textSpan);
+        }
+        if (topics.length > 0) {
+          const maxTopics = global.MetabrowserViewHeader?.VIEW_HEADER_MAX_TOPICS ?? 6;
+          const topicsWrap = doc.createElement("span");
+          topicsWrap.className = "view-header-topics";
+          const visible = topics.slice(0, maxTopics);
+          const hidden = topics.slice(maxTopics);
+          for (const topic of visible) {
+            const chip = doc.createElement("span");
+            chip.className = "view-header-topic";
+            chip.textContent = topic;
+            topicsWrap.append(chip);
+          }
+          if (hidden.length > 0) {
+            const moreChip = doc.createElement("span");
+            moreChip.className = "view-header-topic view-header-topic-more";
+            moreChip.textContent = `+${mb.formatInteger(hidden.length)} more`;
+            moreChip.setAttribute("data-tip-text", hidden.join(", "));
+            topicsWrap.append(moreChip);
+          }
+          parts.push(topicsWrap);
+        }
+        descEl.replaceChildren(...parts);
+        descEl.removeAttribute("data-tip-text");
+        descEl.hidden = false;
+        return;
+      }
+      descEl.replaceChildren();
+      descEl.removeAttribute("data-tip-text");
+      descEl.hidden = true;
+    };
+    const paintHomepage = () => {
+      if (!homepageEl) {
+        return;
+      }
+      if (desc.mode === "ready" && desc.homepage) {
+        const link = doc.createElement("a");
+        link.className = "view-header-homepage-link";
+        link.setAttribute("href", desc.homepage.url);
+        link.setAttribute("target", "_blank");
+        link.setAttribute("rel", "noopener noreferrer");
+        link.setAttribute("data-tip-text", desc.homepage.url);
+        const iconWrap = doc.createElement("span");
+        iconWrap.className = "view-header-standing-icon view-header-homepage-icon";
+        iconWrap.setAttribute("aria-hidden", "true");
+        iconWrap.innerHTML = pulseGlyph("link");
+        const label = doc.createElement("span");
+        label.className = "view-header-homepage-label";
+        label.textContent = desc.homepage.label;
+        link.append(iconWrap, label);
+        homepageEl.replaceChildren(link);
+        homepageEl.hidden = false;
+        return;
+      }
+      homepageEl.replaceChildren();
+      homepageEl.hidden = true;
+    };
     element.setAttribute("data-standing-mode", desc.mode);
+    paintDescription();
+    paintHomepage();
     if (desc.mode === "hidden" || desc.mode === "quiet") {
       element.replaceChildren();
       return;
@@ -12576,6 +14196,11 @@
   async function loadKpressAssets(manifest) {
     _validateKpressAssetManifest(manifest);
     const entryPoints = manifest.assets.filter((asset) => asset?.entry_point === true);
+    // Install the import map before launching any async loads so a synchronous throw
+    // never leaves orphaned stylesheet or script promises with unhandled rejections.
+    _installKpressImportMap(manifest.import_map);
+    /** @type {Promise<void>[]} */
+    const styleLoads = [];
     for (const asset of entryPoints) {
       if (asset.loading !== "stylesheet") {
         continue;
@@ -12584,9 +14209,10 @@
       if (!url) {
         throw new Error(`KPress entry point ${asset.id || "<unknown>"} has no URL`);
       }
-      await _loadStylesheet(url);
+      styleLoads.push(_loadStylesheet(url));
     }
-    _installKpressImportMap(manifest.import_map);
+    /** @type {Promise<void>[]} */
+    const scriptLoads = [];
     for (const asset of entryPoints) {
       if (asset.loading !== "module" && asset.loading !== "classic") {
         continue;
@@ -12596,7 +14222,7 @@
         throw new Error(`KPress entry point ${asset.id || "<unknown>"} has no URL`);
       }
       if (_isTocScript(asset, url)) {
-        await _loadKpressTocModule(url);
+        scriptLoads.push(_loadKpressTocModule(url));
         continue;
       }
       // The Markdown plugin imports KPress's diagram module itself, with the figures and
@@ -12606,8 +14232,9 @@
       if (asset?.id === "js/diagrams.js" || url.endsWith("/diagrams.js")) {
         continue;
       }
-      await _loadScript(url, asset.loading);
+      scriptLoads.push(_loadScript(url, asset.loading));
     }
+    await Promise.all([...styleLoads, ...scriptLoads]);
   }
 
   // Wire KPress's TOC for a freshly mounted document and return its disposer.
@@ -12616,6 +14243,33 @@
   // dispose on unmount. Returns null if toc.js has not loaded yet. *config* is
   // KPress's own per-binding configuration, such as the toggle's `visible` policy
   // the Markdown plugin supplies (builtin_plugins/markdown/toc-toggle.js).
+  /**
+   * Lazily enhance KPress KaTeX math nodes inside *container*, applying the active
+   * Metabrowser fontset's Math Text composites and measured KaTeX metric tables.
+   * Imports `./kpress-math.js` on demand only when `.kpress-math-render` nodes exist.
+   *
+   * @param {ParentNode | null | undefined} container
+   * @param {{ force?: boolean }} [options]
+   * @returns {Promise<number>}
+   */
+  async function kpressInitMath(container, options) {
+    if (!container || typeof container.querySelector !== "function") {
+      return 0;
+    }
+    if (!container.querySelector(".kpress-math-render")) {
+      return 0;
+    }
+    try {
+      const mod = await import("./kpress-math.js");
+      return await mod.enhanceKpressMath(container, options);
+    } catch (err) {
+      if (global.console?.warn) {
+        global.console.warn("metabrowser: kpress math init failed", err);
+      }
+      return 0;
+    }
+  }
+
   /**
    * @param {HTMLElement} container
    * @param {{visible?: (context: {scrollTop(): number}) => boolean}} [config]
@@ -12834,6 +14488,7 @@
     mountViewHeaderFrame,
     fetchKpressRender: fetchKpressRender,
     loadKpressAssets: loadKpressAssets,
+    kpressInitMath: kpressInitMath,
     kpressInitToc: kpressInitToc,
     formatKpressError: formatKpressError,
     loadStructuredTree,
@@ -12853,6 +14508,7 @@
     anchoredScrollTop,
     createLoadingProgress,
     createMountClaim,
+    mountInfiniteScrollSentinel,
     mountOperationalStatus,
     mountStructuredNodeTable,
     createStructuredPageReader,
@@ -12875,6 +14531,7 @@
     loadChangedFilesTree,
     loadPullStateIcon,
     loadRepositoryLinks,
+    invalidateCounterpartCache,
     mountCounterpart,
     prefetchCounterpart,
     previewLink,

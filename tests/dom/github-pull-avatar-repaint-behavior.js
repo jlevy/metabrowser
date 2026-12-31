@@ -225,6 +225,14 @@ async function run() {
     }
     return "unplaced";
   };
+  const isSuspendedSubTabDescendant = (node) => {
+    for (let up = node; up; up = up.parentNode) {
+      if (up.getAttribute?.("data-subtab-state") === "suspended") {
+        return true;
+      }
+    }
+    return false;
+  };
   let previous = null;
   /** The header's elements as the step before left them. @type {Set<Element> | null} */
   let before = null;
@@ -285,7 +293,9 @@ async function run() {
       detached:
         before === null ? 0 : [...now].filter((node) => before.has(node) && left(node)).length,
       created,
-      shown: container.querySelectorAll(".actor-avatar-image").length,
+      shown: container
+        .querySelectorAll(".actor-avatar-image")
+        .filter((image) => !isSuspendedSubTabDescendant(image)).length,
     });
     previous = avatar;
     before = now;

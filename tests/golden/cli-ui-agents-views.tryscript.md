@@ -228,11 +228,17 @@ $ node tests/dom/agents-views-session.js
     },
     "progress while summarizing": {
       "phase": "summarizing",
-      "text": "Indexing session details… 5 of 10 checked."
+      "text": "5 of 10 checked",
+      "ariaLabel": "Indexing session details",
+      "done": 5,
+      "total": 10
     },
     "progress at first, with nothing found yet": {
       "phase": "scanning",
-      "text": "Looking for sessions…"
+      "text": "",
+      "ariaLabel": "Looking for sessions",
+      "done": 0,
+      "total": 0
     },
     "progress when complete": {
       "phase": "complete",
@@ -243,9 +249,9 @@ $ node tests/dom/agents-views-session.js
       "text": "1 session could not be read."
     },
     "the session page while the catalog's first pass runs": [
-      "Reading the session catalog…",
-      "Looking for sessions…",
-      "Indexing session details… 0 of 12 checked."
+      "",
+      "",
+      "0 of 12 checked"
     ],
     "what the events say": {
       "none match, the scan reached the end": {

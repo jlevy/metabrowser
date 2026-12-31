@@ -23,6 +23,7 @@ from typing import get_args
 import click
 from watchfiles import DefaultFilter
 
+from metabrowser.builtin_plugins.code_analysis.fdu_status import FDU_MINIMUM_LABEL
 from metabrowser.builtin_plugins.github.catalog_wait import CatalogBusyError
 from metabrowser.builtin_plugins.github.gh_lists import cache_unwritable
 from metabrowser.builtin_plugins.github.gh_status import GH_MINIMUM_LABEL
@@ -394,6 +395,12 @@ def stated_values() -> list[Stated]:
             "the GitHub CLI minimum",
             r"the doctor.s GitHub check, need `gh` (\d+\.\d+\.\d+) or later",
             (GH_MINIMUM_LABEL,),
+        ),
+        Stated(
+            "docs/guide-installation.md",
+            "the fdu CLI minimum",
+            r"running \[`fdu`\]\(https://github\.com/jlevy/fdu\) (\d+\.\d+\.\d+) or later",
+            (FDU_MINIMUM_LABEL,),
         ),
         Stated(
             "docs/guide-installation.md",

@@ -16,7 +16,7 @@ from metabrowser.plugin_loader.artifact_inventory import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-ARCHITECTURE_DOC = REPO_ROOT / "docs/project/architecture/arch-repository-cache.md"
+ARCHITECTURE_DOC = REPO_ROOT / "docs/project/architecture/arch-repository-stores.md"
 
 _CONTRACT_HEADER = (
     "Contract ID",

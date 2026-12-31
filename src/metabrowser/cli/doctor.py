@@ -26,6 +26,9 @@ changes nothing.
                created, and is apart from the configuration; an override the
                app's servers do not get, or free space below
                the reserve a first clone leaves free, is a warning
+``fonts``      Curated cached fontsets (``kpress``, ``public``, ``hanken``, ``hyperlegible``, ``noto``, ``plex``)   warning
+               fontset YAML under ``fonts/installed/``; browsing falls back to
+               system fonts when uncached or offline
 ``event_log``  This environment's event-log policy, saved storage, and what a    warning
                server leaves out; an environment that turns it off, or a state
                directory that cannot hold it, is a warning
@@ -50,8 +53,8 @@ other checks after GitHub's section.
 the golden ``tests/golden/cli-doctor.tryscript.md`` pins: ``checks`` is a list in the order
 above, each an object with
 
-- ``id``: one of the ids above; ``title``: its name for a person;
-- ``state``: ``ok``, ``warning``, or ``problem``;
+- ``id``: one of the ids above (plus any availability-bearing plugin check ids); ``title``: its name for a person;
+- ``state``: ``ok``, ``info``, ``warning``, or ``problem``;
 - ``summary``: one sentence;
 - ``details``: a list of ``{"name": …, "value": …}``, both strings, in display order;
 - ``remedy``: ``null``, or ``{"text": …, "command": …, "url": …}``, where ``command`` is a
@@ -86,13 +89,20 @@ from metabrowser.cache.free_space import (
     size_text,
     volume_free_bytes,
 )
+from metabrowser.cli.present import (
+    MACOS_RELEASES_URL,
+    MINIMUM_MACOS_APP_VERSION,
+    _minimum_release,
+    meets_release,
+    read_app_version,
+)
 from metabrowser.invisible_chars import display_segment
 from metabrowser.tool_install import Remedy
 
 if TYPE_CHECKING:
     from metabrowser.cli.present import DoctorOpenIn
 
-type CheckState = Literal["ok", "warning", "problem"]
+type CheckState = Literal["ok", "info", "warning", "problem"]
 type MetabInstallMethod = Literal["uv_tool", "pipx", "checkout", "environment"]
 
 # A uv tool environment holds uv's receipt, and a pipx one pipx's metadata, at its prefix.
@@ -117,10 +127,6 @@ METAB_UPGRADE_COMMANDS: Final[dict[MetabInstallMethod, str]] = {
     "checkout": "git pull && make install",
     "environment": "uv tool install --upgrade 'metabrowser>={minimum}'",
 }
-_RELEASE: Final = re.compile(r"^([0-9]+(?:\.[0-9]+)*)")
-# App metadata is also interpolated into the quoted upgrade templates. Accept only a
-# complete ASCII dotted numeric release, never the running version's development suffix.
-_MINIMUM_RELEASE: Final = re.compile(r"[0-9]+(?:\.[0-9]+)+")
 # The bundle path of the app running `metab --doctor`, which Help > Check Setup… sets
 # (`DoctorRun.spec` in apps/macos/Sources/ShellCore/Setup/DoctorReport.swift). The metab
 # check compares with that build's minimum, not the app LaunchServices finds first, which
@@ -197,37 +203,6 @@ def _copyable_command(arguments: Sequence[str]) -> str:
     return shlex.join(arguments)
 
 
-def _release(version: str) -> tuple[int, ...] | None:
-    match = _RELEASE.match(version)
-    return tuple(int(part) for part in match.group(1).split(".")) if match else None
-
-
-def _minimum_release(minimum: str) -> tuple[int, ...] | None:
-    if _MINIMUM_RELEASE.fullmatch(minimum) is None:
-        return None
-    try:
-        return tuple(int(part) for part in minimum.split("."))
-    except ValueError:
-        # Python rejects excessively long numeric components; they are invalid app
-        # metadata too, rather than a reason for Doctor to fail without a report.
-        return None
-
-
-def meets_release(version: str, minimum: str) -> bool | None:
-    """Whether *version*'s release numbers are *minimum*'s or later, missing ones zero.
-
-    As the app's ``MetabRequirement.accepts`` compares: a development build of the minimum,
-    ``0.13.0.devN``, meets ``0.13.0``. ``None`` when the running version names no
-    release numbers or the minimum is not a complete dotted numeric release.
-    """
-
-    found, needed = _release(version), _minimum_release(minimum)
-    if found is None or needed is None:
-        return None
-    width = max(len(found), len(needed))
-    return found + (0,) * (width - len(found)) >= needed + (0,) * (width - len(needed))
-
-
 def metab_install() -> tuple[MetabInstallMethod, Path]:
     """How this ``metab`` was installed, and where: the tool environment, or the checkout.
 
@@ -294,15 +269,32 @@ _INSTALLED_AS: Final[dict[MetabInstallMethod, str]] = {
 }
 
 
-def plugins_check(plugin_count: int, problems: Sequence[str]) -> Check:
+def plugins_check(
+    plugin_count: int,
+    problems: Sequence[str],
+    *,
+    disabled_count: int = 0,
+) -> Check:
     """The plugins and the packaged cache record contracts, each problem a detail."""
 
     found = "1 plugin" if plugin_count == 1 else f"{plugin_count} plugins"
+    base_details: tuple[tuple[str, str], ...] = (
+        (("plugins", str(plugin_count)), ("disabled", str(disabled_count)))
+        if disabled_count > 0
+        else (("plugins", str(plugin_count)),)
+    )
     if not problems:
-        summary = f"{found} and the packaged cache record contracts check out"
-        return Check("plugins", "Plugins", "ok", summary, (("plugins", str(plugin_count)),))
+        if disabled_count > 0:
+            active = "1 active plugin" if plugin_count == 1 else f"{plugin_count} active plugins"
+            summary = (
+                f"{active} ({disabled_count} disabled, optional tool unavailable) "
+                "and the packaged cache record contracts check out"
+            )
+        else:
+            summary = f"{found} and the packaged cache record contracts check out"
+        return Check("plugins", "Plugins", "ok", summary, base_details)
     summary = f"{len(problems)} problem(s) with the {found} or the packaged cache record contracts"
-    details = (("plugins", str(plugin_count)), *(("problem", problem) for problem in problems))
+    details = (*base_details, *(("problem", problem) for problem in problems))
     return Check("plugins", "Plugins", "problem", summary, details)
 
 
@@ -346,13 +338,15 @@ def metab_check(
     app_path: str | None,
     app_minimum: str | None,
     looked_up: bool,
+    app_version: str | None = None,
     plugin_dirs: Sequence[Path] = (),
 ) -> Check:
-    """This ``metab``: its version, where it runs from, and the app's minimum if known.
+    """This ``metab``: its version, where it runs from, and the app's compatibility if known.
 
     *looked_up* says whether ``open_in`` looked for the app, which it does unless the
-    preference is ``browser``; *app_path* is the app it found that takes a target, and
-    *app_minimum* the oldest ``metab`` that app names.
+    preference is ``browser``; *app_path* is the app bundle being checked, *app_minimum*
+    the oldest ``metab`` that app names, and *app_version* its
+    ``CFBundleShortVersionString`` if present.
     """
 
     from softschema import yaml_parser_mode
@@ -425,6 +419,61 @@ def metab_check(
             "Python selection. Follow the installation options for the matching requirement.",
             url=DOCTOR_DOCUMENTATION.partition("#")[0] + "#install-metab",
         )
+    if app_path is not None and app_version is not None:
+        shown_version = _shown(app_version)
+        details.append(
+            ("app version", f"{shown_version} (needs {MINIMUM_MACOS_APP_VERSION} or later)")
+        )
+        app_meets = meets_release(app_version, MINIMUM_MACOS_APP_VERSION)
+        if app_meets is False:
+            app_message = (
+                f"Metabrowser.app {shown_version} is older than {MINIMUM_MACOS_APP_VERSION}, "
+                f"the oldest macOS app compatible with metab {__version__}"
+            )
+            if state == "ok":
+                state = "warning"
+                summary = app_message
+                details.append(
+                    (
+                        "if unresolved",
+                        "metab open refuses to hand targets to this app build and falls back "
+                        "to a browser under open_in auto",
+                    )
+                )
+                remedy = Remedy(
+                    f"Download Metabrowser.app {MINIMUM_MACOS_APP_VERSION} or later from "
+                    "GitHub Releases.",
+                    url=MACOS_RELEASES_URL,
+                )
+            else:
+                details.append(
+                    ("app compatibility", f"{app_message}; update from {MACOS_RELEASES_URL}")
+                )
+        elif app_meets is None:
+            app_message = (
+                f"cannot compare Metabrowser.app version {shown_version} with "
+                f"{MINIMUM_MACOS_APP_VERSION}, the oldest macOS app compatible with "
+                f"metab {__version__}"
+            )
+            if state == "ok":
+                state = "warning"
+                summary = app_message
+                details.append(
+                    (
+                        "if unresolved",
+                        "metab open refuses to hand targets to an app build whose version it "
+                        "cannot verify",
+                    )
+                )
+                remedy = Remedy(
+                    f"Download Metabrowser.app {MINIMUM_MACOS_APP_VERSION} or later from "
+                    "GitHub Releases.",
+                    url=MACOS_RELEASES_URL,
+                )
+            else:
+                details.append(
+                    ("app compatibility", f"{app_message}; update from {MACOS_RELEASES_URL}")
+                )
     rerun = [*invocation, "doctor", "--json"]
     for directory in plugin_dirs:
         rerun.extend(("--plugins-dir", str(directory)))
@@ -992,6 +1041,132 @@ def cache_check(*, app_path: str | None = None) -> Check:
     )
 
 
+def _font_size_text(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.0f} KB"
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def fonts_check() -> Check:
+    """Curated fontset cache health (`kpress`, `public`, `hanken`, `hyperlegible`, `noto`, `plex`) and edited YAML validity.
+
+    Worst state is ``warning``: offline or uncached setups never fail ``metab doctor``,
+    because Metabrowser falls back cleanly to platform system fonts until ``metab font
+    pull --all`` runs. Never opens a network connection.
+    """
+
+    from metabrowser.fonts import FontsetRegistry, font_cache_root
+    from metabrowser.home import StorageDirectoryError, application_cache
+
+    heading = "Fonts"
+    try:
+        cache_dir = application_cache()
+    except StorageDirectoryError as exc:
+        return Check(
+            "fonts",
+            heading,
+            "warning",
+            f"the cache directory, which holds local fonts, does not resolve: {exc}",
+        )
+
+    fonts_root = font_cache_root(cache_dir)
+    registry = FontsetRegistry(cache_root=cache_dir)
+    entries = registry.list_entries()
+    details: list[tuple[str, str]] = [("directory", _shown(fonts_root))]
+    for entry in entries:
+        if entry.status == "system":
+            details.append((entry.id, "system (zero network)"))
+        elif entry.status == "cached":
+            suffix = ", edited" if entry.edited else ""
+            details.append((entry.id, f"cached ({_font_size_text(entry.cached_bytes)}{suffix})"))
+        elif entry.status == "stale":
+            details.append((entry.id, "stale (font URLs changed since last pull)"))
+        elif entry.status == "invalid":
+            reason = entry.errors[0] if entry.errors else "validation failed"
+            details.append((entry.id, f"invalid: {reason}"))
+        else:
+            details.append((entry.id, "not cached"))
+
+    invalid = [entry for entry in entries if entry.status == "invalid"]
+    if invalid:
+        names = ", ".join(entry.id for entry in invalid)
+        return Check(
+            "fonts",
+            heading,
+            "warning",
+            f"{len(invalid)} edited fontset(s) have validation errors ({names}); "
+            "using built-in fallback until fixed or reset",
+            tuple(details),
+            Remedy(
+                "Validate the edited YAML or reset to built-in defaults:",
+                command=f"metab font validate {invalid[0].id}",
+            ),
+        )
+
+    stale = [entry for entry in entries if entry.status == "stale"]
+    if stale:
+        names = ", ".join(entry.id for entry in stale)
+        return Check(
+            "fonts",
+            heading,
+            "warning",
+            f"fontset cache is stale after URL edits ({names}); re-pull to refresh blobs",
+            tuple(details),
+            Remedy(
+                "Refresh cached font blobs for edited fontsets:",
+                command="metab font pull --all",
+            ),
+        )
+
+    missing_custom = [
+        entry for entry in entries if not entry.builtin and entry.status == "not_cached"
+    ]
+    if missing_custom:
+        names = ", ".join(entry.id for entry in missing_custom)
+        return Check(
+            "fonts",
+            heading,
+            "warning",
+            f"custom fontset(s) are not yet cached locally ({names})",
+            tuple(details),
+            Remedy(
+                "Download fontsets into the local cache:",
+                command="metab font pull --all",
+            ),
+        )
+
+    cached_builtins = [entry.id for entry in entries if entry.builtin and entry.status == "cached"]
+    uncached_builtins = [
+        entry.id for entry in entries if entry.builtin and entry.status == "not_cached"
+    ]
+    if not uncached_builtins:
+        return Check(
+            "fonts",
+            heading,
+            "ok",
+            f"curated fontsets are cached locally ({', '.join(cached_builtins)})",
+            tuple(details),
+        )
+    if cached_builtins:
+        return Check(
+            "fonts",
+            heading,
+            "ok",
+            f"cached locally: {', '.join(cached_builtins)}; "
+            f"pull {', '.join(uncached_builtins)} any time with metab font pull --all",
+            tuple(details),
+        )
+    return Check(
+        "fonts",
+        heading,
+        "ok",
+        "no cached fontsets yet; run metab font pull --all to cache curated fontsets locally",
+        tuple(details),
+    )
+
+
 def event_log_check() -> Check:
     """The event log: what this environment's policy allows and what saved storage exists.
 
@@ -1153,27 +1328,47 @@ def doctor_checks(
     plugin_problems: Sequence[str],
     open_in: DoctorOpenIn,
     plugin_dirs: Sequence[Path] = (),
+    disabled_plugin_count: int = 0,
+    extra_checks: Sequence[Check] = (),
 ) -> tuple[Check, ...]:
     """Every check, in the order the report lists them."""
 
     running = running_app()
     if running is not None:
         app_path, app_minimum = running
+        app_version = read_app_version(Path(app_path))
+        metab_app_path: str | None = app_path
         looked_up = True
     else:
         app_path, app_minimum = open_in.app_path, open_in.app_minimum_metab
+        app_version = open_in.app_version
+        metab_app_path = app_path
+        if metab_app_path is None:
+            app_section = open_in.section.get("app")
+            if (
+                isinstance(app_section, dict)
+                and app_section.get("code") == "app_too_old"
+                and isinstance(app_section.get("bundle_path"), str)
+            ):
+                metab_app_path = app_section["bundle_path"]
         looked_up = open_in.section.get("app") is not None
     config = config_check(app_path=app_path, from_app=running is not None)
     return (
-        plugins_check(plugin_count, plugin_problems),
+        plugins_check(plugin_count, plugin_problems, disabled_count=disabled_plugin_count),
         open_in_check(open_in, config_unreadable=config.state == "problem"),
         metab_check(
-            app_path=app_path, app_minimum=app_minimum, looked_up=looked_up, plugin_dirs=plugin_dirs
+            app_path=metab_app_path,
+            app_minimum=app_minimum,
+            app_version=app_version,
+            looked_up=looked_up,
+            plugin_dirs=plugin_dirs,
         ),
         git_check(),
         config,
         cache_check(app_path=app_path),
+        fonts_check(),
         event_log_check(),
+        *extra_checks,
     )
 
 
@@ -1192,6 +1387,7 @@ __all__ = [
     "declares_this_project",
     "doctor_checks",
     "event_log_check",
+    "fonts_check",
     "meets_release",
     "metab_check",
     "metab_install",

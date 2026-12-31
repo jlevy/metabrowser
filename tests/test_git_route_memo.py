@@ -33,6 +33,11 @@ from metabrowser.git.history import HISTORY_SESSIONS, clear_kept_scopes
 from metabrowser.git.process import GitLocation, repository_store_target
 from metabrowser.git.ref_state import clear_ref_state_cache, ref_state
 from metabrowser.git.route_memo import GIT_ANSWERS, GitAnswerMemo
+from metabrowser.git.routes import (
+    COMMIT_DETAIL_ANSWERS,
+    COMMIT_MARKDOWN_ANSWERS,
+    prepare_initial_history,
+)
 from metabrowser.git.tree_source import GitRevisionSubject, git_revision_subject
 from metabrowser.server import app
 from metabrowser.source import attach_subject, reset_source_session
@@ -77,6 +82,8 @@ def _commit(root: Path, name: str) -> str:
 
 def _forget_everything() -> None:
     GIT_ANSWERS.clear()
+    COMMIT_DETAIL_ANSWERS.clear()
+    COMMIT_MARKDOWN_ANSWERS.clear()
     clear_kept_scopes()
     clear_ref_state_cache()
     git_repo.clear_repo_cache()
@@ -135,7 +142,9 @@ def repo(tmp_path: Path) -> Iterator[Path]:
 
 # The commands the history routes run. The server's inventory may run Git of its own
 # while a test's requests are in flight, and that is not what these tests count.
-_ROUTE_COMMANDS = frozenset({"rev-parse", "symbolic-ref", "for-each-ref", "rev-list", "log"})
+_ROUTE_COMMANDS = frozenset(
+    {"rev-parse", "symbolic-ref", "for-each-ref", "rev-list", "log", "show", "config"}
+)
 
 
 class _Spawns:
@@ -623,3 +632,149 @@ def test_the_memo_is_bounded_by_entries_and_by_bytes() -> None:
     memo2.clear()
     assert len(memo2) == 0
     assert memo2.total_bytes == 0
+
+
+# ── Commit detail & commit Markdown caching + startup warm-up ──
+
+
+def test_prepare_initial_history_warms_log_refs_summary_and_textconv(repo: Path) -> None:
+    from metabrowser.cli.asgi_client import InProcessClient
+    from metabrowser.diff.adapters import textconv
+
+    async def check() -> None:
+        textconv.forget()
+        location = GitLocation.filesystem(repo)
+        async with InProcessClient(app) as client:
+            await prepare_initial_history()
+            assert textconv.kept_textconv_named(location) is not None, (
+                "textconv config was not warmed"
+            )
+            spawns, patch = _counting()
+            with patch:
+                refs = await client.get("/api/git/refs")
+                summary = await client.get("/api/git/summary")
+                log = await client.get("/api/git/log", params={"limit": "250"})
+            assert refs.status_code == 200
+            assert summary.status_code == 200
+            assert log.status_code == 200
+            assert spawns.calls == [], f"warmed startup routes still ran Git: {spawns.calls}"
+
+    asyncio.run(check())
+
+
+def test_commit_detail_memo_hits_304_and_invalidates_on_ref_move(repo: Path) -> None:
+    head = _git(repo, "rev-parse", "HEAD")
+    with TestClient(app) as client:
+        first = client.get(f"/api/git/commit/{head}")
+        assert first.status_code == 200
+        etag = first.headers.get("etag")
+        assert etag
+        assert first.headers.get("cache-control") == "no-cache"
+
+        spawns, patch = _counting()
+        with patch:
+            again = client.get(f"/api/git/commit/{head}")
+            held = client.get(f"/api/git/commit/{head}", headers={"If-None-Match": etag})
+        assert spawns.calls == [], "repeated commit detail ran Git"
+        assert again.status_code == 200
+        assert again.content == first.content
+        assert again.headers["etag"] == etag
+        assert held.status_code == 304
+        assert held.content == b""
+
+        # Adding a tag moves ref_state and changes commit.refs decorations: must invalidate!
+        _git(repo, "tag", "v-detail-memo")
+        moved = client.get(f"/api/git/commit/{head}", headers={"If-None-Match": etag})
+        assert moved.status_code == 200
+        assert moved.headers["etag"] != etag
+        ref_names = {ref["name"] for ref in moved.json()["commit"].get("refs", [])}
+        assert "v-detail-memo" in ref_names
+
+
+def test_commit_markdown_memo_revalidates_with_etag_and_invalidates_on_replace_ref(
+    repo: Path,
+) -> None:
+    (repo / "body.txt").write_text("hello\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "subject line\n\nSome **markdown** body prose.\n")
+    first_oid = _git(repo, "rev-parse", "HEAD")
+    (repo / "body2.txt").write_text("world\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "second\n\nReplacement **prose** body.\n")
+    second_oid = _git(repo, "rev-parse", "HEAD")
+    with TestClient(app) as client:
+        first = client.get(f"/api/git/commit-markdown/{first_oid}")
+        assert first.status_code == 200
+        etag = first.headers.get("etag")
+        assert etag
+        # Unversioned URL must revalidate rather than pin immutable HTML for a year.
+        assert first.headers.get("cache-control") == "private, no-cache"
+        assert "immutable" not in first.headers.get("cache-control", "")
+        assert "<strong>markdown</strong>" in first.json()["html"]
+
+        spawns, patch = _counting()
+        with patch:
+            again = client.get(f"/api/git/commit-markdown/{first_oid}")
+            held = client.get(
+                f"/api/git/commit-markdown/{first_oid}", headers={"If-None-Match": etag}
+            )
+            # Moving ordinary refs does NOT invalidate a commit OID's Markdown body.
+            _git(repo, "tag", "v-md-memo")
+            after_tag = client.get(
+                f"/api/git/commit-markdown/{first_oid}", headers={"If-None-Match": etag}
+            )
+        assert spawns.calls == [], "repeated commit-markdown ran Git"
+        assert again.status_code == 200
+        assert again.content == first.content
+        assert again.headers["etag"] == etag
+        assert held.status_code == 304
+        assert after_tag.status_code == 304
+
+        # Adding a local replace ref moves the memo key and ETag.
+        _git(repo, "replace", first_oid, second_oid)
+        replaced = client.get(
+            f"/api/git/commit-markdown/{first_oid}", headers={"If-None-Match": etag}
+        )
+        assert replaced.status_code == 200
+        assert replaced.headers["etag"] != etag
+        assert "<strong>prose</strong>" in replaced.json()["html"]
+
+        # Unknown revision returns 404 and is never cached or marked immutable.
+        missing = client.get(f"/api/git/commit-markdown/{'0' * 40}")
+        assert missing.status_code == 404
+        assert "immutable" not in missing.headers.get("cache-control", "")
+
+
+def test_prepare_initial_history_runs_summary_after_refs_and_textconv(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.git import routes as git_routes
+
+    events: list[str] = []
+    real_textconv = git_routes._warm_textconv
+    real_refs = git_routes._warm_refs
+    real_summary = git_routes._warm_summary
+
+    async def tracked_textconv(*args: Any, **kwargs: Any) -> None:
+        events.append("textconv:start")
+        await real_textconv(*args, **kwargs)
+        events.append("textconv:end")
+
+    async def tracked_refs(*args: Any, **kwargs: Any) -> None:
+        events.append("refs:start")
+        await real_refs(*args, **kwargs)
+        events.append("refs:end")
+
+    async def tracked_summary(*args: Any, **kwargs: Any) -> None:
+        events.append("summary:start")
+        await real_summary(*args, **kwargs)
+        events.append("summary:end")
+
+    monkeypatch.setattr(git_routes, "_warm_textconv", tracked_textconv)
+    monkeypatch.setattr(git_routes, "_warm_refs", tracked_refs)
+    monkeypatch.setattr(git_routes, "_warm_summary", tracked_summary)
+    asyncio.run(prepare_initial_history())
+    assert "summary:start" in events
+    summary_start = events.index("summary:start")
+    assert events.index("textconv:end") < summary_start
+    assert events.index("refs:end") < summary_start

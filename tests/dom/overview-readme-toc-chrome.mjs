@@ -171,8 +171,9 @@ const SHOWN = `(() => {
   if (!pane || pane.querySelector(":scope > .preview-file-stage")) {
     return null;
   }
-  const tab = pane.querySelector(":scope > .tab-bar > .tab-btn.active");
-  const view = pane.querySelector(':scope > [data-active-view="true"]');
+  const activeHost = pane.querySelector(':scope > .preview-surface-host[data-surface-state="active"]') ?? pane;
+  const tab = activeHost.querySelector(":scope > .tab-bar > .tab-btn.active");
+  const view = activeHost.querySelector(':scope > [data-active-view="true"]');
   const host = view?.matches(".metabrowser-kpress-host")
     ? view
     : view?.querySelector(".metabrowser-kpress-host");

@@ -44,8 +44,9 @@ shows; the button for an answer with a counterpart, under the provider’s own h
 label for another provider; an empty slot for a page with none, an address that is not
 https, a failed request, and a refused one; and the answer for the page asked last, when
 an earlier page’s answer lands after it.
-A new slot for a page answered before, as a repaint or a return draws, shows its last
-answer before the new one lands, and keeps the button when the answer is the same.
+A new slot for a page answered before at the same revision serves its cached answer with
+zero fetches; after a revision change or `invalidateCounterpartCache()`, it shows its
+last answer before the new one lands and replaces the button when the answer differs.
 A page the shell asked for as it started loading (`prefetchCounterpart`) is asked once,
 and its answer, when it lands first, is drawn with the header.
 
@@ -533,9 +534,7 @@ $ node tests/dom/counterpart-session.js
     },
     {
       "step": "a page with a counterpart",
-      "asked": [
-        "/api/counterpart?page=%2Fview%2FREADME.md"
-      ],
+      "asked": [],
       "returned": "the button in the slot",
       "slot": "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
       "hook": "data-view-on-github",
@@ -553,9 +552,7 @@ $ node tests/dom/counterpart-session.js
     },
     {
       "step": "a page with a counterpart",
-      "asked": [
-        "/api/counterpart?page=%2Fview%2FREADME.md"
-      ],
+      "asked": [],
       "returned": "the button in the slot",
       "slot": "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
       "hook": "data-view-on-github",
@@ -594,9 +591,7 @@ $ node tests/dom/counterpart-session.js
     {
       "step": "a new slot for a page answered before",
       "drawnBeforeTheAnswer": "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
-      "asked": [
-        "/api/counterpart?page=%2Fview%2FREADME.md"
-      ],
+      "asked": [],
       "slot": "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md",
       "sameButton": true
     },
@@ -607,6 +602,24 @@ $ node tests/dom/counterpart-session.js
         "/api/counterpart?page=%2Fview%2FREADME.md"
       ],
       "slot": "https://github.com/octo/demo/blob/89abcdef0123456789abcdef0123456789abcdef/README.md"
+    },
+    {
+      "step": "after invalidateCounterpartCache()",
+      "drawnBeforeTheAnswer": "https://github.com/octo/demo/blob/89abcdef0123456789abcdef0123456789abcdef/README.md",
+      "asked": [
+        "/api/counterpart?page=%2Fview%2FREADME.md"
+      ],
+      "slot": "https://github.com/octo/demo/blob/fedcba9876543210fedcba9876543210fedcba98/README.md"
+    },
+    {
+      "step": "revalidating a cached null working-tree view path",
+      "initialAsked": [
+        "/api/counterpart?page=%2Fview%2Fnotes.txt"
+      ],
+      "asked": [
+        "/api/counterpart?page=%2Fview%2Fnotes.txt"
+      ],
+      "slot": "https://github.com/octo/demo/blob/fedcba9876543210fedcba9876543210fedcba98/notes.txt"
     },
     {
       "step": "a page whose answer came before its header",

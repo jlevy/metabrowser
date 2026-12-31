@@ -150,14 +150,14 @@ export function buildInertToc(doc, entries) {
  *   schedule?: (callback: FrameRequestCallback) => number,
  *   windowTarget?: Pick<Window, "addEventListener" | "removeEventListener" | "innerHeight" | "scrollY">,
  * }} [options]
- * @returns {() => void}
+ * @returns {(() => void) & {suspend(): void, resume(): void}}
  */
 export function wireInertToc(article, options = {}) {
   const nav = article.querySelector(".kpress-toc");
   const toggle = article.querySelector(".kpress-toc-toggle");
   const backdrop = article.querySelector(".kpress-toc-backdrop");
   if (!nav || !toggle) {
-    return () => {};
+    return Object.assign(() => {}, { suspend() {}, resume() {} });
   }
   const schedule = options.schedule ?? ((callback) => requestAnimationFrame(callback));
   const cancel = options.cancel ?? ((handle) => cancelAnimationFrame(handle));
@@ -172,29 +172,56 @@ export function wireInertToc(article, options = {}) {
     const target = findElementById(article, (link.getAttribute("href") ?? "").slice(1));
     return target ? [{ link, target }] : [];
   });
+  const targetElements = targets.map(({ target }) => target);
   /** @type {Array<() => void>} */
   const cleanups = [];
   /**
    * @param {Pick<EventTarget, "addEventListener" | "removeEventListener">} target
    * @param {string} type
    * @param {EventListener} listener
+   * @param {AddEventListenerOptions | boolean} [listenerOptions]
    */
-  const on = (target, type, listener) => {
-    target.addEventListener(type, listener);
-    cleanups.push(() => target.removeEventListener(type, listener));
+  const on = (target, type, listener, listenerOptions) => {
+    if (listenerOptions === undefined) {
+      target.addEventListener(type, listener);
+      cleanups.push(() => target.removeEventListener(type, listener));
+    } else {
+      target.addEventListener(type, listener, listenerOptions);
+      cleanups.push(() => target.removeEventListener(type, listener, listenerOptions));
+    }
   };
 
+  /** @type {Element | undefined} */
+  let lastActive;
+  let activeInitialized = false;
   /** @param {Element | undefined} active */
   const setActive = (active) => {
-    for (const link of links) {
-      const isActive = link === active;
-      link.classList.toggle("active", isActive);
-      if (isActive) {
-        link.setAttribute("data-active", "true");
-      } else {
-        link.removeAttribute("data-active");
+    if (!activeInitialized) {
+      activeInitialized = true;
+      for (const link of links) {
+        const isActive = link === active;
+        link.classList.toggle("active", isActive);
+        if (isActive) {
+          link.setAttribute("data-active", "true");
+        } else {
+          link.removeAttribute("data-active");
+        }
       }
+      lastActive = active;
+      return;
     }
+    if (active === lastActive) {
+      return;
+    }
+    if (lastActive) {
+      lastActive.classList.toggle("active", false);
+      lastActive.removeAttribute("data-active");
+    }
+    if (active) {
+      active.classList.toggle("active", true);
+      active.setAttribute("data-active", "true");
+    }
+    lastActive = active;
   };
   // Use the toggle’s CSS display to recognize docking without a second breakpoint.
   const closeDockedDrawer = () => {
@@ -221,42 +248,59 @@ export function wireInertToc(article, options = {}) {
     }
   };
   const scrollTop = () => (viewport ? viewport.scrollTop : windowTarget.scrollY);
-  const readingLine = () => {
-    if (viewport) {
-      const rect = viewport.getBoundingClientRect();
-      return rect.top + (rect.height || viewport.clientHeight) * READING_LINE;
-    }
-    return windowTarget.innerHeight * READING_LINE;
-  };
   const update = () => {
-    toggle.classList.toggle(
-      "show-toggle",
-      tocToggleVisible(mounted, {
-        scrollTop: scrollTop(),
-        top: viewport ? viewport.getBoundingClientRect().top : 0,
-      }),
-    );
-    const selected = targetAtReadingLine(
-      targets.map(({ target }) => target),
-      readingLine(),
-    );
+    const viewportRect = viewport ? viewport.getBoundingClientRect() : null;
+    const toggleVisible = tocToggleVisible(mounted, {
+      scrollTop: scrollTop(),
+      top: viewportRect ? viewportRect.top : 0,
+    });
+    const line =
+      viewport && viewportRect
+        ? viewportRect.top + (viewportRect.height || viewport.clientHeight) * READING_LINE
+        : windowTarget.innerHeight * READING_LINE;
+    const selected = targetAtReadingLine(targetElements, line);
     const current = targets.find(({ target }) => target === selected);
+    toggle.classList.toggle("show-toggle", toggleVisible);
     setActive((current ?? targets[0])?.link);
   };
 
   let frame = 0;
-  on(scroller, "scroll", () => {
+  let disposed = false;
+  let suspended = false;
+  const scrollOptions = { passive: true };
+  const onScroll = () => {
     if (!frame) {
       frame = schedule(() => {
         frame = 0;
-        update();
+        if (!disposed && !suspended) {
+          update();
+        }
       });
     }
-  });
+  };
+  const attachScroll = () => {
+    scroller.addEventListener("scroll", onScroll, scrollOptions);
+    if (!drawerResize) {
+      windowTarget.addEventListener("resize", closeDockedDrawer);
+    }
+  };
+  const detachScroll = () => {
+    scroller.removeEventListener(
+      "scroll",
+      onScroll,
+      /** @type {EventListenerOptions} */ (scrollOptions),
+    );
+    if (!drawerResize) {
+      windowTarget.removeEventListener("resize", closeDockedDrawer);
+    }
+    drawerResize?.disconnect();
+    if (frame) {
+      cancel(frame);
+      frame = 0;
+    }
+  };
+  attachScroll();
   on(toggle, "click", () => setExpanded(toggle.getAttribute("aria-expanded") !== "true"));
-  if (!drawerResize) {
-    on(windowTarget, "resize", closeDockedDrawer);
-  }
   if (backdrop) {
     on(backdrop, "click", () => setExpanded(false));
   }
@@ -278,15 +322,35 @@ export function wireInertToc(article, options = {}) {
       }
     });
   }
+  nav.setAttribute("data-kpress-toc-bound", "true");
   update();
-  return () => {
-    drawerResize?.disconnect();
+  const suspend = () => {
+    if (disposed || suspended) {
+      return;
+    }
+    suspended = true;
+    setExpanded(false);
+    detachScroll();
+  };
+  const resume = () => {
+    if (disposed || !suspended) {
+      return;
+    }
+    suspended = false;
+    attachScroll();
+    update();
+  };
+  const dispose = () => {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    suspended = false;
+    detachScroll();
     for (const cleanup of cleanups) {
       cleanup();
     }
-    if (frame) {
-      cancel(frame);
-      frame = 0;
-    }
+    nav.removeAttribute("data-kpress-toc-bound");
   };
+  return Object.assign(dispose, { suspend, resume });
 }

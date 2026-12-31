@@ -94,9 +94,26 @@ class StandIn {
     }
   }
   appendChild(child) {
+    if (typeof child === "string") {
+      const text = new StandIn("#text");
+      text.textContent = child;
+      child = text;
+    }
     child.remove();
     child.parentNode = this;
     this.children.push(child);
+    return child;
+  }
+  insertBefore(child, before) {
+    if (typeof child === "string") {
+      const text = new StandIn("#text");
+      text.textContent = child;
+      child = text;
+    }
+    child.remove();
+    child.parentNode = this;
+    const index = before === null ? this.children.length : this.children.indexOf(before);
+    this.children.splice(index < 0 ? this.children.length : index, 0, child);
     return child;
   }
   replaceChildren(...children) {

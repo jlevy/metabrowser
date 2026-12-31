@@ -2,7 +2,7 @@
 
 The area is ``plugins/pdf/previews/`` under the application cache root, inside the
 directory :func:`metabrowser.plugin_api.plugin_cache_directory` keeps owner-only for this
-plugin (``docs/project/architecture/arch-repository-cache.md``, Layout). Each entry is
+plugin (``docs/project/architecture/arch-repository-stores.md``, Layout). Each entry is
 ``<key>.png``, where the key is a SHA-256 of what the preview was computed from
 (:func:`metabrowser.builtin_plugins.pdf.preview.preview_key`), so an entry is never
 stale, only unused, and the same bytes are rendered once whichever source holds them.

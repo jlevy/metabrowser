@@ -687,16 +687,20 @@ class PrivateDirectory:
         self._shared: SharedEntryPolicy = shared
         self._generation: int = generation
 
-    def _require_entry_fd(self, name: str, verb: str) -> int:
+    def _require_dir_fd(self, verb: str) -> int:
         if self._fd is None:
             raise ValueError("the private directory was used after its block ended")
         if self._generation != _HELD_DIRECTORIES.generation:
             # A forked child closed the descriptor, and its number may name something else.
             raise ValueError("the private directory was verified before this process forked")
+        return self._fd
+
+    def _require_entry_fd(self, name: str, verb: str) -> int:
+        dir_fd = self._require_dir_fd(verb)
         if "/" in name:
             raise ValueError(f"a private directory {verb} its own entries; name one without '/'")
         require_canonical_inventory_path(name, "application-home path", allow_root=False)
-        return self._fd
+        return dir_fd
 
     @_without_file_names
     def open(self, name: str, flags: int) -> int:
@@ -705,6 +709,45 @@ class PrivateDirectory:
         dir_fd = self._require_entry_fd(name, "opens")
         _require_file_flags(flags)
         return _open_file_entry(dir_fd, name, flags, self._path / name, shared=self._shared)
+
+    @_without_file_names
+    def list_regular_names(self) -> list[str]:
+        """List sorted regular-file names in this verified directory without following symlinks."""
+
+        dir_fd = self._require_dir_fd("lists")
+        names: list[str] = []
+        for entry_name in sorted(os.listdir(dir_fd)):
+            try:
+                status = os.stat(entry_name, dir_fd=dir_fd, follow_symlinks=False)
+            except OSError:
+                continue
+            if stat.S_ISREG(status.st_mode):
+                names.append(entry_name)
+        return names
+
+    @_without_file_names
+    def unlink_regular(self, name: str) -> bool:
+        """Unlink *name* inside this verified directory only when it is a regular file."""
+
+        dir_fd = self._require_entry_fd(name, "unlinks")
+        try:
+            status = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISREG(status.st_mode):
+            return False
+        try:
+            os.unlink(name, dir_fd=dir_fd)
+        except FileNotFoundError:
+            return False
+        return True
+
+    @_without_file_names
+    def stat_entry(self, name: str) -> os.stat_result:
+        """Stat *name* inside this verified directory without following symlinks."""
+
+        dir_fd = self._require_entry_fd(name, "stats")
+        return os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
 
     @_without_file_names
     def verify_entry_stat(
@@ -937,17 +980,10 @@ def ensure_storage_root(directory: Path) -> None:
 
 
 @_without_file_names
-def ensure_home(home: Path) -> Path:
-    """Create or verify the home and its owner-only ``f03`` skeleton; return the cache root.
+def ensure_cachedir_tag(home: Path) -> None:
+    """Create or repair ``CACHEDIR.TAG`` below *home* unless its signature prefix already matches."""
 
-    Every directory in :data:`F01_DIRECTORIES` is created ``0700`` or verified, and
-    ``CACHEDIR.TAG`` is written atomically unless a file beginning with the cache
-    directory signature is already there. Records inside the skeleton are the cache
-    layout's business, not this function's.
-    """
-
-    for directory in F01_DIRECTORIES:
-        ensure_private_directory(home, directory)
+    ensure_private_directory(home, "")
     for attempt in range(MAX_READ_OPENS):
         try:
             fd = _open_for_bounded_read(home, CACHEDIR_TAG_PATH, "repair")
@@ -969,6 +1005,20 @@ def ensure_home(home: Path) -> Path:
             if existing != CACHEDIR_TAG_SIGNATURE:
                 write_private_file_atomic(home, CACHEDIR_TAG_PATH, CACHEDIR_TAG_CONTENT)
             break
+
+
+def ensure_home(home: Path) -> Path:
+    """Create or verify the home and its owner-only ``f03`` skeleton; return the cache root.
+
+    Every directory in :data:`F01_DIRECTORIES` is created ``0700`` or verified, and
+    ``CACHEDIR.TAG`` is written atomically unless a file beginning with the cache
+    directory signature is already there. Records inside the skeleton are the cache
+    layout's business, not this function's.
+    """
+
+    for directory in F01_DIRECTORIES:
+        ensure_private_directory(home, directory)
+    ensure_cachedir_tag(home)
     return home / CACHE_DIRECTORY
 
 

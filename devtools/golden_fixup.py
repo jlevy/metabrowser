@@ -14,6 +14,8 @@ restores them so `make golden-update` is a single reviewable step:
 * `[BUILTIN]` for the absolute checkout prefix of builtin plugin paths
 * `[FAKE_GH]` for the stand-in gh that the GitHub status goldens put on PATH
 * `[VERSION]` for the installed package version
+* the remaining KPress font resources in the shell transcript's GET manifest (the
+  first font entry pins the resource shape and URL prefix)
 * the second copy of the KPress asset manifest in the shell transcript
 * the KPress icon sprite at the head of a rendered document, which is tens of
   kilobytes of third-party SVG and would make the transcript unreviewable; the
@@ -121,9 +123,10 @@ FIXUPS: list[tuple[str, str]] = [
         r"\1[STORE_KEY]\2",
     ),
     (r"/\S*/builtin_plugins", "[BUILTIN]"),
-    # The stand-in gh the GitHub status goldens put first on PATH, by its absolute
-    # checkout path; quoted in a JSON envelope too, so not \S*.
+    # The stand-in gh and fdu the status goldens put first on PATH, by their absolute
+    # checkout paths; quoted in a JSON envelope too, so not \S*.
     (r'/[^\s"]*/tests/fixtures/github-status/gh', "[FAKE_GH]"),
+    (r'/[^\s"]*/tests/fixtures/fdu-status/fdu', "[FAKE_FDU]"),
     # The trailing group is the build annotation a checkout adds; see
     # metabrowser.build_version. It varies per commit, so it elides with the
     # version rather than beside it.
@@ -178,6 +181,21 @@ FIXUPS: list[tuple[str, str]] = [
     (
         r'(^    "contract": "inventory-provider-v1",\n    "version": )\d+',
         r"\1[COUNT]",
+    ),
+    # Remaining KPress font resource entries in the GET render manifest: the first
+    # font entry pins the resource shape, URL prefix, and version; eliding only
+    # subsequent `font/woff2` objects (bounded to the GET fence and array close)
+    # keeps cli-api-shell inside the review line budget across KPress upgrades
+    # in linear O(N) time without risking cross-block matches or eliding scripts.
+    (
+        r"(^\$ metab api '/api/kpress/render\?path=README\.md&view=document' -C shellroot\n"
+        r'(?:(?!```|    \],|        "media_type": "font/woff2",\n)[^\n]*\n)*'
+        r'        "media_type": "font/woff2",\n'
+        r"(?:(?!```|    \],|      \},)[^\n]*\n)*      \},\n)"
+        r'(?:      \{\n(?:        "(?!media_type")[^\n]+\n)*'
+        r'        "media_type": "font/woff2",\n(?:        "[^\n]+\n)*      \},?\n)+'
+        r'(    \],\n    "import_map": )',
+        r"\1...\n\2",
     ),
     # The asset manifest of the POSTed render: the same manifest the GET case above it
     # pins line by line, so the second copy is elided rather than pinned twice.

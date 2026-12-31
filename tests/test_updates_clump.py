@@ -320,6 +320,9 @@ def test_tier1_explicit_merge_commit_oid_collapses_commit_into_merged_event() ->
     assert row.subject == Reference(type="pull-request", id="42")
     assert row.detail["merge_commit"] == {"type": "commit", "id": oid}
     assert row.detail["merge_commit_short"] == short_commit(oid)
+    assert row.associated_count == 1
+    assert row.associated[0].kind == "commit"
+    assert row.associated[0].subject == Reference(type="commit", id=oid)
 
 
 def test_tier1_activity_pr_merge_bridges_commit_and_suppresses_duplicates() -> None:
@@ -851,10 +854,17 @@ def test_cursor_codec_round_trip_and_strict_rejection() -> None:
     assert len(token) <= CURSOR_MAX_CHARS
 
     decoded = decode_updates_cursor(token)
+    assert token.startswith("v2:")
     assert decoded.generation == gen
     assert decoded.updated_at == row.updated_at
     assert decoded.type == "event"
     assert decoded.id_hash == hashlib.sha256(row.id.encode("utf-8")).hexdigest()[:32]
+    assert decoded.span_before_s is None
+
+    # span_before_s round-trips cleanly in v2 cursors.
+    span_token = encode_updates_cursor(gen, row, span_before_s=BASE_TS)
+    decoded_span = decode_updates_cursor(span_token)
+    assert decoded_span.span_before_s == BASE_TS
 
     # Stale generation raises StaleUpdatesCursorError.
     with pytest.raises(StaleUpdatesCursorError):
@@ -862,11 +872,13 @@ def test_cursor_codec_round_trip_and_strict_rejection() -> None:
 
     # Matching generation with a tampered id_hash raises InvalidUpdatesCursorError.
     tampered = (
-        "v1:"
+        "v2:"
         + gen
         + ":"
         + base64.urlsafe_b64encode(
-            json.dumps([row.updated_at, "event", "f" * 32], separators=(",", ":")).encode("ascii")
+            json.dumps([row.updated_at, "event", "f" * 32, None], separators=(",", ":")).encode(
+                "ascii"
+            )
         )
         .decode("ascii")
         .rstrip("=")
@@ -881,15 +893,20 @@ def test_cursor_codec_round_trip_and_strict_rejection() -> None:
     valid_hash = "0" * 32
     malformed = [
         "",
-        "v2:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event", valid_hash]),
-        "v1:nothex:" + _b64(["2025-01-01T00:00:00Z", "event", valid_hash]),
-        "v1:" + gen + ":not==padded",
-        "v1:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event"]),  # wrong arity
-        "v1:" + gen + ":" + _b64(["2025-99-99T00:00:00Z", "event", valid_hash]),  # bad timestamp
-        "v1:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "commit", valid_hash]),  # invalid type
-        "v1:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event", ""]),  # empty hash
-        "v1:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event", "not-32-hex"]),  # non-hex hash
-        "v1:" + gen + ":" + ("a" * (CURSOR_MAX_CHARS + 10)),
+        # Legacy v1 cursors are strictly rejected (no speculative v1 compat shim).
+        "v1:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event", valid_hash]),
+        "v1:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event", valid_hash, None]),
+        "v2:nothex:" + _b64(["2025-01-01T00:00:00Z", "event", valid_hash, None]),
+        "v2:" + gen + ":not==padded",
+        "v2:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event", valid_hash]),  # wrong arity
+        "v2:" + gen + ":" + _b64(["2025-99-99T00:00:00Z", "event", valid_hash, None]),  # bad ts
+        "v2:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "commit", valid_hash, None]),  # bad type
+        "v2:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event", "", None]),  # empty hash
+        "v2:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event", "not-32-hex", None]),
+        "v2:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event", valid_hash, -1]),  # neg span
+        "v2:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event", valid_hash, True]),  # bool span
+        "v2:" + gen + ":" + _b64(["2025-01-01T00:00:00Z", "event", valid_hash, "0"]),  # str span
+        "v2:" + gen + ":" + ("a" * (CURSOR_MAX_CHARS + 10)),
     ]
     for bad in malformed:
         with pytest.raises(InvalidUpdatesCursorError, match="invalid"):
@@ -936,7 +953,7 @@ def test_cursor_codec_handles_long_and_multibyte_utf8_ids_without_overflow() -> 
         if next_after is None:
             break
         assert len(next_after) <= CURSOR_MAX_CHARS
-        assert len(next_after) < 120
+        assert len(next_after) < 130
         cursor = next_after
     assert collected == long_rows
 
@@ -953,6 +970,11 @@ def test_closed_wire_models_forbid_extra_fields_and_omit_none_changes() -> None:
     )
     dumped = event.model_dump(mode="json")
     assert "changes" not in dumped
+    assert "associated" not in dumped
+    assert dumped["tier"] == 2
+    assert dumped["verb"] == "committed"
+    assert dumped["associated_count"] == 0
+    assert dumped["associated_truncated"] is False
 
     event_with_changes = event.model_copy(
         update={"changes": ChangeTotals(files=2, additions=10, deletions=3, exact=True)}
@@ -988,8 +1010,11 @@ def test_closed_wire_models_forbid_extra_fields_and_omit_none_changes() -> None:
         is_repo=True,
         window=UpdatesWindow.d30,
         scope=UpdatesScope.default,
+        grouped=True,
+        anchored_now=BASE_TS,
         sources=(SourceCoverage(id="commits", state="ready"),),
         counts_by_kind={"commit": 1},
+        raw_counts_by_kind={"commit": 1},
     ).to_wire()
     assert set(envelope) == {
         "rows",
@@ -1000,7 +1025,10 @@ def test_closed_wire_models_forbid_extra_fields_and_omit_none_changes() -> None:
         "is_repo",
         "window",
         "scope",
+        "grouped",
+        "anchored_now",
         "sources",
         "counts_by_kind",
+        "raw_counts_by_kind",
         "bucket",
     }

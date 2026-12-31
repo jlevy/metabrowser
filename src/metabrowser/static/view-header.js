@@ -147,6 +147,12 @@
       const standing = parts.hasStanding
         ? `<div class="view-header-standing page-header-line" data-repo-standing>${parts.standingHtml ?? ""}</div>`
         : "";
+      const description = parts.hasStanding
+        ? `<div class="view-header-description" data-repo-description${parts.descriptionHidden === false ? "" : " hidden"}>${parts.descriptionHtml ?? ""}</div>`
+        : "";
+      const homepage = parts.hasStanding
+        ? `<div class="view-header-homepage" data-repo-homepage${parts.homepageHidden === false ? "" : " hidden"}>${parts.homepageHtml ?? ""}</div>`
+        : "";
       const iconId = parts.iconId ? ` data-page-icon="${esc(parts.iconId)}"` : "";
       return (
         `<div class="file-header view-header${parts.className ? ` ${parts.className}` : ""}" data-path="${esc(parts.path)}" data-kbd-badge-anchor>` +
@@ -160,6 +166,8 @@
         "</div>" +
         "</div>" +
         standing +
+        description +
+        homepage +
         "</div>"
       );
     }
@@ -196,6 +204,10 @@
       const dir = data.dir && typeof data.dir === "object" ? data.dir : null;
       const hasStanding = path === "" && isGithubRepoRoot(window.METABROWSER_REPOSITORY_CONTEXT);
       let standingHtml = "";
+      let descriptionHtml = "";
+      let descriptionHidden = true;
+      let homepageHtml = "";
+      let homepageHidden = true;
       if (hasStanding) {
         const cachedRepo = window.metabrowser?.objects?.get({ type: "repository", id: "root" });
         if (cachedRepo) {
@@ -207,6 +219,18 @@
             ageLabelHtml: window.metabrowser?.ageLabelHtml,
             countPartsHtml: window.MetabrowserFormatters?.countPartsHtml,
           });
+          if (desc.mode === "ready" && (desc.description || desc.topics.length > 0)) {
+            descriptionHtml = renderRepoDescriptionHtml(desc, {
+              formatInteger: window.metabrowser?.formatInteger,
+            });
+            descriptionHidden = false;
+          }
+          if (desc.mode === "ready" && desc.homepage) {
+            homepageHtml = renderRepoHomepageHtml(desc, {
+              pulseGlyph: window.metabrowser?.pulseGlyph,
+            });
+            homepageHidden = false;
+          }
         }
       }
       return viewHeaderHtml({
@@ -218,6 +242,10 @@
         line: `<span class="folder-header-summary">${dir ? folderHeaderSummaryHtml(dir) : ""}</span>`,
         hasStanding,
         standingHtml,
+        descriptionHtml,
+        descriptionHidden,
+        homepageHtml,
+        homepageHidden,
       });
     }
 
@@ -228,16 +256,35 @@
     function renderFileHeader(data) {
       const path = data.path || "";
       const name = viewHeaderName(path);
-      // Keyed off the logical name, as a tree row's icon is.
+      const containerData =
+        /** @type {MetabrowserViewHeaderFile & { container?: string, container_inner?: string }} */ (
+          data
+        );
+      const isContainerChild =
+        typeof containerData.container_inner === "string" &&
+        containerData.container_inner.length > 0;
+      const isTableChild =
+        isContainerChild && (data.kind === "sqlite" || data.kind === "sqlite-store");
+      // Keyed off the logical name, as a tree row's icon is; container-child tables use the
+      // shared table/grid icon in their parent container's file-type color.
       const logicalName = getLogicalName({
         name: name,
         compressed: data.compressed,
         compression: data.compression,
       });
-      const icon = getFileIcon(logicalName);
+      const baseIcon = getFileIcon(logicalName);
+      const parentIcon =
+        isTableChild && typeof containerData.container === "string" && containerData.container
+          ? getFileIcon(containerData.container)
+          : null;
+      const iconHtml = isTableChild ? window.MetabrowserIcons?.grid || baseIcon.svg : baseIcon.svg;
+      const iconClass = isTableChild ? (parentIcon?.cls ?? "") : baseIcon.cls;
+      const iconStyle = isTableChild ? (parentIcon?.style ?? "") : baseIcon.style;
       const family = window.MetabrowserFileTypes?.familyFor?.(logicalName);
-      const iconId =
-        (family ? window.MetabrowserFileTypeTaxonomy?.iconForFamily?.(family) : null) || "file";
+      const iconId = isTableChild
+        ? "grid"
+        : (family ? window.MetabrowserFileTypeTaxonomy?.iconForFamily?.(family) : null) || "file";
+      const showSize = !(isContainerChild && !(typeof data.size === "number" && data.size > 0));
       return viewHeaderHtml({
         path: path,
         // Copy path at the eyebrow's end, so the title keeps the heading row's width.
@@ -246,15 +293,15 @@
           `<button class="icon-btn icon-btn-reveal file-header-copy" type="button" data-mb-copy="text" data-mb-copy-text="${esc(window.MetabrowserNavigationRoute.displayPath(path))}"${ownedControlAttr()} data-mb-copy-label="Copy path" data-tip-text="Copy path" aria-label="Copy path">` +
           (window.MetabrowserIcons?.copy || "") +
           "</button>",
-        iconHtml: icon.svg,
+        iconHtml,
         iconId,
-        iconClass: icon.cls,
-        iconStyle: icon.style,
+        iconClass,
+        iconStyle,
         title: name,
         line:
           renderBadges(data) +
           viewHeaderItemsHtml([
-            sizeHtml(data.size, "file-header-size"),
+            showSize ? sizeHtml(data.size, "file-header-size") : "",
             viewHeaderAgeHtml(data.mtime),
           ]),
       });
@@ -469,6 +516,27 @@
   }
 
   /**
+   * Short display label for a repository homepage URL (`example.com/demo`).
+   *
+   * @param {string} url
+   * @returns {string}
+   */
+  function formatHomepageLabel(url) {
+    try {
+      const parsed = new URL(url);
+      const path = parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/+$/, "");
+      return `${parsed.host}${path}`;
+    } catch {
+      return url;
+    }
+  }
+
+  // Cap visible topic tags beside the repository description in `.view-header-description`
+  // so repositories with up to 20 GitHub topics never crowd out the header; overflow topics
+  // fold into a `+{N} more` chip with the full list in its tooltip (`mb-duym`).
+  const VIEW_HEADER_MAX_TOPICS = 6;
+
+  /**
    * Default integer grouping when `mb.formatInteger` is not supplied (browserless tests).
    *
    * @param {number} value
@@ -560,6 +628,9 @@
         forkParent: null,
         counters: Object.freeze([]),
         license: null,
+        description: null,
+        topics: Object.freeze([]),
+        homepage: null,
       });
     }
 
@@ -573,6 +644,9 @@
           forkParent: null,
           counters: Object.freeze([]),
           license: null,
+          description: null,
+          topics: Object.freeze([]),
+          homepage: null,
         });
       }
       // Only work in flight earns the skeleton: a hold, a failure, a signed-out reader, and
@@ -584,6 +658,9 @@
         forkParent: null,
         counters: Object.freeze([]),
         license: null,
+        description: null,
+        topics: Object.freeze([]),
+        homepage: null,
       });
     }
 
@@ -674,6 +751,23 @@
       }
     }
 
+    const description =
+      typeof standing.description === "string" && standing.description.trim()
+        ? standing.description.trim()
+        : null;
+    const topics = Array.isArray(standing.topics)
+      ? Object.freeze(
+          standing.topics
+            .filter((t) => typeof t === "string" && t.trim().length > 0)
+            .map((t) => t.trim())
+            .slice(0, 20),
+        )
+      : Object.freeze([]);
+    const homepageUrl = safeHttpUrl(standing.homepage_url);
+    const homepage = homepageUrl
+      ? Object.freeze({ url: homepageUrl, label: formatHomepageLabel(homepageUrl) })
+      : null;
+
     return Object.freeze({
       visible: true,
       mode: "ready",
@@ -681,7 +775,68 @@
       forkParent,
       counters: Object.freeze(counters),
       license,
+      description,
+      topics,
+      homepage,
     });
+  }
+
+  /**
+   * Render the repository description and any GitHub topic tags beside it for synchronous
+   * frame-0 paint when `mb.objects` already holds cached standing (`mb-jwe0`, `mb-duym`).
+   *
+   * @param {MetabrowserRepoStandingDescription} desc
+   * @param {{ formatInteger?: (n: number) => string }} [helpers]
+   * @returns {string}
+   */
+  function renderRepoDescriptionHtml(desc, helpers = {}) {
+    if (desc.mode !== "ready" || (!desc.description && desc.topics.length === 0)) {
+      return "";
+    }
+    const fmt =
+      helpers.formatInteger ?? window.MetabrowserFormatters?.formatInteger ?? fallbackFormatInteger;
+    /** @type {string[]} */
+    const chunks = [];
+    if (desc.description) {
+      chunks.push(
+        `<span class="view-header-description-text" data-tip-text="${escapeHtml(desc.description)}">${escapeHtml(desc.description)}</span>`,
+      );
+    }
+    if (desc.topics.length > 0) {
+      const visible = desc.topics.slice(0, VIEW_HEADER_MAX_TOPICS);
+      const hidden = desc.topics.slice(VIEW_HEADER_MAX_TOPICS);
+      const chips = visible.map(
+        (topic) => `<span class="view-header-topic">${escapeHtml(topic)}</span>`,
+      );
+      if (hidden.length > 0) {
+        chips.push(
+          `<span class="view-header-topic view-header-topic-more" data-tip-text="${escapeHtml(hidden.join(", "))}">+${escapeHtml(fmt(hidden.length))} more</span>`,
+        );
+      }
+      chunks.push(`<span class="view-header-topics">${chips.join("")}</span>`);
+    }
+    return chunks.join("");
+  }
+
+  /**
+   * Render a ready repository homepage link with its link glyph for synchronous frame-0
+   * paint when `mb.objects` already holds cached standing (`mb-uxcv`).
+   *
+   * @param {MetabrowserRepoStandingDescription} desc
+   * @param {{ pulseGlyph?: (name: string) => string }} [helpers]
+   * @returns {string}
+   */
+  function renderRepoHomepageHtml(desc, helpers = {}) {
+    if (desc.mode !== "ready" || !desc.homepage) {
+      return "";
+    }
+    const glyph = helpers.pulseGlyph ?? (() => "");
+    return (
+      `<a class="view-header-homepage-link" href="${escapeHtml(desc.homepage.url)}" target="_blank" rel="noopener noreferrer" data-tip-text="${escapeHtml(desc.homepage.url)}">` +
+      `<span class="view-header-standing-icon view-header-homepage-icon" aria-hidden="true">${glyph("link")}</span>` +
+      `<span class="view-header-homepage-label">${escapeHtml(desc.homepage.label)}</span>` +
+      "</a>"
+    );
   }
 
   /**
@@ -952,7 +1107,9 @@
     mountFrame,
     isGithubRepoRoot,
     formatCompactCount,
+    VIEW_HEADER_MAX_TOPICS,
     describeRepoStanding,
     renderRepoStandingHtml,
+    renderRepoDescriptionHtml,
   });
 })();

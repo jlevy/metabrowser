@@ -51,16 +51,18 @@ public nonisolated struct Runtime: Codable, Equatable, Sendable {
 public nonisolated struct ToolPaths: Codable, Equatable, Sendable {
     public var git: String?
     public var gh: String?
+    public var fdu: String?
 
-    public init(git: String? = nil, gh: String? = nil) {
+    public init(git: String? = nil, gh: String? = nil, fdu: String? = nil) {
         self.git = git
         self.gh = gh
+        self.fdu = fdu
     }
 
     /// The directories that go first on the child's `PATH`, in order.
     public var directories: [String] {
         var result: [String] = []
-        for tool in [git, gh].compactMap(\.self) {
+        for tool in [git, gh, fdu].compactMap(\.self) {
             let directory = (tool as NSString).deletingLastPathComponent
             if !directory.isEmpty, !result.contains(directory) { result.append(directory) }
         }

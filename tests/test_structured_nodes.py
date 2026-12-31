@@ -650,3 +650,159 @@ def test_expanded_eof_preserves_preview_when_node_budget_expires(
     assert page["status"] == "ready" and page["preview"] and page["node"]["partial"]
     assert "document_count" not in page and "source_range" not in page["node"]
     assert 0 < page["node"]["child_count"] < 30
+
+
+def test_multidoc_yaml_mapping_stream_offers_record_table_below_projection_limit() -> None:
+    stream = b"---\nkind: Service\nname: api\n---\nkind: Deployment\nname: web\n"
+    root = project_structured(stream, "yaml")
+    assert root["status"] == "ready"
+    assert root["document_count"] == 2
+    assert root["record_table"] is True
+    assert project_structured(stream, "yaml", document=1)["record_table"] is False
+    assert project_structured(stream, "yaml", path=["kind"])["record_table"] is False
+
+    with_empty = b"---\n# empty\n---\nkind: Service\n---\n\n---\nkind: Deployment\n"
+    assert project_structured(with_empty, "yaml")["record_table"] is True
+
+    seq_after_empty = b"---\n# empty\n---\n- name: Ada\n"
+    assert project_structured(seq_after_empty, "yaml")["record_table"] is True
+
+    single_plus_empty = b"---\nkind: Service\n---\n# only comment\n"
+    assert project_structured(single_plus_empty, "yaml")["record_table"] is False
+
+    mixed = b"---\nkind: Service\n---\n- 1\n"
+    assert project_structured(mixed, "yaml")["record_table"] is False
+
+
+@pytest.mark.parametrize("fmt", ["json", "yaml"])
+def test_wrapped_record_tables_metadata_and_json_pointer_escaping(fmt: Format) -> None:
+    envelope = {
+        "meta": {"version": 1},
+        "items": [
+            {"id": 1, "name": "Ada", "role": "engineer", "team": "core", "city": "Oslo", "x": 1},
+            {"id": 2, "name": "Bob", "role": "analyst"},
+        ],
+        "roster": {
+            "companies": [{"company": "Acme", "seats": 10}],
+            "deep": {"level3": [{"ignored": True}]},
+        },
+        "a/b": {
+            "c~d": [{"k": "v"}],
+        },
+        "empty": [],
+        "blanks": [{}],
+        "mixed": [{"a": 1}, "two"],
+    }
+    data = json.dumps(envelope).encode("utf-8")
+    root = project_structured(data, fmt, depth=3, presentation=fmt)
+    assert root["status"] == "ready"
+    assert root["record_table"] is False
+    assert root["record_tables"] == [
+        {
+            "pointer": "/items",
+            "label": "items",
+            "row_count": 2,
+            "columns": ["id", "name", "role", "team", "city"],
+        },
+        {
+            "pointer": "/roster/companies",
+            "label": "roster / companies",
+            "row_count": 1,
+            "columns": ["company", "seats"],
+        },
+        {
+            "pointer": "/a~1b/c~0d",
+            "label": "a/b / c~d",
+            "row_count": 1,
+            "columns": ["k"],
+        },
+    ]
+
+    by_seg = {child["segment"]: child["node"] for child in root["children"]}
+    assert by_seg["items"]["record_table_pointer"] == "/items"
+    assert by_seg["items"]["record_table_columns"] == ["id", "name", "role", "team", "city"]
+    assert "record_table_pointer" not in by_seg["empty"]
+    assert "record_table_pointer" not in by_seg["blanks"]
+    assert "record_table_pointer" not in by_seg["mixed"]
+
+    direct = project_structured(data, fmt, path=["a/b", "c~d"], presentation=fmt)
+    assert direct["node"]["record_table_pointer"] == "/a~1b/c~0d"
+    assert direct["node"]["record_table_columns"] == ["k"]
+
+
+def test_excerpts_do_not_expose_wrapped_record_tables(tmp_path: Path) -> None:
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import server
+    from metabrowser.plugin_loader.static_assets import build_plugin_routes
+
+    (tmp_path / "doc.md").write_text(
+        '---\nitems:\n  - name: Ada\n---\n\n```json\n{"items": [{"name": "Bob"}]}\n```\n',
+        encoding="utf-8",
+    )
+    server._set_root_dir(tmp_path)
+    plugins = [p for p in server._LOADED_PLUGINS if p.name == "structured"]
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        fm = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "doc.md", "projection": "nodes", "frontmatter": "1"},
+        ).json()
+        assert fm["status"] == "ready"
+        assert "record_tables" not in fm
+        assert "record_table_pointer" not in fm["children"][0]["node"]
+
+        fence = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "doc.md", "projection": "nodes", "fence_line": "6"},
+        ).json()
+        assert fence["status"] == "ready"
+        assert "record_tables" not in fence
+        assert "record_table_pointer" not in fence["children"][0]["node"]
+
+
+def test_oversized_uncompressed_record_list_does_not_offer_record_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import gzip
+
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import server, structured_nodes
+    from metabrowser.builtin_plugins.structured import nodes_route
+    from metabrowser.plugin_loader.static_assets import build_plugin_routes
+
+    # Lower both bounds so we can test below projection limit, between projection
+    # limit and parse cap, and above parse cap without writing multi-megabyte files.
+    monkeypatch.setattr(structured_nodes, "STRUCTURED_DIFF_MAX_BYTES", 256)
+    monkeypatch.setattr(structured_nodes, "SLOW_PARSE_MAX_BYTES", 256)
+    monkeypatch.setattr(nodes_route, "STRUCTURED_PARSE_MAX_BYTES", 1024)
+    nodes_route._NODES_PARSE_CACHE.clear()
+
+    mid_json = json.dumps([{"a": "x" * 64} for _ in range(8)]).encode("utf-8")
+    huge_json = json.dumps([{"a": "x" * 64} for _ in range(25)]).encode("utf-8")
+    huge_yaml = (b"- a: " + b"x" * 64 + b"\n") * 25
+    assert 256 < len(mid_json) <= 1024
+    assert len(huge_json) > 1024
+    assert len(huge_yaml) > 1024
+
+    (tmp_path / "mid.json").write_bytes(mid_json)
+    (tmp_path / "huge.json").write_bytes(huge_json)
+    (tmp_path / "huge.yaml").write_bytes(huge_yaml)
+    (tmp_path / "mid.json.gz").write_bytes(gzip.compress(mid_json))
+    server._set_root_dir(tmp_path)
+    plugins = [p for p in server._LOADED_PLUGINS if p.name == "structured"]
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        url = "/api/plugin/structured/parsed"
+        mid = client.get(url, params={"path": "mid.json", "projection": "nodes"}).json()
+        assert mid["status"] == "too_large" and mid["record_table"] is True
+
+        huge_j = client.get(url, params={"path": "huge.json", "projection": "nodes"}).json()
+        assert huge_j["status"] == "too_large" and huge_j["record_table"] is False
+
+        huge_y = client.get(url, params={"path": "huge.yaml", "projection": "nodes"}).json()
+        assert huge_y["status"] == "too_large" and huge_y["record_table"] is False
+
+        gz = client.get(url, params={"path": "mid.json.gz", "projection": "nodes"}).json()
+        assert gz["status"] == "too_large" and gz["record_table"] is True

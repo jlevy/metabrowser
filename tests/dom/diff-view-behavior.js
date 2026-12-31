@@ -852,7 +852,7 @@ async function windowedSummaryChecks(repoRoot) {
 // (tests/fixtures/diff-markdown-responses.json), and is drawn for the corpus's added
 // Markdown file. Which addresses a page keeps is the plugin's rule, pinned by that session;
 // here the page shows the head, so the link is drawn, until the pin changes.
-async function headLinkChecks(mountDiffView, byName) {
+async function headLinkChecks(mountDiffView, byName, hydrationRootMargin) {
   const vm = require("node:vm");
   const recording = JSON.parse(
     fs.readFileSync(path.join(repoRoot, "tests/fixtures/diff-markdown-responses.json"), "utf8"),
@@ -1156,7 +1156,7 @@ async function headLinkChecks(mountDiffView, byName) {
     };
     /**
      * Mount the book, with *answer* for its rendered view, and report each observer's
-     * sections as *near* or not: the diff's own hydration lookahead (240 px) apart from the
+     * sections as *near* or not: the diff's own hydration lookahead apart from the
      * rendered views'.
      */
     const mount = async ({ answer, holdMs, near, embedded = false }) => {
@@ -1180,7 +1180,7 @@ async function headLinkChecks(mountDiffView, byName) {
       );
       const hydration = observers
         .slice(first)
-        .find((observer) => observer.options.rootMargin === "0px 0px 240px 0px");
+        .find((observer) => observer.options.rootMargin === hydrationRootMargin);
       const report = (observer, isIntersecting) =>
         observer.callback(
           [...observer.targets].map((target) => ({ target, isIntersecting })),
@@ -1915,6 +1915,8 @@ async function main() {
   };
   const viewPath = path.join(repoRoot, "src/metabrowser/builtin_plugins/diff/diff-view.js");
   const {
+    HYDRATION_AHEAD_PX,
+    HYDRATION_BEHIND_PX,
     anchorRow,
     composeTextRuns,
     currentAbsence,
@@ -2473,7 +2475,20 @@ async function main() {
     "layout control is always present",
     split.find("diff-layout-control")[0].innerHTML.includes('role="radiogroup"'),
   );
+  const splitRowsBeforeIntraline = split.find("diff-split-row");
+  const splitSidesBeforeIntraline = splitChange.find("diff-split-side");
   await nextSyntaxUnit();
+  const splitRowsAfterIntraline = split.find("diff-split-row");
+  const splitSidesAfterIntraline = splitRowsAfterIntraline[1].find("diff-split-side");
+  check(
+    "positional split intraline updates rows and sides in place without rebuilding DOM",
+    splitRowsAfterIntraline.length === splitRowsBeforeIntraline.length &&
+      splitRowsAfterIntraline.every((row, index) => row === splitRowsBeforeIntraline[index]) &&
+      splitSidesAfterIntraline.every((side, index) => side === splitSidesBeforeIntraline[index]) &&
+      splitRowsAfterIntraline[1].classList.contains("diff-line-refined") &&
+      splitSidesAfterIntraline.every((side) => side.classList.contains("diff-line-refined")) &&
+      splitRowsAfterIntraline[1].find("diff-intraline-change").length > 0,
+  );
   const splitContextSides = split.find("diff-split-context")[0].find("diff-split-side");
   check(
     "split context keeps each side's tokens",
@@ -3259,7 +3274,11 @@ async function main() {
   await diffSummaryChecks(mountDiffView, twoFiles);
   await repeatedPathChecks(mountDiffView, twoFiles);
   await windowedSummaryChecks(repoRoot);
-  await headLinkChecks(mountDiffView, byName);
+  await headLinkChecks(
+    mountDiffView,
+    byName,
+    `${HYDRATION_BEHIND_PX}px 0px ${HYDRATION_AHEAD_PX}px 0px`,
+  );
   // A host that cuts the header's breakdown short, as a pull request's header does to keep
   // its one line, gives the header its whole words as a tooltip while it is cut, and none
   // while it is whole (A7 of review A on #470). It runs after the checks of a tree that did

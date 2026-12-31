@@ -13,19 +13,38 @@ browser or the [Mac app](docs/guide-macos-app.md).
 
 ## Quick Start
 
-With [uv](https://docs.astral.sh/uv/) installed, run the latest release on the current
-folder, which opens in your web browser:
+Start with the CLI and web browser UI, or download the native macOS app—both use the
+same `metab` CLI and can be installed or updated independently.
+
+**CLI and local web browser UI:** with [uv](https://docs.astral.sh/uv/) installed, run
+the latest release on the current folder directly in your browser without installing the
+Mac app:
 
 ```shell
 uvx metabrowser@latest serve .
 ```
 
-[Install `metab`](docs/guide-installation.md#install-metab) for everyday use:
+Or [install `metab`](docs/guide-installation.md#install-metab) permanently for everyday
+use:
 
 ```shell
+uv tool install metabrowser@latest
 metab open ~/notes/todo.md
 metab doctor
 ```
+
+`metab open` automatically discovers and opens targets in the installed native macOS app
+when available, or falls back to your web browser.
+Pass `--open-in app` or `--open-in browser` (or `--app-bundle-id <id>`) to pick a
+destination explicitly, or run `metab open --help`.
+
+**Native macOS app (preview):** download `Metabrowser.app` from
+[GitHub Releases](https://github.com/jlevy/metabrowser/releases) and open it (see
+[The macOS App](docs/guide-installation.md#the-macos-app) for checksum verification and
+alpha launch steps).
+If `metab` is missing or needs an update for that app build, the app opens a guided
+setup flow with `uv` commands and a button to copy setup instructions for your coding
+agent.
 
 Local files need no GitHub account.
 For Git history and public repository URLs, install Git.
@@ -39,8 +58,6 @@ metab open https://github.com/owner/repo/pull/123
 
 Run `metab --help` for commands and `metab docs installation` for setup help bundled
 with your build.
-The Mac app and agent skill are optional ways to use the same CLI; start
-with the browser before setting them up.
 
 <!-- vidtk:metabrowser-demo -->
 <picture><source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.png"><source srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.webp" type="image/webp"><img src="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.png" alt="Metabrowser: browse files, docs, pull requests, and commits"></picture>
@@ -102,9 +119,17 @@ editors, and agent desktops.
 
 ## Installation
 
-[Installation](docs/guide-installation.md) covers the CLI, GitHub access, and the native
-macOS app. To let a coding agent open a file or review for you, install
-[the Metabrowser agent skill](docs/guide-installation.md#the-agent-skill).
+Start from either path in [Installation](docs/guide-installation.md):
+
+- **CLI and web browser UI:** install `metab` with `uv tool install metabrowser@latest`
+  (or run once with `uvx metabrowser@latest serve .`), with optional Git and GitHub CLI
+  setup.
+- **Native macOS app (preview):** download `Metabrowser.app` from
+  [GitHub Releases](https://github.com/jlevy/metabrowser/releases) and follow its guided
+  CLI setup, or build from source.
+- **Agent skill (optional):** install
+  [the Metabrowser agent skill](docs/guide-installation.md#the-agent-skill) to let a
+  coding agent inspect repositories and open files or reviews for you.
 
 ## Scale
 

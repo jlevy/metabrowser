@@ -14,12 +14,12 @@ patterns:
   FAKE_GH: '[^\s"]+/fixtures/github-status/gh'
 before: >-
   mkdir -p ok/uses-md gaps/needs-absent gaps/loop-a gaps/loop-b gaps/on-loop override/markdown &&
-  printf '[plugin]\nname = "uses-md"\nsdk_version = "0.9"\nrequires = ["markdown"]\n' > ok/uses-md/manifest.toml &&
-  printf '[plugin]\nname = "needs-absent"\nsdk_version = "0.9"\nrequires = ["absent"]\n' > gaps/needs-absent/manifest.toml &&
-  printf '[plugin]\nname = "loop-a"\nsdk_version = "0.9"\nrequires = ["loop-b"]\n' > gaps/loop-a/manifest.toml &&
-  printf '[plugin]\nname = "loop-b"\nsdk_version = "0.9"\nrequires = ["markdown", "loop-a"]\n' > gaps/loop-b/manifest.toml &&
-  printf '[plugin]\nname = "on-loop"\nsdk_version = "0.9"\nrequires = ["loop-a"]\n' > gaps/on-loop/manifest.toml &&
-  printf '[plugin]\nname = "markdown"\nsdk_version = "0.9"\nrequires = ["absent"]\n' > override/markdown/manifest.toml &&
+  printf '[plugin]\nname = "uses-md"\nsdk_version = "0.10"\nrequires = ["markdown"]\n' > ok/uses-md/manifest.toml &&
+  printf '[plugin]\nname = "needs-absent"\nsdk_version = "0.10"\nrequires = ["absent"]\n' > gaps/needs-absent/manifest.toml &&
+  printf '[plugin]\nname = "loop-a"\nsdk_version = "0.10"\nrequires = ["loop-b"]\n' > gaps/loop-a/manifest.toml &&
+  printf '[plugin]\nname = "loop-b"\nsdk_version = "0.10"\nrequires = ["markdown", "loop-a"]\n' > gaps/loop-b/manifest.toml &&
+  printf '[plugin]\nname = "on-loop"\nsdk_version = "0.10"\nrequires = ["loop-a"]\n' > gaps/on-loop/manifest.toml &&
+  printf '[plugin]\nname = "markdown"\nsdk_version = "0.10"\nrequires = ["absent"]\n' > override/markdown/manifest.toml &&
   for dir in ok/uses-md gaps/needs-absent gaps/loop-a gaps/loop-b gaps/on-loop override/markdown; do printf '// No code: this plugin exists for its manifest.\n' > "$dir/index.js"; done
 ---
 # Golden tests: declared plugin dependencies
@@ -47,7 +47,7 @@ $ metab plugins show uses-md --plugins-dir ok
 name:            uses-md
 display_name:    (none)
 version:         0.0.0
-sdk_version:     0.9
+sdk_version:     0.10
 source:          local:[SANDBOX]/ok/uses-md
 static_root:     [SANDBOX]/ok/uses-md
 requires:        markdown
@@ -71,7 +71,7 @@ assets in static_root:
 ```console
 $ metab doctor --plugins-dir ok 2>/dev/null
 metab doctor: open_in browser (environment); --present looks for no app
-metab doctor: 19 plugin(s) OK
+metab doctor: 19 plugin(s) OK (1 disabled)
 plugin requirements:
   agents: requires structured
   delimited: requires table
@@ -81,10 +81,10 @@ plugin requirements:
   fsqlite: requires sqlite, table
   github: requires markdown, diff
   markdown: requires pdf
-  softschema: requires structured, table
+  softschema: requires markdown, structured, table
   sqlite: requires table
   structured: requires table
-  unknown-jsonl: requires agents
+  unknown-jsonl: requires agents, table
   uses-md: requires markdown
 github: ok: GitHub CLI is signed in to github.com as octo-reader.
   gh: [FAKE_GH] (version 2.98.0; needs 2.81.0 or later)
@@ -129,10 +129,10 @@ plugin requirements:
   fsqlite: requires sqlite, table
   github: requires markdown, diff
   markdown: requires pdf
-  softschema: requires structured, table
+  softschema: requires markdown, structured, table
   sqlite: requires table
   structured: requires table
-  unknown-jsonl: requires agents
+  unknown-jsonl: requires agents, table
 github: ok: GitHub CLI is signed in to github.com as octo-reader.
 ...
 ? 1
@@ -157,10 +157,10 @@ plugin requirements:
   fsqlite: requires sqlite, table
   github: requires markdown, diff
   markdown: requires pdf
-  softschema: requires structured, table
+  softschema: requires markdown, structured, table
   sqlite: requires table
   structured: requires table
-  unknown-jsonl: requires agents
+  unknown-jsonl: requires agents, table
 github: ok: GitHub CLI is signed in to github.com as octo-reader.
 ...
 ? 1

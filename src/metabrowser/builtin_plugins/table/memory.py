@@ -27,14 +27,16 @@ the protocol in :mod:`metabrowser.table_source` however it likes.
 from __future__ import annotations
 
 import json
+import math
 import operator
 import threading
+import time
 from array import array
 from bisect import bisect_left, bisect_right
 from collections import OrderedDict
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from metabrowser.plugin_api import (
     TABLE_CELL_PREVIEW_CHARS,
@@ -68,6 +70,14 @@ BUDGET_CHECK_ROWS = 4096
 
 SortKey = tuple[Any, ...]
 NULL_KEY: SortKey = (0,)
+_SEARCHABLE_TYPES: frozenset[FieldType] = frozenset(
+    {"text", "date", "datetime", "integer", "real", "boolean", "unknown"}
+)
+# Per-column single-flight coordination for sort-index builds; lock order is always
+# `_SORT_STATE_LOCK` before `table.lock`, and neither is held across key extraction or
+# sorting so readers of already-built columns never stall behind another column's build.
+_SORT_STATE_LOCK = threading.Lock()
+_SORT_INFLIGHT: dict[tuple[int, str], threading.Event] = {}
 
 
 class MemoryColumn(Protocol):
@@ -169,31 +179,67 @@ def column_number(table: MemoryTable, name: str, param: str) -> int:
     raise TableQueryError(f"no field named {name!r}", param=param, field=name)
 
 
+def _sorted_order(keys: list[SortKey]) -> list[int]:
+    return sorted(range(len(keys)), key=keys.__getitem__)
+
+
+def _build_sort_index(table: MemoryTable, column: int, budget: Budget) -> array[int] | None:
+    total = table.row_count
+    check = table.budget_check_rows
+    keys: list[SortKey] = []
+    for start in range(0, total, check):
+        if start and budget.expired():
+            return None
+        keys.extend(
+            table.sort_key(index, column) for index in range(start, min(start + check, total))
+        )
+    if budget.expired():
+        return None
+    order = _sorted_order(keys)
+    del keys
+    return array("I", order)
+
+
 def sort_index(table: MemoryTable, column: int, budget: Budget) -> array[int] | None:
     """Row indexes in ascending order of one column, ties by position, or None when the
     index is not built yet and the budget runs out before it is."""
 
     name = table.columns[column].name
-    with table.lock:
-        found = table.sort_indexes.get(name)
+    flight_key = (id(table), name)
+    while True:
+        with table.lock:
+            found = table.sort_indexes.get(name)
+        if found is not None:
+            return found
+        if budget.expired():
+            return None
+        with _SORT_STATE_LOCK:
+            with table.lock:
+                found = table.sort_indexes.get(name)
+            if found is not None:
+                return found
+            pending = _SORT_INFLIGHT.get(flight_key)
+            if pending is None:
+                done = threading.Event()
+                _SORT_INFLIGHT[flight_key] = done
+                break
+        remaining = budget.deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        timeout = None if not math.isfinite(remaining) else remaining
+        if not pending.wait(timeout=timeout):
+            return None
+    try:
+        found = _build_sort_index(table, column, budget)
         if found is None:
-            if budget.expired():
-                return None
-            total = table.row_count
-            check = table.budget_check_rows
-            keys: list[SortKey] = []
-            for start in range(0, total, check):
-                if start and budget.expired():
-                    return None
-                keys.extend(
-                    table.sort_key(index, column)
-                    for index in range(start, min(start + check, total))
-                )
-            order = sorted(range(total), key=lambda index: (keys[index], index))
-            del keys
-            found = array("I", order)
+            return None
+        with table.lock:
             table.sort_indexes[name] = found
         return found
+    finally:
+        with _SORT_STATE_LOCK:
+            _SORT_INFLIGHT.pop(flight_key, None)
+        done.set()
 
 
 def index_bytes(table: MemoryTable) -> int:
@@ -225,8 +271,43 @@ def _filter_test(table: MemoryTable, item: Filter) -> RowTest:
     value = item.value or ""
     if item.op == "contains":
         needle = value.casefold()
-        return lambda index: needle in (table.text(index, number) or "").casefold()
+
+        def contains(index: int) -> bool:
+            text = table.text(index, number)
+            return text is not None and needle in text.casefold()
+
+        return contains
     wanted = table.operand_key(number, value)
+    if item.op in ("eq", "ne") and getattr(table.columns[number], "list", False):
+        list_keys_fn = getattr(table, "list_keys", None)
+        if callable(list_keys_fn):
+            get_list_keys = cast(
+                "Callable[[int, int], Sequence[SortKey] | None]",
+                list_keys_fn,
+            )
+
+            def list_test(index: int) -> bool:
+                if table.is_null(index, number):
+                    return False
+                elements = get_list_keys(index, number)
+                if elements is None:
+                    return False
+                matched = False
+                for key in elements:
+                    if key == NULL_KEY:
+                        continue
+                    if (
+                        key[0] == 1
+                        and wanted[0] == 1
+                        and (type(key[1]) is bool) != (type(wanted[1]) is bool)
+                    ):
+                        continue
+                    if key == wanted:
+                        matched = True
+                        break
+                return matched if item.op == "eq" else not matched
+
+            return list_test
     compare = _COMPARISONS[item.op]
 
     def test(index: int) -> bool:
@@ -235,6 +316,13 @@ def _filter_test(table: MemoryTable, item: Filter) -> RowTest:
         # that do not compare with each other are not equal and order by their rank.
         if key == NULL_KEY:
             return False
+        if (
+            item.op in ("eq", "ne")
+            and key[0] == 1
+            and wanted[0] == 1
+            and (type(key[1]) is bool) != (type(wanted[1]) is bool)
+        ):
+            return item.op == "ne"
         try:
             return compare(key, wanted)
         except TypeError:
@@ -244,10 +332,12 @@ def _filter_test(table: MemoryTable, item: Filter) -> RowTest:
 
 
 def _search_test(table: MemoryTable, q: str) -> tuple[RowTest, tuple[str, ...]]:
-    """A search reads the text fields only, and says which it read."""
+    """A search reads every searchable scalar or list field, and says which it read."""
 
     needle = q.casefold()
-    columns = [number for number, column in enumerate(table.columns) if column.type == "text"]
+    columns = [
+        number for number, column in enumerate(table.columns) if column.type in _SEARCHABLE_TYPES
+    ]
 
     def test(index: int) -> bool:
         for number in columns:
@@ -268,12 +358,23 @@ class Scan:
     examined: int
 
 
-def scan(table: MemoryTable, tests: Sequence[RowTest], budget: Budget, *, descending: bool) -> Scan:
+def scan(
+    table: MemoryTable,
+    tests: Sequence[RowTest],
+    budget: Budget,
+    *,
+    descending: bool,
+    row_subset: Sequence[int] | None = None,
+) -> Scan:
     """Visit the rows in file order, or its reverse, keeping those every test passes,
     until the budget runs out."""
 
-    total = table.row_count
-    visit = range(total - 1, -1, -1) if descending else range(total)
+    if row_subset is not None:
+        total = len(row_subset)
+        visit: Sequence[int] = _Reversed(row_subset) if descending else row_subset
+    else:
+        total = table.row_count
+        visit = range(total - 1, -1, -1) if descending else range(total)
     if not tests:
         return Scan(matches=visit, complete=True, examined=total)
     matches: list[int] = []
@@ -443,7 +544,13 @@ def _next_after(
     return token if token is not None else positional_cursor(end, table.generation)
 
 
-def page(table: MemoryTable, query: TableQuery, budget: Budget) -> TablePage:
+def page(
+    table: MemoryTable,
+    query: TableQuery,
+    budget: Budget,
+    *,
+    row_subset: Sequence[int] | None = None,
+) -> TablePage:
     """One page of a memory table's rows, in the collection envelope."""
 
     tests: list[RowTest] = [_filter_test(table, item) for item in query.filters]
@@ -455,7 +562,13 @@ def page(table: MemoryTable, query: TableQuery, budget: Budget) -> TablePage:
     limit = page_row_limit(query.limit, table.cells_per_row(columns))
     # A query with no sort is in file order, so its scan visits rows in that order and
     # what it finds before the budget runs out is a prefix of the answer.
-    found = scan(table, tests, budget, descending=query.sort is None and query.order == "desc")
+    found = scan(
+        table,
+        tests,
+        budget,
+        descending=query.sort is None and query.order == "desc",
+        row_subset=row_subset,
+    )
     count_complete = found.complete and not table.rows_cut
     examined = None if found.complete else found.examined
     ordering = _ordered(table, query, found.matches, budget) if found.complete else None

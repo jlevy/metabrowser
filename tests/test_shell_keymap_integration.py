@@ -168,12 +168,12 @@ def test_the_view_tab_letters_follow_only_a_committed_bar() -> None:
     """
 
     render = _function_source(_read_app_js(), "renderFile")
-    commit_start = render.index("stagedPluginLifecycle.commit(() => {")
+    commit_start = render.index("staged.commit({")
     commit_end = render.index("})", commit_start)
     commit = render[commit_start:commit_end]
-    replaced = commit.index("preview.replaceChildren(...replacementNodes);")
+    after = commit.index("onAfterCommit: () => {")
     committed = commit.index("shellKeymap?.commitViewTabs(shellKeymap.committedBar());")
-    assert replaced < committed < commit.index("finishRetainedPullPage();")
+    assert after < committed < commit.index("finishRetainedPullPage();")
     assert render.count("commitViewTabs") == 1
     assert "shellKeymap" not in render[:commit_start]
     assert "stagedPluginDisposers.push" not in render

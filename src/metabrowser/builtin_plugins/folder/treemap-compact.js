@@ -25,11 +25,13 @@ import { createCompactLayout } from "./treemap-compact-layout.js";
 import {
   createTreemapMap,
   isCompleteSnapshot,
+  peekWarmTreemapRollup,
   retainTreemap,
   TREEMAP_LOADING_HTML,
   TREEMAP_VIEW_ID,
   treemapAvailability,
   treemapRollupQuery,
+  warmTreemapRollup,
   withOuterBox,
 } from "./treemap-map.js";
 import { decodeRollupEnvelope } from "./treemap-rollup-decode.js";
@@ -61,7 +63,7 @@ function treemapFolderOf(cell) {
  * @param {TreemapPalette} palette
  * @param {FolderRollupControls} rollupControls
  * @param {{signal?: AbortSignal, hover?: import("./distribution-hover.js").DistributionHover}} options
- * @returns {{dispose: () => void, follow: (snapshot: Record<string, any> | null) => void, refresh: () => Promise<void>}}
+ * @returns {{dispose: () => void, suspend: () => void, resume: () => void, follow: (snapshot: Record<string, any> | null) => void, refresh: () => Promise<void>}}
  *   `follow` takes each answer the section's breakdown gets (null when its
  *   request failed with nothing to show), and `refresh` reads the map again
  *   once its watch has started.
@@ -70,6 +72,8 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   const path = context.path || "";
   let state = rollupControls.get();
   let disposed = false;
+  let suspended = false;
+  let needsRedrawOnResume = false;
   /** The breakdown's last answer; undefined until it has one. */
   /** @type {Record<string, any> | null | undefined} */
   let section;
@@ -82,6 +86,63 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   let lastWidth = -1;
   /** @type {ReturnType<MetabrowserPublicSdk["watchRollup"]> | null} */
   let watch = null;
+  /** @type {(() => void) | null} */
+  let cancelFullRollupWarmup = null;
+  /** @type {boolean | null} */
+  let warmedIgnoredState = null;
+
+  function scheduleFullRollupWarmup() {
+    if (
+      disposed ||
+      suspended ||
+      typeof mb.fetchRollup !== "function" ||
+      !isCompleteSnapshot(envelope) ||
+      !envelope?.node
+    ) {
+      return;
+    }
+    const targetIgnored = state.includeIgnored;
+    if (peekWarmTreemapRollup(mb, path, targetIgnored) !== null) {
+      warmedIgnoredState = targetIgnored;
+      return;
+    }
+    if (warmedIgnoredState === targetIgnored) {
+      return;
+    }
+    warmedIgnoredState = targetIgnored;
+    cancelFullRollupWarmup?.();
+    cancelFullRollupWarmup = null;
+    const run = (/** @type {{signal?: AbortSignal}} */ ctx) => {
+      cancelFullRollupWarmup = null;
+      if (disposed || suspended || ctx?.signal?.aborted) {
+        if (warmedIgnoredState === targetIgnored) {
+          warmedIgnoredState = null;
+        }
+        return;
+      }
+      return warmTreemapRollup(mb, path, targetIgnored, { signal: ctx?.signal });
+    };
+    const warmup = /** @type {any} */ (mb)?.warmup;
+    if (warmup && typeof warmup.registerWarmup === "function") {
+      try {
+        cancelFullRollupWarmup = warmup.registerWarmup("T2", `treemap:full-rollup:${path}`, run, {
+          scope: `route:/view/${path}`,
+        });
+        return;
+      } catch {
+        // Fall back to `mb.whenIdle` below.
+      }
+    }
+    if (typeof mb.whenIdle === "function") {
+      try {
+        cancelFullRollupWarmup = mb.whenIdle(() => {
+          void run({});
+        });
+      } catch {
+        cancelFullRollupWarmup = null;
+      }
+    }
+  }
 
   container.classList.add("tm-compact");
   const viewport = document.createElement("div");
@@ -122,7 +183,7 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
     watch = mb.watchRollup(
       path,
       {
-        active: () => mb.viewState.isActive(activeContainer),
+        active: () => !suspended && mb.viewState.isActive(activeContainer),
         ...treemapRollupQuery(),
         encoding: "compact",
         /** @param {unknown} error */
@@ -151,6 +212,7 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
         status.textContent = "";
         status.className = "";
         relayout();
+        scheduleFullRollupWarmup();
       },
     );
   }
@@ -171,6 +233,10 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
 
   function relayout() {
     if (disposed) {
+      return;
+    }
+    if (suspended) {
+      needsRedrawOnResume = true;
       return;
     }
     const presentation = sectionPresentation();
@@ -204,12 +270,20 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
 
   const unsubscribeControls = rollupControls.subscribe((next) => {
     if (next.metric !== state.metric || next.includeIgnored !== state.includeIgnored) {
+      const ignoredChanged = next.includeIgnored !== state.includeIgnored;
       state = next;
-      relayout();
+      if (suspended) {
+        needsRedrawOnResume = true;
+      } else {
+        relayout();
+        if (ignoredChanged) {
+          scheduleFullRollupWarmup();
+        }
+      }
     }
   });
   const unsubscribeActive = mb.viewState.subscribeActive(activeContainer, (active) => {
-    if (active && watch?.stale()) {
+    if (active && !suspended && watch?.stale()) {
       void watch.refresh();
     }
   });
@@ -217,6 +291,9 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   const resizeObserver =
     typeof ResizeObserver !== "undefined"
       ? new ResizeObserver(() => {
+          if (suspended) {
+            return;
+          }
           const width = viewport.clientWidth;
           if (width !== lastWidth) {
             lastWidth = width;
@@ -229,11 +306,58 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   const abort = () => dispose();
   options.signal?.addEventListener("abort", abort, { once: true });
 
+  function suspend() {
+    if (disposed || suspended) {
+      return;
+    }
+    suspended = true;
+    if (cancelFullRollupWarmup) {
+      cancelFullRollupWarmup();
+      cancelFullRollupWarmup = null;
+      warmedIgnoredState = null;
+    }
+    resizeObserver?.disconnect();
+    backgroundLayout?.cancel();
+    map.suspend();
+    mb.tooltip.hide(container);
+  }
+
+  function resume() {
+    if (disposed || !suspended) {
+      return;
+    }
+    suspended = false;
+    resizeObserver?.observe(viewport);
+    const mapNeedsRedraw = map.resume({ redraw: false });
+    const widthChanged = viewport.clientWidth !== lastWidth;
+    const shouldRelayout = needsRedrawOnResume || mapNeedsRedraw || widthChanged;
+    needsRedrawOnResume = false;
+    if (shouldRelayout) {
+      relayout();
+    }
+    if (mb.viewState.isActive(activeContainer) && watch?.stale()) {
+      void watch.refresh();
+    }
+    if (
+      isCompleteSnapshot(envelope) &&
+      envelope?.node &&
+      peekWarmTreemapRollup(mb, path, state.includeIgnored) === null
+    ) {
+      if (warmedIgnoredState === state.includeIgnored && !cancelFullRollupWarmup) {
+        warmedIgnoredState = null;
+      }
+      scheduleFullRollupWarmup();
+    }
+  }
+
   function dispose() {
     if (disposed) {
       return;
     }
     disposed = true;
+    suspended = false;
+    cancelFullRollupWarmup?.();
+    cancelFullRollupWarmup = null;
     options.signal?.removeEventListener("abort", abort);
     resizeObserver?.disconnect();
     watch?.dispose();
@@ -245,6 +369,8 @@ export function mountCompactTreemap(container, context, mb, palette, rollupContr
   }
   return Object.freeze({
     dispose,
+    suspend,
+    resume,
     /** @param {Record<string, any> | null} snapshot */
     follow(snapshot) {
       if (

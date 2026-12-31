@@ -1,6 +1,5 @@
-// A GitHub issue's page at `/issue/<n>`: header, sticky scroll bar, unified conversation
-// and timeline, inert KPress Markdown + Mermaid diagrams, and responsive 15 rem right-hand
-// metadata rail.
+// A GitHub issue's page at `/issue/<n>`: header, unified conversation and timeline, inert
+// KPress Markdown + Mermaid diagrams, and responsive 15 rem right-hand metadata rail.
 //
 // Built strictly from `GET /api/plugin/github/issue?number=<n>`, `POST issue-refresh`,
 // `GET issue-markdown`, and `POST issue-timeline`, sharing all primitives with `pull-page.js`
@@ -25,6 +24,7 @@ import {
   shouldPauseRefreshWatch,
   unavailableText,
 } from "./copy.js";
+import { createDetailCommentAnchor, scrollToConversationTarget } from "./entity-presentation.js";
 import {
   actionText,
   actorSentence,
@@ -36,6 +36,7 @@ import {
   h,
   holdLiftText,
   issueStateBadge,
+  issueTypeBadge,
   knownLabels,
   labelChip,
   notice,
@@ -50,7 +51,6 @@ import {
   safeInternalHref,
   showNote,
   statusLine,
-  stickyHeaderBar,
   titleHeading,
 } from "./github-ui.js";
 import {
@@ -116,6 +116,396 @@ const renderedCache = sharedRenderedTextCache;
 let kpressStylesSettled = false;
 /** @type {MetabrowserRepositoryLinksRuntime | null | undefined} */
 let repositoryLinksAnswer;
+
+const ISSUE_KEEP_MAX = 16;
+
+/**
+ * @typedef {{
+ *   envelope: IssueEnvelope,
+ *   etag: string | null,
+ *   verified: string | null,
+ *   fetchedAt: number,
+ *   timeline: import("./conversation-view.js").UnifiedTimelineProjection | null,
+ *   timelineRevision?: string | null,
+ * }} KeptIssueEntry
+ */
+
+/**
+ * Bounded LRU keep of recently prefetched or viewed issue envelopes and cached timelines,
+ * cleared automatically whenever `mb.savedGitHubData` resets so clicking a warmed issue
+ * renders frame 0 with 0 post-click fetches.
+ *
+ * @param {{max?: number}} [options]
+ */
+export function createIssueKeep(options = {}) {
+  const max = options.max ?? ISSUE_KEEP_MAX;
+  /** @type {Map<number, KeptIssueEntry>} */
+  const entries = new Map();
+  /** @type {WeakSet<object>} */
+  const boundSavedData = new WeakSet();
+  let gen = 0;
+
+  /** @param {number} number */
+  function get(number) {
+    const entry = entries.get(number);
+    if (entry === undefined) {
+      return undefined;
+    }
+    entries.delete(number);
+    entries.set(number, entry);
+    return entry;
+  }
+
+  /** @param {number} number @param {KeptIssueEntry} entry */
+  function set(number, entry) {
+    if (entries.has(number)) {
+      entries.delete(number);
+    }
+    entries.set(number, entry);
+    while (entries.size > max) {
+      const oldest = entries.keys().next().value;
+      if (oldest === undefined) {
+        break;
+      }
+      entries.delete(oldest);
+    }
+  }
+
+  /**
+   * @param {number} number
+   * @param {string} revision
+   * @param {import("./conversation-view.js").UnifiedTimelineProjection} projection
+   */
+  function setTimeline(number, revision, projection) {
+    const entry = entries.get(number);
+    if (entry !== undefined && entry.envelope.record_revision === revision) {
+      entries.set(number, { ...entry, timeline: projection, timelineRevision: revision });
+    }
+  }
+
+  /** @param {number} number */
+  function del(number) {
+    entries.delete(number);
+  }
+
+  function clear() {
+    gen += 1;
+    entries.clear();
+  }
+
+  /** @param {Pick<MetabrowserSavedGitHubData, "subscribe"> | null | undefined} savedData */
+  function bindSavedData(savedData) {
+    if (!savedData || typeof savedData.subscribe !== "function" || boundSavedData.has(savedData)) {
+      return;
+    }
+    boundSavedData.add(savedData);
+    savedData.subscribe(() => {
+      clear();
+    });
+  }
+
+  return Object.freeze({
+    get,
+    set,
+    setTimeline,
+    delete: del,
+    clear,
+    bindSavedData,
+    generation: () => gen,
+    size: () => entries.size,
+  });
+}
+
+export const issueKeep = createIssueKeep({ max: ISSUE_KEEP_MAX });
+
+/**
+ * @typedef {{
+ *   status: number,
+ *   etag: string | null,
+ *   verified: string | null,
+ *   body: IssueEnvelope,
+ * }} JoinedIssueResponse
+ */
+
+/** @type {Map<number, {promise: Promise<KeptIssueEntry | null>, envelopePromise: Promise<JoinedIssueResponse | null>, controller: AbortController, askers: number, generation: number}>} */
+const inflightIssuePrefetches = new Map();
+
+/**
+ * Join an in-flight `prefetchIssueBundle` GET for *number* if active for the current
+ * `issueKeep` generation, preserving its ref-count until the envelope resolves or *signal* aborts.
+ * Returns `null` synchronously when no matching prefetch is in flight so callers avoid adding
+ * an unnecessary microtask before starting a fresh fetch.
+ *
+ * @param {number} number
+ * @param {AbortSignal | undefined} signal
+ * @returns {Promise<JoinedIssueResponse | null> | null}
+ */
+function joinInflightIssue(number, signal) {
+  const active = inflightIssuePrefetches.get(number);
+  if (
+    active === undefined ||
+    active.generation !== issueKeep.generation() ||
+    active.controller.signal.aborted
+  ) {
+    return null;
+  }
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException("The issue read was cancelled.", "AbortError"));
+  }
+  active.askers += 1;
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const detach = () => {
+      if (done) {
+        return;
+      }
+      done = true;
+      active.askers -= 1;
+      if (active.askers <= 0) {
+        active.controller.abort();
+      }
+      reject(new DOMException("The issue read was cancelled.", "AbortError"));
+    };
+    signal?.addEventListener("abort", detach, { once: true });
+    active.envelopePromise.then(
+      (result) => {
+        if (done) {
+          return;
+        }
+        done = true;
+        signal?.removeEventListener("abort", detach);
+        active.askers -= 1;
+        resolve(result);
+      },
+      () => {
+        if (done) {
+          return;
+        }
+        done = true;
+        signal?.removeEventListener("abort", detach);
+        active.askers -= 1;
+        resolve(null);
+      },
+    );
+  });
+}
+
+/**
+ * Single-flight, abortable browser-side warmer for one issue:
+ * 1) `GET /api/plugin/github/issue?number=<n>` -> `issueKeep`
+ * 2) `GET /api/plugin/github/issue-markdown?number=<n>&part=body` -> `sharedRenderedTextCache`
+ * 3) `POST /api/plugin/github/issue-timeline` (`cached_only: true`) -> `issueKeep`
+ * 4) `mb.prefetchCounterpart('/issue/<n>')`
+ *
+ * @param {number} number
+ * @param {Partial<MetabrowserPublicSdk> | null | undefined} [mb]
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<KeptIssueEntry | null>}
+ */
+export function prefetchIssueBundle(number, mb, signal) {
+  if (!Number.isSafeInteger(number) || number <= 0 || signal?.aborted) {
+    return Promise.resolve(null);
+  }
+  issueKeep.bindSavedData(mb?.savedGitHubData ?? null);
+  void mb?.prefetchCounterpart?.(`/issue/${number}`)?.catch?.(() => {});
+  const gen = issueKeep.generation();
+  const existing = issueKeep.get(number);
+  const now = Date.now();
+  const existingFresh =
+    existing !== undefined &&
+    existing.envelope.state === "current" &&
+    !existing.envelope.refreshing &&
+    now - existing.fetchedAt < existing.envelope.fresh_for_s * 1000;
+  if (existingFresh) {
+    const rawBody = issuePartText(existing.envelope.record ?? null, "body") ?? "";
+    const bodyWarm =
+      rawBody.trim() === "" ||
+      renderedCache.lookup(existing.envelope.source ?? null, "issue", number, "body", rawBody) !==
+        null;
+    const timelineWarm = !existing.envelope.record_revision || existing.timeline !== null;
+    if (bodyWarm && timelineWarm) {
+      return Promise.resolve(existing);
+    }
+  }
+  const active = inflightIssuePrefetches.get(number);
+  if (active !== undefined && active.generation === gen && !active.controller.signal.aborted) {
+    active.askers += 1;
+    const detach = () => {
+      active.askers -= 1;
+      if (active.askers <= 0) {
+        active.controller.abort();
+      }
+    };
+    signal?.addEventListener("abort", detach, { once: true });
+    return active.promise.finally(() => {
+      signal?.removeEventListener("abort", detach);
+    });
+  }
+
+  const controller = new AbortController();
+  /** @type {(value: JoinedIssueResponse | null) => void} */
+  let resolveEnvelope = () => {};
+  /** @type {Promise<JoinedIssueResponse | null>} */
+  const envelopePromise = new Promise((resolve) => {
+    resolveEnvelope = resolve;
+  });
+  const entry = {
+    promise: /** @type {Promise<KeptIssueEntry | null>} */ (Promise.resolve(null)),
+    envelopePromise,
+    controller,
+    askers: 1,
+    generation: gen,
+  };
+  const detach = () => {
+    entry.askers -= 1;
+    if (entry.askers <= 0) {
+      controller.abort();
+    }
+  };
+  signal?.addEventListener("abort", detach, { once: true });
+
+  entry.promise = (async () => {
+    try {
+      /** @type {IssueEnvelope | null} */
+      let envelope = existingFresh ? existing.envelope : null;
+      /** @type {string | null} */
+      let etag = existingFresh ? existing.etag : null;
+      /** @type {string | null} */
+      let verified = existingFresh ? existing.verified : null;
+      let fetchedAt = existingFresh ? existing.fetchedAt : now;
+      if (envelope === null) {
+        const res = await fetch(`${ISSUE_ROUTE}?number=${encodeURIComponent(String(number))}`, {
+          method: "GET",
+          signal: controller.signal,
+        });
+        if (!res.ok || controller.signal.aborted || gen !== issueKeep.generation()) {
+          resolveEnvelope(null);
+          return null;
+        }
+        const parsed = await res.json().catch(() => null);
+        if (
+          !parsed ||
+          typeof parsed !== "object" ||
+          controller.signal.aborted ||
+          gen !== issueKeep.generation()
+        ) {
+          resolveEnvelope(null);
+          return null;
+        }
+        envelope = /** @type {IssueEnvelope} */ (parsed);
+        etag = res.headers.get("etag");
+        verified = res.headers.get(VERIFIED_HEADER);
+        fetchedAt = Date.now();
+      }
+      resolveEnvelope({ status: 200, etag, verified, body: envelope });
+
+      if (envelope.record === null || envelope.is_pull_request === true) {
+        return null;
+      }
+
+      const prevTimeline =
+        existing?.timeline && existing.envelope.record_revision === envelope.record_revision
+          ? existing.timeline
+          : null;
+      /** @type {KeptIssueEntry} */
+      let kept = {
+        envelope,
+        etag,
+        verified,
+        fetchedAt,
+        timeline: prevTimeline,
+        timelineRevision: prevTimeline !== null ? (envelope.record_revision ?? null) : null,
+      };
+      if (gen === issueKeep.generation()) {
+        issueKeep.set(number, kept);
+      }
+
+      void mb?.ensureAsset?.("inert-html")?.catch?.(() => {});
+      if (mb?.repository && typeof mb.loadRepositoryLinks === "function") {
+        void mb.loadRepositoryLinks().catch(() => {});
+      }
+
+      const rawBody = issuePartText(envelope.record, "body") ?? "";
+      if (
+        !controller.signal.aborted &&
+        gen === issueKeep.generation() &&
+        rawBody.trim() !== "" &&
+        renderedCache.lookup(envelope.source ?? null, "issue", number, "body", rawBody) === null
+      ) {
+        const mdRes = await fetch(
+          `${ISSUE_MARKDOWN_ROUTE}?number=${encodeURIComponent(String(number))}&part=body`,
+          { method: "GET", signal: controller.signal },
+        ).catch(() => null);
+        if (mdRes?.ok && !controller.signal.aborted && gen === issueKeep.generation()) {
+          const rendered = await mdRes.json().catch(() => null);
+          if (rendered && typeof rendered === "object" && gen === issueKeep.generation()) {
+            renderedCache.remember(
+              envelope.source ?? null,
+              "issue",
+              number,
+              "body",
+              rawBody,
+              /** @type {Record<string, any>} */ (rendered),
+            );
+            const assets = /** @type {{assets?: unknown}} */ (rendered).assets;
+            if (assets && typeof mb?.loadKpressAssets === "function") {
+              void mb
+                .loadKpressAssets(
+                  /** @type {Parameters<MetabrowserPublicSdk["loadKpressAssets"]>[0]} */ (assets),
+                )
+                .catch(() => {});
+            }
+          }
+        }
+      }
+
+      const revision = envelope.record_revision;
+      if (
+        !controller.signal.aborted &&
+        gen === issueKeep.generation() &&
+        typeof revision === "string" &&
+        revision !== "" &&
+        kept.timeline === null
+      ) {
+        const tlRes = await fetch(ISSUE_TIMELINE_ROUTE, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Metabrowser-Same-Origin": "1",
+          },
+          body: JSON.stringify({ number, record_revision: revision, cached_only: true }),
+          signal: controller.signal,
+        }).catch(() => null);
+        if (tlRes?.ok && !controller.signal.aborted && gen === issueKeep.generation()) {
+          const tlBody = await tlRes.json().catch(() => null);
+          const projection = parseUnifiedTimelineProjection(tlBody, revision);
+          if (
+            projection !== null &&
+            projection.state !== "unavailable" &&
+            gen === issueKeep.generation()
+          ) {
+            issueKeep.setTimeline(number, revision, projection);
+            kept = { ...kept, timeline: projection, timelineRevision: revision };
+          }
+        }
+      }
+
+      return gen === issueKeep.generation() ? kept : null;
+    } catch {
+      resolveEnvelope(null);
+      return null;
+    } finally {
+      resolveEnvelope(null);
+      signal?.removeEventListener("abort", detach);
+      if (inflightIssuePrefetches.get(number) === entry) {
+        inflightIssuePrefetches.delete(number);
+      }
+    }
+  })();
+
+  inflightIssuePrefetches.set(number, entry);
+  return entry.promise;
+}
 
 /**
  * @typedef {{
@@ -345,9 +735,6 @@ export function describeIssue(envelope, page) {
       !offline &&
       !held;
     model.remedy = readAgain ?? (model.canRefresh ? "refresh" : null);
-    if (model.refreshing || envelope.state === "pending") {
-      model.freshness = "Fetching issue…";
-    }
     return model;
   }
 
@@ -513,9 +900,7 @@ export function describeIssue(envelope, page) {
   }
 
   const stamp = envelope.verified_at ?? envelope.fetched_at;
-  if (model.refreshing) {
-    model.freshness = "Refreshing…";
-  } else if (offline && stamp) {
+  if (offline && stamp) {
     model.freshness = `Offline · updated ${relativeAge(stamp, page.nowMs)}`;
   } else if (stamp) {
     model.freshness = `Updated ${relativeAge(stamp, page.nowMs)}`;
@@ -567,6 +952,8 @@ export function issuePartText(record, part) {
  * Browserless tests drive it directly.
  *
  * @param {{
+ *   savedData?: Pick<MetabrowserSavedGitHubData, "reset" | "subscribe"> | null,
+ *   keep?: ReturnType<typeof createIssueKeep> | null,
  *   request(method: "GET" | "POST", route: string, options?: {etag?: string | null, body?: unknown, signal?: AbortSignal}): Promise<{status: number, etag: string | null, body: unknown, verified?: string | null}>,
  *   schedule(callback: () => void, delayMs: number): unknown,
  *   cancel(handle: unknown): void,
@@ -579,14 +966,26 @@ export function issuePartText(record, part) {
  *   renderTimeline?(projection: import("./conversation-view.js").UnifiedTimelineProjection): void,
  *   textUnavailable?(part: string, text: string, note: string | null): void,
  * }} deps
- * @param {{number: number}} options
+ * @param {{number: number, initial?: KeptIssueEntry | null}} options
  */
 export function createIssueController(deps, options) {
   const number = options.number;
+  const seeded = options.initial ?? null;
   /** @type {IssueEnvelope | null} */
-  let envelope = null;
+  let envelope = seeded?.envelope ?? null;
   /** @type {string | null} */
-  let etag = null;
+  let etag = seeded?.etag ?? null;
+  /** @type {import("./conversation-view.js").UnifiedTimelineProjection | null} */
+  let initialTimeline =
+    seeded?.timeline &&
+    envelope?.record_revision &&
+    (seeded.timelineRevision === undefined ||
+      seeded.timelineRevision === envelope.record_revision) &&
+    seeded.timeline.state !== "unavailable"
+      ? seeded.timeline
+      : null;
+  let paused = false;
+  let dirty = false;
   let disposed = false;
   let fetching = false;
   let refreshPending = false;
@@ -620,13 +1019,16 @@ export function createIssueController(deps, options) {
   const mdDone = new Set();
   let mdInflight = 0;
   /** @type {string | null} */
-  let mdRevision = null;
+  let mdRevision = envelope?.record_revision ?? null;
 
   // The record revision whose timeline was asked for last, and when it is due again: never,
   // while that ask is on its way and once it is in.
   /** @type {string | null} */
-  let timelineRevision = null;
-  let timelineDueAt = Number.POSITIVE_INFINITY;
+  let timelineRevision = initialTimeline !== null ? (envelope?.record_revision ?? null) : null;
+  let timelineDueAt =
+    initialTimeline?.retryable && envelope !== null
+      ? deps.now() + (initialTimeline.heldMs ?? envelope.fresh_for_s * 1000)
+      : Number.POSITIVE_INFINITY;
 
   const isOnline = () => (deps.isOnline ? deps.isOnline() : true);
 
@@ -693,6 +1095,7 @@ export function createIssueController(deps, options) {
     }
     const brought = projection !== null && projection.state !== "unavailable";
     if (brought) {
+      deps.keep?.setTimeline(number, revision, projection);
       deps.renderTimeline(projection);
     }
     if (cachedOnly && !brought) {
@@ -718,7 +1121,7 @@ export function createIssueController(deps, options) {
 
   function schedulePoll() {
     clearPoll();
-    if (disposed || inflight !== null || fetching || !deps.isVisible()) {
+    if (disposed || paused || inflight !== null || fetching || !deps.isVisible()) {
       return;
     }
     // An ask on its way answers with what a read would, so no poll runs beside it; only
@@ -765,6 +1168,7 @@ export function createIssueController(deps, options) {
    */
   function askWhenDue() {
     if (
+      paused ||
       envelope === null ||
       envelope.refreshing ||
       fetching ||
@@ -809,7 +1213,7 @@ export function createIssueController(deps, options) {
   }
 
   async function poll() {
-    if (disposed || fetching) {
+    if (disposed || paused || fetching) {
       return;
     }
     clearPoll();
@@ -821,7 +1225,7 @@ export function createIssueController(deps, options) {
         etag,
         signal: ac.signal,
       });
-      if (disposed || ac.signal.aborted) {
+      if (disposed || paused || ac.signal.aborted) {
         return;
       }
       if (res.status === 304 && envelope !== null) {
@@ -834,6 +1238,19 @@ export function createIssueController(deps, options) {
             verified_at: found[2],
           };
         }
+        if (envelope.record !== null && deps.savedData) {
+          const prev = deps.keep?.get(number);
+          deps.keep?.set(number, {
+            envelope,
+            etag,
+            verified: res.verified ?? null,
+            fetchedAt: deps.now(),
+            timeline:
+              prev?.timeline && prev.envelope.record_revision === envelope.record_revision
+                ? prev.timeline
+                : null,
+          });
+        }
         error = null;
         errorFromRefresh = false;
         if (!askWhenDue()) {
@@ -845,6 +1262,19 @@ export function createIssueController(deps, options) {
         const next = /** @type {IssueEnvelope} */ (res.body);
         accept(next);
         etag = res.etag;
+        if (next.record !== null && next.is_pull_request !== true && deps.savedData) {
+          const prev = deps.keep?.get(number);
+          deps.keep?.set(number, {
+            envelope: next,
+            etag,
+            verified: res.verified ?? null,
+            fetchedAt: deps.now(),
+            timeline:
+              prev?.timeline && prev.envelope.record_revision === next.record_revision
+                ? prev.timeline
+                : null,
+          });
+        }
         if (!next.refreshing) {
           refreshPending = false;
           readerRefresh = false;
@@ -944,6 +1374,19 @@ export function createIssueController(deps, options) {
               : returnedIssue;
           accept(merged);
           etag = null;
+          if (merged.record !== null && merged.is_pull_request !== true && deps.savedData) {
+            const prev = deps.keep?.get(number);
+            deps.keep?.set(number, {
+              envelope: merged,
+              etag: null,
+              verified: null,
+              fetchedAt: deps.now(),
+              timeline:
+                prev?.timeline && prev.envelope.record_revision === merged.record_revision
+                  ? prev.timeline
+                  : null,
+            });
+          }
           // As a read's answer, it leaves no earlier read failure beside the issue it brought.
           error = null;
           errorFromRefresh = false;
@@ -966,7 +1409,12 @@ export function createIssueController(deps, options) {
         paint();
       }
     } finally {
-      schedulePoll();
+      if (dirty && !paused && !disposed && !fetching && deps.isVisible()) {
+        dirty = false;
+        void poll();
+      } else {
+        schedulePoll();
+      }
     }
   }
 
@@ -1037,11 +1485,105 @@ export function createIssueController(deps, options) {
     pumpMarkdown();
   }
 
-  /** Read the issue from the start: the page opens, or its reader retries a read that failed. */
-  function start() {
+  /**
+   * The repository's saved GitHub data was cleared: drop conditional tags, cancel any
+   * in-flight read, and re-poll an active page (or mark a paused page dirty for resume).
+   */
+  function savedDataCleared() {
+    if (disposed) {
+      return;
+    }
+    deps.keep?.clear();
+    clearPoll();
+    clearAsk();
+    inflight?.abort();
+    inflight = null;
+    etag = null;
+    askedAt = null;
+    labelsAsked = false;
+    unanswered = 0;
+    timelineRevision = null;
+    timelineDueAt = Number.POSITIVE_INFINITY;
+    if (paused || fetching) {
+      dirty = true;
+      return;
+    }
+    void poll();
+  }
+
+  const unsubscribeSavedData = deps.savedData?.subscribe(savedDataCleared) ?? (() => {});
+
+  function isStaleByClock() {
+    if (envelope === null) {
+      return true;
+    }
+    const stamp = envelope.verified_at ?? envelope.fetched_at;
+    if (typeof stamp !== "string" || stamp.length === 0) {
+      return false;
+    }
+    const parsed = Date.parse(stamp);
+    if (!Number.isFinite(parsed)) {
+      return false;
+    }
+    return deps.now() - parsed >= envelope.fresh_for_s * 1000;
+  }
+
+  function pause() {
+    if (disposed || paused) {
+      return;
+    }
+    paused = true;
+    clearPoll();
+    clearAsk();
+    inflight?.abort();
+    inflight = null;
+  }
+
+  function resume() {
+    if (disposed || !paused) {
+      return;
+    }
+    paused = false;
+    const needsPoll =
+      dirty ||
+      envelope === null ||
+      envelope.state !== "current" ||
+      envelope.refreshing ||
+      refreshPending ||
+      unanswered > 0 ||
+      isStaleByClock();
+    dirty = false;
+    if (needsPoll && deps.isVisible() && !fetching) {
+      void poll();
+    } else {
+      schedulePoll();
+    }
+  }
+
+  /**
+   * Read the issue from the start: the page opens, or its reader retries a read that failed.
+   *
+   * @param {{skipIfFresh?: boolean}} [startOpts]
+   */
+  function start(startOpts = {}) {
     error = null;
     errorFromRefresh = false;
+    if (initialTimeline !== null) {
+      const cachedTimeline = initialTimeline;
+      initialTimeline = null;
+      deps.renderTimeline?.(cachedTimeline);
+    }
     paint();
+    if (
+      startOpts.skipIfFresh === true &&
+      envelope !== null &&
+      envelope.state === "current" &&
+      !envelope.refreshing &&
+      !isStaleByClock()
+    ) {
+      schedulePoll();
+      return;
+    }
     void poll();
   }
 
@@ -1050,7 +1592,7 @@ export function createIssueController(deps, options) {
   }
 
   function onVisibility() {
-    if (!disposed && deps.isVisible()) {
+    if (!disposed && !paused && deps.isVisible()) {
       if (!fetching) {
         void poll();
       }
@@ -1061,7 +1603,7 @@ export function createIssueController(deps, options) {
 
   /** The browser's network or Work offline changed: online wakes asks and events; offline cancels pending asks. */
   function onConnectivityChange() {
-    if (disposed) {
+    if (disposed || paused) {
       return;
     }
     if (isOnline()) {
@@ -1081,7 +1623,11 @@ export function createIssueController(deps, options) {
   }
 
   function dispose() {
+    if (disposed) {
+      return;
+    }
     disposed = true;
+    unsubscribeSavedData();
     inflight?.abort();
     inflight = null;
     clearPoll();
@@ -1092,6 +1638,8 @@ export function createIssueController(deps, options) {
     start,
     poll,
     refresh,
+    pause,
+    resume,
     requestMarkdown,
     onVisibility,
     onConnectivityChange,
@@ -1152,45 +1700,63 @@ export function mountIssuePage(container, ctx, mb) {
   const number = typeof ctx.number === "number" ? ctx.number : 0;
   const listening = new AbortController();
   const { signal } = listening;
+  let sessionAbort = new AbortController();
+  let suspended = false;
+  let disposed = false;
 
   container.classList.add("github-pull", "github-issue-page");
   const {
     header,
-    opened: openedRow,
     meta,
     labels: { row: labelsRow, list: labelList },
     status: statusRow,
+    comments: commentsRow,
   } = pageHeaderParts();
-  const { row: stateRow, details: stateDetails } = meta;
+  const { row: stateRow, primary: statePrimary, details: stateDetails } = meta;
+  const metaStrut = rowStrut();
 
   const eyebrow = detailEyebrow({ entity: "issue", mb, signal });
   const counterpartCorner = h("span", { class: "view-header-end", "data-counterpart": "" });
   // One title-row wrapper for the page's lifetime so header repaints update children in place
   // without detaching `counterpartCorner` (dropping focus or closing its menu), matching `pull-page.js`.
   const titleRow = h("div", { class: "github-pull-title-row" });
-  const stickySlot = h("div", { class: "github-sticky-slot" });
   const body = h("div", { class: "github-pull-body github-detail-main page-reading-column" });
   const railSlot = h("div", { class: "github-rail-slot page-reading-column", hidden: "" });
   const layout = h("div", { class: "github-detail-layout" }, [body, railSlot]);
   const shell = h("div", { class: "github-detail-shell" }, [layout]);
   const live = h("span", { class: "sr-only", "aria-live": "polite" });
+  const refreshProgress =
+    typeof mb.createLoadingProgress === "function"
+      ? mb.createLoadingProgress("updating", "Refreshing issue")
+      : null;
 
-  container.replaceChildren(eyebrow.element, stickySlot, header, shell, live);
+  container.replaceChildren(eyebrow.element, header, shell, live);
 
   /** @type {IssueModel | null} */
   let shown = null;
   /** @type {import("./conversation-view.js").UnifiedTimelineProjection | null} */
   let timelineProjection = null;
-  /** @type {ReturnType<typeof stickyHeaderBar> | null} */
-  let sticky = null;
   let redirected = false;
   let settledReady = false;
+  const pageWarmup = /** @type {{
+    resumeWhenIdle?: () => void,
+    generation?: () => number,
+  } | null | undefined} */ (/** @type {any} */ (mb)?.warmup);
+  const mountWarmupGen = pageWarmup?.generation?.();
   /** @type {() => void} */
   let resolveReady = () => {};
   const ready = new Promise((resolve) => {
     resolveReady = () => {
       if (!settledReady) {
         settledReady = true;
+        if (
+          typeof pageWarmup?.resumeWhenIdle === "function" &&
+          (mountWarmupGen === undefined ||
+            typeof pageWarmup?.generation !== "function" ||
+            pageWarmup.generation() === mountWarmupGen)
+        ) {
+          pageWarmup.resumeWhenIdle();
+        }
         resolve(undefined);
       }
     };
@@ -1215,7 +1781,7 @@ export function mountIssuePage(container, ctx, mb) {
 
   /** @type {Map<string, HTMLElement>} */
   const textSlots = new Map();
-  /** @type {Map<Element, {dispose(): void}>} */
+  /** @type {Map<Element, {article: HTMLElement, suspend(): void, resume(): void, dispose(): void}>} */
   const textDiagrams = new Map();
   /** @type {Map<Element, Element>} */
   const textPreviews = new Map();
@@ -1235,8 +1801,6 @@ export function mountIssuePage(container, ctx, mb) {
   const inertReady = Promise.all([mb.ensureAsset("inert-html"), repositoryLinksReady])
     .then(() => window.MetabrowserInertHtml ?? null)
     .catch(() => null);
-
-  const pane = /** @type {HTMLElement | null} */ (container.closest("[data-kpress-viewport]"));
 
   /**
    * Look up a cached catalog summary for *number* so cold open paints the real title
@@ -1278,7 +1842,7 @@ export function mountIssuePage(container, ctx, mb) {
     const hashIdx = safe.indexOf("#");
     if (hashIdx >= 0 && safe.slice(0, hashIdx) === window.location.pathname) {
       window.history?.pushState?.(window.history.state, "", safe);
-      scrollToCommentFragment(body, mb, signal);
+      scrollToCommentFragment(body, mb, sessionAbort.signal);
       return;
     }
     if (typeof mb.navigation?.openRoute === "function") {
@@ -1291,7 +1855,13 @@ export function mountIssuePage(container, ctx, mb) {
   /** @param {string} anchorId */
   function onCommentAnchorClick(anchorId) {
     window.history?.replaceState?.(window.history.state, "", `#${anchorId}`);
-    scrollToCommentFragment(body, mb, signal);
+    scrollToCommentFragment(body, mb, sessionAbort.signal);
+  }
+
+  function scrollToIssueConversation() {
+    const firstComment =
+      body.querySelector('[id^="issuecomment-"]') ?? body.firstElementChild ?? body;
+    scrollToConversationTarget(firstComment);
   }
 
   /** @param {Parameters<MetabrowserPublicSdk["loadKpressAssets"]>[0]} assets */
@@ -1343,9 +1913,20 @@ export function mountIssuePage(container, ctx, mb) {
       return;
     }
     let gone = false;
-    /** @type {{dispose(): void} | null} */
+    /** @type {{dispose(): void, suspend?: () => void, resume?: () => void} | null} */
     let drawn = null;
     textDiagrams.set(slot, {
+      article,
+      suspend() {
+        if (!gone) {
+          drawn?.suspend?.();
+        }
+      },
+      resume() {
+        if (!gone) {
+          drawn?.resume?.();
+        }
+      },
       dispose() {
         gone = true;
         drawn?.dispose();
@@ -1356,7 +1937,13 @@ export function mountIssuePage(container, ctx, mb) {
       .load("markdown")
       .then((markdown) => {
         if (!gone && !signal.aborted) {
-          drawn = markdown.drawDiagrams(article, { isolated: true });
+          drawn =
+            /** @type {{dispose(): void, suspend?: () => void, resume?: () => void} | null} */ (
+              markdown.drawDiagrams(article, { isolated: true })
+            );
+          if (suspended) {
+            drawn?.suspend?.();
+          }
         }
       })
       .catch(() => {});
@@ -1462,6 +2049,32 @@ export function mountIssuePage(container, ctx, mb) {
     return end;
   }
 
+  /**
+   * Breathe the existing factual age line while a refresh runs, or mount the delayed
+   * neutral spinner in the note slot when no age exists yet.
+   *
+   * @param {IssueModel} model
+   */
+  function paintRefreshing(model) {
+    const busy = model.issue !== null && model.refreshing && !model.failureHold;
+    const hasAge = busy && model.freshness !== null;
+    meta.line.classList.toggle("mb-refreshing", hasAge);
+    if (hasAge) {
+      meta.line.setAttribute("aria-busy", "true");
+    } else {
+      meta.line.removeAttribute("aria-busy");
+    }
+    if (busy && !hasAge && refreshProgress !== null) {
+      meta.note.hidden = false;
+      meta.sep.hidden = false;
+      if (refreshProgress.parentNode !== meta.note) {
+        meta.note.append(refreshProgress);
+      }
+    } else {
+      refreshProgress?.remove();
+    }
+  }
+
   /** @param {IssueModel} model */
   function paintHeader(model) {
     const repo = repoNameFromSource(model.source);
@@ -1489,6 +2102,9 @@ export function mountIssuePage(container, ctx, mb) {
         "cold",
         seed?.state ?? null,
         seed?.title ?? null,
+        model.status,
+        model.hasIssuesEnabled,
+        model.isPullRequest,
         model.remedy,
         model.failure,
         model.message,
@@ -1515,17 +2131,27 @@ export function mountIssuePage(container, ctx, mb) {
         statusLine.failed(statusRow, Boolean(model.failure));
         statusRow.hidden = !msgText && model.remedy === null;
         showNote(meta, model.freshness, { sized: false, after: false });
+        placeChildren(stateDetails, []);
+        stateDetails.hidden = true;
+        statePrimary.hidden = true;
+        placeChildren(statePrimary, [stateDetails]);
+        placeChildren(stateRow, [meta.lead, metaStrut]);
         placeChildren(titleRow, [heading, counterpartCorner]);
         /** @type {HTMLElement[]} */
-        const parts = [titleRow];
+        const parts = [titleRow, stateRow];
         if (seed !== null) {
-          placeChildren(openedRow, [
-            issueStateBadge(seed.state, ISSUE_STATES[seed.state].label),
-            rowStrut(),
-          ]);
-          parts.push(openedRow);
+          placeChildren(labelList, [issueStateBadge(seed.state, ISSUE_STATES[seed.state].label)]);
+          placeChildren(commentsRow, []);
+          parts.push(labelsRow, commentsRow);
+        } else if (
+          model.status !== "unavailable" &&
+          model.hasIssuesEnabled &&
+          !model.isPullRequest
+        ) {
+          placeChildren(labelList, []);
+          placeChildren(commentsRow, []);
+          parts.push(labelsRow, commentsRow);
         }
-        parts.push(stateRow);
         if (!statusRow.hidden) {
           parts.push(statusRow);
         }
@@ -1533,6 +2159,7 @@ export function mountIssuePage(container, ctx, mb) {
       } else {
         showNote(meta, model.freshness, { sized: false, after: false });
       }
+      paintRefreshing(model);
       return;
     }
 
@@ -1541,6 +2168,7 @@ export function mountIssuePage(container, ctx, mb) {
       sized: !model.failureHold,
       after: true,
     });
+    paintRefreshing(model);
     retellAges(mb, header);
 
     const headerKey = JSON.stringify([
@@ -1554,6 +2182,7 @@ export function mountIssuePage(container, ctx, mb) {
       issue.updatedAt,
       issue.closedAt,
       issue.commentsCount,
+      issue.issueType,
       issue.labels,
       model.remedy,
       model.failureHold,
@@ -1571,66 +2200,49 @@ export function mountIssuePage(container, ctx, mb) {
       issue.number,
     );
 
-    const commentTotal = mb.formatInteger(issue.commentsCount);
-    const subtitle = `${commentTotal} ${issue.commentsCount === 1 ? "comment" : "comments"}`;
-    if (sticky === null) {
-      sticky = stickyHeaderBar({
-        headerEl: header,
-        paneEl: pane,
-        stateIcon: issueStateIcon(issue.displayState, { named: false }),
-        titleNodes: mb.titleNodes(issue.title),
-        number: issue.number,
-        subtitle,
-        signal,
-      });
-      stickySlot.replaceChildren(sticky.element);
-    } else {
-      sticky.update({
-        stateIcon: issueStateIcon(issue.displayState, { named: false }),
-        titleNodes: mb.titleNodes(issue.title),
-        number: issue.number,
-        subtitle,
-      });
-    }
-
+    // Tier 2: `<avatar> author opened 2d ago [· updated/closed ...]`
+    // Comments live on their own dark-font row (`commentsRow`) below badges/labels (`mb-2zzb`).
+    const commentLink = createDetailCommentAnchor(issue.commentsCount, {
+      doc: document,
+      mb,
+      href: `/issue/${issue.number}#conversation`,
+      onActivate: scrollToIssueConversation,
+      signal,
+    });
     /** @type {Array<Node | string>} */
     const ages = [];
     if (issue.createdAt) {
-      ages.push("opened ", pullAge(mb, issue.createdAt));
+      placeChildren(stateDetails, [
+        authorLabel(mb, issue.author, issue.avatar, "", { loading: "eager" }),
+      ]);
+      ages.push(" opened ", pullAge(mb, issue.createdAt));
+    } else {
+      placeChildren(
+        stateDetails,
+        actorSentence(
+          [{ login: issue.author, avatar: issue.avatar }],
+          (actor) => authorLabel(mb, actor.login, actor.avatar, "", { loading: "eager" }),
+          actionText("opened this issue", true),
+        ),
+      );
     }
     if (issue.closedAt) {
-      if (ages.length > 0) {
-        ages.push(" · ");
-      }
-      ages.push("closed ", pullAge(mb, issue.closedAt));
+      ages.push(" · closed ", pullAge(mb, issue.closedAt));
     } else if (issue.updatedAt && issue.updatedAt !== issue.createdAt) {
-      if (ages.length > 0) {
-        ages.push(" · ");
-      }
-      ages.push("updated ", pullAge(mb, issue.updatedAt));
+      ages.push(" · updated ", pullAge(mb, issue.updatedAt));
     }
-    placeChildren(openedRow, [
+    statePrimary.hidden = false;
+    stateDetails.hidden = false;
+    placeChildren(statePrimary, [stateDetails, ...agesLine(ages)]);
+    placeChildren(stateRow, [meta.lead, metaStrut]);
+    placeChildren(commentsRow, [commentLink]);
+
+    // Tier 3: unified wrapping row of state badge, issue type (when present), and all labels.
+    placeChildren(labelList, [
       issueStateBadge(issue.displayState, issue.stateLabel),
-      agesLine(ages),
-      rowStrut(),
+      ...(issue.issueType ? [issueTypeBadge(issue.issueType)] : []),
+      ...issue.labels.map((lbl) => labelChip(lbl)),
     ]);
-
-    placeChildren(
-      stateDetails,
-      actorSentence(
-        [{ login: issue.author, avatar: issue.avatar }],
-        (actor) => authorLabel(mb, actor.login, actor.avatar, "", { loading: "eager" }),
-        actionText(
-          `opened this issue · ${commentTotal} ${issue.commentsCount === 1 ? "comment" : "comments"}`,
-          true,
-        ),
-      ),
-    );
-
-    placeChildren(
-      labelList,
-      issue.labels.map((lbl) => labelChip(lbl)),
-    );
 
     const end = remedyEnd(model.remedy, "Retry");
     const statusMsg = !model.failureHold ? (model.failure ?? model.message) : model.message;
@@ -1649,11 +2261,7 @@ export function mountIssuePage(container, ctx, mb) {
 
     placeChildren(titleRow, [heading, counterpartCorner]);
     /** @type {HTMLElement[]} */
-    const headerChildren = [titleRow, openedRow];
-    if (issue.labels.length > 0) {
-      headerChildren.push(labelsRow);
-    }
-    headerChildren.push(stateRow);
+    const headerChildren = [titleRow, stateRow, labelsRow, commentsRow];
     if (!statusRow.hidden) {
       headerChildren.push(statusRow);
     }
@@ -1865,17 +2473,34 @@ export function mountIssuePage(container, ctx, mb) {
     lastBodyTimeline = timelineProjection;
     body.replaceChildren(...cards);
     retellAges(mb, body);
-    scrollToCommentFragment(body, mb, signal);
+    scrollToCommentFragment(body, mb, sessionAbort.signal);
     paintRail(model);
   }
 
+  issueKeep.bindSavedData(mb.savedGitHubData);
+  const initialKept = issueKeep.get(number) ?? null;
+  const baseRequest = issueRequest(mb, signal);
+  const expectedIssueRoute = `${ISSUE_ROUTE}?number=${encodeURIComponent(String(number))}`;
+
   const controller = createIssueController(
     {
-      request: issueRequest(mb, signal),
+      savedData: mb.savedGitHubData,
+      keep: issueKeep,
+      request(method, route, options = {}) {
+        if (method === "GET" && route === expectedIssueRoute && !options.etag) {
+          const joined = joinInflightIssue(number, options.signal ?? signal);
+          if (joined !== null) {
+            return joined.then((result) =>
+              result !== null ? result : baseRequest(method, route, options),
+            );
+          }
+        }
+        return baseRequest(method, route, options);
+      },
       schedule: (cb, ms) => window.setTimeout(cb, ms),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),
-      isVisible: () => document.visibilityState === "visible",
+      isVisible: () => !suspended && document.visibilityState === "visible",
       isOnline: () =>
         navigator.onLine !== false &&
         /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
@@ -1909,45 +2534,104 @@ export function mountIssuePage(container, ctx, mb) {
         }
       },
     },
-    { number },
+    { number, initial: initialKept },
   );
 
-  document.addEventListener("visibilitychange", () => controller.onVisibility(), { signal });
-  const handleIssueConnectivity = () => {
-    controller.onConnectivityChange();
-  };
-  window.addEventListener("online", handleIssueConnectivity, { signal });
-  window.addEventListener("offline", handleIssueConnectivity, { signal });
-  window.addEventListener("metabrowser:connectivity", handleIssueConnectivity, { signal });
-  window.addEventListener(
-    "hashchange",
-    () => {
-      scrollToCommentFragment(body, mb, signal);
-    },
-    { signal },
-  );
+  function attachSessionListeners() {
+    const sessionSignal = sessionAbort.signal;
+    document.addEventListener("visibilitychange", () => controller.onVisibility(), {
+      signal: sessionSignal,
+    });
+    const handleIssueConnectivity = () => {
+      controller.onConnectivityChange();
+    };
+    window.addEventListener("online", handleIssueConnectivity, { signal: sessionSignal });
+    window.addEventListener("offline", handleIssueConnectivity, { signal: sessionSignal });
+    window.addEventListener("metabrowser:connectivity", handleIssueConnectivity, {
+      signal: sessionSignal,
+    });
+    window.addEventListener(
+      "hashchange",
+      () => {
+        scrollToCommentFragment(body, mb, sessionAbort.signal);
+      },
+      { signal: sessionSignal },
+    );
+  }
 
-  controller.start();
+  attachSessionListeners();
+  controller.start({ skipIfFresh: true });
+
+  function suspend() {
+    if (suspended || disposed) {
+      return;
+    }
+    suspended = true;
+    sessionAbort.abort();
+    for (const diagram of textDiagrams.values()) {
+      diagram.suspend?.();
+    }
+    controller.pause();
+  }
+
+  /** @param {{themeEpochChanged?: boolean, fontEpochChanged?: boolean, reason?: string}} [resumeCtx] */
+  function resume(resumeCtx) {
+    if (!suspended || disposed) {
+      return;
+    }
+    suspended = false;
+    sessionAbort = new AbortController();
+    attachSessionListeners();
+    retellAges(mb, header);
+    retellAges(mb, body);
+    if (resumeCtx?.themeEpochChanged) {
+      const entries = [...textDiagrams.entries()];
+      disposeAllDiagrams();
+      for (const [slot, entry] of entries) {
+        drawDiagrams(slot, entry.article);
+      }
+      if (
+        typeof body.querySelector === "function" &&
+        body.querySelector(".kpress-math-render") !== null
+      ) {
+        void mb.kpressInitMath?.(body, { force: true });
+      }
+    } else {
+      for (const diagram of textDiagrams.values()) {
+        diagram.resume?.();
+      }
+    }
+    if (typeof window !== "undefined" && window.location?.hash) {
+      scrollToCommentFragment(body, mb, sessionAbort.signal);
+    }
+    controller.resume();
+  }
 
   return {
     ready,
+    suspend,
+    resume,
     activate() {
-      scrollToCommentFragment(body, mb, signal);
+      scrollToCommentFragment(body, mb, sessionAbort.signal);
     },
     refresh() {
       controller.refresh();
     },
     cancelPending() {
       resolveReady();
+      sessionAbort.abort();
       listening.abort();
       controller.dispose();
     },
     dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
       resolveReady();
+      sessionAbort.abort();
       listening.abort();
       controller.dispose();
-      sticky?.dispose();
-      sticky = null;
       disposeAllDiagrams();
       disposeAllPreviews();
     },

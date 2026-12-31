@@ -36,6 +36,7 @@ COMPONENT_SELECTORS = frozenset(
         ".nav-metadata:has(+ .nav-metadata)",
         ".nav-metadata + .nav-metadata",
         ".nav-toolbar > .nav-metadata",
+        ".nav-metadata-band > .nav-metadata",
     }
 )
 # What a use site may still say of the line element itself, through its own role class:
@@ -282,6 +283,12 @@ def test_the_component_is_built_from_tokens() -> None:
         "min-width": "0",
         "padding-inline": "0",
         "border-bottom": "none",
+    }
+    # In the metadata band above `.tree-content`, match the scroller's reserved scrollbar
+    # gutter on the right so right-aligned totals align flush with tree sizes (`mb-fgca`).
+    band = _declarations(_rule(css, ".nav-metadata-band > .nav-metadata"))
+    assert band == {
+        "padding-inline-end": "calc(var(--pane-header-padding-x) + var(--scrollbar-width))",
     }
     assert line["flex-wrap"] == "wrap"
     # Consecutive lines are one band under one rule.

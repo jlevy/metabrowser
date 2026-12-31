@@ -131,7 +131,8 @@ const VIEW = `(() => {
   if (!pane || pane.querySelector(":scope > .preview-file-stage")) {
     return null;
   }
-  return pane.querySelector(':scope > [data-active-view="true"]');
+  const host = pane.querySelector(':scope > .preview-surface-host[data-surface-state="active"]') ?? pane;
+  return host.querySelector(':scope > [data-active-view="true"]');
 })()`;
 const BADGE_ROW = `${VIEW}?.querySelector(".kpress-prose p")`;
 // What stands for a badge: an image, or the chip an image the page does not load becomes.

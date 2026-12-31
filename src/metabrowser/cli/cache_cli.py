@@ -44,13 +44,14 @@ def _validate_selection(
     stores: Sequence[str],
     threshold: bool,
     all_entries: bool,
+    fonts_only: bool,
     apply: bool,
     admit_legacy: bool,
 ) -> None:
-    if sum((bool(sources or stores), threshold, all_entries)) != 1:
+    if sum((bool(sources or stores), threshold, all_entries, fonts_only)) != 1:
         ctx.fail(
             "--cache-clean requires one selection: --source/--store, "
-            "--older-than/--min-size, or --all"
+            "--older-than/--min-size, --fonts, or --all"
         )
     if admit_legacy and not (all_entries and apply):
         ctx.fail("--admit-legacy requires --all --apply")
@@ -90,6 +91,7 @@ def _echo_cache_report(
     output.text(f"{p.dim('Matching:')} {_metric(report['matching'])}")
     output.text(f"{p.dim('Staging:')} {_metric(report['staging'])}")
     output.text(f"{p.dim('Plugins:')} {_metric(report['plugins'])}")
+    output.text(f"{p.dim('Fonts:')} {_metric(report['fonts'])}")
     output.text(f"{p.dim('Pending cleanup:')} {_metric(report['pending_cleanup'])}")
     if cleanup is None:
         for row in report["entries"]:
@@ -142,6 +144,7 @@ def run_cache_command(
     sources: Sequence[str],
     stores: Sequence[str],
     all_entries: bool,
+    fonts_only: bool = False,
     apply: bool,
     admit_legacy: bool,
     output: OutputManager | None = None,
@@ -160,6 +163,7 @@ def run_cache_command(
                 stores=stores,
                 threshold=cutoff is not None or minimum is not None,
                 all_entries=all_entries,
+                fonts_only=fonts_only,
                 apply=apply,
                 admit_legacy=admit_legacy,
             )
@@ -170,6 +174,7 @@ def run_cache_command(
                 cutoff=cutoff,
                 min_size=minimum,
                 all_entries=all_entries,
+                fonts_only=fonts_only,
                 apply=apply,
                 admit_legacy=admit_legacy,
             )

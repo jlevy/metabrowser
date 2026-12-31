@@ -36,6 +36,9 @@ public final class ServerFleet {
     public subscript(key: String) -> (any ManagedServer)? { open[key] }
 
     public var openServers: [any ManagedServer] { Array(open.values) }
+    /// Every server still holding a child process: both open sessions and retired ones
+    /// still shutting down in the background.
+    public var allServers: [any ManagedServer] { Array(open.values) + stopping.values.map(\.server) }
     public var stoppingCount: Int { stopping.count }
     public var isEmpty: Bool { open.isEmpty && stopping.isEmpty }
 

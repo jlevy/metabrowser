@@ -52,8 +52,8 @@ safe. The mechanisms are in the documents it links: how a view is held and switc
   with its own working tree, `HEAD`, and index, and the repository’s shared branches,
   tags, and objects. It opens as a repository folder of its own.
 - **Mirror:** a repository opened by its address and read from a
-  [store](arch-repository-cache.md#repository-stores), Metabrowser’s own bare copy of it
-  in the cache, kept current from its origin.
+  [store](arch-repository-stores.md#repository-stores), Metabrowser’s own bare copy of
+  it in the cache, kept current from its origin.
 - **Working directory:** only its operating-system sense, the directory a process runs
   in.
 
@@ -442,7 +442,7 @@ today.
 
 What Metabrowser writes is in its own directories, the repository cache and the
 configuration directory
-([Cache and Configuration Directories](arch-repository-cache.md#cache-and-configuration-directories)).
+([Cache and Configuration Directories](arch-repository-stores.md#cache-and-configuration-directories)).
 
 Two reads on `main` fall short of this rule, because Git itself writes during them:
 [Known Gaps in the Read-Only Rule](arch-git.md#known-gaps-in-the-read-only-rule).
@@ -768,7 +768,7 @@ A pull request that builds a part updates its row.
 - [Source Sessions and Pins](arch-source-sessions-and-pins.md)
 - [Git Reading and History](arch-git.md)
 - [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md)
-- [Repository Cache](arch-repository-cache.md)
+- [Repository Cache](arch-repository-stores.md)
 - [Server and Content](arch-server-and-content.md)
 - [GitHub Pull Requests](arch-plugin-github.md)
 - [macOS App](arch-macos-app.md)

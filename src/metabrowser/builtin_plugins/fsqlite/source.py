@@ -33,6 +33,7 @@ from metabrowser.builtin_plugins.fsqlite.store import (
     SnapshotGone,
     StoreError,
     check_application_id,
+    read_current,
     read_marker,
     read_snapshot,
     store_generation,
@@ -40,7 +41,7 @@ from metabrowser.builtin_plugins.fsqlite.store import (
 from metabrowser.builtin_plugins.sqlite.database import Database, cached, subject_key
 from metabrowser.builtin_plugins.sqlite.source import SqliteSource, catalog_tables
 from metabrowser.capabilities import capabilities_for
-from metabrowser.plugin_api import TableHandle, TableInfo
+from metabrowser.plugin_api import SourceUnreadableError, TableHandle, TableInfo
 from metabrowser.source import resolve_session_identity
 from metabrowser.sqlite_access import JOURNAL_HEADER_BYTES, SqliteAccessError, _read_head
 from metabrowser.sqlite_readers import register_worker_module, request_deadline
@@ -198,9 +199,29 @@ def open_store(files: StoreFiles, *, deadline: float, subject: str) -> OpenedSto
     return OpenedStore(database, snapshot, tables)
 
 
+def _stat_store_generation(identity: str) -> str:
+    """Compute the store's generation from bounded local marker/pointer reads without
+    opening a snapshot or invoking a SQLite reader process."""
+    try:
+        files = StoreFiles.at(identity)
+        read_marker(files.marker)
+        current = files.locate(CURRENT_NAME)
+        version = read_current(current)
+        if current is None:
+            raise StoreError("corrupt", "This store has no current pointer.")
+        return store_generation(files.marker, current, version)
+    except OSError as exc:
+        raise SourceUnreadableError("This file is no longer available.") from exc
+
+
 class StoreSource(SqliteSource):
     """A store's tables: the SQLite source over its snapshot, the reserved tables
     grouped as internal."""
+
+    def generation(self) -> str:
+        if self._database is not None:
+            return self._database.generation
+        return _stat_store_generation(self._handle.ref.identity)
 
     def tables(self) -> tuple[TableInfo, ...]:
         return tuple(group_reserved(super().tables()))

@@ -349,7 +349,7 @@ const PAGE = `(() => {
 async function filePage(name) {
   const expected = JSON.stringify(name);
   await chrome.waitFor(
-    `document.querySelector("#preview-pane > .view-header .view-header-title")?.textContent === ${expected} &&
+    `document.querySelector('#preview-pane > .preview-surface-host[data-surface-state="active"] > .view-header .view-header-title')?.textContent === ${expected} &&
       document.title === ${expected}`,
   );
   return chrome.evaluate(PAGE);

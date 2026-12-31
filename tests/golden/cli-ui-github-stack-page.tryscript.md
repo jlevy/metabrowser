@@ -70,18 +70,19 @@ them.
   then 10 gains two commits.
   The new comparison is adopted automatically and the quiet note names 10 alone.
 - `header` is the page’s header, row by row (`stackHeader`), a pull request’s header in
-  a pull request’s order, said of the stack: its title, the View on GitHub corner, the
-  row of ages, the author’s row, the merge it makes, its labels, the status line while
-  it has something to say, the size line, its members, and the Diff summary.
-  The row of ages leads with the tally of the members’ states (`tally`), a badge for
-  each state some member is in, in the states’ order, and says when a member was last
-  opened and last updated (`ages`). The author’s row says every author once, “want to
-  merge” after two, with the commits of the members the top contains (`sentence`), and
-  the freshness note says the oldest member record’s fetch, here five minutes before
-  (`note`). The labels are every member’s, each once, top first, held while a member’s
-  are not known (`null`), as 70’s are while its members have neither a record nor a list
-  row. The first paint draws the members from the stack the Pulls tab knows, titled as
-  its lists last read them and authored as the stacks route names them, and holds every
+  a pull request’s order, said of the stack: its title and View on GitHub corner, the
+  author and ages row, the unified badges and labels row, the merge it makes, the status
+  line while it has something to say, the size line, its members, and the Diff summary.
+  The author and ages row says every author once, “want to merge” after two, with the
+  commits of the members the top contains (`sentence`), says when a member was last
+  opened and last updated (`ages`), and carries the freshness note for the oldest member
+  record’s fetch, here five minutes before (`note`). The badges and labels row leads
+  with the tally of the members’ states (`tally`), a badge for each state some member is
+  in, in the states’ order, followed by every member’s labels, each once, top first,
+  held while a member’s are not known (`null`), as 70’s are while its members have
+  neither a record nor a list row.
+  The first paint draws the members from the stack the Pulls tab knows, titled as its
+  lists last read them and authored as the stacks route names them, and holds every
   other row a line tall, so each answer after it lands in the same rows: a member being
   fetched keeps its row’s title, the answer names the author of a member whose record
   has one where the stacks route named none (10’s), and only the status line comes and
@@ -602,7 +603,7 @@ $ node tests/dom/github-stack-page-session.js
   "header": {
     "first_paint": {
       "cold": true,
-      "rows": "title, opened, labels, meta, merge, size, members, summary",
+      "rows": "title, meta, labels, merge, size, members, summary",
       "tally": [],
       "ages": null,
       "sentence": null,
@@ -618,7 +619,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "pending": {
       "cold": false,
-      "rows": "title, opened, labels, meta, merge, size, members, summary",
+      "rows": "title, meta, labels, merge, size, members, summary",
       "tally": [],
       "ages": {
         "opened": null,
@@ -637,7 +638,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "current": {
       "cold": false,
-      "rows": "title, opened, labels, meta, merge, size, members, summary",
+      "rows": "title, meta, labels, merge, size, members, summary",
       "tally": [
         "draft: 1 Pull Draft",
         "merged: 1 Pull Merged"
@@ -663,7 +664,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "lacking": {
       "cold": false,
-      "rows": "title, opened, labels, meta, merge, status, size, members, summary",
+      "rows": "title, meta, labels, merge, status, size, members, summary",
       "tally": [
         "draft: 1 Pull Draft",
         "open: 1 Pull Open",
@@ -694,7 +695,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "unknown_first_paint": {
       "cold": true,
-      "rows": "title, opened, labels, meta, merge, size, members, summary",
+      "rows": "title, meta, labels, merge, size, members, summary",
       "tally": [],
       "ages": null,
       "sentence": null,
@@ -707,7 +708,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "unknown_not_linear": {
       "cold": false,
-      "rows": "title, opened, labels, meta, merge, members",
+      "rows": "title, meta, labels, merge, members",
       "tally": [
         "draft: 1 Pull Draft",
         "merged: 1 Pull Merged"
@@ -733,7 +734,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "labelled_first_paint": {
       "cold": true,
-      "rows": "title, opened, labels, meta, merge, size, members, summary",
+      "rows": "title, meta, labels, merge, size, members, summary",
       "tally": [],
       "ages": null,
       "sentence": null,
@@ -753,7 +754,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "bare_first_paint": {
       "cold": true,
-      "rows": "title, opened, meta, merge, size, members, summary",
+      "rows": "title, meta, labels, merge, size, members, summary",
       "tally": [],
       "ages": null,
       "sentence": null,
@@ -769,7 +770,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "bare_current": {
       "cold": false,
-      "rows": "title, opened, meta, merge, size, members, summary",
+      "rows": "title, meta, labels, merge, size, members, summary",
       "tally": [
         "draft: 1 Pull Draft",
         "merged: 1 Pull Merged"
@@ -791,7 +792,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "held_labels_answered_bare": {
       "cold": false,
-      "rows": "title, opened, meta, merge, size, members, summary",
+      "rows": "title, meta, labels, merge, size, members, summary",
       "tally": [
         "draft: 1 Pull Draft",
         "merged: 1 Pull Merged"
@@ -813,7 +814,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "offline_behind": {
       "cold": false,
-      "rows": "title, opened, labels, meta, merge, size, members, summary",
+      "rows": "title, meta, labels, merge, size, members, summary",
       "tally": [
         "draft: 1 Pull Draft",
         "merged: 1 Pull Merged"
@@ -839,7 +840,7 @@ $ node tests/dom/github-stack-page-session.js
     },
     "offline_current": {
       "cold": false,
-      "rows": "title, opened, labels, meta, merge, size, members, summary",
+      "rows": "title, meta, labels, merge, size, members, summary",
       "tally": [
         "draft: 1 Pull Draft",
         "merged: 1 Pull Merged"

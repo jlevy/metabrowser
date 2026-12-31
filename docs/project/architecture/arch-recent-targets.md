@@ -97,7 +97,7 @@ pointed when that was not the root:
 constants; this section says what they mean.
 
 - **Where.** `recent-targets.yml` in the
-  [configuration directory](arch-repository-cache.md#cache-and-configuration-directories),
+  [configuration directory](arch-repository-stores.md#cache-and-configuration-directories),
   beside `config.yml`, with `recent-targets.lock` next to it.
   The owner chose the configuration directory on 2026-11-18. The list is history the
   user would miss, so it does not belong in the cache, which may be deleted at any time,
@@ -114,9 +114,9 @@ constants; this section says what they mean.
   the cache’s records use, which a folder’s server never loads.
   `metab --recent --json` still answers in JSON.
 - **The format string** follows the application home’s convention
-  ([Layout](arch-repository-cache.md#layout), on `layout.yml`): a short string that says
-  what it is, an append-only `FORMAT_HISTORY`, a `MIGRATIONS` step from each format to
-  the next, and a refusal of a format newer than the release reads.
+  ([Layout](arch-repository-stores.md#layout), on `layout.yml`): a short string that
+  says what it is, an append-only `FORMAT_HISTORY`, a `MIGRATIONS` step from each format
+  to the next, and a refusal of a format newer than the release reads.
   Metabrowser’s format strings are `mf` and a number, to tell them from tbd’s `fNN`;
   this file is the first to use the spelling, and moving `layout.yml` and `config.yml`
   to it is `mb-3x6y`. One change is compatible and keeps the string: a new field on an

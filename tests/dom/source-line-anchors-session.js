@@ -20,6 +20,7 @@
 // production code measures from the gutter, so a regression to `lh` arithmetic shows
 // here as the wrong pitch.
 
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -892,6 +893,11 @@ async function main() {
   const crlf = new FakeSourceHost("div", "content-body");
   pane.appendChild(crlf);
   sandbox.metabrowser.renderSourceView(crlf, { path: "crlf.txt", content: "one\r\ntwo\rthree\n" });
+  assert.equal(
+    crlf.styleValues.get("--mb-gutter-digits"),
+    undefined,
+    "untruncated Source view does not set --mb-gutter-digits",
+  );
   const crlfPre = crlf.querySelector("pre.metabrowser-source-lines");
   const crlfLines = {
     gutter: crlfPre.querySelector(".source-line-numbers").firstChild.nodeValue,
@@ -953,6 +959,11 @@ async function main() {
     content: webkitHead,
     content_truncated: true,
   });
+  assert.equal(
+    webkit.styleValues.get("--mb-gutter-digits"),
+    "6",
+    "truncated Source view reserves at least 6 gutter digits to prevent WebKit gutter widening",
+  );
   sandbox.dispatchEvent(
     new FakeCustomEvent("metabrowser:navigation-fragment", {
       detail: { target: { path: "src/webkit.py", fragment: "L70000" } },

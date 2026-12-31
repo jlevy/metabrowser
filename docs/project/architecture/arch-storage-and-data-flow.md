@@ -7,8 +7,13 @@ flows, concurrency rules, and rebuildability contract—and distinguishes first-
 design invariants from historical or evolutionary boundaries.
 
 Subsystem details stay in their owning documents:
-[Repository Cache](arch-repository-cache.md) covers layout migrations, store keys,
-SoftSchema records, and the lock hierarchy;
+[Caching and Prefetching Architecture](../../arch-caching.md) synthesizes all five
+caching tiers, prefetching schemes, and invalidation rules across browser and server;
+[SQLite Architecture](arch-sqlite.md) defines the taxonomy of external read-only SQLite
+readers and internal `LOCAL_SQLITE_POOL` WAL caches, separate-database rules, schema
+admission, `DirLock` recovery, and network-filesystem safety;
+[Repository Stores and Cache Layout](arch-repository-stores.md) covers layout
+migrations, store keys, SoftSchema records, and the lock hierarchy;
 [Mirror Acquisition and Refresh](arch-mirror-acquisition-and-refresh.md) covers cloning
 and remote fetches; [GitHub Plugin Architecture](arch-plugin-github.md) covers `gh`
 budgeting, lanes, operational status, and pull-request refresh jobs;
@@ -86,7 +91,7 @@ Every path inside the cache root is spelled through `src/metabrowser/cache/paths
 and every owner-only directory (`PRIVATE_DIRECTORY_MODE`) and file (`PRIVATE_FILE_MODE`)
 is created and verified through `src/metabrowser/home.py` so no other local principal
 can read or redirect private repository content (see
-[Owner-Only Storage](arch-repository-cache.md#owner-only-storage) and
+[Owner-Only Storage](arch-repository-stores.md#owner-only-storage) and
 [Threat Model](arch-threat-model.md)).
 
 ```text
@@ -316,7 +321,10 @@ SQLite, indexed by `(kind, entity_key)` in `blob_meta`:
 bounded by `_SNAPSHOT_VALUE_MAX_BYTES`). Because `_FORMAT`, `version("softschema")`,
 `served_root`, and `root` are hashed into the filename, schema changes never need
 migrations: a new format or library version starts a fresh file and rescans local files
-on disk.
+on disk. See
+[SQLite Architecture](arch-sqlite.md#8-format-isolation-and-softschema-parity-status)
+for why this database stays separate from `catalog.sqlite3` and for its planned
+`LOCAL_SQLITE_POOL` operational parity work.
 
 ## End-to-End Data Flows
 

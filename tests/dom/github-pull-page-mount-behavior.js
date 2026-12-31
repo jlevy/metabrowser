@@ -1220,7 +1220,18 @@ async function textLinks() {
   window.location.pathname = "/pull/7/checks";
   away.handle.setTab("checks");
   await settle();
-  assert.equal(description.isConnected, false, "Checks shows in the description's place");
+  const convSlot = away.container.querySelector('[data-subtab="conversation"]');
+  const checksSlot = away.container.querySelector('[data-subtab="checks"]');
+  assert.equal(
+    convSlot?.getAttribute("data-subtab-state"),
+    "suspended",
+    "Checks suspends the Conversation sibling slot",
+  );
+  assert.equal(
+    checksSlot?.getAttribute("data-subtab-state"),
+    "active",
+    "Checks shows in the active sibling slot",
+  );
   await away.idle();
   steps.push(
     `  the comparison read on Checks, ${passes} texts read again: ${told(description)}; ${told(comment)}`,
@@ -2494,7 +2505,11 @@ async function mergeStatusSection(page) {
   handle.dispose();
   const checks = await mountOn(page, body, "checks", () => "now");
   const pane = checks.container.querySelector(".github-pull-body");
-  const section = pane.children[0];
+  const activeChecksSlot =
+    pane
+      .querySelectorAll(".github-pull-subtab")
+      .find((slot) => slot.getAttribute("data-subtab-state") === "active") ?? pane;
+  const section = activeChecksSlot.children[0];
   assert.ok(section.classes.has("github-pull-merge-status"), "Merge status opens the tab");
   assert.equal(section.children[0].textContent, "Merge status");
   const verdict = section.querySelector(".github-pull-verdict");
@@ -2543,7 +2558,7 @@ async function mergeStatusSection(page) {
   assert.equal(prevented, 1);
   // Landing on the tab again with the same readiness keeps the section it built.
   checks.handle.land({ tab: "checks" });
-  assert.equal(pane.children[0], section, "the same readiness keeps its section");
+  assert.equal(activeChecksSlot.children[0], section, "the same readiness keeps its section");
   checks.handle.dispose();
   toCheck.events.get("click")(click);
   assert.equal(prevented, 1, "a link of a page that is gone does nothing");
@@ -2710,17 +2725,13 @@ async function listedStateReadiness(page) {
 async function headerAges(page) {
   const said = async (name, ageLabel) => {
     const { container, handle } = await mountOn(page, recorded[name].body, "", ageLabel);
-    // The ages follow the state's badge on their row (mb-4ydo).
-    const line = container
-      .querySelector(".github-pull-opened")
-      .children.find((node) => node.classes?.has("github-pull-quiet"));
-    // The ages, cut short before the link after them, Browse code where there is code to
-    // browse (B4 of review B on #506). View on GitHub is not among them: it is the title's
-    // (mb-4wqh).
-    const [agesText, links] = line.children;
-    assert.ok(agesText.classes.has("github-pull-ages"));
-    assert.ok(links === undefined || links.classes.has("github-pull-ages-links"));
-    assert.ok(!line.textContent.includes("View on GitHub"), "no View on GitHub in the ages");
+    // Tier 2 unites the author sentence, ages, and trailing comment tally.
+    const primary = container.querySelector(".github-pull-meta-primary");
+    const agesText = primary.querySelector(".github-pull-ages");
+    const links = primary.querySelector(".github-pull-ages-links");
+    assert.ok(agesText?.classes.has("github-pull-quiet"));
+    assert.ok(links === null || links.classes.has("github-pull-quiet"));
+    assert.ok(!primary.textContent.includes("View on GitHub"), "no View on GitHub in the ages");
     const ages = agesText.children.filter((node) => node.classes?.has("github-pull-age"));
     handle.dispose();
     return {
@@ -2733,30 +2744,30 @@ async function headerAges(page) {
   const day = (seconds) => new Date(seconds * 1000).toISOString().slice(0, 10);
   // Opened 10:57, updated 17:39; merged 18:00; closed 19:00, all on 2026-09-16.
   assert.deepEqual(await said("current", hour), {
-    text: "Opened 2026-09-16T10 · updated 2026-09-16T17",
+    text: " · Opened 2026-09-16T10 · updated 2026-09-16T17",
     tips: ["2026-09-16T10:57:23.000Z", "2026-09-16T17:39:01.000Z"],
   });
   assert.deepEqual(await said("current", day), {
-    text: "Opened 2026-09-16",
+    text: " · Opened 2026-09-16",
     tips: ["2026-09-16T10:57:23.000Z · updated 2026-09-16T17:39:01.000Z"],
   });
   const late = (seconds) => (seconds >= at("2026-09-16T17:00:00Z") ? "late" : "early");
   assert.deepEqual(await said("merged", late), {
-    text: "Opened early · merged late",
+    text: " · Opened early · merged late",
     tips: [
       "2026-09-16T10:57:23.000Z",
       "2026-09-16T18:00:00.000Z · updated 2026-09-16T17:39:01.000Z",
     ],
   });
   assert.deepEqual(await said("merged", day), {
-    text: "Opened 2026-09-16 · merged 2026-09-16",
+    text: " · Opened 2026-09-16 · merged 2026-09-16",
     tips: [
       "2026-09-16T10:57:23.000Z",
       "2026-09-16T18:00:00.000Z · updated 2026-09-16T17:39:01.000Z",
     ],
   });
   assert.deepEqual(await said("closed", hour), {
-    text: "Opened 2026-09-16T10 · updated 2026-09-16T17 · closed 2026-09-16T19",
+    text: " · Opened 2026-09-16T10 · updated 2026-09-16T17 · closed 2026-09-16T19",
     tips: ["2026-09-16T10:57:23.000Z", "2026-09-16T17:39:01.000Z", "2026-09-16T19:00:00.000Z"],
   });
 }
@@ -2881,7 +2892,7 @@ async function headerShape(page) {
   };
   /** What each variant's note says when there is an issue. */
   const NOTE = {
-    "stale, changed on GitHub": /^Refreshing…$/,
+    "stale, changed on GitHub": /^Updated /,
     "held by a rate limit": /^GitHub rate limit reached\. Next attempt after /,
     "no GitHub repository": /^This server serves no GitHub repository\.$/,
   };
@@ -2891,22 +2902,27 @@ async function headerShape(page) {
     },
   };
   for (const [name, body] of Object.entries(variants)) {
-    const labelled = body.record === null || body.record.pull.labels.length > 0;
     for (const tab of ["", "files", "checks"]) {
       const { container, handle } = await mountOn(page, body, tab, age, more[name]);
       const header = container.querySelector(".github-pull-header");
+      const titleRow = container.querySelector(".github-pull-title-row");
       const meta = container.querySelector(".github-pull-meta");
       const labels = container.querySelector(".github-pull-labels");
       const stacks = container.querySelector(".github-pull-stacks");
+      const strut = meta.querySelector(".github-pull-stack-strut");
       const status = container.querySelector(".github-pull-status");
       const end = status.children.at(-1);
       const remedy = container.querySelector(".github-pull-remedy");
       assert.ok(end.classes.has("github-pull-status-end"), `${name} ${tab}: offers end the row`);
-      const opened = container.querySelector(".github-pull-opened");
       assert.equal(
-        opened.children.at(-1),
+        titleRow.children[1],
         stacks,
-        `${name} ${tab}: the stack slot ends the row of ages, with no Refresh after it`,
+        `${name} ${tab}: the stack slot sits in the title row beside View on GitHub`,
+      );
+      assert.equal(
+        meta.children.at(-1),
+        strut,
+        `${name} ${tab}: Tier 2 ends with its row strut, with no Refresh after it`,
       );
       assert.equal(
         container.querySelector(".github-pull-refresh"),
@@ -2915,14 +2931,14 @@ async function headerShape(page) {
       );
       assert.deepEqual(
         meta.children.map((node) => node.getAttribute("class")),
-        ["github-pull-meta-lead"],
-        `${name} ${tab}: the author's row is its lead alone`,
+        [
+          "github-pull-meta-lead",
+          "btn github-pull-stack-trigger github-pull-stack-strut inline-text-box",
+        ],
+        `${name} ${tab}: Tier 2 holds the lead and the row strut`,
       );
-      if (!labelled) {
-        assert.equal(labels, null, `${name} ${tab}: no labels, no labels row`);
-      } else {
-        assert.equal(labels.children.length, 1, `${name} ${tab}: the labels row is its labels`);
-      }
+      assert.ok(labels !== null, `${name} ${tab}: Tier 3 (badges & labels) is always present`);
+      assert.equal(labels.children.length, 1, `${name} ${tab}: Tier 3 holds its unified chip list`);
       if (name === "three labels") {
         // A label with GitHub's color carries it and the properties github/styles.css
         // paints it from; one with a description has it as its tooltip; one without a
@@ -2972,12 +2988,12 @@ async function headerShape(page) {
         );
       }
       assert.ok(
-        stacks.children.length !== 1 || stacks.children[0].classes.has("github-pull-stack-strut"),
-        `${name} ${tab}: a strut holds the row of ages at a chip's height`,
+        strut?.classes.has("github-pull-stack-strut"),
+        `${name} ${tab}: a strut holds Tier 2 at one metadata line's height`,
       );
       assert.ok(
-        stacks.children.length > 0 && !stacks.hidden,
-        `${name} ${tab}: the stack slot is held while no stack is known`,
+        stacks.children.length === 0 && stacks.hidden,
+        `${name} ${tab}: the line-1 stack slot is hidden while no stack is known`,
       );
       // A notice ends the author's row when there is progress or an issue.
       const note = container.querySelector(".github-pull-note");
@@ -3037,12 +3053,10 @@ async function headerShape(page) {
       assert.equal(
         rows(container).join(" "),
         [
-          "title opened",
-          ...(labelled ? ["labels"] : []),
-          "meta branches",
+          "title meta labels branches",
           ...(name in STATUS ? ["status"] : []),
-          // The size line, then the Diff summary under it (docs/design-system.md, "Change
-          // Size Line").
+          // Comments on its own dark-font row above the size line and Diff summary (`mb-2zzb`).
+          "comments",
           "size",
           "summary",
         ].join(" "),
@@ -3054,10 +3068,8 @@ async function headerShape(page) {
   assert.deepEqual(
     new Set(Object.values(shapes)),
     new Set([
-      "title opened labels meta branches size summary",
-      "title opened meta branches size summary",
-      "title opened labels meta branches status size summary",
-      "title opened meta branches status size summary",
+      "title meta labels branches comments size summary",
+      "title meta labels branches status comments size summary",
     ]),
     JSON.stringify(shapes, null, 2),
   );
@@ -4421,7 +4433,10 @@ async function counterpartSteps(page) {
       "the slot sits in the title row",
     );
     assert.equal(shown.getAttribute("data-counterpart"), "", "the slot holds the button's width");
-    const before = shown.parentNode.children[shown.parentNode.children.indexOf(shown) - 1];
+    const slotIndex = shown.parentNode.children.indexOf(shown);
+    const stacks = shown.parentNode.children[slotIndex - 1];
+    assert.ok(stacks.classes.has("github-pull-stacks"), "the stack slot precedes View on GitHub");
+    const before = shown.parentNode.children[slotIndex - 2];
     const after = before.classes.has("github-pull-title")
       ? `the title "${before.children[1]?.textContent ?? before.textContent}"`
       : before.className;
@@ -4587,35 +4602,49 @@ async function run() {
     assert.ok(number.classes.has("github-pull-number"));
     assert.equal(title.textContent.endsWith("Count to two in the app #7"), true);
     const meta = container.querySelector(".github-pull-meta");
-    // The button's slot sits right after the title inside `.github-pull-title-row`. State
-    // and ages lead the metadata below.
-    const opened = container.querySelector(".github-pull-opened");
+    // Stack slot and View on GitHub sit right after the title inside `.github-pull-title-row`.
+    // 5-tier order: Title -> Who & when (`meta`) -> Badges & labels (`labels`) -> Branches (`branches`).
     const labels = container.querySelector(".github-pull-labels");
+    const branches = container.querySelector(".github-pull-branches");
     const titleRowIndex = titleRow.parentNode.children.indexOf(titleRow);
     assert.equal(titleRow.children[0], title);
-    const slot = titleRow.children[1];
+    const stackSlot = titleRow.children[1];
+    assert.ok(stackSlot.classes.has("github-pull-stacks"));
+    assert.equal(stackSlot.hidden, true);
+    const slot = titleRow.children[2];
     assert.ok(slot.classes.has("view-header-end"));
-    assert.equal(titleRow.parentNode.children[titleRowIndex + 1], opened);
+    assert.equal(titleRow.parentNode.children[titleRowIndex + 1], meta);
     assert.equal(titleRow.parentNode.children[titleRowIndex + 2], labels);
-    assert.equal(titleRow.parentNode.children[titleRowIndex + 3], meta);
-    // The author's row is its lead alone, the details then the freshness note (mb-ne91).
-    const [lead] = meta.children;
+    assert.equal(titleRow.parentNode.children[titleRowIndex + 3], branches);
+    // Tier 2 holds its lead (primary [details + ages + links] + note) and its row strut.
+    const [lead, metaStrut] = meta.children;
     assert.ok(lead.classes.has("github-pull-meta-lead"));
-    const [details, note] = lead.children;
-    assert.ok(details.classes.has("github-pull-meta-details"));
+    assert.ok(metaStrut.classes.has("github-pull-stack-strut"));
+    assert.equal(meta.children.length, 2);
+    const [primary, note] = lead.children;
+    assert.ok(primary.classes.has("github-pull-meta-primary"));
     assert.ok(note.classes.has("github-pull-note"));
     assert.equal(lead.children.length, 2);
-    assert.equal(meta.children.length, 1);
-    // The state's badge leads the first metadata row, and the stack's slot ends it (mb-646g):
-    // the slot holds a strut while no stack is known, so a late chip lands in the row's empty
-    // end. Nothing follows it: the page has no Refresh of its own (mb-ablv).
-    // The readiness's slot follows the state's (mb-io36): a link to the Checks tab, its badge
-    // the server's label in the server's tone, named with auto-merge's sentence while it is
-    // on, its tooltip the requirements not met, then a sizer of every label the slot is as
-    // wide as, hidden from assistive technology.
-    const [stateBadgeSlot, readinessSlot, ages, stackSlot] = opened.children;
+    const [details, ages] = primary.children;
+    assert.ok(details.classes.has("github-pull-meta-details"));
+    assert.ok(ages.classes.has("github-pull-quiet") && ages.classes.has("github-pull-ages"));
+    assert.ok(ages.textContent.startsWith(" · Opened "));
+    assert.equal(primary.children.length, 2);
+    const commentsRow = container.querySelector(".github-pull-comments");
+    const sizeRow = container.querySelector(".github-pull-size");
+    assert.ok(commentsRow !== null && sizeRow !== null);
+    assert.equal(
+      commentsRow.parentNode.children.indexOf(commentsRow) + 1,
+      sizeRow.parentNode.children.indexOf(sizeRow),
+    );
+    assert.ok(commentsRow.querySelector(".github-comment-count") !== null);
+    // Tier 3 unites the state badge, readiness badge, and GitHub labels in one wrapping list.
+    const labelList = labels.children[0];
+    assert.ok(labelList.classes.has("github-pull-label-list"));
+    const [stateBadgeSlot, readinessSlot, ...labelChips] = labelList.children;
     assert.ok(stateBadgeSlot.classes.has("github-pull-state-slot"));
     assert.ok(readinessSlot.classes.has("github-pull-readiness-slot"));
+    assert.ok(labelChips.length >= 1 && labelChips[0].classes.has("github-pull-label"));
     const [readinessLink, ...readinessRest] = readinessSlot.children;
     const shownReadiness = recorded.current.body.readiness;
     assert.equal(readinessLink.tag, "a");
@@ -4630,42 +4659,28 @@ async function run() {
       .join(" ");
     assert.equal(readinessLink.dataset.tipText, notMet);
     assert.equal(readinessLink.getAttribute("aria-description"), notMet);
-    // The badge, and the verdict's glyph a narrow row draws in its place (github/styles.css,
-    // `@container github-pull-opened`), hidden from assistive technology: the link's own name
-    // says the label in either form.
-    const [verdictBadge, verdictGlyph] = readinessLink.children;
-    assert.equal(readinessLink.children.length, 2);
+    // On the unified wrapping badges & labels row, readiness always renders its full badge.
+    const [verdictBadge] = readinessLink.children;
+    assert.equal(readinessLink.children.length, 1);
     assert.deepEqual(
       [verdictBadge.dataset.verdict, verdictBadge.dataset.tone, verdictBadge.textContent],
       [shownReadiness.verdict, shownReadiness.tone, shownReadiness.label],
     );
-    assert.ok(verdictGlyph.classes.has("github-pull-readiness-icon"));
-    assert.deepEqual(
-      [verdictGlyph.dataset.verdict, verdictGlyph.dataset.tone],
-      [shownReadiness.verdict, shownReadiness.tone],
-    );
-    assert.equal(verdictGlyph.getAttribute("aria-hidden"), "true");
-    assert.equal(verdictGlyph.getAttribute("aria-label"), null);
     assert.equal(readinessRest.length, 0);
-    assert.ok(ages.classes.has("github-pull-quiet") && ages.textContent.startsWith("Opened "));
-    assert.ok(stackSlot.classes.has("github-pull-stacks"));
-    assert.ok(stackSlot.children[0].classes.has("github-pull-stack-strut"));
-    assert.equal(opened.children.length, 4);
     const stateBadge = stateBadgeSlot.children[0];
-    assert.equal(opened.children.at(-1), container.querySelector(".github-pull-stacks"));
+    assert.equal(titleRow.children[1], container.querySelector(".github-pull-stacks"));
+    assert.equal(meta.children.at(-1), container.querySelector(".github-pull-stack-strut"));
     assert.equal(stateBadge.getAttribute("data-state"), "open");
     assert.deepEqual(stateBadge.children, ["Open"]);
-    // The author's sentence is the row; the branches have the line below to themselves.
+    // The author's sentence leads Tier 2; Tier 4 holds `<head> → <base>` and Browse code.
     assert.ok(details.children.at(-1).classes.has("github-pull-action"));
     assert.equal(details.textContent, "forker wants to merge 2 commits");
-    // Merge Direction: the header names the branches head → base, through the shared group,
-    // on a line of their own under the sentence.
-    const branches = container.querySelector(".github-pull-branches");
+    // Merge Direction: Tier 4 names the branches head → base on the left and Browse code on right.
     assert.equal(
       titleRow.parentNode.children.indexOf(branches),
-      titleRow.parentNode.children.indexOf(meta) + 1,
+      titleRow.parentNode.children.indexOf(labels) + 1,
     );
-    assert.equal(branches.textContent, "forker:count-to-two → octo:topic");
+    assert.ok(branches.textContent.startsWith("forker:count-to-two → octo:topic"));
     const merge = branches.children.find((node) => node.className === "merge-refs");
     assert.equal(merge.getAttribute("dir"), "ltr");
     const [source, arrow, target] = merge.children;
@@ -4755,10 +4770,10 @@ async function run() {
     handle.onCurrentFile(() => {
       throw Error("a disposed page must not retain subscriptions");
     });
-    assert.equal(disposed, 3);
+    assert.equal(disposed, 1, "sibling sub-tab retention mounts and disposes Files once");
     retry.events.get("click")();
     await settle();
-    assert.equal(mounted, 3, "a stale Retry cannot remount a disposed page");
+    assert.equal(mounted, 1, "a stale Retry cannot remount a disposed page");
   }
   for (const outcome of ["same", "moved", "failed"]) {
     // Without `probe_every_s` the current page asks nothing, so each `tick` fires the poll.
@@ -4965,7 +4980,7 @@ async function run() {
   const acquiring = checkoutBody.querySelector(".github-pull-changes-pending");
   assert.match(acquiring?.getAttribute("aria-label") ?? "", /Fetching changes/);
   assert.ok(acquiring.classes.has("mb-delayed-loading"), "after the quiet period");
-  assert.ok(checkoutBody.querySelector(".spinner"));
+  assert.ok(acquiring.classes.has("mb-loading-block"));
   assert.equal(checkoutBody.querySelector(".github-pull-retry-changes"), null);
   resolveComparison({
     status: 429,
@@ -5183,7 +5198,7 @@ async function run() {
   // An offline note holds the width of its widest age. Other notices use their own width.
   const widestNotes = Object.fromEntries(
     [
-      "Refreshing…",
+      "Updated 3 min ago",
       "Offline · fetched just now via GitHub CLI",
       "Offline · fetched 12 d ago via GitHub CLI",
       "Offline · description fetched 7 min ago via GitHub CLI",

@@ -6,6 +6,7 @@ import codecs
 import io
 import json
 import re
+from array import array
 from collections import deque
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -44,6 +45,11 @@ type Segment = str | int
 
 PAGE_MAX = 100
 INLINE_DEPTH_MAX = 4
+WRAPPED_TABLE_MAX_DEPTH = 2
+WRAPPED_TABLE_MAX_TABLES = 64
+WRAPPED_TABLE_MAX_SCAN_KEYS = 1024
+WRAPPED_TABLE_PREVIEW_COLUMNS = 5
+WRAPPED_TABLE_COLUMN_SAMPLE_ROWS = 32
 _JSON_SPACE = re.compile(r"[ \t\r\n]*")
 _NUMERIC = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
 _PREFIX = "tag:yaml.org,2002:"
@@ -424,8 +430,144 @@ class _ValuesPreview:
         return text, tokens
 
 
+type _Offsets = array[int] | None
+
+
+def _offset_at(offsets: _Offsets, position: int) -> int:
+    return position if offsets is None else offsets[position]
+
+
+def _build_offsets(text: str) -> _Offsets:
+    """UTF-8 byte offset table, or ``None`` for ASCII where code-point index == byte offset."""
+    if text.isascii():
+        return None
+    offsets = array("I", [0])
+    total = 0
+    for char in text:
+        total += len(char.encode("utf-8"))
+        offsets.append(total)
+    return offsets
+
+
+def _count_nodes(docs: Sequence[_Value]) -> int:
+    total = 0
+    stack = list(docs)
+    while stack:
+        node = stack.pop()
+        total += 1
+        if node.children:
+            stack.extend(node.children.values())
+    return total
+
+
+def encode_json_pointer(segments: Sequence[str]) -> str:
+    """Encode *segments* as an RFC 6901 JSON Pointer (``~`` -> ``~0``, ``/`` -> ``~1``)."""
+    return "".join("/" + segment.replace("~", "~0").replace("/", "~1") for segment in segments)
+
+
+def _is_wrapped_record_array(node: _Value) -> bool:
+    """True for a complete, non-empty array whose elements are all non-empty mappings."""
+    return (
+        not node.partial
+        and node.kind == "array"
+        and bool(node.children)
+        and all(child.kind == "object" and bool(child.children) for child in node.children.values())
+    )
+
+
+def _leading_columns(
+    node: _Value, *, max_columns: int = WRAPPED_TABLE_PREVIEW_COLUMNS
+) -> list[str]:
+    """Collect up to *max_columns* leading field names across the opening rows."""
+    if not node.children:
+        return []
+    columns: list[str] = []
+    seen: set[str] = set()
+    for item in islice(node.children.values(), WRAPPED_TABLE_COLUMN_SAMPLE_ROWS):
+        if not item.children:
+            continue
+        for key in item.children:
+            if isinstance(key, str) and key not in seen:
+                seen.add(key)
+                columns.append(key)
+                if len(columns) >= max_columns:
+                    return columns
+    return columns
+
+
+def _wrapped_table_label(segments: Sequence[str]) -> str:
+    return " / ".join(segment if segment else '""' for segment in segments)
+
+
+def _discover_wrapped_tables(root: _Value) -> list[dict[str, Any]]:
+    """Discover homogeneous arrays of non-empty mappings nested 1-2 levels under *root*."""
+    if root.partial or root.kind != "object" or not root.children:
+        return []
+    found: list[dict[str, Any]] = []
+    scanned = 0
+    for key1, child1 in root.children.items():
+        if scanned >= WRAPPED_TABLE_MAX_SCAN_KEYS or len(found) >= WRAPPED_TABLE_MAX_TABLES:
+            break
+        scanned += 1
+        if not isinstance(key1, str):
+            continue
+        if _is_wrapped_record_array(child1):
+            found.append(
+                {
+                    "pointer": encode_json_pointer((key1,)),
+                    "label": _wrapped_table_label((key1,)),
+                    "row_count": len(child1.children or {}),
+                    "columns": _leading_columns(child1),
+                }
+            )
+            continue
+        if not child1.partial and child1.kind == "object" and child1.children:
+            for key2, child2 in child1.children.items():
+                if scanned >= WRAPPED_TABLE_MAX_SCAN_KEYS or len(found) >= WRAPPED_TABLE_MAX_TABLES:
+                    break
+                scanned += 1
+                if not isinstance(key2, str):
+                    continue
+                if _is_wrapped_record_array(child2):
+                    found.append(
+                        {
+                            "pointer": encode_json_pointer((key1, key2)),
+                            "label": _wrapped_table_label((key1, key2)),
+                            "row_count": len(child2.children or {}),
+                            "columns": _leading_columns(child2),
+                        }
+                    )
+    return found
+
+
+def _is_record_table(
+    docs: Sequence[_Value],
+    *,
+    document: int,
+    path: Sequence[Segment],
+    truncated_yaml: bool,
+) -> bool:
+    """Whether the projected stream collapses to a top-level list of record mappings."""
+    if truncated_yaml or path or document != 0:
+        return False
+    meaningful = [doc for doc in docs if doc.kind != "null"]
+    if len(meaningful) == 1:
+        root = meaningful[0]
+        return (
+            root.kind == "array"
+            and bool(root.children)
+            and all(child.kind == "object" for child in root.children.values())
+        )
+    return len(meaningful) > 1 and all(doc.kind == "object" for doc in meaningful)
+
+
 def _summary(
-    node: _Value, offsets: list[int], presentation: _ValuesPreview | None
+    node: _Value,
+    offsets: _Offsets,
+    presentation: _ValuesPreview | None,
+    *,
+    node_path: Sequence[Segment] = (),
+    allow_wrapped: bool = False,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {
         "kind": node.kind,
@@ -434,7 +576,10 @@ def _summary(
     if node.partial:
         result["partial"] = True
     else:
-        result["source_range"] = {"start_byte": offsets[node.start], "end_byte": offsets[node.end]}
+        result["source_range"] = {
+            "start_byte": _offset_at(offsets, node.start),
+            "end_byte": _offset_at(offsets, node.end),
+        }
     if node.children is None:
         result["value"] = node.value
         if (
@@ -446,25 +591,41 @@ def _summary(
             result["quoted"] = True
     elif presentation and node.children:
         result["preview"], result["preview_tokens"] = presentation.branch(node)
+    if (
+        allow_wrapped
+        and 1 <= len(node_path) <= WRAPPED_TABLE_MAX_DEPTH
+        and all(isinstance(part, str) for part in node_path)
+        and _is_wrapped_record_array(node)
+    ):
+        segments = tuple(part for part in node_path if isinstance(part, str))
+        result["record_table_pointer"] = encode_json_pointer(segments)
+        result["record_table_columns"] = _leading_columns(node)
     return result
 
 
-type _Branch = tuple[dict[str, Any], Iterator[tuple[Segment, _Value]]]
+type _Branch = tuple[dict[str, Any], tuple[Segment, ...], Iterator[tuple[Segment, _Value]]]
 
 
 def _inline_rows(
     page: Iterable[tuple[Segment, _Value]],
-    offsets: list[int],
+    offsets: _Offsets,
     depth: int,
     presentation: _ValuesPreview | None,
+    *,
+    parent_path: Sequence[Segment] = (),
+    allow_wrapped: bool = False,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     level: deque[_Branch] = deque()
+    base = tuple(parent_path)
     for segment, value in page:
-        node = _summary(value, offsets, presentation)
+        child_path = (*base, segment)
+        node = _summary(
+            value, offsets, presentation, node_path=child_path, allow_wrapped=allow_wrapped
+        )
         rows.append({"segment": segment, "node": node})
         if depth > 1 and value.children:
-            level.append((node, iter(value.children.items())))
+            level.append((node, child_path, iter(value.children.items())))
 
     # Reserve the full root page before sharing its remaining row budget. At each
     # depth a branch draws one row per turn, so a wide first branch cannot crowd
@@ -473,17 +634,20 @@ def _inline_rows(
     for layer in range(2, depth + 1):
         next_level: deque[_Branch] = deque()
         while level and remaining:
-            parent, entries = level.popleft()
+            parent, branch_path, entries = level.popleft()
             entry = next(entries, None)
             if entry is None:
                 continue
             segment, value = entry
-            node = _summary(value, offsets, presentation)
+            child_path = (*branch_path, segment)
+            node = _summary(
+                value, offsets, presentation, node_path=child_path, allow_wrapped=allow_wrapped
+            )
             parent.setdefault("children", []).append({"segment": segment, "node": node})
             remaining -= 1
-            level.append((parent, entries))
+            level.append((parent, branch_path, entries))
             if layer < depth and value.children:
-                next_level.append((node, iter(value.children.items())))
+                next_level.append((node, child_path, iter(value.children.items())))
         level = next_level
     return rows
 
@@ -585,6 +749,251 @@ def _yaml_preview_boundary(text: str) -> tuple[int, str | None] | None:
     return boundary
 
 
+# Approximate CPython retained heap bytes per parsed `_Value` node, measured with
+# tracemalloc on 90 KiB ASCII/UTF-8 JSON (7,502 nodes: 300-352 B/node) and 60 KiB
+# YAML (2,500 nodes: 294 B/node keep_source=False, 1,301 B/node keep_source=True).
+_ESTIMATED_BYTES_PER_NODE = 320
+_ESTIMATED_BYTES_PER_YAML_SOURCE_NODE = 1350
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedStructured:
+    """One parsed JSON or YAML document tree, reusable across addressed node slices."""
+
+    invalid_result: dict[str, Any] | None = None
+    text: str = ""
+    offsets: _Offsets = None
+    docs: list[_Value] | None = None
+    truncated_yaml: bool = False
+    partial_collection: str | None = None
+    node_count: int = 0
+    keep_source: bool = False
+    retained_bytes: int = 0
+
+
+def _estimate_retained_bytes(
+    *,
+    text: str,
+    offsets: _Offsets,
+    node_count: int,
+    keep_source: bool,
+    input_bytes: int,
+) -> int:
+    text_bytes = len(text.encode("utf-8")) if text else input_bytes
+    offsets_bytes = 0 if offsets is None else len(offsets) * offsets.itemsize
+    per_node = _ESTIMATED_BYTES_PER_YAML_SOURCE_NODE if keep_source else _ESTIMATED_BYTES_PER_NODE
+    return max(input_bytes, text_bytes + offsets_bytes + node_count * per_node)
+
+
+def parse_structured(
+    data: bytes,
+    format: Format,
+    *,
+    truncated_yaml: bool = False,
+    expanded_yaml: bool = False,
+    keep_source: bool = False,
+) -> ParsedStructured:
+    """Decode and parse *data* once for repeated calls to :func:`slice_structured`."""
+    if format not in ("json", "yaml"):
+        return ParsedStructured(
+            invalid_result={"status": "invalid", "diagnostic": "Invalid projection parameters"},
+            retained_bytes=256,
+        )
+    if len(data) > projection_byte_limit(format, expanded_yaml=expanded_yaml):
+        return ParsedStructured(
+            invalid_result={
+                "status": "too_large",
+                "diagnostic": "Projection input exceeds its budget",
+            },
+            retained_bytes=256,
+        )
+    unavailable = {"status": "too_large", "preview": True, "record_table": False}
+    partial_collection = None
+    try:
+        text = codecs.getincrementaldecoder("utf-8")().decode(data, final=not truncated_yaml)
+        if truncated_yaml:
+            boundary = _yaml_preview_boundary(text) if format == "yaml" else None
+            if boundary is None:
+                return ParsedStructured(invalid_result=unavailable, retained_bytes=256)
+            cut, partial_collection = boundary
+            text = text[:cut]
+    except UnicodeDecodeError as exc:
+        return ParsedStructured(
+            invalid_result={
+                "status": "invalid",
+                "diagnostic": "Invalid UTF-8",
+                "error_byte": exc.start,
+            },
+            retained_bytes=256,
+        )
+    except (YAMLError, AssertionError, ValueError, RecursionError):
+        return ParsedStructured(invalid_result=unavailable, retained_bytes=256)
+
+    offsets = _build_offsets(text)
+    retain_yaml_nodes = keep_source and format == "yaml"
+    try:
+        docs = (
+            [_json(text, len(data))]
+            if format == "json"
+            else _yaml(text, keep_source=retain_yaml_nodes)
+        )
+    except _Refusal as exc:
+        return ParsedStructured(
+            invalid_result={
+                "status": "too_large" if exc.budget else "invalid",
+                "diagnostic": str(exc),
+                "error_byte": _offset_at(offsets, exc.position),
+            },
+            retained_bytes=256,
+        )
+    except (_NodeBudgetError, MaxDepthExceededError, RecursionError):
+        if expanded_yaml and not truncated_yaml and format == "yaml":
+            # All bytes arrived but the full composition exhausted its budget.
+            # Keep the same completed-sibling guarantees for the partial tree.
+            return parse_structured(
+                data,
+                format,
+                truncated_yaml=True,
+                expanded_yaml=True,
+                keep_source=keep_source,
+            )
+        return ParsedStructured(
+            invalid_result={
+                "status": "too_large",
+                "diagnostic": "Projection exceeds its node or depth budget",
+            },
+            retained_bytes=256,
+        )
+    except json.JSONDecodeError as exc:
+        return ParsedStructured(
+            invalid_result={
+                "status": "invalid",
+                "diagnostic": exc.msg,
+                "error_byte": _offset_at(offsets, exc.pos),
+            },
+            retained_bytes=256,
+        )
+    except MarkedYAMLError as exc:
+        error: dict[str, Any] = {"status": "invalid", "diagnostic": "Invalid YAML"}
+        if exc.problem_mark is not None:
+            error["error_byte"] = _offset_at(offsets, min(exc.problem_mark.index, len(text)))
+        return ParsedStructured(invalid_result=error, retained_bytes=256)
+    except (YAMLError, AssertionError, ValueError, OverflowError):
+        # ruamel also raises AssertionError and ValueError for malformed directives.
+        return ParsedStructured(
+            invalid_result={"status": "invalid", "diagnostic": "Invalid structured document"},
+            retained_bytes=256,
+        )
+
+    if truncated_yaml and docs:
+        root = docs[0]
+        root.partial = True
+        if partial_collection is not None and root.children and partial_collection in root.children:
+            root.children[partial_collection].partial = True
+
+    node_count = _count_nodes(docs)
+    retained_bytes = _estimate_retained_bytes(
+        text=text,
+        offsets=offsets,
+        node_count=node_count,
+        keep_source=retain_yaml_nodes,
+        input_bytes=len(data),
+    )
+    return ParsedStructured(
+        text=text,
+        offsets=offsets,
+        docs=docs,
+        truncated_yaml=truncated_yaml,
+        partial_collection=partial_collection,
+        node_count=node_count,
+        keep_source=retain_yaml_nodes,
+        retained_bytes=retained_bytes,
+    )
+
+
+def slice_structured(
+    parsed: ParsedStructured,
+    *,
+    document: int = 0,
+    path: Sequence[Segment] = (),
+    offset: int = 0,
+    limit: int = 50,
+    depth: int = 1,
+    copy_row: bool = False,
+    tree: bool = False,
+    presentation: Format | None = None,
+    allow_record_tables: bool = True,
+) -> dict[str, Any]:
+    """Project one addressed node and page of children from a :class:`ParsedStructured`."""
+    if (
+        document < 0
+        or offset < 0
+        or not 1 <= limit <= PAGE_MAX
+        or type(depth) is not int
+        or not 1 <= depth <= INLINE_DEPTH_MAX
+    ):
+        return {"status": "invalid", "diagnostic": "Invalid projection parameters"}
+    if len(path) > YAML_MAX_DEPTH:
+        return {"status": "too_large", "diagnostic": "Projection input exceeds its budget"}
+    if parsed.invalid_result is not None:
+        return dict(parsed.invalid_result)
+    assert parsed.docs is not None
+    unavailable = {"status": "too_large", "preview": True, "record_table": False}
+    if parsed.truncated_yaml:
+        if document:
+            return unavailable
+        partial_node = not path or (len(path) == 1 and path[0] == parsed.partial_collection)
+        if partial_node and (copy_row or tree):
+            return unavailable
+
+    docs = parsed.docs
+    offsets = parsed.offsets
+    missing = {"status": "missing", "document_count": len(docs)}
+    if document >= len(docs):
+        return missing
+    node = docs[document]
+    parent = None
+    for part in path:
+        if type(part) not in (str, int) or node.children is None or part not in node.children:
+            return unavailable if parsed.truncated_yaml else missing
+        parent, node = node, node.children[part]
+    children = node.children or {}
+    page = islice(children.items(), min(offset, len(children)), min(offset + limit, len(children)))
+    values = _ValuesPreview(presentation) if presentation else None
+    meaningful_docs = [doc for doc in docs if doc.kind != "null"]
+    allow_wrapped = (
+        allow_record_tables
+        and not parsed.truncated_yaml
+        and len(meaningful_docs) == 1
+        and docs[document] is meaningful_docs[0]
+        and meaningful_docs[0].kind == "object"
+    )
+    record_table = allow_record_tables and _is_record_table(
+        docs, document=document, path=path, truncated_yaml=parsed.truncated_yaml
+    )
+    wrapped_tables = (
+        _discover_wrapped_tables(node) if allow_wrapped and not path and not record_table else []
+    )
+    summary = _summary(node, offsets, values, node_path=path, allow_wrapped=allow_wrapped)
+    rows = _inline_rows(page, offsets, depth, values, parent_path=path, allow_wrapped=allow_wrapped)
+    return {
+        **(
+            {"copy_text": _copy_row(parsed.text, node, path[-1] if path else None, parent)}
+            if copy_row
+            else {}
+        ),
+        **({"tree_value": _tree_value(node)} if tree else {}),
+        "status": "ready",
+        **({"format": presentation, "page_limit": PAGE_MAX} if presentation else {}),
+        **({"preview": True} if parsed.truncated_yaml else {"document_count": len(docs)}),
+        "record_table": record_table,
+        **({"record_tables": wrapped_tables} if wrapped_tables else {}),
+        "node": summary,
+        "children": rows,
+        "next_offset": offset + limit if offset + limit < len(children) else None,
+    }
+
+
 def project_structured(
     data: bytes,
     format: Format,
@@ -620,100 +1029,21 @@ def project_structured(
         format, expanded_yaml=expanded_yaml
     ):
         return {"status": "too_large", "diagnostic": "Projection input exceeds its budget"}
-    unavailable = {"status": "too_large", "preview": True, "record_table": False}
-    partial_collection = None
-    try:
-        text = codecs.getincrementaldecoder("utf-8")().decode(data, final=not truncated_yaml)
-        if truncated_yaml:
-            boundary = _yaml_preview_boundary(text) if format == "yaml" else None
-            if boundary is None or document:
-                return unavailable
-            cut, partial_collection = boundary
-            text = text[:cut]
-            partial_node = not path or (len(path) == 1 and path[0] == partial_collection)
-            if partial_node and (copy_row or tree):
-                return unavailable
-    except UnicodeDecodeError as exc:
-        return {"status": "invalid", "diagnostic": "Invalid UTF-8", "error_byte": exc.start}
-    except (YAMLError, AssertionError, ValueError, RecursionError):
-        return unavailable
-    offsets = [0]
-    for char in text:
-        offsets.append(offsets[-1] + len(char.encode("utf-8")))
-    try:
-        docs = [_json(text, len(data))] if format == "json" else _yaml(text, keep_source=copy_row)
-    except _Refusal as exc:
-        return {
-            "status": "too_large" if exc.budget else "invalid",
-            "diagnostic": str(exc),
-            "error_byte": offsets[exc.position],
-        }
-    except (_NodeBudgetError, MaxDepthExceededError, RecursionError):
-        if expanded_yaml and not truncated_yaml and format == "yaml":
-            # All bytes arrived but the full composition exhausted its budget.
-            # Keep the same completed-sibling guarantees for the partial tree.
-            return project_structured(
-                data,
-                format,
-                document=document,
-                path=path,
-                offset=offset,
-                limit=limit,
-                depth=depth,
-                copy_row=copy_row,
-                tree=tree,
-                truncated_yaml=True,
-                expanded_yaml=True,
-                presentation=presentation,
-            )
-        return {"status": "too_large", "diagnostic": "Projection exceeds its node or depth budget"}
-    except json.JSONDecodeError as exc:
-        return {"status": "invalid", "diagnostic": exc.msg, "error_byte": offsets[exc.pos]}
-    except MarkedYAMLError as exc:
-        error: dict[str, Any] = {"status": "invalid", "diagnostic": "Invalid YAML"}
-        if exc.problem_mark is not None:
-            error["error_byte"] = offsets[min(exc.problem_mark.index, len(text))]
-        return error
-    except (YAMLError, AssertionError, ValueError, OverflowError):
-        # ruamel also raises AssertionError and ValueError for malformed directives.
-        return {"status": "invalid", "diagnostic": "Invalid structured document"}
-
-    missing = {"status": "missing", "document_count": len(docs)}
-    if document >= len(docs):
-        return missing
-    node = docs[document]
-    if truncated_yaml:
-        node.partial = True
-        if partial_collection is not None and node.children and partial_collection in node.children:
-            node.children[partial_collection].partial = True
-    parent = None
-    for part in path:
-        if type(part) not in (str, int) or node.children is None or part not in node.children:
-            return unavailable if truncated_yaml else missing
-        parent, node = node, node.children[part]
-    children = node.children or {}
-    page = islice(children.items(), min(offset, len(children)), min(offset + limit, len(children)))
-    values = _ValuesPreview(presentation) if presentation else None
-    summary = _summary(node, offsets, values)
-    rows = _inline_rows(page, offsets, depth, values)
-    return {
-        **(
-            {"copy_text": _copy_row(text, node, path[-1] if path else None, parent)}
-            if copy_row
-            else {}
-        ),
-        **({"tree_value": _tree_value(node)} if tree else {}),
-        "status": "ready",
-        **({"format": presentation, "page_limit": PAGE_MAX} if presentation else {}),
-        **({"preview": True} if truncated_yaml else {"document_count": len(docs)}),
-        "record_table": (
-            len(docs) == 1
-            and not path
-            and node.kind == "array"
-            and bool(children)
-            and all(child.kind == "object" for child in children.values())
-        ),
-        "node": summary,
-        "children": rows,
-        "next_offset": offset + limit if offset + limit < len(children) else None,
-    }
+    parsed = parse_structured(
+        data,
+        format,
+        truncated_yaml=truncated_yaml,
+        expanded_yaml=expanded_yaml,
+        keep_source=copy_row,
+    )
+    return slice_structured(
+        parsed,
+        document=document,
+        path=path,
+        offset=offset,
+        limit=limit,
+        depth=depth,
+        copy_row=copy_row,
+        tree=tree,
+        presentation=presentation,
+    )

@@ -294,7 +294,7 @@ async function main() {
   );
   const waited = renderFile.indexOf("await facesSettled;");
   const rechecked = renderFile.indexOf("if (!renderIsCurrent())", waited);
-  const committed = renderFile.indexOf("stagedPluginLifecycle.commit(");
+  const committed = renderFile.indexOf("staged.commit(", rechecked);
   check(
     "renderFile waits for the staged view's faces after it renders and before the commit",
     mounted > 0 && asked > mounted && waited > asked && rechecked > waited && committed > rechecked,

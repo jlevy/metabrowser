@@ -14,8 +14,8 @@ current from its origin.
 A served mirror answers every page from its store, so the origin can be unreachable and
 the pinned revision still serves; network work happens only in acquisition and in
 background refresh jobs.
-The layout, records, and locks are in [Repository Cache](arch-repository-cache.md); what
-a pinned revision serves, and the guard that keeps a page on its commit, are in
+The layout, records, and locks are in [Repository Cache](arch-repository-stores.md);
+what a pinned revision serves, and the guard that keeps a page on its commit, are in
 [Source Sessions and Pins](arch-source-sessions-and-pins.md).
 
 ## Transports and Credentials

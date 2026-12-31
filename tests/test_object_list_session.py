@@ -150,3 +150,20 @@ def test_clamping_scroll_top_preserves_anchor_on_bottom_prepend(
     assert step["scrollTopAfterBottomPrepend"] == 1100
     assert step["anchorMountedAtBottom"] is True
     assert step["bottomRowsMounted"] is True
+
+
+def test_windowed_labeled_disclosures_remeasure_and_virtualize_dividers(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "windowed labeled disclosures remeasure dynamically, preserve focus/scroll, and virtualize inline dividers"
+    ]
+    assert step["dividerRendered"] is True
+    assert step["labeledToggleOk"] is True
+    assert step["heightAfterSyncExpand"] == step["heightBeforeExpand"] + 40
+    assert step["heightAfterAsyncExpand"] == step["heightBeforeExpand"] + 140
+    assert step["focusKeptOnToggleAfterSync"] is True
+    assert step["focusKeptOnToggleAfterAsync"] is True
+    assert step["scrollAfterAppend"] == step["scrollBeforeAppend"]
+    assert step["heightAfterAppend"] > step["heightAfterAsyncExpand"]
+    assert step["heightAfterCollapse"] == step["heightAfterAppend"] - 140

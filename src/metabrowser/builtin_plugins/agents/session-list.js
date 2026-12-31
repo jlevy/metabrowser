@@ -94,6 +94,8 @@ export function mountSessionList(container, ctx, mb) {
   const summaryEl = /** @type {HTMLElement} */ (root.querySelector(".agents-list-summary"));
   const tableEl = /** @type {HTMLElement} */ (root.querySelector(".agents-table-wrap"));
   const pagerEl = /** @type {HTMLElement} */ (root.querySelector(".agents-pager"));
+  const summaryPending = mb.createLoadingProgress("missing", "Looking for sessions");
+  const summaryCount = document.createElement("span");
 
   /** @param {Record<string, number> | undefined} counts @param {string} value */
   const countOf = (counts, value) => counts?.[value];
@@ -215,17 +217,40 @@ export function mountSessionList(container, ctx, mb) {
     }
     const page = pageOf(state, answer);
     const progress = progressView(answer.progress, mb.formatInteger);
-    summaryEl.textContent =
-      answer.total === 0
-        ? answer.available === 0 && !answer.progress.complete
-          ? progress.text
-          : "No sessions match."
-        : `${mb.formatInteger(page.first)} to ${mb.formatInteger(page.last)} of ${mb.formatInteger(page.total)} sessions` +
-          (answer.totals.running > 0
-            ? `, ${mb.formatInteger(answer.totals.running)} running`
-            : "") +
-          `, ${mb.formatSize(answer.totals.size_bytes)}` +
-          (answer.progress.complete ? "" : `. ${progress.text}`);
+    if (answer.total === 0 && answer.available === 0 && !answer.progress.complete) {
+      if (answer.progress.total > 0) {
+        mb.renderIndexProgress(summaryCount, {
+          label: progress.ariaLabel || "Indexing session details",
+          count: progress.done ?? 0,
+          total: answer.progress.total,
+          unit: "session",
+          verb: "checked",
+        });
+        if (summaryCount.parentNode !== summaryEl) {
+          summaryEl.replaceChildren(summaryCount);
+        }
+      } else {
+        if (
+          progress.ariaLabel &&
+          summaryPending.getAttribute("aria-label") !== progress.ariaLabel
+        ) {
+          summaryPending.setAttribute("aria-label", progress.ariaLabel);
+        }
+        if (summaryPending.parentNode !== summaryEl) {
+          summaryEl.replaceChildren(summaryPending);
+        }
+      }
+    } else {
+      summaryEl.textContent =
+        answer.total === 0
+          ? "No sessions match."
+          : `${mb.formatInteger(page.first)} to ${mb.formatInteger(page.last)} of ${mb.formatInteger(page.total)} sessions` +
+            (answer.totals.running > 0
+              ? `, ${mb.formatInteger(answer.totals.running)} running`
+              : "") +
+            `, ${mb.formatSize(answer.totals.size_bytes)}` +
+            (answer.progress.complete || !progress.text ? "" : `. ${progress.text}.`);
+    }
     tableEl.innerHTML = sessionTableHtml(mb, answer.sessions, {
       columns: COLUMNS.map((column) => column.id),
       now: answer.now,

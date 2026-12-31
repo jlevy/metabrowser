@@ -125,7 +125,7 @@ $ node tests/dom/pdf-surfaces-session.js
               "class": "pdf-viewer-backdrop",
               "decoding": "async",
               "height": "320",
-              "loading": "lazy",
+              "loading": "eager",
               "src": "/api/plugin/pdf/preview-image?key=preview-1",
               "width": "480"
             }
@@ -196,7 +196,7 @@ $ node tests/dom/pdf-surfaces-session.js
               "class": "pdf-viewer-backdrop",
               "decoding": "async",
               "height": "320",
-              "loading": "lazy",
+              "loading": "eager",
               "src": "/api/plugin/pdf/preview-image?key=preview-1",
               "width": "480"
             }
@@ -252,7 +252,7 @@ $ node tests/dom/pdf-surfaces-session.js
               "class": "pdf-viewer-backdrop",
               "decoding": "async",
               "height": "320",
-              "loading": "lazy",
+              "loading": "eager",
               "src": "/api/plugin/pdf/preview-image?key=preview-1",
               "width": "480"
             }
@@ -325,7 +325,7 @@ $ node tests/dom/pdf-surfaces-session.js
               "class": "pdf-viewer-backdrop",
               "decoding": "async",
               "height": "320",
-              "loading": "lazy",
+              "loading": "eager",
               "src": "/api/plugin/pdf/preview-image?key=preview-1",
               "width": "480"
             }
@@ -940,7 +940,7 @@ $ node tests/dom/pdf-surfaces-session.js
               "src": "/api/plugin/pdf/preview-image?key=preview-2",
               "width": "480",
               "height": "320",
-              "loading": "lazy",
+              "loading": "eager",
               "decoding": "async",
               "alt": "First page of report.pdf"
             },

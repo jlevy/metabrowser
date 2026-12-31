@@ -92,6 +92,11 @@ def _cache_clean(
         "--all",
         help="Select every managed cache payload.",
     ),
+    fonts_only: bool = typer.Option(
+        False,
+        "--fonts",
+        help="Select only the local font cache (`fonts/`).",
+    ),
     apply: bool = typer.Option(
         False,
         "--apply",
@@ -115,6 +120,7 @@ def _cache_clean(
         sources=source,
         stores=store,
         all_entries=all_entries,
+        fonts_only=fonts_only,
         apply=apply,
         admit_legacy=admit_legacy,
         output=OutputManager(context),

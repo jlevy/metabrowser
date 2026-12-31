@@ -223,8 +223,35 @@ class FakeWorker {
   const enhanceCallFor = (filePath) =>
     globalThis.__markdownEnhanceCalls.find((call) => call.sourcePath === filePath);
 
-  // Concurrent mounts share one lazily constructed Worker.
+  // Concurrent mounts share one lazily constructed Worker, while ordinary Markdown
+  // without wiki syntax (`[[` or `^`) skips the Worker completely and renders via GET.
   check("no Worker exists before a mount needs one", workers.length === 0);
+  const plain = makeContainer();
+  const plainMount = module.mountRenderedMarkdown(
+    plain,
+    { path: "plain.md", raw: { content: "# Plain Heading\n\nOrdinary Markdown." } },
+    mb,
+  );
+  await flush();
+  check(
+    "ordinary Markdown skips the Worker and sends no sourceText",
+    workers.length === 0 &&
+      requestFor("plain.md") !== undefined &&
+      requestFor("plain.md").options.sourceText === undefined,
+    JSON.stringify({
+      workers: workers.length,
+      sourceText: requestFor("plain.md")?.options.sourceText,
+    }),
+  );
+  requestFor("plain.md").resolve({ html: "<article>plain</article>", diagnostics: [] });
+  await plainMount.ready;
+  plainMount.dispose();
+  // Reset counters from the plain fast-path check before verifying Worker sharing.
+  tocInits.length = 0;
+  tocDisposals.length = 0;
+  globalThis.__markdownEnhanceDisposals.length = 0;
+  requests.length = 0;
+
   const first = makeContainer();
   const second = makeContainer();
   const firstMount = module.mountRenderedMarkdown(
@@ -234,7 +261,7 @@ class FakeWorker {
   );
   const secondMount = module.mountRenderedMarkdown(
     second,
-    { path: "b.md", raw: { content: "# B" } },
+    { path: "b.md", raw: { content: "# B [[plain]]" } },
     mb,
   );
   check("first mount declares readiness", firstMount.ready instanceof Promise);
@@ -298,7 +325,7 @@ class FakeWorker {
   const third = makeContainer();
   const thirdMount = module.mountRenderedMarkdown(
     third,
-    { path: "c.md", raw: { content: "# C" } },
+    { path: "c.md", raw: { content: "# C [[plain]]" } },
     mb,
   );
   await flush();

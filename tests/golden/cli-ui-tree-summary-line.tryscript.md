@@ -22,7 +22,8 @@ line’s own weight (`regular`), and its markup.
 `live` records the two figures the shell patches as the walker’s root aggregate changes.
 The transcript pins these behaviors:
 
-- Every state is a `.nav-metadata` line; none uses the tree rows’ count or size chips.
+- Every state is a `.nav-metadata` line; file counts keep the line’s ink while byte
+  totals carry the shared `.size` / `.size-large` size hue.
 - Before any count, both figures are the pending tally, where the figures will be.
 - The fallback, before the split arrives, says the figure in the split’s own words, “N
   files (size)”, so the line reads the same when the split replaces it.
@@ -67,15 +68,15 @@ $ node tests/dom/tree-summary-line-session.js
     },
     "counted, before the split arrives": {
       "classes": "tree-summary nav-metadata",
-      "reads": "12,797 files (394.6 MB)",
+      "reads": "12,797 files 394.6 MB",
       "pending": 0,
       "ignoredLine": "none",
       "numbers": [
         "12,797",
         "394.6 MB"
       ],
-      "regular": "files ( )",
-      "html": "<div class=\"tree-summary nav-metadata\"><span class=\"tree-summary-line\"><span class=\"tree-summary-count\"><span class=\"summary-number\">12,797</span> files</span> <span class=\"tree-summary-size\">(<span class=\"summary-number\">394.6 MB</span>)</span></span></div>"
+      "regular": "files",
+      "html": "<div class=\"tree-summary nav-metadata\"><span class=\"tree-summary-line\"><span class=\"tree-summary-count\"><span class=\"summary-number\">12,797</span> files</span> <span class=\"tree-summary-size\"><span class=\"size size-large\"><span class=\"summary-number\">394.6 MB</span></span></span></span></div>"
     },
     "a Git pin, which has no sizes": {
       "classes": "tree-summary nav-metadata",
@@ -90,19 +91,19 @@ $ node tests/dom/tree-summary-line-session.js
     },
     "the split, nothing ignored": {
       "classes": "tree-summary tree-summary-split nav-metadata",
-      "reads": "4 files (38 B)",
+      "reads": "4 files 38 B",
       "pending": 0,
       "ignoredLine": "none",
       "numbers": [
         "4",
         "38 B"
       ],
-      "regular": "files ( )",
-      "html": "<div class=\"tree-summary tree-summary-split nav-metadata\"><span class=\"tree-summary-line\" data-tip-text=\"4 files (38 B)\"><span class=\"tree-summary-tracked\"><span class=\"summary-number\">4</span> files</span> <span class=\"tree-summary-bytes\">(<span class=\"summary-number\">38 B</span>)</span></span></div>"
+      "regular": "files",
+      "html": "<div class=\"tree-summary tree-summary-split nav-metadata\"><span class=\"tree-summary-line\" data-tip-text=\"4 files 38 B\"><span class=\"tree-summary-tracked\"><span class=\"summary-number\">4</span> files</span> <span class=\"tree-summary-bytes\"><span class=\"size\"><span class=\"summary-number\">38 B</span></span></span></span></div>"
     },
     "the split, with ignored files": {
       "classes": "tree-summary tree-summary-split nav-metadata",
-      "reads": "12,797 files (394.6 MB) + 248,189 ignored (9.4 GB)",
+      "reads": "12,797 files 394.6 MB 248,189 ignored 9.4 GB",
       "pending": 0,
       "ignoredLine": "counted",
       "numbers": [
@@ -111,32 +112,32 @@ $ node tests/dom/tree-summary-line-session.js
         "248,189",
         "9.4 GB"
       ],
-      "regular": "files ( ) + ignored ( )",
-      "html": "<div class=\"tree-summary tree-summary-split nav-metadata\"><span class=\"tree-summary-line\" data-tip-text=\"12,797 files (394.6 MB)\"><span class=\"tree-summary-tracked\"><span class=\"summary-number\">12,797</span> files</span> <span class=\"tree-summary-bytes\">(<span class=\"summary-number\">394.6 MB</span>)</span></span><span class=\"tree-summary-ignored\" data-tip-text=\"+ 248,189 ignored (9.4 GB)\"><span class=\"tree-summary-plus\">+</span> <span><span class=\"summary-number\">248,189</span> ignored</span> <span class=\"tree-summary-bytes\">(<span class=\"summary-number\">9.4 GB</span>)</span></span></div>"
+      "regular": "files ignored",
+      "html": "<div class=\"tree-summary tree-summary-split nav-metadata\"><span class=\"tree-summary-line\" data-tip-text=\"12,797 files 394.6 MB\"><span class=\"tree-summary-tracked\"><span class=\"summary-number\">12,797</span> files</span> <span class=\"tree-summary-bytes\"><span class=\"size size-large\"><span class=\"summary-number\">394.6 MB</span></span></span></span><span class=\"tree-summary-ignored\" data-tip-text=\"248,189 ignored 9.4 GB\"><span><span class=\"summary-number\">248,189</span> ignored</span> <span class=\"tree-summary-bytes\"><span class=\"size size-large\"><span class=\"summary-number\">9.4 GB</span></span></span></span></div>"
     },
     "an empty folder": {
       "classes": "tree-summary tree-summary-split nav-metadata",
-      "reads": "0 files (0 B)",
+      "reads": "0 files 0 B",
       "pending": 0,
       "ignoredLine": "none",
       "numbers": [
         "0",
         "0 B"
       ],
-      "regular": "files ( )",
-      "html": "<div class=\"tree-summary tree-summary-split nav-metadata\"><span class=\"tree-summary-line\" data-tip-text=\"0 files (0 B)\"><span class=\"tree-summary-tracked\"><span class=\"summary-number\">0</span> files</span> <span class=\"tree-summary-bytes\">(<span class=\"summary-number\">0 B</span>)</span></span></div>"
+      "regular": "files",
+      "html": "<div class=\"tree-summary tree-summary-split nav-metadata\"><span class=\"tree-summary-line\" data-tip-text=\"0 files 0 B\"><span class=\"tree-summary-tracked\"><span class=\"summary-number\">0</span> files</span> <span class=\"tree-summary-bytes\"><span class=\"size\"><span class=\"summary-number\">0 B</span></span></span></span></div>"
     },
     "one file": {
       "classes": "tree-summary tree-summary-split nav-metadata",
-      "reads": "1 file (2.0 KB)",
+      "reads": "1 file 2.0 KB",
       "pending": 0,
       "ignoredLine": "none",
       "numbers": [
         "1",
         "2.0 KB"
       ],
-      "regular": "file ( )",
-      "html": "<div class=\"tree-summary tree-summary-split nav-metadata\"><span class=\"tree-summary-line\" data-tip-text=\"1 file (2.0 KB)\"><span class=\"tree-summary-tracked\"><span class=\"summary-number\">1</span> file</span> <span class=\"tree-summary-bytes\">(<span class=\"summary-number\">2.0 KB</span>)</span></span></div>"
+      "regular": "file",
+      "html": "<div class=\"tree-summary tree-summary-split nav-metadata\"><span class=\"tree-summary-line\" data-tip-text=\"1 file 2.0 KB\"><span class=\"tree-summary-tracked\"><span class=\"summary-number\">1</span> file</span> <span class=\"tree-summary-bytes\"><span class=\"size\"><span class=\"summary-number\">2.0 KB</span></span></span></span></div>"
     }
   },
   "totals": {
@@ -172,7 +173,7 @@ $ node tests/dom/tree-summary-line-session.js
       {
         "step": "the walk finishes the root: its entry",
         "took": true,
-        "reads": "12,797 files (394.6 MB) + 248,203 ignored (9.4 GB)",
+        "reads": "12,797 files 394.6 MB 248,203 ignored 9.4 GB",
         "ignoredLine": "counted",
         "pending": 0
       }
@@ -187,13 +188,13 @@ $ node tests/dom/tree-summary-line-session.js
       {
         "step": "the walk finishes the root: its entry",
         "took": true,
-        "reads": "51 files (369 B) No ignored files",
+        "reads": "51 files 369 B No ignored files",
         "ignoredLine": "no ignored files",
         "pending": 0
       },
       {
         "step": "a settled tally, nothing ignored",
-        "reads": "51 files (369 B) No ignored files",
+        "reads": "51 files 369 B No ignored files",
         "ignoredLine": "no ignored files",
         "pending": 0
       }
@@ -201,27 +202,27 @@ $ node tests/dom/tree-summary-line-session.js
     "a shell that knew the totals, then an upsert, then a tally older than it": [
       {
         "step": "first paint",
-        "reads": "100 files (1000 B) + 50 ignored (500 B)",
+        "reads": "100 files 1000 B 50 ignored 500 B",
         "ignoredLine": "counted",
         "pending": 0
       },
       {
         "step": "a root upsert: two files written",
         "took": true,
-        "reads": "102 files (1020 B) + 50 ignored (500 B)",
+        "reads": "102 files 1020 B 50 ignored 500 B",
         "ignoredLine": "counted",
         "pending": 0
       },
       {
         "step": "a tally answered from the index before those writes",
-        "reads": "102 files (1020 B) + 50 ignored (500 B)",
+        "reads": "102 files 1020 B 50 ignored 500 B",
         "ignoredLine": "counted",
         "pending": 0
       },
       {
         "step": "a root the walk has not finished again: no totals",
         "took": false,
-        "reads": "102 files (1020 B) + 50 ignored (500 B)",
+        "reads": "102 files 1020 B 50 ignored 500 B",
         "ignoredLine": "counted",
         "pending": 0
       }
@@ -235,14 +236,14 @@ $ node tests/dom/tree-summary-line-session.js
       },
       {
         "step": "a settled tally",
-        "reads": "12,797 files (394.6 MB) + 248,189 ignored (9.4 GB)",
+        "reads": "12,797 files 394.6 MB 248,189 ignored 9.4 GB",
         "ignoredLine": "counted",
         "pending": 0
       },
       {
         "step": "the root's entry",
         "took": true,
-        "reads": "12,797 files (394.6 MB) + 248,203 ignored (9.4 GB)",
+        "reads": "12,797 files 394.6 MB 248,203 ignored 9.4 GB",
         "ignoredLine": "counted",
         "pending": 0
       }
@@ -250,21 +251,21 @@ $ node tests/dom/tree-summary-line-session.js
     "a shell that knew nothing is ignored": [
       {
         "step": "first paint",
-        "reads": "51 files (369 B)",
+        "reads": "51 files 369 B",
         "ignoredLine": "none",
         "pending": 0
       },
       {
         "step": "the first ignored file is written",
         "took": true,
-        "reads": "51 files (369 B) + 1 ignored (100 B)",
+        "reads": "51 files 369 B 1 ignored 100 B",
         "ignoredLine": "counted",
         "pending": 0
       },
       {
         "step": "it is deleted",
         "took": true,
-        "reads": "51 files (369 B) No ignored files",
+        "reads": "51 files 369 B No ignored files",
         "ignoredLine": "no ignored files",
         "pending": 0
       }
@@ -285,7 +286,7 @@ $ node tests/dom/tree-summary-line-session.js
       },
       {
         "step": "its tally",
-        "reads": "4 files (38 B)",
+        "reads": "4 files 38 B",
         "ignoredLine": "none",
         "pending": 0
       }
@@ -296,11 +297,10 @@ $ node tests/dom/tree-summary-line-session.js
     "count known": "<span class=\"summary-number\">1</span> file",
     "count omitted": "",
     "size still being counted": "<span class=\"size tally-pending\"></span>",
-    "size known": "(<span class=\"summary-number\">1.5 KB</span>)",
+    "size known": "<span class=\"size\"><span class=\"summary-number\">1.5 KB</span></span>",
     "size omitted": ""
   }
 }
-? 0
 ```
 
 <!-- This document follows common-doc-guidelines.md.

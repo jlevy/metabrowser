@@ -195,6 +195,17 @@ class ElementShim extends EventTargetShim {
   setAttribute(name, value) {
     this.attributes.set(name, String(value));
   }
+
+  toggleAttribute(name, force) {
+    const present = this.attributes.has(name);
+    const next = force === undefined ? !present : Boolean(force);
+    if (next) {
+      this.attributes.set(name, "");
+    } else {
+      this.attributes.delete(name);
+    }
+    return next;
+  }
 }
 
 function plainClick(target) {

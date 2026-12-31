@@ -130,11 +130,10 @@ const LAYOUT = `(() => {
   };
 })()`;
 
-// The Commits tally, named by its place: the one metadata line that stands in a toolbar's
-// slot (static/styles.css, `.nav-toolbar > .nav-metadata`). Its own classes begin with a
-// word that tests/test_git_hook_environment.py, reading this file's child_process, takes
-// for a script that starts Git.
-const COMMITS_TALLY = ".nav-toolbar > .nav-metadata";
+// The Commits tally, named by its place: the metadata line directly under the active
+// toolbar band. Its own classes begin with a word that tests/test_git_hook_environment.py,
+// reading this file's child_process, takes for a script that starts a subprocess.
+const COMMITS_TALLY = ".nav-toolbar:not([hidden]) + .nav-metadata-band > .nav-metadata";
 // An age, by the age primitive's tier classes (docs/design-system.md, "Age").
 const AGE = ".age-live, .age-sec, .age-min, .age-hr, .age-day, .age-wk, .age-old";
 

@@ -182,11 +182,11 @@ for (const key of [
 }
 
 // The single-key entry point names a key that is not a binding: the Shift in
-// Help's closing note and a badge's keycap. Shift is a name only there.
-equal("Shift reads as its name", shortcuts.describeKey("Shift"), {
+// Help's closing note and the nav shortcut strip. Shift draws ⇧ and speaks as Shift.
+equal("Shift renders as its symbol and speaks as its name", shortcuts.describeKey("Shift"), {
   aria: "Shift",
   spoken: "Shift",
-  visible: "Shift",
+  visible: "⇧",
 });
 equal("a single letter renders as its capital", shortcuts.describeKey("t").visible, "T");
 equal("a single arrow uses the formatter's glyph", shortcuts.describeKey("ArrowDown").visible, "↓");
@@ -195,12 +195,26 @@ rejects("the single-key names stay a closed vocabulary", () => shortcuts.describ
 const noteHost = new FakeElement("p");
 const shiftKeycap = shortcuts.appendKey(document, noteHost, "Shift");
 check(
-  "a single key renders as one keycap",
-  noteHost.children.length === 1 &&
-    noteHost.children[0] === shiftKeycap &&
+  "a single Shift key renders a visually hidden Shift label beside an aria-hidden ⇧ keycap",
+  noteHost.children.length === 2 &&
+    noteHost.children[0].tagName === "SPAN" &&
+    noteHost.children[0].className === "visually-hidden" &&
+    noteHost.children[0].textContent === "Shift" &&
+    noteHost.children[1] === shiftKeycap &&
     shiftKeycap.tagName === "KBD" &&
     shiftKeycap.className === "kbd" &&
-    shiftKeycap.textContent === "Shift",
+    shiftKeycap.textContent === "⇧" &&
+    shiftKeycap.getAttribute("aria-hidden") === "true" &&
+    shiftKeycap.getAttribute("aria-label") === null,
+);
+const letterHost = new FakeElement("p");
+const letterKeycap = shortcuts.appendKey(document, letterHost, "t");
+check(
+  "a single letter keycap needs no hidden spoken span or aria-hidden",
+  letterHost.children.length === 1 &&
+    letterKeycap.textContent === "T" &&
+    letterKeycap.getAttribute("aria-hidden") === null &&
+    letterKeycap.getAttribute("aria-label") === null,
 );
 
 equal(

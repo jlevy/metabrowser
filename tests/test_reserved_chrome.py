@@ -307,34 +307,26 @@ def test_a_title_holds_two_lines_and_never_more() -> None:
 
 
 def test_the_state_row_is_one_line_held_by_a_strut() -> None:
-    """The author and the sentence share one line; the branches, the next (mb-646g).
-
-    The row of ages above them ends in the stack's slot, whose strut holds that row at a
-    chip's height until a chip arrives.
-    """
+    """Tier 2 unites author, action, ages, comments, note, and stack chip; Tier 4 holds branches + Browse code."""
 
     css = _github_css()
     meta = _rule(css, ".github-pull-meta")
     assert "flex-wrap: nowrap;" in meta and "white-space: nowrap;" in meta
+    primary = _rule(css, ".github-pull-meta-primary")
+    assert "flex-wrap: nowrap;" in primary and "min-width: 0;" in primary
     details = _rule(css, ".github-pull-meta-details")
     assert "min-width: 0;" in details and "overflow: hidden;" in details
-    # The branches are on a line of their own under the sentence (mb-fon5). The shared
-    # metadata envelope is measured in tests/dom/page-header-chrome.mjs.
+    # Tier 4 holds `<head> → <base>` on the left and `Browse code` on the right, wrapping
+    # cleanly on ultra-narrow viewports so long branch names never collide with Browse code.
     branches = _rule(css, ".github-pull-branches")
-    assert "flex-wrap: nowrap;" in branches and "white-space: nowrap;" in branches
-    assert "min-width: 0;" in branches and "overflow: hidden;" in branches
-    # A chip is a grid item of the merge group, whose floor keeps the names legible; a
-    # width of the chip's own would overflow the group's track rather than hold it. The
-    # header sets nothing on its chips at all: `.git-ref` alone sizes a chip
-    # (test_branch_chips_have_one_size in test_design_vocabulary.py).
+    assert "flex-wrap: wrap;" in branches and "justify-content: space-between;" in branches
+    assert "min-width: 0;" in branches
     assert ".github-pull-meta .git-ref" not in css
     assert ".github-pull-branches .git-ref" not in css
-    # The sentence gives way first.
+    # The sentence gives way in its action first.
     action = _rule(css, ".github-pull-meta-details > .github-pull-action")
     assert "flex: 0 1000 auto;" in action and "min-width: 0;" in action
-    # The author gives way next, down to its avatar's box and a little of the name (review E2
-    # on #370). The box is there for every author in the header, the person glyph in it where
-    # there is no avatar (mb-nunw), so the floor always counts it.
+    # The author gives way next, down to its avatar's box and a little of the name.
     author = _rule(css, ".github-pull-meta-details > .github-pull-identity")
     assert "flex: 0 100 auto;" in author and "overflow: hidden;" in author
     floor = "min-width: calc(var(--actor-avatar-size) + var(--actor-identity-gap) + 1.75em);"
@@ -344,36 +336,19 @@ def test_the_state_row_is_one_line_held_by_a_strut() -> None:
     assert "min-width: 0;" in name and "text-overflow: ellipsis;" in name
     strut = _rule(css, ".github-pull-stack-strut")
     assert "width: 0;" in strut and "visibility: hidden;" in strut
+    assert "block-size: var(--badge-height);" in strut
     page = (GITHUB / "pull-page.js").read_text(encoding="utf-8")
     ui = (GITHUB / "github-ui.js").read_text(encoding="utf-8")
     assert "btn github-pull-stack-trigger github-pull-stack-strut" in ui
-    # The author's row is its lead alone, the sentence and then the freshness note (mb-ne91):
-    # the stack's slot is on the row of ages (mb-646g). On the author's row (mb-cf0l) the chip
-    # stood a row below the state and ages it belongs with, and on the row that also held the
-    # merge a late chip took its width from the sentence and the merge (review E3 on #370).
-    # Its parts are the header's builder's (`pageHeaderParts` in github-ui.js), shared across
-    # pull request, issue, and stack pages.
+    # Tier 2's parts live in `pageHeaderParts` (`github-ui.js`), shared across PR, Issue, and Stack.
     assert 'row: h("div", { class: "github-pull-meta page-header-line" }, [lead]),' in ui
-    assert 'const lead = h("span", { class: "github-pull-meta-lead" }, [details, note]);' in ui
-    # The state badge leads the row of ages (mb-4ydo), one line in every state.
-    opened = _rule(css, ".github-pull-opened")
-    assert "flex-wrap: nowrap;" in opened and "white-space: nowrap;" in opened
-    ages = _rule(css, ".github-pull-opened > .github-pull-quiet")
-    assert "height: 1lh;" in ages and "display: flex;" in ages
-    # Its ages give way before its links (B4 of review B on #506); a flex row cuts no text,
-    # so the ellipsis is the ages' own.
-    assert "text-overflow" not in ages
-    assert "text-overflow: ellipsis;" in _rule(css, ".github-pull-quiet > .github-pull-ages")
-    assert "flex: none;" in _rule(css, ".github-pull-quiet > .github-pull-ages-links")
-    # The stack's slot ends the row (mb-646g, mb-dwha), on a record's row and on the one held
-    # before a record, with nothing after it: the page has no Refresh of its own (mb-ablv).
-    # An open pull request's readiness has its slot after the state's (mb-io36).
-    assert (
-        "placeChildren(openedRow, [\n        stateSlot,\n"
-        "        ...(paintReadiness(model.readiness) ? [readinessSlot] : []),\n"
-        "        opened.row,\n        stackColumn,\n      ]);"
-    ) in page
-    assert "          ),\n          stackColumn,\n        ]);" in page
+    assert 'const primary = h("span", { class: "github-pull-meta-primary" }, [details]);' in ui
+    assert 'const lead = h("span", { class: "github-pull-meta-lead" }, [primary, note]);' in ui
+    # Ages give way first (`flex-shrink: 100000`) while trailing links (`flex: none`) stay whole.
+    ages = _rule(css, ".github-pull-meta-primary > .github-pull-ages")
+    assert "text-overflow: ellipsis;" in ages and "min-width: 0;" in ages
+    assert "flex: none;" in _rule(css, ".github-pull-meta-primary > .github-pull-ages-links")
+    assert "placeChildren(stateRow, [meta.lead, metaStrut]);" in page
     assert "github-pull-refresh" not in page and "github-pull-refresh" not in css
     assert 'h("div", { class: "github-pull-branches page-header-line" })' in ui
 
@@ -398,59 +373,63 @@ def test_the_state_badge_is_as_wide_as_the_widest_state() -> None:
 
 
 def test_labels_have_a_row_while_unknown_or_present() -> None:
-    """A metadata row held while labels are unknown; none for no labels (mb-2u08).
+    """Tier 3 unites state badges, readiness/type badges, and GitHub labels in one wrapping row.
 
-    The stack's chip is on the row of ages. A record's labels come with it, so whether the
-    row is there is decided with the record's first paint; a label's color arriving later
-    changes no chip's box (tests/dom/github-pull-header-chrome.mjs measures both).
+    Always present from first paint through settled so unlabelled PRs, Issues, and Stacks
+    keep zero vertical shift on landing.
     """
 
     css = _github_css()
     rule = _rule(css, ".github-pull-labels")
-    # Its row envelope and the chips' own sizes are measured in page-header-chrome.mjs.
-    assert "flex-wrap: nowrap;" in rule
+    assert "flex-wrap: wrap;" in rule
     assert "overflow" not in rule
     labels = _rule(css, ".github-pull-label-list")
-    assert "min-width: 0;" in labels and "overflow: hidden;" in labels
+    assert "flex-wrap: wrap;" in labels and "min-width: 0;" in labels
     page = (GITHUB / "pull-page.js").read_text(encoding="utf-8")
     ui = (GITHUB / "github-ui.js").read_text(encoding="utf-8")
     # The row is the header's builder's (`pageHeaderParts` in github-ui.js).
     assert 'labels: { row: h("div", { class: "github-pull-labels" }, [list]), list },' in ui
-    # A pull request with no labels has no labels row, and no gap for it.
-    assert "if (pull.labels.length > 0) {" in page
-    # While the record is on its way the row is held, empty, right below openedRow.
-    assert "children.push(openedRow, labelsRow, stateRow, branchesRow);" in page
+    # Both loaded and cold headers keep Tier 3 directly beneath Tier 2 (`stateRow`).
+    assert "children.push(titleRow, stateRow, labelsRow, branchesRow);" in page
+    assert "children.push(stateRow, labelsRow, branchesRow);" in page
 
 
 def test_the_stack_chip_ends_the_row_of_ages_under_the_number() -> None:
-    """A late chip lands in the row's empty end, under the number (mb-646g, mb-dwha, mb-ablv).
+    """Stack buttons sit on line 1 in `.github-pull-title-row` beside View on GitHub (`mb-wzpf`).
 
-    The slot takes the row's spare width, so the chip ends the row at the content edge,
-    never before the end of the title's number; nothing follows it, since the page has no
-    Refresh of its own, whose held slot there kept the chip a Refresh's width short of the
-    number. The ages take only the width the chips leave, so they give way before a chip
-    does, and a chip's position is cut short only once they have none left.
-    tests/dom/github-pull-header-chrome.mjs measures it.
+    Matching View on GitHub's 24 px height (`--view-header-counterpart-height`) and 16 px icon
+    (`--counterpart-icon-size`), `.github-pull-stacks` hides on non-stacked PRs so non-stacked
+    headers leave zero trailing gap before `.view-header-end`. `tests/dom/github-pull-header-chrome.mjs`
+    and `HeaderLayoutWebKitTests.swift` measure exact centerline and height parity.
     """
 
     css = _github_css()
+    page = (GITHUB / "pull-page.js").read_text(encoding="utf-8")
+    assert "placeChildren(titleRow, [title, stackColumn, counterpartSlot]);" in page
+    title_row = _rule(css, ".github-pull-title-row")
+    assert "position: relative;" in title_row
+    assert "minmax(min(100%, 7.5rem), 1fr)" in title_row
+    assert "grid-auto-columns: minmax(0, auto);" in title_row
     stacks = _rule(css, ".github-pull-stacks")
-    assert "margin-inline-start: auto;" in stacks and "flex: 0 1 auto;" in stacks
-    assert "min-width: 0;" in stacks
-    assert ".github-pull-stacks[hidden]" not in css, "the slot is never hidden"
-    # One auto margin on the row, the slot's, so the chip ends the row.
-    assert "margin-inline-start" not in _rule(css, ".github-pull-opened > .github-pull-quiet")
-    assert "padding-inline-end" not in _rule(css, ".github-pull-opened")
-    # The ages' basis is nothing, and they grow to their own width at most.
-    ages = _rule(css, ".github-pull-opened > .github-pull-quiet")
-    assert "flex: 1 1 0;" in ages and "max-width: max-content;" in ages
+    assert "display: flex;" in stacks and "min-width: 0;" in stacks
+    assert (
+        "block-size: calc(var(--page-title-font-size) * var(--page-title-line-height));" in stacks
+    )
+    assert "display: none;" in _rule(css, ".github-pull-stacks[hidden]")
+    trigger = _rule(css, ".github-pull-stack-trigger")
+    assert "block-size: var(--view-header-counterpart-height);" in trigger
+    trigger_icon = _rule(css, ".github-pull-stack-trigger > .github-pull-stack-icon")
+    assert "width: var(--counterpart-icon-size);" in trigger_icon
+    assert "height: var(--counterpart-icon-size);" in trigger_icon
+    lead = _rule(css, ".github-pull-meta-lead")
+    assert "margin-inline-start" not in lead
+    assert "padding-inline-end" not in _rule(css, ".github-pull-meta")
+    assert "flex: 1 1 0;" in lead and "max-width: max-content;" in lead
     position = _rule(css, ".github-pull-stack-trigger > .github-pull-stack-position")
     assert "min-width: 0;" in position and "text-overflow: ellipsis;" in position
-    # The row of ages positions the stack's menu, which hangs from the row's end.
-    assert "position: relative;" in _rule(css, ".github-pull-opened")
-    assert "position: relative;" not in _rule(css, ".github-pull-meta")
     menu = _rule(css, ".github-pull-stack-menu")
     assert "inset-inline-end: 0;" in menu and "inset-inline-start" not in menu
+    assert "var(--view-header-counterpart-height)" in menu
 
 
 def test_the_freshness_note_ends_the_authors_row_in_a_slot_of_its_widest_age() -> None:
@@ -508,7 +487,7 @@ def test_the_status_row_is_one_line_there_while_it_has_something_to_say() -> Non
     assert 'h("div", { class: "github-pull-status page-header-line" })' in ui
     # Whether it shows is read from what the paint put on it, not from the DOM (A4 of review A
     # on #506); the browserless sessions hold it (github-pull-page-mount-behavior.js).
-    assert "status.hidden = agesRow && statusText.length === 0 && ending.length === 0;" in page
+    assert "status.hidden = noteRow && statusText.length === 0 && ending.length === 0;" in page
     # The page has no Refresh of its own (mb-ablv): the status row's remedy, Retry or Fetch,
     # is a text action first among the offers at its end, never cut short.
     assert 'class: "github-pull-text-action github-pull-remedy"' in ui
@@ -593,25 +572,25 @@ def test_the_pulls_rows_use_inline_ages_and_filter_counts_keep_their_widths() ->
 
 
 def test_a_pulls_rows_title_comes_first_and_runs_to_the_end() -> None:
-    """The PR heading wraps. The diff toggle, age and anchored suffix stay below."""
+    """Row 1 holds title + upper-right #N; Row 2 holds avatar, age, comments, and lower-right diff toggle."""
 
     panel = (GITHUB / "pulls-panel.js").read_text(encoding="utf-8")
     assert "[heading, tail, said]," in panel
     build = _function(panel, "buildRow")
-    assert 'h("span", { class: "github-pulls-tail" }, [change, updated, run.end])' in build
+    assert 'h("span", { class: "github-pulls-tail" }, [run.by, updated, change])' in build
     toggle = build[build.index('{ class: "github-pulls-change disclosure-toggle collapsed"') :]
     assert toggle.index("changeLine,") < toggle.index('"github-pulls-toggle"')
     css = _github_css()
     assert re.search(
         r"\.github-pulls-row > \.github-pulls-heading,\s*\.github-pull-stack-member\s*"
-        r"\{[^}]*grid-template-columns: var\(--tree-icon-slot\) minmax\(0, 1fr\);",
+        r"\{[^}]*grid-template-columns: var\(--tree-icon-slot\) minmax\(0, 1fr\) auto;",
         css,
     )
     copy = _rule(css, ".github-pull-row-copy")
     assert "overflow-wrap: anywhere;" in copy and "white-space: normal;" in copy
     assert "line-clamp" not in copy
     end = _rule(css, ".github-pull-row-end")
-    assert "float: inline-end;" in end and "white-space: nowrap;" in end
+    assert "align-self: start;" in end and "white-space: nowrap;" in end
     assert ".github-pulls-heading > .github-pulls-tail" not in css
     assert "--github-pulls-lines-room: 5.6em;" in _rule(css, ".github-pulls-row")
     assert "width: var(--github-pulls-lines-room);" in _rule(css, ".github-pulls-change-pending")

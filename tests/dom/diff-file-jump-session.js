@@ -250,7 +250,9 @@ class ScriptedObserver {
   constructor(callback, options) {
     this.callback = callback;
     this.root = options?.root ?? null;
-    this.ahead = Number.parseInt(options?.rootMargin.split(" ")[2] ?? "0", 10);
+    const margins = (options?.rootMargin ?? "0px 0px 0px 0px").split(" ");
+    this.behind = Number.parseInt(margins[0] ?? "0", 10);
+    this.ahead = Number.parseInt(margins[2] ?? "0", 10);
     this.observed = new Set();
     this.shown = new Set();
     ScriptedObserver.all.push(this);
@@ -273,10 +275,11 @@ class ScriptedObserver {
   /** What the browser does after layout: report the sections that crossed the pane's edges. */
   report(pane) {
     const entries = [];
+    const top = this.root === pane ? -this.behind : 0;
     const bottom = this.root === pane ? PANE_PX + this.ahead : PANE_PX;
     for (const target of this.observed) {
       const rect = target.getBoundingClientRect();
-      const isIntersecting = rect.height > 0 && rect.bottom > 0 && rect.top < bottom;
+      const isIntersecting = rect.height > 0 && rect.bottom > top && rect.top < bottom;
       if (isIntersecting !== this.shown.has(target)) {
         entries.push({ target, isIntersecting });
         if (isIntersecting) {
@@ -720,7 +723,21 @@ async function main() {
   const next = growth.sectionOf("src/moved.py");
   const bottom = PANE_PX + growth.observer.ahead;
   assert(next.getBoundingClientRect().top < bottom, "fixture needs an initial nearby file");
-  growth.answer("src/a.py", 38);
+  growth.answerWith("src/a.py", {
+    truncated: false,
+    hunks: [
+      {
+        old_start: 1,
+        old_count: 80,
+        new_start: 1,
+        new_count: 80,
+        lines: Array.from({ length: 80 }, (_, index) => ({
+          op: "context",
+          text: `ctx ${index}`,
+        })),
+      },
+    ],
+  });
   await growth.turn();
   assert(next.getBoundingClientRect().top > bottom, "the patch did not push the next file away");
   await growth.turn();
@@ -1116,7 +1133,7 @@ async function main() {
   const reading = mount();
   await reading.turn();
   reading.pane.scrollTop =
-    reading.sectionOf("src/f.py").getBoundingClientRect().top + reading.pane.scrollTop;
+    reading.sectionOf("src/g.py").getBoundingClientRect().top + reading.pane.scrollTop;
   clock += 1000;
   await reading.turn();
   const atTop = reading.topFile();
@@ -1162,9 +1179,9 @@ async function main() {
   // A comparison's first page can be fifty files of rows, and drawing them all at mount was
   // one task the reader waited on (review of #284, E1). The mount draws the files whose
   // estimated top is within the pane and one more screen; every later ready file is a bar
-  // that reserves its own rows and is drawn when it is reached, one a frame, from the answer
-  // in hand, so nothing is asked for and nothing it draws differs.
-  const heldPage = mount(readyComparison(12, 8, 2));
+  // that reserves its own rows and batch-hydrates in one rAF under HYDRATION_FRAME_BUDGET_MS
+  // when reached, from the answer in hand, so nothing is asked for and nothing it draws differs.
+  const heldPage = mount(readyComparison(16, 8, 2));
   say(
     "a first page of ready files: rows for the first screen and one more, the rest held",
     heldPage,
@@ -1186,58 +1203,147 @@ async function main() {
     answers: [heldPage.handle.fileForPath("r9.py")],
   });
   await heldPage.turn();
-  assert(drawnFiles(heldPage).length === 4, "a held file was drawn before it was reached");
+  assert(
+    drawnFiles(heldPage).join(",") === "r1.py,r2.py,r3.py,r4.py,r5.py,r6.py,r7.py,r8.py",
+    "lookahead batch did not hydrate the held files within the downward lookahead in one frame",
+  );
 
-  // The reader scrolls: the held files on screen are drawn one a frame, topmost first, and the
-  // file at the top stays where it is.
+  // The reader scrolls: nearby held files batch-hydrate in one rAF within the time budget,
+  // topmost first, and the file at the top stays where it is.
   heldPage.pane.scrollTop =
-    heldPage.sectionOf("r6.py").getBoundingClientRect().top + heldPage.pane.scrollTop;
+    heldPage.sectionOf("r10.py").getBoundingClientRect().top + heldPage.pane.scrollTop;
   const heldTop = heldPage.topFile();
-  const perTurn = [];
-  for (let turn = 0; turn < 4; turn += 1) {
-    const before = drawnFiles(heldPage);
-    await heldPage.turn();
-    perTurn.push(drawnFiles(heldPage).filter((file) => !before.includes(file)));
-    assert(perTurn.at(-1).length <= 1, "two held files were drawn in one frame");
-    assert(heldPage.topFile() === heldTop, "a held file filling in moved the file at the top");
-    assert(
-      Math.abs(heldPage.sectionOf(heldTop).getBoundingClientRect().top) < 0.5,
-      "the file at the top drifted as a held file filled in",
-    );
-  }
+  const beforeBatch = drawnFiles(heldPage);
+  await heldPage.turn();
+  const drawnInOneFrame = drawnFiles(heldPage).filter((file) => !beforeBatch.includes(file));
+  assert(drawnInOneFrame.length > 1, "held files did not batch-hydrate in a single frame");
+  assert(heldPage.topFile() === heldTop, "a held file filling in moved the file at the top");
+  assert(
+    Math.abs(heldPage.sectionOf(heldTop).getBoundingClientRect().top) < 0.5,
+    "the file at the top drifted as held files filled in",
+  );
   say(
-    "the reader scrolls to them: one a frame, topmost first, nothing asked for",
+    "the reader scrolls to them: held files batch-hydrate in one frame, topmost first, nothing asked for",
     heldPage,
     undefined,
     {
-      drawnPerFrame: perTurn,
+      drawnInOneFrame,
       top: heldPage.sectionOf(heldTop).getBoundingClientRect().top,
-      rows: heldPage.sectionOf("r6.py").find("diff-split-row").length,
+      rows: heldPage.sectionOf("r10.py").find("diff-split-row").length,
     },
   );
   assert(heldPage.requests.length === 0, "a held file on screen was asked for");
 
+  // Time-budget batching in createHydrationScheduler: hydrates multiple held files in one
+  // rAF with a single beginBatch/endBatch pair, stops once frameBudgetMs elapses, and always
+  // hydrates at least one file per frame even if that file exceeds the budget.
+  {
+    let batchClock = 1000;
+    const pendingFrames = [];
+    const batchLog = [];
+    let begins = 0;
+    let ends = 0;
+    const heldMap = new Map([
+      ["h1", { id: "h1", cost: 3 }],
+      ["h2", { id: "h2", cost: 3 }],
+      ["h3", { id: "h3", cost: 3 }],
+      ["h4", { id: "h4", cost: 15 }],
+      ["h5", { id: "h5", cost: 2 }],
+    ]);
+    const batchScheduler = view.createHydrationScheduler({
+      takeHeld: (id) => heldMap.get(id) ?? null,
+      beginBatch() {
+        begins += 1;
+        return `anchor-${begins}`;
+      },
+      endBatch(anchor) {
+        ends += 1;
+        batchLog.push(`end:${anchor}`);
+      },
+      frameBudgetMs: view.HYDRATION_FRAME_BUDGET_MS,
+      load() {
+        throw new Error("held batch must not call async load");
+      },
+      render(id, payload) {
+        batchClock += payload.cost;
+        batchLog.push(`render:${id}`);
+        return "painted";
+      },
+      fail(_id, error) {
+        throw error;
+      },
+      abandon() {},
+      frame: (callback) => pendingFrames.push(callback) && callback,
+      cancelFrame(handle) {
+        const at = pendingFrames.indexOf(handle);
+        if (at >= 0) {
+          pendingFrames.splice(at, 1);
+        }
+      },
+      after: () => null,
+      cancelAfter: () => {},
+      now: () => batchClock,
+    });
+    for (const [index, id] of [...heldMap.keys()].entries()) {
+      batchScheduler.add(id, index + 1);
+    }
+    batchScheduler.setNearby([...heldMap.keys()].map((id) => [id, true]));
+    assert(pendingFrames.length === 1, "held batch scheduled more than one rAF");
+    const runBatchFrames = () => {
+      for (const cb of pendingFrames.splice(0)) {
+        cb();
+      }
+    };
+    // Frame 1: h1 (3ms), h2 (6ms), h3 (9ms >= 8ms budget -> yields after 3 files)
+    runBatchFrames();
+    assert(
+      batchLog.join(",") === "render:h1,render:h2,render:h3,end:anchor-1" &&
+        begins === 1 &&
+        ends === 1,
+      `unexpected frame 1 batch: ${batchLog.join(",")}`,
+    );
+    // Frame 2: h4 takes 15ms (> 8ms), still guarantees at least 1 file per frame
+    assert(pendingFrames.length === 1, "remaining held files did not schedule next rAF");
+    runBatchFrames();
+    assert(
+      batchLog.join(",") === "render:h1,render:h2,render:h3,end:anchor-1,render:h4,end:anchor-2" &&
+        begins === 2 &&
+        ends === 2,
+      `unexpected frame 2 batch: ${batchLog.join(",")}`,
+    );
+    // Frame 3: h5 completes
+    runBatchFrames();
+    assert(
+      batchLog.join(",") ===
+        "render:h1,render:h2,render:h3,end:anchor-1,render:h4,end:anchor-2,render:h5,end:anchor-3" &&
+        pendingFrames.length === 0,
+      `unexpected frame 3 batch: ${batchLog.join(",")}`,
+    );
+    batchScheduler.dispose();
+  }
+
   // A jump to a held file: at the top at once, the frame that shows its bar there draws no rows,
   // and its lines are in the frame after, with no request.
+  const jumpHeldPage = mount(readyComparison(16, 8, 2));
   clock += 1000;
-  const toHeld = heldPage.handle.scrollToFile("r11.py");
-  const heldBar = heldPage.sectionOf("r11.py").getBoundingClientRect().top;
-  await heldPage.turn();
-  const rowsWithTheBar = heldPage.sectionOf("r11.py").find("diff-split-row").length;
+  const toHeld = jumpHeldPage.handle.scrollToFile("r14.py");
+  const heldBar = jumpHeldPage.sectionOf("r14.py").getBoundingClientRect().top;
+  await jumpHeldPage.turn();
+  const rowsWithTheBar = jumpHeldPage.sectionOf("r14.py").find("diff-split-row").length;
   assert(rowsWithTheBar === 0, "a held file was drawn in the frame that shows its bar at the top");
-  await heldPage.turn();
+  await jumpHeldPage.turn();
   say(
     "a jump to a held file: at the top at once, its bar's frame first, then its lines",
-    heldPage,
+    jumpHeldPage,
     toHeld,
     {
       targetTop: heldBar,
       rowsInTheBarsFrame: rowsWithTheBar,
       lines: await toHeld.lines,
-      lineRows: heldPage.sectionOf("r11.py").find("diff-split-row").length,
+      lineRows: jumpHeldPage.sectionOf("r14.py").find("diff-split-row").length,
     },
   );
-  assert(heldPage.requests.length === 0, "a jump to a held file asked for it");
+  assert(jumpHeldPage.requests.length === 0, "a jump to a held file asked for it");
 
   // A reservation must collapse with its body and return on reopen, whether its
   // answer is held or is still to be fetched.
@@ -1262,15 +1368,15 @@ async function main() {
   // Both layouts must reserve the rows they will actually draw, for answers in
   // hand and the manifest estimate alike.
   const switchingDocument = readyComparison(12, 8, 2);
-  switchingDocument.patches.r5.hunks[0].lines.unshift(
+  switchingDocument.patches.r10.hunks[0].lines.unshift(
     ...Array.from({ length: 4 }, (_, index) => ({ op: "del", text: `old ${index}` })),
   );
   const switching = mount(switchingDocument);
   const reservedHeight = (file) =>
     switching.sectionOf(file).find("diff-file-body")[0].layoutHeight();
-  const splitHeights = [reservedHeight("r5.py"), reservedHeight("d1.py")];
+  const splitHeights = [reservedHeight("r10.py"), reservedHeight("d1.py")];
   switching.changeLayout("unified");
-  const unifiedHeights = [reservedHeight("r5.py"), reservedHeight("d1.py")];
+  const unifiedHeights = [reservedHeight("r10.py"), reservedHeight("d1.py")];
   assert(
     unifiedHeights[0] === splitHeights[0] + 4 * ROW_PX,
     "held reservation kept its old layout",
@@ -1280,7 +1386,7 @@ async function main() {
     "deferred reservation kept its old layout",
   );
   switching.changeLayout("split");
-  assert(reservedHeight("r5.py") === splitHeights[0], "switching back lost the held reservation");
+  assert(reservedHeight("r10.py") === splitHeights[0], "switching back lost the held reservation");
   say(
     "a layout choice updates held and deferred reservations before their rows are drawn",
     switching,
@@ -1293,7 +1399,7 @@ async function main() {
 
   const resizing = mount(switchingDocument, { observeWidth: true });
   const heightAtWidth = () =>
-    ["r5.py", "d1.py"].map((file) =>
+    ["r10.py", "d1.py"].map((file) =>
       resizing.sectionOf(file).find("diff-file-body")[0].layoutHeight(),
     );
   resizing.resize(600);
@@ -1368,10 +1474,10 @@ async function main() {
   steps.push({ step: "the current-file lookup bisects 2,048 sections", geometryReads });
 
   // A held key over held files draws nothing until it comes up, then the file it rests on.
-  const keyPage = mount(readyComparison(12, 8, 0));
+  const keyPage = mount(readyComparison(16, 8, 0));
   await keyPage.turn();
   clock += 1000;
-  const heldWalk = ["r5.py", "r6.py", "r7.py", "r8.py", "r9.py"];
+  const heldWalk = ["r10.py", "r11.py", "r12.py", "r13.py", "r14.py"];
   const heldJumps = [];
   for (const file of heldWalk) {
     const drawnBefore = drawnFiles(keyPage).length;

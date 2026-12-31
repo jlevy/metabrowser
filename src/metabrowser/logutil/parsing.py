@@ -122,7 +122,7 @@ def _parse_json(line: str) -> dict[str, Any] | None:
         obj: Any = json.loads(line)
         if isinstance(obj, dict):
             return cast(dict[str, Any], obj)
-    except (json.JSONDecodeError, ValueError):
+    except (json.JSONDecodeError, ValueError, RecursionError):
         pass
     return None
 

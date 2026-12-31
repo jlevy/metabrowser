@@ -253,7 +253,10 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
     },
   );
   // No notice says how many rows are held: below them, the crawl's progress, in its words.
-  assert.deepEqual(page.model().progress, { count: "~6,000 pull requests fetched" });
+  assert.deepEqual(page.model().progress, {
+    count: "~6,000 pull requests fetched",
+    fetched: 6000,
+  });
   assert.doesNotMatch(JSON.stringify(page.model()), /Showing last|cached|Fetch more/u);
   const version = page.model().rowsVersion;
   page.state.cached = 7000;
@@ -278,7 +281,11 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
     const expansion = page.controller.reachedEnd();
     assert.equal(page.model().connection.state, "paused");
     assert.match(page.model().connection.text, /rate limit/);
-    assert.deepEqual(page.model().progress, { count: null }, "a cached page is on its way");
+    assert.deepEqual(
+      page.model().progress,
+      { count: null, fetched: null },
+      "a cached page is on its way",
+    );
     await expansion;
   }
   assert.equal(page.model().connection.state, "paused");
@@ -405,12 +412,18 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
     "the reader's next page is asked of GitHub ahead of the backfill",
   );
   assert.equal(parked.controller.snapshot().rows, 500);
-  assert.deepEqual(parked.model().progress, { count: "~500 pull requests fetched" });
+  assert.deepEqual(parked.model().progress, {
+    count: "~500 pull requests fetched",
+    fetched: 500,
+  });
   parked.state.cached = 1200;
   parked.controller.onVisibilityChange();
   await settle();
   assert.equal(parked.controller.snapshot().rows, 1200, "a parked tail keeps reading");
-  assert.deepEqual(parked.model().progress, { count: "~1,200 pull requests fetched" });
+  assert.deepEqual(parked.model().progress, {
+    count: "~1,200 pull requests fetched",
+    fetched: 1200,
+  });
   Object.assign(parked.state, { cached: 2000, complete: true, refreshing: false });
   parked.controller.onVisibilityChange();
   await settle();
@@ -459,7 +472,10 @@ function rig(panel, { cached = 6000, automatic = true, filter = "open" } = {}) {
   refusedTail.state.automatic = false;
   const refused = refusedTail.controller.reachedEnd();
   await settle();
-  assert.deepEqual(refusedTail.model().progress, { count: "~6,000 pull requests fetched" });
+  assert.deepEqual(refusedTail.model().progress, {
+    count: "~6,000 pull requests fetched",
+    fetched: 6000,
+  });
   await refusedTail.respond(0, { status: 503, etag: null, body: null });
   await refused;
   assert.equal(refusedTail.controller.snapshot().rows, 500);

@@ -174,6 +174,13 @@ def test_asset_config_names_every_plugin_once_and_each_kind_by_plugin() -> None:
     assert list(assets["plugins"]) == [plugin.name for plugin in server._LOADED_PLUGINS]
     assert assets["kinds"]["markdown"] == ["markdown"]
     assert assets["kinds"]["structured"] == ["structured"]
+    assert assets["kinds"]["folder"] == ["folder"]
+    assert assets["offeredViews"]["markdown"] == {"record": "softschema"}
+    assert assets["offeredViews"]["structured"] == {
+        "record": "softschema",
+        "schema": "softschema",
+    }
+    assert assets["offeredViews"]["folder"]["table"] == "softschema"
     assert all(name in assets["plugins"] for names in assets["kinds"].values() for name in names)
 
 
@@ -240,13 +247,14 @@ def test_file_render_waits_for_the_selected_kind_plugin() -> None:
     app = (server.STATIC_DIR / "app.js").read_text(encoding="utf-8")
     composition = (server.STATIC_DIR / "view-composition.js").read_text(encoding="utf-8")
     render = app[app.index("async function renderFile(data") :][:3_000]
+    prepare = composition[composition.index("async function prepareFileRender(") :][:2_000]
 
     assert "options.viewComposition" in render
     assert "value: await loadViewComposition()" in render
-    assert "viewComposition.composition.prepare" in render
-    assert 'const compositionKind = data.kind || data.type || "unknown"' in render
-    assert "window.metabrowser.ensureKindAssets(kind)" in render
-    assert "window.metabrowser.getRegisteredView(kind, viewId)" in render
+    assert "viewComposition.composition.prepareFileRender" in render
+    assert 'const kind = data.kind || data.type || "unknown"' in prepare
+    assert "window.metabrowser.ensureKindAssets(k)" in prepare
+    assert "window.metabrowser.getRegisteredView(k, viewId)" in prepare
     assert composition.index("await options.ensureKindAssets(options.kind)") < composition.index(
         "options.getRegisteredView(options.kind, view.id)"
     )

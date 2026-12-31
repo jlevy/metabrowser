@@ -115,6 +115,7 @@ The `[plugin]` table supports:
 | `requires` | no | Names of the plugins whose exports this plugin loads with `mb.plugins.load`, and `table` for a plugin with a `[[table_source]]`; see [Declared Dependencies](#declared-dependencies). |
 | `python_requires` | no | The third-party Python distributions the plugin’s Python code imports, by distribution name (`pyyaml`, not `yaml`); see [Python Dependencies](#python-dependencies). |
 | `register` | no | A dotted Python module imported once when the plugin is discovered, to register Python-side extensions; see [Python Registration Module](#python-registration-module). |
+| `availability` | no | A Python callable in `module.path:callable` form returning a `PluginAvailability`. Evaluated at discovery for built-in and entry-point plugins (ignored with a warning for operator-directory plugins). When `enabled=False`, the plugin disables itself cleanly without raising a discovery error, and `metab plugins list` and `metab doctor` report its summary and optional `Remedy`. |
 
 Extra asset entries may not contain slashes, traversal segments, or a leading dot.
 
@@ -530,21 +531,29 @@ other views: it reads the plugin’s own parse of a JSON or YAML file and refuse
   of wide rows stays within `TABLE_PAGE_CELLS_MAX` cells, and return that number as the
   page’s `limit`.
 
-The table plugin also draws the table: its exports are
-`mountTable(container, {path, renderJson})`, which mounts the table view for the table
-at `path` and returns a handle with `ready`, `dispose()`, and `refresh()`. `refresh()`
-asks the current question again and draws the new answer in place, keeping the focused
-row, the row at the top of the view, and the selection by row key, for a source whose
-content changes while it is shown.
+The table plugin also draws the table: its exports are `mountTable(container, options)`,
+which mounts the table view for the table at `path` and returns a handle with `ready`,
+`suspend()`, `resume()`, `dispose()`, and `refresh(options?)`. `refresh()` asks the
+current question again and draws the new answer in place, keeping the focused row, the
+row at the top of the view, and the selection by row key, for a source whose content
+changes while it is shown.
+When `live: "external"` is passed, the caller drives updates via
+`handle.refresh({ generation, live: true })`, while the table view owns the Pause /
+Resume pill, holds back updates while paused or hidden, and replays them on Resume.
 For a source with several tables, load the same plugin export
 `renderTableCatalog(container, groups)` for the linked overview.
 Each group supplies a title and rows with a label, formatted estimate, address and
 navigation callback.
-Use `catalogAddress` with `mountTable` to expose the catalog in the shared toolbar.
+Use `catalogAddress` (`{ path, query?, fragment? }`) with `mountTable` to expose the
+catalog in the shared toolbar and preserve a target view fragment such as `table`.
 
-`renderJson(element, value)`, optional, draws a JSON value (a `{json}` cell) into a
-record’s element and returns a handle with `dispose()`, which the view calls when the
-record goes; without it the value is its JSON text.
+`renderJson(element, value, meta?)`, optional, draws a JSON value (a `{json}` cell) into
+a record’s element with `{ field, record }` metadata and returns a handle with
+`dispose()` (and optional `suspend()`/`resume()`), which the view calls when the record
+goes or the view suspends; without it the value is its JSON text.
+`renderMarkdown(element, markdown, meta?)`, optional, draws a record’s `body_markdown`
+document into the record body host with `{ record }` metadata and returns the same
+disposable/suspendable handle contract.
 The structured kind’s Table view passes the structured plugin’s inline tree (in
 `builtin_plugins/structured/index.js`). Give your kind a Table view that mounts it:
 
@@ -744,10 +753,14 @@ Useful helpers include:
   Keep the returned node in the same slot throughout the operation and remove or hide it
   when work ends. See
   [Loading States Are Shapes, Not Sentences](design-system.md#loading-states-are-shapes-not-sentences).
-- `renderIndexProgress(element, message, options?)` paints a measured index count in the
-  Files status style. Use `{ delayed: true }` on a dedicated status slot to give a newly
-  started count the same quiet period.
-  Keep the slot mounted as the count changes and hide it when the operation settles.
+- `renderIndexProgress(element, progress, options?)` paints a measured index count in
+  the Files status style from a typed `MetabrowserIndexProgress` descriptor
+  (`{ label, count?, total?, unit, plural?, verb?, approximate? }`). When neither
+  `count` nor `total` is known yet, it paints only the neutral spinner with `aria-label`
+  set to `progress.label` and zero visible status text.
+  Use `{ delayed: true }` on a dedicated status slot to give a newly started count the
+  same quiet period. Keep the slot mounted as the count changes and hide it when the
+  operation settles.
 - `mountStructuredNodeTable(element, readPage, options)` for the core structured-data
   table. Provide a reader that accepts a document index, typed path, page offset,
   requested depth and abort signal.
@@ -915,10 +928,10 @@ Useful helpers include:
 - `fileTypes` for the immutable File Rollup Format type catalog: its identity (`schema`,
   `schemaVersion`, `revision`, `fingerprint`, `registryIdentity`), its ordered `groups`,
   `families`, and `kinds`, and `classify`, `matchExtension`, `canonicalExtension`,
-  `groupForFile`, and `distributionKeyForExtension`, plus `displayGroups`, the same
-  groups in the order the app lists them for a reader, Documentation first, which a view
-  that lists groups uses; compare a rollup’s `registry` identity before combining it
-  with labels or colors from here;
+  `groupForFile`, `distributionKeyForExtension`, `hueForDistributionKey`, and
+  `distributionColor`, plus `displayGroups`, the same groups in the order the app lists
+  them for a reader, Documentation first, which a view that lists groups uses; compare a
+  rollup’s `registry` identity before combining it with labels or colors from here;
 - `icons` and `icons.withClass`;
 - `filterControls` for the host’s accessible filter chips and menus, and for any
   exclusive choice among labelled values; `groupHtml` and text `toggleHtml` chips show a
@@ -1075,6 +1088,13 @@ Chart color fields may use design-token references such as `var(--chart-series-i
 which the SDK resolves for the current palette and updates when the theme changes.
 Call the returned instance’s `destroy()` from `dispose` to release Chart.js and the
 theme subscription.
+
+The active fontset publishes `--font-sans`, `--font-serif`, `--font-mono`, and
+`--font-sans-ex-height` on the document root.
+When the reader switches fontsets or a background fontset pull finishes loading its
+stylesheet, the shell dispatches a `metabrowser:fontset-change` `CustomEvent` on
+`window` with `detail: { id, epoch }`. Canvas2D and JavaScript renderers that cache
+font-dependent measurements can listen for it and remove their listener in `dispose`.
 
 Build DOM elements and attach listeners rather than writing inline handler strings, and
 keep cleanup handles in the renderer closure.
@@ -1689,6 +1709,13 @@ which a CLI integration can catch to keep a command’s message and exit code, a
   be made. Wrap a background thread’s cache work with
   `bound_cache_worker(work, cancel=...)`. It keeps the lease through the worker’s last
   access and calls the optional cancellation function when its runtime closes.
+- **Availability and bounded subprocesses:** `PluginAvailability` and `Remedy` describe
+  whether an optional external tool or runtime condition is satisfied for a
+  `[plugin] availability` check.
+  `run_bounded_tool` and `stream_bounded_tool_lines` execute external CLIs with fixed
+  argv (no shell), `stdin=DEVNULL`, disabled colour output, process-group isolation,
+  hard timeouts, stdout/stderr byte and line limits, and event-log spans, returning
+  `BoundedToolResult` or raising `ToolExecutionError`.
 - **Lifecycle:** `register_root_callback(callback)` invalidates plugin caches when the
   served root changes.
 - **Table sources:** `TableSource`, `TableHandle`, and the types, errors, cell and token

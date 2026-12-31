@@ -1,6 +1,6 @@
 """The redesigned `metab` subcommand CLI application.
 
-Assembles all 17 top-level subcommands and resource groups under one unboxed, grouped,
+Assembles all 18 top-level subcommands and resource groups under one unboxed, grouped,
 `tbd`-style root command. Every subcommand is registered lazily via :class:`LazyCommandSpec`
 so `--version`, `--help`, and every single command only import the command module they
 need, avoiding Uvicorn, Starlette, and `server.py` on lightweight invocations.
@@ -32,7 +32,7 @@ from metabrowser.errors import CLIError
 COMMAND_GROUPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ("Viewing & Serving", ("open", "serve", "remote", "fetch")),
     ("Inspecting Data", ("show", "api", "walk", "diff")),
-    ("State & Extensions", ("config", "cache", "recent", "plugins", "logs")),
+    ("State & Extensions", ("config", "cache", "font", "recent", "plugins", "logs")),
     ("Diagnostics & Docs", ("doctor", "check", "docs", "help")),
 )
 
@@ -40,7 +40,7 @@ LAZY_COMMANDS: Final[dict[str, LazyCommandSpec]] = {
     "open": LazyCommandSpec(
         "metabrowser.cli.commands.open_cmd",
         "build_open_command",
-        "Open a folder, file, or GitHub URL in the app or a browser.",
+        "Open a folder, file, or GitHub URL in the Mac app or a browser.",
     ),
     "serve": LazyCommandSpec(
         "metabrowser.cli.commands.serve_cmd",
@@ -87,6 +87,11 @@ LAZY_COMMANDS: Final[dict[str, LazyCommandSpec]] = {
         "build_cache_command",
         "Manage the repository cache (list, clean).",
     ),
+    "font": LazyCommandSpec(
+        "metabrowser.cli.commands.font_cmd",
+        "build_font_command",
+        "Manage font themes (list, show, pull, validate, export, remove).",
+    ),
     "recent": LazyCommandSpec(
         "metabrowser.cli.commands.recent_cmd",
         "build_recent_command",
@@ -126,12 +131,13 @@ LAZY_COMMANDS: Final[dict[str, LazyCommandSpec]] = {
 
 ROOT_EPILOG: Final = (
     "Quick Start:\n"
-    "  metab open .                                 Open the current folder\n"
+    "  metab open .                                 Open in Mac app (if found) or browser\n"
+    "  metab open . --open-in browser               Force browser (--open-in app for app)\n"
     "  metab serve . --no-open                      Serve locally without opening a browser\n"
     "  metab open https://github.com/owner/repo/pull/123\n"
     "  metab show README.md                         Inspect how Metabrowser renders a file\n"
     "  metab api /api/routes --json                 List all server API routes\n"
-    "  metab doctor                                 Check your installation and tools\n"
+    "  metab doctor                                 Check setup, tools, and app handoff\n"
     "\n"
     "Run `metab help <command>` for command options, or `metab docs` for full manuals.\n"
     "Guide: https://github.com/jlevy/metabrowser/blob/main/docs/reference-cli.md"
@@ -177,8 +183,8 @@ def create_cli() -> MetabGroup:
     root = MetabGroup(
         name="metab",
         help=(
-            "Browse local files, Git history, and GitHub pull requests from your browser "
-            "or terminal."
+            "Browse local files, Git history, and GitHub pull requests in the macOS app, "
+            "a browser, or the terminal."
         ),
         epilog=ROOT_EPILOG,
         context_settings={"help_option_names": ["--help", "-h"]},

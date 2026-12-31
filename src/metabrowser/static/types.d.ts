@@ -1,3 +1,13 @@
+type MetabrowserFontsetMeta = {
+  id: string;
+  label: string;
+  status: string;
+  delivery: string;
+  etag: string;
+  cssUrl: string;
+  roleSummary?: Readonly<{ sans: string; serif: string; mono: string }> | null;
+};
+
 type MetabrowserRenderContext = {
   kind?: string;
   path?: string;
@@ -108,6 +118,7 @@ type MetabrowserPullRoute = {
   number: number;
   tab: string;
   file?: string;
+  commit?: string;
   /** The page of that number shows the file already: only the address moves. */
   jumped?: boolean;
   reader?: unknown;
@@ -240,6 +251,14 @@ type MetabrowserViewRenderHandle = {
   ready?: Promise<void>;
   /** Reread a mounted view in place. Return false when a new mount is needed. */
   refresh?: (context: MetabrowserRenderContext) => boolean | Promise<boolean>;
+  /** Pause observers/timers/canvases while the surface is retained off-screen. */
+  suspend?: () => void;
+  /** Restore observers/timers/canvases when the retained surface returns. */
+  resume?: () => void;
+  /** Repo-relative embedded asset/transclusion paths that force re-render when edited. */
+  dependentPaths?: ReadonlySet<string>;
+  /** True when the rendered DOM holds document-global IDs and should demote to Tier 2. */
+  preferDetached?: boolean;
 };
 
 type MetabrowserViewSpec = {
@@ -365,14 +384,152 @@ type MetabrowserViewLifecycleStage = Readonly<{
 
 type MetabrowserViewCompositionRuntime = Readonly<{
   FACE_WAIT_MS: number;
+  /** Begin staging a file/folder preview inside a `.preview-surface-host`. */
+  beginFileStage(options: {
+    preview: HTMLElement;
+    store: MetabrowserSurfaceStore | null;
+    path: string;
+    kind: string;
+    claim: number;
+    activeFiles: { has(key: string): boolean };
+  }): {
+    stage: HTMLElement;
+    afterMarkup(initialViewId: string | null): void;
+    liveDisposers(): Array<() => void>;
+    cleanup(): void;
+    commit(options: {
+      store: MetabrowserSurfaceStore | null;
+      data: Record<string, unknown>;
+      etag: string | null;
+      isCurrent?: () => boolean;
+      previewPane?: { isCurrent?(claim: number): boolean } | null;
+      onStopFolderHeader: () => void;
+      onStartFolderHeader: (path: string) => void;
+      onClearUnmanaged?: (preview: HTMLElement) => void;
+      onAfterCommit: () => void;
+    }): boolean;
+  };
+  /** Build the file/folder view header HTML and select the initial active view. */
+  buildFileHeader(options: {
+    data: Record<string, unknown>;
+    composition: MetabrowserPreparedViewComposition;
+    refreshingFolder: boolean;
+    activePreviewView: string | undefined;
+    builders: Readonly<MetabrowserViewHeaderBuilders>;
+  }): { html: string; initialActiveView: MetabrowserViewDescriptor | null };
   /** Give every view tab under `root` its click. */
   bindTabs(root: ParentNode): void;
+  /** Collect retention metadata from every mounted view handle inside `host`. */
+  collectSurfaceMeta(host: HTMLElement): {
+    dependentPaths: Set<string>;
+    preferDetached: boolean;
+  };
+  /** Commit a staged file/folder surface host into the surface store or pending bootstrap slot. */
+  commitFileSurface(options: {
+    preview: HTMLElement;
+    stage: HTMLElement;
+    surfaceStage: SurfaceStage | null;
+    store: MetabrowserSurfaceStore | null;
+    key: string;
+    kind: string;
+    path: string;
+    claim: number;
+    data: Record<string, unknown>;
+    etag: string | null;
+    retainable: boolean;
+    disposersRef: { current: Array<() => void> };
+    isCurrent?: () => boolean;
+    previewPane?: { isCurrent?(claim: number): boolean } | null;
+    onStopFolderHeader: () => void;
+    onStartFolderHeader: (path: string) => void;
+    onClearUnmanaged?: (preview: HTMLElement) => void;
+    onAfterCommit: () => void;
+  }): boolean;
+  /** Create an inert, connected staging layer inside `preview`. */
+  createStage(preview: HTMLElement, options?: { surfaceHost?: boolean; key?: string }): HTMLElement;
+  /** Dispose any pre-store pending surface record cleanly. */
+  disposePendingSurface(onError?: (error: unknown) => void): void;
+  /** Build fallback markup when a file envelope has no views. */
+  emptyViewsHtml(
+    data: Record<string, unknown>,
+    formatSize: (bytes: number) => string,
+    previewErrorHtml: (summary: string, detail?: unknown) => string,
+  ): string;
+  /** Highlight unhighlighted code blocks under `root` when highlight.js is loaded. */
+  highlightCode(root?: Document | Element, perf?: MetabrowserPerf | null): void;
+  /** True when `el` is `#preview-pane` or its active `.preview-surface-host`. */
+  isActivePreviewHost(el: Element | null | undefined): boolean;
+  /** Prepare a file/folder render context and views, refreshing mounted folders in place when possible. */
+  prepareFileRender(options: {
+    data: Record<string, unknown>;
+    preview: HTMLElement;
+    preferredViewId: string | undefined;
+    refreshMounted: boolean;
+    store: MetabrowserSurfaceStore | null;
+    activePreviewRoot: (preview: HTMLElement | null) => HTMLElement | null;
+    measureAsync: <T>(
+      name: string,
+      fn: () => Promise<T>,
+      meta?: Record<string, unknown>,
+    ) => Promise<T>;
+    isCurrent: () => boolean;
+    onCommit?: () => void;
+  }): Promise<
+    | { status: "refreshed" | "cancelled" }
+    | {
+        status: "ready";
+        kind: string;
+        ctx: MetabrowserRenderContext;
+        composition: MetabrowserPreparedViewComposition;
+        refreshingFolder: boolean;
+      }
+  >;
+  /** Update the active surface entry's raw payload byte accounting after an in-place chunk append. */
+  recordChunkGrowth(host: Element | Document | null | undefined, appendedContent: unknown): void;
+  /** Restore active view state and reversible view handles inside `host`. */
+  resume(host: HTMLElement): void;
+  /** Resume a retained file/folder surface and reconcile shell state around it. */
+  resumeRetainedFile(options: Record<string, unknown>): boolean;
+  /** Schedule optional highlight.js pass under `root` after the next browser paint. */
+  scheduleHighlightCode(root?: Document | Element, perf?: MetabrowserPerf | null): void;
   /** Select one tab of a view tab bar; false when the bar lacks it. */
   selectTab(bar: HTMLElement, tabId: string): boolean;
   /** Say which of a host's views is in front, and its print state. */
   setActiveView(host: HTMLElement, viewId: string | null | undefined): void;
+  /** Register a shell hook invoked after a view tab changes on the active preview host. */
+  setOnTabSelected(callback: ((host: HTMLElement, tabId: string) => void) | null): void;
+  /** Show an accessible inline error when loading another text chunk fails. */
+  showTextChunkLoadError(message?: string): void;
   /** The stage of `path` in the pane, while that file holds its first paint. */
   stagedFile(pane: HTMLElement, path: string | undefined): HTMLElement | null;
+  /** Subscribe the active folder header summary strip to live `folderContext` updates. */
+  subscribeFolderHeader(options: {
+    path: string;
+    getCurrentPath: () => string | null;
+    activePreviewRoot: (preview: HTMLElement | null) => HTMLElement | null;
+    getBuilders: () => Readonly<MetabrowserViewHeaderBuilders>;
+  }): (() => void) | null;
+  /** Pause active view state and reversible view handles inside `host`. */
+  suspend(host: HTMLElement): void;
+  /** True when an in-flight text chunk request still owns the active preview. */
+  textChunkRequestOwnsPreview(options: {
+    cached: unknown;
+    cachedForPath: unknown;
+    claim: number | null;
+    currentPath: string | null;
+    isClaimCurrent: (claim: number) => boolean;
+    path: string;
+  }): boolean;
+  /** Attempt an in-place refresh of a mounted folder host. */
+  tryRefreshFolder(options: {
+    host: HTMLElement | null;
+    views: MetabrowserPreparedViewComposition["views"];
+    ctx: MetabrowserRenderContext;
+    data: Record<string, unknown>;
+    isCurrent: () => boolean;
+    store: MetabrowserSurfaceStore | null;
+    onCommit?: () => void;
+  }): Promise<"refreshed" | "cancelled" | "rebuild">;
   /** Wait, at most FACE_WAIT_MS, for the faces a staged view's text is set in; `null` when they are there. */
   settleFaces(root: Element | null | undefined): Promise<void> | null;
   createLifecycle(options?: { onDisposeError?: (error: unknown) => void }): Readonly<{
@@ -817,6 +974,10 @@ type DisposableHandle = {
   dispose?: () => void;
   /** Stop progressive work while retaining inert DOM through a pending handoff. */
   cancelPending?: () => void;
+  /** Pause observers, scroll listeners, and progressive work while retained off-screen. */
+  suspend?: () => void;
+  /** Restore observers, scroll listeners, layout fit, and progressive work on resume. */
+  resume?: () => void;
   /** Initial useful content is ready; later progressive work stays outside this boundary. */
   ready?: Promise<void>;
 };
@@ -974,6 +1135,12 @@ type MetabrowserFileTypeFamilyMatch = Readonly<{
   canonicalExtension: string;
 }>;
 
+type MetabrowserDistributionColor = Readonly<{
+  key: string;
+  light: string;
+  dark: string;
+}>;
+
 type MetabrowserFileTypeTaxonomyRuntime = Readonly<{
   schema: "file-type-registry-v5";
   schemaVersion: 5;
@@ -996,6 +1163,7 @@ type MetabrowserFileTypeTaxonomyRuntime = Readonly<{
   groupForFile(name: unknown, extension: unknown): MetabrowserFileTypeCategoryId;
   distributionKeyForExtension(extension: unknown): string;
   hueForDistributionKey(key: unknown): number | null;
+  distributionColor(key: unknown): MetabrowserDistributionColor | null;
   /** The icon a family paints with: its own, or its group's. */
   iconForFamily(familyId: unknown): string | null;
 }>;
@@ -1069,6 +1237,10 @@ type MetabrowserIssueRouteRuntime = Readonly<{
       flush?(): void;
       ready?: Promise<void>;
       cancelPending?(): void;
+      suspend?(): void;
+      resume?(ctx?: Record<string, unknown>): void;
+      trim?(): boolean;
+      queryChanged?(): boolean;
       dispose?(): void;
     },
   >(deps: {
@@ -1083,6 +1255,7 @@ type MetabrowserIssueRouteRuntime = Readonly<{
     pathname(): string;
     pushHref(href: string): void;
     replaceHref(href: string): void;
+    getSurfaceStore?: () => MetabrowserSurfaceStore | null;
   }): Readonly<{
     dispose(): void;
     release(): (() => void) | null;
@@ -1093,10 +1266,37 @@ type MetabrowserIssueRouteRuntime = Readonly<{
     open(route: MetabrowserIssueRoute): Promise<{ status: "opened" | "cancelled" }>;
     show(route: Readonly<{ number: number }>): Promise<{ status: "opened" | "cancelled" }>;
     showList(): Promise<{ status: "opened" | "cancelled" }>;
+    listPage(): Handle | null;
     page(): Handle | null;
     pageFor(number: number): Handle | null;
     shown(): number | "list" | null;
   }>;
+  applyRoute(
+    pathname: string,
+    host: ReturnType<MetabrowserIssueRouteRuntime["createIssuePageHost"]>,
+  ): Promise<{ status: string }> | { status: string };
+  createShellHost(shell: {
+    sdk: MetabrowserSdk;
+    isCurrent(claim: number): boolean;
+    claim(): number;
+    renderHtml(html: string, claim: number): unknown;
+    renderNode(node: HTMLElement, claim: number): unknown;
+    beginNavigation(claim: number): boolean;
+    endNavigation(claim: number): void;
+    stageNode(node: HTMLElement, claim: number): (() => void) | null;
+    showLoadFailure(claim: number, what: string): void;
+    onNavigate(mode: "push" | "replace", href: string): void;
+    getSurfaceStore?: () => MetabrowserSurfaceStore | null;
+  }): ReturnType<MetabrowserIssueRouteRuntime["createIssuePageHost"]>;
+  openQuickSearch(
+    number: number,
+    host: ReturnType<MetabrowserIssueRouteRuntime["createIssuePageHost"]>,
+    deps: {
+      isStillCurrent: () => boolean;
+      remember: () => void;
+      revealAgain: () => void;
+    },
+  ): Promise<{ status: string; focusTarget?: HTMLElement | null }>;
   createViewMount(shell: {
     sdk: MetabrowserSdk;
     isCurrent(claim: number): boolean;
@@ -1106,6 +1306,7 @@ type MetabrowserIssueRouteRuntime = Readonly<{
     endNavigation(claim: number): void;
     stageNode(node: HTMLElement, claim: number): (() => void) | null;
     showLoadFailure(claim: number, what: string): void;
+    getSurfaceStore?: () => MetabrowserSurfaceStore | null;
   }): (
     claim: number,
     kind: string,
@@ -1114,6 +1315,10 @@ type MetabrowserIssueRouteRuntime = Readonly<{
     flush?(): void;
     ready: Promise<void>;
     cancelPending?(): void;
+    suspend?(): void;
+    resume?(ctx?: Record<string, unknown>): void;
+    trim?(): boolean;
+    queryChanged?(): boolean;
     dispose(): void;
   } | null>;
   issueHistoryAction(
@@ -1135,9 +1340,14 @@ type MetabrowserPullRouteRuntime = Readonly<{
       land?(route: { tab: string; file?: string }): void;
       setTab?(tab: string): void;
       showFile?(path: string): unknown;
+      showCommit?(sha: string): unknown;
       flush?(): void;
       ready?: Promise<void>;
       cancelPending?(): void;
+      suspend?(): void;
+      resume?(ctx?: Record<string, unknown>): void;
+      trim?(): boolean;
+      queryChanged?(): boolean;
       dispose?(): void;
     },
   >(deps: {
@@ -1152,6 +1362,7 @@ type MetabrowserPullRouteRuntime = Readonly<{
     pathname(): string;
     pushHref(href: string): void;
     replaceHref(href: string): void;
+    getSurfaceStore?: () => MetabrowserSurfaceStore | null;
   }): Readonly<{
     dispose(): void;
     /** Cancel a visible page now, returning its final DOM disposal for actual handoff. */
@@ -1171,6 +1382,7 @@ type MetabrowserPullRouteRuntime = Readonly<{
     showStack(
       route: Readonly<{ number: number; tab: string; file?: string }>,
     ): Promise<{ status: "opened" | "cancelled" }>;
+    listPage(): Handle | null;
     /** The handle of the pull request's page holding the pane; null for the list or none. */
     page(): Handle | null;
     /** The page of that pull request when it holds the pane, else null. */
@@ -1187,6 +1399,7 @@ type MetabrowserPullRouteRuntime = Readonly<{
     endNavigation(claim: number): void;
     stageNode(node: HTMLElement, claim: number): (() => void) | null;
     showLoadFailure(claim: number, what: string): void;
+    getSurfaceStore?: () => MetabrowserSurfaceStore | null;
   }): (
     claim: number,
     kind: string,
@@ -1196,6 +1409,10 @@ type MetabrowserPullRouteRuntime = Readonly<{
     flush?(): void;
     ready: Promise<void>;
     cancelPending?(): void;
+    suspend?(): void;
+    resume?(ctx?: Record<string, unknown>): void;
+    trim?(): boolean;
+    queryChanged?(): boolean;
     dispose(): void;
   } | null>;
   /** The host the shell made, for the Pulls tab beside the pane; null until one is made. */
@@ -1261,7 +1478,10 @@ type MetabrowserSourceLineAnchorsRuntime = Readonly<{
    * `"activity"` for root `#activity`, `#activity&...`, and `#activity?...` fragments, forwarded
    * unchanged through `app.js` without widening its legacy JSDoc signature).
    */
-  preferredView(target: MetabrowserNavigationTarget | null | undefined): "source" | "table" | null;
+  preferredView(
+    target: MetabrowserNavigationTarget | null | undefined,
+    offeredViews?: ReadonlyArray<string | { id?: string }> | null,
+  ): "source" | "table" | null;
   refresh(root: ParentNode, loaded: { content_truncated?: boolean }): void;
   spoken(state: MetabrowserSourceLineAnchorState): string;
 }>;
@@ -1411,6 +1631,16 @@ type MetabrowserNavCollapseRuntime = Readonly<{
     pane: HTMLElement;
     reducedMotion?: () => boolean;
   }): MetabrowserNavCollapseController;
+  initResize?(
+    handleId: string,
+    paneSelector: string,
+    minWidth: number,
+    maxWidth: number | null,
+  ): void;
+  mountShell?(deps: {
+    onEarlyClick: (event: MouseEvent) => void;
+    onHide: () => void;
+  }): MetabrowserNavCollapseController | null;
 }>;
 
 /** static/revision-ages.js: the watch on a Git revision's file ages while they are read. */
@@ -1876,7 +2106,7 @@ type MarkdownExports = {
   drawDiagrams: (
     root: ParentNode,
     options?: { inert?: boolean; isolated?: boolean },
-  ) => { dispose(): void; ready: Promise<void> } | null;
+  ) => { dispose(): void; suspend(): void; resume(): void; ready: Promise<void> } | null;
 };
 
 /** A provider plugin's exports, the namespace of its index.js, by the plugin's name. */
@@ -2238,6 +2468,42 @@ type MetabrowserScrollAnchor =
   | HTMLElement
   | Readonly<{ element: HTMLElement; resolve?: () => HTMLElement | null }>;
 
+type MetabrowserInfiniteScrollSentinelOptions = Readonly<{
+  /** Scroll container used as the IntersectionObserver root (`null` for viewport, omit to auto-detect). */
+  scroller?: HTMLElement | null;
+  /** Accessible name for the delayed updating spinner while fetching the next page. */
+  label: string;
+  /** Whether another page exists to fetch. */
+  canLoadMore: () => boolean;
+  /** Whether a page fetch is currently in flight. */
+  isLoading: () => boolean;
+  /** Whether the most recent page fetch failed (pauses auto-loading until Retry). */
+  hasError?: () => boolean;
+  /** Optional reader-facing message shown beside the inline Retry button when `hasError()` is true. */
+  errorMessage?: () => string | null | undefined;
+  /** Invoked automatically when scrolled into the lookahead band or refilling a short viewport. */
+  onLoadMore: () => unknown;
+  /** Invoked when clicking Retry after an error (defaults to `onLoadMore`). */
+  onRetry?: () => unknown;
+  /** IntersectionObserver `rootMargin` lookahead (defaults to `"0px 0px 400px 0px"`). */
+  rootMargin?: string;
+  /** AbortSignal that disposes observers and listeners when aborted. */
+  signal?: AbortSignal;
+  /** Document to create DOM elements in (defaults to `host.ownerDocument ?? document`). */
+  doc?: Document;
+}>;
+
+type MetabrowserInfiniteScrollSentinelHandle = Readonly<{
+  /** Update rendered spinner/error/hidden state and re-check short viewports. */
+  sync(): void;
+  /** Re-evaluate intersection or scroll-end lookahead explicitly. */
+  check(): void;
+  /** The sentinel element mounted inside `host`. */
+  readonly element: HTMLDivElement;
+  /** Disconnect observers, remove listeners, and remove the sentinel element. */
+  dispose(): void;
+}>;
+
 type MetabrowserSdk = {
   /** Tint a visible live change with the shared row flash, ending on animation or disposal. */
   highlightChange(element: HTMLElement, options?: { signal?: AbortSignal }): void;
@@ -2259,6 +2525,11 @@ type MetabrowserSdk = {
     readAnchor: () => MetabrowserScrollAnchor | null,
     mutate: () => void,
   ): void;
+  /** Mount an automatic scroll-driven pagination sentinel inside *host*. */
+  mountInfiniteScrollSentinel(
+    host: HTMLElement,
+    options: MetabrowserInfiniteScrollSentinelOptions,
+  ): MetabrowserInfiniteScrollSentinelHandle;
   /** Map a duration in milliseconds to its design-system latency class (`latency-*`), or `""`. */
   latencyClass(ms: number | null | undefined): string;
   ageBucket(mtimeSeconds: number | null | undefined): MetabrowserAgeBucket | null;
@@ -2370,6 +2641,8 @@ type MetabrowserSdk = {
   /** Start asking for `page`'s counterpart before its header is drawn; `mountCounterpart`
    *  waits for this request rather than making another. Resolves when the request finishes. */
   prefetchCounterpart(page: string, options?: { view?: string }): Promise<void>;
+  /** Drop cached `/api/counterpart` answers so subsequent headers revalidate. */
+  invalidateCounterpartCache?(): void;
   /** A view-phase destination mark before the label by default.
    * A state icon may come only from trusted view metadata. */
   decorateExternalLink<T extends HTMLElement>(
@@ -2487,6 +2760,10 @@ type MetabrowserSdk = {
     parts: MetabrowserViewHeaderFrameParts,
   ): Promise<MetabrowserViewHeaderFrameHandle>;
   whenIdle(callback: () => void, options?: { timeout?: number }): () => void;
+  /** Unified top-down tiered warmup coordinator (`shell-tools`, static/warmup-scheduler.js). */
+  warmup?: MetabrowserWarmup;
+  /** Enhance KPress KaTeX math nodes inside *container* using the active fontset's Math Text profile (on demand). */
+  kpressInitMath?(container: ParentNode, options?: { force?: boolean }): Promise<number>;
   /** Wire KPress's table of contents in *container*; *config* is KPress's per-binding
    * configuration, such as the narrow toggle's `visible` policy. */
   kpressInitToc(
@@ -2559,10 +2836,15 @@ type MetabrowserSdk = {
     label: string,
     document?: Document,
   ): HTMLElement;
-  /** Paint the shared Files-scan progress row. The caller controls visibility and live status. */
+  /**
+   * Paint the shared Files-scan progress row. When `count` is null or non-positive
+   * (with no positive `total`), paints only the neutral spinner with `aria-label = label`
+   * and zero visible status text; when a factual measured count is present, formats it
+   * (`~1,200 files scanned` or `34 of 120 checked`).
+   */
   renderIndexProgress(
     container: HTMLElement,
-    message: string,
+    progress: MetabrowserIndexProgress,
     options?: { delayed?: boolean },
   ): void;
   renderTextLoadMoreFooter(data: Record<string, unknown>): string;
@@ -2866,7 +3148,6 @@ type MetabrowserTreeFilterModel = {
     inFlight: { first: boolean; key: string } | null,
     asked: { first: boolean; key: string },
   ): "after" | "start";
-  regroupingStatusText(by: string): string;
   groupPrefetchUrl(
     value: string,
     state: MetabrowserFilterSnapshot | null,
@@ -4354,6 +4635,14 @@ declare global {
     standingHtml?: string;
     /** Whether to emit the reserved `.view-header-standing` row slot. */
     hasStanding?: boolean;
+    /** Optional repository description + topic tags markup shown directly below `.view-header-standing`. */
+    descriptionHtml?: string;
+    /** Whether `.view-header-description` starts hidden until standing resolves. */
+    descriptionHidden?: boolean;
+    /** Optional repository homepage link markup shown directly below `.view-header-description`. */
+    homepageHtml?: string;
+    /** Whether `.view-header-homepage` starts hidden until standing resolves with a URL. */
+    homepageHidden?: boolean;
   };
   type MetabrowserRepoStandingBadge = Readonly<{
     kind: "visibility" | "archived" | "template";
@@ -4381,6 +4670,9 @@ declare global {
       href: string | null;
       tooltip: string | null;
     }> | null;
+    description: string | null;
+    topics: readonly string[];
+    homepage: Readonly<{ url: string; label: string }> | null;
   }>;
   /** Parts for the standalone SDK view-header frame (`mb-7t5s`). */
   type MetabrowserViewHeaderFrameParts = {
@@ -4716,9 +5008,22 @@ declare global {
           index: number,
         ) => string | { id: string; label: string; collapsible?: boolean } | null | undefined)
       | null;
+    dividerBefore?:
+      | ((
+          object: MetabrowserObjectRecord,
+          index: number,
+        ) => { id: string; label: string } | null | undefined)
+      | null;
     canExpand?: ((object: MetabrowserObjectRecord) => boolean) | null;
+    disclosureLabel?:
+      | ((object: MetabrowserObjectRecord, expanded: boolean) => string | null | undefined)
+      | null;
     renderChildren?:
-      | ((container: HTMLElement, object: MetabrowserObjectRecord) => (() => void) | undefined)
+      | ((
+          container: HTMLElement,
+          object: MetabrowserObjectRecord,
+          context?: Readonly<{ remeasure: () => void }>,
+        ) => (() => void) | undefined)
       | null;
     renderEmpty?: ((container: HTMLElement, freshness: MetabrowserFreshness) => void) | null;
     emptyText?: string;
@@ -4735,6 +5040,7 @@ declare global {
     setCurrent(ref: MetabrowserObjectRef | null): void;
     setDensity?(density: "default" | "compact"): void;
     sync(): void;
+    remeasure?(ref?: MetabrowserObjectRef | null): void;
     state(): Readonly<{
       focused: string | null;
       current: string | null;
@@ -4742,6 +5048,8 @@ declare global {
       closedSections: string[];
       count: number;
     }>;
+    suspend?(): void;
+    resume?(): void;
     dispose(): void;
   }
   interface MetabrowserObjectListModule {
@@ -4944,6 +5252,7 @@ declare global {
       viewportHeight: number,
       align?: "nearest" | "start" | "center" | "end",
     ): number;
+    ordinalAtScrollTop(scrollTop: number): { ordinal: number; offsetPx: number };
     dispose(): void;
     readonly rowCount: number;
     readonly segmentCapacity: number;
@@ -5247,10 +5556,30 @@ declare global {
     ): Node[];
   }>;
 
+  type MetabrowserIndexProgress = {
+    /** Accessible name for the neutral spinner when no factual count is known yet. */
+    label: string;
+    /** Measured count so far, or null when no count is known yet. */
+    count: number | null;
+    /** Optional known total for "X of Y checked" progress. */
+    total?: number | null;
+    /** Singular unit noun, e.g. "file", "pull request", "session". */
+    unit: string;
+    /** Optional irregular plural unit noun (defaults to `${unit}s`). */
+    pluralUnit?: string;
+    /** Past-participle verb describing the measured count (defaults to "scanned" or "checked"). */
+    verb?: string;
+    /** Prefix single-value counts with `~` (e.g. "~1,200 files scanned"). */
+    approximate?: boolean;
+    /** Include the unit noun when `total` is set (defaults to false: "34 of 120 checked"). */
+    showUnit?: boolean;
+  };
+
   type MetabrowserSourceFreshnessModel = {
     visible: boolean;
     tone: "quiet" | "stale" | "refreshing" | "warning";
     label: string;
+    ariaLabel?: string;
     detail: string;
     offer: MetabrowserSourceOffer | null;
     error: string | null;
@@ -5279,6 +5608,7 @@ declare global {
   type MetabrowserMissingCommitModel = {
     state: "pending" | "not_found" | "not_full" | "fetch_failed" | "failed";
     title: string;
+    ariaLabel?: string;
     detail: string;
     retry: boolean;
   };
@@ -5788,6 +6118,13 @@ declare global {
       maxRows: number;
       overscanRows: number;
       rebasePx: number;
+      getRowHeight?: (ordinal: number) => number;
+      getRangeHeight?: (startOrdinal: number, endOrdinal: number) => number;
+      findOrdinalAtOffset?: (
+        segmentStart: number,
+        pixelOffset: number,
+        segmentEnd: number,
+      ) => { ordinal: number; offsetPx: number };
     }): MetabrowserGitHistoryVirtualWindow;
   };
 
@@ -5863,6 +6200,8 @@ declare global {
   type MetabrowserGitGraphRuntime = {
     CIRCLE_RADIUS: number;
     CIRCLE_STROKE_WIDTH: number;
+    COMPACT_MERGE_MIN_HEIGHT: number;
+    COMPACT_MERGE_SINGLE_HEIGHT: number;
     HEAD_LANE_COLOR: string;
     LANE_COLORS: ReadonlyArray<string>;
     SWIMLANE_CURVE_RADIUS: number;
@@ -5870,6 +6209,15 @@ declare global {
     SWIMLANE_WIDTH: number;
     buildRefColors(headRefId: string | null): Map<string, string>;
     commitLaneIndex(row: MetabrowserGitGraphRow): number;
+    compactMergeRunHeight(runLength: number): number;
+    computeRowHeights(
+      commits: Array<MetabrowserGitCommit>,
+      options?: {
+        showMerges?: boolean;
+        leadingCompactRun?: number;
+        trailingCompactRun?: number;
+      },
+    ): Uint8Array;
     computeSwimlanes(
       commits: Array<MetabrowserGitCommit>,
       options?: {
@@ -5879,10 +6227,26 @@ declare global {
         refColors?: Map<string, string>;
         rowStart?: number;
         rowEnd?: number;
+        stopAtRowEnd?: boolean;
       },
     ): MetabrowserGitSwimlaneResult;
     graphWidth(row: MetabrowserGitGraphRow): number;
-    renderCommitGraph(row: MetabrowserGitGraphRow): SVGSVGElement;
+    isCompactMergeCommit(
+      commit: MetabrowserGitCommit | null | undefined,
+      showMerges?: boolean,
+    ): boolean;
+    isMergeCommit(commit: MetabrowserGitCommit | null | undefined): boolean;
+    renderCommitGraph(
+      row: MetabrowserGitGraphRow,
+      options?: {
+        rowHeight?: number;
+        compact?: boolean;
+        prevRow?: MetabrowserGitGraphRow | null;
+        nextRow?: MetabrowserGitGraphRow | null;
+        prevRowHeight?: number;
+        nextRowHeight?: number;
+      },
+    ): SVGSVGElement;
   };
 
   /** A part of the page the navigation's Refresh refreshes (static/refresh-plan.js). */
@@ -5949,6 +6313,15 @@ declare global {
     | { subject: string; author: string | null; committedAt: number | null; missing: false }
     | { subject: null; author: null; committedAt: null; missing: true };
 
+  /** Handle returned by `mountCommitDiff` (`diff-view.js` / `mountTypeFiltered`). */
+  type MetabrowserDiffViewHandle = {
+    cancelPending?: () => void;
+    suspend?: () => void;
+    resume?: () => void;
+    scrollToFile?: (path: string) => unknown;
+    dispose?: () => void;
+  };
+
   type MetabrowserGitPanelRuntime = {
     init(): Promise<void>;
     /** Read the history again once it has been read; settles when it is drawn. */
@@ -5995,8 +6368,8 @@ declare global {
     reveal?: ((how: MetabrowserRevealHow) => unknown) | null;
     /**
      * Home (main-tabs.js, `goHome`): put the panel back as a fresh load of `/view/` draws
-     * it, from what it holds and with no read. A panel that keeps nothing across a switch
-     * to it, as Commits, which lands on its newest commit every time, has none.
+     * it, from what it holds and with no read. A panel that keeps no transient state
+     * across a switch to it has none.
      */
     home?: (() => void) | null;
   };
@@ -6016,6 +6389,10 @@ declare global {
 
   type MetabrowserMainTabsDeps = {
     cancelPreview(): void;
+    /** Suspend the active preview surface on tab switch (preferred over cancelPreview). */
+    suspendPreview?(): void;
+    /** Clear per-tab surface retention pins and evict Home/list surfaces on `goHome()`. */
+    clearSurfacePins?(): void;
     flushPage(): void;
     /** The Files panel came to the front: what waited while it was hidden may run. */
     filesShown(): void;
@@ -6482,6 +6859,331 @@ declare global {
     config: Record<string, unknown>,
   ) => MetabrowserChartInstance;
 
+  type SurfaceMainTabId = "files" | "pulls" | "issues" | "git";
+  type SurfaceKind = string;
+  type SurfaceTier = "active" | "connected-hidden" | "detached";
+
+  type SurfaceWeight = {
+    domNodes: number;
+    rawPayloadBytes: number;
+    backingBytes: number;
+  };
+
+  type SurfaceValidator = {
+    etag?: string | null;
+    trustMode: "active" | "inert";
+    sourceScope: string;
+    themeEpoch: number;
+    fontEpoch: number;
+    headSha?: string | null;
+    recordRevision?: string | null;
+    historyGeneration?: number;
+    dependentPaths?: Set<string>;
+    revalidateFile: boolean;
+    rerenderRequired: boolean;
+  };
+
+  type SurfaceLifecycle = {
+    suspend?: (reason?: string) => void;
+    resume?: (context?: Record<string, unknown>) => void;
+    /** Evict heavy inactive sub-state (e.g., diff sub-tabs) to shed weight; true when weight changed. */
+    trim?: () => boolean;
+    dispose?: () => void;
+    flush?: () => void;
+    refresh?: (context?: Record<string, unknown>) => unknown;
+  };
+
+  type SurfaceEntry = {
+    key: string;
+    tab: SurfaceMainTabId;
+    kind: SurfaceKind;
+    retainable: boolean;
+    preferDetached: boolean;
+    host: HTMLElement;
+    scrollTop: number;
+    activeViewId: string | null;
+    validator: SurfaceValidator;
+    weight: SurfaceWeight;
+    weightDirty?: boolean;
+    tier: SurfaceTier;
+    disposers: Array<() => void>;
+    lifecycle: SurfaceLifecycle;
+    lifecycleSuspended: boolean;
+    paneAttrs: Record<string, string | null>;
+    previewOwner: string | null;
+    disposed: boolean;
+    lastUsedSeq: number;
+  };
+
+  type SurfaceStage = {
+    readonly key: string;
+    readonly tab: SurfaceMainTabId;
+    readonly kind: SurfaceKind;
+    readonly claim: number;
+    readonly retainable: boolean;
+    preferDetached: boolean;
+    readonly host: HTMLElement;
+    readonly disposers: Array<() => void>;
+    cancelled: boolean;
+    committed: boolean;
+  };
+
+  type PendingSurfaceRecord = {
+    host: HTMLElement;
+    key: string;
+    tab: SurfaceMainTabId;
+    kind: SurfaceKind;
+    claim?: number;
+    retainable?: boolean;
+    preferDetached?: boolean;
+    validator?: Partial<SurfaceValidator>;
+    lifecycle?: SurfaceLifecycle;
+    disposers?: Array<() => void>;
+    activeViewId?: string | null;
+    paneAttrs?: Record<string, string | null>;
+    previewOwner?: string | null;
+    rawPayloadBytes?: number;
+  };
+
+  type SurfaceStoreBudgets = {
+    maxConnectedSurfaces: number;
+    maxConnectedDomNodes: number;
+    maxRetainedSurfaces: number;
+    maxRetainedDomNodes: number;
+    maxRetainedRawBytes: number;
+    maxRetainedBackingBytes: number;
+    maxSingleSurfaceDomNodes: number;
+    maxSingleSurfaceRawBytes: number;
+  };
+
+  type SurfaceStoreStats = Readonly<{
+    activeKey: string | null;
+    stagedKey: string | null;
+    totalSurfaces: number;
+    connectedSurfaces: number;
+    detachedSurfaces: number;
+    connectedDomNodes: number;
+    totalDomNodes: number;
+    totalRawPayloadBytes: number;
+    totalBackingBytes: number;
+    pinnedKeys: Readonly<Record<string, string>>;
+    budgets: Readonly<SurfaceStoreBudgets>;
+  }>;
+
+  type MetabrowserSurfaceStoreOptions = {
+    pane?: HTMLElement | null;
+    previewPane?: Pick<MetabrowserPreviewPaneLifecycle, "isCurrent" | "settle"> & {
+      snapshot?: () => Readonly<{
+        claim: number;
+        owner: string;
+        path: string | null;
+        phase: string;
+      }>;
+    };
+    budgets?: Partial<SurfaceStoreBudgets>;
+    preferDetachedAll?: boolean;
+    onActivated?: (entry: SurfaceEntry) => void;
+    onSyncPane?: () => void;
+    onDisposeError?: (error: unknown) => void;
+    getThemeEpoch?: () => number;
+    getFontEpoch?: () => number;
+    getDocument?: () => Document;
+  };
+
+  type MetabrowserSurfaceStore = Readonly<{
+    adopt(pending: PendingSurfaceRecord): SurfaceEntry | null;
+    acquire(key: string): SurfaceEntry | null;
+    /** Evict any scope/trust-mismatched file surfaces and return the retained entry for `path`. */
+    acquireValidFile(path: string): SurfaceEntry | null;
+    /** True iff `host` is the current uncommitted stage and its claim is still current. */
+    isStageCurrent(host: HTMLElement | null | undefined): boolean;
+    stage(spec: {
+      key: string;
+      tab: SurfaceMainTabId;
+      kind: SurfaceKind;
+      claim: number;
+      retainable?: boolean;
+      preferDetached?: boolean;
+      host?: HTMLElement;
+    }): SurfaceStage;
+    commit(
+      stage: SurfaceStage,
+      meta?: {
+        validator?: Partial<SurfaceValidator>;
+        lifecycle?: SurfaceLifecycle;
+        disposers?: Array<() => void>;
+        activeViewId?: string | null;
+        paneAttrs?: Record<string, string | null>;
+        previewOwner?: string | null;
+        rawPayloadBytes?: number;
+        retainable?: boolean;
+        preferDetached?: boolean;
+      },
+    ): SurfaceEntry | null;
+    cancelStage(stage?: SurfaceStage | null): boolean;
+    resume(
+      key: string,
+      options: {
+        claim: number;
+        restoreScroll?: boolean;
+        suppressScrollRestore?: boolean;
+        scrollTop?: number;
+        routeContext?: Record<string, unknown>;
+        paneAttrs?: Record<string, string | null>;
+        previewOwner?: string | null;
+        settleOutcome?: "content" | false;
+        onBeforeResume?: () => void;
+      },
+    ): SurfaceEntry | null;
+    /** Attempt a clean or 304 retained file/folder resume. */
+    resumeFile(
+      entry: SurfaceEntry | null,
+      options: {
+        mode: "clean" | "304";
+        preview: HTMLElement;
+        claim: number;
+        refreshMounted?: boolean;
+        active: boolean;
+        needsRevalidate?: boolean;
+        cached: boolean;
+        etag: string | null;
+        preferredViewId?: string;
+        hasFragment: boolean;
+        isCurrent: () => boolean;
+        onBeforeResume: () => void;
+        showTab: (tabId: string) => void;
+        onAfterResume?: () => void;
+      },
+    ): boolean;
+    suspendActive(reason?: string): void;
+    markDirty(
+      keyOrPredicate: string | ((entry: SurfaceEntry) => boolean),
+      flags?: { revalidateFile?: boolean; rerenderRequired?: boolean },
+    ): number;
+    /** Mark retained file/folder surfaces affected by `paths` (direct, folder subtree, or dependentPaths). */
+    markFilesDirty(paths: Iterable<string>): number;
+    /** Mark all retained file surfaces (or only folder surfaces) for revalidation and re-render. */
+    markAllFilesDirty(options?: { foldersOnly?: boolean }): number;
+    /** Apply a `metabrowser:file-cache-cleared` event detail to retained file surfaces. */
+    handleCacheCleared(detail: { path?: string; paths?: string[] } | null | undefined): number;
+    evict(keyOrPredicate?: string | ((entry: SurfaceEntry) => boolean)): number;
+    /** Evict a retained file surface by rendered path, or all file surfaces when omitted. */
+    evictFile(path?: string): number;
+    /** Suspend any active surface and mount non-retained content in an unmanaged active host. */
+    mountUnmanaged(pane: HTMLElement, content: HTMLElement | string, reason?: string): HTMLElement;
+    clearPins(): void;
+    /** Clear per-tab pins and evict root/list surfaces for `goHome()`. */
+    clearHomePins(): void;
+    active(): SurfaceEntry | null;
+    stats(): SurfaceStoreStats;
+    disposeAll(): void;
+    handlePageHide(persisted: boolean): void;
+    handlePageShow(persisted: boolean): void;
+    updateActivePaneAttrs(
+      paneAttrs: Record<string, string | null>,
+      activeViewId?: string | null,
+    ): void;
+    /** Update metadata on an active, suspended, or staged entry identified by `host`. */
+    updateEntryMeta(
+      host: HTMLElement | null | undefined,
+      meta: {
+        preferDetached?: boolean;
+        dependentPaths?: Iterable<string>;
+        rawPayloadBytes?: number;
+        deltaRawPayloadBytes?: number;
+      },
+    ): boolean;
+    reconfigure(options: Partial<MetabrowserSurfaceStoreOptions>): void;
+  }>;
+
+  type WarmupTier = "T1" | "T2" | "T3";
+
+  type WarmupTaskContext = Readonly<{
+    signal: AbortSignal;
+    generation: number;
+  }>;
+
+  type WarmupTaskFn = (ctx: WarmupTaskContext) => unknown;
+
+  type WarmupRegistrationOptions = {
+    /** Higher runs first within the same tier (default 0). */
+    priority?: number;
+    /** Logical scope for bulk cancellation, e.g. "route:/view/", "pull:123", "panel:git". */
+    scope?: string;
+    /** Optional caller AbortSignal; aborting removes the task and aborts its run signal. */
+    signal?: AbortSignal;
+    /** Optional idle deadline passed to `mb.whenIdle` (default 2000 ms for T1, 3000 ms for T2/T3). */
+    timeoutMs?: number;
+    /** Max retries on non-abort failure (default 0). */
+    retries?: number;
+  };
+
+  type WarmupSnapshot = Readonly<{
+    paused: boolean;
+    generation: number;
+    running: string | null;
+    queued: Readonly<{ T1: string[]; T2: string[]; T3: string[] }>;
+  }>;
+
+  type MetabrowserWarmup = Readonly<{
+    registerWarmup(
+      tier: WarmupTier,
+      id: string,
+      fn: WarmupTaskFn,
+      options?: WarmupRegistrationOptions,
+    ): () => void;
+    pauseForNavigation(reason?: string, options?: { hard?: boolean; settleMs?: number }): number;
+    resumeWhenIdle(): void;
+    cancelScope(scope: string): void;
+    isPaused(): boolean;
+    generation(): number;
+    snapshot(): WarmupSnapshot;
+    reset(): void;
+    dispose(): void;
+  }>;
+
+  type WarmupSchedulerDeps = {
+    whenIdle?: (callback: () => void, options?: { timeout?: number }) => () => void;
+    document?: Pick<
+      Document,
+      "visibilityState" | "addEventListener" | "removeEventListener"
+    > | null;
+    setTimer?: (fn: () => void, ms: number) => unknown;
+    clearTimer?: (handle: unknown) => void;
+    pauseSafetyMs?: number;
+    interactiveSelector?: string;
+    installListeners?: boolean;
+  };
+
+  type MetabrowserWarmupRuntime = Readonly<{
+    PAUSE_SAFETY_MS: number;
+    DEFAULT_TIER_TIMEOUT_MS: Readonly<Record<WarmupTier, number>>;
+    INTERACTIVE_NAV_SELECTOR: string;
+    createWarmupScheduler(deps?: WarmupSchedulerDeps): MetabrowserWarmup;
+    shell(): MetabrowserWarmup;
+  }>;
+
+  type MetabrowserSurfaceStoreRuntime = Readonly<{
+    DEFAULT_BUDGETS: Readonly<SurfaceStoreBudgets>;
+    PREFER_DETACHED_KINDS: ReadonlySet<string>;
+    RETAINABLE_FILE_KINDS: ReadonlySet<string>;
+    create(options?: MetabrowserSurfaceStoreOptions): MetabrowserSurfaceStore;
+    shell(options?: MetabrowserSurfaceStoreOptions): MetabrowserSurfaceStore;
+    activePreviewRoot(pane: HTMLElement | null | undefined): HTMLElement | null;
+    clearUnmanagedHosts(pane: HTMLElement | null): void;
+    currentTrustMode(): "active" | "inert";
+    fileSurfaceKey(path: string): string;
+    fileSurfaceScope(): string;
+    isActivePreviewHost(el: Element | null | undefined): boolean;
+    isRetainableFile(
+      kind: string,
+      path?: string,
+      activeFiles?: { has(key: string): boolean } | null,
+    ): boolean;
+    isRetainedDetached(el: Element | null | undefined): boolean;
+    measureWeight(host: Element | null | undefined, rawPayloadBytes?: number): SurfaceWeight;
+  }>;
+
   interface Element {
     _metabrowserMount?: (() => void) | null;
   }
@@ -6490,12 +7192,73 @@ declare global {
     MetabrowserPageLabels?: Readonly<{
       addressChanged(): void;
       prepareHistoryTransition?(direction: "back" | "forward"): void;
+      surfaceActivated?(host: HTMLElement | null | undefined): void;
     }>;
+    MetabrowserSurfaceStore?: MetabrowserSurfaceStoreRuntime;
+    MetabrowserWarmup?: MetabrowserWarmupRuntime;
+    __metabrowserPendingSurface?: PendingSurfaceRecord | null;
+    __metabrowserFontEpoch?: number;
+    __metabrowserThemeEpoch?: number;
     __structuredPreview?: StructuredPreviewGlobal;
     __structuredTree?: StructuredTreeGlobal;
 
     /** Set by the shell's prefetch chain once every optional asset has settled. */
     METABROWSER_OPTIONAL_ASSETS_SETTLED?: boolean;
+    /** Stamped optional syntax script URLs published by the shell's prefetch chain. */
+    METABROWSER_OPTIONAL_SCRIPT_ASSETS?: Array<{ src: string; requires?: string }>;
+    /** Explicit stamped Highlight.js runtime and grammar scripts imported by the syntax worker. */
+    METABROWSER_SYNTAX_SCRIPT_ASSETS?: ReadonlyArray<string>;
+    /** Shared off-main-thread Highlight.js worker client (`static/plugin-sdk-views.js`). */
+    MetabrowserSyntaxWorker?: {
+      readonly MIN_BYTES: number;
+      readonly TIMEOUT_MS: number;
+      MAX_BYTES(): number;
+      isAvailable(): boolean;
+      isOverLimit(source: string, inputBytes?: number): boolean;
+      shouldUseWorker(source: string, inputBytes?: number): boolean;
+      highlightTokens(
+        source: string,
+        language: string,
+        options?: { signal?: AbortSignal },
+      ): Promise<
+        | { ok: true; lines: MetabrowserSyntaxTokenLines }
+        | { ok: false; reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+      >;
+      highlightHtml(
+        source: string,
+        classNames: string,
+        options?: { signal?: AbortSignal },
+      ): Promise<
+        | { ok: true; html: string; language: string }
+        | { ok: false; reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+      >;
+      createClient(options?: {
+        workerUrl?: string;
+        scriptUrls?: ReadonlyArray<string>;
+        WorkerConstructor?: typeof Worker;
+        timeoutMs?: number;
+      }): {
+        isAvailable(): boolean;
+        failed(): boolean;
+        dispose(): void;
+        highlightTokens(
+          source: string,
+          language: string,
+          options?: { signal?: AbortSignal },
+        ): Promise<
+          | { ok: true; lines: MetabrowserSyntaxTokenLines }
+          | { ok: false; reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+        >;
+        highlightHtml(
+          source: string,
+          classNames: string,
+          options?: { signal?: AbortSignal },
+        ): Promise<
+          | { ok: true; html: string; language: string }
+          | { ok: false; reason: "no_grammar" | "markup_rejected" | "lexer_threw" }
+        >;
+      };
+    };
     METABROWSER_ASSET_BUNDLES?: Record<
       string,
       Array<{ src: string; requires?: string; provides?: string }>
@@ -6780,6 +7543,7 @@ declare global {
       ): MetabrowserViewHeaderFrameHandle;
       isGithubRepoRoot(repoContext?: Window["METABROWSER_REPOSITORY_CONTEXT"]): boolean;
       formatCompactCount(value: number, formatInteger?: (n: number) => string): string;
+      readonly VIEW_HEADER_MAX_TOPICS: number;
       describeRepoStanding(
         snapshot: unknown,
         repoContext?: Window["METABROWSER_REPOSITORY_CONTEXT"],
@@ -6800,6 +7564,10 @@ declare global {
           ) => string;
           countPartsHtml?: (parts: MetabrowserCountParts) => string;
         },
+      ): string;
+      renderRepoDescriptionHtml(
+        description: MetabrowserRepoStandingDescription,
+        helpers?: { formatInteger?: (n: number) => string },
       ): string;
     }>;
     /** Object store factory exposed by static/plugin-sdk-views.js. */
@@ -6870,6 +7638,10 @@ declare global {
     /** Container kinds by extension; see arch-plugin-system.md. */
     METABROWSER_CONTAINER_EXTS?: Record<string, { kind: string; plugin: string; children: string }>;
     METABROWSER_SETTINGS?: {
+      /** Offer-gated view plugins by kind -> view_id -> plugin name (loaded on demand in view-composition.js). */
+      OFFERED_VIEW_PLUGINS?: Readonly<Record<string, Readonly<Record<string, string>>>>;
+      /** Configured fontsets available to `#app-font-select` (`fonts/routes.py`). */
+      FONTSETS?: Readonly<Record<string, MetabrowserFontsetMeta>>;
       /** This build's tag, which a request names to be told its answer cannot change. */
       BUILD_TAG?: string;
       /** What the page reports to the event log, and when (static/event-reports.js). */
@@ -6934,6 +7706,7 @@ declare global {
       GIT_DETAIL_CACHE_SIZE?: number;
       GIT_HISTORY_PAGE_CACHE_PAGES?: number;
       GIT_HISTORY_SEGMENT_REBASE_PX?: number;
+      GIT_GRAPH_SIDE?: "left" | "right";
       GIT_HISTORY_WINDOW_MAX_ROWS?: number;
       GIT_HISTORY_WINDOW_OVERSCAN_ROWS?: number;
       GIT_HOVER_DEBOUNCE_MS?: number;

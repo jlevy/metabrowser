@@ -2,17 +2,17 @@
 name = "delimited"
 display_name = "Delimited Text"
 version = "0.0.1"
-sdk_version = "0.9"
+sdk_version = "0.10"
 # The table plugin's routes serve this plugin's [[table_source]], and its view draws the
 # kind's Table view (mb.plugins.load("table") in index.js).
 requires = ["table"]
 
-# Comma- and tab-separated text. Each file is one table, which the table routes serve
-# through the adapter below (metabrowser.builtin_plugins.delimited.source) and the table
-# plugin's view draws; Source shows the file's text.
+# Comma-, tab-, and pipe-separated text. Each file is one table, which the table routes
+# serve through the adapter below (metabrowser.builtin_plugins.delimited.source) and the
+# table plugin's view draws; Source shows the file's text.
 [[kind]]
 id = "delimited"
-match = { exts = [".csv", ".tsv"] }
+match = { exts = [".csv", ".tsv", ".psv"] }
 priority = 0
 
 [[view]]

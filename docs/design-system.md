@@ -15,26 +15,98 @@ scrollbars, and widgets live against real repository docs, diffs, and overviews,
 
 ## Principles
 
-1. **The selected item is primary.** Navigation and controls stay compact so a file’s
-   contents or a folder’s Overview receives most of the viewport.
+Each principle states a reusable rule first, followed by concrete examples from the
+interface and the check that holds it where one exists.
+
+1. **The selected item is primary.** Navigation and surrounding chrome stay compact so
+   the active document, diff, pull request, or folder overview receives most of the
+   viewport.
+   - *Examples:* Sidebar rows cap to two lines with compact metadata; view headers keep
+     status, counts, and actions in thin rows so prose and diffs start above the fold.
 2. **Color has one meaning.** Status, file type, chart threshold, and selection colors
-   come from tokens instead of local literals.
-3. **Text remains selectable.** Use real text and DOM structure for labels and data in
-   the browser shell, and opt every informational view into selection in the native
-   macOS app; reserve canvas for charts.
+   come from semantic OKLCH tokens rather than ad-hoc literals.
+   - *Examples:* Pull-request purple (`--github-pull-merged`), freshness amber
+     (`--file-age-live`), and destructive red (`--status-error-text`) never swap roles
+     across plugins; `tests/test_design_vocabulary.py` rejects raw hex, `rgb()`, and
+     `hsl()` literals.
+3. **Text remains selectable.** Render labels and data as real DOM text, and opt every
+   informational view into selection in the native macOS app; reserve canvas for charts.
+   - *Examples:* Commit SHAs, branch names, file paths, metadata chips, and table cells
+     stay copyable DOM nodes rather than painted bitmaps.
 4. **Large content degrades gracefully.** Truncation, lazy mounting, virtualization, and
-   background indexing must remain visible to the user.
-   Size limits are claims about cost and must be measured, not assumed; see
-   [rendering large content](arch-large-content-rendering.md) for the cost model, the
-   strategy ladder, and the current limits.
-5. **Light and dark themes share semantics.** Theme overrides may change contrast and
-   lightness, not the meaning of a token.
+   background indexing remain honest and visible to the reader, and every size bound is
+   backed by a measurement.
+   - *Examples:* Windowed lists (`mb.objects.mountList`) keep mounted DOM rows bounded
+     while scrolling long histories; raw huge-file partial-content notices state the
+     exact loaded range. See [rendering large content](arch-large-content-rendering.md)
+     for the cost model, strategy ladder, and measured limits.
+5. **Light and dark themes share semantics.** Theme overrides adjust lightness and
+   chroma for contrast against the theme’s background, never the meaning or hue of a
+   token.
+   - *Examples:* Every chromatic token defined in both themes keeps the same OKLCH hue
+     while meeting AA contrast (`tests/test_design_vocabulary.py`).
 6. **Everything is effortlessly fast.** Speed is a product requirement, not an
-   optimization to get to later, and a visible loading state is a failure to plan rather
-   than a neutral way to spend time.
-   Prefetch whatever the reader is plausibly about to ask for (the subfolders in view,
-   or the next surface of the selected file) unless the cost is real and known.
-   Where waiting is unavoidable, [Motion](#motion) governs what may appear and when.
+   afterthought, and a visible loading state is a failure to plan rather than a neutral
+   way to spend time.
+   - *Examples:* Prefetch subfolders in view and the next surface of the selected item
+     when cost is bounded; stage asynchronous replacements off-screen and swap
+     atomically while keeping prior useful content visible.
+     Where waiting is unavoidable, [Motion](#motion) governs what may appear and when.
+7. **Never make the user click for the obvious.** When the reader’s intent is already
+   clear, fetch and update automatically in place rather than gating progress behind a
+   manual button; reserve explicit actions for real resource bounds, explicit user pins
+   or pauses, and error recovery.
+   - *Examples:* Live views update in place while preserving scroll position
+     ([Automatic Live Updates](#automatic-live-updates)); scrolling toward the end of a
+     list, feed, table, or dropdown automatically loads the next page instead of showing
+     a `"Show more"` or `"Load more"` button; only huge raw-file partial-content safety
+     caps (`.metabrowser-load-more`), user-pinned comparisons, and failed-fetch `Retry`
+     controls ask for a click.
+   - *Enforced by:* `test_live_updates_follow_automatically_by_construction` in
+     `tests/test_design_vocabulary.py`.
+8. **States are shapes, never status prose.** Communicate transient waiting and
+   background refreshing through silence inside the quiet period, breathing
+   placeholders, breathing existing factual content, or a single delayed neutral
+   spinner—never by writing status sentences onto the page.
+   - *Examples:* Missing panels reserve space with
+     `createLoadingProgress("missing", ...)` placeholders; refreshing `/pulls`,
+     `/issues`, `/pull/<N>`, or `/issue/<N>` breathes the existing `"Updated 3 min ago"`
+     age or mounts a delayed neutral spinner instead of painting `"Refreshing…"`,
+     `"Fetching…"`, `"Checking…"`, or bare `"Scanning…"`; visible words beside a spinner
+     are reserved strictly for measured numeric progress (`"~1,200 files scanned"`,
+     `"34 of 120 checked"`).
+   - *Enforced by:* `tests/test_loading_states.py` and
+     `test_only_the_sdk_constructs_browser_progress_markup` in
+     `tests/test_design_vocabulary.py`.
+9. **Reflect the true underlying model consistently at every density.** Stay faithful to
+   how Git and GitHub actually work without hiding real objects or dumping low-level
+   plumbing into tight spaces: keep one canonical visual vocabulary across densities,
+   lead with high-signal cues at a glance, and expose every underlying object type
+   cleanly on inspection.
+   - *Examples:* Issues and pull requests carry the same comment-tally icon across
+     compact nav rows (avatar-only with no author name), overview wide rows, detail
+     headers (with constituent conversation vs.
+     review breakdown in PR tooltips), and activity rows; PR reviews surface semantic
+     verdicts (`Approved`, `Changes requested`, `Review required`) rather than inflated
+     wrapper-review counts; activity feeds lead with workflow milestones (stacks landed,
+     releases, PR merges) while linking every underlying commit, tag, and branch event
+     for inspection without data loss.
+10. **Minimize visual tiers, and make real distinctions unmistakable across more than
+    one dimension.** Keep the visual vocabulary sparse—never invent near-duplicate font
+    sizes, weights, or borders when fewer tiers are clearer—and when two elements carry
+    an essential difference in role or state, coordinate at least two quiet, intentional
+    dimensions rather than a timid single-axis tweak or color alone.
+    - *Examples:* Avoid three subtly different text sizes where two suffice, and when
+      genuine fine print sits beneath serif prose, separate it across size, typeface
+      (sans), and muted ink together; keep chooser options at identical font size and
+      weight (zero layout jitter) while signaling selection through both a surface/ink
+      change and a pre-budgeted checkmark; distinguish merged PRs from unmerged closed
+      PRs by hue, shape, and completion mark together (purple merge glyph with
+      upper-right checkmark vs.
+      red glyph with `×`, mirroring the completed issue checkmark); and render merge
+      commits in the Commits tab at regular weight so substantive authored commits stand
+      out over integration merges—ensuring legibility on monochrome displays and for
+      readers with color-vision impairments.
 
 ## Token Layers
 
@@ -211,9 +283,14 @@ A size outranks an age for the row’s end.
 When a row shows both, its size or count ends the row, right-aligned, and its age sits
 before it, because sizes compared down one column are worth more than ages are.
 A Files tree row places the age just after the name and its size or count at the right
-edge. The Pulls sidebar uses the same age spacing after the diff toggle on pull requests
-and after the pull count on stack headings.
-The readiness icon and PR number anchor the right edge of a pull request’s summary line.
+edge. Pull request and issue rows across the navigation sidebars, `/pulls` and `/issues`
+overview pages, and Activity place the bold `#N` identifier in the upper-right corner
+(preceded by the readiness glyph on pull requests) and follow one metadata order on the
+second line: author, optional context (including `into [branch]` on Activity PR events),
+age, and `[💬 N]` comment tally, with a pull request’s change totals right-aligned
+directly below `#N` in Pulls lists or its canonical `[Layers] P/S` stack indicator
+directly below `#N` in Activity.
+Stack headings keep the same age spacing after the pull count.
 
 ## Latency
 
@@ -302,13 +379,212 @@ tokens they govern. `tests/test_chrome_typography.py` enforces that list across 
 and plugin stylesheets, so a new monospace use site fails the build until it is
 classified.
 
-The shell’s font preload follows the saved interface font set.
-Clean preloads Source Sans 3, and System uses the platform faces and omits that hint.
+The shell’s font preload, Settings `Fontset` chooser (with its muted three-line
+Sans/Serif/Mono role and customization summary directly below, sized to match the menu’s
+`Default diff layout` chooser), and compiled stylesheet follow the active interface
+fontset (`src/metabrowser/fonts/routes.py`, `src/metabrowser/fonts/css.py`, and
+`src/metabrowser/static/fontset-switch.js`). Metabrowser ships seven curated fontsets in
+fixed menu order (`kpress`, `public` as the default, `hanken`, `hyperlegible`, `noto`,
+`plex`, and `system`), compiled deterministically into
+`/api/fonts/fontsets/<id>.css?v=<etag>` and serving cached `.woff2` binaries exclusively
+from same-origin `/api/fonts/blobs/<sha256>.woff2`. Every cached `@font-face` preserves
+the typeface’s original family name with an explicit cache tag — `"<Family> (mb cache)"`
+for primary roles, `"<Family> (mb cache, sidebar)"` for `font-display: optional` sidebar
+faces, and `"<Family> (mb cache, <role> override)"` for role glyph overrides — with
+automatic role disambiguation when two roles share a family, so DevTools font inspection
+always identifies both the real typeface and its local cache origin.
+A role may declare optional `size_adjust`, `stretch`, `feature_settings`, and
+`overrides[]` (`unicode_range`, optional `size_adjust`, `stretch`, and
+`feature_settings`) emitted directly onto its compiled `@font-face` rules: `public`
+pairs Public Sans, Gelasio (`8.3°` italic matching Public Sans’s `8.1°` within `Δ0.2°`),
+and Google Sans Code (native two-story `g` matching Public Sans) with an `Arimo`
+`U+0030-0039` override to tighten Public Sans’s wide tabular numerals without
+introducing a slashed zero; `hanken` pairs Hanken Grotesk, Charis SIL, and Google Sans
+Code (native two-story `g` matching Hanken Grotesk); `hyperlegible` pairs Atkinson
+Hyperlegible Next, Gelasio, and Google Sans Code (`ss01` single-story `g` matching
+Atkinson) with a `Radio Canada` `U+0030-0039` override so its wide unslashed `0`
+harmonizes with Google Sans Code instead of Atkinson’s reverse-slashed zero; `noto`
+pulls Noto Sans, Noto Serif, and Google Sans Code (`ss01` single-story `g` matching Noto
+Sans); and `plex` pairs the complete IBM Plex superfamily (IBM Plex Sans VF, IBM Plex
+Serif, and IBM Plex Mono, sharing identical cap-height, x-height, and `2a/2g` anatomy
+across all three roles).
+`kpress` preserves stock KPress defaults, and every `delivery: cached` fontset preloads
+its cached primary sans face (or falls back offline to bundled same-origin Source Sans 3
+and PT Serif with matching baseline metrics and preload until pulled), while `system`
+uses platform-native faces with no preload or network requests.
+
+Rendered KPress math follows the active fontset and reading mode uniformly through
+KPress’s Math Text contract (`src/metabrowser/fonts/css.py` and the on-demand module
+`src/metabrowser/static/kpress-math.js`, loaded only when a rendered document contains
+`.kpress-math-render` nodes so non-math pages pay zero startup bytes): `kpress` uses
+KPress’s native PT Serif and Source Sans 3 math composites and tables; `system` sets
+`data-kpress-math-text="katex"` on `<html>` so math uses stock KaTeX Computer Modern
+without overriding Metabrowser’s host prose font stack; and every other cached fontset
+compiles scoped `"MB Math Text - <id>"` and `"MB Math Text Sans - <id>"` composites
+(preserving role `size_adjust`, OpenType features, and numeral overrides) paired at
+runtime with offscreen-canvas KaTeX glyph measurements and cap-height/x-height scaled
+KaTeX Greek `@font-face` rules.
 A preload fetches a face even when the selected CSS stack never uses it, so the shell
 reads the same `metabrowser.interfaceFont` cookie as the pre-paint font selection.
-The optional sidebar faces stay registered for a later in-page change to Clean.
 `test_shell_preloads_the_ui_font_only_when_the_font_set_uses_it` checks the generated
-head for default, Clean, System, and unrecognized preferences.
+head for default, KPress, Public, Hanken, Hyperlegible, Noto, Plex, System, and
+unrecognized preferences.
+
+### Optical Fontset Calibration
+
+Mixing independent sans, serif, and monospace typefaces at identical nominal CSS sizes
+and numeric weights (`400`, `500`, `700`) produces three predictable visual defects:
+toggling between Serif and Sans reading modes makes letters jump in height; inline
+`<code>` feels too light or too tall beside heavier sans faces; and CSS bold weights
+produce inconsistent contrast across typefaces whose `wght` axes have different slopes.
+Every non-baseline curated fontset
+(`src/metabrowser/data/fontsets/builtin/*.fontset.yml`) follows one repeatable
+seven-step optical calibration procedure anchored to its own sans face (`kpress` keeps
+stock KPress values unchanged as the reference default, aside from optically balancing
+`mono_bold`):
+
+1. **Fix the Sans anchor (`100%`, `sans_regular: 400`).** Measure the cached regular
+   `.woff2` outlines directly from the font file: actual inked uppercase height (`A`,
+   flat `H`), lowercase height (`s`, flat `x`), vertical stem thickness (mean mid-stem
+   width of `n` and `I` in `em`), and average ink density (`ink/em²` on a mixed prose
+   sample). Every other role in the fontset calibrates against these four anchor numbers.
+
+2. **Balance uppercase (`A`) and lowercase (`s`) heights via geometric-mean scale.**
+   Because one uniform scale factor multiplies both uppers and lowers, solve the
+   log-least-squares optimum against the sans anchor for Serif and for standalone Mono:
+
+   $$s_{\text{role}}^* = \sqrt{\frac{A_{\text{sans}}}{A_{\text{role}}} \cdot
+   \frac{s_{\text{sans}}}{s_{\text{role}}}}$$
+
+   Emit `roles.<role>.size_adjust` (percentage) on the compiled `@font-face` whenever
+   $s_{\text{role}}^*$ departs from `100%` by more than `0.5%`, and scale
+   `metrics.serif_char_advance` by $s_{\text{serif}}^*$ so document column measure
+   tracks the scaled serif face.
+   For inline `<code>` (where `styles.css` locks `font-size-adjust: 0.5` onto the
+   parent’s `1ex`, canceling `@font-face` `size-adjust`), choose
+   `sizes.inline_code_scale` so inline monospace’s geometric-mean `(A, s)` height lands
+   uniformly around `0.935×` of the sans anchor — quiet enough for wider fixed-pitch
+   glyphs inside a pill border yet visually identical whether enclosed in Serif or Sans
+   prose:
+
+   $$\text{inline\_code\_scale} = 0.935 \cdot s_{\text{mono}}^* \cdot
+   \frac{x_{\text{mono}}}{x_{\text{sans}}}$$
+
+3. **Match regular optical weight after scaling.** Scaling a role by $s$ also scales its
+   rendered stroke thickness by $s$:
+   - **Variable Serif (`prose_regular`):** Because serif faces pair thick vertical stems
+     with thin horizontal hairlines, solve `wght` (rounded to the nearest `10` within
+     the face’s axis range) minimizing the equal blend of scaled vertical-stem error and
+     scaled ink-density error against the sans `400` anchor (for example, `Noto Serif`
+     steps down slightly to match `Noto Sans`, while `Gelasio` starts at `400` and lands
+     within ~2% of its paired sans ink density after `size_adjust`).
+   - **Variable Mono (`mono_regular`):** Match monospace vertical stem thickness to the
+     sans `400` anchor in **`em`-relative** proportion ($\text{stem}_{\text{mono}}(w)
+     \approx \text{stem}_{\text{sans}}(400)$) rather than dividing by
+     `inline_code_scale`. Dividing by `~0.92` forces a scaled-down inline glyph inside a
+     shaded pill to carry the same absolute pixel stroke width as full-size prose,
+     raising its stroke-to-counter ratio and ink density (~10% darker on fixed-pitch
+     faces with wide bowls and terminal serifs like `Google Sans Code`) so inline code
+     reads heavier than surrounding sans text.
+     Matching `em`-relative stem proportion keeps inline code airy and optically
+     balanced with prose while also leaving standalone code blocks evenly weighted.
+   - **Static-weight roles** (such as `Charis SIL` `400/700` or `IBM Plex Serif` /
+     `IBM Plex Mono` `400/500/600/700`): keep `400` as regular and rely on `size_adjust`
+     for height alignment; note that the Settings role summary surfaces non-400 regular
+     weights (`w<weight>`) and `size_adjust` percentages directly beneath the `Fontset`
+     chooser.
+
+4. **Apply consistent emboldening multipliers.** Rather than reusing raw CSS weight
+   numbers across unrelated variable axes, target one consistent vertical-stem ratio
+   relative to the anchored sans regular stem across every variable role:
+   - **Light (`sans_light`):** `0.90×`
+   - **Regular (`sans_regular`, `prose_regular`, `mono_regular`):** `1.00×`
+   - **Medium (`sans_medium`):** `1.22×` (matching `Source Sans 3`’s baseline `500`
+     step)
+   - **Bold (`sans_bold`, `prose_bold`):** `1.58×` (matching `Source Sans 3` and hitting
+     `600` cleanly across the static `IBM Plex` superfamily)
+   - **Bold inline and block monospace (`mono_bold`) and heading code:** Fixed-pitch
+     glyphs inside a tinted inline `<code>` pill read noticeably darker than
+     proportional bold prose at the same numeric weight (and Menlo or SF Mono snaps
+     weights above `600` directly to `700` bold).
+     Target a calmer `mono_bold` (`580`–`600`, matching `IBM Plex Mono`’s semibold
+     `600`) so bold inline code balances visually beside both bold Serif
+     (`--mb-prose-bold-weight`) and bold Sans (`--weight-bold`, which
+     `html[data-prose-font="sans"]` applies explicitly to `<strong>`/`<b>` instead of
+     inheriting serif `prose_bold`). Inline `<code>` inside headings (`h1`–`h4`, `h6`,
+     and `dt`) inherits the enclosing heading’s weight (`font-weight: inherit`) and
+     stays upright and literal-case (`font-style: normal; text-transform: none`) across
+     every fontset.
+
+   Round each variable weight to the nearest `10` inside its `wght` axis bounds, and
+   snap static-weight roles to the closest available static weight (`600` on `IBM Plex`,
+   `700` on `Charis SIL` and `PT Serif`). Set `prose_headings` equal to `prose_regular`
+   by default so document headings share the calibrated prose anchor unless a theme
+   intentionally lifts them.
+
+5. **Normalize all-caps weighted UI labels (`sizes.label_caps_scale`).** Every all-caps
+   weighted label across the shell and built-in plugins — navigation tabs, menu group
+   headings, table headers, section and visualization headers, and KPress’s embedded
+   eyebrow titles (`--kpress-caps-label-size`) — consumes one semantic token:
+   `--label-font-size: calc(var(--ui-small-font-size) * var(--label-caps-scale))`.
+   Because sans typefaces vary by nearly 10% in uppercase cap height at the same nominal
+   `12px` (`Source Sans 3` `0.660em` versus `Public Sans` `0.723em`), calibrate
+   `sizes.label_caps_scale` as the cap-height ratio against the `KPress` reference
+   baseline:
+
+   $$\text{label\_caps\_scale} = \frac{C_{\text{ref}}}{C_{\text{sans}}}, \quad
+   C_{\text{ref}} = 0.660\text{ em}$$
+
+   This keeps all-caps weighted labels visually consistent (`~7.9px` cap height) across
+   every fontset without hard-coding rules for individual tabs or panels.
+
+6. **Tune prose leading and verify wrapped inline-code clearance.** Tall-em-box webfont
+   monospaces (`hhea` line height `1.25–1.30em`, versus `SF Mono`’s compact macOS box)
+   can cause consecutive wrapped `<code>` pill borders to nearly touch at
+   `line-height: 1.5`. Combine tightened inline `<code>` `padding-block` in
+   `static/styles.css` with a per-fontset `sizes.prose_line_height` (emitted onto
+   `--kpress-line-height-normal` on both `:root` and `.kpress` hosts), and verify in
+   headless Chrome (`tests/test_fonts_chrome.py`) and the Design System Playground
+   (`make playground`) that wrapped inline-code borders maintain at least `2.0px`
+   vertical clearance in both Serif and Sans prose and that uppercase `A` / lowercase
+   `s` baselines read harmoniously before finalizing minor optical tweaks by eye.
+
+7. **Curate `U+0030-0039` numeral overrides when native digits break tabular layout or
+   zero harmony.** Leave sans families with clean native tabular digits unoverridden
+   (`Source Sans 3`, `Noto Sans`, `Hanken Grotesk`, and `IBM Plex Sans`). Add a
+   `roles.sans.overrides[]` entry only when native `tnum` digits are prohibitively wide
+   (`Public Sans` at `0.700em`) or carry a permanent zero glyph clash with the paired
+   monospace (`Atkinson Hyperlegible Next`’s un-toggleable reverse-slashed `0`). Select
+   the donor face by measuring candidate `.woff2` outlines (`fontTools` and HarfBuzz
+   shaping across light, regular, medium, bold, and italic) on five criteria:
+   - **Zero bold width shift:** `400 → 700` tabular advance delta must equal `0.000em`
+     so bold column totals remain vertically aligned.
+   - **Plain `0` and uniform tabular digits:** Unslashed zero and uniform `0`–`9`
+     advance box.
+   - **Cap-height `size_adjust` and matched stem density:** Scale the donor by
+     $C_{\text{host}} / C_{\text{donor}}$, then minimize scaled vertical-stem delta
+     against the host’s `H`/`O` stems and internal sidebearing air so digits do not look
+     spindly or loose (for example, `public` uses `Arimo` at `size_adjust: 105.1%`,
+     matching Public Sans’s neo-grotesque stems within `−3%/0%/−4%` across `400/550/700`
+     with `16.1%` air; `hyperlegible` uses `Radio Canada` at `size_adjust: 96.8%`,
+     matching Atkinson’s stems within `−1%/−2%/+2%` with wide `0.74` hyperlegible
+     ovals).
+   - **Weight range and true italic slant:** Cover the fontset’s `sans_light` through
+     `sans_bold` weights and match the host’s italic angle with a true italic face
+     (`Radio Canada` covers `300..700` and matches Atkinson’s `12.0°` italic exactly).
+   - **Keep `,` and `.` native to the host font:** Scope overrides strictly to
+     `U+0030-0039`. Because CSS `unicode-range` is context-blind, overriding commas or
+     periods replaces every prose comma and full stop, breaking 18–23
+     letter-to-punctuation GPOS kerning pairs (`T.`, `V.`, `W.`, `Y.`, `F.`, `P.`, `r,`)
+     per font and disrupting dot-shape harmony (square dots in `Public Sans` versus
+     round dots in `Atkinson Hyperlegible Next`).
+
+**Design System Playground parity:** Whenever a new primary or numeral-override typeface
+is added to a built-in fontset (`src/metabrowser/data/fontsets/builtin/*.fontset.yml`),
+add it to `devtools/design_playground/fonts.py` with Chrome-measured optical, numeral,
+and glyph-geometry profiles in `devtools/design_playground/profiles.py` so the
+Playground’s Font Matrix, Tuner, and `.fontset.yml` round-trip stay consistent with the
+shipped fontsets.
 
 ### Serif Is for Documents
 
@@ -563,7 +839,7 @@ a pull request, and a commit.
 | Part | A file | A folder | A pull request | A commit |
 | --- | --- | --- | --- | --- |
 | 1. Eyebrow | Up, the address of the folder that holds it, and Copy path | Up, and the address of its parent; at the served root, the directory that holds the root | Only where it says something the rows under it do not (planned) | The same (planned) |
-| 2. Heading row | The navigation row’s icon for its type, and its name and the metadata after it | The folder icon, or at the root its [kind mark](#source-kind-marks), and its name and the metadata after it | Its state icon, its title, and its number | The commit icon, its subject (planned) |
+| 2. Heading row | The navigation row’s icon for its type, and its name and the metadata after it | The folder icon, or at the root its [kind mark](#source-kind-marks), and its name and the metadata after it | Its state icon, its title, and its number | The vertical commit icon (`gitCommitVertical`) and its subject |
 | 3. Metadata | Its badges, size, and age, after its name | Its size, file count, and age, after its name | Its author line, branches, and ages, lines under the title ([Page Headers](#page-headers)) | Its author, revision, and age, lines under the title ([Page Headers](#page-headers)) |
 | 4. Tab bar | Its views: Document, Source, and so on | Overview and Treemap | Guided Review when present, then Conversation, Docs, Changes, and Checks | None |
 | The title’s button | [View on GitHub](#view-on-github) | The same | The same, after its number | The same |
@@ -638,10 +914,11 @@ holds one control, the title’s button.
 The header has no print button ([Print](#print)).
 
 **The title’s button** is the page’s [View on GitHub](#view-on-github), directly after
-the name it opens: after the last letter of a file’s, a folder’s, or a commit’s title,
-wherever its last line ends, and after the number on a pull request’s and a stack’s. Its
-slot, `.view-header-end`, has one height, `--view-header-counterpart-height`, whatever
-it holds. On a page whose repository is on github.com the slot is marked
+the name it opens: after the last letter of a file’s or a folder’s title, wherever its
+last line ends, and right-aligned on line 1 beside the subject on a commit’s page or
+beside `#number` (and any stack button) on a pull request’s, an issue’s, and a stack’s.
+Its slot, `.view-header-end`, has one height, `--view-header-counterpart-height`,
+whatever it holds. On a page whose repository is on github.com the slot is marked
 `data-counterpart` before the server has answered, and holds the button’s width,
 `--view-header-counterpart-width` in `static/styles.css`, from first paint, so the
 button arriving moves nothing after it.
@@ -671,8 +948,20 @@ box that does not wrap, so no value is cut mid-number, and none is hidden.
 While the line stays after the name, the heading row is the top pad and the title’s
 line, and a value arriving, a skeleton becoming a number, or an age changing width moves
 nothing but the values after it on the line.
-Each item is one line of text at the line’s token’s height, so its baseline is its
-text’s whatever it holds, and a pending skeleton sits the line where its number will.
+
+On a GitHub repository root, `.view-header-standing` sits directly under the heading row
+at `--view-header-standing-gap` with the repository’s visibility, stars, forks,
+watchers, and license.
+The row `.view-header-description` (`[data-repo-description]`) sits directly under
+`.view-header-standing` at the same `--view-header-standing-gap` with the repository’s
+description and any GitHub topic tags (`.view-header-topics` / `.view-header-topic`)
+beside it (wrapping cleanly on narrow panes, with `data-tip-text` shown only when
+overflowing). The description reserves `--ui-row-height` even when there is no
+description or topic to show, so an empty reply leaves the tabs in place.
+The homepage link `.view-header-homepage` (`[data-repo-homepage]`) sits directly below
+it when the repository links a homepage URL. Each item is one line of text at the line’s
+token’s height, so its baseline is its text’s whatever it holds, and a pending skeleton
+sits the line where its number will.
 At the width where the line no longer fits after the name, it wraps to the next line,
 and what is under the header moves down by the line’s height.
 That takes a name that nearly fills its row, which is rare, and wrapping keeps every
@@ -724,15 +1013,19 @@ with one kind of header, a `.page-header`: the title, then its lines, the first
 `--page-title-gap` under the title, the space a view header leaves between its title and
 the metadata line after it, and the rest one gap apart.
 Pull request, stack, and issue pages (`pull-page.js`, `stack-page.js`, and
-`issue-page.js`) wrap their heading and `.view-header-end` together in
-`.github-pull-title-row`, anchoring the leading state icon to line 1’s x-height
-centerline and the trailing View on GitHub split button to the title’s last line’s
-x-height centerline via `align-items: end` (`align-items: start` on
-`.github-pull-title-with-state` and `align-self: end` on `.github-pull-number`) over
-equal-line-height title boxes and a title-font strut, matching file and folder view
-headers across both font sets while avoiding CSS Grid `last baseline` (which collapses
+`issue-page.js`) wrap their heading, any stack selector buttons (`.github-pull-stacks`
+on pull requests), and `.view-header-end` together in `.github-pull-title-row`,
+anchoring the leading state icon, the upper-right `#N` (`align-self: start` on
+`.github-pull-number`), any stack button (at `--view-header-counterpart-height` with
+`--counterpart-icon-size` glyph), and the trailing View on GitHub split button
+(`align-items: start` on `.github-pull-title-row` and `.github-pull-title-with-state`)
+to line 1’s x-height centerline over equal-line-height title boxes and a title-font
+strut, matching file and folder view headers and every PR and Issue row across nav,
+overview, and Activity while avoiding CSS Grid `last baseline` (which collapses
 multi-line clamped grid tracks in WebKit).
-The title is as tall as its own lines, one or two.
+Standalone commit pages (`/commit/<sha>`) and PR single-commit detail views lead their
+titles with the vertical commit icon (`gitCommitVertical`). The title is as tall as its
+own lines, one or two.
 A title that held two lines from first paint, so a one-line title left the tab bar where
 a two-line one put it, stood its empty second line between the title and its author:
 36.5 px of space to the author’s text on a pull request’s page and 34 px on a commit’s,
@@ -743,35 +1036,52 @@ A pull request’s title while its record is on its way lands moving nothing
 ([The Pull Request Page](project/architecture/arch-plugin-github-interface.md#the-pull-request-page)).
 Every line under the title is a `.page-header-line` at `--body-font-size`, the Diff
 summary’s row, the last line, among them, whose header the diff plugin sets at the same
-token; the rows that are not are a pull request’s labels, a row of chips at a chip’s
-size, and a stack’s members’ card, the stack menu’s member rows at the menu’s size under
-a toggle at the line’s
+token; the rows that are not are the unified badges and labels row
+(`.github-pull-labels`), a wrapping row of chips at a chip’s size, and a stack’s
+members’ card, the stack menu’s member rows at the menu’s size under a toggle at the
+line’s
 ([The Stack Page](project/architecture/arch-plugin-github-interface.md#the-stack-page)).
 An age in a line takes the line’s size, as an age does everywhere
 ([Type Scale](#type-scale)). A chip in a line keeps its own size, a ref chip its
 [one size](project/architecture/arch-interface-git-history.md#one-size), and a state
-badge and a label at theirs
+badge, readiness badge, issue type badge, and label at theirs
 ([Label Colors](project/architecture/arch-plugin-github-interface.md#label-colors)), and
 a revision takes the line’s size
 ([Short Commit IDs](project/architecture/arch-interface-git-history.md#short-commit-ids)).
 
-A pull request leads with its state and ages, then its labels (when present), then its
-author and branches.
-An issue leads with its state and ages, then its labels (when present), then its author.
-A commit shows its author, revision, and age in that order.
-A stack says the same of all its members, in the same order, and adds the members
-themselves, under a toggle above its Diff summary.
+Pull request, issue, and stack headers follow one five-tier information hierarchy:
 
-| Line | A commit’s page | A pull request’s page | A stack’s page |
-| --- | --- | --- | --- |
-| Title | The subject, `.page-heading`, its own lines | The state icon, the title, and the number, `.page-heading`, cut short at two lines | The Layers glyph in the state icon’s slot, “Stack Overview”, and the number |
-| Author | The [actor identity](#actor-identity) | The actor identity and its sentence, “wants to merge 2 commits” | Every member’s author, each once, and the sentence, “want to merge 12 commits”, or every merger’s once all are merged |
-| Where it lives | The revision, its copy button, and its refs | The branches, head → base | The top member’s head → the stack’s base |
-| Age | “Committed 3d ago”, muted, the age in its freshness ink | The state badge, then “Opened 3d ago · updated …” and Browse code, and at the end the stack chip’s slot | A state badge for each state a member is in, “2 Pulls Open”, then “Last opened 3d ago · Last update 1h ago” |
-| Its own | None | The labels, a row of chips; progress or connectivity at the end of the author’s row; the status line, while it has something to say | Every member’s labels, each once; an offline note when a member needs refreshing; boxed status notices, while there is something to say; the members, top first, the stack menu’s rows in a card under a “**2** Pulls” toggle |
-| Size line | “4 files changed · 56.9 KB compressed (193.9 KB raw diff)”, the [change size line](project/architecture/arch-plugin-diff-interface.md#change-size-line) | “2 commits · 36 files changed · 1.8 MB compressed (6.2 MB raw diff)” | “12 commits · 4 files changed · 2.1 MB compressed (7.0 MB raw diff)”, the commits and sizes of the members the top contains, and the files of the stack’s combined comparison |
-| Diff summary | The last line, drawn by the commit’s diff | The last line, drawn from the comparison | The last line, drawn from the stack’s comparison |
-| Under the header | The description, a card | The tab bar | The tab bar |
+1. **Title:** state icon (or Layers glyph on a stack), clamped title, bold `#number`,
+   any stack selector button (on stacked pull requests, sized to
+   `--view-header-counterpart-height` with a `--counterpart-icon-size` glyph), and the
+   View on GitHub button.
+2. **Who opened and when:** actor identity and sentence, relative ages, any progress or
+   connectivity note, and a hidden `--badge-height` row strut so cold and settled rows
+   keep one uniform envelope (discussion comment tallies sit on their own row directly
+   above the change size line).
+3. **All badges and labels:** state badge, readiness badge (open pull requests) or issue
+   type badge (issues) or state tally badges (stacks), and all GitHub labels side by
+   side in one wrapping chip row (`.github-pull-labels`) at uniform `--badge-height`
+   sizing. Because every loaded entity carries a state badge, this row stays present even
+   with zero labels, preventing cold-landing layout shift.
+4. **Branches and browsing:** `<head> → <base>` on the left and **Browse code** pinned
+   to the right end on pull requests (wrapping cleanly on narrow panes so long branch
+   names never collide with Browse code), or `<head> → <base>` on stacks.
+5. **Details of the change:** the change size line and Diff summary (with the stack’s
+   members toggle between them on stack pages).
+
+An issue omits tiers 4 and 5, keeping tiers 1 through 3 in the same order.
+A commit shows its author, revision, age, size line, and Diff summary.
+
+| Tier | A commit’s page | A pull request’s page | An issue’s page | A stack’s page |
+| --- | --- | --- | --- | --- |
+| 1. Title | The vertical commit glyph (`gitCommitVertical`), subject, `.page-heading`, and View on GitHub | The state icon, the title, and `#N`, `.page-heading`, cut short at two lines, with any stack button and View on GitHub | The issue state icon, the title, and `#N`, `.page-heading`, cut short at two lines, with View on GitHub | The Layers glyph, “Stack Overview”, and `#N`, with View on GitHub |
+| 2. Who and when | The [actor identity](#actor-identity); “Committed 3d ago” follows the revision | `<avatar> author wants to merge N commits · Opened 3d ago`, optional note, and row strut | `<avatar> author opened 3d ago` (plus closed or updated age), optional note, and row strut | Every member’s author (or merger), “wants to merge N commits · Last opened 3d ago · Last update 1h ago”, optional offline note, and row strut |
+| 3. Badges and labels | None | `[ Open ]`, `[ Ready to merge ]` (when open), and all GitHub labels in one wrapping row | `[ Open ]`, `[ Issue Type ]` (when set), and all GitHub labels in one wrapping row | State tally badges (`[ 1 Pull Draft ] [ 1 Pull Merged ]`) and union GitHub labels in one wrapping row |
+| 4. Branches and browsing | The revision, its copy button, and its refs | `<head> → <base>` on the left, **Browse code** on the right | None | The top member’s head → the stack’s base |
+| Status (when needed) | None | Actionable failure, message, remedy, or checkout offer | Actionable failure, message, or remedy | Boxed status notices (read error, comparison update, omitted layers, fetch failure) |
+| 5. Details of the change | Change size line and Diff summary | Change size line and Diff summary | None | Change size line, “**N** Pulls” members toggle, and Diff summary |
+| Under the header | The description, a card | The tab bar | Conversation and companion rail | The tab bar |
 
 The commit’s age line gives its commit time.
 Its refs and the pull request’s branches say where the change lives.
@@ -840,8 +1150,8 @@ which fails with the box left unsized.
 ### Count Summaries Bold Their Numbers
 
 A count summary is a line of chrome that says what a list, a tree, or a change set
-holds, in numbers and words: “8 files changed · 8 M · +120 −30”, “15,458 files (324.1
-MB)”, “3,310 commits begun 4mo ago”.
+holds, in numbers and words: “8 files changed · 8 M · +120 −30”, “15,458 files 324.1
+MB”, “3,310 commits begun 4mo ago”.
 It is a line of the [navigation metadata band](#navigation-metadata-line), or a summary
 line that heads a list or a change set; a remark on that band that counts
 (`.nav-metadata-note`), as the Files filter’s “Filtered to 1,234 files.”, is one too,
@@ -1043,7 +1353,7 @@ Document tokens live on `:root`.
 | --- | --- |
 | `--doc-max-chars` | the reader’s setting; the menu writes it, the pre-paint script seeds it |
 | `--doc-char-advance` | average glyph advance per em for the current reading face |
-| `--sans-char-advance` | the calibrated advance of the clean sans |
+| `--sans-char-advance` | the calibrated advance of the KPress sans |
 | `--doc-measure` | the resolved length: base × chars × advance |
 
 `--doc-measure` converts the character setting to a length once.
@@ -1883,7 +2193,7 @@ what `.field` owns.
 
 Compact chips share `--compact-chip-padding-inline`, and standard inverse branch chips
 share the trimmer `--tag-padding-inline`. Static bordered tags (`.github-pull-label`,
-`.github-pull-required`, `.repo-pulse-topic`, and `.source-ref-selector-badge`) use
+`.github-pull-required`, `.view-header-topic`, and `.source-ref-selector-badge`) use
 square corners (`--radius-chrome`), clickable button-like badges and image chips take
 full pills (`--radius-pill`), and `.git-ref` keeps `--radius-tag`
 ([Clickable and Static Chips](#clickable-and-static-chips)). A bordered chip fits its
@@ -2266,13 +2576,12 @@ measured again.
 [Design Rule Measurements](../explorations/performance-loop/design-rule-measurements.md#row-baselines)
 has the offsets behind these decisions.
 A [Pulls](project/architecture/arch-plugin-github-interface.md#the-pulls-tab) row left
-the table when its title took two lines: its run, title to author, is one flow of inline
-text, and its last line sets the lines, the chevron, and the age at one size on one line
-height and centers them.
-Aligned to a baseline, the number and the age had taken it from the line that held the
-number, a wrap whose first line can hold no text, and moved 6px when the author left
-that line (Chrome 152, at 200 and 180px); `tests/dom/github-pulls-row-lines-chrome.mjs`
-holds the last line still as the lines arrive.
+the table when its title took multiple lines: Row 1 (`.github-pulls-heading`) places the
+state icon, wrapping title, and upper-right readiness + `#N` in a 3-column grid aligned
+to line 1, and Row 2 (`.github-pulls-tail`) centers `[Avatar] [Age] ([💬 N])` on the left
+with lower-right `[+N −M ▾]` on one line height directly below `#N`.
+`tests/dom/github-pulls-row-lines-chrome.mjs` holds Row 2 still as the lines arrive and
+keeps it inside the row down to the 180 px minimum nav pane width.
 
 `test_row_text_shares_one_baseline` in `tests/test_design_vocabulary.py` checks this
 table against the stylesheets: every text slot opts in, and no rule that aligns to the
@@ -2888,12 +3197,15 @@ glyph itself.
 | `End` | `End` | End | `End` |
 | `Delete` | `Delete` | Delete | `Delete` |
 | `F2` | `F2` | F2 | `F2` |
-| `Shift`, a single key only | `Shift` | Shift | `Shift` |
+| `Shift`, a single key only | `⇧` | Shift | `Shift` |
 | Control with `N` or `P`, on macOS and iOS | `⌃N` | Control N | `Control+N` |
 
 `Shift` is a name for the formatter’s single-key entry point, `describeKey()` with
 `appendKey()`, which renders a key that is not a binding, such as one named in a
 sentence. No binding may use it.
+Its keycap draws `⇧` hidden from assistive technology (`aria-hidden="true"`) alongside a
+visually hidden “Shift” span, so a screen reader announces “Shift” rather than the
+Unicode symbol’s name.
 A [Control chord](#control-chords) is bound only on macOS and iOS, so it is one keycap
 written as they write it.
 Alone or among alternatives, it is spoken as a visually hidden phrase, “Control N”, with
@@ -3270,7 +3582,7 @@ adjacent text trims with `var(--text-box-trim)` so icon ink center and text capi
 center coincide. `tests/test_text_icons_chrome.py` and
 `tests/test_badge_alignment_chrome.py` verify true `getBBox()` SVG ink centers against
 text capital centers (and x-height centers in untrimmed prose) in Chrome across both
-themes and both font sets (`clean` and `system`). In the sidebar header (`.app-header`),
+themes and both fontsets (`kpress` and `system`). In the sidebar header (`.app-header`),
 the source mark’s ink, the Info button, the Settings gear (grouped on the left beside
 Info), Refresh, and Cloud Status (grouped on the right) all share the header’s single
 flex centerline with no per-kind CSS translates, because each source-kind glyph carries
@@ -4366,10 +4678,10 @@ Nothing in it is cut, scrolled out of reach, or cut short.** The pane drags down
 narrowest supported width, and the system font set’s face is wider than the default
 one’s, so no toolbar can promise one line.
 
-The rule covers every toolbar in the navigation: the Files filter row, the Pulls
-filters, the Commits tally, which stands in the toolbar slot, and the tab bar over them.
-The Files row and the Pulls filters are one primitive, `.nav-toolbar-row` in
-`static/styles.css`, which a plugin whose toolbar stands in the slot gives its row.
+The rule covers every toolbar in the navigation: the Files filter row, the Commits
+toolbar (`Show merges`), the Pulls and Issues filters, and the tab bar over them.
+The Files, Commits, Pulls, and Issues rows are one primitive, `.nav-toolbar-row` in
+`static/styles.css`, which any plugin whose toolbar stands in the slot gives its row.
 
 - **One line while it fits.** A toolbar whose controls fit one line is that line, and
   the toolbar slot’s height, `--nav-toolbar-height`. A toolbar wraps only when its
@@ -4425,9 +4737,10 @@ without a browser.
 ### Navigation Metadata Line
 
 Under each main tab’s toolbar, a line or two says what the list below holds and how
-current it is: the Files totals, “12,797 files (413.8 MB)” over “+ 248,189 ignored (10.1
-GB)”, and the filter’s remarks under them; the Commits tally, “10,044 commits begun 1y
-ago”; and the Pulls count, “381 pull requests · 12 open”.
+current it is: the Files totals, “12,797 files” / “413.8 MB” (count left, byte total
+flush right) over “248,189 ignored” / “10.1 GB”, and the filter’s remarks under them;
+the Commits tally, “10,044 commits begun 1y ago”; and the Pulls count, “381 pull
+requests · 12 open”.
 Pulls operations use the separate [status area](#operational-status); incomplete results
 carry a content advisory beside the list.
 All of them are one component, `.nav-metadata` in `static/styles.css`. They were three
@@ -4448,17 +4761,16 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   `--nav-metadata-padding-y` above and below, with the band’s rule,
   `--nav-metadata-rule-width`, under it.
   The padding is derived from the slot’s height, the line height, and the rule, so one
-  line of it is exactly the toolbar slot’s height, and on Commits, which has no toolbar
-  of its own, the line stands in the slot and its text sits as far from what stands over
-  it, the tab bar’s rule or a checkout’s revision row, and from the rule under it, as it
-  does under the Files and Pulls toolbars.
-  Consecutive lines are one band: padding above the first, below the last, and one rule.
+  line of it is exactly the toolbar slot’s height; any future tab with no toolbar of its
+  own can place its `.nav-metadata` line directly in the slot and keep identical
+  vertical spacing. Consecutive lines are one band: padding above the first, below the
+  last, and one rule.
 - **Placement.** Every line stands in the fixed chrome over its panel, never in the
   panel’s scroller, so it stays in view while the tree or the list scrolls, and its rule
   runs the pane’s full width, as the tab bar’s and the toolbar’s do.
-  On Commits the line is the toolbar slot; on Files and Pulls the lines are a band of
-  their own directly under the toolbar, `.nav-metadata-band`, which the shell draws
-  empty under each toolbar, the tab fills, and which shows only while its toolbar does.
+  On Files, Commits, Pulls, and Issues, the lines sit in a band of their own directly
+  under the toolbar, `.nav-metadata-band`, which the shell draws under each toolbar, the
+  tab fills, and which shows only while its toolbar does.
   The scroller reserves its scrollbar’s gutter (`scrollbar-gutter: stable`) and clips
   what it holds at its padding box, so a line inside it ended its rule a gutter short of
   the pane’s edge, by `--scrollbar-width` (`static/styles.css`), at every pane width.
@@ -4476,10 +4788,13 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   figure will fill, so it sits across the middle of the line, where the text will.
   On Commits the server ships it so, and the tally replaces it in place.
 - **The Files totals.** The tracked count is the first line and the gitignored count a
-  line of its own under it.
+  line of its own under it, each placing its count on the left and its byte total flush
+  right on the same baseline (without `+` or parentheses), with the byte totals styled
+  by the shared `.size` / `.size-large` size hue (`MetabrowserFormatters.sizeClass`,
+  dimmed by `--dimmed-content-opacity` on the ignored line to match ignored rows below).
   Each is one line in every pane: in a pane too narrow for it, its size is cut short at
-  its end, as “+ 10,000 ignored (1001.4 MB)” is at the 180 px minimum, never wrapped,
-  and its whole phrase is its tooltip, which the shell shows only while it is cut
+  its end, as “10,000 ignored 1001.4 MB” is at the 180 px minimum, never wrapped, and
+  its whole phrase is its tooltip, which the shell shows only while it is cut
   ([Tooltips Add Information](#tooltips-add-information)). So the band’s height is
   decided by whether it has the ignored line, never by the figures’ lengths.
   The shell inlines the root’s totals with its first rows (the root’s own entry carries
@@ -4498,10 +4813,8 @@ in the Commits slot, and 12px muted text with no space above it under the Pulls 
   A page keeps the ignored line once it has drawn it: when the totals say nothing is
   ignored, the line says so, “No ignored files”, in the same box, rather than go away
   and move the tree. A reload of that folder draws the one-line band.
-  A folder that gains its first ignored file while it is open gains the line, as the
-  pull request header gains its labels row with its first label
-  ([Layout](project/architecture/arch-plugin-github-interface.md#layout)); that is the
-  folder changing, not a count arriving late.
+  A folder that gains its first ignored file while it is open gains the line; that is
+  the folder changing, not a count arriving late.
   The [Files totals layout record](project/qa/qa-2026-11-16-files-totals-layout.md)
   holds the measurements.
 - **Height.** Each line reserves its own line box before anything arrives.
@@ -4568,6 +4881,16 @@ Sub-section headings that introduce a multi-row list and drill-down link still u
 of column width; muted `--label-font-size` labels are reserved for inline key/value
 metadata.
 
+**Heading-plus-action rows.** Pair a `.section-heading` (with optional `.heading-tally`)
+and a trailing drill-down link or control inside `.section-heading-row` (or a
+`flex-wrap: wrap` heading container).
+Both sit on one baseline when the column is wide enough and wrap cleanly onto two lines
+when it narrows (such as the 15 rem companion rail or split digest columns); neither
+flex child sets unclipped `min-width: 0` over `white-space: nowrap`, so tallies and
+trailing links never collide or truncate beside each other
+(`test_section_heading_rows_wrap_and_never_collide` and
+`tests/test_repo_pulse_chrome.py`).
+
 ### Overview Summarizes Peer Tabs
 
 Every summary section on `Overview` (`O`) is a briefer, collapsible projection of a peer
@@ -4582,6 +4905,42 @@ and ensures drilling into any peer tab feels like expanding the same surface.
 (`src/metabrowser/settings.py` and
 `src/metabrowser/builtin_plugins/folder/repo-pulse-panel.js`) so peer summary lists stay
 visually balanced above the `README`.
+
+### Activity Events and Overview Highlights
+
+Repository activity rows on the `Activity` (`Y`) tab and `Overview`’s `Recent Activity`
+panel share one verb-first vocabulary and progressive-disclosure contract so every
+density stays faithful to Git and GitHub without dumping low-level ref plumbing into
+tight previews:
+
+- **Single-source verb-first grammar:** Event titles name the subject alone (never
+  baking verbs into `title`), while one shared descriptor table (`CANONICAL_EVENT_VERBS`
+  / `describeEventVerb` in `src/metabrowser/updates/verbs.py` and
+  `src/metabrowser/builtin_plugins/folder/pulse-digest-rows.js`, re-exported by
+  `activity-model.js`) maps each canonical `kind` and `detail` refinement to its inline
+  verb phrase, compact verb badge, host OKLCH tone token, elevation tier (`1`, `2`, or
+  `3`), and semantic glyph (including `gitMerge` with its upper-right completion
+  checkmark). Issue and pull-request rows display the shared compact `[💬 N]` comment
+  tally (`messageSquare` glyph and tabular numeral, hidden when zero).
+- **Pre-collapsed `Associated events (N)` disclosures:** On the `Activity` tab, subsumed
+  lower-level events (release tags, merge commits, head-branch creations and deletions,
+  and stack member pull requests) sit behind a pre-collapsed `Associated events (N)`
+  disclosure button placed outside the row link so keyboard (`ArrowRight`/`ArrowLeft`)
+  and pointer toggles never trigger row navigation.
+  Inline `associated` rows paint synchronously when complete and fetch
+  `/api/updates/item` on demand when truncated; stack rows list member pull requests
+  directly and fold transitive commit and ref plumbing beneath a nested disclosure.
+- **Tier-1 and Tier-2 Overview highlights:** `Overview`’s `Recent Activity` panel
+  filters `/api/updates` through `selectOverviewEvents`
+  (`builtin_plugins/folder/repo-pulse-panel.js`) up to `OVERVIEW_PREVIEW_LIMIT` rows,
+  prioritizing Tier-1 workflow milestones (stacks landed and opened, releases, pull
+  request lifecycle and reviews, issues, and comments) and standalone Tier-2 Git events
+  (direct commits, unsubsumed tags, pushes) in newest-first chronological order while
+  suppressing Tier-3 ref plumbing (`branch-created`, `branch-deleted`, `force-push`,
+  `ref-moved`) whenever higher-level events exist, falling back gracefully on local-only
+  repositories. Single-line rows preserve actor avatar `<img>` nodes across repaints and
+  align badges, entity refs (`Stack #N`, `#N`, tag chips, short SHAs), ellipsized
+  titles, comment tallies, actors, and ages on one optical centerline.
 
 ### Spread Complementary Information Across Wide Panes
 
@@ -4657,8 +5016,13 @@ on short pages. Multi-column body/rail grids live on an inner band with
 Every scrollable surface in the app—the navigation column, preview panes, menus,
 popovers, dialogs, tables, diff panes, source and code blocks, and KPress embedded
 inserts—shares one slim geometry owned by `static/styles.css` through the
-`--scrollbar-width`, `--scrollbar-thumb-border-width`, `--scrollbar-thumb-radius`,
-`--scrollbar-thumb`, `--scrollbar-thumb-hover`, and `--scrollbar-thumb-border` tokens.
+`--scrollbar-width`, `--scrollbar-width-main`, `--scrollbar-thumb-border-width`,
+`--scrollbar-thumb-radius`, `--scrollbar-thumb`, `--scrollbar-thumb-hover`, and
+`--scrollbar-thumb-border` tokens.
+The navigation column, menus, dialogs, and embedded inserts use `--scrollbar-width`; the
+main content pane (`.preview-pane`) steps up via `.preview-pane::-webkit-scrollbar` to
+`--scrollbar-width-main` so long documents, pull requests, and diffs stay comfortable to
+scrub without widening nested scrollers inside the pane.
 
 - **Transparent tracks, inset pill thumb.** Tracks and corners stay transparent while
   the thumb paints `background-color` clipped to `content-box` inside a
@@ -6119,6 +6483,57 @@ Verification is split between static checks and executable behavioral tests:
   validators, reversion cleanup across both PR and stack adapters, and strict pause
   isolation in the live table scheduler.
 
+### Automatic Scroll-Driven Pagination
+
+**Every scrollable list, timeline, feed, and dropdown paginates automatically as the
+reader scrolls toward the end.** Never gate additional list pages behind manual “Show
+more” or “Load more” buttons.
+Surfaces mount the shared SDK primitive
+**`window.metabrowser.mountInfiniteScrollSentinel(host, options)`**
+(`static/plugin-sdk-views.js`), which owns the observer, lookahead, refill, chrome, and
+cleanup in one place:
+
+- **Lookahead observation and refill:** mounts a lightweight sentinel element observed
+  by an `IntersectionObserver` rooted at the surface’s scroll container (using
+  `DEFAULT_INFINITE_SCROLL_ROOT_MARGIN` in `static/plugin-sdk-views.js` for full panes
+  and a shorter `rootMargin` for compact popovers such as the Cloud Status Network
+  Events dropdown). When the sentinel enters the lookahead band—or after an append when
+  rendered rows still do not overflow the scroll container—the helper fetches the next
+  page automatically.
+- **Loading and failure chrome:** keeps a single persistent
+  `createLoadingProgress("updating", label)` delayed neutral spinner while a page is in
+  flight, renders an inline error notice with an explicit `Retry` button when a page
+  read fails (pausing automatic fetching until retried), and stays hidden once no more
+  pages remain.
+- **Disposal:** disconnects observers and removes fallback listeners on `dispose()` or
+  when the caller’s `AbortSignal` aborts.
+
+Explicit buttons are permitted for exactly two named exceptions:
+
+1. **Bounded raw-file partial-content chunks:** the shared `.metabrowser-load-more`
+   control constructed by `loadMoreButtonHtml` in `static/plugin-sdk-views.js` (and its
+   accompanying line-anchor and chunk-error notices), which intentionally caps unbounded
+   byte decoding for huge raw files
+   ([Continuing Partial Content](#continuing-partial-content)).
+2. **Error recovery and collapsed section previews:** an inline `Retry` button after a
+   failed page fetch, and a deliberate section-expansion toggle (such as Pulse’s
+   collapsed Releases `Show all` preview) that switches into automatic scroll pagination
+   once expanded.
+
+Verification combines static enforcement with executable behavioral tests:
+
+- `test_no_manual_pagination_buttons_in_lists` in `tests/test_design_vocabulary.py`
+  AST-scans shipped browser scripts (`tests/dom/reader-message-literals.mjs`) to reject
+  manual “Show more” or “Load more” copy outside the single documented partial-content
+  exception, and verifies that paginated list surfaces wire
+  `mountInfiniteScrollSentinel`.
+- Executable DOM suites (`tests/dom/browser-primitives-behavior.js`,
+  `tests/dom/event-log-view-session.js`, `tests/dom/health-status-session.js`,
+  `tests/dom/github-pulls-page-session.js`, `tests/dom/github-issues-page-session.js`,
+  `tests/dom/contributors-session.js`, `tests/dom/pulse-session.js`, and
+  `tests/dom/activity-session.js`) exercise lookahead triggering, short-viewport refill,
+  error `Retry` pause, and disposal.
+
 ### Live Row Arrivals
 
 Files and Pulls use the SDK’s `highlightChange(element, {signal})` for live arrivals and
@@ -6152,14 +6567,15 @@ An operational footer can show a longer update or an action that needs attention
 Its header and count metadata stay fixed when it resizes the list viewport.
 So a region keeps its slot while its content is absent, and holds the height it will
 have: one toolbar slot at the top of the navigation that every main tab fills with its
-own toolbar at one height while each is one line (the Files filters, the Commits tally,
-the Pulls filters), the Commits tab from the server at a repository’s root, a scrollbar
-gutter on the tree and the preview pane, the shortcut strip’s row, a view tab bar in
-every file, a run badge’s width, the Pulls tab’s count line and its age column, the
-Files totals’ ignored line, which a folder with nothing ignored does not have
-([Navigation Metadata Line](#navigation-metadata-line)), and the pull request header’s
-rows, but for a labels row a pull request with no labels does not have
-([Layout](project/architecture/arch-plugin-github-interface.md#layout)). In a pane too
+own toolbar at one height while each is one line (the Files filters, the Commits
+`Show merges` bar, the Pulls and Issues filters), the Commits toolbar and metadata band
+from the server at a repository’s root, a scrollbar gutter on the tree and the preview
+pane, the shortcut strip’s row, a view tab bar in every file, a run badge’s width, the
+Pulls tab’s count line and its age column, the Files totals’ ignored line, which a
+folder with nothing ignored does not have
+([Navigation Metadata Line](#navigation-metadata-line)), and the pull request, issue,
+and stack headers’ rows ([Page Headers](#page-headers),
+[Layout](project/architecture/arch-plugin-github-interface.md#layout)). In a pane too
 narrow for a toolbar’s controls the toolbar wraps instead of cutting them
 ([Navigation Toolbars Wrap](#navigation-toolbars-wrap)), and the slot is as tall as the
 lines of the toolbar in front.
@@ -6267,9 +6683,15 @@ its delay. A quick or passive update needs no visual node.
 
 Shell and plugin scripts use the shared helpers to build the loading chrome.
 Views own the status slot and the amount of space it reserves.
+**Never write progressive status sentences (`"Loading…"`, `"Refreshing…"`,
+`"Fetching…"`, `"Checking…"`, `"Reading…"`, `"Listing…"`, `"Searching…"`, `"Opening…"`,
+`"Grouping…"`, or bare `"Scanning…"`) into visible DOM copy.**
 `test_only_the_sdk_constructs_browser_progress_markup` in
 `tests/test_design_vocabulary.py` keeps the shared component’s internal classes out of
-view scripts.
+view scripts, and `tests/test_loading_states.py` AST-scans shipped browser scripts and
+HTML templates to reject visible progressive status text outside non-visual accessible
+names (`aria-label`, `sr-only`, `createLoadingProgress`, `mountOperationalStatus`
+working labels, tooltips, and input placeholders).
 
 `mountOperationalStatus` uses the same mark for a working model in its scoped host.
 Paused and failed operations still show their state and remedy immediately.
@@ -6290,12 +6712,15 @@ Keep rendered content in place and usable while a refresh checks it.
 A passive check can stay quiet.
 A longer incremental load uses case 3 in its status slot, clear of the content.
 
-An age or the label of a record being rechecked can briefly **breathe** as freshness
-feedback.
-Its opacity eases down and back once every `--refreshing-text-period`, starting
-only after `--loading-state-delay`, so a refresh that lands within the quiet period
-shows nothing. A status text that breathes, such as a page’s age line or a retry notice,
-carries `aria-busy="true"` while it does.
+An **existing factual** age or the label of a record being rechecked can briefly
+**breathe** as freshness feedback—never replace it with synthetic `"Refreshing…"` text,
+and never mount a bare `.mb-refreshing-text` node outside a `.mb-refreshing-group`
+container. Its opacity eases down and back once every `--refreshing-text-period`,
+starting only after `--loading-state-delay`, so a refresh that lands within the quiet
+period shows nothing.
+A status text that breathes, such as a page’s factual age line or a retry notice,
+carries `aria-busy="true"` while it does; if no factual age exists yet, mount a delayed
+`createLoadingProgress("updating", ...)` spinner instead.
 The navigation’s Refresh shows its own spinner after a press.
 Names and titles that breathe sit in rows that stay usable links and tree items, so
 their breathing is paint alone and nothing marks them busy.
@@ -6598,8 +7023,27 @@ adds rules specific to macOS chrome and native views:
   About’s connected CLI line and credit lines match AppKit’s standard About version-line
   font (`NSFont.labelFontSize`) and ink (`NSColor.controlTextColor`) so both version
   lines share one type size and color.
-  Settings panes use the two plain-text sizes in `SettingsTypography`, keep one vertical
-  scroller per pane, and leave window sizing to AppKit.
+  Settings panes and native input panels (`OpenURLWindowController`,
+  `CLISetupPromptWindowController`) use one legible proportional size
+  (`SettingsTypography.body` / `NSFont.systemFontSize`, distinguishing hierarchy with
+  bold headings and primary vs.
+  secondary ink rather than smaller proportional prose) paired with a smaller monospaced
+  size (`SettingsTypography.monospaced` / `NSFont.smallSystemFontSize`) for copyable
+  commands, agent instructions, URL examples, paths, and raw diagnostic reports.
+  Settings panes keep one vertical scroller per pane and leave window sizing to AppKit.
+- **Error and warning presentation:** Keep native error and warning chrome minimal and
+  calm. Put the semantic color on a compact SF Symbol icon (`xmark.octagon.fill` tinted
+  red for errors; `exclamationmark.triangle.fill` tinted amber for warnings) and render
+  all error and warning prose in primary or secondary label ink (`NSColor.labelColor` /
+  `.primary`, `.secondary`). Never paint whole error or warning paragraphs in bright red
+  or orange.
+- **Direct recovery actions over manual instructions:** Never tell a user in prose how
+  to open a menu or find Settings when the app can act automatically or place a direct
+  action button beside the message (`SetupRecoveryAction`: **Open CLI Setup…**, **CLI
+  Setup…**, **Open Check Setup…**). Every error, alert, or empty state that requires
+  configuring or checking `metab` (`OpenURLWindowController`, `PluginsView`,
+  `FoldersSettingsView`, `CheckSetupView`, `StatusView`, and runtime/cache/event-log
+  alerts) provides a direct button that opens the exact Settings tab needed.
 
 ## Review Checklist
 

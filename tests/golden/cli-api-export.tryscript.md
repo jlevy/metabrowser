@@ -49,8 +49,8 @@ status: 200
       {
         "path": "out.html",
         "kind": "html",
-        "content_hash": "8692e29b2f14ad92",
-        "size": 10902,
+        "content_hash": "1430547ab5d702ae",
+        "size": 11468,
         "applied_pipeline": []
       }
     ],

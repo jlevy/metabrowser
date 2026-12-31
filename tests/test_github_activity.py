@@ -1987,8 +1987,14 @@ def test_updates_integration_tier1_and_tier2_squash_pairing_actor_enrichment_ref
         ]
         by_pr = {row["subject"]["id"]: row for row in merged_rows}
         assert by_pr["41"]["detail"]["merge_commit"]["id"] == oids["c2"]
+        assert by_pr["41"]["associated_count"] == 1
+        assert by_pr["41"]["associated"][0]["subject"]["id"] == oids["c2"]
+        assert by_pr["41"]["tier"] == 1
+        assert by_pr["41"]["verb"] == "merged"
         # Tier 2b pairing: pull request #40 merged carries detail.merge_commit == C3!
         assert by_pr["40"]["detail"]["merge_commit"]["id"] == oids["c3"]
+        assert by_pr["40"]["associated_count"] == 1
+        assert by_pr["40"]["associated"][0]["subject"]["id"] == oids["c3"]
 
         # Duplicate commit rows for C2 and C3 and the redundant /activity pr_merge row are gone!
         standalone_commits = [
@@ -2045,7 +2051,13 @@ def test_updates_integration_tier1_and_tier2_squash_pairing_actor_enrichment_ref
         push_update = next(row for row in update_rows if "pushes" in row["counts"])
         comment_update = next(row for row in update_rows if "comments" in row["counts"])
         assert push_update["counts"]["pushes"] == 2
+        assert push_update["title"] == "feat/activity"
+        assert push_update["detail"] == {
+            "pull_number": 42,
+            "pull_title": "Add activity dashboard",
+        }
         assert comment_update["counts"]["comments"] == 2
+        assert comment_update["title"] == "Add activity dashboard"
 
         for upd in (push_update, comment_update):
             r_item = client.get(

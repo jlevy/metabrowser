@@ -228,17 +228,13 @@ const READ = `(() => {
     if (row === null) { rows[id] = null; continue; }
     const head = row.querySelector(".github-pulls-heading");
     const copy = head.querySelector(".github-pull-row-copy");
-    const end = row.querySelector(".github-pulls-tail > .github-pull-row-end");
+    const end = head.querySelector(".github-pull-row-end");
     const cell = end.querySelector(".github-pulls-readiness");
     const glyph = cell.querySelector(".github-pull-readiness-icon");
     const number = end.querySelector(".github-pulls-number");
     const tail = row.querySelector(".github-pulls-tail");
-    const bullet = tail.querySelector(".github-pull-stack-dot");
     const title = copy.querySelector(".github-pulls-title");
     const titleLines = [...title.getClientRects()];
-    end.style.display = "none";
-    const firstWithFullWidth = title.getClientRects()[0]?.width ?? 0;
-    end.style.removeProperty("display");
     rows[id] = {
       level: row.closest("li").dataset.level,
       head: box(head), copy: box(copy), end: box(end), cell: box(cell), number: box(number),
@@ -247,11 +243,9 @@ const READ = `(() => {
       ink: glyph ? getComputedStyle(glyph).color : null,
       next: cell.nextElementSibling === number,
       wraps: getComputedStyle(title).whiteSpace === "normal" && getComputedStyle(title).textOverflow === "clip",
-      bullet: box(bullet),
-      noSuffixInHeading: head.querySelector(".github-pull-row-end") === null,
+      suffixInHeading: head.contains(end) && tail.querySelector(".github-pull-row-end") === null,
       lineHeight: parseFloat(getComputedStyle(copy).lineHeight),
       titleLines: titleLines.length,
-      firstLineUnchanged: titleLines[0]?.width === firstWithFullWidth,
     };
   }
   return { rows, scroll: [pane.scrollWidth, pane.clientWidth] };
@@ -351,16 +345,16 @@ async function main() {
         check(`${at}: every row checked is drawn`, drawn.length === ROWS.length);
         const right = drawn[0]?.head.right;
         check(
-          `${at}: age, bullet, readiness, and number end the summary line, including stack members`,
+          `${at}: readiness and number sit upper-right on line 1, including stack members`,
           drawn.every(
             (r) =>
               near(r.number.right, right) &&
-              r.age.right <= r.bullet.left &&
-              r.bullet.right <= r.cell.left,
+              near(r.end.top, r.head.top) &&
+              r.copy.right <= r.end.left + TOLERANCE_PX,
           ) &&
             after.rows[INDENTED]?.level === "2" &&
             after.rows[106]?.level === "1",
-          JSON.stringify(drawn.map((r) => [r.head.right, r.number.right, r.age.right])),
+          JSON.stringify(drawn.map((r) => [r.head.right, r.number.right, r.end.top, r.head.top])),
         );
         for (const id of ROWS) {
           const r = after.rows[id];
@@ -369,9 +363,9 @@ async function main() {
             continue;
           }
           check(
-            `${at}: #${id}'s glyph slot precedes the number below the heading`,
+            `${at}: #${id}'s glyph slot precedes the number in upper-right row 1`,
             r.next &&
-              r.noSuffixInHeading &&
+              r.suffixInHeading &&
               near(r.head.bottom, r.tail.top) &&
               near(r.cell.width, 14) &&
               r.cell.right <= r.number.left + TOLERANCE_PX,
@@ -381,15 +375,9 @@ async function main() {
             `${at}: #${id} keeps its heading size and number position when readiness arrives`,
             near(r.head.height, was.head.height) &&
               near(r.number.right, was.number.right) &&
-              near(r.number.bottom - r.tail.top, was.number.bottom - was.tail.top),
+              near(r.number.top - r.head.top, was.number.top - was.head.top),
           );
           check(`${at}: #${id} allows the title to wrap`, r.wraps);
-          if (r.titleLines > 1) {
-            check(
-              `${at}: #${id}'s first title line gets the full text width`,
-              r.firstLineUnchanged,
-            );
-          }
           const status = ANSWERS.statuses.rows.find((row) => row.number === id);
           const tone = status?.readiness?.tone ?? null;
           check(

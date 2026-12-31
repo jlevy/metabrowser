@@ -251,7 +251,7 @@ async function main() {
       say(when) {
         const { shown, said } = page.view();
         const count = said.count?.map((part) => part.number ?? part).join("") ?? null;
-        const mark = list.refreshing ? "Refreshing…" : said.replacing ? "(mark)" : null;
+        const mark = list.refreshing || said.replacing ? "(mark)" : null;
         const { rows } = shown;
         const { operation, empty } = said;
         page.steps.push({

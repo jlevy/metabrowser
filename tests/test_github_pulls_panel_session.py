@@ -1271,3 +1271,298 @@ def test_pulls_request_does_not_report_plugin_error_as_invalid_response() -> Non
             }
         ],
     }
+
+
+def test_pulls_panel_non_overview_immediate_start_and_background_core_pause() -> None:
+    """Non-Overview routes skip hidden deferral, and background pumpCores / pull-cores-prepare
+    walks yield and abort immediately whenever warmup.isPaused() is true."""
+    import subprocess
+    from pathlib import Path
+
+    from tests.required_tools import require_node
+
+    repo_root = Path(__file__).resolve().parents[1]
+    script = r"""
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+(async () => {
+  const { createSdkSandbox } = require("./tests/dom/sdk-sandbox.js");
+  const sandbox = createSdkSandbox();
+  globalThis.window = { metabrowser: sandbox.metabrowser };
+  const panel = await import(
+    pathToFileURL(path.join(process.cwd(), "src/metabrowser/builtin_plugins/github/pulls-panel.js")).href
+  );
+
+  // 1. shouldDeferHiddenPullsStart: ONLY Overview (/view/ or /view) defers when unsettled.
+  const unsettledStore = { peekProjection: () => undefined };
+  const settledStore = {
+    peekProjection: ({ name }) =>
+      name === "git-pulse" ? { is_repo: true, progress: { state: "ready" } } : { ok: true },
+  };
+  assert.equal(panel.shouldDeferHiddenPullsStart("/view/", false, true, unsettledStore), true);
+  assert.equal(panel.shouldDeferHiddenPullsStart("/view/", false, false, unsettledStore), true);
+  assert.equal(panel.shouldDeferHiddenPullsStart("/view/", false, true, settledStore), false);
+  assert.equal(
+    panel.shouldDeferHiddenPullsStart("/view/README.md", false, true, unsettledStore),
+    false,
+    "non-Overview file route must not wait 1.5 s for Overview event",
+  );
+  assert.equal(
+    panel.shouldDeferHiddenPullsStart("/commit/deadbeef", false, true, unsettledStore),
+    false,
+    "non-Overview commit route must not wait 1.5 s for Overview event",
+  );
+  assert.equal(panel.shouldDeferHiddenPullsStart("/issues", false, true, unsettledStore), false);
+
+  // 2. Background pumpCores / pull-cores-prepare yields when warmup is paused & aborts in-flight walk.
+  let paused = true;
+  let now = 1_000_000;
+  let nextTimer = 1;
+  const timers = new Map();
+  let bgTask = null;
+  const sent = [];
+  let inFlightWarmAbort = false;
+  let resolveSlowWarm = null;
+
+  const sampleRow = (n) => ({
+    type: "pull-request",
+    id: String(n),
+    number: n,
+    title: `PR ${n}`,
+    state: "open",
+    draft: false,
+    updated_at: "2026-12-24T12:00:00Z",
+    created_at: "2026-12-24T11:00:00Z",
+    actor: { login: "alice", avatar_url: null },
+    head: { sha: "a".repeat(40), ref: `pr-${n}` },
+    base: { ref: "main" },
+  });
+
+  const controller = panel.createPullsController(
+    {
+      isWarmupPaused: () => paused,
+      scheduleBackgroundCores(cb) {
+        const entry = { cb, ac: new AbortController(), cancelled: false };
+        bgTask = entry;
+        return () => {
+          entry.cancelled = true;
+          entry.ac.abort();
+        };
+      },
+      async request(method, route, opts = {}) {
+        sent.push(`${method} ${route}`);
+        if (method === "GET" && route.includes("state=all&limit=8")) {
+          return await new Promise((resolve, reject) => {
+            opts.signal?.addEventListener(
+              "abort",
+              () => {
+                inFlightWarmAbort = true;
+                reject(new Error("aborted"));
+              },
+              { once: true },
+            );
+            resolveSlowWarm = () =>
+              resolve({
+                status: 200,
+                etag: '"w1"',
+                body: {
+                  source: "https://github.com/octo/demo",
+                  reader: "gh:alice",
+                  state: "current",
+                  reason: null,
+                  list: "all",
+                  generation: "1:1",
+                  fetched_at: "2026-12-24T12:00:00Z",
+                  verified_at: "2026-12-24T12:00:00Z",
+                  verified_by: "catalog",
+                  fresh_for_s: 300,
+                  refreshing: false,
+                  complete: true,
+                  last_refresh: { outcome: "succeeded", at: "2026-12-24T12:00:00Z" },
+                  rows: [sampleRow(10)],
+                },
+              });
+          });
+        }
+        if (method === "POST" && route.includes("pull-cores-prepare")) {
+          return {
+            status: 200,
+            etag: null,
+            body: { preparation: "ready", ready_numbers: [10], skipped_numbers: [] },
+          };
+        }
+        return {
+          status: 200,
+          etag: '"e1"',
+          body: {
+            source: "https://github.com/octo/demo",
+            reader: "gh:alice",
+            state: "current",
+            reason: null,
+            list: "open",
+            generation: "1:1",
+            fetched_at: "2026-12-24T12:00:00Z",
+            verified_at: "2026-12-24T12:00:00Z",
+            verified_by: "catalog",
+            fresh_for_s: 300,
+            refreshing: false,
+            complete: true,
+            last_refresh: { outcome: "succeeded", at: "2026-12-24T12:00:00Z" },
+            rows: [sampleRow(10), sampleRow(9)],
+          },
+        };
+      },
+      schedule(cb, ms) {
+        const id = nextTimer++;
+        timers.set(id, { cb, ms });
+        return id;
+      },
+      cancel(id) {
+        timers.delete(id);
+      },
+      now: () => now,
+      isVisible: () => true,
+      isOnline: () => true,
+      formatCount: String,
+      render() {},
+      markCurrent() {},
+      markAnchor() {},
+      reveal() {},
+      open() {},
+      filterChanged() {},
+    },
+    { filter: "open" },
+  );
+
+  await controller.start({ shown: false, refreshAhead: true });
+  for (let i = 0; i < 6; i += 1) await new Promise((r) => setImmediate(r));
+  assert.ok(bgTask !== null, "background core walk should register via scheduleBackgroundCores");
+
+  // While paused, running the queued callback sends 0 state=all&limit=8 or pull-cores-prepare requests.
+  const beforePausedRun = sent.length;
+  const pausedEntry = bgTask;
+  bgTask = null;
+  await pausedEntry.cb(pausedEntry.ac.signal);
+  assert.equal(
+    sent.slice(beforePausedRun).filter((r) => r.includes("limit=8") || r.includes("pull-cores-prepare")).length,
+    0,
+    "must not send background core walk while warmup is paused",
+  );
+  assert.ok(bgTask !== null, "must re-queue background walk for resume");
+
+  // Unpause -> starts GET pulls?state=all&limit=8, then T4 navigation aborts its signal mid-flight!
+  paused = false;
+  const runningEntry = bgTask;
+  bgTask = null;
+  const runningPromise = runningEntry.cb(runningEntry.ac.signal);
+  for (let i = 0; i < 4; i += 1) await new Promise((r) => setImmediate(r));
+  assert.ok(sent.some((r) => r.includes("state=all&limit=8")));
+
+  paused = true;
+  runningEntry.ac.abort();
+  await runningPromise;
+  assert.equal(inFlightWarmAbort, true, "T4 abort signal must immediately abort in-flight warmRead");
+  assert.ok(bgTask !== null, "must re-queue walk after abort so resumeWhenIdle picks it up");
+
+  // Visible-lane prepareVisible MUST still fire pull-cores-prepare even while background warmup is paused!
+  const beforeVisible = sent.length;
+  controller.setShown(true);
+  controller.prepareVisible([10, 9]);
+  for (let i = 0; i < 4; i += 1) await new Promise((r) => setImmediate(r));
+  assert.equal(
+    sent.slice(beforeVisible).filter((r) => r.includes("pull-cores-prepare")).length,
+    1,
+    "visible-lane prepareVisible must never be gated by background warmup pause",
+  );
+
+  // Disposing the controller before aborting the background T3 signal must NOT re-enqueue pulls:core-walk (A5).
+  paused = false;
+  const disposeEntry = bgTask;
+  bgTask = null;
+  if (disposeEntry !== null) {
+    const p = disposeEntry.cb(disposeEntry.ac.signal);
+    for (let i = 0; i < 2; i += 1) await new Promise((r) => setImmediate(r));
+    controller.dispose();
+    paused = true;
+    disposeEntry.ac.abort();
+    await p;
+    assert.equal(bgTask, null, "aborted T3 signal after controller.dispose() must not re-enqueue pulls:core-walk");
+  } else {
+    controller.dispose();
+  }
+
+  // 3. createComparisonWarmer returns the run() Promise and aborts on warmSignal / isWarmupPaused (A1/B1/C1).
+  const compMod = await import(
+    pathToFileURL(path.join(process.cwd(), "src/metabrowser/builtin_plugins/github/comparison-prefetch.js")).href
+  );
+  let warmerPaused = false;
+  let scheduledWarm = null;
+  let warmReadAborted = false;
+  let warmReads = 0;
+  const warmer = compMod.createComparisonWarmer({
+    keep: compMod.createComparisonKeep(),
+    sizeKeep: compMod.createPullSizeKeep(),
+    read(number, readSignal) {
+      warmReads += 1;
+      return new Promise((_resolve, reject) => {
+        readSignal.addEventListener(
+          "abort",
+          () => {
+            warmReadAborted = true;
+            reject(new DOMException("aborted", "AbortError"));
+          },
+          { once: true },
+        );
+      });
+    },
+    load: async () => ({}),
+    schedule(cb) {
+      const ac = new AbortController();
+      scheduledWarm = { cb, ac };
+      return () => ac.abort();
+    },
+    cancel(cancel) {
+      cancel();
+    },
+    isVisible: () => true,
+    isWarmupPaused: () => warmerPaused,
+    now: () => now,
+  });
+  warmer.want([679, 680]);
+  assert.ok(scheduledWarm !== null, "warmer must schedule its first item");
+  const warmItem = scheduledWarm;
+  scheduledWarm = null;
+  const warmPromise = warmItem.cb(warmItem.ac.signal);
+  assert.ok(warmPromise && typeof warmPromise.then === "function", "warmer schedule callback must return run() Promise");
+  for (let i = 0; i < 2; i += 1) await new Promise((r) => setImmediate(r));
+  assert.equal(warmReads, 1);
+  // Pausing for navigation aborts the in-flight warm and re-queues without reading the next item while paused.
+  warmerPaused = true;
+  warmItem.ac.abort();
+  await warmPromise;
+  assert.equal(warmReadAborted, true, "T4 abort signal must abort in-flight comparison warmer read");
+  assert.ok(scheduledWarm !== null, "paused warmer re-schedules for resumeWhenIdle");
+  const pausedWarmItem = scheduledWarm;
+  scheduledWarm = null;
+  await pausedWarmItem.cb(pausedWarmItem.ac.signal);
+  assert.equal(warmReads, 1, "paused warmer must not start new PR reads");
+  warmer.dispose();
+
+  process.stdout.write("OK\n");
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
+"""
+    result = subprocess.run(
+        [require_node(), "-e", script],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "OK"

@@ -539,6 +539,9 @@
         "searched": [
           "name",
           "age",
+          "score",
+          "joined",
+          "active",
           "note"
         ],
         "sort_refused": null,

@@ -8,25 +8,31 @@ public enum WebConfiguration {
 
     /// A window's page: persistent cookies and local storage in the default store, since
     /// Metabrowser keeps its preferences in host-only cookies that every folder's server
-    /// shares across ports, element full screen, the rules in `restrict(_:)`, and, given
-    /// them, the page's own Print button (`PagePrintRequests`), its links marked to open
-    /// in a web pane (`WebViewRequests`), its links marked to open a file in its default
-    /// app (`OpenFileRequests`), its navigation-history bridge (`NavigationHistoryRequests`),
-    /// and its Cloud Status "Open full logs" bridge (`EventLogRequests`), with the host
-    /// descriptor that names the actions those handlers answer (`HostDescriptor`).
+    /// shares across ports, element full screen, `.throttle` inactive scheduling so
+    /// background folder pages stay alive at low CPU priority instead of suspending JS and
+    /// layout, the rules in `restrict(_:)`, and, given them, the page's own Print button
+    /// (`PagePrintRequests`), its links marked to open in a web pane (`WebViewRequests`),
+    /// its links marked to open a file in its default app (`OpenFileRequests`), its
+    /// navigation-history bridge (`NavigationHistoryRequests`), its Cloud Status "Open full
+    /// logs" bridge (`EventLogRequests`), and its ready-time reveal bridge
+    /// (`PageReadyRequests`), with the host descriptor that names the actions those handlers
+    /// answer (`HostDescriptor`).
     public static func make(
         pagePrints: PagePrintRequests? = nil, webViews: WebViewRequests? = nil, openFiles: OpenFileRequests? = nil,
-        navigationHistory: NavigationHistoryRequests? = nil, openEventLog: EventLogRequests? = nil
+        navigationHistory: NavigationHistoryRequests? = nil, openEventLog: EventLogRequests? = nil,
+        pageReady: PageReadyRequests? = nil
     ) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.preferences.isElementFullscreenEnabled = true
+        configuration.preferences.inactiveSchedulingPolicy = .throttle
         restrict(configuration)
         pagePrints?.install(in: configuration)
         webViews?.install(in: configuration)
         openFiles?.install(in: configuration)
         navigationHistory?.install(in: configuration)
         openEventLog?.install(in: configuration)
+        pageReady?.install(in: configuration)
         let actions = [openFiles == nil ? nil : OpenFileRequests.action,
                        navigationHistory == nil ? nil : NavigationHistoryRequests.action].compactMap { $0 }
         HostDescriptor.install(actions: actions, in: configuration)
@@ -34,11 +40,13 @@ public enum WebConfiguration {
     }
 
     /// A web pane uses a temporary store for an ordinary preview and `WebDataStore.shared`
-    /// for a known site. Both have element full screen and the rules in `restrict(_:)`.
+    /// for a known site. Both have element full screen, `.throttle` inactive scheduling,
+    /// and the rules in `restrict(_:)`.
     public static func makeWebPane(preview: Bool = false) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = preview ? .nonPersistent() : WebDataStore.shared
         configuration.preferences.isElementFullscreenEnabled = true
+        configuration.preferences.inactiveSchedulingPolicy = .throttle
         restrict(configuration)
         return configuration
     }

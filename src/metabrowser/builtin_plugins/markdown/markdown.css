@@ -51,7 +51,15 @@
        rail's gap and track beside it, the grid below. Only in this band: narrower, the
        card is all the pane has room for, and KPress's floating TOC toggle keeps the
        trailing gutter. */
-    .preview-pane:has(> .metabrowser-markdown-document[data-active-view="true"]) > * {
+    .preview-pane:has(> .metabrowser-markdown-document[data-active-view="true"]) > :not(
+        .preview-surface-host
+      ),
+    .preview-pane:has(
+        > .preview-surface-host[data-surface-state="active"]
+          > .metabrowser-markdown-document[data-active-view="true"]
+      )
+      > .preview-surface-host[data-surface-state="active"]
+      > * {
       --reading-unit: calc(var(--doc-measure) + 2 * 2.5rem);
     }
 
@@ -61,6 +69,15 @@
           > .kpress-doc-layout
           > .kpress-toc
       )
+      > :not(.preview-surface-host),
+    .preview-pane:has(
+        > .preview-surface-host[data-surface-state="active"]
+          > .metabrowser-markdown-document[data-active-view="true"]
+          > .kpress-doc
+          > .kpress-doc-layout
+          > .kpress-toc
+      )
+      > .preview-surface-host[data-surface-state="active"]
       > * {
       --reading-unit: calc(var(--doc-measure) + 2 * 2.5rem + var(--companion-rail-span));
     }
@@ -103,6 +120,13 @@
       > .kpress-doc
       > .kpress-doc-layout
       > .kpress-long-text
+      > .kpress-table-wrap,
+    .preview-pane
+      > .preview-surface-host[data-surface-state="active"]
+      > .metabrowser-markdown-document
+      > .kpress-doc
+      > .kpress-doc-layout
+      > .kpress-long-text
       > .kpress-table-wrap {
       left: 0;
       margin-inline: 0;
@@ -133,6 +157,11 @@
     /* Place the sticky rail after the space available to a table. The prose
        card still takes the same reading measure inside the expanded track. */
     .preview-pane > .metabrowser-markdown-document
+      > .kpress-doc
+      > .kpress-doc-layout:has(> .kpress-toc):has(> .kpress-long-text > .kpress-table-wrap),
+    .preview-pane
+      > .preview-surface-host[data-surface-state="active"]
+      > .metabrowser-markdown-document
       > .kpress-doc
       > .kpress-doc-layout:has(> .kpress-toc):has(> .kpress-long-text > .kpress-table-wrap) {
       --markdown-table-toc-space: var(--companion-rail-span);

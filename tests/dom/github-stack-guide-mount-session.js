@@ -511,21 +511,19 @@ async function run() {
       ? "title"
       : node.classes.has("github-pull-stack-members-row")
         ? "members"
-        : node.classes.has("github-pull-opened")
-          ? "opened"
-          : node.classes.has("github-pull-meta")
-            ? "meta"
-            : node.classes.has("github-pull-branches")
-              ? "merge"
-              : node.classes.has("github-pull-labels")
-                ? "labels"
-                : node.classes.has("github-pull-status")
-                  ? "status"
-                  : node.classes.has("github-pull-size")
-                    ? "size"
-                    : node.classes.has("github-pull-summary")
-                      ? "summary"
-                      : node.tag;
+        : node.classes.has("github-pull-meta")
+          ? "meta"
+          : node.classes.has("github-pull-branches")
+            ? "merge"
+            : node.classes.has("github-pull-labels")
+              ? "labels"
+              : node.classes.has("github-pull-status")
+                ? "status"
+                : node.classes.has("github-pull-size")
+                  ? "size"
+                  : node.classes.has("github-pull-summary")
+                    ? "summary"
+                    : node.tag;
   const holds = (node) =>
     node.querySelector(".tally-pending") !== null ? "(pending)" : node.textContent;
   const rowsOf = (shown) =>
@@ -547,8 +545,14 @@ async function run() {
           };
         }
         if (name === "labels") {
+          const tally = node.querySelector(".github-pull-stack-tally");
           return {
-            labels: node.querySelectorAll(".github-pull-label").map((chip) => chip.textContent),
+            labels: [
+              ...(tally?.querySelectorAll(".github-pull-badge") ?? []).map(
+                (badge) => badge.textContent,
+              ),
+              ...node.querySelectorAll(".github-pull-label").map((chip) => chip.textContent),
+            ],
           };
         }
         return name === "title" ? name : { [name]: holds(node) };
@@ -780,24 +784,28 @@ async function run() {
   };
 
   // The reader takes the new comparison: the guide is mounted again, its old view disposed,
-  // and read at the comparison now drawn.
+  // and read at the comparison now drawn (preserving the step the retained guide stood on).
   container.querySelector(".github-pull-stack-take").events.get("click")();
   await settle();
   assert.ok(documents.every((drawn) => drawn.disposed) && patches.every((drawn) => drawn.disposed));
   assert.equal(reads.length, 7);
-  assert.equal(asks(reads[6]), `70 1 ${movedTo.left} ${movedTo.right} ${movedTo.key}`);
+  assert.equal(asks(reads[6]), `70 3 ${movedTo.left} ${movedTo.right} ${movedTo.key}`);
   report.taken = { asks: asks(reads[6]), earlier_views_disposed: true };
 
-  // Leaving the tab while that read is on its way disposes the view; the read goes on for
-  // the document's keep of the guide's answers (guide-reads.js), and its late answer draws
-  // nothing.
+  // Leaving the tab while that read is on its way suspends the guide slot; the read goes on
+  // for the document's keep of the guide's answers (guide-reads.js), while the active Changes
+  // slot shows no guide.
+  const activeSlotHost = () =>
+    [...container.querySelectorAll(".github-pull-subtab")].find(
+      (el) => el.getAttribute("data-subtab-state") === "active",
+    ) ?? container;
   handle.setTab("changes");
   await settle();
   assert.equal(reads[6].signal.aborted, false);
-  assert.equal(container.querySelector(".github-pull-guided-review"), null);
-  reads[6].answer(step(revision(3), 1, pinsOf(movedTo)));
+  assert.equal(activeSlotHost().querySelector(".github-pull-guided-review"), null);
+  reads[6].answer(step(revision(3), 3, pinsOf(movedTo)));
   await settle();
-  assert.equal(container.querySelector(".github-pull-guided-review"), null);
+  assert.equal(activeSlotHost().querySelector(".github-pull-guided-review"), null);
   const changes = drawings.findLast((drawing) => drawing.render)?.render;
   assert.equal(changes.summary, false, "the header draws the Diff summary, the diff none");
   report.left = {
@@ -816,13 +824,19 @@ async function run() {
   const logged = [];
   console.error = (...args) => logged.push(args.map(String)[0]);
   const body = container.querySelector(".github-pull-body");
-  const notice = () => body.querySelector(".github-pull-notice");
+  const activeBody = () =>
+    [...body.querySelectorAll(".github-pull-subtab")].find(
+      (el) => el.getAttribute("data-subtab-state") === "active",
+    ) ?? body;
+  const notice = () => activeBody().querySelector(".github-pull-notice");
   const retryButton = (node) => [...node.descendants()].find((each) => each.tag === "button");
-  /** What the body shows: the notice's words and its button, or the diff's host. */
+  /** What the active body slot shows: the notice's words and its button, or the diff's host. */
   const shows = () => {
     const shown = notice();
     if (shown === null) {
-      return body.querySelector(".metabrowser-diff-host") === null ? "(nothing)" : "the diff";
+      return activeBody().querySelector(".metabrowser-diff-host") === null
+        ? "(nothing)"
+        : "the diff";
     }
     return `${shown.getAttribute("data-severity")}: ${shown.textContent}`;
   };
@@ -838,8 +852,9 @@ async function run() {
   await settle();
   failed.docs.after_retry = { shows: shows(), draws: files.rendered - renders };
   assert.deepEqual(failed.docs.after_retry, { shows: "the diff", draws: 1 });
-  // Changes that draws and then fails its first screen says so too, and Retry disposes the
-  // view the failed draw left before it draws again.
+  // Changes (trimmed while inactive) that draws and then fails its first screen says so too,
+  // and Retry disposes the view the failed draw left before it draws again.
+  assert.equal(handle.trim(), true, "trim() evicts inactive changes slot while docs is active");
   failures.push("late");
   handle.setTab("changes");
   await settle();
@@ -860,6 +875,7 @@ async function run() {
     left_view_disposed: true,
   });
   // A Retry left behind by a tab switch draws nothing: the tab now shown keeps its diff.
+  assert.equal(handle.trim(), true, "trim() evicts inactive docs slot while changes is active");
   failures.push("throw");
   handle.setTab("docs");
   await settle();
@@ -888,10 +904,10 @@ async function run() {
   report.failed = failed;
 
   // Two more stacks' headers, from first paint to the answer, the Pulls tab having read the
-  // repository's stacks again: 75, whose members the Pulls tab knows carry no labels, has no
-  // labels row from first paint, and its answer, which says none, moves nothing; and 76,
-  // which the Pulls tab does not know, holds its members row from first paint, its toggle out
-  // of sight and empty, and its answer fills it.
+  // repository's stacks again: 75, whose members carry no GitHub labels, still holds its
+  // unified badges & labels row (`labels`) from first paint for its state tally badges, so its
+  // answer lands in the exact same rows; and 76, which the Pulls tab does not know, holds its
+  // members row from first paint, its toggle out of sight and empty, and its answer fills it.
   const pullsAgain = stacks.watchStacks(() => {});
   await settle();
   otherAnswers.set(75, { ...stack(revision(1)), number: 75, labels: [], guide: null });
@@ -917,7 +933,10 @@ async function run() {
     mounted.dispose?.();
   }
   pullsAgain.dispose();
-  assert.ok(!names(others[75].first_paint).includes("labels"), "75 has no labels row");
+  assert.ok(
+    names(others[75].first_paint).includes("labels"),
+    "75 holds unified badges & labels row",
+  );
   assert.ok(names(others[76].first_paint).includes("members"), "76 holds its members row");
   report.cold_without_labels = others[75];
   report.unknown_stack = others[76];

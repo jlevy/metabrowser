@@ -41,6 +41,7 @@
  *   key?: boolean,
  *   list?: boolean,
  *   enum?: ReadonlyArray<string> | null,
+ *   format?: string | null,
  *   ref?: Readonly<{table: string, fields: ReadonlyArray<string>, to: ReadonlyArray<string>}> | null,
  *   sortable?: boolean,
  *   sort_note?: string | null,
@@ -122,16 +123,16 @@ function isFilterOp(value) {
 /**
  * The view's state from its address's query (without the `?`). A filter the view could
  * not have written, such as one with no operator, is kept as written, so the route's
- * refusal names it, rather than dropped without a word; the view keeps one filter per
- * field, the last the query names.
+ * refusal names it, rather than dropped without a word. Multiple filters on one field
+ * (for example, numeric or date ranges) are kept in order.
  *
  * @param {string} query
  * @returns {TableState}
  */
 export function parseState(query) {
   const params = new URLSearchParams(query);
-  /** @type {Map<string, TableFilter>} */
-  const filters = new Map();
+  /** @type {TableFilter[]} */
+  const filters = [];
   /** @type {Array<readonly [string, string]>} */
   const other = [];
   /** @type {Record<string, string>} */
@@ -144,9 +145,7 @@ export function parseState(query) {
       const colon = value.indexOf(":");
       const op = colon < 0 ? value : value.slice(0, colon);
       const operand = colon < 0 ? null : value.slice(colon + 1);
-      filters.delete(field);
-      filters.set(
-        field,
+      filters.push(
         Object.freeze({
           field,
           op: isFilterOp(op) ? op : /** @type {TableFilterOp} */ (op),
@@ -167,7 +166,7 @@ export function parseState(query) {
     sort: owned.sort || null,
     order: owned.order === "desc" ? "desc" : "asc",
     q: owned.q ?? "",
-    filters: Object.freeze([...filters.values()]),
+    filters: Object.freeze(filters),
     ref: owned.ref || null,
     ...(owned.via !== undefined ? { via: owned.via } : {}),
     cols: cols.length ? Object.freeze(cols) : null,
@@ -244,7 +243,16 @@ export function rowsParams(state, page) {
     params.q = state.q;
   }
   for (const filter of state.filters) {
-    params[`f.${filter.field}`] = filterValue(filter);
+    const param = `f.${filter.field}`;
+    const value = filterValue(filter);
+    const existing = params[param];
+    if (existing === undefined) {
+      params[param] = value;
+    } else if (Array.isArray(existing)) {
+      existing.push(value);
+    } else {
+      params[param] = [existing, value];
+    }
   }
   if (state.ref) {
     params.ref = state.ref;
@@ -309,7 +317,9 @@ export function withSort(state, field, order) {
 }
 
 /**
- * The state with *filter* in place of any filter on its field, at the end of the chips.
+ * The state with *filter* in place of any filter on the same field and operator, at the
+ * end of the chips, so distinct operators on one field (for example, `ge` and `lt` range
+ * bounds) compose cleanly.
  *
  * @param {TableState} state
  * @param {TableFilter} filter
@@ -317,7 +327,9 @@ export function withSort(state, field, order) {
  */
 export function withFilter(state, filter) {
   const value = VALUELESS.has(filter.op) ? null : (filter.value ?? "");
-  const kept = state.filters.filter((item) => item.field !== filter.field);
+  const kept = state.filters.filter(
+    (item) => !(item.field === filter.field && item.op === filter.op),
+  );
   return Object.freeze({
     ...state,
     filters: Object.freeze([...kept, Object.freeze({ ...filter, value })]),
@@ -325,20 +337,44 @@ export function withFilter(state, filter) {
 }
 
 /**
- * The state without the filter on *field*; with no field, without every filter, the
- * search, and the reference filter.
+ * The state without the filter on *field* (and optionally matching *op* and *value*); with
+ * no field, without every filter, the search, and the reference filter (including `via`).
  *
  * @param {TableState} state
  * @param {string} [field]
+ * @param {TableFilterOp | string} [op]
+ * @param {string | null} [value]
  * @returns {TableState}
  */
-export function withoutFilter(state, field) {
+export function withoutFilter(state, field, op, value) {
   if (field === undefined) {
-    return Object.freeze({ ...state, filters: Object.freeze([]), q: "", ref: null });
+    return Object.freeze({
+      ...state,
+      filters: Object.freeze([]),
+      q: "",
+      ref: null,
+      via: undefined,
+    });
   }
   return Object.freeze({
     ...state,
-    filters: Object.freeze(state.filters.filter((item) => item.field !== field)),
+    filters: Object.freeze(
+      state.filters.filter((item) => {
+        if (item.field !== field) {
+          return true;
+        }
+        if (op === undefined) {
+          return false;
+        }
+        if (item.op !== op) {
+          return true;
+        }
+        if (value === undefined) {
+          return false;
+        }
+        return item.value !== value;
+      }),
+    ),
   });
 }
 
@@ -457,7 +493,17 @@ export function reconcileState(state, fields) {
  * - `invalid`: the text was not valid UTF-8 and was decoded with replacement characters;
  * - `literal`: drawn in the monospaced face, as a key, timestamp, hex, or JSON is;
  * - `filter`: the filter a click on the value adds, for an enum or boolean value;
+ * - `href`: a safe external `http:` / `https:` link for `url` / `uri` formatted fields;
+ * - `items`: individual scalar labels for `list` cells, rendered as inline chips;
+ * - `refItems`: per-element reference metadata for `list` cells carrying `{ref}` items;
  * - `ref`: the record a reference names.
+ *
+ * @typedef {{
+ *   text: string,
+ *   ref: {table: string, key: string, label: string} | null,
+ *   missing: boolean,
+ *   tip: string | null,
+ * }} ListRefItem
  *
  * @typedef {{
  *   kind: "absent" | "null" | "empty" | "text" | "number" | "boolean" | "list" | "json" | "blob" | "ref" | "unpreviewed" | "error",
@@ -470,12 +516,39 @@ export function reconcileState(state, fields) {
  *   invalid: boolean,
  *   literal: boolean,
  *   filter: TableFilter | null,
+ *   href: string | null,
+ *   items: ReadonlyArray<string> | null,
+ *   refItems: ReadonlyArray<ListRefItem> | null,
  *   ref: {table: string, key: string, label: string} | null,
  * }} CellView
  */
 
 /** Field types whose values are literals, drawn in the monospaced face. */
 const LITERAL_TYPES = new Set(["date", "datetime", "json", "blob"]);
+
+/** @param {string} text @returns {string | null} */
+function safeExternalHref(text) {
+  const trimmed = text.trim();
+  if (!/^https?:\/\//i.test(trimmed) || /\s/.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** @param {TableField | undefined} field */
+function isUrlField(field) {
+  return field?.format === "url" || field?.format === "uri";
+}
+
+/** @param {TableField | undefined} field */
+function isFilterableField(field) {
+  return Boolean(field?.filterable);
+}
 
 /**
  * Whether a field's values are literals, drawn in the monospaced face: a key, or a date,
@@ -513,6 +586,9 @@ export function presentCell(cell, field) {
     invalid: false,
     literal: literalField(field),
     filter: null,
+    href: null,
+    items: null,
+    refItems: null,
     ref: null,
   };
   if (isEnvelope(cell) && "stored" in cell && "value" in cell) {
@@ -535,19 +611,37 @@ export function presentCell(cell, field) {
     return { ...view, kind: "empty" };
   }
   if (typeof cell === "string") {
-    const filter = field?.enum?.includes(cell) ? eqFilter(field, cell) : null;
-    return { ...view, text: cell, tip: cell, filter };
+    const filter =
+      isFilterableField(field) && field?.enum?.includes(cell) ? eqFilter(field, cell) : null;
+    const href = isUrlField(field) ? safeExternalHref(cell) : null;
+    return { ...view, text: cell, tip: cell, filter, href };
   }
   if (typeof cell === "number") {
     return { ...view, kind: "number", text: String(cell) };
   }
   if (typeof cell === "boolean") {
     const text = String(cell);
-    return { ...view, kind: "boolean", text, filter: field ? eqFilter(field, text) : null };
+    return {
+      ...view,
+      kind: "boolean",
+      text,
+      filter: isFilterableField(field) && field ? eqFilter(field, text) : null,
+    };
   }
   if (Array.isArray(cell)) {
-    const text = cell.map((item) => presentCell(item, undefined).text).join(", ");
-    return { ...view, kind: "list", text, tip: text };
+    const presented = cell.map((item) => presentCell(item, undefined));
+    const items = presented.map((item) => item.text);
+    const hasRefs = presented.some((item) => item.ref !== null || item.missing);
+    const refItems = hasRefs
+      ? presented.map((item) => ({
+          text: item.text,
+          ref: item.ref,
+          missing: item.missing,
+          tip: item.tip,
+        }))
+      : null;
+    const text = items.join(", ");
+    return { ...view, kind: "list", text, tip: text || null, items, refItems };
   }
   if (!isEnvelope(cell)) {
     return { ...view, text: String(cell) };
@@ -575,6 +669,8 @@ export function presentCell(cell, field) {
       cut: length,
       size,
       invalid,
+      href:
+        length === null && size === null && isUrlField(field) ? safeExternalHref(cell.text) : null,
       tip: joinTips(cell.text, ...notes),
     };
   }
@@ -591,6 +687,15 @@ export function presentCell(cell, field) {
     };
   }
   if ("json" in cell) {
+    if (
+      field?.list &&
+      Array.isArray(cell.json) &&
+      cell.json.every((item) => item === null || typeof item !== "object")
+    ) {
+      const items = cell.json.map((item) => presentCell(item, undefined).text);
+      const text = items.join(", ");
+      return { ...view, kind: "list", literal: false, text, tip: text || null, items };
+    }
     const preview = typeof cell.preview === "string" ? cell.preview : JSON.stringify(cell.json);
     return { ...view, kind: "json", literal: true, text: preview ?? "", tip: preview ?? null };
   }
@@ -681,6 +786,11 @@ export function formatCount(value) {
     .replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
+/** @param {Readonly<Record<string, unknown>>} record @param {string} name @returns {unknown} */
+function ownProp(record, name) {
+  return Object.hasOwn(record, name) ? record[name] : undefined;
+}
+
 /**
  * The text a row's cells copy as: tab-separated values, one row a line, after a header
  * line of the columns. A tab or line break inside a value is a space, so each row stays
@@ -698,13 +808,89 @@ export function rowsTsv(columns, rows, fields) {
     lines.push(
       columns
         .map((name) => {
-          const view = presentCell(row.cells[name], byName.get(name));
+          const view = presentCell(ownProp(row.cells, name), byName.get(name));
           return view.kind === "absent" ? "" : clean(view.text);
         })
         .join("\t"),
     );
   }
   return `${lines.join("\n")}\n`;
+}
+
+/**
+ * The text rows copy as when exported as RFC 4180 comma-separated values.
+ *
+ * @param {ReadonlyArray<string>} columns
+ * @param {ReadonlyArray<TableRow>} rows
+ * @param {ReadonlyArray<TableField>} fields
+ */
+export function rowsCsv(columns, rows, fields) {
+  const byName = new Map(fields.map((field) => [field.name, field]));
+  /** @param {string} value */
+  const quote = (value) => (/[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value);
+  const lines = [columns.map(quote).join(",")];
+  for (const row of rows) {
+    lines.push(
+      columns
+        .map((name) => {
+          const view = presentCell(ownProp(row.cells, name), byName.get(name));
+          return view.kind === "absent" ? "" : quote(view.text);
+        })
+        .join(","),
+    );
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Plain JS value of a cell for JSON copy/export.
+ *
+ * @param {unknown} cell
+ * @param {TableField | undefined} field
+ * @returns {unknown}
+ */
+export function cellExportValue(cell, field) {
+  const view = presentCell(cell, field);
+  if (view.kind === "absent") {
+    return undefined;
+  }
+  if (view.kind === "null") {
+    return null;
+  }
+  const jv = jsonValue(cell);
+  if (jv !== null) {
+    return jv.value;
+  }
+  if (view.kind === "list" && view.items) {
+    return [...view.items];
+  }
+  if (typeof cell === "number" || typeof cell === "boolean") {
+    return cell;
+  }
+  return view.text;
+}
+
+/**
+ * The text rows copy as when exported as formatted JSON.
+ *
+ * @param {ReadonlyArray<string>} columns
+ * @param {ReadonlyArray<TableRow>} rows
+ * @param {ReadonlyArray<TableField>} fields
+ */
+export function rowsJson(columns, rows, fields) {
+  const byName = new Map(fields.map((field) => [field.name, field]));
+  const items = rows.map((row) => {
+    /** @type {Record<string, unknown>} */
+    const item = Object.create(null);
+    for (const name of columns) {
+      const val = cellExportValue(ownProp(row.cells, name), byName.get(name));
+      if (val !== undefined) {
+        item[name] = val;
+      }
+    }
+    return item;
+  });
+  return `${JSON.stringify(items, null, 2)}\n`;
 }
 
 // ── What the status line says ─────────────────────────────────
@@ -718,6 +904,11 @@ export function rowsTsv(columns, rows, fields) {
  */
 export function countText(page, filtered) {
   const noun = (/** @type {number} */ n) => (n === 1 ? "row" : "rows");
+  if (page.reason === "budget" && page.rows.length === 0) {
+    return typeof page.examined === "number"
+      ? `0 matches in first ${formatCount(page.examined)} rows`
+      : "0 matches so far";
+  }
   if (page.count !== null && page.count !== undefined) {
     const shown = page.count_complete ? page.count : Math.max(page.count, page.rows.length);
     const count = formatCount(shown);
@@ -775,8 +966,10 @@ export function pageNotes(page) {
     }
   }
   if (page.reason === "budget") {
-    const examined = typeof page.examined === "number" ? formatCount(page.examined) : "some";
-    notes.push(`These are the matches among the first ${examined} rows.`);
+    if (page.rows.length > 0) {
+      const examined = typeof page.examined === "number" ? formatCount(page.examined) : "some";
+      notes.push(`These are the matches among the first ${examined} rows.`);
+    }
   } else if (page.reason === "cursor_expired") {
     notes.push("This table changed while it was being read; reload the page to continue.");
   }
@@ -824,13 +1017,19 @@ export function joinPage(held, next) {
     };
   }
   held.rows.push(...next.rows);
+  const truncated = held.truncated || next.truncated;
+  const finished = next.next_after === null && next.complete && !truncated;
+  const skipped = (held.skipped ?? 0) + (next.skipped ?? 0);
   return {
     ...held,
     next_after: next.next_after,
     complete: next.complete,
     reason: next.reason ?? null,
     examined: next.examined ?? held.examined,
-    truncated: held.truncated || next.truncated,
+    truncated,
+    count: finished ? held.rows.length : held.count,
+    count_complete: finished ? true : held.count_complete,
+    skipped,
   };
 }
 
@@ -871,29 +1070,54 @@ const HEADER_EXTRA_CH = 3;
  * @param {ReadonlyArray<TableRow>} rows
  * @param {ReadonlyArray<TableField>} fields
  * @param {Readonly<Record<string, number>>} [known]
+ * @param {{expandMargin?: number}} [options]
  * @returns {{widths: Record<string, number>, lines: 1 | 2}}
  */
-export function columnWidths(columns, rows, fields, known = {}) {
+export function columnWidths(columns, rows, fields, known = Object.create(null), options = {}) {
   const byName = new Map(fields.map((field) => [field.name, field]));
   /** @type {Record<string, number>} */
-  const widths = {};
+  const widths = Object.create(null);
   /** @type {1 | 2} */
   let lines = 1;
+  const expandMargin = options.expandMargin;
   for (const name of columns) {
     const field = byName.get(name);
     const header = (field?.title || name).length + HEADER_EXTRA_CH;
     let longest = 0;
     for (const row of rows) {
-      const view = presentCell(row.cells[name], field);
-      const text = view.kind === "ref" ? `${view.text}  ` : view.text;
-      const longestLine = Math.max(...text.split("\n").map((line) => line.length));
+      const view = presentCell(ownProp(row.cells, name), field);
+      let extra = view.kind === "ref" ? 2 : 0;
+      if ((view.cut !== null || view.size !== null) && view.kind === "text") {
+        extra += 1;
+      }
+      if (view.missing) {
+        extra += 9;
+      }
+      if (view.stored) {
+        extra += view.stored.length + 2;
+      }
+      if (view.kind === "list" && view.items && view.items.length > 0) {
+        extra += view.items.length * 2;
+        if (view.refItems) {
+          for (const item of view.refItems) {
+            if (item.missing) {
+              extra += 9;
+            }
+          }
+        }
+      }
+      const longestLine = Math.max(...view.text.split("\n").map((line) => line.length)) + extra;
       longest = Math.max(longest, longestLine);
-      if (text.includes("\n") || view.cut !== null) {
+      if (view.text.includes("\n") || view.cut !== null || view.size !== null) {
         lines = 2;
       }
     }
+    const natural = Math.max(COLUMN_MIN_CH, Math.min(COLUMN_MAX_CH, Math.max(header, longest)));
+    const prev = Object.hasOwn(known, name) ? known[name] : undefined;
     const width =
-      known[name] ?? Math.max(COLUMN_MIN_CH, Math.min(COLUMN_MAX_CH, Math.max(header, longest)));
+      prev !== undefined && !(expandMargin !== undefined && natural > prev + expandMargin)
+        ? prev
+        : natural;
     if (longest > width) {
       lines = 2;
     }
@@ -921,7 +1145,9 @@ export function columnWidths(columns, rows, fields, known = {}) {
  */
 export function fitColumns(input) {
   const px = (/** @type {string} */ name) =>
-    (input.widths[name] ?? COLUMN_MIN_CH) * input.chPx + input.padPx;
+    ((Object.hasOwn(input.widths, name) ? input.widths[name] : undefined) ?? COLUMN_MIN_CH) *
+      input.chPx +
+    input.padPx;
   const visible = [...input.columns];
   const total = () => visible.reduce((sum, name) => sum + px(name), input.fixedPx);
   if (input.chosen || !(input.available > 0)) {
@@ -998,8 +1224,8 @@ export function wantsMore(range, held, ahead) {
  *
  * @param {GridFocus} focus
  * @param {{key: string, shiftKey?: boolean, ctrlKey?: boolean, metaKey?: boolean, altKey?: boolean}} event
- * @param {{rows: number, cols: number, pageRows: number, heads?: number, headStarts?: ReadonlyArray<number>}} bounds
- * @returns {{action: "move" | "extend" | "open" | "follow" | "none", focus: GridFocus}}
+ * @param {{rows: number, cols: number, pageRows: number, heads?: number, headStarts?: ReadonlyArray<number>, hasPosition?: boolean}} bounds
+ * @returns {{action: "move" | "extend" | "open" | "follow" | "toggle" | "clear" | "none", focus: GridFocus}}
  */
 export function keyStep(focus, event, bounds) {
   const none = { action: /** @type {const} */ ("none"), focus };
@@ -1008,6 +1234,7 @@ export function keyStep(focus, event, bounds) {
   }
   const heads = bounds.heads ?? 0;
   const starts = bounds.headStarts ?? [];
+  const posOffset = bounds.hasPosition ? 1 : 0;
   if (focus.row < 0) {
     if (event.shiftKey) {
       return none;
@@ -1032,9 +1259,10 @@ export function keyStep(focus, event, bounds) {
             column = index;
           }
         }
+        const targetCol = column < 0 ? -1 : Math.min(column + posOffset, bounds.cols - 1);
         return {
           action: /** @type {const} */ ("move"),
-          focus: { row: 0, col: Math.min(column, bounds.cols - 1) },
+          focus: { row: 0, col: targetCol },
         };
       }
       default:
@@ -1052,7 +1280,7 @@ export function keyStep(focus, event, bounds) {
     heads > 0 && focus.row === 0
       ? {
           action: /** @type {const} */ ("move"),
-          focus: { row: -1, col: starts[Math.max(0, focus.col)] ?? 0 },
+          focus: { row: -1, col: starts[Math.max(0, focus.col - posOffset)] ?? 0 },
         }
       : null;
   /** Move to *row*, or with Shift, extend the selection to it. @param {number} row */
@@ -1085,6 +1313,10 @@ export function keyStep(focus, event, bounds) {
       return move(focus.row - Math.max(1, bounds.pageRows));
     case "Enter":
       return { action: focus.col < 0 ? "open" : "follow", focus };
+    case " ":
+      return { action: "toggle", focus };
+    case "Escape":
+      return { action: "clear", focus };
     default:
       return none;
   }
@@ -1188,20 +1420,30 @@ export function livePillText(paused, held) {
 }
 
 /**
- * What a failed live refresh says, keeping the rows on screen: a source that reports its
- * writer busy, a file that is gone, a table no longer in its file, or any other refusal.
+ * What a failed live refresh says, keeping the rows or record on screen: a source that
+ * reports its writer busy, a file that is gone, a table or record no longer present, or
+ * any other refusal.
  *
  * @param {string | null} code the refusal's `code`, when the route sent one
+ * @param {"table" | "record"} [subject]
  */
-export function liveFailure(code) {
-  if (code === "busy") {
-    return "The file is busy, so these are the rows last read; the table refreshes once it can.";
+export function liveFailure(code, subject = "table") {
+  const held = subject === "record" ? "values" : "rows";
+  const noun = subject === "record" ? "record" : "table";
+  if (code === "busy" || code === "source_busy") {
+    return `The file is busy, so these are the ${held} last read; the ${noun} refreshes once it can.`;
+  }
+  if (code === "snapshot_moved") {
+    return `This store moved to a newer snapshot, so these are the ${held} last read; the ${noun} refreshes once it can.`;
   }
   if (code === "not_found") {
-    return "This file is no longer there, so these are the rows last read.";
+    return `This file is no longer there, so these are the ${held} last read.`;
   }
   if (code === "table_not_found") {
-    return "This table is no longer in its file, so these are the rows last read.";
+    return `This table is no longer in its file, so these are the ${held} last read.`;
   }
-  return "The table could not be refreshed, so these are the rows last read.";
+  if (code === "record_not_found") {
+    return "This record is no longer in this table, so these are the values last read.";
+  }
+  return `The ${noun} could not be refreshed, so these are the ${held} last read.`;
 }

@@ -241,11 +241,12 @@
   margin: 12px 0;
   border: 1px solid var(--border);
   border-radius: var(--radius-chrome);
-  overflow: hidden;
+  overflow: clip;
 }
 
 /* The file's rail survives collapsed, held, refused, empty, and Source bodies. Paint
-   over the existing gutter, so a body's own added gutter neither doubles nor moves it.
+   over the sticky file bar and existing gutter, so a body's own added gutter neither
+   doubles nor moves it and the rail stays continuous across the card's bar and body.
    A border also remains visible when forced colors suppress background fills. */
 .metabrowser-diff-host .diff-file[data-file-status="added"]::after {
   content: "";
@@ -253,7 +254,7 @@
   inset-block: 0;
   inset-inline-start: 0;
   border-inline-start: var(--diff-change-gutter-width) solid var(--diff-add-gutter);
-  z-index: 1;
+  z-index: 3;
   pointer-events: none;
 }
 
@@ -261,6 +262,7 @@
   cursor: pointer;
   position: sticky;
   top: 0;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -527,6 +529,7 @@
   min-height: var(--diff-reserved-height, 0px);
   overflow-x: auto;
   overflow-y: hidden;
+  contain: layout style;
   transition:
     height var(--transition-disclosure),
     visibility var(--transition-disclosure) allow-discrete;
@@ -536,6 +539,10 @@
   height: 0;
   min-height: 0;
   visibility: hidden;
+}
+
+.metabrowser-diff-host .diff-hunk {
+  contain: layout style;
 }
 
 .metabrowser-diff-host .diff-hunk-header {

@@ -17,7 +17,7 @@ from metabrowser.cache.atomic import MAX_RECORD_BYTES, RecordError, parse_record
 from metabrowser.cache.identity import identity_digest, source_identity
 from metabrowser.cache.locks import is_entry_name
 from metabrowser.cache.maintenance_tree import CacheTree, Parts, UnsafeCacheTreeError
-from metabrowser.cache.paths import REPOSITORY_STORES, SOURCES, STAGING
+from metabrowser.cache.paths import FONTS, REPOSITORY_STORES, SOURCES, STAGING
 from metabrowser.cache.records import (
     REPOSITORY_SOURCE_CONTRACT_ID,
     REPOSITORY_STORE_CONTRACT_ID,
@@ -38,7 +38,7 @@ type RecordKind = Literal["source", "store"]
 type Protected = tuple[Path, str]
 
 _PAYLOAD_AREAS = frozenset(
-    (SOURCES, REPOSITORY_STORES, LEGACY_REPOSITORY_STORES, STAGING, "plugins")
+    (SOURCES, REPOSITORY_STORES, LEGACY_REPOSITORY_STORES, STAGING, "plugins", FONTS)
 )
 
 

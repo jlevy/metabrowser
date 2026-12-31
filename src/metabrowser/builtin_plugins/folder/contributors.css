@@ -2,7 +2,14 @@
    Loaded lazily on demand via `ensureContributorsStyles` in `contributors-view.js`
    (zero bytes on startup or on folders/tabs that never open Contributors). */
 
-.preview-pane:has(> .folder-contributors-host[data-active-view="true"]) > * {
+.preview-pane:has(> .folder-contributors-host[data-active-view="true"])
+> :not(.preview-surface-host),
+.preview-pane:has(
+    > .preview-surface-host[data-surface-state="active"]
+      > .folder-contributors-host[data-active-view="true"]
+  )
+  > .preview-surface-host[data-surface-state="active"]
+  > * {
   --reading-unit: var(--content-wide-max-width);
 }
 

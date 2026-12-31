@@ -826,10 +826,10 @@ $ node tests/dom/github-pulls-stack-groups-session.js
     "layout": [
       "github-pull-state-icon",
       "github-pull-row-copy",
+      "github-pull-row-end",
       "github-pull-stack-member-title",
       "github-pull-stack-member-position",
-      "github-pull-stack-member-by",
-      "github-pull-row-end"
+      "github-pull-stack-member-by"
     ],
     "groupRow": {
       "label": "Stack #290",

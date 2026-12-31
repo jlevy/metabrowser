@@ -46,6 +46,6 @@ if [[ ! -x "$tryscript" ]]; then
 fi
 
 unset METABROWSER_CACHE_RESERVE_MB UV_NATIVE_TLS
-export PATH="${root}/tests/no-real-gh:${PATH}"
+export PATH="${root}/tests/no-real-gh:${root}/tests/no-real-fdu:${PATH}"
 export METABROWSER_SLOW_SERVER_MS=60000 METABROWSER_EVENT_LOG=0 METABROWSER_NETWORK_PROBE=0
 exec "$tryscript" "$@"

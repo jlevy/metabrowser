@@ -58,117 +58,307 @@ const PULL_MORE_TIP_LIMIT = 5;
 let pulseInstanceSequence = 0;
 let releaseNotesIdSequence = 0;
 
-/** @type {WeakMap<Document, Promise<void>>} */
+/** @type {WeakMap<Document, {promise: Promise<void>, link: Element | null}>} */
 const loadedPulseSheets = new WeakMap();
 /** @type {WeakSet<Document>} */
 const settledPulseSheets = new WeakSet();
 
 /**
+ * Activate a non-blocking `<link rel="stylesheet" media="print">` once loaded or when
+ * an interactive tab render needs the stylesheet immediately.
+ * @param {Element} el
+ */
+function activateStylesheetMedia(el) {
+  if ("media" in el && /** @type {HTMLLinkElement} */ (el).media === "print") {
+    /** @type {HTMLLinkElement} */ (el).media = "all";
+  }
+}
+
+/**
  * Load `pulse-tab.css` once per document without adding any bytes to startup or to folders
- * that never open the Pulse tab.
+ * that never open the Pulse tab. When `options.nonBlocking` is true (T2 idle preload),
+ * attaches with `media="print"` and flips to `"all"` on load so Overview paint is never blocked.
+ * An interactive call (`nonBlocking !== true`) eagerly promotes any in-flight `media="print"`
+ * link to `"all"`.
  *
  * @param {Document} doc
+ * @param {{nonBlocking?: boolean}} [options]
  * @returns {Promise<void>}
  */
-export function ensurePulseStyles(doc) {
-  let pending = loadedPulseSheets.get(doc);
-  if (!pending) {
-    const href = new URL("./pulse-tab.css", import.meta.url).href;
-    const existing =
-      typeof doc.querySelector === "function"
-        ? doc.querySelector(`link[rel="stylesheet"][href="${href}"]`)
-        : null;
-    let failedSync = false;
-    if (existing) {
-      if (!("sheet" in existing) || /** @type {HTMLLinkElement} */ (existing).sheet) {
-        settledPulseSheets.add(doc);
-        pending = Promise.resolve();
-      } else {
-        pending = new Promise((resolve) => {
-          let done = false;
-          const finish = () => {
-            if (done) {
-              return;
-            }
-            done = true;
-            clearTimeout(cap);
-            settledPulseSheets.add(doc);
-            resolve();
-          };
-          const onError = () => {
-            if (done) {
-              return;
-            }
-            done = true;
-            failedSync = true;
-            clearTimeout(cap);
-            if (loadedPulseSheets.get(doc) === pending) {
-              loadedPulseSheets.delete(doc);
-            }
-            if (typeof existing.remove === "function") {
-              existing.remove();
-            } else {
-              existing.parentNode?.removeChild(existing);
-            }
-            resolve();
-          };
-          const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
-          existing.addEventListener("load", finish, { once: true });
-          existing.addEventListener("error", onError, { once: true });
-        });
-      }
-    } else if (!doc.head || typeof doc.createElement !== "function") {
+export function ensurePulseStyles(doc, options = {}) {
+  const nonBlocking = options.nonBlocking === true;
+  const cached = loadedPulseSheets.get(doc);
+  if (cached) {
+    if (!nonBlocking && cached.link) {
+      activateStylesheetMedia(cached.link);
+    }
+    return cached.promise;
+  }
+  const href = new URL("./pulse-tab.css", import.meta.url).href;
+  const existing =
+    typeof doc.querySelector === "function"
+      ? doc.querySelector(`link[rel="stylesheet"][href="${href}"]`)
+      : null;
+  let failedSync = false;
+  /** @type {Element | null} */
+  let linkEl = null;
+  /** @type {Promise<void>} */
+  let pending;
+  if (existing) {
+    linkEl = existing;
+    if (!nonBlocking) {
+      activateStylesheetMedia(existing);
+    }
+    if (!("sheet" in existing) || /** @type {HTMLLinkElement} */ (existing).sheet) {
+      activateStylesheetMedia(existing);
       settledPulseSheets.add(doc);
       pending = Promise.resolve();
     } else {
-      const link = doc.createElement("link");
-      link.rel = "stylesheet";
-      link.href = href;
-      if (!("sheet" in link)) {
-        doc.head.append(link);
-        settledPulseSheets.add(doc);
-        pending = Promise.resolve();
-      } else {
-        pending = new Promise((resolve) => {
-          let done = false;
-          const finish = () => {
-            if (done) {
-              return;
-            }
-            done = true;
-            clearTimeout(cap);
-            settledPulseSheets.add(doc);
-            resolve();
-          };
-          const onError = () => {
-            if (done) {
-              return;
-            }
-            done = true;
-            failedSync = true;
-            clearTimeout(cap);
-            if (loadedPulseSheets.get(doc) === pending) {
-              loadedPulseSheets.delete(doc);
-            }
-            if (typeof link.remove === "function") {
-              link.remove();
-            } else {
-              link.parentNode?.removeChild(link);
-            }
-            resolve();
-          };
-          const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
-          link.addEventListener("load", finish, { once: true });
-          link.addEventListener("error", onError, { once: true });
-          doc.head.append(link);
-        });
-      }
+      pending = new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          clearTimeout(cap);
+          activateStylesheetMedia(existing);
+          settledPulseSheets.add(doc);
+          resolve();
+        };
+        const onError = () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          failedSync = true;
+          clearTimeout(cap);
+          if (loadedPulseSheets.get(doc)?.promise === pending) {
+            loadedPulseSheets.delete(doc);
+          }
+          if (typeof existing.remove === "function") {
+            existing.remove();
+          } else {
+            existing.parentNode?.removeChild(existing);
+          }
+          resolve();
+        };
+        const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
+        existing.addEventListener("load", finish, { once: true });
+        existing.addEventListener("error", onError, { once: true });
+      });
     }
-    if (!failedSync) {
-      loadedPulseSheets.set(doc, pending);
+  } else if (!doc.head || typeof doc.createElement !== "function") {
+    settledPulseSheets.add(doc);
+    pending = Promise.resolve();
+  } else {
+    const link = doc.createElement("link");
+    link.rel = "stylesheet";
+    link.href = href;
+    linkEl = link;
+    if (!("sheet" in link)) {
+      doc.head.append(link);
+      settledPulseSheets.add(doc);
+      pending = Promise.resolve();
+    } else {
+      if (nonBlocking) {
+        link.media = "print";
+      }
+      pending = new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          clearTimeout(cap);
+          activateStylesheetMedia(link);
+          settledPulseSheets.add(doc);
+          resolve();
+        };
+        const onError = () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          failedSync = true;
+          clearTimeout(cap);
+          if (loadedPulseSheets.get(doc)?.promise === pending) {
+            loadedPulseSheets.delete(doc);
+          }
+          if (typeof link.remove === "function") {
+            link.remove();
+          } else {
+            link.parentNode?.removeChild(link);
+          }
+          resolve();
+        };
+        const cap = setTimeout(finish, STYLESHEET_WAIT_CAP_MS);
+        link.addEventListener("load", finish, { once: true });
+        link.addEventListener("error", onError, { once: true });
+        doc.head.append(link);
+      });
     }
   }
+  if (!failedSync) {
+    loadedPulseSheets.set(doc, { promise: pending, link: linkEl });
+  }
   return pending;
+}
+
+const WARM_REFS_CACHE_MAX = 8;
+/** @type {Map<string, readonly unknown[]>} */
+const warmPulseRefsCache = new Map();
+/** @type {Map<string, Promise<readonly unknown[] | null>>} */
+const warmPulseRefsInFlight = new Map();
+let pulseRefsPinListenerBound = false;
+let pulseRefsCacheGeneration = 0;
+
+function ensurePulseRefsPinInvalidation() {
+  if (!pulseRefsPinListenerBound && typeof window !== "undefined" && window.addEventListener) {
+    pulseRefsPinListenerBound = true;
+    window.addEventListener("metabrowser:pin-changed", () => {
+      clearPulseRefsCache();
+    });
+  }
+}
+
+/** Clear cached `/api/source/refs` entries held by Pulse. */
+export function clearPulseRefsCache() {
+  pulseRefsCacheGeneration += 1;
+  warmPulseRefsCache.clear();
+}
+
+/**
+ * @param {MetabrowserPublicSdk | null | undefined} mb
+ * @returns {string}
+ */
+function pulseRefsRevision(mb) {
+  const scopeRev = String(mb?.objects?.scope?.()?.revision ?? "");
+  const ctxRev =
+    typeof window !== "undefined"
+      ? String(window.METABROWSER_REPOSITORY_CONTEXT?.revision ?? "")
+      : "";
+  return `${scopeRev}\0${ctxRev}`;
+}
+
+/**
+ * Read cached `/api/source/refs` for *kind* from the shell's `source-ref-selector.js` cache
+ * (populated in T1) or Pulse's own revision-scoped T2 cache.
+ *
+ * @param {"branch" | "tag"} kind
+ * @param {string} revision
+ * @returns {readonly unknown[] | null}
+ */
+function readWarmSourceRefs(kind, revision) {
+  const selector =
+    typeof window !== "undefined" ? /** @type {any} */ (window).MetabrowserSourceRefSelector : null;
+  if (selector && typeof selector.readCachedRefs === "function") {
+    try {
+      // `source-ref-selector.js` already validates against its composite `currentRefsRevision()`
+      // (`"${pin}\0${rev}\0${branch}"`) and returns `null` on miss/staleness.
+      const cached = selector.readCachedRefs(kind);
+      if (Array.isArray(cached)) {
+        return cached;
+      }
+      if (cached && typeof cached === "object" && Array.isArray(cached.refs)) {
+        return cached.refs;
+      }
+    } catch {
+      // Ignore selector cache errors and fall back to local cache / network.
+    }
+  }
+  const key = `${revision}\0${kind}`;
+  return warmPulseRefsCache.get(key) ?? null;
+}
+
+/**
+ * @param {string} revision
+ * @param {"branch" | "tag"} kind
+ * @param {readonly unknown[]} refs
+ */
+function storeWarmSourceRefs(revision, kind, refs) {
+  const key = `${revision}\0${kind}`;
+  warmPulseRefsCache.delete(key);
+  warmPulseRefsCache.set(key, refs);
+  while (warmPulseRefsCache.size > WARM_REFS_CACHE_MAX) {
+    const oldest = warmPulseRefsCache.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    warmPulseRefsCache.delete(oldest);
+  }
+}
+
+/**
+ * Warm `/api/source/refs?kind=branch` and `kind=tag` during T2 idle when `source-ref-selector.js`
+ * has not already cached them, so opening `Pulse` renders Band 3 with zero post-click requests.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {{signal?: AbortSignal, fetch?: typeof fetch}} [options]
+ * @returns {Promise<void>}
+ */
+export async function prefetchPulseRefs(mb, options = {}) {
+  ensurePulseRefsPinInvalidation();
+  const selector =
+    typeof window !== "undefined" ? /** @type {any} */ (window).MetabrowserSourceRefSelector : null;
+  if (selector?.mounted?.()?.snapshot?.()?.open === true) {
+    return;
+  }
+  if (selector && typeof selector.prefetchRefs === "function") {
+    try {
+      await selector.prefetchRefs(["branch", "tag"], options.signal);
+      return;
+    } catch {
+      // Fall back to direct fetch below.
+    }
+  }
+  const fetchFn = options.fetch ?? (typeof fetch === "function" ? fetch : null);
+  if (typeof fetchFn !== "function" || options.signal?.aborted) {
+    return;
+  }
+  const revision = pulseRefsRevision(mb);
+  const startedGen = pulseRefsCacheGeneration;
+  /** @param {"branch" | "tag"} kind */
+  const warmKind = (kind) => {
+    if (readWarmSourceRefs(kind, revision) !== null) {
+      return Promise.resolve(null);
+    }
+    const key = `${revision}\0${kind}`;
+    const existing = warmPulseRefsInFlight.get(key);
+    if (existing) {
+      return existing;
+    }
+    const job = Promise.resolve(
+      fetchFn(`/api/source/refs?kind=${kind}`, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        signal: options.signal,
+      }),
+    )
+      .then(async (res) => {
+        if (!res.ok || options.signal?.aborted) {
+          return null;
+        }
+        const body = await res.json();
+        if (options.signal?.aborted || startedGen !== pulseRefsCacheGeneration) {
+          return null;
+        }
+        const refs = body && typeof body === "object" && Array.isArray(body.refs) ? body.refs : [];
+        storeWarmSourceRefs(revision, kind, refs);
+        return refs;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (warmPulseRefsInFlight.get(key) === job) {
+          warmPulseRefsInFlight.delete(key);
+        }
+      });
+    warmPulseRefsInFlight.set(key, job);
+    return job;
+  };
+  await Promise.all([warmKind("branch"), warmKind("tag")]);
 }
 
 /** @type {MetabrowserGithubPullStateIcon | null} */
@@ -370,7 +560,7 @@ function openMainSurface(mb, tabId, fallbackHref, doc) {
  *   pagePath?: string,
  *   fetch?: typeof fetch,
  * }} [options]
- * @returns {Promise<Readonly<{ready: Promise<void>, refresh: () => Promise<boolean>, dispose: () => void}>>}
+ * @returns {Promise<Readonly<{ready: Promise<void>, refresh: () => Promise<boolean>, suspend: () => void, resume: () => void, dispose: () => void}>>}
  */
 export async function renderPulseView(container, _ctx, mb, options = {}) {
   const doc = container.ownerDocument ?? document;
@@ -634,7 +824,26 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
   const releasesFooter = doc.createElement("div");
   releasesFooter.className = "folder-pulse-releases-footer";
   releasesFooter.hidden = true;
+  const releasesFooterMeta = doc.createElement("div");
+  releasesFooterMeta.className = "folder-pulse-releases-footer-meta";
+  const releasesSentinelHost = doc.createElement("div");
+  releasesSentinelHost.className = "folder-pulse-releases-sentinel";
+  releasesFooter.append(releasesFooterMeta, releasesSentinelHost);
   releasesBody.append(releasesList, releasesFooter);
+
+  let releasesCanLoadMore = false;
+  /** @type {string | null} */
+  let releasesLoadMoreError = null;
+  const releasesSentinel = mb.mountInfiniteScrollSentinel(releasesSentinelHost, {
+    label: "Loading more releases",
+    canLoadMore: () => releasesCanLoadMore,
+    isLoading: () => releasesLoadingMore,
+    hasError: () => releasesLoadMoreError !== null,
+    errorMessage: () => releasesLoadMoreError ?? "Could not read the next page.",
+    onLoadMore: () => loadNextReleasesPage(),
+    onRetry: () => loadNextReleasesPage(),
+    doc,
+  });
   releasesSection.append(releasesHeading, releasesBody);
 
   // Band 3: Dedicated Two-Column Branches and Tags Section (Branches | Tags)
@@ -893,16 +1102,38 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
     }
   }
 
-  async function loadRefs() {
+  /** @param {{bypassCache?: boolean}} [loadOpts] */
+  async function loadRefs(loadOpts = {}) {
     if (disposed || pinChangedEventSeen) {
       return;
+    }
+    const bypassCache = loadOpts.bypassCache === true;
+    const revision = pulseRefsRevision(mb);
+    const cachedBranches = bypassCache ? null : readWarmSourceRefs("branch", revision);
+    const cachedTags = bypassCache ? null : readWarmSourceRefs("tag", revision);
+    if (cachedBranches !== null || cachedTags !== null) {
+      refsSnapshot = {
+        branches: cachedBranches ?? refsSnapshot.branches,
+        tags: cachedTags ?? refsSnapshot.tags,
+      };
+      if (cachedBranches !== null && cachedTags !== null) {
+        repaint();
+        return;
+      }
     }
     refsController?.abort();
     const controller = new AbortController();
     refsController = controller;
+    const startedGen = pulseRefsCacheGeneration;
 
     /** @param {"branch" | "tag"} kind */
     const readKind = async (kind) => {
+      if (!bypassCache) {
+        const hit = readWarmSourceRefs(kind, revision);
+        if (hit !== null) {
+          return hit;
+        }
+      }
       try {
         const res = await fetchImpl(`/api/source/refs?kind=${kind}`, {
           method: "GET",
@@ -917,13 +1148,20 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
         if (controller.signal.aborted || disposed) {
           return null;
         }
-        return body && typeof body === "object" && Array.isArray(body.refs) ? body.refs : [];
+        const refs = body && typeof body === "object" && Array.isArray(body.refs) ? body.refs : [];
+        if (startedGen === pulseRefsCacheGeneration && options.fetch === undefined) {
+          storeWarmSourceRefs(revision, kind, refs);
+        }
+        return refs;
       } catch {
         return null;
       }
     };
 
-    const [branches, tags] = await Promise.all([readKind("branch"), readKind("tag")]);
+    const [branches, tags] = await Promise.all([
+      cachedBranches !== null ? Promise.resolve(cachedBranches) : readKind("branch"),
+      cachedTags !== null ? Promise.resolve(cachedTags) : readKind("tag"),
+    ]);
     if (controller.signal.aborted || disposed) {
       return;
     }
@@ -947,6 +1185,7 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
       return;
     }
     releasesLoadingMore = true;
+    releasesLoadMoreError = null;
     repaint();
     try {
       if (nextAfter) {
@@ -955,7 +1194,9 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
         await releasesHandle.refresh({ retry: true });
       }
     } catch {
-      // Stale cursors restart cleanly from page 1 inside the projection.
+      if (!disposed) {
+        releasesLoadMoreError = "Could not read the next page.";
+      }
     } finally {
       releasesLoadingMore = false;
       if (!disposed) {
@@ -1316,6 +1557,12 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
             ? "Net default-branch diff across this window."
             : "Approximate net default-branch diff across this window.",
         });
+      } else if (summary.churn.indexing) {
+        addKpi({
+          key: "churn",
+          label: "Net Churn",
+          primaryNodes: [mb.createLoadingProgress("missing", "Indexing net churn", doc)],
+        });
       } else if (summary.churn.note) {
         addKpi({
           key: "churn",
@@ -1581,8 +1828,10 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
     }
     if (releases.items.length === 0) {
       releasesSection.hidden = true;
+      releasesCanLoadMore = false;
       releasesFooter.hidden = true;
-      releasesFooter.replaceChildren();
+      releasesFooterMeta.replaceChildren();
+      releasesSentinel.sync();
       lastReleasesFooterSig = "";
       for (const entry of releaseDomCache.values()) {
         entry.li.remove();
@@ -1858,7 +2107,7 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
       releasesList.lastElementChild?.remove();
     }
 
-    // Inline "Show all" / "Load more" footer backed by GET/POST /api/plugin/github/releases{-refresh}
+    // Inline "Show all" expansion toggle + automatic scroll-driven pagination once expanded.
     const hiddenPreviewCount = releases.items.length - visibleItems.length;
     const atCacheCap = releases.backing === "releases" && releases.truncated && !releases.hasMore;
     const needsShowAll =
@@ -1868,8 +2117,15 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
       releasesShowAll &&
       !atCacheCap &&
       (releases.hasMore || (!releases.complete && releasesHandle !== null && !releases.refreshing));
+    releasesCanLoadMore = needsLoadMore;
     const showCapCaption = atCacheCap && !needsShowAll;
-    const showFooter = needsShowAll || needsLoadMore || showCapCaption || releases.refreshing;
+    const showFooter =
+      needsShowAll ||
+      needsLoadMore ||
+      showCapCaption ||
+      releases.refreshing ||
+      releasesLoadingMore ||
+      releasesLoadMoreError !== null;
     const footerSig = JSON.stringify([
       showFooter,
       needsShowAll,
@@ -1884,12 +2140,13 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
       releases.truncated,
       releases.refreshing,
       releasesLoadingMore,
+      releasesLoadMoreError,
     ]);
     if (footerSig !== lastReleasesFooterSig) {
       lastReleasesFooterSig = footerSig;
       if (!showFooter) {
         releasesFooter.hidden = true;
-        releasesFooter.replaceChildren();
+        releasesFooterMeta.replaceChildren();
       } else {
         /** @type {Node[]} */
         const footerNodes = [];
@@ -1931,25 +2188,13 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
             repaint();
           });
           footerNodes.push(showAllBtn);
-        } else if (needsLoadMore) {
-          const moreBtn = doc.createElement("button");
-          moreBtn.type = "button";
-          moreBtn.className = "btn folder-pulse-releases-load-more";
-          moreBtn.textContent = "Load more";
-          moreBtn.disabled = releasesLoadingMore;
-          moreBtn.addEventListener("click", () => {
-            void loadNextReleasesPage();
-          });
-          footerNodes.push(moreBtn);
-          if (releasesLoadingMore) {
-            footerNodes.push(mb.createLoadingProgress("updating", "Loading more releases"));
-          }
         }
 
-        releasesFooter.replaceChildren(...footerNodes);
+        releasesFooterMeta.replaceChildren(...footerNodes);
         releasesFooter.hidden = false;
       }
     }
+    releasesSentinel.sync();
   }
 
   /**
@@ -2498,6 +2743,9 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
     if (disposed) {
       return;
     }
+    if (active) {
+      releasesSentinel.sync();
+    }
     const slot = findCounterpartSlot();
     if (!slot || typeof mb.mountCounterpart !== "function") {
       return;
@@ -2515,10 +2763,33 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
       ? mb.viewState.subscribeActive(container, handleActiveChange)
       : () => {};
 
+  let suspended = false;
+  let pinChangedWhileSuspended = false;
+
+  function isHostSuspendedOrDetached() {
+    if (suspended || container.isConnected === false) {
+      return true;
+    }
+    if (typeof container.closest === "function") {
+      try {
+        if (
+          container.closest(
+            '[data-surface-state="suspended"], [data-surface-state="staged"], [inert]',
+          ) !== null
+        ) {
+          return true;
+        }
+      } catch {
+        // Minimal DOM stubs may not support complex closest() selectors.
+      }
+    }
+    return false;
+  }
+
   // ── Live fragment handoff & pin-changed listener ──────────────────────
   /** @param {Event} event */
   const onNavigationFragment = (event) => {
-    if (disposed) {
+    if (disposed || isHostSuspendedOrDetached()) {
       return;
     }
     const detail = /** @type {CustomEvent<{target?: {path?: string, fragment?: string}}>} */ (event)
@@ -2546,6 +2817,14 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
     }
   };
   const onPinChanged = () => {
+    clearPulseRefsCache();
+    if (disposed) {
+      return;
+    }
+    if (isHostSuspendedOrDetached()) {
+      pinChangedWhileSuspended = true;
+      return;
+    }
     pinChangedEventSeen = true;
     repaint();
   };
@@ -2624,10 +2903,34 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
     githubContributorsHandle?.release();
     githubContributorsHandle = null;
     releasesLoadingMore = false;
+    releasesCanLoadMore = false;
+    releasesLoadMoreError = null;
+    releasesSentinel.dispose();
     releaseDomCache.clear();
     releaseNotesCache.clear();
     expandedReleaseIds.clear();
     mb.tooltip?.hide?.(container);
+  }
+
+  function suspend() {
+    if (disposed || suspended) {
+      return;
+    }
+    suspended = true;
+    mb.tooltip?.hide?.(container);
+  }
+
+  function resume() {
+    if (disposed || !suspended) {
+      return;
+    }
+    suspended = false;
+    if (pinChangedWhileSuspended) {
+      pinChangedWhileSuspended = false;
+      pinChangedEventSeen = true;
+      repaint();
+    }
+    releasesSentinel.sync();
   }
 
   return Object.freeze({
@@ -2653,13 +2956,15 @@ export async function renderPulseView(container, _ctx, mb, options = {}) {
       if (metaHandle) {
         jobs.push(metaHandle.refresh().catch(() => undefined));
       }
-      jobs.push(loadRefs().catch(() => undefined));
+      jobs.push(loadRefs({ bypassCache: true }).catch(() => undefined));
       await Promise.all(jobs);
       if (!disposed) {
         repaint();
       }
       return true;
     },
+    suspend,
+    resume,
     dispose,
   });
 }

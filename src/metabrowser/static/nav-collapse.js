@@ -36,13 +36,18 @@
   const MOVE_TOLERANCE_PX = 0.5;
   // What the column's centering moves: the boxes that start at the header's rows', the tab
   // bar's, and the body's inset. The rows themselves span the frame, and the eyebrow's copy
-  // button keeps to its end. A staged view, drawn over the main one
-  // until it replaces it, is not a child of these and is left alone.
+  // button keeps to its end. Suspended and staged surface hosts and inert preview stages
+  // are left alone.
+  const ACTIVE_SURFACE = '#preview-pane > .preview-surface-host[data-surface-state="active"]';
   const GLIDING_CONTENT = [
     "#preview-pane > .view-header > .view-header-eyebrow > :not(.file-header-copy)",
     "#preview-pane > .view-header > .view-header-heading > *",
     "#preview-pane > .tab-bar > *",
     "#preview-pane > .content-body > *",
+    `${ACTIVE_SURFACE} > .view-header > .view-header-eyebrow > :not(.file-header-copy)`,
+    `${ACTIVE_SURFACE} > .view-header > .view-header-heading > *`,
+    `${ACTIVE_SURFACE} > .tab-bar > *`,
+    `${ACTIVE_SURFACE} > .content-body > *`,
   ].join(", ");
 
   /**
@@ -332,5 +337,79 @@
     });
   }
 
-  global.MetabrowserNavCollapse = Object.freeze({ create });
+  /**
+   * Wire horizontal drag-to-resize for the navigation pane once `shell-tools` lands.
+   *
+   * @param {string} handleId
+   * @param {string} paneSelector
+   * @param {number} minWidth
+   * @param {number | null} maxWidth
+   */
+  function initResize(handleId, paneSelector, minWidth, maxWidth) {
+    const handle = document.getElementById(handleId);
+    const pane = /** @type {HTMLElement | null} */ (document.querySelector(paneSelector));
+    if (!handle || !pane) {
+      return;
+    }
+    let isResizing = false;
+    let startX = 0;
+    let startWidth = 0;
+    handle.addEventListener("mousedown", (e) => {
+      isResizing = true;
+      startX = e.clientX;
+      startWidth = pane.offsetWidth;
+      document.body.classList.add("resizing");
+      e.preventDefault();
+    });
+    document.addEventListener("mousemove", (e) => {
+      if (!isResizing) {
+        return;
+      }
+      let w = Math.max(minWidth, startWidth + e.clientX - startX);
+      if (maxWidth) {
+        w = Math.min(maxWidth, w);
+      }
+      pane.style.width = `${w}px`;
+    });
+    document.addEventListener("mouseup", () => {
+      if (isResizing) {
+        isResizing = false;
+        document.body.classList.remove("resizing");
+      }
+    });
+  }
+
+  /**
+   * Mount the shell's nav-collapse controller and tree-resize handle once `shell-tools` lands.
+   *
+   * @param {{
+   *   onEarlyClick: (event: MouseEvent) => void,
+   *   onHide: () => void,
+   * }} deps
+   * @returns {MetabrowserPublicNavCollapseController | null}
+   */
+  function mountShell(deps) {
+    const button = /** @type {HTMLButtonElement | null} */ (
+      document.getElementById("nav-collapse-toggle")
+    );
+    const pane = document.getElementById("tree-pane");
+    const frame = /** @type {HTMLElement | null} */ (document.querySelector(".preview-frame"));
+    const container = /** @type {HTMLElement | null} */ (document.querySelector(".container"));
+    if (!button || !pane || !frame || !container) {
+      return null;
+    }
+    button.removeEventListener("click", deps.onEarlyClick);
+    const controller = create({
+      button,
+      container,
+      focusFallback: () => document.getElementById("preview-pane"),
+      frame,
+      onHide: deps.onHide,
+      pane,
+    });
+    initResize("tree-resize", ".tree-pane", 180, null);
+    return controller;
+  }
+
+  global.MetabrowserNavCollapse = Object.freeze({ create, initResize, mountShell });
 })(window);

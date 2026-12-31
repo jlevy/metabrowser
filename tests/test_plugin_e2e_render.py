@@ -57,6 +57,7 @@ def test_shim_loads_every_builtin_plugin(shim_output: dict[str, Any]) -> None:
         "diff",
         "event_log",
         "binary",
+        "code_analysis",
         "delimited",
         "folder",
         "fsqlite",

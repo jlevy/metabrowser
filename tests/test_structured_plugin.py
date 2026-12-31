@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,10 @@ from metabrowser.builtin_plugins.structured.parser import (
 )
 from metabrowser.gz_io import ArtifactPath
 from metabrowser.source import read_artifact_window
+from tests.required_tools import require_node
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PARSED_WARMUP_JS = Path(__file__).resolve().parent / "dom" / "structured-parsed-warmup-behavior.js"
 
 
 def test_parse_small_json(tmp_path: Path) -> None:
@@ -263,3 +268,299 @@ def test_yaml_stream_shares_the_composition_limit(monkeypatch: pytest.MonkeyPatc
     assert parse_structured_bytes(data, ".yaml").parsed == [["one", "two"], "three"]
     refused = parse_structured_bytes(data + b"---\nfour\n", ".yaml")
     assert refused.parse_error and "more than 4 values" in refused.parse_error
+
+
+def test_count_nodes_and_depth_handles_deep_tree_iteratively() -> None:
+    deep: object = 0
+    for _ in range(3_000):
+        deep = [deep]
+    node_count, max_depth = _count_nodes_and_depth(deep)
+    assert node_count == 3_001
+    assert max_depth == 3_000
+
+
+def test_parse_rejects_deeply_nested_json_and_jsonc_without_recursion_error() -> None:
+    for depth in (parser_mod.STRUCTURED_MAX_DEPTH + 2, 3_000):
+        strict = ("[" * depth + "]" * depth).encode("utf-8")
+        payload = parse_structured_bytes(strict, ".json")
+        assert payload.parsed is None
+        assert payload.parse_error is not None
+        assert payload.depth_exceeded is True
+        assert payload.node_count == 0
+
+    jsonc = ("// comment\n" + "[" * 100 + "]" * 100).encode("utf-8")
+    payload = parse_structured_bytes(jsonc, ".json")
+    assert payload.parsed is None
+    assert payload.parse_error is not None
+    assert payload.depth_exceeded is True
+
+
+def test_parse_bounds_jsonc_fallback_to_jsonc_max_bytes() -> None:
+    from metabrowser.diff.structured_projection import JSONC_MAX_BYTES
+
+    oversized_jsonc = b"// comment\n" + json.dumps({"pad": "x" * JSONC_MAX_BYTES}).encode("utf-8")
+    assert len(oversized_jsonc) > JSONC_MAX_BYTES
+    refused = parse_structured_bytes(oversized_jsonc, ".json")
+    assert refused.parsed is None
+    assert refused.parse_error is not None
+    assert "JSONC input exceeds" in refused.parse_error
+
+    # Strict JSON larger than JSONC_MAX_BYTES remains unaffected.
+    large_strict = json.dumps({"pad": "x" * (JSONC_MAX_BYTES + 256)}).encode("utf-8")
+    ok = parse_structured_bytes(large_strict, ".json")
+    assert ok.parse_error is None
+    assert ok.parsed == {"pad": "x" * (JSONC_MAX_BYTES + 256)}
+
+
+def test_parse_enforces_json_node_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(parser_mod, "STRUCTURED_JSON_MAX_NODES", 5)
+    ok = parse_structured_bytes(b"[1, 2, 3, 4]", ".json")
+    assert ok.parse_error is None
+    assert ok.node_count == 5
+
+    refused = parse_structured_bytes(b"[1, 2, 3, 4, 5]", ".json")
+    assert refused.parsed is None
+    assert refused.parse_error is not None
+    assert "more than 5 values" in refused.parse_error
+
+
+def test_yaml_alias_bomb_is_refused_within_bounds() -> None:
+    # Seven levels of nine aliases (~4.78 million expanded scalars in ~300 bytes).
+    bomb = (
+        b"a: &a [x, x, x, x, x, x, x, x, x]\n"
+        b"b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a]\n"
+        b"c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b]\n"
+        b"d: &d [*c, *c, *c, *c, *c, *c, *c, *c, *c]\n"
+        b"e: &e [*d, *d, *d, *d, *d, *d, *d, *d, *d]\n"
+        b"f: &f [*e, *e, *e, *e, *e, *e, *e, *e, *e]\n"
+        b"g: [*f, *f, *f, *f, *f, *f, *f, *f, *f]\n"
+    )
+    payload = parse_structured_bytes(bomb, ".yaml")
+    assert payload.parsed is None
+    assert payload.pretty_yaml == ""
+    assert payload.node_count == 0
+    assert payload.parse_error is not None
+    assert "without its aliases" in payload.parse_error
+
+
+def test_parsed_endpoint_serializes_yaml_dates_binary_sets_and_non_finite_floats(
+    tmp_path: Path,
+) -> None:
+    from datetime import date, datetime
+
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import paths_safe
+    from metabrowser.plugin_loader.discovery import _try_load_plugin
+    from metabrowser.plugin_loader.static_assets import build_plugin_routes
+
+    structured_dir = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "metabrowser"
+        / "builtin_plugins"
+        / "structured"
+    )
+    paths_safe._set_root_dir(tmp_path)
+    parser_mod._PAYLOAD_CACHE.clear()
+    (tmp_path / "exotic.yaml").write_text(
+        "day: 2024-01-02\n"
+        "at: 2024-01-02T03:04:05Z\n"
+        "bin: !!binary aGVsbG8=\n"
+        "tags: !!set\n"
+        "  ? beta\n"
+        "  ? alpha\n"
+        "pos_inf: .inf\n"
+        "neg_inf: -.inf\n"
+        "not_num: .nan\n"
+        "1: intkey\n"
+        "2024-01-02: datekey\n"
+        "[1, 2]: seqkey\n",
+        encoding="utf-8",
+    )
+    plugin = _try_load_plugin(structured_dir, source="builtin:test")
+    assert plugin is not None and not isinstance(plugin, str), plugin
+    with TestClient(Starlette(routes=build_plugin_routes([plugin]))) as client:
+        resp = client.get("/api/plugin/structured/parsed", params={"path": "exotic.yaml"})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["parse_error"] is None
+    assert body["truncated"] is False
+    assert body["pretty_yaml"].strip() != ""
+    assert body["parsed"] == {
+        "day": "2024-01-02",
+        "at": "2024-01-02T03:04:05+00:00",
+        "bin": "aGVsbG8=",
+        "tags": ["alpha", "beta"],
+        "pos_inf": ".inf",
+        "neg_inf": "-.inf",
+        "not_num": ".nan",
+        "1": "intkey",
+        "2024-01-02": "datekey",
+        "[1, 2]": "seqkey",
+    }
+    # The cached payload keeps native Python types for RecordListSource.
+    import asyncio
+
+    from metabrowser.builtin_plugins.structured.nodes_route import structured_ref_scope
+    from metabrowser.plugin_api import resolve_content
+
+    ref = asyncio.run(resolve_content("exotic.yaml"))
+    assert ref is not None
+    cached = parser_mod.lookup_structured_payload(
+        "exotic.yaml", ".yaml", body["mtime_hash"], scope=structured_ref_scope(ref)
+    )
+    assert cached is not None
+    assert isinstance(cached.parsed["day"], date)
+    assert isinstance(cached.parsed["at"], datetime)
+    assert cached.parsed["bin"] == b"hello"
+    assert cached.parsed["tags"] == {"alpha", "beta"}
+
+
+def test_structured_table_mount_t2_parsed_prefetch_and_invalidation() -> None:
+    """Mounting `table` warms `/parsed` into the bounded LRU cache consumed by `tree`."""
+    require_node()
+    result = subprocess.run(
+        ["node", str(PARSED_WARMUP_JS), str(REPO_ROOT)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, (
+        f"structured parsed warmup failed:\nstdout: {result.stdout!r}\nstderr: {result.stderr!r}"
+    )
+    assert "structured parsed warmup OK" in result.stdout
+
+
+def test_structured_table_lifecycle_and_prototype_safe_table_model() -> None:
+    """Verify async mount race safety, navigation-fragment sync, and prototype-safe columns."""
+    require_node()
+    script = Path(__file__).resolve().parent / "dom" / "structured-table-lifecycle-behavior.js"
+    result = subprocess.run(
+        ["node", str(script), str(REPO_ROOT)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, (
+        f"structured table lifecycle failed:\nstdout: {result.stdout!r}\nstderr: {result.stderr!r}"
+    )
+    assert "structured table lifecycle OK" in result.stdout
+
+
+def test_jsonc_limit_error_utf8_bom_and_strict_json_syntax_errors() -> None:
+    from metabrowser.diff.structured_projection import JSONC_MAX_BYTES
+
+    # Valid UTF-8 BOM strict JSON > JSONC_MAX_BYTES parses on the fast path.
+    bom_large = b"\xef\xbb\xbf" + json.dumps({"pad": "x" * (JSONC_MAX_BYTES + 512)}).encode("utf-8")
+    ok = parse_structured_bytes(bom_large, ".json")
+    assert ok.parse_error is None
+    assert ok.parsed == {"pad": "x" * (JSONC_MAX_BYTES + 512)}
+
+    # Oversized JSONC reports the clean budget message without raw parser exception text.
+    oversized_jsonc = b"// comment\n" + json.dumps({"pad": "x" * JSONC_MAX_BYTES}).encode("utf-8")
+    refused = parse_structured_bytes(oversized_jsonc, ".json")
+    assert refused.parsed is None
+    assert refused.parse_error == (
+        f"StructuredBudgetError: JSONC input exceeds {JSONC_MAX_BYTES:,} byte limit"
+    )
+
+    # Oversized strict JSON with a plain syntax error reports JSONDecodeError, not JSONC limit.
+    bad_strict = b'{"a": 1, "b":' + b" " * (JSONC_MAX_BYTES + 64) + b"}"
+    bad = parse_structured_bytes(bad_strict, ".json")
+    assert bad.parsed is None
+    assert bad.parse_error is not None
+    assert bad.parse_error.startswith("JSONDecodeError:")
+
+
+def test_json_safe_tree_key_collision_last_entry_wins() -> None:
+    from metabrowser.builtin_plugins.structured.parser import json_safe_tree
+
+    assert json_safe_tree({1: {"nested": "first"}, "1": "second"}) == {"1": "second"}
+    assert json_safe_tree({1: "first", "1": {"nested": "second"}}) == {"1": {"nested": "second"}}
+
+
+def test_yaml_alias_dag_with_huge_hex_int_and_pretty_yaml_node_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Oversized hex integer paired with an alias DAG is refused before constructor/serialization.
+    huge_hex = "0x" + "f" * 4_000
+    doc = (
+        f"huge: {huge_hex}\n"
+        "a: &a [x, x, x, x, x]\n"
+        "b: &b [*a, *a, *a, *a, *a]\n"
+        "c: [*b, *b, *b, *b, *b]\n"
+    ).encode()
+    refused = parse_structured_bytes(doc, ".yaml", serialize=True)
+    assert refused.parsed is None
+    assert refused.pretty_yaml == ""
+    assert refused.parse_error is not None
+    assert "decimal digit limit" in refused.parse_error
+
+    # Trees above STRUCTURED_PRETTY_YAML_MAX_NODES skip canonical YAML while keeping parsed data.
+    monkeypatch.setattr(parser_mod, "STRUCTURED_PRETTY_YAML_MAX_NODES", 4)
+    large = parse_structured_bytes(b"[1, 2, 3, 4, 5]", ".json", serialize=True)
+    assert large.parse_error is None
+    assert large.parsed == [1, 2, 3, 4, 5]
+    assert large.node_count == 6
+    assert large.pretty_yaml == ""
+
+
+def test_parsed_endpoint_runs_envelope_off_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import paths_safe
+    from metabrowser.builtin_plugins import structured as structured_pkg
+    from metabrowser.plugin_loader.discovery import _try_load_plugin
+    from metabrowser.plugin_loader.static_assets import build_plugin_routes
+
+    structured_dir = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "metabrowser"
+        / "builtin_plugins"
+        / "structured"
+    )
+    paths_safe._set_root_dir(tmp_path)
+    parser_mod._PAYLOAD_CACHE.clear()
+    (tmp_path / "sample.json").write_text('{"k": [1, 2, 3]}', encoding="utf-8")
+
+    seen_threads: list[int] = []
+    handler_threads: list[int] = []
+    orig_envelope = structured_pkg._envelope
+    orig_handler = structured_pkg.parsed_handler
+
+    def wrapped_envelope(**kwargs: object) -> object:
+        seen_threads.append(threading.get_ident())
+        return orig_envelope(**kwargs)  # type: ignore[arg-type]
+
+    async def wrapped_handler(request: object) -> object:
+        handler_threads.append(threading.get_ident())
+        return await orig_handler(request)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(structured_pkg, "_envelope", wrapped_envelope)
+    monkeypatch.setattr(structured_pkg, "parsed_handler", wrapped_handler)
+
+    plugin = _try_load_plugin(structured_dir, source="builtin:test")
+    assert plugin is not None and not isinstance(plugin, str), plugin
+    with TestClient(Starlette(routes=build_plugin_routes([plugin]))) as client:
+        resp = client.get("/api/plugin/structured/parsed", params={"path": "sample.json"})
+    assert resp.status_code == 200
+    assert resp.json()["parsed"] == {"k": [1, 2, 3]}
+    assert seen_threads and handler_threads
+    assert seen_threads[0] != handler_threads[0]
+
+
+def test_count_nodes_and_depth_handles_subclasses_and_containers() -> None:
+    from collections import OrderedDict
+
+    od = OrderedDict([("a", (1, 2)), ("b", frozenset({3, 4}))])
+    assert _count_nodes_and_depth(od) == (7, 2)

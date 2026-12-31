@@ -210,6 +210,7 @@ export { refreshOutcomeSdk };
  *     churn: Readonly<{
  *       requested: boolean,
  *       state: string,
+ *       indexing: boolean,
  *       files: number | null,
  *       additions: number | null,
  *       deletions: number | null,
@@ -728,6 +729,7 @@ export function describePulseView(
     churn: Object.freeze({
       requested: PULSE_CHURN_WINDOWS.has(uiState.window),
       state: "skipped",
+      indexing: false,
       files: null,
       additions: null,
       deletions: null,
@@ -1018,13 +1020,12 @@ export function describePulseView(
   const churnState = typeof rawChurn?.state === "string" ? rawChurn.state : "skipped";
   const churnReason = typeof rawChurn?.reason === "string" ? rawChurn.reason : null;
   let churnNote = null;
-  if (churnRequested && churnState !== "ready") {
+  const churnIndexing = churnRequested && churnState !== "ready" && churnReason === "indexing";
+  if (churnRequested && churnState !== "ready" && !churnIndexing) {
     if (churnReason === "too_many_commits") {
       churnNote = "Skipped for high commit volume";
     } else if (churnReason === "history_unavailable") {
       churnNote = "Unavailable in shallow history";
-    } else if (churnReason === "indexing") {
-      churnNote = "Indexing";
     } else if (churnReason && churnReason !== "not_requested") {
       churnNote = "Unavailable";
     }
@@ -1032,6 +1033,7 @@ export function describePulseView(
   const churn = Object.freeze({
     requested: churnRequested,
     state: churnState,
+    indexing: churnIndexing,
     files:
       churnState === "ready" && typeof rawChurn?.files === "number"
         ? Math.max(0, Math.trunc(rawChurn.files))

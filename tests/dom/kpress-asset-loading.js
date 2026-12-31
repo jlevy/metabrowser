@@ -311,4 +311,121 @@ sandbox.metabrowser
       })}\n`,
     );
   })
+  .then(async () => {
+    // Verify loadKpressAssets starts stylesheets and scripts concurrently rather than
+    // waiting for each stylesheet's onload before appending scripts.
+    const concurrentAppended = [];
+    /** @type {Array<() => void>} */
+    const pendingLoads = [];
+    const concurrentParent = {
+      appendChild(element) {
+        concurrentAppended.push({
+          tagName: element.tagName,
+          href: element.href,
+          src: element.src,
+          type: element.type,
+        });
+        if (typeof element.onload === "function") {
+          pendingLoads.push(() => element.onload());
+        }
+        return element;
+      },
+    };
+    sandbox.document.head = concurrentParent;
+    sandbox.document.body = concurrentParent;
+    let settled = false;
+    const loading = sandbox.metabrowser
+      .loadKpressAssets({
+        schema_version: "kpress-asset-manifest-v2",
+        assets: [
+          {
+            id: "css/extra.css",
+            path: "css/extra.css",
+            public_url: "/kpress-static/v0.3.0/css/extra.css",
+            entry_point: true,
+            loading: "stylesheet",
+          },
+          {
+            id: "js/extra-a.js",
+            path: "js/extra-a.js",
+            public_url: "/kpress-static/v0.3.0/js/extra-a.js",
+            entry_point: true,
+            loading: "module",
+          },
+          {
+            id: "js/extra-b.js",
+            path: "js/extra-b.js",
+            public_url: "/kpress-static/v0.3.0/js/extra-b.js",
+            entry_point: true,
+            loading: "classic",
+          },
+        ],
+        import_map: {
+          "/kpress-static/js/extra-runtime.js": "/kpress-static/v0.3.0/js/extra-runtime.js",
+        },
+      })
+      .then(() => {
+        settled = true;
+      });
+    // Before any onload resolves, importmap, stylesheet, and both scripts must all be appended.
+    assert(
+      concurrentAppended.length === 4,
+      `expected 4 concurrent appends before any onload, got ${concurrentAppended.length}`,
+    );
+    assert(
+      concurrentAppended[0].type === "importmap",
+      "importmap should install before async loads",
+    );
+    assert(concurrentAppended[1].tagName === "LINK", "stylesheet should append concurrently");
+    assert(
+      concurrentAppended[2].src === "/kpress-static/v0.3.0/js/extra-a.js" &&
+        concurrentAppended[3].src === "/kpress-static/v0.3.0/js/extra-b.js",
+      "both entry-point scripts should start before stylesheet onload fires",
+    );
+    assert(!settled, "loadKpressAssets must wait for all concurrent loads to finish");
+    assert(pendingLoads.length === 3, `expected 3 pending loads, got ${pendingLoads.length}`);
+    for (const fire of pendingLoads) {
+      fire();
+    }
+    await loading;
+    assert(settled, "loadKpressAssets should resolve after all concurrent loads finish");
+
+    // Verify a throwing import map installation never launches stylesheet loads (no orphan rejections).
+    const orphanAppends = [];
+    sandbox.document.head = {
+      appendChild(element) {
+        orphanAppends.push(element);
+        if (element.type === "importmap") {
+          throw new Error("importmap rejected");
+        }
+        return element;
+      },
+    };
+    sandbox.document.body = sandbox.document.head;
+    let importMapThrew = false;
+    try {
+      await sandbox.metabrowser.loadKpressAssets({
+        schema_version: "kpress-asset-manifest-v2",
+        assets: [
+          {
+            id: "css/orphan.css",
+            path: "css/orphan.css",
+            public_url: "/kpress-static/v0.3.0/css/orphan.css",
+            entry_point: true,
+            loading: "stylesheet",
+          },
+        ],
+        import_map: {
+          "/kpress-static/js/throw-test.js": "/kpress-static/v0.3.0/js/throw-test.js",
+        },
+      });
+    } catch (err) {
+      importMapThrew = String(err?.message || err).includes("importmap rejected");
+    }
+    assert(importMapThrew, "expected throwing importmap to reject loadKpressAssets");
+    assert(
+      !orphanAppends.some((el) => el.tagName === "LINK"),
+      "stylesheet must not be launched when importmap installation throws",
+    );
+  })
   .catch((err) => fail(err?.stack ? err.stack : String(err)));

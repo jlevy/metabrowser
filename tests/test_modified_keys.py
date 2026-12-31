@@ -119,14 +119,16 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
     ),
     "static/app.js": (
         Listener(
-            "Tab from the open settings button into the body-level settings menu",
-            _GUARD,
-            checks=("tests/dom/connectivity-chrome.mjs",),
-        ),
-        Listener(
             "the reader's key ending a tooltip's focus repair, which only notes it",
             None,
             via=("endTooltipFocusRepair",),
+        ),
+    ),
+    "static/fontset-switch.js": (
+        Listener(
+            "Tab from the open settings button into the body-level settings menu",
+            _GUARD,
+            checks=("tests/dom/connectivity-chrome.mjs",),
         ),
     ),
     "static/git-panel.js": (
@@ -198,6 +200,15 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
     "static/perf.js": (
         Listener(
             "the interaction probe, which only counts inputs", None, via=("recordInteractionInput",)
+        ),
+    ),
+    "static/warmup-scheduler.js": (
+        Listener(
+            "the T4 capture keydown preemption on interactive navigation targets, which is passive",
+            _GUARD,
+            via=("onKeyDown",),
+            checks=("tests/dom/warmup-scheduler-session.js",),
+            cancels=False,
         ),
     ),
     "builtin_plugins/agents/agent-log.js": (

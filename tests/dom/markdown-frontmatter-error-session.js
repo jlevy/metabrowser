@@ -357,7 +357,7 @@ function preamble(container) {
   };
 }
 
-async function mount(answer) {
+async function mount(answer, source = note) {
   const { mountRenderedMarkdown } = await import(
     pathToFileURL(path.join(markdownDir, "rendered.js")).href
   );
@@ -372,14 +372,17 @@ async function mount(answer) {
   const container = pageDocument.createElement("div");
   const view = mountRenderedMarkdown(
     container,
-    { raw: { content: note, content_truncated: false, type: "text" } },
+    { raw: { content: source, content_truncated: false, type: "text" } },
     mbAnswering(answer),
     { workerClient },
   );
   await view.ready;
   const shown = preamble(container);
+  const headingAnchorIds = container
+    .querySelectorAll("span.metabrowser-wiki-heading[id]")
+    .map((span) => span.getAttribute("id"));
   view.dispose();
-  return shown;
+  return { headingAnchorIds, shown };
 }
 
 async function main() {
@@ -412,45 +415,75 @@ async function main() {
   }
   const transcript = {};
 
-  transcript.trusted = await mount({
+  const trustedResult = await mount({
     html: trustedHtml,
     diagnostics: [frontmatterError, otherDiagnostic],
     frontmatter_error_detail: detail,
   });
-  transcript.inert = await mount({
+  transcript.trusted = trustedResult.shown;
+  const inertResult = await mount({
     html: inertHtml,
     inert: true,
     toc: false,
     diagnostics: [frontmatterError, otherDiagnostic],
     frontmatter_error_detail: detail,
   });
-  transcript.inertOnlyFrontmatterError = await mount({
-    html: inertHtml,
-    inert: true,
-    toc: false,
-    diagnostics: [frontmatterError],
-    frontmatter_error_detail: detail,
-  });
-  transcript.inertWithoutFrontmatterError = await mount({
-    html: inertHtml,
-    inert: true,
-    toc: false,
-    diagnostics: [otherDiagnostic, stringDiagnostic],
-  });
+  transcript.inert = inertResult.shown;
+  transcript.inertOnlyFrontmatterError = (
+    await mount({
+      html: inertHtml,
+      inert: true,
+      toc: false,
+      diagnostics: [frontmatterError],
+      frontmatter_error_detail: detail,
+    })
+  ).shown;
+  transcript.inertWithoutFrontmatterError = (
+    await mount({
+      html: inertHtml,
+      inert: true,
+      toc: false,
+      diagnostics: [otherDiagnostic, stringDiagnostic],
+    })
+  ).shown;
 
   const frontMatter = note.slice(0, note.indexOf("---\n", 4) + 4);
+  const plainSent = sent.slice();
+  const wikiNote = `${note}See [[Harbor]].\n`;
+  await mount(
+    {
+      html: trustedHtml,
+      diagnostics: [frontmatterError],
+      frontmatter_error_detail: detail,
+    },
+    wikiNote,
+  );
+  const wikiSent = sent.at(-1);
   transcript.sentText = {
-    renders: sent.length,
-    frontMatterAsWritten: sent.every((text) => text.startsWith(frontMatter)),
-    headingAnchored: sent.every((text) =>
-      text.includes('# <span class="metabrowser-wiki-heading" id="obsidian-heading-Tide Tables">'),
+    renders: plainSent.length,
+    ordinaryUsesGet: plainSent.every((text) => text === undefined),
+    trustedHeadingAnchoredInDom: trustedResult.headingAnchorIds.includes(
+      "obsidian-heading-Tide Tables",
     ),
+    inertHeadingAnchoredInDom: inertResult.headingAnchorIds.length > 0,
+    wikiFrontMatterAsWritten: typeof wikiSent === "string" && wikiSent.startsWith(frontMatter),
+    wikiNoHeadingAnchorInSource:
+      typeof wikiSent === "string" && !wikiSent.includes("metabrowser-wiki-heading"),
   };
   for (const name of ["trusted", "inert"]) {
     assert(transcript[name].notices === 1, `the ${name} document shows one notice`);
     assert(!transcript[name].detailShown, `the ${name} document leaves the parser's reason out`);
   }
-  assert(transcript.sentText.frontMatterAsWritten, "the front matter is sent as written");
+  assert(transcript.sentText.ordinaryUsesGet, "ordinary Markdown renders via GET without POSTing");
+  assert(
+    transcript.sentText.trustedHeadingAnchoredInDom,
+    "trusted renders attach Obsidian heading anchors post-render in the DOM",
+  );
+  assert(
+    !transcript.sentText.inertHeadingAnchoredInDom,
+    "inert renders never attach authored Obsidian heading IDs",
+  );
+  assert(transcript.sentText.wikiFrontMatterAsWritten, "the front matter is sent as written");
   process.stdout.write(`${JSON.stringify(transcript, null, 2)}\n`);
 }
 

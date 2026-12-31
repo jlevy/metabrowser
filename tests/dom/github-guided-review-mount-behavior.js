@@ -327,7 +327,11 @@ function host({ allowlist = true } = {}) {
           },
         },
       );
-      const view = () => container.querySelector(".github-pull-guided-review");
+      const activeHost = () =>
+        [...container.querySelectorAll(".github-pull-subtab")].find(
+          (el) => el.getAttribute("data-subtab-state") === "active",
+        ) ?? container;
+      const view = () => activeHost().querySelector(".github-pull-guided-review");
       return {
         handle,
         container,
@@ -729,9 +733,8 @@ async function run() {
     assert.equal(fileOne.stands(), "folded");
 
     // Next asks for step 2 alone, and the step shown stays, its diff with it, until step 2
-    // is in hand to show in its place. Leaving the tab with that read on its way disposes
-    // the view and its diff; the read goes on for the document's keep, and its late answer
-    // paints nothing.
+    // is in hand to show in its place. Leaving the tab with that read on its way suspends
+    // the guided sibling slot while keeping the read alive for the document's keep.
     view.press("Next step");
     await settle();
     const second = first.pending()[0];
@@ -740,24 +743,32 @@ async function run() {
     steps.push(`Next with step 2 on its way: step shown ${view.shown()}`);
     view.arrive("conversation");
     await settle();
-    assert.equal(first.patches[0].disposed, true, "leaving the tab disposes the step's diff");
+    assert.equal(
+      first.patches[0].disposed,
+      false,
+      "leaving the tab suspends the guided slot rather than disposing step 1's diff",
+    );
     steps.push(
       `left for Conversation with step 2 on its way: read aborted ${second.signal.aborted}; guide ${view.guided() === null ? "gone" : "still there"}`,
     );
     second.answer?.(step(1, 2));
     await settle();
     assert.equal(view.guided(), null);
+    assert.equal(
+      first.patches[0].disposed,
+      true,
+      "step 2's arrival replaces step 1's diff in the suspended guided slot",
+    );
 
-    // Back on the tab, a view of its own is mounted again, on its overview, which the keep
-    // shows at once with the steps read before, reading none of them again.
+    // Back on the tab, the retained guided slot resumes immediately at step 2 with zero reads.
     const before = first.reads.length;
     view.arrive("guided");
     await settle();
     steps.push(`its tab again: ${view.position()}; asked ${asked(first.reads.slice(before))}`);
-    view.press("Next step");
+    view.press("Previous step");
     // A file the reader folded stays folded for the document, as the answers are kept
-    // (guide-reads.js, mb-ez0x): the guide mounted again on its tab draws step 1's file
-    // folded, and so does a step the reader leaves and comes back to; opened, it stays open.
+    // (guide-reads.js, mb-ez0x): returning to step 1 draws its file folded, and so does a
+    // step the reader leaves and comes back to; opened, it stays open.
     const kept = [`back on the tab ${fileCard(view.container).stands()}`];
     view.press("Next step");
     view.press("Previous step");

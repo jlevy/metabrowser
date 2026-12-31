@@ -78,6 +78,7 @@ function refHelpers(document) {
     createLoadingProgress: sandbox.metabrowser.createLoadingProgress,
     renderIndexProgress: sandbox.metabrowser.renderIndexProgress,
     renderInlineNotice: sandbox.metabrowser.renderInlineNotice,
+    mountInfiniteScrollSentinel: sandbox.metabrowser.mountInfiniteScrollSentinel,
     mountOperationalStatus: sandbox.metabrowser.mountOperationalStatus,
     DEFAULT_COMPACT_REF_MAX_CHARS: sandbox.metabrowser.DEFAULT_COMPACT_REF_MAX_CHARS,
     DEFAULT_COMPACT_REF_MIN_PREFIX: sandbox.metabrowser.DEFAULT_COMPACT_REF_MIN_PREFIX,

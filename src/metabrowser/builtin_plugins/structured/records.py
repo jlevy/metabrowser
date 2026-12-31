@@ -44,6 +44,7 @@ import asyncio
 import json
 import math
 import re
+import sys
 import threading
 from array import array
 from collections.abc import Hashable, Iterator, Mapping, Sequence
@@ -56,6 +57,7 @@ from metabrowser.builtin_plugins.structured import load_structured_payload
 from metabrowser.builtin_plugins.structured.parser import (
     STRUCTURED_PARSE_MAX_BYTES,
     StructuredPayload,
+    _count_nodes_and_depth,
 )
 from metabrowser.builtin_plugins.table import memory
 from metabrowser.builtin_plugins.table.memory import (
@@ -85,6 +87,7 @@ from metabrowser.plugin_api import (
     content_generation,
     integer_cell,
     real_cell,
+    register_root_callback,
     resolve_content,
     stored_cell,
     text_cell,
@@ -156,6 +159,11 @@ RECORDS_TYPE_SAMPLE_ROWS = 1000
 # it holds are estimated to hold with their sort indexes (`_Records.held_bytes`).
 RECORDS_CACHE_MAX_ENTRIES = 8
 RECORDS_CACHE_MAX_BYTES = 256 * 1024 * 1024
+
+# Bounds on discovering envelope-wrapped record lists under a top-level mapping.
+WRAPPED_TABLE_MAX_DEPTH = 2
+WRAPPED_TABLE_MAX_TABLES = 64
+WRAPPED_TABLE_MAX_SCAN_KEYS = 1024
 
 # What a parse holds, as an upper fit over the bench's shapes: `tracemalloc` measured
 # from 3.0 to 19.3 bytes a byte of JSON and 40 to 110 bytes a node (a mapping, a list,
@@ -282,25 +290,75 @@ def _valid_text(text: str) -> str:
     return text
 
 
-def _json_safe(value: Any) -> Any:
-    """A parsed value with only what JSON can carry: a value JSON has no form for (a YAML
-    date, a binary value, a non-finite number) is its text, every key is text, and a lone
-    surrogate is U+FFFD. It is written whole, so it is asked only of a value whose JSON
-    text fits a cell's bound."""
+def _int_text(value: int) -> str:
+    """Format *value* as decimal text, falling back to hex past Python's str-digit limit."""
 
-    if value is None or isinstance(value, (bool, int)):
+    limit = sys.get_int_max_str_digits()
+    if limit and value.bit_length() // 3 + 1 > limit:
+        try:
+            return str(value)
+        except ValueError:
+            return hex(value)
+    return str(value)
+
+
+def _json_safe_int(value: int) -> int | str:
+    limit = sys.get_int_max_str_digits()
+    if limit and value.bit_length() // 3 + 1 > limit:
+        try:
+            str(value)
+        except ValueError:
+            return hex(value)
+    return value
+
+
+def _json_safe_scalar(value: Any) -> Any:
+    if value is None or isinstance(value, bool):
         return value
+    if isinstance(value, int):
+        return _json_safe_int(value)
     if isinstance(value, str):
         return _valid_text(value)
     if isinstance(value, float):
         return value if math.isfinite(value) else _text_of(value)
-    if isinstance(value, Mapping):
-        mapping: Mapping[Any, Any] = value  # pyright: ignore[reportUnknownVariableType]
-        return {_valid_text(_key_text(key)): _json_safe(item) for key, item in mapping.items()}
-    if isinstance(value, list):
-        items: list[Any] = value  # pyright: ignore[reportUnknownVariableType]
-        return [_json_safe(item) for item in items]
     return _valid_text(_text_of(value))
+
+
+def _json_safe(value: Any) -> Any:
+    """Iteratively convert a parsed value to strictly JSON-safe values."""
+
+    if not isinstance(value, _CONTAINERS):
+        return _json_safe_scalar(value)
+    root_holder: list[Any] = [None]
+    stack: list[tuple[Any, Any, Any]] = [(value, root_holder, 0)]
+    while stack:
+        current, parent, slot = stack.pop()
+        if isinstance(current, Mapping):
+            out_map: dict[str, Any] = {}
+            parent[slot] = out_map
+            pending: dict[str, Any] = {}
+            mapping: Mapping[Any, Any] = current  # pyright: ignore[reportUnknownVariableType]
+            for key, item in mapping.items():
+                safe_key = _valid_text(_key_text(key))
+                if isinstance(item, _CONTAINERS):
+                    out_map[safe_key] = None
+                    pending[safe_key] = item
+                else:
+                    pending.pop(safe_key, None)
+                    out_map[safe_key] = _json_safe_scalar(item)
+            for safe_key, child in reversed(list(pending.items())):
+                stack.append((child, out_map, safe_key))
+        else:
+            items: list[Any] = current  # pyright: ignore[reportUnknownVariableType]
+            out_list: list[Any] = [None] * len(items)
+            parent[slot] = out_list
+            for idx in range(len(items) - 1, -1, -1):
+                item = items[idx]
+                if isinstance(item, _CONTAINERS):
+                    stack.append((item, out_list, idx))
+                else:
+                    out_list[idx] = _json_safe_scalar(item)
+    return root_holder[0]
 
 
 # ── A nested value's JSON text, written and counted within bounds ──
@@ -336,7 +394,8 @@ def _scalar_json(value: Any, limit: int | None = None) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int):
-        return int.__repr__(value)
+        text = _int_text(value)
+        return _json_string(text, limit) if text.startswith(("0x", "-0x")) else text
     if isinstance(value, float) and math.isfinite(value):
         return float.__repr__(value)
     if isinstance(value, str):
@@ -415,12 +474,25 @@ def _scalar_length(value: Any, known: dict[int, int]) -> int:
     return len(_scalar_json(value))
 
 
-def _json_length(value: Any, known: dict[int, int]) -> int:
+# Maximum nested nodes walked by `_json_length` once a value's length already exceeds the
+# caller's cell bound (measured 2026-12-30: 2.5M nested empty lists took 2.21 s unbounded;
+# capping at 65,536 nodes keeps cell sizing bounded under ~25 ms while still reporting
+# exact lengths for 50k-element aliased lists and all cells that fit within 64 KiB).
+_JSON_LENGTH_MAX_NODES = 65_536
+
+
+def _json_length(value: Any, known: dict[int, int], *, max_len: int | None = None) -> int | None:
     """The length of a value's JSON text, counted without writing it. *known* holds the
     lengths counted so far by object, so a value that aliases repeat is counted once
-    while the objects are alive; the caller keeps it for as long as that holds."""
+    while the objects are alive; the caller keeps it for as long as that holds.
 
-    if not isinstance(value, _CONTAINERS):
+    When *max_len* is set and the walk has already exceeded both *max_len* characters and
+    ``_JSON_LENGTH_MAX_NODES`` visited nodes, stops early and returns ``None`` so huge
+    nested structures cannot stall a page render.
+    """
+
+    vtype = type(value)
+    if vtype is not dict and vtype is not list and not isinstance(value, _CONTAINERS):
         return _scalar_length(value, known)
     found = known.get(id(value))
     if found is not None:
@@ -431,17 +503,24 @@ def _json_length(value: Any, known: dict[int, int]) -> int:
     members: list[Iterator[Any]] = []
     mappings: list[bool] = []
     totals: list[int] = []
+    visited = 0
+    grand_total = 0
     item = value
     while True:
         container: Mapping[Any, Any] | list[Any] = item
         nodes.append(container)
-        if isinstance(container, Mapping):
+        if type(container) is dict or isinstance(container, Mapping):
             members.append(iter(container.items()))
             mappings.append(True)
         else:
             members.append(iter(container))
             mappings.append(False)
-        totals.append(2 + max(len(container) - 1, 0))  # its brackets and commas
+        overhead = 2 + max(len(container) - 1, 0)  # its brackets and commas
+        totals.append(overhead)
+        grand_total += overhead
+        visited += 1
+        if max_len is not None and visited >= _JSON_LENGTH_MAX_NODES and grand_total > max_len:
+            return None
         # The next container not counted yet, closing each whose members are counted.
         while True:
             member = next(members[-1], _END)
@@ -457,17 +536,37 @@ def _json_length(value: Any, known: dict[int, int]) -> int:
                 continue
             if mappings[-1]:
                 key, child = member
-                totals[-1] += len(_json_string(_key_text(key))) + 1
+                key_len = len(_json_string(_key_text(key))) + 1
+                totals[-1] += key_len
+                grand_total += key_len
             else:
                 child = member
-            if not isinstance(child, _CONTAINERS):
-                totals[-1] += _scalar_length(child, known)
+            child_type = type(child)
+            if (
+                child_type is not dict
+                and child_type is not list
+                and not isinstance(child, _CONTAINERS)
+            ):
+                scalar_len = _scalar_length(child, known)
+                totals[-1] += scalar_len
+                grand_total += scalar_len
+                visited += 1
+                if (
+                    max_len is not None
+                    and visited >= _JSON_LENGTH_MAX_NODES
+                    and grand_total > max_len
+                ):
+                    return None
                 continue
             found = known.get(id(child))
             if found is None:
                 item = child
                 break
             totals[-1] += found
+            grand_total += found
+            visited += 1
+            if max_len is not None and visited >= _JSON_LENGTH_MAX_NODES and grand_total > max_len:
+                return None
 
 
 def _nested_text(value: Any) -> str:
@@ -489,9 +588,9 @@ def _text_of(value: Any) -> str:
             return "NaN"
         if math.isinf(value):
             return "Infinity" if value > 0 else "-Infinity"
-        return json.dumps(value)
+        return repr(value)
     if isinstance(value, int):
-        return str(value)
+        return _int_text(value)
     if isinstance(value, (date, datetime)):
         return value.isoformat()
     if isinstance(value, (bytes, bytearray)):
@@ -508,7 +607,11 @@ def _key_text(key: Any) -> str:
 
     if isinstance(key, str):
         return key
-    if key is None or isinstance(key, (bool, int, float)):
+    if key is None or isinstance(key, bool):
+        return json.dumps(key)
+    if isinstance(key, int):
+        return _int_text(key)
+    if isinstance(key, float):
         return json.dumps(key) if not _is_nan(key) else "NaN"
     return _text_of(key)
 
@@ -554,6 +657,7 @@ class _Records:
     rows_cut: bool
     fields_cut: bool
     parsed_bytes: int
+    table: str = ""
     sort_indexes: dict[str, array[int]] = field(default_factory=dict[str, array[int]])
     lock: threading.Lock = field(default_factory=threading.Lock)
     _schema: TableSchema | None = None
@@ -595,7 +699,7 @@ class _Records:
 
     def text(self, index: int, column: int) -> str | None:
         value = self.raw(index, column)
-        return None if value is _ABSENT or value is None else _text_of(value)
+        return None if value is _ABSENT or value is None or _is_nan(value) else _text_of(value)
 
     def operand_key(self, column: int, raw: str) -> SortKey:
         found = self.columns[column]
@@ -684,7 +788,12 @@ def _bound(max_chars: int | None, max_bytes: int | None) -> int | None:
 
 
 def _shown(
-    text: str, *, max_chars: int | None, max_bytes: int | None, length: int | None = None
+    text: str,
+    *,
+    max_chars: int | None,
+    max_bytes: int | None,
+    length: int | None = None,
+    omit_length: bool = False,
 ) -> Cell:
     """Text as a cell, cut at the bound, where *text* may be only the start of a value
     *length* characters long. A lone surrogate is shown as U+FFFD and the cell marked
@@ -696,10 +805,10 @@ def _shown(
     valid = _valid_text(start)
     cell = text_cell(valid, max_chars=max_chars, max_bytes=max_bytes)
     shown: str = cell if isinstance(cell, str) else cell["text"]
-    if valid is start and len(shown) == whole:
+    if valid is start and len(shown) == whole and not omit_length:
         return shown
     envelope: dict[str, Any] = {"text": shown}
-    if len(shown) != whole:
+    if not omit_length and len(shown) != whole:
         envelope["length"] = whole
     if valid is not start:
         envelope["invalid_utf8"] = True
@@ -713,19 +822,25 @@ def _nested_cell(
     text cut there otherwise. It is counted, not written, to learn whether it fits, and
     written only as far as the bound."""
 
-    length = _json_length(value, known)
     bound = _bound(max_chars, max_bytes)
-    fits = bound is None or length <= bound
-    if fits and max_bytes is not None and 4 * length > max_bytes:
+    length = _json_length(value, known, max_len=bound)
+    fits = length is not None and (bound is None or length <= bound)
+    if fits and length is not None and max_bytes is not None and 4 * length > max_bytes:
         text = _json_text(value, length)
         fits = len(text.encode("utf-8", errors="surrogatepass")) <= max_bytes
     if fits:
         return {"json": _json_safe(value)}
+    limit = (
+        bound
+        if bound is not None
+        else (length if length is not None else RECORDS_NESTED_READ_CHARS)
+    )
     return _shown(
-        _json_text(value, bound if bound is not None else length),
+        _json_text(value, limit),
         max_chars=max_chars,
         max_bytes=max_bytes,
         length=length,
+        omit_length=length is None,
     )
 
 
@@ -823,7 +938,125 @@ def _describe(value: Any) -> str:
     return _TOP_LEVEL.get(_value_type(value) or "", "a value")
 
 
-def build_records(payload: StructuredPayload, generation: str) -> _Records:
+def encode_json_pointer(segments: Sequence[str]) -> str:
+    """Encode *segments* as an RFC 6901 JSON Pointer (``~`` -> ``~0``, ``/`` -> ``~1``)."""
+    return "".join("/" + segment.replace("~", "~0").replace("/", "~1") for segment in segments)
+
+
+def decode_json_pointer(pointer: str) -> tuple[str, ...] | None:
+    """Decode a non-empty RFC 6901 JSON Pointer into path segments, or None if invalid."""
+    if not pointer or not pointer.startswith("/"):
+        return None
+    parts = pointer[1:].split("/")
+    out: list[str] = []
+    for part in parts:
+        idx = 0
+        chars: list[str] = []
+        while idx < len(part):
+            if part[idx] == "~":
+                if idx + 1 >= len(part) or part[idx + 1] not in ("0", "1"):
+                    return None
+                chars.append("~" if part[idx + 1] == "0" else "/")
+                idx += 2
+            else:
+                chars.append(part[idx])
+                idx += 1
+        out.append("".join(chars))
+    return tuple(out)
+
+
+@dataclass(frozen=True, slots=True)
+class _WrappedTable:
+    pointer: str
+    label: str
+    rows: list[Any]
+
+
+def _is_wrapped_list(value: Any) -> bool:
+    """Whether *value* is a non-empty list whose items are all non-empty mappings."""
+    if type(value) is not list and not isinstance(value, list):
+        return False
+    if not value:
+        return False
+    items: list[Any] = value  # pyright: ignore[reportUnknownVariableType]
+    for item in items:
+        if type(item) is dict:
+            if not item:
+                return False
+        elif not isinstance(item, Mapping) or len(item) < 1:  # pyright: ignore[reportUnknownArgumentType]
+            return False
+    return True
+
+
+def _wrapped_label(segments: Sequence[str]) -> str:
+    return " / ".join(_valid_text(seg) if seg else '""' for seg in segments)
+
+
+def _is_valid_utf8_key(key: Any) -> bool:
+    return isinstance(key, str) and _valid_text(key) is key
+
+
+def discover_wrapped_tables(root: Mapping[Any, Any]) -> tuple[_WrappedTable, ...]:
+    """Discover homogeneous non-empty arrays of mappings nested 1-2 levels under *root*."""
+    found: list[_WrappedTable] = []
+    scanned = 0
+    for key1, child1 in root.items():
+        if scanned >= WRAPPED_TABLE_MAX_SCAN_KEYS or len(found) >= WRAPPED_TABLE_MAX_TABLES:
+            break
+        scanned += 1
+        if not _is_valid_utf8_key(key1):
+            continue
+        if _is_wrapped_list(child1):
+            found.append(
+                _WrappedTable(
+                    pointer=encode_json_pointer((key1,)),
+                    label=_wrapped_label((key1,)),
+                    rows=child1,
+                )
+            )
+            continue
+        if isinstance(child1, Mapping):
+            nested: Mapping[Any, Any] = child1  # pyright: ignore[reportUnknownVariableType]
+            for key2, child2 in nested.items():
+                if scanned >= WRAPPED_TABLE_MAX_SCAN_KEYS or len(found) >= WRAPPED_TABLE_MAX_TABLES:
+                    break
+                scanned += 1
+                if not _is_valid_utf8_key(key2):
+                    continue
+                if _is_wrapped_list(child2):
+                    found.append(
+                        _WrappedTable(
+                            pointer=encode_json_pointer((key1, key2)),
+                            label=_wrapped_label((key1, key2)),
+                            rows=child2,
+                        )
+                    )
+    return tuple(found)
+
+
+def _resolve_wrapped_list(root: Mapping[Any, Any], pointer: str) -> list[Any] | None:
+    segments = decode_json_pointer(pointer)
+    if segments is None or not (1 <= len(segments) <= WRAPPED_TABLE_MAX_DEPTH):
+        return None
+    current: Any = root
+    for segment in segments:
+        if not _is_valid_utf8_key(segment):
+            return None
+        if type(current) is dict:
+            if segment not in current:
+                return None
+            current = current[segment]
+        elif isinstance(current, Mapping):
+            mapping: Mapping[Any, Any] = current  # pyright: ignore[reportUnknownVariableType]
+            if segment not in mapping:
+                return None
+            current = mapping[segment]
+        else:
+            return None
+    return current if _is_wrapped_list(current) else None
+
+
+def build_records(payload: StructuredPayload, generation: str, *, table: str = "") -> _Records:
     """The table a parse holds, or a refusal saying why it holds none."""
 
     if payload.truncated:
@@ -833,12 +1066,28 @@ def build_records(payload: StructuredPayload, generation: str) -> _Records:
             f"{STRUCTURED_PARSE_MAX_BYTES / 2**20:g} MiB of structured data read at once, "
             "so its records are not read.",
         )
+    if payload.depth_exceeded:
+        raise SourceUnreadableError(
+            _TOO_DEEP,
+            **({"detail": payload.parse_error} if payload.parse_error else {}),
+        )
     if payload.parse_error is not None:
         raise SourceUnreadableError("This file could not be parsed.", detail=payload.parse_error)
     parsed = payload.parsed
-    if not isinstance(parsed, list):
-        raise _not_records(f"its top level is {_describe(parsed)}, not a list")
-    items: list[Any] = parsed  # pyright: ignore[reportUnknownVariableType]
+    if table:
+        if not isinstance(parsed, Mapping):
+            raise TableNotFoundError(
+                f"a record list is one table and has no table {table!r}", table=table
+            )
+        mapping_root: Mapping[Any, Any] = parsed  # pyright: ignore[reportUnknownVariableType]
+        wrapped = _resolve_wrapped_list(mapping_root, table)
+        if wrapped is None:
+            raise TableNotFoundError(f"no wrapped record table {table!r}", table=table)
+        items: list[Any] = wrapped
+    else:
+        if not isinstance(parsed, list):
+            raise _not_records(f"its top level is {_describe(parsed)}, not a list")
+        items = parsed  # pyright: ignore[reportUnknownVariableType]
     rows: list[Mapping[Hashable, Any]] = []
     keys: dict[Hashable, None] = {}
     cells = 0
@@ -871,6 +1120,24 @@ def build_records(payload: StructuredPayload, generation: str) -> _Records:
         )
         for key, name in zip(ordered, _field_names(ordered), strict=True)
     )
+    full_bytes = (
+        payload.source_bytes * _HELD_BYTES_PER_SOURCE_BYTE
+        + min(payload.node_count, payload.source_bytes) * _HELD_BYTES_PER_NODE
+    )
+    if table:
+        # Bill each wrapped table by its own slice footprint (proportional to its nodes
+        # inside the shared outer parse) so opening several tables from one envelope does
+        # not thrash RECORDS_CACHE while still accounting heavy slices honestly.
+        slice_nodes, _ = _count_nodes_and_depth(rows)
+        proportional = (
+            (full_bytes * slice_nodes) // max(1, payload.node_count) if payload.node_count else 0
+        )
+        floor_bytes = len(rows) * 128 + cells * 32
+        parsed_bytes = (
+            max(1, min(full_bytes, max(floor_bytes, proportional))) if full_bytes else floor_bytes
+        )
+    else:
+        parsed_bytes = full_bytes
     return _Records(
         generation=generation,
         columns=columns,
@@ -879,8 +1146,8 @@ def build_records(payload: StructuredPayload, generation: str) -> _Records:
         fields_cut=fields_cut,
         # The parse's walk counts a node once per alias to it, but each object it holds
         # took at least one of the file's bytes.
-        parsed_bytes=payload.source_bytes * _HELD_BYTES_PER_SOURCE_BYTE
-        + min(payload.node_count, payload.source_bytes) * _HELD_BYTES_PER_NODE,
+        parsed_bytes=parsed_bytes,
+        table=table,
     )
 
 
@@ -905,7 +1172,7 @@ def _schema(records: _Records) -> TableSchema:
             )
         )
     return TableSchema(
-        table="",
+        table=records.table,
         fields=tuple(fields),
         key=(),
         default_columns=tuple(column.name for column in records.columns),
@@ -934,6 +1201,7 @@ class _Refusal:
 RECORDS_CACHE: MemoryCache[_Records | _Refusal] = MemoryCache(
     max_entries=lambda: RECORDS_CACHE_MAX_ENTRIES, max_bytes=lambda: RECORDS_CACHE_MAX_BYTES
 )
+register_root_callback(RECORDS_CACHE.clear)
 
 
 class RecordListSource:
@@ -971,7 +1239,7 @@ class RecordListSource:
             raise RuntimeError("RecordListSource reads block; call them off the event loop")
         return asyncio.run_coroutine_threadsafe(load(), self._handle.loop).result()
 
-    def _build(self, generation: str) -> _Records | _Refusal:
+    def _build(self, generation: str, table: str) -> _Records | _Refusal:
         """The table of the file's parse, or the refusal that is its answer for this
         generation. A file that cannot be read now is not an answer to remember."""
 
@@ -980,7 +1248,7 @@ class RecordListSource:
         except RecursionError:
             return _Refusal(generation=generation, reason=_TOO_DEEP)
         try:
-            return build_records(payload, generation)
+            return build_records(payload, generation, table=table)
         except SourceUnreadableError as exc:
             detail = exc.details.get("detail")
             return _Refusal(
@@ -989,10 +1257,12 @@ class RecordListSource:
                 detail=detail if isinstance(detail, str) else "",
             )
 
-    def _records(self) -> _Records:
+    def _records(self, table: str) -> _Records:
         generation = self.generation()
         found = RECORDS_CACHE.load(
-            self._handle.ref.identity, generation, lambda: self._build(generation)
+            (self._handle.ref.identity, table),
+            generation,
+            lambda: self._build(generation, table),
         )
         if isinstance(found, _Refusal):
             raise SourceUnreadableError(
@@ -1000,23 +1270,38 @@ class RecordListSource:
             )
         return found
 
-    @staticmethod
-    def _require_table(table: str) -> None:
-        if table:
-            raise TableNotFoundError(
-                f"a record list is one table and has no table {table!r}", table=table
-            )
-
     def tables(self) -> Sequence[TableInfo]:
-        return (TableInfo(id="", label=self._handle.name, group="tables", keyed=False),)
+        default = (TableInfo(id="", label=self._handle.name, group="tables", keyed=False),)
+        try:
+            payload = self._payload()
+        except (RecursionError, SourceUnreadableError):
+            return default
+        if (
+            payload.truncated
+            or payload.parse_error is not None
+            or not isinstance(payload.parsed, Mapping)
+        ):
+            return default
+        mapping_root: Mapping[Any, Any] = payload.parsed  # pyright: ignore[reportUnknownVariableType]
+        wrapped = discover_wrapped_tables(mapping_root)
+        if not wrapped:
+            return default
+        return tuple(
+            TableInfo(
+                id=entry.pointer,
+                label=entry.label,
+                group="tables",
+                keyed=False,
+                estimate=len(entry.rows),
+            )
+            for entry in wrapped
+        )
 
     def schema(self, table: str) -> TableSchema:
-        self._require_table(table)
-        return self._records().schema()
+        return self._records(table).schema()
 
     def rows(self, table: str, query: TableQuery, budget: Budget) -> TablePage:
-        self._require_table(table)
-        records = self._records()
+        records = self._records(table)
         indexes = len(records.sort_indexes)
         page = memory.page(records, query, budget)
         if len(records.sort_indexes) != indexes:
@@ -1024,8 +1309,7 @@ class RecordListSource:
         return page
 
     def record(self, table: str, key: str, budget: Budget) -> TableRecord:
-        self._require_table(table)
-        records = self._records()
+        records = self._records(table)
         index = memory.row_index(records, key)
         return TableRecord(
             key=key,
@@ -1037,8 +1321,7 @@ class RecordListSource:
         )
 
     def card(self, table: str, key: str, budget: Budget) -> TableCard:
-        self._require_table(table)
-        records = self._records()
+        records = self._records(table)
         index = memory.row_index(records, key)
         names = records.schema().default_columns[: TABLE_CARD_MAX_FIELDS + 1]
         cells = records.cells(index, names, max_chars=TABLE_CELL_PREVIEW_CHARS)
@@ -1060,7 +1343,13 @@ __all__ = [
     "RECORDS_MAX_FIELDS",
     "RECORDS_MAX_ROWS",
     "RECORDS_TYPE_SAMPLE_ROWS",
+    "WRAPPED_TABLE_MAX_DEPTH",
+    "WRAPPED_TABLE_MAX_SCAN_KEYS",
+    "WRAPPED_TABLE_MAX_TABLES",
     "RecordListSource",
     "adapter",
     "build_records",
+    "decode_json_pointer",
+    "discover_wrapped_tables",
+    "encode_json_pointer",
 ]

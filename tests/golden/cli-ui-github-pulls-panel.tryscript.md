@@ -383,7 +383,8 @@ $ node tests/dom/github-pulls-panel-session.js
           "refreshing": true
         },
         "progress": {
-          "count": null
+          "count": null,
+          "fetched": null
         },
         "live": "Pull requests of octo/demo: 6,000 pull requests",
         "rowsHeld": 500,
@@ -779,6 +780,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
     "author": "ghost",
     "avatar": null,
     "updatedAt": "2026-09-17T12:00:00Z",
+    "commentsCount": 0,
     "meta": "ghost · #7",
     "head": null
   },

@@ -110,10 +110,35 @@ class HierarchicalGitIgnore:
         self._lock = Lock()
         # Directory (relative to root, "" for root) -> its parsed .gitignore.
         self._specs: dict[str, GitIgnoreSpec | None] = {}
+        # Directory -> stat signature (mtime_ns, ctime_ns, size) of its .gitignore when loaded.
+        self._spec_stats: dict[str, tuple[int, int, int] | None] = {}
         # Directory -> the (directory, spec) chain governing paths inside it.
         self._chains: dict[str, tuple[tuple[str, GitIgnoreSpec], ...]] = {}
         # Directory -> whether the directory itself is ignored.
         self._directory_verdicts: dict[str, bool] = {}
+
+    @staticmethod
+    def _stat_sig(path: Path) -> tuple[int, int, int] | None:
+        try:
+            st = path.stat()
+            return (st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+        except OSError:
+            return None
+
+    def prime_root(self) -> None:
+        """Load the root ``.gitignore`` signature up front so ``is_fresh()`` tracks root edits."""
+        with self._lock:
+            self._spec("")
+
+    def is_fresh(self) -> bool:
+        """Return True when every ``.gitignore`` read so far still matches its stat signature."""
+        with self._lock:
+            items = list(self._spec_stats.items())
+        for directory, saved in items:
+            path = self._root / directory / ".gitignore" if directory else self._root / ".gitignore"
+            if self._stat_sig(path) != saved:
+                return False
+        return True
 
     def __call__(self, path: str | Path, *, is_dir: bool = False) -> bool:
         rel = str(path).replace(os.sep, "/").strip("/")
@@ -181,6 +206,7 @@ class HierarchicalGitIgnore:
         if directory in self._specs:
             return self._specs[directory]
         path = self._root / directory / ".gitignore" if directory else self._root / ".gitignore"
+        self._spec_stats[directory] = self._stat_sig(path)
         spec: GitIgnoreSpec | None = None
         try:
             with open(path, encoding="utf-8", errors="surrogateescape") as f:

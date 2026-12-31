@@ -17,7 +17,7 @@ You need a Mac on the macOS release that `Package.swift` declares in `platforms`
 an Xcode whose Swift meets its `swift-tools-version`, and a `metab` the app accepts:
 `MetabRequirement.minimumRelease` in `Sources/ShellCore/Setup/MetabVersion.swift` is the
 oldest. For development, `make install` at the repository root builds `.venv/bin/metab`.
-Select it in Settings > Setup > Choose metab… or launch the app with
+Select it in Settings > CLI Setup > Choose metab… or launch the app with
 `open --env METABROWSER_METAB=…`. A CLI installed from PyPI works when it meets the same
 minimum. [Installation](../../docs/guide-installation.md) covers both routes.
 
@@ -320,22 +320,24 @@ KEYCHAIN=~/Library/Keychains/metabrowser-release.keychain-db
   Check: with the keychain unlocked, `ONLINE=1 make macos-signing-check` gets an answer
   from `notarytool history`.
 
-- **O4. CI signing, before the first release CI builds (Owner).** A second Developer ID
-  Application certificate, from a signing request made outside the release keychain, and
-  a second team API key, both for CI only, so each can be revoked alone.
-  The `macos-release` environment, with the owner as its required reviewer, self-review
-  allowed, “Allow administrators to bypass configured protection rules” off, and
-  deployments limited to tags matching `macos-v*`. Environment secrets, never repository
-  secrets, for the CI certificate’s base64 `.p12`, its password, its identity name, the
-  CI key’s `.p8` contents, its key ID, and the issuer ID. Then the CI identity, the
-  exported `.p12`, and the downloaded `.p8` are deleted from the Mac.
-  The release workflow that uses them is `.github/workflows/macos-release.yml`
+- **O4. CI signing, before the first notarized CI release (Owner).** A second Developer
+  ID Application certificate, from a signing request made outside the release keychain,
+  and a second team API key, both for CI only, so each can be revoked alone.
+  The `macos-release` environment is configured with the owner as its required reviewer,
+  self-review allowed, “Allow administrators to bypass configured protection rules” off,
+  and deployments limited to tags matching `macos-v*`. Add the six environment secrets
+  (never repository secrets): `MACOS_SIGN_IDENTITY`, `MACOS_CERT_P12_BASE64`,
+  `MACOS_CERT_P12_PASSWORD`, `APPLE_API_KEY_P8` (raw PEM contents, not base64),
+  `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER` (required for a team key; omit for an
+  individual key). Then delete the CI identity, the exported `.p12`, and the downloaded
+  `.p8` from the Mac. The release workflow that uses them is
+  `.github/workflows/macos-release.yml`
   ([CI Releases](#ci-releases-githubworkflowsmacos-releaseyml)).
 
-- **O5. Repository settings, before 0.1.0 is published (Owner):** immutable releases on;
-  a tag ruleset that stops `v*` and `macos-v*` tags being moved or deleted; and,
-  optionally, the policy that requires actions pinned to a full-length commit SHA.
-  `make macos-check-release` refuses a published release that is not immutable.
+- **O5. Repository settings (Owner, enabled):** immutable releases on; an active tag
+  ruleset that stops `v*` and `macos-v*` tags being moved or deleted; and the policy
+  that requires actions pinned to a full-length commit SHA. `make macos-check-release`
+  refuses a published release that is not immutable.
 
 - **O6. The tap and the cask (Owner),** after the alpha’s first round of feedback, not
   with 0.1.0: a personal tap repository, whose `Casks/` takes each release’s
@@ -522,31 +524,34 @@ Pushing or creating a `macos-v*` tag on GitHub triggers
    `apps/macos/scripts/ci-keychain.sh cleanup`. Signing and notarization are controlled
    explicitly by `MACOS_RELEASE_SIGNING_MODE` in the workflow (never inferred and never
    silently falling back):
-   - **`unsigned-alpha`** (used for `0.1.0` end-to-end pipeline verification): stubs out
-     Apple signing/notarization by running `scripts/release.sh` with `NOTARIZE=0` (ad
-     hoc signed DMG + `.sha256`), and records the stubbed status in the job summary.
-   - **`notarized`** (for `0.2.0`+ once O4 is configured): uses `scripts/ci-keychain.sh`
-     to import the CI Developer ID `.p12`, committed G2 intermediate, and App Store
-     Connect API key into an ephemeral keychain in `RUNNER_TEMP`, runs
-     `scripts/release.sh` with `NOTARIZE=1`, and uploads notary logs as workflow
-     artifacts.
+   - **`unsigned-alpha`** (used for `0.1.0` and `0.2.0` alpha pipeline verification):
+     stubs out Apple signing/notarization by running `scripts/release.sh` with
+     `NOTARIZE=0` (ad hoc signed DMG + `.sha256`), and records the stubbed status in the
+     job summary.
+   - **`notarized`** (for `0.3.0`+ once O4’s six secrets are configured): uses
+     `scripts/ci-keychain.sh` to import the CI Developer ID `.p12`, committed G2
+     intermediate, and raw PEM App Store Connect API key into an ephemeral keychain in
+     `RUNNER_TEMP` with no idle auto-lock (`SIGN_KEYCHAIN_EPHEMERAL=1`, so slow
+     notarizations cannot lock the keychain mid-job), runs `scripts/release.sh` with
+     `NOTARIZE=1` and `ONLINE=1` (failing fast on bad API credentials before compiling
+     Swift), and uploads notary logs as workflow artifacts.
 3. **`draft`** holds no Apple secrets, verifies the downloaded artifact checksum,
    generates a GitHub build provenance attestation with
    `actions/attest-build-provenance`, and creates the draft GitHub release with
    `--draft --verify-tag --latest=false` (plus `--prerelease` for `0.x` or
    `unsigned-alpha`).
 
-To verify an unnotarized alpha draft or release from CI, run
-`make macos-check-release TAG=macos-vX.Y.Z BUILT=ci ALLOW_UNNOTARIZED_ALPHA=1` (which
-checks assets, SHA-256, GitHub digests, `gh attestation verify` build provenance, and
-DMG integrity while noting that Developer ID signing and notarization are skipped;
-strict `NOTARIZE=1` with `EXPECTED_TEAM_ID` remains the default for notarized releases).
+To verify a notarized CI draft or published release, run
+`make macos-check-release TAG=macos-vX.Y.Z BUILT=ci EXPECTED_TEAM_ID=TEAMID`. For
+historical unnotarized alpha releases (`0.1.0` and `0.2.0`), pass
+`ALLOW_UNNOTARIZED_ALPHA=1` (which checks assets, SHA-256, GitHub digests,
+`gh attestation verify` build provenance, and DMG integrity while noting that Developer
+ID signing and notarization were skipped).
 
-To enable notarization in the next minor release:
-1. Complete Owner Setup O4 (`macos-release` environment with required reviewer and Apple
-   secrets) and O5 (immutable releases + tag ruleset).
-2. Flip `MACOS_RELEASE_SIGNING_MODE` from `unsigned-alpha` to `notarized` in
-   `.github/workflows/macos-release.yml` and bump `apps/macos/VERSION` (e.g. `0.2.0`).
+`MACOS_RELEASE_SIGNING_MODE` is set to `notarized` in
+`.github/workflows/macos-release.yml` for `0.3.0` and later releases; credential-free
+rehearsals continue to run with `unsigned-alpha` in
+`.github/workflows/macos-release-rehearsal.yml`.
 
 What a downloader of a signed release meets, from Gatekeeper’s first check to the
 privacy prompts, is in [the user guide](../../docs/guide-macos-app.md).
@@ -590,7 +595,8 @@ which this one does not repeat.
 ### Release Notes
 
 Keep one approved note per app release under `apps/macos/release-notes/`, named by the
-app version: [0.2.0](release-notes/0.2.0.md), [0.1.0](release-notes/0.1.0.md).
+app version: [0.3.0](release-notes/0.3.0.md), [0.2.0](release-notes/0.2.0.md),
+[0.1.0](release-notes/0.1.0.md).
 
 Review the [native fragments](changelog.d/README.md) and the delta from the previous
 `macos-v` tag. State the app’s OS and hardware requirements and the CLI version it

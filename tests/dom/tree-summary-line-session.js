@@ -285,10 +285,22 @@ const live = {
 for (const [name, state] of Object.entries(states)) {
   check(`${name}: a metadata line`, state.classes.split(" ").includes("nav-metadata"));
   check(
-    `${name}: never the tree rows' chips`,
-    !/class="(count|size) (count|size)-/.test(state.html),
+    `${name}: counts never use the tree rows' count chips`,
+    !/class="count count-/.test(state.html),
   );
 }
+check(
+  "small byte totals use .size and large (>1 MB) byte totals use .size.size-large",
+  states["the split, nothing ignored"].html.includes(
+    '<span class="size"><span class="summary-number">38 B</span></span>',
+  ) &&
+    states["the split, with ignored files"].html.includes(
+      '<span class="size size-large"><span class="summary-number">394.6 MB</span></span>',
+    ) &&
+    states["the split, with ignored files"].html.includes(
+      '<span class="size size-large"><span class="summary-number">9.4 GB</span></span>',
+    ),
+);
 check("pending: two figures pending", states["first paint, before any count"].pending === 2);
 check(
   "a line not asked to hold the ignored line holds none",
@@ -345,14 +357,13 @@ check(
 check(
   "the split's tracked line has its whole phrase as its tooltip",
   states["the split, with ignored files"].html.includes(
-    'class="tree-summary-line" data-tip-text="12,797 files (394.6 MB)"',
+    'class="tree-summary-line" data-tip-text="12,797 files 394.6 MB"',
   ),
 );
 check(
   "the split's ignored line has its whole phrase as its tooltip",
-  states["the split, with ignored files"].html.includes(
-    'data-tip-text="+ 248,189 ignored (9.4 GB)"',
-  ) && states["the split, with ignored files"].reads.includes("+ 248,189 ignored (9.4 GB)"),
+  states["the split, with ignored files"].html.includes('data-tip-text="248,189 ignored 9.4 GB"') &&
+    states["the split, with ignored files"].reads.includes("248,189 ignored 9.4 GB"),
 );
 check(
   "the root's totals are the split the server's pass counts",
@@ -368,8 +379,8 @@ check(
 );
 check(
   "the fallback and the split say the figure in the same words",
-  states["counted, before the split arrives"].reads.startsWith("12,797 files (394.6 MB)") &&
-    states["the split, with ignored files"].reads.startsWith("12,797 files (394.6 MB)"),
+  states["counted, before the split arrives"].reads.startsWith("12,797 files 394.6 MB") &&
+    states["the split, with ignored files"].reads.startsWith("12,797 files 394.6 MB"),
 );
 check("a Git pin states no size", states["a Git pin, which has no sizes"].reads === "4 files");
 // Every figure is a bold number, with its unit, and no word is.
@@ -382,9 +393,9 @@ check(
     JSON.stringify(["12,797", "394.6 MB", "248,189", "9.4 GB"]),
 );
 check(
-  "a live figure is a bold number",
+  "a live figure is a bold number (with standard .size styling on byte totals)",
   live["count known"] === '<span class="summary-number">1</span> file' &&
-    live["size known"] === '(<span class="summary-number">1.5 KB</span>)',
+    live["size known"] === '<span class="size"><span class="summary-number">1.5 KB</span></span>',
 );
 
 if (failures.length > 0) {

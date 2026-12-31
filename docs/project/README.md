@@ -51,8 +51,12 @@ status.
   end-to-end map of the configuration, state, and cache roots, file formats, SQLite
   schemas, entity relationships, async refresh flows, locking layers, and rebuildability
   contracts
-- [Repository cache](architecture/arch-repository-cache.md): layout, identity, record
-  contracts, locks, and the sweep
+- [SQLite architecture](architecture/arch-sqlite.md): taxonomy of external read-only
+  SQLite readers and internal `LOCAL_SQLITE_POOL` WAL caches, separate-database rules,
+  hardened WAL and schema admission contracts, `DirLock` recovery, large-payload
+  separation, and network-filesystem safety
+- [Repository stores and cache layout](architecture/arch-repository-stores.md): layout,
+  identity, record contracts, locks, and the sweep
 - [Mirror acquisition and refresh](architecture/arch-mirror-acquisition-and-refresh.md):
   transports, credentials, the lending checkout, and refresh cadence
 - [Plugin system](architecture/arch-plugin-system.md): manifests, discovery,
@@ -101,6 +105,41 @@ status.
 
 Implementation, review, and measurement work currently tracked.
 
+- [macOS first-run CLI setup, five-tab Settings redesign, and bidirectional compatibility](specs/active/plan-2026-12-30-macos-first-run-and-settings-redesign.md):
+  non-modal startup CLI setup prompt for missing or outdated `metab`, five-tab Settings
+  redesign (**CLI Setup**, **General**, **Folders**, **Plugins**, **Check Setup**) with
+  Astral `uv` guidance, copyable `uv tool install metabrowser@latest` and agent-ready
+  instructions, symmetric CLI-to-app `MINIMUM_MACOS_APP_VERSION` checks in `metab open`
+  and `metab doctor`, and aligned `README.md` and installation docs
+- [Unified SQLite architecture, NFS safety, and cache parity](specs/active/plan-2026-12-30-sqlite-architecture-and-nfs-safety.md):
+  three-phase plan establishing `docs/project/architecture/arch-sqlite.md` and a
+  `LOCAL_SQLITE_POOL` structural boundary gate (Phase 0), OS mount-locality detection,
+  NFS cache relocation, and `~/.config` `DirLock` (`mb-9jfz`, Phase 1), and full
+  `LOCAL_SQLITE_POOL` parity for SoftSchema’s normalized SQLite cache (`mb-jv7n`, Phase
+  2\)
+- [Standalone table platform and SoftSchema layering overhaul](specs/active/plan-2026-12-30-table-and-softschema-overhaul.md):
+  bottom-to-top audit and four-phase plan separating Metabrowser’s standalone tabular
+  platform (`table`, `delimited`, `structured`, new `jsonl`, `sqlite`, `fsqlite`) from
+  the optional `softschema` layer on top—fixing verified table-engine, live-refresh, and
+  UI bugs, adding JSONL and envelope-wrapped YAML/JSON record-list tables, fixing
+  false-positive and false-negative SoftSchema folder offers (plain `schemas/`,
+  `x-softschema`, descendant cache pollution, gitignored trees, sharded directories),
+  improving schema projection and cross-table references, and delivering durable staged
+  indexing and bounded continuous-scroll paging
+- [FDU-backed code analysis plugin and folder tab seams](specs/active/plan-2026-12-29-fdu-code-analysis-extension.md):
+  zero-dependency built-in `code-analysis` plugin shelling out to `fdu >= 0.8.0` for a
+  **Code** folder tab with measured source-line totals and coverage, a language table, a
+  breakdown by folder, and a **Show ignored** checkbox.
+  Full report and graph APIs remain available through the CLI. Includes automated plugin
+  availability checks (`availability`), shared CLI tool status and `metab doctor`
+  infrastructure, and thin native macOS Settings and Check Setup surfacing.
+  Visualizations, expanded report tables, and an Overview mini-section are follow-ups.
+- [Fontsets, Uniform Local Font Cache, and `metab font` CLI](specs/active/plan-2026-12-28-font-themes-and-cache.md):
+  active plan under epic `mb-jhr5` (`mb-moo3`) for declarative `Fontset/v1` YAML themes
+  (`KPress`, `Hyperlegible`, `Noto`, `Public`, `Hanken`, `System`) with role
+  glyph/numeral overrides, a content-addressed local `.woff2` cache with live-editable
+  cached manifests, `metab font` CLI management, dynamic `/api/fonts/*` serving, macOS
+  setup warmup, and Playground round-trip
 - [Design system playground](specs/active/plan-2026-12-28-design-system-playground.md):
   active plan under epic `mb-moo3` (`mb-hnnf`) for a dev-only Starlette workbench under
   `devtools/design_playground/` reusing Metabrowser’s live server routes, KPress
@@ -113,17 +152,6 @@ Implementation, review, and measurement work currently tracked.
   inline and block optical x-height scaling via `font-size-adjust` across any monospace
   face, and keeping the `Clean` monospace face decision (`mb-yw7h` Q5) decoupled for
   evaluation in the Design System Playground
-- [Optical vertical alignment and View on GitHub button polish](specs/active/plan-2026-12-28-optical-vertical-alignment-and-github-button.md):
-  draft plan under `mb-fs7w` establishing one Chrome-measured optical centerline
-  contract (`icon ink == text x-height == container midpoint`) across headers, buttons,
-  chips, tabs, badges, menus, and outside-button inline icons, raising
-  `.counterpart-open` to full primary ink (`--text`), centering nine off-center SVG
-  `viewBox` origins, and fixing `issue-page.js` header placement
-- [Pulls and Issues overview page navigation and parity](specs/active/plan-2026-12-28-pulls-and-issues-overview-pages.md):
-  draft plan (`mb-g06n`) for symmetric `/pulls` and `/issues` overview landing,
-  active-tab return from detail pages, shared `.view-header-eyebrow` breadcrumbs and `U`
-  parent navigation, sidebar and overview filter synchronization, Issues sidebar reveal
-  parity, and macOS history label alignment
 - [Cache format isolation and seamless refetch](specs/active/plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md):
   active plan under epic `mb-x0ay` (implementation `mb-9oao`; spec `mb-3wyd` and loading
   audit `mb-bpx2` closed) giving each GitHub provider format its own directory named by
@@ -190,9 +218,11 @@ Implementation, review, and measurement work currently tracked.
   restore (#1244) shipped; app-side status checks, live-server registry reuse, and named
   UI commands remain under `mb-jl8o`
 - [Publishing the macOS app](specs/active/plan-2026-11-16-macos-app-publishing.md):
-  Phase 1 signing/verification tooling, CI release and rehearsal workflows, and unsigned
-  alpha `macos-v0.1.0` (`mb-hijo` closed) shipped; Developer ID signing and Apple
-  notarization for `macos-v0.2.0` (`mb-r3gg`) and owner steps remain open
+  Phase 1 signing/verification tooling, CI release and rehearsal workflows, unsigned
+  alphas `macos-v0.1.0` (`mb-hijo`) and `macos-v0.2.0`, GitHub O5 protections and O4
+  `macos-release` environment rules (`mb-o68b`), and pre-notarization script hardening
+  (`mb-hsg4`) shipped; owner O1–O4 Apple credentials (`mb-6hsz`, `mb-22t3`) and
+  notarized `macos-v0.3.0` (`mb-r3gg`) remain open under epic `mb-i2tn`
 - [Object data model, views, and view state](specs/active/plan-2026-11-14-object-data-model-and-views.md):
   in progress under epic `mb-g5d8`; Phase 1 (`mb-ihv9`) is merged on `main`
   (`CATALOG_SCHEMA = 9` after Repository Pulse and GitHub Issues), with Phases 2–4
@@ -234,6 +264,50 @@ Implementation, review, and measurement work currently tracked.
 ## Done Plans
 
 Delivered work. A plan can name separate follow-up beads.
+
+- [Instant navigation and smooth large-page scrolling](specs/done/plan-2026-12-29-instant-navigation-and-smooth-scrolling.md):
+  all five performance-loop phases merged to `main` (`mb-5j51` closed across #1302,
+  Stack #1314, Stack #1321, #1331, Stack #1337, Stack #1346, and Stack #1350),
+  eliminating duplicate Markdown POST uploads, Commits waterfalls, preview DOM
+  teardowns, uncached `/api/counterpart` calls, large-page scroll jank, synchronous
+  main-thread Highlight.js stalls, and native `WKWebView` reveal/prewarm/port-churn
+  delays, alongside consolidated [performance](../arch-performance.md) and
+  [caching](../arch-caching.md) architecture guides and the standalone `vidtk`
+  `click-audit.mjs` harness.
+  Quiet-desktop paired `wkprobe.mjs` and `--backend macos` runs remain tracked
+  separately in `mb-fs7m`.
+
+- [Phase 2 surface retention architecture](specs/done/plan-2026-12-29-phase2-surface-retention-architecture.md):
+  technical design RFC (`mb-nc8f`, `mb-3b9a`, `mb-y2gx` closed under `mb-5j51`) shipped
+  across Stack #1314 (`b976ef698`) and Stack #1321 (`5dd939056`), implementing
+  `MetabrowserSurfaceStore` two-tier connected-hidden and detached LRU retention,
+  reversible `suspend()`/`resume()` hooks, and PR/Stack sibling sub-tab hosts.
+
+- [Design-system cleanup, consistent Issue and PR presentation, structured events model, and infinite-scrolling feed](specs/done/plan-2026-12-29-events-model-and-activity-feed.md):
+  merged across #1296–#1299 and #1304–#1306 (`mb-o1k5` closed), shipping Design System
+  Principles 1–10, the zero-debt AST loading-state gate (`test_loading_states.py`),
+  unified Issue and Pull Request presentation (`entity-presentation.js` and
+  `renderCommentTally`), shared `mb.mountInfiniteScrollSentinel` automatic scroll-driven
+  pagination, the canonical event verb table (`updates/verbs.py`) with zero-cost GitHub
+  signal enrichment and deterministic R1–R6 subsumption, virtualized infinite-scrolling
+  Activity with pre-collapsed `Associated events` disclosures and `anchored_now`
+  multi-span pagination, and Tier-1 milestone Overview highlights, followed by
+  cross-surface polish in #1303, #1308, and #1309. Next-phase inline tally formatting
+  harmonization stays tracked separately in `mb-un65`.
+
+- [Optical vertical alignment and View on GitHub button polish](specs/done/plan-2026-12-28-optical-vertical-alignment-and-github-button.md):
+  merged (`mb-fs7w`, `mb-pkkb`, and `mb-ykf7` closed), establishing one Chrome-measured
+  optical centerline contract (`icon ink == text x-height == container midpoint`) across
+  headers, buttons, chips, tabs, badges, menus, and outside-button inline icons, raising
+  `.counterpart-open` to primary ink (`--text`), centering off-center SVG `viewBox`
+  origins, and aligning `issue-page.js` headers.
+
+- [Pulls and Issues overview page navigation and parity](specs/done/plan-2026-12-28-pulls-and-issues-overview-pages.md):
+  merged (`mb-g06n`, `mb-zyh8`, and `mb-mfu6` closed), delivering symmetric `/pulls` and
+  `/issues` overview landing, active-tab return from detail pages, shared
+  `.view-header-eyebrow` breadcrumbs and `U` parent navigation, sidebar and overview
+  filter synchronization, Issues sidebar reveal parity, and macOS history label
+  alignment.
 
 - [Online performance and offline graceful handling](specs/done/plan-2026-12-25-online-offline-graceful-handling.md):
   merged across seven pull requests (#1232, #1238, #1240–#1244; `mb-wh0i` closed),
@@ -492,6 +566,12 @@ Earlier designs kept with links to their successors.
 
 A research record stays here while it informs open work, and moves to
 [`research/archive/`](research/archive/) once its questions are answered.
+
+- [Proposals for upstream `vidtk` transition-performance auditing](research/research-2026-12-30-vidtk-transition-performance-proposals.md):
+  proposed upstream `vidtk` features for first-class `[input_anchor, visual_settle]`
+  request attribution, RAIL verdict classification, `vidtk audit --compare`, macOS
+  loopback request proxying and memory telemetry, and a dedicated transition-auditing
+  agent skill
 
 - [Scripted demo videos of the Metabrowser GUI](research/research-2026-11-29-gui-demo-videos.md):
   how others film macOS and web GUIs, ten design questions answered, code sharing with

@@ -21,6 +21,7 @@ _DOM_DIR = Path(__file__).resolve().parent / "dom"
 GIT_GRAPH_TEST_JS = _DOM_DIR / "git-graph-behavior.js"
 GIT_HISTORY_WINDOW_TEST_JS = _DOM_DIR / "git-history-window-behavior.js"
 GIT_PANEL_TEST_JS = _DOM_DIR / "git-panel-behavior.js"
+GIT_SURFACE_RETENTION_TEST_JS = _DOM_DIR / "git-surface-retention-session.js"
 
 
 def _run_node_suite(script: Path) -> None:
@@ -50,6 +51,10 @@ def test_git_panel_behavior_assertions_pass() -> None:
     _run_node_suite(GIT_PANEL_TEST_JS)
 
 
+def test_git_surface_retention_session_passes() -> None:
+    _run_node_suite(GIT_SURFACE_RETENTION_TEST_JS)
+
+
 def test_every_vertex_is_a_solid_dot() -> None:
     """Node shape carries no state, so no row state can change it.
 
@@ -67,3 +72,21 @@ def test_every_vertex_is_a_solid_dot() -> None:
     graph = (root / "src/metabrowser/static/git-graph.js").read_text()
     assert "circle.style.fill = color;" in graph, "every vertex must be filled at the draw site"
     assert "if (color) {" not in graph, "an optional fill lets an unfilled vertex be drawn"
+
+
+def test_delayed_git_loading_skeletons_combine_reveal_and_pulse() -> None:
+    """Delayed skeletons and toolbar pending pills must keep mb-delayed-loading-reveal.
+
+    `.git-history-skeleton` and `.tally-pending` both declare the `animation` shorthand
+    after `.mb-delayed-loading`. Without combined rules, the pulse shorthand wipes out
+    `mb-delayed-loading-reveal` and leaves `visibility: hidden` stuck forever.
+    """
+    root = Path(__file__).resolve().parents[1]
+    css = (root / "src/metabrowser/static/styles.css").read_text()
+    assert ".git-history-skeleton.mb-delayed-loading" in css
+    assert ".git-history-skeleton-more.mb-delayed-loading" in css
+    assert ".git-history-summary .tally-pending.mb-delayed-loading" in css
+    block = css.split(".git-history-skeleton.mb-delayed-loading", 1)[1][:600]
+    assert "mb-delayed-loading-reveal" in block
+    assert "tally-pending-pulse" in block
+    assert "prefers-reduced-motion: reduce" in block

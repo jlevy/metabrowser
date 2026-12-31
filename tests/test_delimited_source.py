@@ -110,6 +110,21 @@ def test_tab_separated_text_splits_on_tabs(client: TestClient, tmp_path: Path) -
     assert _cells(_rows(client, "a.tsv")) == [{"x": "a,b", "y": "c"}]
 
 
+def test_pipe_separated_text_splits_on_pipes(client: TestClient, tmp_path: Path) -> None:
+    (tmp_path / "a.psv").write_text("x|y|n\na,b|c\td|42\n")
+    status, tables = _get(client, "tables", "a.psv")
+    assert status == 200 and tables["tables"][0]["label"] == "a.psv"
+    assert _cells(_rows(client, "a.psv")) == [{"x": "a,b", "y": "c\td", "n": 42}]
+    status, record = _get(client, "record", "a.psv", key="@1")
+    assert status == 200 and record["cells"] == {"x": "a,b", "y": "c\td", "n": 42}
+
+    # Non-UTF-8 `.psv` must still classify as `delimited` (not binary) and mark invalid cells.
+    (tmp_path / "latin.psv").write_bytes(b"name|n\nab\xff|1\n")
+    assert _cells(_rows(client, "latin.psv")) == [
+        {"name": {"text": "ab\ufffd", "invalid_utf8": True}, "n": 1}
+    ]
+
+
 def test_quoting_is_rfc_4180s(client: TestClient, tmp_path: Path) -> None:
     (tmp_path / "a.csv").write_bytes(b'note,n\r\n"a, ""b""\r\nc",1\r\n')
     assert _cells(_rows(client, "a.csv")) == [{"note": 'a, "b"\r\nc', "n": 1}]
@@ -238,6 +253,81 @@ def test_a_file_past_the_parse_cap_shows_its_leading_rows(
     assert (body["count"], body["count_complete"]) == (8, False)
 
 
+def test_quoted_byte_cap_truncation_preserves_complete_rows_and_header(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Cut inside a quoted field on row 1: csv.reader yields the partial trailing row
+    # under has_more=True, so _read_records pops only that partial row and keeps the header.
+    monkeypatch.setattr(delimited, "DELIMITED_PARSE_MAX_BYTES", 16)
+    (tmp_path / "row1.csv").write_text('a,b\n"unterminated quoted field\nstill going"\n')
+    first = _rows(client, "row1.csv")
+    assert first["columns"] == ["a", "b"]
+    assert first["rows"] == []
+    assert (first["complete"], first["truncated"], first["reason"]) == (
+        False,
+        True,
+        "source_truncated",
+    )
+
+    # Cut inside a quoted field on row 3: csv.reader yields the partial row 3, which
+    # _read_records pops while leaving complete rows 1 and 2 intact.
+    content = 'a,b\n1,ok\n2,good\n3,"very long quoted text that overflows"\n'
+    cut_at = content.index("overflows")
+    monkeypatch.setattr(delimited, "DELIMITED_PARSE_MAX_BYTES", cut_at)
+    (tmp_path / "rown.csv").write_text(content)
+    body = _rows(client, "rown.csv")
+    assert _cells(body) == [{"a": 1, "b": "ok"}, {"a": 2, "b": "good"}]
+    assert (body["complete"], body["truncated"], body["reason"]) == (
+        False,
+        True,
+        "source_truncated",
+    )
+    assert (body["count"], body["count_complete"]) == (2, False)
+
+
+def test_read_records_csv_error_under_has_more_preserves_prior_records() -> None:
+    previous_limit = csv.field_size_limit()
+    try:
+        csv.field_size_limit(10)
+        # csv.Error after yielding only the header must not pop the header.
+        records_hdr, rows_cut, _, cells = delimited._read_records(  # pyright: ignore[reportPrivateUsage]
+            'a,b\n"123456789012345"\n', delimiter=",", has_more=True
+        )
+        assert records_hdr == [["a", "b"]]
+        assert (rows_cut, cells) == (True, 2)
+
+        # csv.Error after yielding complete rows must not pop the last complete row.
+        records_rows, rows_cut, _, cells = delimited._read_records(  # pyright: ignore[reportPrivateUsage]
+            'a,b\n1,ok\n2,good\n3,"123456789012345"\n', delimiter=",", has_more=True
+        )
+        assert records_rows == [["a", "b"], ["1", "ok"], ["2", "good"]]
+        assert (rows_cut, cells) == (True, 6)
+
+        # Without has_more, csv.Error still refuses the file as unreadable.
+        with pytest.raises(table_source.SourceUnreadableError):
+            delimited._read_records(  # pyright: ignore[reportPrivateUsage]
+                'a,b\n"123456789012345"\n', delimiter=",", has_more=False
+            )
+    finally:
+        csv.field_size_limit(previous_limit)
+
+
+def test_extra_record_bytes_are_bounded_in_total(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cap = 128
+    monkeypatch.setattr(delimited, "TABLE_RECORD_VALUE_BYTES", cap)
+    wide_extra = ",".join(f"{'é' * 30}{n}" for n in range(20))
+    (tmp_path / "extra.csv").write_text(f"a\n1,{wide_extra}\n")
+    status, record = _get(client, "record", "extra.csv", key="@1")
+    assert status == 200
+    extra = record["cells"]["extra"]
+    assert isinstance(extra, list) and len(extra) >= 1
+    encoded = json.dumps(extra, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    assert len(encoded) <= cap
+    assert len(extra) < 20
+
+
 def test_a_compressed_file_reads_through_its_stream(client: TestClient, tmp_path: Path) -> None:
     import gzip
 
@@ -315,9 +405,31 @@ def test_filters_compare_typed_values_and_skip_nulls(client: TestClient, scores:
     assert _rows(client, scores, **{"f.n": "eq:5"})["count"] == 2
 
 
-def test_search_reads_text_fields_and_names_them(client: TestClient, scores: str) -> None:
+def test_search_reads_all_searchable_scalar_fields(
+    client: TestClient, scores: str, tmp_path: Path
+) -> None:
     body = _rows(client, scores, q="E")
-    assert (_keys(body), body["searched"]) == (["@5"], ["name"])
+    assert (_keys(body), body["searched"]) == (["@5"], ["name", "n"])
+    assert _keys(_rows(client, scores, q="10")) == ["@1"]
+
+    (tmp_path / "all.csv").write_text(
+        "name,n,r,b,d,dt\n"
+        "Ada,36,1.5,true,2020-01-02,2020-01-02T09:00:00Z\n"
+        "Bob,,2.25,false,2021-03-04,2021-03-04T12:30:00Z\n"
+    )
+    found = _rows(client, "all.csv", q="2021-03")
+    assert found["searched"] == ["name", "n", "r", "b", "d", "dt"]
+    assert _keys(found) == ["@2"]
+    assert _keys(_rows(client, "all.csv", q="TRUE")) == ["@1"]
+    assert _keys(_rows(client, "all.csv", q="2.25")) == ["@2"]
+
+
+def test_empty_contains_excludes_null_and_absent_cells(client: TestClient, tmp_path: Path) -> None:
+    (tmp_path / "nulls.csv").write_text("name,n,note\nAda,10,hi\nBob,,\nCy\n")
+    # In a typed column, empty is NULL and short rows are absent; both are excluded.
+    assert _keys(_rows(client, "nulls.csv", **{"f.n": "contains:"})) == ["@1"]
+    # In a text column, empty string is present while a short row's missing cell is absent.
+    assert _keys(_rows(client, "nulls.csv", **{"f.note": "contains:"})) == ["@1", "@2"]
 
 
 def _spend_every_budget(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -486,6 +598,66 @@ def test_the_cache_is_bounded_in_entries(client: TestClient, tmp_path: Path) -> 
     held = delimited.PARSE_CACHE._held  # pyright: ignore[reportPrivateUsage]
     assert len(held) == delimited.DELIMITED_CACHE_MAX_ENTRIES
     assert ("0.csv", ",") not in held
+
+
+def test_root_switch_clears_delimited_parse_cache(
+    client: TestClient, scores: str, tmp_path: Path
+) -> None:
+    _rows(client, scores)
+    assert delimited.PARSE_CACHE.keys()
+    other = tmp_path / "other"
+    other.mkdir()
+    server._set_root_dir(other)
+    assert delimited.PARSE_CACHE.keys() == []
+
+
+def test_sort_index_builds_per_column_without_blocking_other_columns() -> None:
+    parsed = delimited.parse_delimited(
+        b"a,b\n3,z\n1,y\n2,x\n", has_more=False, delimiter=",", generation="g"
+    )
+    built_b = memory.sort_index(parsed, 1, Budget.start())
+    assert built_b is not None and list(built_b) == [2, 1, 0]
+
+    entered = threading.Event()
+    release = threading.Event()
+    calls = 0
+    real_sort_key = parsed.sort_key
+
+    def slow_sort_key(index: int, column: int) -> memory.SortKey:
+        nonlocal calls
+        if column == 0:
+            calls += 1
+            if calls == 1:
+                entered.set()
+                assert release.wait(5)
+        return real_sort_key(index, column)
+
+    parsed.sort_key = slow_sort_key  # type: ignore[method-assign]
+    results: dict[str, Any] = {}
+
+    def build_a(tag: str, budget: Budget) -> None:
+        results[tag] = memory.sort_index(parsed, 0, budget)
+
+    first = threading.Thread(target=build_a, args=("first", Budget.start(5.0)))
+    first.start()
+    assert entered.wait(5)
+
+    # Reading an already-built column completes immediately without waiting on column 0.
+    assert memory.sort_index(parsed, 1, Budget.start(0.5)) is built_b
+    # Waiting on column 0 with an expired budget returns None immediately.
+    assert memory.sort_index(parsed, 0, Budget(0.0)) is None
+
+    # Another waiter on column 0 joins the single-flight build instead of rebuilding.
+    waiter = threading.Thread(target=build_a, args=("waiter", Budget.start(5.0)))
+    waiter.start()
+    time.sleep(0.05)
+    release.set()
+    first.join(5)
+    waiter.join(5)
+    assert results["first"] is not None
+    assert results["waiter"] is results["first"]
+    assert list(results["first"]) == [1, 2, 0]
+    assert calls == 3
 
 
 # ── Tokens the server did not mint ───────────────────────────

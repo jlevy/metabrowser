@@ -23,6 +23,38 @@
   const VIEW_TAB_SELECTOR = ".tab-btn[data-view-key]";
   const BADGE_SELECTOR = ".kbd-badge";
 
+  /**
+   * The active preview surface host inside `#preview-pane`, or `pane` itself when
+   * no `.preview-surface-host` wrapper is mounted.
+   *
+   * @param {HTMLElement | null} pane
+   * @returns {HTMLElement | null}
+   */
+  function activePreviewRoot(pane) {
+    if (!pane) {
+      return null;
+    }
+    const store = /** @type {{
+     *   MetabrowserSurfaceStore?: { activePreviewRoot?: (pane: HTMLElement | null) => HTMLElement | null },
+     * }} */ (/** @type {unknown} */ (window)).MetabrowserSurfaceStore;
+    if (typeof store?.activePreviewRoot === "function") {
+      return store.activePreviewRoot(pane);
+    }
+    const children = pane.children;
+    if (children) {
+      for (let i = 0; i < children.length; i += 1) {
+        const child = /** @type {HTMLElement | null | undefined} */ (children[i]);
+        if (
+          child?.classList?.contains("preview-surface-host") &&
+          child?.dataset?.surfaceState === "active"
+        ) {
+          return child;
+        }
+      }
+    }
+    return pane;
+  }
+
   /** What the shell lends the keymap; see types.d.ts. @typedef {MetabrowserPublicShellKeymapShell} ShellKeymapShell */
 
   /** The mounted branch and tag selector of a served mirror's pin, once its bundle has
@@ -115,7 +147,7 @@
     });
     host.MetabrowserNativeNavigation = bridge;
 
-    /** @param {{kind: "state"} | {kind: "history", direction: "back" | "forward"} | {kind: "reveal", visible: boolean} | {kind: "interface-font", font: "clean" | "system"}} message */
+    /** @param {{kind: "state"} | {kind: "history", direction: "back" | "forward"} | {kind: "reveal", visible: boolean} | {kind: "interface-font", font: "kpress" | "system"}} message */
     const post = (message) => {
       if (host.MetabrowserNativeNavigation !== bridge) {
         return false;
@@ -131,8 +163,11 @@
 
     function reportInterfaceFont() {
       const font = document.documentElement.getAttribute("data-app-font");
-      if (font === "clean" || font === "system") {
-        post({ kind: "interface-font", font });
+      const meta = font ? window.METABROWSER_SETTINGS?.FONTSETS?.[font] : undefined;
+      if (font === "system" || meta?.delivery === "system") {
+        post({ kind: "interface-font", font: "system" });
+      } else if (font && (font === "kpress" || Boolean(meta))) {
+        post({ kind: "interface-font", font: "kpress" });
       }
     }
 
@@ -209,10 +244,13 @@
     }
     const controller = new AbortController();
     const options = { signal: controller.signal };
+    const defaultFont =
+      Array.from(select.options).find((option) => option.defaultSelected)?.value ??
+      select.options[0]?.value;
     const sync = () => {
       const stored = getStoredInterfaceFont();
-      const selected = Array.from(select?.options ?? []).find((option) => option.value === stored);
-      const font = selected?.value ?? select?.options[0]?.value;
+      const selected = Array.from(select.options).find((option) => option.value === stored);
+      const font = selected?.value ?? defaultFont;
       if (font && document.documentElement.getAttribute("data-app-font") !== font) {
         applyInterfaceFont(font, false);
       }
@@ -267,8 +305,8 @@
     const pane = () => document.getElementById("preview-pane");
     const filterBar = () => document.getElementById("nav-filter-bar");
 
-    /** The main pane's own children, never what the inert stage holds. */
-    const committed = () => Array.from(pane()?.children ?? []);
+    /** The active surface's committed children, never suspended siblings or inert stages. */
+    const committed = () => Array.from(activePreviewRoot(pane())?.children ?? []);
 
     /** The view tab bar the main pane shows. */
     function committedBar() {

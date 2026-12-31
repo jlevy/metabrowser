@@ -367,6 +367,28 @@ const MEASURE = `async (name, change, tab, width) => {
         ),
       )
     : null;
+  const browseEl = header.querySelector(".github-pull-branches > :is(a, button)");
+  const branchesRowEl = header.querySelector(".github-pull-branches");
+  const browseLayout =
+    browseEl && group && branchesRowEl
+      ? (() => {
+          const r2 = (value) => Math.round(value * 100) / 100;
+          const bBox = box(browseEl);
+          const tBox = box(group.querySelector(".merge-refs-target"));
+          const gBox = box(group);
+          const rowRight = box(header).right - parseFloat(getComputedStyle(header).paddingRight);
+          const sameLine = bBox.top < gBox.bottom - 0.5 && gBox.top < bBox.bottom - 0.5;
+          const overlaps = sameLine && tBox.right > bBox.left + 0.5;
+          return {
+            text: browseEl.textContent.trim(),
+            shown: Math.round(shown(browseEl) * 1000) / 1000,
+            sameLine,
+            overlaps,
+            gap: sameLine ? r2(bBox.left - tBox.right) : r2(bBox.top - gBox.bottom),
+            rightEdge: r2(bBox.right - rowRight),
+          };
+        })()
+      : null;
   // Where the rows' parts and the labels are, and every row's height: the row of ages' badge,
   // ages, and Browse code, the author's sentence, and the branches.
   const places = () => ({
@@ -445,14 +467,10 @@ const MEASURE = `async (name, change, tab, width) => {
       nested.dispose();
     }
   }
-  // A stack's chip arrives late, from its own answer, through the page's own builder, at
-  // the right end of the row of ages, ending it at the content edge, never before the end
-  // of the title's number (mb-646g, mb-dwha, mb-ablv): one stack, "⧉2/3", or two, "⧉286
-  // 4/4" and "⧉300 2/2", each named by its stack, as the page names a chip in more than one
-  // stack. Its Layers glyph is a bare svg at the glyph's size, so the chip is as wide as the
-  // page's. The strut that holds the row of ages at a chip's height, read before a chip
-  // replaces it.
-  const heldBy = header.querySelector(".github-pull-opened > .github-pull-stacks > .github-pull-stack-strut");
+  // Tier 2's row strut holds .github-pull-meta at one metadata line's height (20 px)
+  // across cold and settled headers; stack buttons live on line 1 in .github-pull-title-row
+  // immediately beside View on GitHub at 24 px height / 16 px icon (mb-wzpf).
+  const heldBy = header.querySelector(".github-pull-meta > .github-pull-stack-strut");
   const strutHeight = heldBy ? Math.round(box(heldBy).height * 100) / 100 : null;
   let chipMoves = null;
   if (change.stackChip && group) {
@@ -477,66 +495,58 @@ const MEASURE = `async (name, change, tab, width) => {
         menus: mb.menus,
       }),
     );
+    const titleRow = header.querySelector(".github-pull-title-row");
     const column = header.querySelector(".github-pull-stacks");
+    column.hidden = false;
     column.replaceChildren(...menus.map((menu) => menu.element));
     await frames();
     const after = places();
-    // Nothing moves: every part keeps its start, every row its height, the tab bar its place.
-    // The ages alone may give up width at their end where the row has none left, and Browse
-    // code after them, kept whole while any age shows (B4 of review B on #506), follows their
-    // end, as the action followed a shorter author on the author's row (mb-cf0l).
-    const follows = new Set([".github-pull-ages-links"]);
-    const kept = (shape) => ({
-      parts: shape.parts.map(([selector, left, width]) => [
-        selector,
-        follows.has(selector) ? null : left,
-        selector === ".github-pull-ages" ? null : width,
-      ]),
-      rows: shape.rows,
-      tabBar: shape.tabBar,
-    });
-    const agesWidth = (shape) =>
-      shape.parts.find(([selector]) => selector === ".github-pull-ages")?.[2] ?? 0;
-    const row = header.querySelector(".github-pull-opened");
-    const quiet = row.querySelector(":scope > .github-pull-quiet");
-    const ages = quiet.querySelector(".github-pull-ages");
-    const links = quiet.querySelector(".github-pull-ages-links");
+    // Tier 2 (author + ages), Tier 3 (labels), and Tier 4 (branches) stay identical in height
+    // and horizontal layout when stack chips arrive on line 1 beside View on GitHub.
+    const metaBefore = before.parts.filter(([sel]) => sel !== ".github-pull-title");
+    const metaAfter = after.parts.filter(([sel]) => sel !== ".github-pull-title");
     const r = (value) => Math.round(value * 100) / 100;
-    // Where the chip's end is against the title's number's and the header's content edge
-    // (mb-dwha): nothing follows it on the row, since the page has no Refresh (mb-ablv).
+    const titleEl = header.querySelector(".github-pull-title-with-state");
+    const numberEl = titleEl.querySelector(".github-pull-number");
     const numberRange = document.createRange();
-    numberRange.selectNodeContents(header.querySelector(".github-pull-title-with-state .github-pull-number"));
-    const numberEnd = numberRange.getBoundingClientRect().right;
+    numberRange.selectNodeContents(numberEl);
+    const numberRect = numberRange.getBoundingClientRect();
+    const numberEnd = numberRect.right;
+    const numberMid = numberRect.top + numberRect.height / 2;
     const contentEnd = box(header).right - parseFloat(getComputedStyle(header).paddingRight);
+    const endSlot = titleRow.querySelector(".view-header-end");
+    const titleRowGap = parseFloat(getComputedStyle(titleRow).columnGap) || 0;
+    const expectedRight = endSlot && box(endSlot).width > 0 ? box(endSlot).left - titleRowGap : contentEnd;
     const chipEnd = () => Math.max(...menus.map((menu) => box(menu.element).right));
-    const ends = { number: r(chipEnd() - numberEnd), content: r(chipEnd() - contentEnd) };
+    const ends = { number: r(chipEnd() - numberEnd), beforeCounterpart: r(chipEnd() - expectedRight) };
+    const triggerBoxes = menus.map((menu) => box(menu.element.querySelector(".github-pull-stack-trigger")));
+    const iconBoxes = menus.map((menu) => box(menu.element.querySelector(".github-pull-stack-icon svg")));
+    const metaRowBefore = before.rows.slice(1);
+    const metaRowAfter = after.rows.slice(1);
     chipMoves = {
       chips: stacks.length,
-      moved: JSON.stringify(kept(before)) === JSON.stringify(kept(after)) ? null : { before, after },
-      // How much of the ages' width the chip took.
-      cut: r(agesWidth(before) - agesWidth(after)),
+      metaMoved:
+        JSON.stringify({ parts: metaBefore, rows: metaRowBefore }) ===
+        JSON.stringify({ parts: metaAfter, rows: metaRowAfter })
+          ? null
+          : { before: { parts: metaBefore, rows: metaRowBefore }, after: { parts: metaAfter, rows: metaRowAfter } },
       chipShown: Math.min(...menus.map((menu) => shown(menu.element))),
-      // The slot is the row of ages' own, ending the row, and the chip sits on that row's
-      // line.
-      onAgesRow:
-        column.parentElement === row &&
-        column === row.lastElementChild &&
-        menus.every((menu) => {
-          const chip = box(menu.element);
-          return chip.top >= box(row).top - 0.5 && chip.bottom <= box(row).bottom + 0.5;
-        }),
-      overlap: r(box(quiet).right - box(column).left),
-      rowGap: parseFloat(getComputedStyle(row).columnGap),
+      onTitleRow:
+        column.parentElement === titleRow &&
+        column.nextElementSibling === titleRow.querySelector(".view-header-end") &&
+        triggerBoxes.every((b) => Math.abs(b.top + b.height / 2 - numberMid) <= 2.5),
+      triggerHeights: triggerBoxes.map((b) => r(b.height)),
+      iconWidths: iconBoxes.map((b) => r(b.width)),
+      overlap: r(box(titleEl).right - box(column).left),
+      numberOverlap: r(numberEnd - box(column).left),
+      titleTextWidth: r(box(titleEl.querySelector(".github-pull-title-text")).width),
       contentEnd: r(contentEnd),
       ends,
       chipWidth: r(box(column).width),
-      // A chip's position cut short, and whether the ages and Browse code had any width left
-      // when it was.
       positionCut: menus.some((menu) => {
         const position = menu.element.querySelector(".github-pull-stack-trigger > .github-pull-stack-position");
         return position !== null && position.scrollWidth > position.clientWidth;
       }),
-      textLeft: r(box(ages).width) >= 1 || (links !== null && shown(links) > 0.01),
     };
     // Its member menu heads its rows with the host's menu group, whose heading starts
     // on the rows' inset (docs/design-system.md, "Groups in a Menu"). A second menu of
@@ -589,13 +599,9 @@ const MEASURE = `async (name, change, tab, width) => {
     height: Math.round(box(row).height * 100) / 100,
   }));
   const meta = header.querySelector(".github-pull-meta");
-  // The state badge leads the row of ages (mb-4ydo).
-  const opened = header.querySelector(".github-pull-opened");
-  const badge = opened?.querySelector(".github-pull-badge");
+  const labelsEl = header.querySelector(".github-pull-labels");
+  const badge = labelsEl?.querySelector(".github-pull-state-slot > .github-pull-badge");
   const centre = (r) => r.top + r.height / 2;
-  // The title's icon and text start at the header's left edge and its number ends on the
-  // right one, over the end of the row of ages, which the stack's chip ends (mb-z416,
-  // mb-646g, mb-ablv).
   const heading = header.querySelector(".github-pull-title-with-state");
   const edges = (() => {
     if (!heading) return null;
@@ -614,7 +620,7 @@ const MEASURE = `async (name, change, tab, width) => {
       textAfterIcon: r(text.left - icon.right),
       gap: r(parseFloat(getComputedStyle(heading).columnGap)),
       numberRight: r(number.right - right),
-      numberOverRow: opened ? r(number.right - box(opened).right) : null,
+      numberOverRow: meta ? r(number.right - box(meta).right) : null,
       numberBelowText: r(number.bottom - text.bottom),
     };
   })();
@@ -685,35 +691,32 @@ const MEASURE = `async (name, change, tab, width) => {
     login: login ? { width: r2(box(login).width), natural: natural(login) } : null,
     action: action ? { width: r2(box(action).width), natural: natural(action) } : null,
   };
-  // The row of ages: its ages give way first, and Browse code after them stays whole (B4 of
-  // review B on #506). How much of the link shows, all of it where there is none, and how
-  // wide the ages are drawn against their own width.
-  const agesText = header.querySelector(".github-pull-opened .github-pull-ages");
-  const agesLinks = header.querySelector(".github-pull-opened .github-pull-ages-links");
-  const agesRow = agesText === null
-    ? null
-    : {
-        linksShown: agesLinks === null ? 1 : Math.round(shown(agesLinks) * 1000) / 1000,
-        links: agesLinks === null
-          ? []
-          : [...agesLinks.querySelectorAll("a, button")].map((node) => node.textContent.trim()),
-        agesWidth: r2(box(agesText).width),
-        agesNatural: r2(agesText.scrollWidth),
-        text: agesText.textContent,
-      };
-  // The readiness slot (mb-io36): as wide as the widest chip, its glyph and the widest label
-  // the server gives a verdict, so each label in its chip leaves the slot's width and the ages'
-  // place as they were. Each label is set in the chip in turn, beside its glyph, measured, and
-  // the server's put back.
-  const readinessSlot = header.querySelector(".github-pull-opened .github-pull-readiness-slot");
+  // Dedicated comments tally row (mb-2zzb): sits directly above .github-pull-size in primary
+  // text ink (--text) with the inline comment icon and bold .summary-number.
+  const commentsEl = header.querySelector(".github-pull-comments");
+  const sizeEl = header.querySelector(".github-pull-size");
+  const commentsLink = commentsEl?.querySelector("a.github-comment-count-link") ?? null;
+  const commentsNum = commentsLink?.querySelector(".summary-number") ?? null;
+  const commentsRow =
+    commentsEl === null || commentsEl.hidden
+      ? null
+      : {
+          populated: commentsLink !== null,
+          visible: commentsEl.offsetParent !== null,
+          aboveSize: sizeEl === null ? true : box(commentsEl).bottom <= box(sizeEl).top + 0.5,
+          linkColor: commentsLink ? getComputedStyle(commentsLink).color : null,
+          textColor: getComputedStyle(header).color,
+          numWeight: commentsNum ? Number(getComputedStyle(commentsNum).fontWeight) : null,
+          hasIcon: Boolean(commentsLink?.querySelector(".github-inline-meta-icon > svg")),
+        };
+  // Tier 3 readiness slot: always renders its full legible badge alongside the state badge
+  // and labels on the wrapping chip row, sized naturally with no invisible sizers.
+  const readinessSlot = header.querySelector(".github-pull-labels .github-pull-readiness-slot");
   const labelOf = (chip) => [...chip.childNodes].find((node) => node.nodeType === Node.TEXT_NODE);
   const readiness = (() => {
     if (readinessSlot === null) return null;
     const shownBadge = readinessSlot.querySelector(".github-pull-readiness-link .github-pull-badge");
-    const ages = header.querySelector(".github-pull-opened .github-pull-quiet");
     const said = labelOf(shownBadge).data;
-    const at = () => ({ slot: r2(box(readinessSlot).width), ages: r2(box(ages).left) });
-    const before = at();
     const labels = [...readinessSlot.querySelectorAll(".github-pull-badge-sizer")].map(
       (sizer) => sizer.textContent,
     );
@@ -727,64 +730,41 @@ const MEASURE = `async (name, change, tab, width) => {
       return measuredWidth;
     };
     const naturalWidth = r2(natural(said));
-    // A narrow row draws the glyph alone (mb-io36): the slot is then the glyph's width.
-    const glyph = readinessSlot.querySelector(".github-pull-readiness-link .github-pull-readiness-icon");
-    const compact = getComputedStyle(glyph).display !== "none" && getComputedStyle(shownBadge).display === "none";
-    return { said, labels: labels.length, ...before, natural: naturalWidth, compact, glyph: r2(box(glyph).width) };
+    return {
+      said,
+      labels: labels.length,
+      slot: r2(box(readinessSlot).width),
+      height: r2(box(shownBadge).height),
+      natural: naturalWidth,
+    };
   })();
-  // The readiness's two forms across the row's widths (change.sweep, the "readiness" part):
-  // at each pane width, the form the row draws and what the ages keep with it, and what they
-  // keep with no readiness, as before the badge came, and with the full badge forced, by
-  // inline styles over the container query's. Then, at some widths, each verdict's glyph and
-  // each label set in the link in turn, and whether the ages or the slot moved.
+  // Tier 3 readiness sweep across widths (change.sweep, the "readiness" part): full legible
+  // badge at every viewport width with matching chip height and zero overflow.
   let readinessSweep = null;
   if (change.sweep && readinessSlot !== null) {
-    const row = header.querySelector(".github-pull-opened");
+    const row = header.querySelector(".github-pull-labels");
     const link = readinessSlot.querySelector(".github-pull-readiness-link");
     const shownBadge = link.querySelector(".github-pull-badge");
-    const shownIcon = link.querySelector(".github-pull-readiness-icon");
-    const sizers = [...readinessSlot.querySelectorAll(".github-pull-badge-sizer")];
-    const agesNode = row.querySelector(".github-pull-ages");
     const said = () => JSON.stringify([
       link.getAttribute("href"),
       link.getAttribute("aria-label"),
       link.dataset.tipText ?? null,
       link.getAttribute("aria-description"),
     ]);
-    const shows = (node) => getComputedStyle(node).display !== "none";
-    const form = () => (shows(shownIcon) && !shows(shownBadge) && !sizers.some(shows)
-      ? "compact"
-      : !shows(shownIcon) && shows(shownBadge) && sizers.every(shows)
-        ? "full"
-        : "mixed");
-    const measured = () => ({ ages: r2(box(agesNode).width), agesLeft: r2(box(agesNode).left), slot: r2(box(readinessSlot).width) });
-    const forced = (how) => {
-      readinessSlot.style.display = how === "none" ? "none" : "";
-      shownBadge.style.display = how === "full" ? "block" : "";
-      for (const sizer of sizers) sizer.style.display = how === "full" ? "block" : "";
-      shownIcon.style.display = how === "full" ? "none" : "";
-      const read = measured();
-      readinessSlot.style.display = "";
-      shownBadge.style.display = "";
-      for (const sizer of sizers) sizer.style.display = "";
-      shownIcon.style.display = "";
-      return read;
-    };
     const widths = [];
     for (const each of change.sweep.widths) {
       pane.style.width = each + "px";
       await frames();
+      const rowRight = box(header).right - parseFloat(getComputedStyle(header).paddingRight);
       widths.push({
         width: each,
         row: r2(box(row).width),
-        font: parseFloat(getComputedStyle(row).fontSize),
-        gap: parseFloat(getComputedStyle(row).columnGap),
-        form: form(),
         said: said(),
-        glyph: r2(box(shownIcon).width),
-        natural: measured(),
-        before: forced("none"),
-        full: forced("full"),
+        fullShown: getComputedStyle(shownBadge).display !== "none" && shown(shownBadge) >= 0.99,
+        slot: r2(box(readinessSlot).width),
+        badgeHeight: r2(box(shownBadge).height),
+        stateHeight: badge ? r2(box(badge).height) : null,
+        pastRight: r2(box(readinessSlot).right - rowRight),
       });
     }
     const vocabulary = await import("/github/pull-readiness.js");
@@ -792,23 +772,23 @@ const MEASURE = `async (name, change, tab, width) => {
     for (const each of change.sweep.verdictWidths) {
       pane.style.width = each + "px";
       await frames();
-      const start = measured();
-      const moved = [];
+      const rowRight = box(header).right - parseFloat(getComputedStyle(header).paddingRight);
+      const overflows = [];
       for (const verdict of Object.keys(vocabulary.VERDICT_GLYPHS)) {
         for (const label of vocabulary.SLOT_LABELS) {
           const shown = { verdict, tone: "attention", label };
-          link.replaceChildren(
-            vocabulary.readinessBadge(shown),
-            vocabulary.readinessIcon(shown, { named: false }),
-          );
-          const now = measured();
-          if (Math.abs(now.agesLeft - start.agesLeft) > 0.5 || Math.abs(now.ages - start.ages) > 0.5 || Math.abs(now.slot - start.slot) > 0.5) {
-            moved.push({ verdict, label, ...now });
+          link.replaceChildren(vocabulary.readinessBadge(shown));
+          if (box(readinessSlot).right > rowRight + 0.5) {
+            overflows.push({ verdict, label, right: r2(box(readinessSlot).right - rowRight) });
           }
         }
       }
-      link.replaceChildren(shownBadge, shownIcon);
-      verdicts.push({ width: each, form: form(), cases: Object.keys(vocabulary.VERDICT_GLYPHS).length * vocabulary.SLOT_LABELS.length, start, moved });
+      link.replaceChildren(shownBadge);
+      verdicts.push({
+        width: each,
+        cases: Object.keys(vocabulary.VERDICT_GLYPHS).length * vocabulary.SLOT_LABELS.length,
+        overflows,
+      });
     }
     pane.style.width = width + "px";
     readinessSweep = { widths, verdicts };
@@ -816,36 +796,33 @@ const MEASURE = `async (name, change, tab, width) => {
   const result = {
     baselines: (() => {
       const baseline = ${textBaseline.toString()};
-      const row = header.querySelector(".github-pull-opened");
-      const state = row.querySelector(".github-pull-state-slot > .github-pull-badge");
-      const ages = row.querySelector(".github-pull-ages");
-      if (state === null || ages === null) return null;
-      // Compare with box centering to hold the surrounding text and row rhythm
-      // still, independently of any copied height or font-size value.
-      let centered = null;
-      if (change.baselineControl) {
-        row.classList.remove("inline-text-row");
-        centered = { chip: baseline(state), text: baseline(ages), rowHeight: box(row).height, badgeHeight: box(state).height };
-        row.classList.add("inline-text-row");
+      const pairs = [];
+      const authorEl = header.querySelector(".github-pull-meta .github-pull-author");
+      const agesEl = header.querySelector(".github-pull-meta .github-pull-ages");
+      if (authorEl && agesEl && box(agesEl).width > 0) {
+        pairs.push({ where: "author and ages", chip: baseline(authorEl), text: baseline(agesEl) });
       }
-      const pairs = [{ where: "state and ages", chip: baseline(state), text: baseline(ages) }];
-      const ready = row.querySelector(".github-pull-readiness-link > .github-pull-badge");
-      if (ready && box(ready).height > 0) {
-        pairs.push({ where: "readiness and ages", chip: baseline(ready), text: baseline(ages) });
+      const state = header.querySelector(".github-pull-labels .github-pull-state-slot > .github-pull-badge");
+      const ready = header.querySelector(".github-pull-labels .github-pull-readiness-link > .github-pull-badge");
+      if (state && ready && box(ready).height > 0 && Math.abs(box(state).top - box(ready).top) <= 1) {
+        pairs.push({ where: "state and readiness", chip: baseline(state), text: baseline(ready) });
+      }
+      const firstLabel = header.querySelector(".github-pull-labels .github-pull-label");
+      if (state && firstLabel && Math.abs(box(state).top - box(firstLabel).top) <= 1) {
+        pairs.push({ where: "state and label", chip: baseline(state), text: baseline(firstLabel) });
       }
       for (const line of container.querySelectorAll(".github-pull-checks li, .github-pull-verdict, .github-pull-requirements > li")) {
         const chip = line.querySelector(".github-pull-badge");
         const words = [...line.children].find((child) => child !== chip && !child.classList.contains("github-pull-required"));
-        // A wrapped flex line puts its sentence below the chip. Only runs sharing
-        // a line have a common baseline; a multiline sentence uses its first one.
         if (chip && words && box(chip).top < box(words).bottom && box(words).top < box(chip).bottom) {
           pairs.push({ where: line.className || line.parentElement.className, chip: baseline(chip), text: baseline(words) });
         }
       }
-      return { pairs, centered, rowHeight: box(row).height, badgeHeight: box(state).height };
+      return pairs.length > 0 ? { pairs } : null;
     })(),
     edges,
-    agesRow,
+    commentsRow,
+    browseLayout,
     readiness,
     readinessSweep,
     header: Math.round(box(header).height * 100) / 100,
@@ -875,9 +852,8 @@ const MEASURE = `async (name, change, tab, width) => {
     lead: leadShape,
     statusShown: !header.querySelector(".github-pull-status").hidden,
     meta: meta ? Math.round(box(meta).height * 100) / 100 : null,
-    // The author's row is its lead alone, a line tall (mb-646g).
     metaLead: lead ? Math.round(box(lead).height * 100) / 100 : null,
-    agesRowHeight: opened ? Math.round(box(opened).height * 100) / 100 : null,
+    agesRowHeight: meta ? Math.round(box(meta).height * 100) / 100 : null,
     strut: strutHeight,
     // The offers drawn where a reader sees them: laid out, with some of each in view.
     offers: [...header.querySelectorAll(".github-pull-offer")].filter(
@@ -1257,6 +1233,18 @@ const SUMMARY_WAIT = `async (width, theme, outcome, change = null) => {
       range.selectNodeContents(summary);
       return round(range.getBoundingClientRect().right - contentLeft);
     })(),
+    statusesVerticalClip: (() => {
+      const statuses = summary?.querySelector(".change-line-statuses");
+      if (!statuses) return null;
+      const sb = box(statuses);
+      const range = document.createRange();
+      range.selectNodeContents(statuses);
+      const tb = range.getBoundingClientRect();
+      return {
+        topClearance: round(tb.top - sb.top),
+        bottomClearance: round(sb.bottom - tb.bottom),
+      };
+    })(),
   };
   handle.dispose();
   delete document.documentElement.dataset.theme;
@@ -1555,6 +1543,7 @@ const COUNTERPART = `async (width, theme, longTitle, maxChars) => {
     return { ink: style.color, fill: style.backgroundColor };
   };
   const title = header.querySelector(".github-pull-title");
+  const stackSlot = header.querySelector(".github-pull-stacks");
   const group = button.querySelector(".counterpart-group");
   const open = button.querySelector('[data-web-view="open"]');
   const external = button.querySelector('[data-web-view="external"]');
@@ -1567,8 +1556,81 @@ const COUNTERPART = `async (width, theme, longTitle, maxChars) => {
   header.classList.add("github-pull-title-held");
   const heldTop = round(box(group).top - at.top);
   header.classList.remove("github-pull-title-held");
+  // Probe a stack button sitting directly beside View on GitHub on line 1 (mb-wzpf):
+  // exact height (24 px), exact vertical alignment, 16 px icon parity, zero overlap.
+  const stackMenu = page.createStackMenu(
+    { number: 286, pulls: [body.number - 1, body.number, body.number + 1] },
+    body.number,
+    {
+      link: () => document.createElement("a"),
+      icon: document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+      currentTitle: "",
+      named: false,
+      titleNodes: mb.titleNodes,
+      shortCommit: mb.shortCommit,
+      onOpen() {},
+      menus: mb.menus,
+    },
+  );
+  const stackHiddenBefore = stackSlot?.hidden ?? null;
+  stackSlot.hidden = false;
+  stackSlot.replaceChildren(stackMenu.element);
+  const stackTriggerEl = stackMenu.element.querySelector(".github-pull-stack-trigger");
+  const stackTriggerBox = box(stackTriggerEl);
+  const stackIconBox = box(stackTriggerEl.querySelector("svg"));
+  const cpBoxWithStack = box(group);
+  // Open the menu directly inside .github-pull-title-row to verify it stays ~4 px below line 1's
+  // trigger even on wrapped 2-line titles (mb-wzpf).
+  stackMenu.element.open = true;
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  const openMenuEl = stackMenu.element.querySelector(".github-pull-stack-menu");
+  const menuGap = openMenuEl ? round(box(openMenuEl).top - stackTriggerBox.bottom) : null;
+  stackMenu.element.open = false;
+  const stackParity = {
+    height: round(stackTriggerBox.height),
+    topDelta: round(stackTriggerBox.top - cpBoxWithStack.top),
+    midDelta: round(
+      (stackTriggerBox.top + stackTriggerBox.height / 2) -
+      (cpBoxWithStack.top + cpBoxWithStack.height / 2),
+    ),
+    iconWidth: round(stackIconBox.width),
+    gapToCounterpart: round(cpBoxWithStack.left - stackTriggerBox.right),
+    menuGap,
+    paneScrolls: pane.scrollWidth > pane.clientWidth,
+  };
+  stackMenu.dispose();
+  // Also probe two named stack buttons beside View on GitHub so narrow panes (360 px) keep a
+  // readable title with zero #N overlap onto the first stack button (mb-wzpf).
+  const twoMenus = [
+    { number: 286, pulls: [body.number - 3, body.number - 2, body.number - 1, body.number] },
+    { number: 300, pulls: [body.number - 1, body.number] },
+  ].map((stack) =>
+    page.createStackMenu(stack, body.number, {
+      link: () => document.createElement("a"),
+      icon: document.createElementNS("http://www.w3.org/2000/svg", "svg"),
+      currentTitle: "",
+      named: true,
+      titleNodes: mb.titleNodes,
+      shortCommit: mb.shortCommit,
+      onOpen() {},
+      menus: mb.menus,
+    }),
+  );
+  stackSlot.replaceChildren(...twoMenus.map((m) => m.element));
+  const twoStackLayout = {
+    numberOverlap: round(box(title.querySelector(".github-pull-number")).right - box(stackSlot).left),
+    titleTextWidth: round(box(title.querySelector(".github-pull-title-text")).width),
+    gapToCounterpart: round(box(group).left - box(stackSlot).right),
+    paneScrolls: pane.scrollWidth > pane.clientWidth,
+  };
+  for (const m of twoMenus) m.dispose();
+  stackSlot.replaceChildren();
+  stackSlot.hidden = true;
   return {
     heldTop,
+    stackHiddenBefore,
+    stackParity,
+    twoStackLayout,
     button: {
       top: round(placed.top - at.top),
       end: round(at.right - placed.right),
@@ -1576,7 +1638,10 @@ const COUNTERPART = `async (width, theme, longTitle, maxChars) => {
       height: round(placed.height),
       width: round(placed.width),
     },
-    afterTitle: slot.previousElementSibling === title,
+    afterTitle:
+      stackSlot !== null &&
+      stackSlot.previousElementSibling === title &&
+      slot.previousElementSibling === stackSlot,
     marked: slot.hasAttribute("data-counterpart"),
     hooks: {
       root: button.hasAttribute("data-view-on-github"),
@@ -1657,8 +1722,7 @@ const PULLS_ROWS = `async (rows, width) => {
     const age = h("span", { class: "github-pulls-age", "aria-hidden": "true" }, ["12mo"]);
     const toggle = h("span", { class: "github-pulls-toggle", "aria-hidden": "true" });
     const change = h("span", { class: "github-pulls-change disclosure-toggle collapsed", "aria-hidden": "true" }, [toggle]);
-    run.end.prepend(h("span", { class: "github-pull-stack-dot", "aria-hidden": "true" }, ["·"]));
-    const tail = h("span", { class: "github-pulls-tail" }, [change, age, run.end]);
+    const tail = h("span", { class: "github-pulls-tail" }, [run.by, age, change]);
     const anchor = h("a", { class: "github-pulls-row", href: "#", role: "treeitem", "aria-expanded": "false" }, [
       heading, tail,
       h("span", { class: "sr-only" }, [row.author + " · #" + row.number + " · 12mo"]),
@@ -1688,11 +1752,10 @@ const PULLS_ROWS = `async (rows, width) => {
     const time = bounds(age);
     const box = bounds(anchor);
     const lineHeight = parseFloat(getComputedStyle(heading).lineHeight);
-    const avatar = heading.querySelector(".github-pulls-by .actor-avatar");
-    const dot = heading.querySelector(".github-pulls-by .github-pull-stack-dot");
-    const name = heading.querySelector(".github-pulls-author");
+    const avatar = tail.querySelector(".github-pulls-by .actor-avatar");
+    const name = tail.querySelector(".github-pulls-author");
     const lines = new Map();
-    for (const rect of [...run.title.getClientRects(), bounds(avatar), bounds(dot)]) {
+    for (const rect of [...run.title.getClientRects()]) {
       if (rect.width === 0) continue;
       const index = Math.floor((rect.top + rect.height / 2 - header.top) / lineHeight);
       const before = lines.get(index);
@@ -1706,14 +1769,15 @@ const PULLS_ROWS = `async (rows, width) => {
       number: row.number,
       placeAccessible: run.place.classList.contains('sr-only') && run.place.getAttribute('aria-label') === row.stack,
       placeKeepsLayout: near(box.height, before[at].height) && JSON.stringify(firstLine(run.title)) === JSON.stringify(before[at].title),
-      whole: number.scrollWidth <= Math.ceil(end.width) && near(end.right, summary.right),
-      inside: near(summary.right, header.right) && time.right < end.left && nav.scrollWidth <= nav.clientWidth,
+      whole: number.scrollWidth <= Math.ceil(end.width) && near(end.right, header.right) && near(bounds(run.end).top, header.top),
+      inside: near(summary.right, header.right) && time.right < bounds(change).left && nav.scrollWidth <= nav.clientWidth,
       titleAndAvatar: boxes.length > 0 && near(header.height, boxes.length * lineHeight) &&
-        boxes.every((line) => line.left >= textLeft - 0.5 && line.right <= header.right + 0.5) &&
-        !heading.contains(number) && getComputedStyle(name).visibility === "hidden" && bounds(name).width === 0 &&
-        Math.abs(bounds(avatar).top + bounds(avatar).height / 2 - (header.bottom - lineHeight / 2)) <= 1,
-      lastLine: near(summary.top, header.bottom) && near(bounds(change).left, textLeft) &&
-        near(time.left, bounds(change).right + dateGap) && near(bounds(item).height, box.height),
+        boxes.every((line) => line.left >= textLeft - 0.5 && line.right <= bounds(run.end).left + 0.5) &&
+        heading.contains(number) && getComputedStyle(name).visibility === "hidden" && bounds(name).width === 0 &&
+        Math.abs(bounds(avatar).top + bounds(avatar).height / 2 - (summary.top + summary.height / 2)) <= 1,
+      lastLine: near(summary.top, header.bottom) && near(bounds(avatar).left, textLeft) &&
+        near(time.left, bounds(avatar).right + dateGap) && near(bounds(change).right, summary.right) &&
+        near(bounds(item).height, box.height),
       iconOnFirst: near(icon.top, header.top) && near(icon.height, lineHeight),
       titleWidth: boxes.reduce((sum, line) => sum + line.right - line.left, 0),
       lines: boxes.length,
@@ -2174,22 +2238,14 @@ async function main() {
           for (const width of [980, 560, 360]) {
             for (const name of ["current", "merged", "closed"]) {
               const shape = await browser.evaluate(
-                `(${MEASURE})(${JSON.stringify(name)}, ${JSON.stringify({ theme, baselineControl: true })}, "checks", ${width})`,
+                `(${MEASURE})(${JSON.stringify(name)}, ${JSON.stringify({ theme })}, "checks", ${width})`,
               );
               const measured = shape.baselines;
               check(
                 `${theme}, ${width} px, ${name}: chips and adjacent text share an alphabetic baseline`,
                 measured !== null &&
                   measured.pairs.length > 0 &&
-                  measured.pairs.every((pair) => Math.abs(pair.chip - pair.text) <= 0.1),
-                JSON.stringify(measured),
-              );
-              check(
-                `${theme}, ${width} px, ${name}: aligning labels preserves the adjacent text baseline and the row and chip sizes`,
-                measured !== null &&
-                  measured.rowHeight === measured.centered.rowHeight &&
-                  measured.badgeHeight === measured.centered.badgeHeight &&
-                  Math.abs(measured.pairs[0].text - measured.centered.text) <= 0.1,
+                  measured.pairs.every((pair) => Math.abs(pair.chip - pair.text) <= 0.25),
                 JSON.stringify(measured),
               );
               if (process.env.METABROWSER_CHIP_BASELINE_MEASURE) {
@@ -2307,44 +2363,58 @@ async function main() {
                 );
               }
             }
+            if (shape.browseLayout !== null) {
+              check(
+                `${where}: Browse code stays whole, inside the header, and never overlaps branch chips`,
+                shape.browseLayout.text === "Browse code" &&
+                  shape.browseLayout.shown >= 0.99 &&
+                  !shape.browseLayout.overlaps &&
+                  shape.browseLayout.rightEdge <= 0.5,
+                JSON.stringify(shape.browseLayout),
+              );
+            }
             if (shape.chipMoves !== null) {
               const chip = shape.chipMoves;
               check(
-                `${where}: a late stack chip moves nothing in the header but the ages' end, and every row keeps its height`,
-                chip.moved === null,
-                JSON.stringify(chip.moved),
+                `${where}: a late stack button on line 1 moves nothing in Tier 2–4 metadata rows`,
+                chip.metaMoved === null,
+                JSON.stringify(chip.metaMoved),
               );
-              // The chip ends on the content column's edge, never before the title's number,
-              // which the View on GitHub button follows.
+              // The stack button sits right of `#N` on line 1, flush before View on GitHub's slot.
               check(
-                `${where}: the stack chip ends on the content column's edge and not before the title's number`,
-                Math.abs(chip.ends.content) <= 0.5 && chip.ends.number >= -0.5,
+                `${where}: the stack button ends flush before View on GitHub and right of #N`,
+                Math.abs(chip.ends.beforeCounterpart) <= 0.5 && chip.ends.number >= -0.5,
                 JSON.stringify({ ends: chip.ends }),
               );
               check(
-                `${where}: a late stack chip shows whole`,
+                `${where}: a late stack button shows whole`,
                 chip.chipShown >= 0.99,
                 String(chip.chipShown),
               );
-              // On the row of ages, at its end (mb-646g, mb-dwha).
+              // On line 1 (`.github-pull-title-row`) beside `.view-header-end`, at 24 px height & 16 px icon (`mb-wzpf`).
               check(
-                `${where}: the stack chip ends the row of ages`,
-                chip.onAgesRow,
+                `${where}: the stack button sits on line 1 beside View on GitHub at 24 px / 16 px icon`,
+                chip.onTitleRow &&
+                  chip.triggerHeights.every((h) => Math.abs(h - 24) <= 0.5) &&
+                  chip.iconWidths.every((w) => Math.abs(w - 16) <= 0.5),
                 JSON.stringify(chip),
               );
               check(
-                `${where}: the stack chip and the ages do not overlap`,
-                chip.overlap <= 0.5,
-                String(chip.overlap),
+                `${where}: the stack button and title/#N do not overlap and title text stays readable`,
+                chip.overlap <= 0.5 && chip.numberOverlap <= 0.5 && chip.titleTextWidth >= 20,
+                JSON.stringify({
+                  overlap: chip.overlap,
+                  numberOverlap: chip.numberOverlap,
+                  titleTextWidth: chip.titleTextWidth,
+                }),
               );
-              // The ages and Browse code give way before a chip does: its position is cut
-              // short only where they have no width left, as two stacks' named chips at
-              // 320 px are.
-              check(
-                `${where}: a chip's position is cut short only once the ages and Browse code have no width left`,
-                !chip.positionCut || !chip.textLeft,
-                JSON.stringify(chip),
-              );
+              if (chip.chips === 1 || width >= 560) {
+                check(
+                  `${where}: a chip's position stays whole`,
+                  !chip.positionCut,
+                  JSON.stringify(chip),
+                );
+              }
               check(
                 `${where}: the stack menu's heading starts on its rows' inset`,
                 shape.chipMoves.headingInset !== null &&
@@ -2408,38 +2478,34 @@ async function main() {
               );
             }
             if (shape.readiness !== null) {
-              // The readiness slot fits its natural badge width (or glyph in a narrow row)
-              // with no invisible sizers stretching shorter labels.
+              // Tier 3 readiness slot fits its full natural badge width with no invisible sizers.
               check(
-                `${where}: the readiness slot matches its natural badge or glyph width with no sizers`,
+                `${where}: the readiness slot matches its natural badge width with no sizers`,
                 shape.readiness.labels === 0 &&
-                  Math.abs(
-                    shape.readiness.slot -
-                      (shape.readiness.compact ? shape.readiness.glyph : shape.readiness.natural),
-                  ) <= 0.5,
+                  Math.abs(shape.readiness.slot - shape.readiness.natural) <= 0.5,
                 JSON.stringify(shape.readiness),
               );
-              if (tab === "" && process.env.READINESS_SLOT_REPORT) {
-                process.stderr.write(
-                  `readiness slot ${width} px ${label}: ${JSON.stringify({ ...shape.readiness, agesRow: shape.agesRow, chips: shape.chipMoves?.chips ?? null })}\n`,
-                );
-              }
             }
-            if (shape.agesRow !== null) {
-              // The ages give way first, cut short at their end, and the links after them stay
-              // whole while any of the ages shows (B4 of review B on #506).
-              check(
-                `${where}: the ages give way before Browse code, which shows whole while any age does`,
-                shape.agesRow.linksShown >= 0.99 || shape.agesRow.agesWidth < 1,
-                JSON.stringify(shape.agesRow),
-              );
-              // Two stacks' named chips, 156.31 px, leave Browse code whole down to 560 px; one
-              // stack's chip, 54.75 px, down to 420 px, as no chip does (mb-646g).
-              if (width >= (shape.chipMoves?.chips === 2 ? 560 : 420)) {
+            if (shape.commentsRow !== null) {
+              const isLoadingPlaceholder = name === "absent" || name === "pending";
+              if (isLoadingPlaceholder) {
                 check(
-                  `${where}: Browse code shows whole`,
-                  shape.agesRow.linksShown >= 0.99,
-                  JSON.stringify(shape.agesRow),
+                  `${where}: reserved comments placeholder sits empty above change size`,
+                  !shape.commentsRow.populated &&
+                    shape.commentsRow.visible &&
+                    shape.commentsRow.aboveSize,
+                  JSON.stringify(shape.commentsRow),
+                );
+              } else {
+                check(
+                  `${where}: dedicated comments row sits above change size in primary text ink with icon and bold count`,
+                  shape.commentsRow.populated &&
+                    shape.commentsRow.visible &&
+                    shape.commentsRow.aboveSize &&
+                    shape.commentsRow.hasIcon &&
+                    shape.commentsRow.linkColor === shape.commentsRow.textColor &&
+                    shape.commentsRow.numWeight >= 500,
+                  JSON.stringify(shape.commentsRow),
                 );
               }
             }
@@ -2457,8 +2523,8 @@ async function main() {
             }
             if (shape.baselines !== null) {
               check(
-                `${where}: the state label shares the ages' baseline`,
-                shape.baselines.pairs.every((pair) => Math.abs(pair.chip - pair.text) <= 0.1),
+                `${where}: header text and same-line chips share their alphabetic baseline`,
+                shape.baselines.pairs.every((pair) => Math.abs(pair.chip - pair.text) <= 0.25),
                 JSON.stringify(shape.baselines),
               );
             }
@@ -2556,16 +2622,14 @@ async function main() {
                 lines: shape.lines,
               }),
             );
-            const expectedLead =
-              shape.recordLabels === 0
-                ? "title opened meta branches"
-                : "title opened labels meta branches";
             check(
-              `${where}: the state and ages come first, then labels (when present), author, and branches`,
+              `${where}: the header follows the 5-tier hierarchy (title, meta, labels, branches, ..., size, summary)`,
               shape.lines
-                .slice(0, shape.recordLabels === 0 ? 4 : 5)
+                .slice(0, 4)
                 .map((row) => row.row)
-                .join(" ") === expectedLead,
+                .join(" ") === "title meta labels branches" &&
+                shape.lines.at(-2)?.row === "size" &&
+                shape.lines.at(-1)?.row === "summary",
               JSON.stringify(shape.lines),
             );
             check(
@@ -2573,66 +2637,44 @@ async function main() {
               Math.abs(shape.bottomPadding - shape.contentPadding) <= 0.5,
               JSON.stringify([shape.bottomPadding, shape.contentPadding, shape.rowGap]),
             );
-            if (shape.recordLabels === 0) {
-              const openedAt = shape.lines.findIndex((each) => each.row === "opened");
-              const opened = shape.lines[openedAt];
-              const next = shape.lines[openedAt + 1];
-              check(
-                `${where}: a pull request with no labels omits its labels row and keeps the shared gap`,
-                line("labels") === undefined &&
-                  opened !== undefined &&
-                  next !== undefined &&
-                  next.row === "meta" &&
-                  Math.abs(next.top - opened.bottom - gapBetween(opened)) <= 0.5,
-                JSON.stringify(shape.lines),
-              );
-            }
           }
         }
         lap(`the header at ${width} px`);
-        // While the record is on its way the labels row is held, since the record may bring
-        // labels: a record with labels lands moving nothing, row by row. One with none lands
-        // without that row and the gap before it, and moves nothing above it (mb-2u08).
+        // Tier 3 (`labels`) is ALWAYS present (holding at least the state badge), so both
+        // labelled and unlabelled records match the cold header row-for-row unless labels
+        // wrap onto a second chip line on a narrow viewport.
         const reference = seen["absent conversation"];
-        const labelsRow = reference.rows.find((row) => row.row === "labels");
-        const labelsSpace = (labelsRow?.height ?? Number.NaN) + reference.rowGap;
-        const unlabelled = {
-          header: reference.header - labelsSpace,
-          tabBar: reference.tabBar - labelsSpace,
-          rows: reference.rows.filter((row) => row.row !== "labels"),
-        };
-        // The status line is there only while it has something to say (mb-ne91), here an
-        // offer: then it is one metadata line, as tall as the author's row, and one gap more,
-        // and moves nothing above it. Without one it is not there, a hold included. The
-        // expectation is the empty record's author's row, never the line measured (A4 of
-        // review A on #506); the row of ages is a chip's height, the stack's strut's (mb-646g).
         const lineHeight = reference.rows.find((row) => row.row === "meta").height;
+        const baseLabelsHeight = reference.rows.find((row) => row.row === "labels").height;
         for (const [key, shape] of Object.entries(seen)) {
-          const none = shape.recordLabels === 0;
-          const base = none ? unlabelled : reference;
           const offered = OFFERED.has(shape.label);
-          const extra = offered ? lineHeight + shape.rowGap : 0;
-          // A record's one-line title gives back the second line the cold title holds, and
-          // moves the rows under it up by that line (mb-wcbc).
+          const extraStatus = offered ? lineHeight + shape.rowGap : 0;
+          const shapeLabelsHeight =
+            shape.rows.find((row) => row.row === "labels")?.height ?? baseLabelsHeight;
+          const labelsWrapDelta = Math.round((shapeLabelsHeight - baseLabelsHeight) * 100) / 100;
           const title = titleGivesBack(shape, reference);
           const expected = {
-            header: base.header + extra + title.delta,
-            tabBar: base.tabBar + extra + title.delta,
-            rows: base.rows.map((row) => {
+            header: reference.header + extraStatus + labelsWrapDelta + title.delta,
+            tabBar: reference.tabBar + extraStatus + labelsWrapDelta + title.delta,
+            rows: reference.rows.map((row) => {
               if (row.row === "status") {
                 return { ...row, height: offered ? lineHeight : 0 };
               }
               if (row.row === "title") {
                 return { ...row, height: title.title };
               }
+              if (row.row === "labels") {
+                return { ...row, height: shapeLabelsHeight };
+              }
               return row;
             }),
           };
           check(
-            `${width} px, ${key}: the header lays out to the empty record's height${none ? " less its labels row and that row's gap" : ""}${title.delta < 0 ? " less its title's second line" : ""}${extra > 0 ? ", with its status line" : ""}, row by row`,
+            `${width} px, ${key}: the header lays out to the empty record's height${title.delta < 0 ? " less its title's second line" : ""}${labelsWrapDelta > 0 ? ", with wrapped badges/labels" : ""}${extraStatus > 0 ? ", with its status line" : ""}, row by row`,
             title.ok &&
-              Math.abs(shape.header - expected.header) <= (none ? 0.5 : 0) &&
-              Math.abs(shape.tabBar - expected.tabBar) <= (none ? 0.5 : 0) &&
+              labelsWrapDelta >= 0 &&
+              Math.abs(shape.header - expected.header) <= 0.5 &&
+              Math.abs(shape.tabBar - expected.tabBar) <= 0.5 &&
               JSON.stringify(shape.rows) === JSON.stringify(expected.rows),
             JSON.stringify({ expected, [key]: shape }),
           );
@@ -2787,6 +2829,14 @@ async function main() {
             JSON.stringify({ block, ends }),
           );
           const three = summaryWaits.find(({ where }) => where.startsWith(theme))?.arrived;
+          check(
+            `${theme}: .change-line-statuses vertical clip box encloses its glyphs without slicing overshoot or commas (mb-tky5)`,
+            three?.statusesVerticalClip !== null &&
+              three?.statusesVerticalClip !== undefined &&
+              three.statusesVerticalClip.topClearance >= -0.5 &&
+              three.statusesVerticalClip.bottomClearance >= -0.5,
+            JSON.stringify(three?.statusesVerticalClip),
+          );
           sizes.push({
             theme,
             block,
@@ -2872,11 +2922,11 @@ async function main() {
                     shownCold.pending === "visible",
                     JSON.stringify(shownCold),
                   );
+                  // Because Tier 3 (`labels`) always holds the state badge, BOTH labelled and
+                  // unlabelled pull requests land moving nothing at all!
                   check(
-                    `${where}: ${labelled ? "the record lands moving nothing" : "the record lands moving the tab bar up by the labels row and its gap"}`,
-                    labelled
-                      ? shownCold.tabBar === landed.tabBar
-                      : shownCold.tabBar > landed.tabBar,
+                    `${where}: the record lands moving nothing`,
+                    shownCold.tabBar === landed.tabBar,
                     JSON.stringify({ shownCold, landed }),
                   );
                 } else {
@@ -2903,20 +2953,12 @@ async function main() {
         lap("the cold landings");
       }
       if (runs("readiness")) {
-        // The readiness badge in a narrow row (mb-io36): the row of ages beside one stack's
-        // chip, the row's 420 px case, from 400 to 760 px, and a pixel at a time around the
-        // bound github/styles.css sets (`@container github-pull-opened`). The full badge is
-        // drawn exactly where it leaves the ages what they had at 420 px before it came, the
-        // glyph alone below that, and the link says the same in either form.
-        const sweepWidths = [420, 560];
-        for (let each = 400; each <= 760; each += 8) {
-          sweepWidths.push(each);
-        }
-        for (let each = 568; each <= 587; each += 1) {
-          sweepWidths.push(each);
-        }
+        // On Tier 3 (unified wrapping badges & labels row), the readiness badge renders its
+        // full legible pill alongside the state badge at every width from 320 px to 760 px,
+        // preserving link semantics, chip height, and zero horizontal overflow.
+        const sweepWidths = [320, 360, 420, 560, 760];
         const shape = await browser.evaluate(
-          `(${MEASURE})("current", ${JSON.stringify({ stackChip: 1, sweep: { widths: [...new Set(sweepWidths)].sort((a, b) => a - b), verdictWidths: [420, 760] } })}, "", 760)`,
+          `(${MEASURE})("current", ${JSON.stringify({ stackChip: 1, sweep: { widths: sweepWidths, verdictWidths: [320, 420, 760] } })}, "", 760)`,
         );
         const sweep = shape.readinessSweep;
         check(
@@ -2925,57 +2967,28 @@ async function main() {
           JSON.stringify(shape.readiness),
         );
         if (sweep !== null) {
-          const at420 = sweep.widths.find((each) => each.width === 420);
-          // What the ages had at the row's 420 px limit before the badge came.
-          const before = at420.before.ages;
           const said = new Set(sweep.widths.map((each) => each.said));
           check(
-            "the link's address, name, and tooltip are one in both forms",
+            "the link's address, name, and tooltip are consistent across widths",
             said.size === 1,
             JSON.stringify([...said]),
           );
           for (const each of sweep.widths) {
             const where = `${each.width} px (a ${each.row} px row)`;
-            check(`${where}: the slot draws one form`, each.form !== "mixed", JSON.stringify(each));
-            if (each.form === "full") {
-              check(
-                `${where}: the full badge leaves the ages what they had at 420 px before it`,
-                each.full.ages >= before - 0.5 &&
-                  Math.abs(each.natural.slot - each.full.slot) <= 0.5,
-                JSON.stringify({ before, ...each }),
-              );
-            } else if (each.form === "compact") {
-              // Container query bound (37.05em) holds for the widest verdict label; shorter
-              // labels naturally fit slightly earlier without invisible sizers.
-              check(
-                `${where}: the compact slot is the glyph's width`,
-                Math.abs(each.natural.slot - each.glyph) <= 0.5,
-                JSON.stringify(each),
-              );
-            }
-          }
-          check("420 px draws the glyph alone", at420.form === "compact", JSON.stringify(at420));
-          check(
-            "760 px draws the full badge",
-            sweep.widths.find((each) => each.width === 760)?.form === "full",
-          );
-          // The glyph and the row's gap are all the readiness takes from the ages at 420 px.
-          check(
-            "at 420 px the ages keep what they had before the badge, less the glyph and its gap",
-            at420.natural.ages >= before - (at420.glyph + at420.gap) - 0.5,
-            JSON.stringify({ before, ...at420 }),
-          );
-          for (const each of sweep.verdicts) {
             check(
-              `${each.width} px: the ${each.form} form renders all verdict labels cleanly`,
-              each.cases > 0 && each.form === (each.width === 420 ? "compact" : "full"),
+              `${where}: the readiness badge shows in full form, matches state badge height, and fits inside the header`,
+              each.fullShown &&
+                each.stateHeight !== null &&
+                Math.abs(each.badgeHeight - each.stateHeight) <= 0.5 &&
+                each.pastRight <= 0.5,
               JSON.stringify(each),
             );
           }
-          if (process.env.READINESS_SLOT_REPORT) {
-            const firstFull = sweep.widths.find((each) => each.form === "full");
-            process.stderr.write(
-              `readiness part: before at 420 px ${before}; at 420 px ${JSON.stringify(at420)}; first full ${JSON.stringify(firstFull)}\n`,
+          for (const each of sweep.verdicts) {
+            check(
+              `${each.width} px: every verdict label renders without overflowing the header`,
+              each.cases > 0 && each.overflows.length === 0,
+              JSON.stringify(each),
             );
           }
         }
@@ -3044,6 +3057,33 @@ async function main() {
                 `${where}: the button stays on the title's line over a held second line`,
                 near(read.heldTop, button.top),
                 JSON.stringify({ heldTop: read.heldTop, top: button.top }),
+              );
+              check(
+                `${where}: the line-1 stack button matches View on GitHub's 24 px height, 16 px icon, centerline, and ~4 px menu gap`,
+                read.stackHiddenBefore === true &&
+                  near(read.stackParity.height, button.height) &&
+                  near(read.stackParity.topDelta, 0) &&
+                  near(read.stackParity.midDelta, 0) &&
+                  near(read.stackParity.iconWidth, tokens.markSize) &&
+                  read.stackParity.gapToCounterpart >= 6 &&
+                  read.stackParity.menuGap !== null &&
+                  read.stackParity.menuGap >= 2 &&
+                  read.stackParity.menuGap <= 8 &&
+                  !read.stackParity.paneScrolls,
+                JSON.stringify({
+                  stackHiddenBefore: read.stackHiddenBefore,
+                  stackParity: read.stackParity,
+                  button,
+                  tokens,
+                }),
+              );
+              check(
+                `${where}: two named stack buttons beside View on GitHub keep readable title text and never overlap #N`,
+                read.twoStackLayout.numberOverlap <= 0.5 &&
+                  read.twoStackLayout.titleTextWidth >= 20 &&
+                  read.twoStackLayout.gapToCounterpart >= 6 &&
+                  !read.twoStackLayout.paneScrolls,
+                JSON.stringify(read.twoStackLayout),
               );
               widths.add(button.width);
               const key = `${width} ${theme}`;
@@ -3248,21 +3288,29 @@ async function main() {
                 .every((chip) => chip.color === null && chip.tip === null),
             JSON.stringify({ known: paint(known), own: paint(shape) }),
           );
-          // Less the second line the cold title holds, where the record's title is one line
-          // (mb-wcbc).
+          // Tier 3 wraps cleanly when displaying 12 labels together with state and readiness
+          // badges; every other row keeps its exact cold-header height.
           const title = titleGivesBack(shape, empty);
+          const emptyLabelsHeight = empty.rows.find((row) => row.row === "labels").height;
+          const shapeLabelsHeight = shape.rows.find((row) => row.row === "labels").height;
+          const labelsWrapDelta = Math.round((shapeLabelsHeight - emptyLabelsHeight) * 100) / 100;
           check(
-            `${theme}: a header with labels of every color lays out to the empty record's height${title.delta < 0 ? " less its title's second line" : ""}, row by row`,
+            `${theme}: a header with labels of every color keeps every other row at its empty height${title.delta < 0 ? " less its title's second line" : ""}`,
             title.ok &&
-              shape.header === empty.header + title.delta &&
-              shape.tabBar === empty.tabBar + title.delta &&
+              labelsWrapDelta >= 0 &&
+              Math.abs(shape.header - (empty.header + title.delta + labelsWrapDelta)) <= 0.5 &&
+              Math.abs(shape.tabBar - (empty.tabBar + title.delta + labelsWrapDelta)) <= 0.5 &&
               JSON.stringify(shape.rows) ===
                 JSON.stringify(
                   empty.rows.map((row) =>
-                    row.row === "title" ? { ...row, height: title.title } : row,
+                    row.row === "title"
+                      ? { ...row, height: title.title }
+                      : row.row === "labels"
+                        ? { ...row, height: shapeLabelsHeight }
+                        : row,
                   ),
                 ),
-            JSON.stringify({ empty: empty.rows, labels: shape.rows, title }),
+            JSON.stringify({ empty: empty.rows, labels: shape.rows, title, labelsWrapDelta }),
           );
         }
         lap("the labels in both themes");

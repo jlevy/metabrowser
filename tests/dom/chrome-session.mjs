@@ -585,3 +585,54 @@ function session({ chrome, exited, profile, socket }) {
   };
   return { ...cdp, close };
 }
+
+/**
+ * Build a page-evaluated expression that switches the active fontset and waits for
+ * `#app-fontset-css` and `document.fonts.ready` to settle. Setting `data-app-font`
+ * alone leaves `#app-fontset-css` pointing at the previous fontset's scoped CSS.
+ * @param {string} fontId
+ */
+export function switchFontsetExpr(fontId) {
+  const id = JSON.stringify(fontId);
+  return `(async () => {
+    const id = ${id};
+    const root = document.documentElement;
+    const link = document.getElementById("app-fontset-css");
+    const nextHref =
+      window.METABROWSER_SETTINGS?.FONTSETS?.[id]?.cssUrl ||
+      "/api/fonts/fontsets/" + encodeURIComponent(id) + ".css";
+    if (typeof window.applyInterfaceFont === "function") {
+      const needsSwitch =
+        root.getAttribute("data-app-font") !== id ||
+        (link && link.getAttribute("href") !== nextHref);
+      const settled = needsSwitch
+        ? new Promise((resolve) => {
+            const onChange = (event) => {
+              if (event?.detail?.id === id) {
+                window.removeEventListener("metabrowser:fontset-change", onChange);
+                resolve();
+              }
+            };
+            window.addEventListener("metabrowser:fontset-change", onChange);
+          })
+        : Promise.resolve();
+      window.applyInterfaceFont(id, false);
+      await settled;
+    } else {
+      const loaded =
+        link && link.getAttribute("href") !== nextHref
+          ? new Promise((resolve) => {
+              link.addEventListener("load", () => resolve(), { once: true });
+              link.addEventListener("error", () => resolve(), { once: true });
+            })
+          : Promise.resolve();
+      root.setAttribute("data-app-font", id);
+      if (link && link.getAttribute("href") !== nextHref) {
+        link.setAttribute("href", nextHref);
+      }
+      await loaded;
+    }
+    await document.fonts.ready;
+    return true;
+  })()`;
+}

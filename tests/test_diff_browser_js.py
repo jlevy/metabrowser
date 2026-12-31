@@ -220,3 +220,8 @@ def test_markdown_diff_blocks_pass_the_pages_own_sanitizer(tmp_path: Path) -> No
 def test_rendered_files_are_kept_by_their_exact_ask() -> None:
     """A rendered file asked for ahead of the reader is the one the tab finds (mb-zgoc)."""
     _run("diff-rendered-keep-behavior.js", "rendered keep OK")
+
+
+def test_diff_suspend_resume_preserves_dom_and_detaches_hooks() -> None:
+    """Reversible suspend()/resume() detaches observers, listeners, and keys without rebuilding DOM."""
+    _run("diff-suspend-resume-session.js", "diff suspend resume OK")

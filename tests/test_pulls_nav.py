@@ -88,8 +88,16 @@ def _toolbars(html: str) -> dict[str, bool]:
         name = re.search(r'data-nav-toolbar="([a-z]+)"', opening)
         assert name is not None
         toolbars[name.group(1)] = " hidden" not in opening
-        # Each ships the pending tally until its script fills it.
-        assert "tally-pending" in body, opening
+        if name.group(1) == "git":
+            # Commits ships its Show merges checkbox directly in the toolbar and its pending
+            # tally in the #nav-metadata-git band directly below it.
+            assert 'data-chip-check="show-merges"' in body, opening
+            band_match = re.search(r'<div [^>]*id="nav-metadata-git"[^>]*>', html)
+            assert band_match is not None, "missing #nav-metadata-git band"
+            assert "tally-pending" in _div_body(html, band_match.end()), band_match.group(0)
+        else:
+            # Each ships the pending tally until its script fills it.
+            assert "tally-pending" in body, opening
     assert list(toolbars.values()).count(True) == 1, toolbars
     assert set(toolbars) == set(_tabs(html)), (toolbars, _tabs(html))
     _assert_refresh_drawn(html)

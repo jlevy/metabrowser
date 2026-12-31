@@ -61,7 +61,7 @@ $ node tests/dom/nav-collapse-session.js
       "badges": [],
       "strip": {
         "surface": "nav",
-        "items": ["Shift Reveal keys","? Help","T Quick Search"]
+        "items": ["⇧ Reveal keys","? Help","T Quick Search"]
       },
       "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"],
       "nav": {
@@ -88,7 +88,7 @@ $ node tests/dom/nav-collapse-session.js
       "badges": [],
       "strip": {
         "surface": "nav",
-        "items": ["Shift Reveal keys","? Help","T Quick Search"]
+        "items": ["⇧ Reveal keys","? Help","T Quick Search"]
       },
       "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"],
       "pressed": {
@@ -138,7 +138,7 @@ $ node tests/dom/nav-collapse-session.js
       "badges": [],
       "strip": {
         "surface": "nav",
-        "items": ["Shift Reveal keys","? Help","T Quick Search"]
+        "items": ["⇧ Reveal keys","? Help","T Quick Search"]
       },
       "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"],
       "pressed": {
@@ -195,7 +195,7 @@ $ node tests/dom/nav-collapse-session.js
       "badges": [],
       "strip": {
         "surface": "nav",
-        "items": ["Shift Reveal keys","? Help","T Quick Search"]
+        "items": ["⇧ Reveal keys","? Help","T Quick Search"]
       },
       "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"],
       "pressed": {
@@ -230,7 +230,7 @@ $ node tests/dom/nav-collapse-session.js
       "badges": [],
       "strip": {
         "surface": "nav",
-        "items": ["Shift Reveal keys","? Help","T Quick Search"]
+        "items": ["⇧ Reveal keys","? Help","T Quick Search"]
       },
       "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"],
       "pressed": {
@@ -276,7 +276,7 @@ $ node tests/dom/nav-collapse-session.js
       "badges": [],
       "strip": {
         "surface": "nav",
-        "items": ["Shift Reveal keys","? Help","T Quick Search"]
+        "items": ["⇧ Reveal keys","? Help","T Quick Search"]
       },
       "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"],
       "pressed": {

@@ -30,13 +30,17 @@ import asyncio
 import functools
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
-from metabrowser.builtin_plugins.structured.nodes_route import read_projection
+from metabrowser.builtin_plugins.structured.nodes_route import (
+    read_projection,
+    structured_ref_scope,
+)
 from metabrowser.builtin_plugins.structured.parser import (
     STRUCTURED_PARSE_MAX_BYTES,
     StructuredPayload,
     error_payload,
+    json_safe_tree,
     lookup_structured_payload,
     parse_structured_bytes,
     remember_structured_payload,
@@ -44,7 +48,8 @@ from metabrowser.builtin_plugins.structured.parser import (
     truncated_payload,
 )
 from metabrowser.content_errors import content_error_wire
-from metabrowser.http_caching import build_scoped_etag
+from metabrowser.frontmatter_yaml import json_safe_scalar
+from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
 from metabrowser.plugin_api import (
     ArtifactCompressionError,
     ArtifactDecompressionLimitError,
@@ -64,7 +69,13 @@ def _envelope(
     fingerprint: str,
     size: int | None,
     payload: StructuredPayload,
+    headers: dict[str, str],
 ) -> JSONResponse:
+    safe_parsed = json_safe_tree(payload.parsed)
+    safe_yaml = str(json_safe_scalar(payload.pretty_yaml)) if payload.pretty_yaml else ""
+    safe_error = (
+        str(json_safe_scalar(payload.parse_error)) if payload.parse_error is not None else None
+    )
     return JSONResponse(
         {
             "type": "structured",
@@ -72,19 +83,19 @@ def _envelope(
             "ext": ext,
             "mtime_hash": fingerprint,
             "size": size,
-            "parsed": payload.parsed,
-            "pretty_yaml": payload.pretty_yaml,
+            "parsed": safe_parsed,
+            "pretty_yaml": safe_yaml,
             "node_count": payload.node_count,
             "max_depth": payload.max_depth,
             "comments_supported": False,
-            "parse_error": payload.parse_error,
+            "parse_error": safe_error,
             "truncated": payload.truncated,
         },
-        headers={"ETag": build_scoped_etag(fingerprint)},
+        headers=headers,
     )
 
 
-async def parsed_handler(request: Request) -> JSONResponse:
+async def parsed_handler(request: Request) -> Response:
     """``GET /api/plugin/structured/parsed?path=<identity>``.
 
     Returns the parsed structure plus a canonical YAML re-serialization. The
@@ -109,23 +120,36 @@ async def parsed_handler(request: Request) -> JSONResponse:
                 )
             )
         ):
-            return await read_projection(ref, request.query_params)
+            return await read_projection(ref, request.query_params, request=request)
         if ext not in STRUCTURED_EXTS:
             return JSONResponse(
                 {"error": "Unsupported extension", "path": raw_path, "ext": ext},
                 status_code=400,
             )
+        etag = build_scoped_etag(
+            f"structured-parsed\0{structured_ref_scope(ref)}\0{ref.identity}\0{ext}\0"
+            f"{ref.fingerprint}\0{STRUCTURED_PARSE_MAX_BYTES}"
+        )
+        headers = etag_headers(etag)
+        if matches_if_none_match(request, etag, wildcard=False):
+            if ref.lease is not None:
+                ref.lease.require_held()
+            return Response(status_code=304, headers=headers)
         payload = await load_structured_payload(ref)
     except ContentReadError as exc:
         return JSONResponse(
             {**content_error_wire(exc), "path": raw_path}, status_code=exc.http_status
         )
-    return _envelope(
-        path=ref.identity,
-        ext=ext,
-        fingerprint=ref.fingerprint,
-        size=ref.stored_size,
-        payload=payload,
+    return await asyncio.to_thread(
+        functools.partial(
+            _envelope,
+            path=ref.identity,
+            ext=ext,
+            fingerprint=ref.fingerprint,
+            size=ref.stored_size,
+            payload=payload,
+            headers=headers,
+        )
     )
 
 
@@ -142,14 +166,16 @@ async def load_structured_payload(ref: ContentRef, *, serialize: bool = True) ->
     """
 
     ext = ref.logical_ext
-    payload = lookup_structured_payload(ref.identity, ext, ref.fingerprint)
+    scope = structured_ref_scope(ref)
+    payload = lookup_structured_payload(ref.identity, ext, ref.fingerprint, scope=scope)
     if payload is None:
         payload = await _parse(ref, ext, serialize=serialize)
     elif serialize and not payload.serialized:
         payload = await asyncio.to_thread(serialize_structured_payload, payload)
     else:
         return payload
-    remember_structured_payload(ref.identity, ext, ref.fingerprint, payload)
+    if structured_ref_scope(ref) == scope and (ref.lease is None or ref.lease.held):
+        remember_structured_payload(ref.identity, ext, ref.fingerprint, payload, scope=scope)
     return payload
 
 

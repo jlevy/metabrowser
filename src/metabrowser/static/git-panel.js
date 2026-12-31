@@ -23,7 +23,17 @@
   const WINDOW_OVERSCAN_ROWS = settings.GIT_HISTORY_WINDOW_OVERSCAN_ROWS || 64;
   const PAGE_CACHE_PAGES = settings.GIT_HISTORY_PAGE_CACHE_PAGES || 8;
   const SEGMENT_REBASE_PX = settings.GIT_HISTORY_SEGMENT_REBASE_PX || 8_000_000;
-  const HOVER_DEBOUNCE_MS = settings.GIT_HOVER_DEBOUNCE_MS ?? 300;
+  const HOVER_DEBOUNCE_MS = settings.GIT_HOVER_DEBOUNCE_MS ?? 60;
+  // Matches `GIT_REPO_INFO_TTL_S` (5 s) in `settings.py`: suppresses redundant `/api/git/repo`
+  // round trips on rapid Commits tab revisits while still catching checkouts within 5 s.
+  // Explicit manual Refresh always bypasses this cooldown.
+  const REPO_HEAD_CHECK_COOLDOWN_MS = 5000;
+  // Top visible commits warmed on idle: covers HEAD plus the initial rows exercised by
+  // `click-audit.mjs` while staying well within `COMPARISON_CACHE_BYTES` and `DETAIL_CACHE_SIZE`.
+  const IDLE_WARMUP_COMMIT_COUNT = 5;
+  // Backoff before background idle warmup retries a revision whose fetch failed (transient
+  // errors retry after 30 s or on any refresh instead of latching permanently or hot-looping).
+  const WARMUP_RETRY_COOLDOWN_MS = 30_000;
   const DETAIL_CACHE_SIZE = settings.GIT_DETAIL_CACHE_SIZE || 200;
   // Kept commit comparisons, bounded by the length of their JSON. See settings.py for the
   // measurement the default is set from.
@@ -71,21 +81,335 @@
    * @property {MetabrowserGitHistoryWindowRange | null} mountedRange
    * @property {string} scopeFingerprint
    * @property {Map<number, string>} cursorByPage Replay cursor for every visited page.
+   * @property {Map<number, number>} pageRowCountByPage Row count for every visited page.
+   * @property {Map<number, number>} pageCompactHeightByPage Compact pixel height for every visited page.
+   * @property {WeakMap<MetabrowserGitHistoryPage, Uint8Array>} pageCompactHeights Per-row compact heights for cached pages.
    * @property {Set<string>} loadedRefNames Distinct ref names observed on loaded history pages.
    * @property {{commitCount: number, firstCommitAt: number | null} | null} summary
    */
 
+  // Transient view state for the Commits tab's "Show merges" checkbox (mb-aw7x).
+  // Defaults off on every fresh page load (matching Files' filter-state.js convention):
+  // merge commits omit their repetitive commit message and compact via a spring height model;
+  // checking "Show merges" restores full 22 px merge rows with subjects, author icons, and ages.
+  let showMerges = false;
+  // Which edge of each Commits row holds the commit graph ("left" by default, swappable to
+  // "right" via `METABROWSER_SETTINGS.GIT_GRAPH_SIDE` or `setGraphSide` for a future preference).
+  /** @type {"left" | "right"} */
+  const DEFAULT_GRAPH_SIDE = settings.GIT_GRAPH_SIDE === "right" ? "right" : "left";
+  /** @type {"left" | "right"} */
+  let graphSide = DEFAULT_GRAPH_SIDE;
+  /** @type {WeakSet<HTMLInputElement>} */
+  const wiredShowMergesInputs = new WeakSet();
+
+  /**
+   * Count contiguous compact-merge commits at the start of *commits*.
+   * @param {MetabrowserGitCommit[]} commits
+   * @returns {number}
+   */
+  function countLeadingCompactMerges(commits) {
+    const graph = graphModule();
+    let count = 0;
+    while (count < commits.length && graph.isCompactMergeCommit(commits[count], false)) {
+      count += 1;
+    }
+    return count;
+  }
+
+  /**
+   * Count contiguous compact-merge commits at the end of *commits*.
+   * @param {MetabrowserGitCommit[]} commits
+   * @returns {number}
+   */
+  function countTrailingCompactMerges(commits) {
+    const graph = graphModule();
+    let count = 0;
+    while (
+      count < commits.length &&
+      graph.isCompactMergeCommit(commits[commits.length - 1 - count], false)
+    ) {
+      count += 1;
+    }
+    return count;
+  }
+
+  /**
+   * Compute and store compact row heights for cached *pageNumber* in *targetState*,
+   * threading adjacent compact-merge run lengths across page boundaries.
+   *
+   * @param {PanelState} targetState
+   * @param {number} pageNumber
+   */
+  function computePageCompactHeights(targetState, pageNumber) {
+    const page = targetState.pageCache.peek(pageNumber);
+    if (!page) {
+      return;
+    }
+    const prevPage = pageNumber > 0 ? targetState.pageCache.peek(pageNumber - 1) : null;
+    const nextPage = targetState.pageCache.peek(pageNumber + 1);
+    const heights = graphModule().computeRowHeights(page.commits, {
+      showMerges: false,
+      leadingCompactRun: prevPage ? countTrailingCompactMerges(prevPage.commits) : 0,
+      trailingCompactRun: nextPage ? countLeadingCompactMerges(nextPage.commits) : 0,
+    });
+    targetState.pageCompactHeights.set(page, heights);
+    let sum = 0;
+    for (let i = 0; i < heights.length; i += 1) {
+      sum += heights[i];
+    }
+    targetState.pageRowCountByPage.set(pageNumber, page.commits.length);
+    targetState.pageCompactHeightByPage.set(pageNumber, sum);
+  }
+
+  /**
+   * Recompute compact heights for *pageNumber* and its immediate cached neighbors so
+   * multi-merge runs crossing a page boundary take one uniform pitch.
+   *
+   * @param {PanelState} targetState
+   * @param {number} pageNumber
+   */
+  function updatePageCompactHeights(targetState, pageNumber) {
+    computePageCompactHeights(targetState, pageNumber);
+    if (pageNumber > 0 && targetState.pageCache.peek(pageNumber - 1)) {
+      computePageCompactHeights(targetState, pageNumber - 1);
+    }
+    if (targetState.pageCache.peek(pageNumber + 1)) {
+      computePageCompactHeights(targetState, pageNumber + 1);
+    }
+  }
+
+  /**
+   * Look up the cached page containing *ordinal*, O(1) in the normal `LOG_LIMIT`-sized page
+   * layout and falling back across the bounded `pageCache` (at most `PAGE_CACHE_PAGES` entries)
+   * when a synthetic page holds more than `LOG_LIMIT` rows.
+   *
+   * @param {PanelState} targetState
+   * @param {number} ordinal
+   * @returns {MetabrowserGitHistoryPage | null}
+   */
+  function cachedPageForOrdinal(targetState, ordinal) {
+    if (ordinal < 0) {
+      return null;
+    }
+    const direct = targetState.pageCache.peek(Math.floor(ordinal / LOG_LIMIT));
+    if (
+      direct &&
+      ordinal >= direct.startOrdinal &&
+      ordinal < direct.startOrdinal + direct.commits.length
+    ) {
+      return direct;
+    }
+    for (const pageNumber of targetState.pageCache.keys()) {
+      const candidate = targetState.pageCache.peek(pageNumber);
+      if (
+        candidate &&
+        ordinal >= candidate.startOrdinal &&
+        ordinal < candidate.startOrdinal + candidate.commits.length
+      ) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Ensure compact per-row heights are computed for *page* and return them.
+   *
+   * @param {PanelState} targetState
+   * @param {MetabrowserGitHistoryPage} page
+   * @returns {Uint8Array}
+   */
+  function ensurePageCompactHeights(targetState, page) {
+    let heights = targetState.pageCompactHeights.get(page);
+    if (!heights) {
+      computePageCompactHeights(targetState, page.page);
+      heights = targetState.pageCompactHeights.get(page);
+    }
+    if (!heights) {
+      heights = graphModule().computeRowHeights(page.commits, { showMerges: false });
+      targetState.pageCompactHeights.set(page, heights);
+    }
+    return heights;
+  }
+
+  /**
+   * Prefix pixel height for the first *k* rows of an evicted page whose recorded compact
+   * total is *savedHeight* across *rowCount* rows. Using prefix differences makes slice
+   * heights and per-row heights strictly additive with zero rounding drift.
+   *
+   * @param {number} savedHeight
+   * @param {number} rowCount
+   * @param {number} k
+   * @returns {number}
+   */
+  function evictedPagePrefixPx(savedHeight, rowCount, k) {
+    if (k <= 0 || rowCount <= 0) {
+      return 0;
+    }
+    if (k >= rowCount) {
+      return savedHeight;
+    }
+    return Math.round((savedHeight * k) / rowCount);
+  }
+
+  /**
+   * Exact pixel height for *ordinal* in *targetState* under the active `showMerges` mode.
+   *
+   * @param {PanelState} targetState
+   * @param {number} ordinal
+   * @returns {number}
+   */
+  function rowHeightForOrdinal(targetState, ordinal) {
+    const full = graphModule().SWIMLANE_HEIGHT;
+    if (showMerges) {
+      return full;
+    }
+    const page = cachedPageForOrdinal(targetState, ordinal);
+    if (page) {
+      const heights = ensurePageCompactHeights(targetState, page);
+      const local = ordinal - page.startOrdinal;
+      return local >= 0 && local < heights.length ? heights[local] : full;
+    }
+    const pageNumber = Math.floor(ordinal / LOG_LIMIT);
+    const savedPageHeight = targetState.pageCompactHeightByPage.get(pageNumber);
+    const knownCount = targetState.pageRowCountByPage.get(pageNumber);
+    if (savedPageHeight !== undefined && knownCount && knownCount > 0) {
+      const local = ordinal - pageNumber * LOG_LIMIT;
+      if (local >= 0 && local < knownCount) {
+        return (
+          evictedPagePrefixPx(savedPageHeight, knownCount, local + 1) -
+          evictedPagePrefixPx(savedPageHeight, knownCount, local)
+        );
+      }
+    }
+    return full;
+  }
+
+  /**
+   * Pixel height of `[from, to)` in *targetState*, visiting every ordinal once via a
+   * strictly advancing cursor (O(pages) using cached page totals).
+   *
+   * @param {PanelState} targetState
+   * @param {number} from
+   * @param {number} to
+   * @returns {number}
+   */
+  function rangeHeightForState(targetState, from, to) {
+    if (to <= from) {
+      return 0;
+    }
+    const full = graphModule().SWIMLANE_HEIGHT;
+    if (showMerges) {
+      return (to - from) * full;
+    }
+    let total = 0;
+    let cursor = from;
+    while (cursor < to) {
+      const page = cachedPageForOrdinal(targetState, cursor);
+      if (page) {
+        const pageEnd = page.startOrdinal + page.commits.length;
+        const hi = Math.min(to, pageEnd);
+        if (
+          cursor === page.startOrdinal &&
+          hi === pageEnd &&
+          targetState.pageCompactHeightByPage.has(page.page)
+        ) {
+          total += targetState.pageCompactHeightByPage.get(page.page) ?? (hi - cursor) * full;
+        } else {
+          const heights = ensurePageCompactHeights(targetState, page);
+          for (let ord = cursor; ord < hi; ord += 1) {
+            const local = ord - page.startOrdinal;
+            total += local >= 0 && local < heights.length ? heights[local] : full;
+          }
+        }
+        cursor = hi;
+        continue;
+      }
+      const pageNumber = Math.floor(cursor / LOG_LIMIT);
+      const pageStart = pageNumber * LOG_LIMIT;
+      const knownCount = targetState.pageRowCountByPage.get(pageNumber) ?? LOG_LIMIT;
+      const slotEnd = Math.max(cursor + 1, pageStart + Math.min(knownCount, LOG_LIMIT));
+      const hi = Math.min(to, slotEnd);
+      const savedPageHeight = targetState.pageCompactHeightByPage.get(pageNumber);
+      if (savedPageHeight !== undefined && knownCount > 0) {
+        total +=
+          evictedPagePrefixPx(savedPageHeight, knownCount, hi - pageStart) -
+          evictedPagePrefixPx(savedPageHeight, knownCount, cursor - pageStart);
+      } else {
+        total += (hi - cursor) * full;
+      }
+      cursor = hi;
+    }
+    return total;
+  }
+
+  /**
+   * Resolve *pixelOffset* inside `[baseStart, baseEnd)` to its ordinal and intra-row offset.
+   *
+   * @param {PanelState} targetState
+   * @param {number} baseStart
+   * @param {number} pixelOffset
+   * @param {number} baseEnd
+   * @returns {{ordinal: number, offsetPx: number}}
+   */
+  function findOrdinalAtOffsetForState(targetState, baseStart, pixelOffset, baseEnd) {
+    const clamped = Math.max(0, pixelOffset);
+    if (baseEnd <= baseStart) {
+      return { ordinal: baseStart, offsetPx: 0 };
+    }
+    const full = graphModule().SWIMLANE_HEIGHT;
+    if (showMerges) {
+      const step = Math.floor(clamped / full);
+      const ordinal = Math.min(baseEnd, baseStart + step);
+      return {
+        ordinal,
+        offsetPx: ordinal < baseEnd ? clamped - (ordinal - baseStart) * full : 0,
+      };
+    }
+    let acc = 0;
+    let cursor = baseStart;
+    while (cursor < baseEnd) {
+      const page = cachedPageForOrdinal(targetState, cursor);
+      const hi = page
+        ? Math.min(baseEnd, page.startOrdinal + page.commits.length)
+        : Math.min(
+            baseEnd,
+            Math.max(
+              cursor + 1,
+              Math.floor(cursor / LOG_LIMIT) * LOG_LIMIT +
+                Math.min(
+                  targetState.pageRowCountByPage.get(Math.floor(cursor / LOG_LIMIT)) ?? LOG_LIMIT,
+                  LOG_LIMIT,
+                ),
+            ),
+          );
+      const sliceHeight = rangeHeightForState(targetState, cursor, hi);
+      if (acc + sliceHeight <= clamped) {
+        acc += sliceHeight;
+        cursor = hi;
+        continue;
+      }
+      for (let ord = cursor; ord < hi; ord += 1) {
+        const h = rowHeightForOrdinal(targetState, ord);
+        if (clamped < acc + h) {
+          return { ordinal: ord, offsetPx: clamped - acc };
+        }
+        acc += h;
+      }
+      cursor = hi;
+    }
+    return { ordinal: baseEnd, offsetPx: 0 };
+  }
+
   /** @returns {PanelState} */
   function emptyState() {
     const historyWindow = historyWindowModule();
-    return {
+    /** @type {PanelState} */
+    const created = {
       pageCache: historyWindow.createPageCache({ maxPages: PAGE_CACHE_PAGES }),
-      virtualWindow: historyWindow.createVirtualWindow({
-        rowHeight: graphModule().SWIMLANE_HEIGHT,
-        maxRows: WINDOW_MAX_ROWS,
-        overscanRows: WINDOW_OVERSCAN_ROWS,
-        rebasePx: SEGMENT_REBASE_PX,
-      }),
+      virtualWindow: /** @type {MetabrowserGitHistoryVirtualWindow} */ (
+        /** @type {unknown} */ (null)
+      ),
       rowCount: 0,
       nextPageNumber: 0,
       cursor: null,
@@ -110,17 +434,33 @@
       // single request. Growth is one entry per LOG_LIMIT rows walked —
       // about 1 MiB at the validated 1,454,667-row corpus — not per row.
       cursorByPage: new Map(),
+      pageRowCountByPage: new Map(),
+      pageCompactHeightByPage: new Map(),
+      pageCompactHeights: new WeakMap(),
       loadedRefNames: new Set(),
       // The header tally, loaded off the render path like the file
       // tree's summary row; null renders the pending shimmer.
       summary: null,
     };
+    created.virtualWindow = historyWindow.createVirtualWindow({
+      rowHeight: graphModule().SWIMLANE_HEIGHT,
+      maxRows: WINDOW_MAX_ROWS,
+      overscanRows: WINDOW_OVERSCAN_ROWS,
+      rebasePx: SEGMENT_REBASE_PX,
+      getRowHeight: (ordinal) => rowHeightForOrdinal(created, ordinal),
+      getRangeHeight: (from, to) => rangeHeightForState(created, from, to),
+      findOrdinalAtOffset: (baseStart, px, baseEnd) =>
+        findOrdinalAtOffsetForState(created, baseStart, px, baseEnd),
+    });
+    return created;
   }
 
   /** @type {PanelState} */
   let state = emptyState();
-  /** @type {{cancelPending?: () => void, dispose?: () => void} | null} The mounted commit diff. */
+  /** @type {MetabrowserDiffViewHandle | null} The mounted commit diff. */
   let commitDiffHandle = null;
+  /** @type {WeakMap<HTMLElement, string>} Last counterpart route mounted per `.git-commit-stage`. */
+  const counterpartPageByStage = new WeakMap();
   /** @type {Map<string, string>} */
   let refColors = new Map();
   /** @type {string[]} Known ref names from `/api/git/refs` for corpus-aware nav chip compaction. */
@@ -147,6 +487,16 @@
    * @type {Map<string, {raw: unknown, bytes: number}>}
    */
   const comparisonCache = new Map();
+  /**
+   * @typedef {{
+   *   promise: Promise<unknown>,
+   *   controller: AbortController | null,
+   *   waiters: number,
+   *   settled: boolean,
+   * }} SharedComparisonFlight
+   */
+  /** @type {Map<string, SharedComparisonFlight>} */
+  const comparisonInFlight = new Map();
   let comparisonCacheBytes = 0;
   // Moved by every clear, so an answer requested before a clear is not kept after it.
   let comparisonGeneration = 0;
@@ -230,10 +580,15 @@
   // focus (refreshHistory).
   /**
    * @typedef {{landing: number, claim: number, keyFocus: "row" | "tab" | null,
-   *   rowReplaced: boolean}} NewestLanding
+   *   rowReplaced: boolean, rearmed?: boolean}} NewestLanding
    */
   /** @type {NewestLanding | null} */
   let newestLanding = null;
+  // An optimistic newest-commit landing selected immediately on Commits revisit while
+  // background HEAD verification is in flight; if HEAD actually moved, the panel re-arms
+  // the landing and supersedes the walk cleanly.
+  /** @type {{landing: number, revision: string, keyFocus: "row" | "tab" | null} | null} */
+  let optimisticLanding = null;
   // A commit's address whose row waits for the page of history that holds it
   // (revealWaitingCommit).
   /** @type {string | null} */
@@ -251,9 +606,43 @@
    * @property {boolean} speculative
    * @property {boolean} settled Its detail, assets, and comparison have each settled, so
    *   replacing it aborts no request (`prefetchCommit`).
+   * @property {boolean} failed Whether a speculative preparation hit a transient load failure
+   *   so a later real click must retry fresh instead of reusing it.
    */
   /** @type {RevisionPreparation | null} */
   let preparationSlot = null;
+  /** @type {MetabrowserGitRepoInfo | null} */
+  let initialRepoInfo = null;
+  /** @type {(() => void) | null} */
+  let cancelIdleWarmup = null;
+  /** @type {(() => void) | null} */
+  let cancelAdjacentWarmup = null;
+  /** @type {(() => void) | null} */
+  let clearPointerPauseListeners = null;
+  let warmupRunGeneration = 0;
+  /** @type {AbortController | null} */
+  let warmupAbortController = null;
+  /** @type {(() => void) | null} */
+  let cancelWarmupYield = null;
+  let firstViewSettled = false;
+  window.addEventListener?.(
+    "metabrowser:first-view-settled",
+    () => {
+      firstViewSettled = true;
+    },
+    { once: true },
+  );
+  /** @type {Set<string>} Full commit IDs already warmed in this historyGeneration. */
+  const warmedRevisions = new Set();
+  /** @type {Map<string, number>} Revisions whose background warmup recently failed (`Date.now()`). */
+  const warmupFailedAt = new Map();
+  /** @type {number | null} */
+  let scrollFrameId = null;
+  let rowDataVersion = 0;
+  let mountedDataVersion = -1;
+  let refColorsVersion = 0;
+  /** @type {WeakMap<MetabrowserGitHistoryPage, {refColorsVersion: number, rows: MetabrowserGitGraphRow[]}>} */
+  const pageSwimlaneCache = new WeakMap();
   /** @type {ReturnType<typeof setTimeout> | null} */
   let hoverTimer = null;
   /** @type {string | null} */
@@ -265,6 +654,7 @@
   let viewHelpersFailed = false;
   /** @type {Promise<boolean> | null} */
   let viewHelpersPending = null;
+  let viewHelpersForegroundRequested = false;
   let refreshing = false;
   // While a reader's Refresh reads the history again, the rows on screen stay as they are
   // until the new walk reaches them (refreshHistory, `inPlace`): nothing paints the panel.
@@ -288,6 +678,9 @@
   let landingGeneration = 0;
   /** @type {{generation: number, pending: ReturnType<typeof readRepoInfo>} | null} */
   let repoInfoRead = null;
+  /** @type {{generation: number, promise: Promise<void>} | null} */
+  let repoHeadCheckInFlight = null;
+  let lastRepoCheckAt = 0;
   // Discovery asks again when the repository read fails, starting here and doubling to
   // the cap: a refused or timed-out answer is not "no repository", and a page that
   // gave up on it never showed Commits.
@@ -968,16 +1361,27 @@
     let html = `<section class="${summaryClass}" aria-label="Commit summary">`;
     html += `<div class="git-commit-header${compact ? "" : " page-header"}">`;
     // A conventional-commit prefix is regular and the rest bold (docs/design-system.md,
-    // "Titles").
+    // "Titles"). On a full commit page, lead with the vertical commit glyph (`gitCommitVertical`)
+    // matching PR, Issue, Stack, and File headers (`mb-gcsq`).
+    const commitGlyph = !compact
+      ? (window.metabrowser?.pulseGlyph?.("gitCommitVertical") ?? "")
+      : "";
+    const subjectInner = commitGlyph
+      ? `<span class="git-commit-title-icon" aria-hidden="true">${commitGlyph}</span>` +
+        `<span class="git-commit-subject-text">${subjectHtml(commit.subject)}</span>`
+      : subjectHtml(commit.subject);
+    const fullSubjectClass = commitGlyph
+      ? `${subjectClass} git-commit-subject-with-icon`
+      : subjectClass;
     if (!compact && window.METABROWSER_REPOSITORY_CONTEXT) {
-      // Inline right after the subject so View on GitHub sits directly beside the commit title.
+      // Pair the commit heading with `.view-header-end` on line 1 in `.git-commit-title-row`.
       html +=
         `<div class="git-commit-title-row">` +
-        `<${subjectTag} class="${subjectClass}">${subjectHtml(commit.subject)}</${subjectTag}>` +
+        `<${subjectTag} class="${fullSubjectClass}">${subjectInner}</${subjectTag}>` +
         '<span class="view-header-end" data-counterpart></span>' +
         "</div>";
     } else {
-      html += `<${subjectTag} class="${subjectClass}">${subjectHtml(commit.subject)}</${subjectTag}>`;
+      html += `<${subjectTag} class="${fullSubjectClass}">${subjectInner}</${subjectTag}>`;
     }
     // The revision and its refs, `.git-commit-identity`: the commit's own identity, not its
     // author's, which is the shell's `.actor-identity` below.
@@ -1165,47 +1569,100 @@
       }
       /** @type {MetabrowserGitRepoInfo | null} */
       const info = await response.json();
-      return info?.is_repo ? { status: "repo", info } : { status: "not-repo" };
+      if (info?.is_repo) {
+        lastRepoCheckAt = Date.now();
+        return { status: "repo", info };
+      }
+      return { status: "not-repo" };
     } catch {
       return { status: "failed" };
     }
   }
 
+  /**
+   * Whether two ref-color maps hold identical entries.
+   *
+   * @param {Map<string, string>} left
+   * @param {Map<string, string>} right
+   * @returns {boolean}
+   */
+  function refColorsEqual(left, right) {
+    if (left.size !== right.size) {
+      return false;
+    }
+    for (const [key, value] of left) {
+      if (right.get(key) !== value) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Apply a new ref-color map, bumping versions only when entries actually changed.
+   *
+   * @param {Map<string, string>} next
+   * @returns {boolean} Whether refColors changed.
+   */
+  function applyRefColors(next) {
+    if (refColorsEqual(refColors, next)) {
+      return false;
+    }
+    refColors = next;
+    refColorsVersion += 1;
+    rowDataVersion += 1;
+    return true;
+  }
+
   /** @returns {Promise<void>} */
   async function loadRefColors() {
     const requestGeneration = historyGeneration;
+    const requestState = state;
+    const signal = historyAbortController.signal;
+    /** @type {Map<string, string>} */
+    let nextColors;
+    /** @type {string[]} */
+    let nextRepoRefNames = [];
     try {
-      const response = await apiFetch("/api/git/refs", undefined, {
-        signal: historyAbortController.signal,
-      });
-      if (requestGeneration !== historyGeneration) {
+      const response = await apiFetch("/api/git/refs", undefined, { signal });
+      if (signal.aborted || requestGeneration !== historyGeneration || state !== requestState) {
         return;
       }
       if (!response.ok) {
-        refColors = graphModule().buildRefColors(null);
-        repoRefNames = [];
-        compactNavRefCache = null;
-        return;
+        nextColors = graphModule().buildRefColors(null);
+      } else {
+        const payload = await response.json();
+        if (signal.aborted || requestGeneration !== historyGeneration || state !== requestState) {
+          return;
+        }
+        /** @type {MetabrowserGitRef[]} */
+        const refs = payload.refs || [];
+        const headRef = refs.find((ref) => ref.is_head);
+        nextColors = graphModule().buildRefColors(headRef ? headRef.id : null);
+        nextRepoRefNames = refs
+          .map((ref) => ref.name)
+          .filter((name) => typeof name === "string" && name.length > 0);
       }
-      const payload = await response.json();
-      if (requestGeneration !== historyGeneration) {
-        return;
-      }
-      /** @type {MetabrowserGitRef[]} */
-      const refs = payload.refs || [];
-      const headRef = refs.find((ref) => ref.is_head);
-      refColors = graphModule().buildRefColors(headRef ? headRef.id : null);
-      repoRefNames = refs
-        .map((ref) => ref.name)
-        .filter((name) => typeof name === "string" && name.length > 0);
-      compactNavRefCache = null;
     } catch {
-      if (requestGeneration !== historyGeneration) {
+      if (signal.aborted || requestGeneration !== historyGeneration || state !== requestState) {
         return;
       }
-      refColors = graphModule().buildRefColors(null);
-      repoRefNames = [];
-      compactNavRefCache = null;
+      nextColors = graphModule().buildRefColors(null);
+    }
+    const prevCompactLabels = compactNavRefCache?.labels ?? null;
+    repoRefNames = nextRepoRefNames;
+    compactNavRefCache = null;
+    let changed = applyRefColors(nextColors);
+    if (!changed && prevCompactLabels !== null) {
+      const nextCompactLabels = compactNavRefLabels();
+      if (nextCompactLabels === null || !refColorsEqual(prevCompactLabels, nextCompactLabels)) {
+        refColorsVersion += 1;
+        rowDataVersion += 1;
+        changed = true;
+      }
+    }
+    if (changed && state.rowCount > 0 && !paintHeld && viewHelpersReady) {
+      renderVirtualRows(true);
     }
   }
 
@@ -1284,6 +1741,7 @@
       nextCursor: cursor,
       previousCursor: wirePage.previous_cursor ?? null,
     });
+    updatePageCompactHeights(state, pageNumber);
     state.scopeFingerprint = fingerprint;
     let addedRefName = false;
     for (const commit of commits) {
@@ -1295,7 +1753,19 @@
       }
     }
     if (addedRefName) {
+      const prevCompactLabels = compactNavRefCache?.labels ?? null;
       compactNavRefCache = null;
+      if (prevCompactLabels !== null) {
+        const nextCompactLabels = compactNavRefLabels();
+        if (
+          nextCompactLabels === null ||
+          Array.from(prevCompactLabels.entries()).some(
+            ([name, label]) => nextCompactLabels.get(name) !== label,
+          )
+        ) {
+          refColorsVersion += 1;
+        }
+      }
     }
     adoptRowRefs(commits);
     if (!refreshing && !recoveringSession) {
@@ -1309,12 +1779,13 @@
       state.cursor = cursor;
       state.endReached = cursor === null;
     }
+    rowDataVersion += 1;
   }
 
   /**
    * @param {string | null} cursor
    * @param {number} expectedPage
-   * @param {{initial?: boolean}} [options]
+   * @param {{initial?: boolean, background?: boolean}} [options]
    * @returns {Promise<boolean>}
    */
   async function loadPage(cursor, expectedPage, options = {}) {
@@ -1326,7 +1797,10 @@
     state.failed = false;
     state.failedPage = null;
     state.retryStaleRefresh = false;
-    renderPanel();
+    const canPaint = () => !options.background || (viewHelpersReady && panelInFront());
+    if (canPaint()) {
+      renderPanel();
+    }
     const requestGeneration = historyGeneration;
     const requestState = state;
     let recoverSession = false;
@@ -1382,6 +1856,7 @@
           state.cursor = null;
           state.endReached = true;
           state.virtualWindow.setRowCount(0);
+          rowDataVersion += 1;
         } else {
           appendPage(commits, page.cursor ?? null, page);
         }
@@ -1411,12 +1886,13 @@
         state.failedPage = expectedPage;
         state.retryCursor = cursor;
         state.retryInitial = Boolean(options.initial);
+        rowDataVersion += 1;
       }
     } finally {
       if (requestGeneration === historyGeneration && state === requestState) {
         state.loading = false;
         state.loadingPage = null;
-        if (!recoverSession && !staleRefresh) {
+        if (!recoverSession && !staleRefresh && canPaint()) {
           renderPanel();
           selectNewestWhenReady();
         }
@@ -1431,6 +1907,14 @@
         supersede: true,
         _stale: true,
       });
+    } else if (
+      loaded &&
+      expectedPage === 0 &&
+      !options.background &&
+      requestGeneration === historyGeneration &&
+      state === requestState
+    ) {
+      scheduleTopCommitsWarmup(requestGeneration);
     }
     return loaded;
   }
@@ -2219,16 +2703,112 @@
    */
   const linkedBodies = new Set();
 
+  /** @returns {string} */
+  function gitSurfaceScope() {
+    return window.MetabrowserSurfaceStore?.fileSurfaceScope?.() ?? "";
+  }
+
+  /** @param {string} fullSha @returns {string} */
+  function gitSurfaceKey(fullSha) {
+    return `git:${gitSurfaceScope()}:${fullSha}`;
+  }
+
+  /** @returns {"active" | "inert"} */
+  function gitTrustMode() {
+    return (
+      window.MetabrowserSurfaceStore?.currentTrustMode?.() ??
+      (window.METABROWSER_SETTINGS?.CAPABILITIES?.active_content === true ? "active" : "inert")
+    );
+  }
+
   /**
-   * Put away the link cards of every commit body but those in *keep*, and the one up on any
-   * of their links, as the page that shows them goes: to another commit's, which is *keep*,
-   * or to another owner of the pane.
+   * Return the shared `MetabrowserSurfaceStore` only when `#preview-pane` exists in
+   * the document, keeping legacy browserless test harnesses untouched.
+   *
+   * @returns {MetabrowserSurfaceStore | null}
+   */
+  function gitSurfaceStore() {
+    if (
+      typeof document?.getElementById !== "function" ||
+      !document.getElementById("preview-pane")
+    ) {
+      return null;
+    }
+    return window.MetabrowserSurfaceStore?.shell?.() ?? null;
+  }
+
+  /**
+   * True when the rendered commit stage contains document-global heading IDs or
+   * SVG/Mermaid IDs that require Tier 2 detachment on suspend to avoid collisions.
+   *
+   * @param {Element} stage
+   * @returns {boolean}
+   */
+  function commitHasGlobalIds(stage) {
+    return Boolean(
+      stage.querySelector(".kpress-prose [id], .diff-markdown [id], svg [id], .mermaid"),
+    );
+  }
+
+  /**
+   * Evict retained `"git"` surfaces from `MetabrowserSurfaceStore`.
+   *
+   * @param {{keepActive?: boolean}} [options]
+   */
+  function evictGitSurfaces(options = {}) {
+    const store = gitSurfaceStore();
+    if (!store) {
+      return;
+    }
+    const active = options.keepActive === true ? store.active() : null;
+    store.evict((entry) => entry.tab === "git" && entry !== active);
+  }
+
+  /**
+   * True when `node` lives inside a non-disposed `git:` surface host managed by
+   * `MetabrowserSurfaceStore` (active, Tier 1 connected-hidden, or Tier 2 detached).
+   *
+   * @param {Element} node
+   * @returns {boolean}
+   */
+  function isInRetainedGitSurface(node) {
+    /** @type {Node | null | undefined} */
+    let current = node.parentElement ?? node.parentNode;
+    while (current) {
+      const el = /** @type {HTMLElement} */ (current);
+      const key = el.dataset?.surfaceKey;
+      if (typeof key === "string" && key.startsWith("git:")) {
+        return el.dataset?.surfaceDisposed !== "true";
+      }
+      current = el.parentElement ?? el.parentNode;
+    }
+    return false;
+  }
+
+  /**
+   * Dispose link cards only for commit bodies inside `root`.
+   *
+   * @param {Element} root
+   */
+  function unlinkCommitBodiesIn(root) {
+    for (const article of Array.from(linkedBodies)) {
+      if (root.contains(article)) {
+        sdk()?.disposePreviews(article);
+        linkedBodies.delete(article);
+      }
+    }
+  }
+
+  /**
+   * Put away the link cards of every unmanaged commit body but those in *keep*, and the one
+   * up on any of their links, preserving bodies inside retained `git:` surface hosts until
+   * those entries dispose.
    *
    * @param {Element | null} [keep]
    */
   function unlinkCommitBodies(keep = null) {
-    for (const article of linkedBodies) {
-      if (keep === null || !keep.contains(article)) {
+    for (const article of Array.from(linkedBodies)) {
+      if ((keep === null || !keep.contains(article)) && !isInRetainedGitSurface(article)) {
         sdk()?.disposePreviews(article);
         linkedBodies.delete(article);
       }
@@ -2356,8 +2936,80 @@
 
   function clearComparisonCache() {
     comparisonCache.clear();
+    comparisonInFlight.clear();
     comparisonCacheBytes = 0;
     comparisonGeneration += 1;
+  }
+
+  function abortError() {
+    if (typeof DOMException !== "undefined") {
+      return new DOMException("The operation was aborted.", "AbortError");
+    }
+    const err = new Error("The operation was aborted.");
+    err.name = "AbortError";
+    return err;
+  }
+
+  /**
+   * Join a shared in-flight comparison fetch with caller-scoped abort handling.
+   * Aborting *signal* rejects only this caller's promise and cancels the shared
+   * underlying fetch only when every joined caller has aborted.
+   *
+   * @param {string} key
+   * @param {SharedComparisonFlight} flight
+   * @param {AbortSignal | undefined} signal
+   * @returns {Promise<unknown>}
+   */
+  function joinComparisonFlight(key, flight, signal) {
+    if (signal?.aborted) {
+      return Promise.reject(abortError());
+    }
+    flight.waiters += 1;
+    if (!signal) {
+      return flight.promise;
+    }
+    const longLivedSignal = signal === historyAbortController.signal;
+    return new Promise((resolve, reject) => {
+      let done = false;
+      const onAbort = () => {
+        flight.waiters = Math.max(0, flight.waiters - 1);
+        if (flight.waiters === 0) {
+          if (!flight.settled && comparisonInFlight.get(key) === flight) {
+            comparisonInFlight.delete(key);
+          }
+          flight.controller?.abort();
+        }
+        if (!done) {
+          done = true;
+          reject(abortError());
+        }
+      };
+      const releaseLongLived = () => {
+        if (longLivedSignal) {
+          signal.removeEventListener("abort", onAbort);
+          flight.waiters = Math.max(0, flight.waiters - 1);
+        }
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      flight.promise.then(
+        (value) => {
+          if (done) {
+            return;
+          }
+          done = true;
+          releaseLongLived();
+          resolve(value);
+        },
+        (error) => {
+          if (done) {
+            return;
+          }
+          done = true;
+          releaseLongLived();
+          reject(error);
+        },
+      );
+    });
   }
 
   /**
@@ -2381,17 +3033,59 @@
         if (kept) {
           return Promise.resolve(kept.raw);
         }
+        if (key === null) {
+          return pluginSdk.fetchPluginData("diff", "comparison", params, { signal });
+        }
+        if (signal?.aborted) {
+          return Promise.reject(abortError());
+        }
+        const existing = comparisonInFlight.get(key);
+        if (existing) {
+          return joinComparisonFlight(key, existing, signal);
+        }
         const generation = comparisonGeneration;
-        return pluginSdk.fetchPluginData("diff", "comparison", params, { signal }).then((raw) => {
-          if (key !== null) {
-            setTimeout(() => {
-              if (generation === comparisonGeneration) {
-                keepComparison(key, raw);
+        const sharedController =
+          typeof AbortController === "undefined" ? null : new AbortController();
+        /** @type {SharedComparisonFlight} */
+        const flight = {
+          promise: Promise.resolve(),
+          controller: sharedController,
+          waiters: 0,
+          settled: false,
+        };
+        const pending = pluginSdk
+          .fetchPluginData("diff", "comparison", params, {
+            signal: sharedController?.signal,
+          })
+          .then(
+            (raw) => {
+              flight.settled = true;
+              // Size and index in the next task so JSON.stringify stays off the delivery
+              // frame (review B of #368, B3), while keeping `flight` in `comparisonInFlight`
+              // until `keepComparison` populates `comparisonCache` so concurrent callers
+              // never observe a window where neither map holds the revision.
+              setTimeout(() => {
+                if (generation === comparisonGeneration) {
+                  keepComparison(key, raw);
+                }
+                if (comparisonInFlight.get(key) === flight) {
+                  comparisonInFlight.delete(key);
+                }
+              }, 0);
+              return raw;
+            },
+            (error) => {
+              flight.settled = true;
+              if (comparisonInFlight.get(key) === flight) {
+                comparisonInFlight.delete(key);
               }
-            }, 0);
-          }
-          return raw;
-        });
+              throw error;
+            },
+          );
+        void pending.catch(() => {});
+        flight.promise = pending;
+        comparisonInFlight.set(key, flight);
+        return joinComparisonFlight(key, flight, signal);
       },
       { revision, kept: kept !== undefined },
     );
@@ -2408,6 +3102,16 @@
     const assets = pluginSdk
       ? measureAsync("gitRevision:diffAssets", () => pluginSdk.ensureKindAssets("diff"), {
           revision,
+        }).then(() => {
+          // Preload diff sub-modules (changed-files-tree, diff-view-file, diff-type-filter)
+          // as soon as the diff plugin loads, in parallel with `comparison` rather than
+          // waiting until `mountCommitDiff` invokes `view.render`.
+          const view =
+            /** @type {{preloadChanges?: (target: {revision: string}, signal?: AbortSignal) => Promise<unknown>} | null} */ (
+              /** @type {unknown} */ (pluginSdk.getRegisteredView?.("diff", "diff") ?? null)
+            );
+          const signal = controller?.signal;
+          void view?.preloadChanges?.({ revision }, signal);
         })
       : Promise.resolve();
     const comparison =
@@ -2432,7 +3136,7 @@
    * @returns {RevisionPreparation | null}
    */
   function prepareRevision(revision, speculative) {
-    if (preparationSlot?.revision === revision) {
+    if (preparationSlot?.revision === revision && !preparationSlot.failed) {
       if (!speculative) {
         preparationSlot.speculative = false;
       }
@@ -2462,7 +3166,24 @@
       controller,
       speculative,
       settled: false,
+      failed: false,
     };
+    const markSpeculativeFailure = () => {
+      if (!preparation.speculative) {
+        return;
+      }
+      preparation.failed = true;
+      if (preparationSlot === preparation) {
+        preparationSlot = null;
+      }
+    };
+    void diff.assets.catch(markSpeculativeFailure);
+    void diff.comparison?.catch(markSpeculativeFailure);
+    void detail.then((read) => {
+      if (read === null) {
+        markSpeculativeFailure();
+      }
+    }, markSpeculativeFailure);
     void preparationSettled(preparation).then(() => {
       preparation.settled = true;
     });
@@ -2541,6 +3262,122 @@
   /** The Commits tab's toolbar in the navigation's slot (main-tabs.js), if the shell has one. */
   function historyToolbar() {
     return document.getElementById("nav-toolbar-git");
+  }
+
+  /** The Commits tab's metadata band beneath its toolbar, matching Files, Pulls, and Issues. */
+  function historyMetadata() {
+    return document.getElementById("nav-metadata-git");
+  }
+
+  /**
+   * Narrow a DOM element to an `<input>` without relying on `globalThis.HTMLInputElement`
+   * (lightweight Node DOM harnesses expose `HTMLElement` with `tagName`).
+   *
+   * @param {Element | null | undefined} element
+   * @returns {HTMLInputElement | null}
+   */
+  function asInputElement(element) {
+    if (element instanceof HTMLElement && element.tagName === "INPUT") {
+      return /** @type {HTMLInputElement} */ (element);
+    }
+    return null;
+  }
+
+  /**
+   * Ensure the Commits toolbar holds and wires the "Show merges" `.filter-check` checkbox.
+   * Idempotent across repaints so keyboard focus on the checkbox is never disrupted.
+   */
+  function ensureHistoryToolbarControl() {
+    const toolbar = historyToolbar();
+    if (!(toolbar instanceof HTMLElement)) {
+      return;
+    }
+    const existing = asInputElement(toolbar.querySelector('input[data-chip-check="show-merges"]'));
+    /** @type {HTMLInputElement} */
+    let input;
+    if (existing) {
+      input = existing;
+    } else {
+      const row = document.createElement("div");
+      row.className = "nav-toolbar-row";
+      const label = document.createElement("label");
+      label.className = "filter-check git-history-show-merges";
+      input = document.createElement("input");
+      input.type = "checkbox";
+      input.dataset.chipCheck = "show-merges";
+      const text = document.createElement("span");
+      text.textContent = "Show merges";
+      label.append(input, text);
+      row.append(label);
+      toolbar.replaceChildren(row);
+    }
+    input.checked = showMerges;
+    if (!wiredShowMergesInputs.has(input)) {
+      wiredShowMergesInputs.add(input);
+      input.addEventListener("change", () => {
+        setShowMerges(Boolean(input.checked));
+      });
+    }
+  }
+
+  /**
+   * Toggle whether merge commits display full 22 px rows with messages (`true`) or compact
+   * physics-spaced graph connectors without messages (`false`, default). Preserves the top
+   * visible commit on screen with zero network requests.
+   *
+   * @param {boolean} next
+   */
+  function setShowMerges(next) {
+    const desired = Boolean(next);
+    const toolbarInput = asInputElement(
+      historyToolbar()?.querySelector('input[data-chip-check="show-merges"]'),
+    );
+    if (toolbarInput) {
+      toolbarInput.checked = desired;
+    }
+    if (desired === showMerges) {
+      return;
+    }
+    const scroller = historyScroller();
+    const anchor =
+      panelInFront() && scroller && state.mountedRange !== null && state.rowCount > 0
+        ? state.virtualWindow.ordinalAtScrollTop(
+            Math.max(0, (scroller.scrollTop || 0) - historyOrigin()),
+          )
+        : null;
+    showMerges = desired;
+    rowDataVersion += 1;
+    state.mountedRange = null;
+    /** @type {number | null} */
+    let targetScrollTop = null;
+    if (anchor && scroller && state.rowCount > 0) {
+      const ordinal = Math.min(anchor.ordinal, state.rowCount - 1);
+      const targetHeight = rowHeightForOrdinal(state, ordinal);
+      const intraOffset = Math.min(anchor.offsetPx, Math.max(0, targetHeight - 1));
+      targetScrollTop =
+        historyOrigin() +
+        state.virtualWindow.rebaseToOrdinal(ordinal, viewportHeight(scroller), "start") +
+        intraOffset;
+    }
+    if (panelInFront()) {
+      renderVirtualRows(true, targetScrollTop);
+    }
+  }
+
+  /**
+   * Switch which side of each Commits row renders the commit graph ("right" or "left").
+   * Flips `data-graph-side` on `.git-graph-list` so CSS mirrors the graph and row layout
+   * without recomputing swimlanes or rebuilding SVGs.
+   *
+   * @param {"left" | "right"} next
+   */
+  function setGraphSide(next) {
+    const desired = next === "left" ? "left" : "right";
+    graphSide = desired;
+    const list = panelElement()?.querySelector(".git-graph-list");
+    if (list instanceof HTMLElement) {
+      list.dataset.graphSide = desired;
+    }
   }
 
   /** Whether Commits is the panel in front: main-tabs.js hides every other panel. */
@@ -2628,8 +3465,10 @@
         offset += sibling.offsetHeight || 0;
       }
     }
-    historyOriginPx = Math.max(0, Math.round(offset));
-    return historyOriginPx;
+    if (panelInFront()) {
+      historyOriginPx = Math.max(0, Math.round(offset));
+    }
+    return Math.max(0, Math.round(offset));
   }
 
   /** Drop the cached origin; the next reader re-measures. */
@@ -2663,58 +3502,64 @@
     summaryResizeObserver.observe(summary);
   }
 
-  /** Secondary controls are released before their viewport rows are replaced. */
-  const rowCopyReleases = new Set();
+  /**
+   * @typedef {object} MountedRowEntry
+   * @property {number} ordinal
+   * @property {string} revision
+   * @property {number} generation
+   * @property {number} refColorsVersion
+   * @property {number} rowHeight
+   * @property {"full" | "refs" | "compact"} compactMode
+   * @property {string} neighborSig
+   * @property {HTMLElement} item
+   * @property {HTMLElement} rowElement
+   * @property {() => void} releaseCopy
+   */
+  /** @type {Map<number, MountedRowEntry>} */
+  const mountedRows = new Map();
+  /** @type {{list: HTMLElement, top: HTMLElement, host: HTMLElement, bottom: HTMLElement} | null} */
+  let mountedListParts = null;
+  /** @type {HTMLElement | null} */
+  let rovingAnchor = null;
+
+  /** Secondary controls are released before their viewport rows are discarded. */
   function releaseRowCopies() {
-    for (const release of rowCopyReleases) {
-      release();
+    for (const entry of mountedRows.values()) {
+      entry.releaseCopy();
     }
-    rowCopyReleases.clear();
+    mountedRows.clear();
+    mountedListParts = null;
+    rovingAnchor = null;
+    mountedDataVersion = -1;
   }
 
   /**
-   * Preserve every logical row's fixed-height coordinate while one or more
-   * evicted pages are being replayed. A placeholder is an honest loading or
-   * retry state; it never lets a partial window read as the complete history.
+   * Build a placeholder element for a contiguous run of evicted/missing rows.
    *
-   * @param {HTMLElement} host
-   * @param {Array<{ordinal: number, row: MetabrowserGitGraphRow}>} rows
-   * @param {number} start
-   * @param {number} end
+   * @param {number} startOrdinal
+   * @param {number} endOrdinal
+   * @returns {HTMLElement}
    */
-  function appendWindowContents(host, rows, start, end) {
-    const byOrdinal = new Map(rows.map((item) => [item.ordinal, item]));
-    let ordinal = start;
-    while (ordinal < end) {
-      const item = byOrdinal.get(ordinal);
-      if (item) {
-        host.appendChild(renderRow(item.row, item.ordinal));
-        ordinal += 1;
-        continue;
-      }
-      const missingStart = ordinal;
-      while (ordinal < end && !byOrdinal.has(ordinal)) {
-        ordinal += 1;
-      }
-      const placeholder = document.createElement("div");
-      placeholder.className = "git-history-page-placeholder";
-      placeholder.style.height = `${(ordinal - missingStart) * graphModule().SWIMLANE_HEIGHT}px`;
-      placeholder.setAttribute("role", "status");
-      if (state.failed && state.failedPage !== null) {
-        placeholder.appendChild(failedPageNotice());
-      } else {
-        // A pending page shows the shape of the rows it is holding space
-        // for, not the word "loading". See design-system.md, "Loading
-        // States Are Shapes, Not Sentences".
-        placeholder.classList.add("git-history-skeleton");
-        placeholder.style.setProperty(
-          "--git-skeleton-row-height",
-          `${graphModule().SWIMLANE_HEIGHT}px`,
-        );
-        placeholder.setAttribute("aria-label", "Loading history");
-      }
-      host.appendChild(placeholder);
+  function buildWindowPlaceholder(startOrdinal, endOrdinal) {
+    const placeholder = document.createElement("div");
+    placeholder.className = "git-history-page-placeholder";
+    const heightPx = rangeHeightForState(state, startOrdinal, endOrdinal);
+    placeholder.style.height = `${heightPx}px`;
+    placeholder.setAttribute("role", "status");
+    if (state.failed && state.failedPage !== null) {
+      placeholder.appendChild(failedPageNotice());
+    } else {
+      // A pending page shows the shape of the rows it is holding space
+      // for, not the word "loading". See design-system.md, "Loading
+      // States Are Shapes, Not Sentences".
+      placeholder.classList.add("git-history-skeleton");
+      placeholder.style.setProperty(
+        "--git-skeleton-row-height",
+        `${graphModule().SWIMLANE_HEIGHT}px`,
+      );
+      placeholder.setAttribute("aria-label", "Loading history");
     }
+    return placeholder;
   }
 
   /**
@@ -2735,17 +3580,51 @@
    * @param {HTMLElement} anchor
    */
   function setCommitRowAnchor(list, anchor) {
-    const previous = list.querySelector(".git-graph-row[data-roving-anchor]");
+    const previous =
+      rovingAnchor?.parentNode && rovingAnchor !== anchor
+        ? rovingAnchor
+        : list.querySelector(".git-graph-row[data-roving-anchor]");
     if (previous instanceof HTMLElement && previous !== anchor) {
       previous.setAttribute("tabindex", "-1");
       delete previous.dataset.rovingAnchor;
     }
     anchor.setAttribute("tabindex", "0");
     anchor.dataset.rovingAnchor = "";
+    rovingAnchor = anchor;
   }
 
   /** @param {HTMLElement} list */
   function synchronizeCommitRowFocus(list) {
+    if (mountedRows.size > 0 && mountedListParts?.list === list) {
+      const focused =
+        state.focusedOrdinal !== null
+          ? mountedRows.get(state.focusedOrdinal)?.rowElement
+          : undefined;
+      /** @type {HTMLElement | undefined} */
+      let selected;
+      /** @type {HTMLElement | undefined} */
+      let existing;
+      /** @type {HTMLElement | undefined} */
+      let first;
+      let firstOrdinal = Infinity;
+      for (const entry of mountedRows.values()) {
+        if (entry.ordinal < firstOrdinal) {
+          firstOrdinal = entry.ordinal;
+          first = entry.rowElement;
+        }
+        if (selected === undefined && entry.revision === state.selectedId) {
+          selected = entry.rowElement;
+        }
+        if (existing === undefined && entry.rowElement.getAttribute("tabindex") === "0") {
+          existing = entry.rowElement;
+        }
+      }
+      const anchor = focused ?? selected ?? existing ?? first;
+      if (anchor) {
+        setCommitRowAnchor(list, anchor);
+      }
+      return;
+    }
     const rows = commitRows(list);
     const focused = rows.find((row) => Number(row.dataset.ordinal) === state.focusedOrdinal);
     const selected = rows.find((row) => row.dataset.revision === state.selectedId);
@@ -2845,37 +3724,126 @@
   }
 
   /**
-   * Rebuild only the mounted logical range. Spacers account for every cached
-   * row outside it, and a segment rebase rewrites the physical scroll offset
-   * before any DOM is replaced.
+   * Start speculative commit preparation on left-button pointerdown so even a
+   * zero-hover click gets ~60–100 ms of head start before the `click` event fires.
+   *
+   * @param {Event} event
+   */
+  function handleCommitListPointerDown(event) {
+    const pointer = /** @type {PointerEvent} */ (event);
+    if (pointer.button !== 0 || pointer.metaKey || pointer.ctrlKey || pointer.altKey) {
+      return;
+    }
+    const target = event.target;
+    if (!(target instanceof Element) || typeof target.closest !== "function") {
+      return;
+    }
+    const row = target.closest(".git-graph-row");
+    if (!(row instanceof HTMLElement)) {
+      return;
+    }
+    const revision = row.dataset.revision;
+    if (!revision) {
+      return;
+    }
+    const selectedHere =
+      state.selectedId === revision &&
+      lastSelection?.revision === revision &&
+      shell()?.isPreviewClaimCurrent(lastSelection.claim);
+    if (selectedHere) {
+      return;
+    }
+    prepareRevision(revision, true);
+    clearPointerPauseListeners?.();
+    clearPointerPauseListeners = null;
+    const warmup = sdk()?.warmup;
+    const pointerPauseGen = warmup?.pauseForNavigation?.("git-commit-intent");
+    if (pointerPauseGen !== undefined && typeof window.addEventListener === "function") {
+      const cleanup = () => {
+        window.removeEventListener("pointercancel", onPointerCancel, true);
+        window.removeEventListener("pointerup", onPointerUp, true);
+        if (clearPointerPauseListeners === cleanup) {
+          clearPointerPauseListeners = null;
+        }
+      };
+      const resumeIfStale = () => {
+        if (warmup?.generation?.() === pointerPauseGen) {
+          warmup.resumeWhenIdle?.();
+        }
+      };
+      const onPointerCancel = () => {
+        cleanup();
+        resumeIfStale();
+      };
+      /** @param {Event} upEvent */
+      const onPointerUp = (upEvent) => {
+        cleanup();
+        const upTarget = upEvent.target;
+        const stillOnRow =
+          upTarget instanceof Element &&
+          typeof upTarget.closest === "function" &&
+          upTarget.closest(".git-graph-row") === row;
+        if (!stillOnRow) {
+          resumeIfStale();
+        }
+      };
+      clearPointerPauseListeners = cleanup;
+      window.addEventListener("pointercancel", onPointerCancel, { capture: true, once: true });
+      window.addEventListener("pointerup", onPointerUp, { capture: true, once: true });
+    }
+    void fetchCommitSize(revision);
+  }
+
+  /**
+   * Reconcile only the mounted logical range, keeping existing row DOM nodes in place
+   * and adding/removing only the newly entered/exited rows. Spacers account for every
+   * cached row outside it, and a segment rebase rewrites the physical scroll offset
+   * before any DOM is updated.
    *
    * @param {boolean} [force]
+   * @param {number | null} [targetScrollTop]
    */
-  function renderVirtualRows(force = false) {
+  function renderVirtualRows(force = false, targetScrollTop = null) {
     const list = panelElement()?.querySelector(".git-graph-list");
     const scroller = historyScroller();
     if (!(list instanceof HTMLElement) || !scroller || paintHeld) {
       return;
     }
-    const origin = historyOrigin();
+    const visible = panelInFront();
+    const origin = visible ? historyOrigin() : 0;
+    const requestedScrollTop =
+      targetScrollTop !== null && Number.isFinite(targetScrollTop)
+        ? targetScrollTop
+        : visible
+          ? scroller.scrollTop || 0
+          : 0;
     const range = state.virtualWindow.read(
-      Math.max(0, (scroller.scrollTop || 0) - origin),
+      visible ? Math.max(0, requestedScrollTop - origin) : 0,
       viewportHeight(scroller),
     );
-    if (range.rebased && scroller.scrollTop !== range.scrollTop + origin) {
-      scroller.scrollTop = range.scrollTop + origin;
-    }
+    const desiredScrollTop = range.rebased ? range.scrollTop + origin : requestedScrollTop;
     const previous = state.mountedRange;
+    const partsValid =
+      mountedListParts !== null &&
+      mountedListParts.list === list &&
+      mountedListParts.top.parentNode === list &&
+      mountedListParts.host.parentNode === list &&
+      mountedListParts.bottom.parentNode === list;
     if (
       !force &&
+      partsValid &&
+      mountedDataVersion === rowDataVersion &&
       previous?.start === range.start &&
       previous.end === range.end &&
       previous.segmentStart === range.segmentStart
     ) {
+      if (visible && scroller.scrollTop !== desiredScrollTop) {
+        scroller.scrollTop = desiredScrollTop;
+      }
       return;
     }
 
-    const active = document.activeElement;
+    const active = visible ? document.activeElement : null;
     const activeOrdinal =
       active instanceof HTMLElement && active.classList.contains("git-graph-row")
         ? Number(active.dataset.ordinal)
@@ -2883,60 +3851,331 @@
     if (activeOrdinal !== null && Number.isSafeInteger(activeOrdinal)) {
       state.focusedOrdinal = activeOrdinal;
     }
-    const mounted = rowsForRange(range.start, range.end);
-    const mountedRevisions = new Set(mounted.map((item) => item.row.commit.id));
+
+    // Preserve scrollTop across DOM updates: WebKit can clamp the outer scroller to 0
+    // when replacing or recycling children momentarily shrinks the only child of #tab-git.
+    // Prefer the virtual window's precomputed height on incremental updates to avoid
+    // forcing a synchronous `list.scrollHeight` read before DOM mutation. Writing
+    // `desiredScrollTop` after `list.style.minHeight` and the updated spacers are mounted
+    // prevents browsers from clamping expanded scroll offsets (e.g. toggling Show merges on).
+    // Never read or mutate the shared scroller while Commits is hidden behind another tab.
+    const preservedScrollTop = visible ? desiredScrollTop : 0;
+    const prevMinHeight = list.style.minHeight;
+    const knownHeight = range.segmentHeightPx || range.topSpacerPx + range.bottomSpacerPx;
+    const holdHeight =
+      partsValid && knownHeight > 0 ? knownHeight : Math.max(list.scrollHeight || 0, knownHeight);
+    if (visible && holdHeight > 0) {
+      list.style.minHeight = `${holdHeight}px`;
+    }
+
+    /** @type {HTMLElement} */
+    let top;
+    /** @type {HTMLElement} */
+    let host;
+    /** @type {HTMLElement} */
+    let bottom;
+    if (partsValid && mountedListParts !== null) {
+      ({ top, host, bottom } = mountedListParts);
+      top.style.height = `${range.topSpacerPx}px`;
+      bottom.style.height = `${range.bottomSpacerPx}px`;
+    } else {
+      releaseRowCopies();
+      top = document.createElement("div");
+      top.className = "git-history-spacer git-history-spacer-top";
+      top.style.height = `${range.topSpacerPx}px`;
+      top.setAttribute("aria-hidden", "true");
+      host = document.createElement("div");
+      host.className = "git-history-window";
+      bottom = document.createElement("div");
+      bottom.className = "git-history-spacer git-history-spacer-bottom";
+      bottom.style.height = `${range.bottomSpacerPx}px`;
+      bottom.setAttribute("aria-hidden", "true");
+      list.replaceChildren(top, host, bottom);
+      mountedListParts = { list, top, host, bottom };
+    }
+
+    // Identify which ordinals in [range.start, range.end) exist in pageCache and which
+    // already have valid mounted DOM entries so we only run swimlane layout and DOM
+    // creation for newly entered or invalidated rows.
+    /**
+     * Mode key for *commit* under the current `showMerges` state.
+     * @param {MetabrowserGitCommit} commit
+     * @returns {"full" | "refs" | "compact"}
+     */
+    const modeForCommit = (commit) => {
+      if (showMerges || !graphModule().isMergeCommit(commit)) {
+        return "full";
+      }
+      return Array.isArray(commit.refs) && commit.refs.length > 0 ? "refs" : "compact";
+    };
+
+    /**
+     * Signature of adjacent cached rows (commit IDs + row heights) that shape this row's
+     * passing-lane Fritsch–Carlson tangents, so boundary rows rebuild when a neighbor page
+     * arrives, replays, or changes compact height (B1).
+     *
+     * @param {number} targetOrdinal
+     * @returns {string}
+     */
+    const neighborSignatureFor = (targetOrdinal) => {
+      const prevCommit = targetOrdinal > 0 ? cachedCommitAt(targetOrdinal - 1) : null;
+      const nextCommit =
+        targetOrdinal + 1 < state.rowCount ? cachedCommitAt(targetOrdinal + 1) : null;
+      const prevPart = prevCommit
+        ? `${prevCommit.id}@${rowHeightForOrdinal(state, targetOrdinal - 1)}`
+        : "";
+      const nextPart = nextCommit
+        ? `${nextCommit.id}@${rowHeightForOrdinal(state, targetOrdinal + 1)}`
+        : "";
+      return `${prevPart}|${nextPart}`;
+    };
+
+    /**
+     * Return cached swimlanes for *targetPage*, computing them once for the current
+     * `refColorsVersion` when absent or stale.
+     *
+     * @param {MetabrowserGitHistoryPage} targetPage
+     * @returns {MetabrowserGitGraphRow[]}
+     */
+    const ensurePageSwimlanes = (targetPage) => {
+      let cachedPageRows = pageSwimlaneCache.get(targetPage);
+      if (!cachedPageRows || cachedPageRows.refColorsVersion !== refColorsVersion) {
+        cachedPageRows = {
+          refColorsVersion,
+          rows: graphModule().computeSwimlanes(targetPage.commits, {
+            priorSwimlanes: targetPage.checkpoint.priorSwimlanes,
+            colorIndex: targetPage.checkpoint.colorIndex,
+            headRevision: targetPage.checkpoint.headRevision,
+            refColors,
+          }).rows,
+        };
+        pageSwimlaneCache.set(targetPage, cachedPageRows);
+      }
+      return cachedPageRows.rows;
+    };
+
+    /** @type {Map<number, {revision: string, rowHeight: number, compactMode: "full" | "refs" | "compact", neighborSig: string}>} */
+    const presentMetaByOrdinal = new Map();
+    /** @type {Map<number, MetabrowserGitGraphRow>} */
+    const freshRowsByOrdinal = new Map();
+    /** @type {Set<string>} */
+    const mountedRevisions = new Set();
+    const pages = state.pageCache
+      .keys()
+      .map((pageNumber) => state.pageCache.peek(pageNumber))
+      .filter((page) => page !== null)
+      .sort((left, right) => left.startOrdinal - right.startOrdinal);
+    for (const page of pages) {
+      const pageEnd = page.startOrdinal + page.commits.length;
+      if (pageEnd <= range.start || page.startOrdinal >= range.end) {
+        continue;
+      }
+      state.pageCache.get(page.page);
+      const localStart = Math.max(0, range.start - page.startOrdinal);
+      const localEnd = Math.min(page.commits.length, range.end - page.startOrdinal);
+      let minMissing = localEnd;
+      let maxMissing = -1;
+      for (let local = localStart; local < localEnd; local += 1) {
+        const commit = page.commits[local];
+        if (!commit) {
+          continue;
+        }
+        const ordinal = page.startOrdinal + local;
+        const desiredHeight = rowHeightForOrdinal(state, ordinal);
+        const desiredMode = modeForCommit(commit);
+        const desiredNeighborSig = neighborSignatureFor(ordinal);
+        presentMetaByOrdinal.set(ordinal, {
+          revision: commit.id,
+          rowHeight: desiredHeight,
+          compactMode: desiredMode,
+          neighborSig: desiredNeighborSig,
+        });
+        mountedRevisions.add(commit.id);
+        const existing = mountedRows.get(ordinal);
+        const reusable =
+          existing !== undefined &&
+          existing.revision === commit.id &&
+          existing.generation === historyGeneration &&
+          existing.refColorsVersion === refColorsVersion &&
+          existing.rowHeight === desiredHeight &&
+          existing.compactMode === desiredMode &&
+          existing.neighborSig === desiredNeighborSig &&
+          existing.item.parentNode === host;
+        if (!reusable) {
+          if (local < minMissing) {
+            minMissing = local;
+          }
+          if (local > maxMissing) {
+            maxMissing = local;
+          }
+        }
+      }
+      if (minMissing <= maxMissing) {
+        const pageRows = ensurePageSwimlanes(page);
+        for (let local = minMissing; local <= maxMissing; local += 1) {
+          const row = pageRows[local];
+          if (row) {
+            freshRowsByOrdinal.set(page.startOrdinal + local, row);
+          }
+        }
+      }
+    }
+
     if (hoverRevision && !mountedRevisions.has(hoverRevision)) {
       cancelHover(hoverRevision);
     }
 
-    const top = document.createElement("div");
-    top.className = "git-history-spacer git-history-spacer-top";
-    top.style.height = `${range.topSpacerPx}px`;
-    top.setAttribute("aria-hidden", "true");
-    const host = document.createElement("div");
-    host.className = "git-history-window";
-    releaseRowCopies();
-    appendWindowContents(host, mounted, range.start, range.end);
-    const bottom = document.createElement("div");
-    bottom.className = "git-history-spacer git-history-spacer-bottom";
-    bottom.style.height = `${range.bottomSpacerPx}px`;
-    bottom.setAttribute("aria-hidden", "true");
-    // Preserve scrollTop across child replacement: WebKit can clamp the outer scroller to 0
-    // when replaceChildren momentarily empties the only child of #tab-git.
-    const preservedScrollTop = scroller.scrollTop;
-    const prevMinHeight = list.style.minHeight;
-    const holdHeight = Math.max(
-      list.scrollHeight || 0,
-      range.segmentHeightPx || range.topSpacerPx + range.bottomSpacerPx,
-    );
-    if (holdHeight > 0) {
-      list.style.minHeight = `${holdHeight}px`;
+    /**
+     * Look up the swimlane row for *targetOrdinal* (ensuring its cached page's swimlanes are
+     * computed if present in `pageCache`), so cross-page diagonal tangents stay C1-continuous.
+     *
+     * @param {number} targetOrdinal
+     * @returns {MetabrowserGitGraphRow | null}
+     */
+    const swimlaneRowAt = (targetOrdinal) => {
+      if (targetOrdinal < 0 || targetOrdinal >= state.rowCount) {
+        return null;
+      }
+      const neighborPage = cachedPageForOrdinal(state, targetOrdinal);
+      if (!neighborPage) {
+        return null;
+      }
+      const rows = ensurePageSwimlanes(neighborPage);
+      const local = targetOrdinal - neighborPage.startOrdinal;
+      return local >= 0 && local < rows.length ? rows[local] : null;
+    };
+
+    /** @type {HTMLElement[]} */
+    const desiredNodes = [];
+    /** @type {Set<number>} */
+    const keptOrdinals = new Set();
+    let ordinal = range.start;
+    while (ordinal < range.end) {
+      const present = presentMetaByOrdinal.get(ordinal);
+      if (present !== undefined) {
+        const existing = mountedRows.get(ordinal);
+        const reusable =
+          existing !== undefined &&
+          existing.revision === present.revision &&
+          existing.generation === historyGeneration &&
+          existing.refColorsVersion === refColorsVersion &&
+          existing.rowHeight === present.rowHeight &&
+          existing.compactMode === present.compactMode &&
+          existing.neighborSig === present.neighborSig &&
+          existing.item.parentNode === host;
+        if (reusable) {
+          const selected = existing.revision === state.selectedId;
+          if (selected) {
+            existing.rowElement.classList.add("selected");
+            existing.rowElement.setAttribute("aria-current", "true");
+          } else {
+            existing.rowElement.classList.remove("selected");
+            existing.rowElement.removeAttribute("aria-current");
+          }
+          keptOrdinals.add(ordinal);
+          desiredNodes.push(existing.item);
+        } else {
+          const fresh = freshRowsByOrdinal.get(ordinal);
+          if (fresh) {
+            if (existing) {
+              existing.releaseCopy();
+              existing.item.remove();
+            }
+            const prevRow = swimlaneRowAt(ordinal - 1);
+            const nextRow = swimlaneRowAt(ordinal + 1);
+            const built = buildMountedRow(
+              fresh,
+              ordinal,
+              present.rowHeight,
+              present.compactMode,
+              present.neighborSig,
+              {
+                prevRow,
+                nextRow,
+                prevRowHeight: prevRow ? rowHeightForOrdinal(state, ordinal - 1) : undefined,
+                nextRowHeight: nextRow ? rowHeightForOrdinal(state, ordinal + 1) : undefined,
+              },
+            );
+            mountedRows.set(ordinal, built);
+            keptOrdinals.add(ordinal);
+            desiredNodes.push(built.item);
+          }
+        }
+        ordinal += 1;
+        continue;
+      }
+      const missingStart = ordinal;
+      while (ordinal < range.end && !presentMetaByOrdinal.has(ordinal)) {
+        ordinal += 1;
+      }
+      desiredNodes.push(buildWindowPlaceholder(missingStart, ordinal));
     }
-    list.replaceChildren(top, host, bottom);
-    list.style.minHeight = prevMinHeight;
-    if (scroller.scrollTop !== preservedScrollTop) {
-      scroller.scrollTop = preservedScrollTop;
+
+    // Release and remove rows that exited the mounted window.
+    for (const [mountedOrdinal, entry] of mountedRows) {
+      if (!keptOrdinals.has(mountedOrdinal)) {
+        entry.releaseCopy();
+        entry.item.remove();
+        mountedRows.delete(mountedOrdinal);
+        if (rovingAnchor === entry.rowElement) {
+          rovingAnchor = null;
+        }
+      }
+    }
+
+    // Remove stale non-row children (e.g. old placeholders) before placing desired nodes.
+    const desiredSet = new Set(desiredNodes);
+    for (const child of Array.from(host.children)) {
+      if (!desiredSet.has(/** @type {HTMLElement} */ (child))) {
+        child.remove();
+      }
+    }
+
+    // Insert only newly entered or moved nodes; retained rows stay connected in place.
+    if (typeof host.insertBefore === "function") {
+      for (let index = 0; index < desiredNodes.length; index += 1) {
+        const node = desiredNodes[index];
+        const current = host.children[index] ?? null;
+        if (current !== node) {
+          host.insertBefore(node, current);
+        }
+      }
+    } else {
+      host.replaceChildren(...desiredNodes);
+    }
+
+    if (visible) {
+      list.style.minHeight = prevMinHeight;
+      if (scroller.scrollTop !== preservedScrollTop) {
+        scroller.scrollTop = preservedScrollTop;
+      }
     }
     list.dataset.historyEnd = state.endReached ? "true" : "false";
     list.dataset.historyRows = String(state.rowCount);
     list.setAttribute("aria-busy", state.loading ? "true" : "false");
     state.mountedRange = range;
+    mountedDataVersion = rowDataVersion;
     synchronizeCommitRowFocus(list);
     renderTrailingState();
 
     const focusedRow =
       state.focusedOrdinal === null
         ? null
-        : list.querySelector(`.git-graph-row[data-ordinal="${state.focusedOrdinal}"]`);
-    if (focusedRow instanceof HTMLElement && (activeOrdinal !== null || state.focusSuspended)) {
-      state.focusSuspended = false;
-      focusedRow.focus({ preventScroll: true });
-    } else if (activeOrdinal !== null) {
-      scroller.setAttribute("tabindex", "-1");
-      scroller.focus({ preventScroll: true });
-      state.focusSuspended = true;
+        : (mountedRows.get(state.focusedOrdinal)?.rowElement ??
+          list.querySelector(`.git-graph-row[data-ordinal="${state.focusedOrdinal}"]`));
+    if (visible) {
+      if (focusedRow instanceof HTMLElement && (activeOrdinal !== null || state.focusSuspended)) {
+        state.focusSuspended = false;
+        if (document.activeElement !== focusedRow) {
+          focusedRow.focus({ preventScroll: true });
+        }
+      } else if (activeOrdinal !== null) {
+        scroller.setAttribute("tabindex", "-1");
+        scroller.focus({ preventScroll: true });
+        state.focusSuspended = true;
+      }
     }
-    if (mounted.length < range.end - range.start && !state.loading && !state.failed) {
+    if (presentMetaByOrdinal.size < range.end - range.start && !state.loading && !state.failed) {
       scheduleRangeLoad(range);
     }
     if (
@@ -2949,6 +4188,20 @@
         void selectCommit(revision, { rowElement: focusedRow });
       }
     }
+  }
+
+  /**
+   * Look up the cached commit at *ordinal*, or null if that page is not in `pageCache`.
+   * @param {number} ordinal
+   * @returns {MetabrowserGitCommit | null}
+   */
+  function cachedCommitAt(ordinal) {
+    const page = cachedPageForOrdinal(state, ordinal);
+    if (!page) {
+      return null;
+    }
+    const local = ordinal - page.startOrdinal;
+    return local >= 0 && local < page.commits.length ? page.commits[local] : null;
   }
 
   /**
@@ -2965,27 +4218,71 @@
     if (!Number.isSafeInteger(currentOrdinal)) {
       return false;
     }
-    const requestedOrdinal = currentOrdinal + delta;
+    let requestedOrdinal = currentOrdinal + delta;
+    if (!showMerges) {
+      const graph = graphModule();
+      while (requestedOrdinal >= 0 && requestedOrdinal < state.rowCount) {
+        const candidate = cachedCommitAt(requestedOrdinal);
+        if (!candidate || !graph.isCompactMergeCommit(candidate, false)) {
+          break;
+        }
+        requestedOrdinal += delta;
+      }
+      if (requestedOrdinal < 0) {
+        return true;
+      }
+    }
     if (requestedOrdinal >= state.rowCount && delta > 0 && state.cursor && !state.loading) {
       const nextOrdinal = state.rowCount;
-      state.focusedOrdinal = nextOrdinal;
-      state.pendingSelectionOrdinal = nextOrdinal;
+      const requestGeneration = historyGeneration;
+      const requestState = state;
       void loadNextPage(false).then((loaded) => {
-        if (!loaded || nextOrdinal >= state.rowCount) {
-          state.focusedOrdinal = currentOrdinal;
-          state.pendingSelectionOrdinal = null;
+        if (requestGeneration !== historyGeneration || requestState !== state) {
           return;
+        }
+        if (!loaded || nextOrdinal >= state.rowCount) {
+          return;
+        }
+        let landed = nextOrdinal;
+        if (!showMerges) {
+          const graph = graphModule();
+          while (landed < state.rowCount) {
+            const candidate = cachedCommitAt(landed);
+            if (!candidate || !graph.isCompactMergeCommit(candidate, false)) {
+              break;
+            }
+            landed += 1;
+          }
+          if (landed >= state.rowCount) {
+            return;
+          }
         }
         const scroller = historyScroller();
-        if (!scroller) {
+        const activeList = panelElement()?.querySelector(".git-graph-list");
+        if (!scroller || !(activeList instanceof HTMLElement)) {
           return;
         }
-        scroller.scrollTop =
+        const targetScrollTop =
           historyOrigin() +
-          state.virtualWindow.rebaseToOrdinal(nextOrdinal, viewportHeight(scroller), "nearest");
+          state.virtualWindow.rebaseToOrdinal(landed, viewportHeight(scroller), "nearest");
         state.mountedRange = null;
-        renderVirtualRows(true);
+        renderVirtualRows(true, targetScrollTop);
+        const landedRow = activeList.querySelector(`.git-graph-row[data-ordinal="${landed}"]`);
+        if (!(landedRow instanceof HTMLElement)) {
+          return;
+        }
+        state.focusedOrdinal = landed;
+        state.pendingSelectionOrdinal = null;
+        landedRow.focus({ preventScroll: true });
+        landedRow.scrollIntoView({ block: "nearest" });
+        const revision = landedRow.dataset.revision;
+        if (revision) {
+          void selectCommit(revision, { rowElement: landedRow });
+        }
       });
+      return true;
+    }
+    if (requestedOrdinal >= state.rowCount) {
       return true;
     }
     const nextOrdinal = Math.max(0, Math.min(state.rowCount - 1, requestedOrdinal));
@@ -3096,11 +4393,15 @@
       return;
     }
     if (state.rowCount === 0 && (state.failed || viewHelpersFailed)) {
-      // The toolbar's tally settles too: it has no count to wait for.
+      ensureHistoryToolbarControl();
+      // The metadata band's tally settles too: it has no count to wait for.
       const failed = document.createElement("div");
       failed.className = "git-history-summary nav-metadata nav-metadata-note";
       failed.textContent = "History unavailable";
-      historyToolbar()?.replaceChildren(failed);
+      const metadataHost = historyMetadata();
+      if (metadataHost) {
+        metadataHost.replaceChildren(failed);
+      }
       renderRefreshState(
         panel,
         viewHelpersFailed
@@ -3111,23 +4412,28 @@
       return;
     }
     if (state.rowCount === 0) {
+      ensureHistoryToolbarControl();
       // A repository with no commits yet. Distinct from a failure, and
       // it should read that way.
       renderRefreshState(panel, "No commits yet.", "Refresh");
       return;
     }
 
+    ensureHistoryToolbarControl();
     let list = panel.querySelector(".git-graph-list");
     if (!(list instanceof HTMLElement)) {
       const summary = document.createElement("div");
       summary.className = "git-history-summary nav-metadata";
-      list = document.createElement("div");
-      list.className = "git-graph-list";
-      list.addEventListener("focusin", handleCommitListFocus);
-      // The tally is the tab's toolbar, in the navigation's toolbar slot when the shell has one.
-      const toolbar = historyToolbar();
-      if (toolbar) {
-        toolbar.replaceChildren(summary);
+      const createdList = document.createElement("div");
+      createdList.className = "git-graph-list";
+      createdList.dataset.graphSide = graphSide;
+      createdList.addEventListener("focusin", handleCommitListFocus);
+      createdList.addEventListener("pointerdown", handleCommitListPointerDown, { passive: true });
+      list = createdList;
+      // The tally sits in the metadata band beneath the Commits toolbar when the shell has one.
+      const metadataHost = historyMetadata();
+      if (metadataHost) {
+        metadataHost.replaceChildren(summary);
         panel.replaceChildren(list);
       } else {
         panel.replaceChildren(summary, list);
@@ -3154,7 +4460,7 @@
    * @param {HTMLElement} panel
    */
   function renderHistorySummary(panel) {
-    const row = (historyToolbar() ?? panel).querySelector(".git-history-summary");
+    const row = (historyMetadata() ?? panel).querySelector(".git-history-summary");
     if (!(row instanceof HTMLElement)) {
       return;
     }
@@ -3162,8 +4468,9 @@
     if (!state.summary) {
       // In the count's own span, where the count will be, as the server ships it and as
       // the Files totals hold theirs: a lone flex item would sit at the top of the line.
+      // Delayed so a fast or warmed summary never flashes a pending shimmer on frame 0.
       const pending = document.createElement("span");
-      pending.className = "count tally-pending";
+      pending.className = "count tally-pending mb-delayed-loading";
       const countSpan = document.createElement("span");
       countSpan.className = "git-history-summary-count";
       countSpan.append(pending);
@@ -3290,19 +4597,49 @@
     if (!(list instanceof HTMLElement)) {
       return;
     }
-    for (const previous of list.querySelectorAll(".git-graph-more")) {
-      previous.remove();
+    const desiredKind =
+      state.loading && state.loadingPage === state.nextPageNumber
+        ? "loading"
+        : state.failed && state.failedPage === state.nextPageNumber
+          ? "failed"
+          : "none";
+    const lastChild = list.lastElementChild;
+    if (
+      lastChild instanceof HTMLElement &&
+      lastChild.classList.contains("git-graph-more") &&
+      lastChild.dataset.trailingKind === desiredKind
+    ) {
+      return;
+    }
+    if (desiredKind === "none") {
+      let hasTrailing = false;
+      for (let i = 0; i < list.children.length; i += 1) {
+        if (list.children[i].classList.contains("git-graph-more")) {
+          hasTrailing = true;
+          break;
+        }
+      }
+      if (!hasTrailing) {
+        return;
+      }
+    }
+    for (const child of Array.from(list.children)) {
+      if (child.classList.contains("git-graph-more")) {
+        child.remove();
+      }
     }
     let trailing = null;
-    if (state.loading && state.loadingPage === state.nextPageNumber) {
+    if (desiredKind === "loading") {
       trailing = document.createElement("div");
       trailing.className =
         "git-graph-more git-history-skeleton git-history-skeleton-more mb-delayed-loading";
+      trailing.dataset.trailingKind = "loading";
       trailing.style.setProperty("--git-skeleton-row-height", `${graphModule().SWIMLANE_HEIGHT}px`);
       trailing.style.height = `${graphModule().SWIMLANE_HEIGHT * 2}px`;
       trailing.setAttribute("aria-label", "Loading more history");
-    } else if (state.failed && state.failedPage === state.nextPageNumber) {
+    } else if (desiredKind === "failed") {
       trailing = failedPageNotice();
+      trailing.dataset.trailingKind = "failed";
     }
     if (trailing) {
       list.appendChild(trailing);
@@ -3312,12 +4649,37 @@
   /**
    * @param {MetabrowserGitGraphRow} row
    * @param {number} ordinal
-   * @returns {HTMLElement}
+   * @param {number} rowHeight
+   * @param {"full" | "refs" | "compact"} compactMode
+   * @param {string} neighborSig
+   * @param {{
+   *   prevRow?: MetabrowserGitGraphRow | null,
+   *   nextRow?: MetabrowserGitGraphRow | null,
+   *   prevRowHeight?: number,
+   *   nextRowHeight?: number,
+   * }} [neighbors]
+   * @returns {MountedRowEntry}
    */
-  function renderRow(row, ordinal) {
+  function buildMountedRow(row, ordinal, rowHeight, compactMode, neighborSig, neighbors = {}) {
     const commit = row.commit;
+    const graph = graphModule();
+    const isMerge = graph.isMergeCommit(commit);
+    const compactMerge = compactMode === "compact";
+    const refsOnlyMerge = compactMode === "refs";
     const element = document.createElement("div");
-    element.className = "git-graph-row";
+    element.className = compactMerge
+      ? "git-graph-row git-graph-row-merge git-graph-row-compact"
+      : refsOnlyMerge
+        ? "git-graph-row git-graph-row-merge git-graph-row-merge-refs-only"
+        : isMerge
+          ? "git-graph-row git-graph-row-merge"
+          : "git-graph-row";
+    if (compactMerge) {
+      element.style.setProperty("--git-row-height", `${rowHeight}px`);
+    }
+    if (compactMerge || refsOnlyMerge) {
+      element.setAttribute("aria-label", commit.subject || "Merge commit");
+    }
     element.dataset.revision = commit.id;
     element.dataset.ordinal = String(ordinal);
     element.setAttribute("role", "button");
@@ -3334,61 +4696,74 @@
     // reserve the widest row's lanes on every row — most of a panel's
     // width spent on empty lanes — and would also make every appended
     // page able to invalidate the rows above it.
-    gutter.appendChild(graphModule().renderCommitGraph(row));
+    gutter.appendChild(
+      graph.renderCommitGraph(row, {
+        rowHeight,
+        compact: compactMerge,
+        prevRow: neighbors.prevRow ?? null,
+        nextRow: neighbors.nextRow ?? null,
+        prevRowHeight: neighbors.prevRowHeight,
+        nextRowHeight: neighbors.nextRowHeight,
+      }),
+    );
     element.appendChild(gutter);
 
-    const body = document.createElement("div");
-    body.className = "git-graph-body";
-    // Refs sit in their own group so they can yield space before the
-    // subject does, and long before the age does: a row that cannot fit
-    // everything should drop chip text, then ellipsize the subject, and
-    // never push the age off the row.
-    const rowRefs = commit.refs || [];
-    const refs =
-      rowRefs.length > 0
-        ? renderRefBadges(rowRefs, "sibling", "compact", compactNavRefLabels(rowRefs))
-        : "";
-    if (refs) {
-      const refsEl = document.createElement("span");
-      refsEl.className = "git-graph-refs";
-      refsEl.innerHTML = refs;
-      body.appendChild(refsEl);
-    }
-    const subjectEl = document.createElement("span");
-    subjectEl.className = "git-graph-subject";
-    subjectEl.innerHTML = subjectHtml(commit.subject);
-    body.appendChild(subjectEl);
+    if (!compactMerge) {
+      const body = document.createElement("div");
+      body.className = "git-graph-body";
+      // Refs sit in their own group so they can yield space before the
+      // subject does, and long before the age does: a row that cannot fit
+      // everything should drop chip text, then ellipsize the subject, and
+      // never push the age off the row.
+      const rowRefs = commit.refs || [];
+      const refs =
+        rowRefs.length > 0
+          ? renderRefBadges(rowRefs, "sibling", "compact", compactNavRefLabels(rowRefs))
+          : "";
+      if (refs) {
+        const refsEl = document.createElement("span");
+        refsEl.className = "git-graph-refs";
+        refsEl.innerHTML = refs;
+        body.appendChild(refsEl);
+      }
+      if (!refsOnlyMerge) {
+        const subjectEl = document.createElement("span");
+        subjectEl.className = "git-graph-subject";
+        subjectEl.innerHTML = subjectHtml(commit.subject);
+        body.appendChild(subjectEl);
 
-    const metaEl = document.createElement("span");
-    metaEl.className = "git-graph-meta";
-    const resolvedAuthor = resolveCommitAuthor(commit);
-    element.dataset.mbAuthorKey = `${resolvedAuthor.name}\0${resolvedAuthor.avatarUrl ?? ""}`;
-    const pluginSdk = sdk();
-    if (typeof pluginSdk?.actorIdentity === "function") {
-      metaEl.appendChild(
-        pluginSdk.actorIdentity(resolvedAuthor.name, {
-          avatar: resolvedAuthor.avatarUrl,
-          loading: "eager",
-          iconOnly: true,
-        }),
-      );
-    } else {
-      const fallbackIdentity = document.createElement("span");
-      fallbackIdentity.innerHTML = window.metabrowser.actorIdentityHtml(resolvedAuthor.name, {
-        avatar: resolvedAuthor.avatarUrl,
-        loading: "eager",
-        iconOnly: true,
-      });
-      metaEl.appendChild(fallbackIdentity.firstElementChild ?? fallbackIdentity);
+        const metaEl = document.createElement("span");
+        metaEl.className = "git-graph-meta";
+        const resolvedAuthor = resolveCommitAuthor(commit);
+        element.dataset.mbAuthorKey = `${resolvedAuthor.name}\0${resolvedAuthor.avatarUrl ?? ""}`;
+        const pluginSdk = sdk();
+        if (typeof pluginSdk?.actorIdentity === "function") {
+          metaEl.appendChild(
+            pluginSdk.actorIdentity(resolvedAuthor.name, {
+              avatar: resolvedAuthor.avatarUrl,
+              loading: "eager",
+              iconOnly: true,
+            }),
+          );
+        } else {
+          const fallbackIdentity = document.createElement("span");
+          fallbackIdentity.innerHTML = window.metabrowser.actorIdentityHtml(resolvedAuthor.name, {
+            avatar: resolvedAuthor.avatarUrl,
+            loading: "eager",
+            iconOnly: true,
+          });
+          metaEl.appendChild(fallbackIdentity.firstElementChild ?? fallbackIdentity);
+        }
+        const ageSpan = window.MetabrowserFormatters?.ageLabel?.(document, commit.committed_at, {
+          className: "git-graph-age",
+        });
+        if (ageSpan) {
+          metaEl.appendChild(ageSpan);
+        }
+        body.appendChild(metaEl);
+      }
+      element.appendChild(body);
     }
-    const ageSpan = window.MetabrowserFormatters?.ageLabel?.(document, commit.committed_at, {
-      className: "git-graph-age",
-    });
-    if (ageSpan) {
-      metaEl.appendChild(ageSpan);
-    }
-    body.appendChild(metaEl);
-    element.appendChild(body);
 
     element.addEventListener("click", () => selectCommit(commit.id, { rowElement: element }));
     element.addEventListener("keydown", (event) =>
@@ -3398,9 +4773,23 @@
     element.addEventListener("mouseleave", () => cancelHover(commit.id));
     const item = document.createElement("div");
     item.className = "git-graph-item";
+    if (compactMerge) {
+      item.style.setProperty("--git-row-height", `${rowHeight}px`);
+    }
     item.appendChild(element);
-    rowCopyReleases.add(window.metabrowser.mountRefMenus(element, item));
-    return item;
+    const releaseCopy = window.metabrowser.mountRefMenus(element, item);
+    return {
+      ordinal,
+      revision: commit.id,
+      generation: historyGeneration,
+      refColorsVersion,
+      rowHeight,
+      compactMode,
+      neighborSig,
+      item,
+      rowElement: element,
+      releaseCopy,
+    };
   }
 
   /**
@@ -3512,7 +4901,26 @@
         state.selectedId === revision &&
         lastSelection?.revision === revision &&
         shell()?.isPreviewClaimCurrent(lastSelection.claim);
+      // Join any in-flight shared comparison/detail fetch for `revision` BEFORE
+      // preempting background warmup so a T2 flight for the hovered commit is
+      // inherited rather than aborted.
       const preparation = selectedHere ? null : prepareRevision(revision, true);
+      const warmup = sdk()?.warmup;
+      const hoverPauseGen = selectedHere
+        ? undefined
+        : warmup?.pauseForNavigation?.("git-commit-intent");
+      if (hoverPauseGen !== undefined) {
+        const resumeHover = () => {
+          if (warmup?.generation?.() === hoverPauseGen) {
+            warmup.resumeWhenIdle?.();
+          }
+        };
+        if (preparation) {
+          void preparationSettled(preparation).finally(resumeHover);
+        } else {
+          resumeHover();
+        }
+      }
       // The size is asked beside the detail, so the card shows it when it is in by then; the
       // card is shown once and never redrawn for it, and a later hover has it kept.
       void fetchCommitSize(revision);
@@ -3579,6 +4987,8 @@
    */
   function cancelPending() {
     landingGeneration += 1;
+    optimisticLanding = null;
+    cancelPendingScrollFrame();
     // Another owner has the pane: a commit's row that waited for history is not revealed
     // over it (revealWaitingCommit).
     waitingReveal = null;
@@ -3586,6 +4996,13 @@
     cancelHover();
     abortPreparation(preparationSlot);
     preparationSlot = null;
+    const store = gitSurfaceStore();
+    if (store?.active()?.tab === "git") {
+      store.cancelStage();
+      unlinkCommitBodies();
+      return null;
+    }
+    store?.cancelStage();
     const relinquished = commitDiffHandle;
     commitDiffHandle = null;
     releaseMountedSummary();
@@ -3636,10 +5053,24 @@
     node.className = "preview-empty preview-error git-commit-missing";
     node.dataset.state = model.state;
     node.setAttribute("role", model.state === "pending" ? "status" : "alert");
-    const title = document.createElement("strong");
-    title.className = "preview-error-title";
-    title.textContent = model.title;
-    node.appendChild(title);
+    if (model.state === "pending" && !model.title) {
+      const spoken = model.ariaLabel || "Fetching this commit";
+      const progress = sdk()?.createLoadingProgress?.("missing", spoken, document);
+      if (progress) {
+        node.appendChild(progress);
+      } else {
+        const fallback = document.createElement("div");
+        fallback.className = "recent-loading mb-delayed-loading";
+        fallback.setAttribute("role", "status");
+        fallback.setAttribute("aria-label", spoken);
+        node.appendChild(fallback);
+      }
+    } else if (model.title) {
+      const title = document.createElement("strong");
+      title.className = "preview-error-title";
+      title.textContent = model.title;
+      node.appendChild(title);
+    }
     if (model.detail) {
       const detail = document.createElement("span");
       detail.className = "preview-error-detail";
@@ -3782,7 +5213,13 @@
 
   /**
    * @param {string} revision
-   * @param {{fromRoute?: boolean, rowElement?: HTMLElement}} [options]
+   * @param {{
+   *   fromRoute?: boolean,
+   *   rowElement?: HTMLElement,
+   *   file?: string,
+   *   displayRevision?: string,
+   *   forceReload?: boolean,
+   * }} [options]
    *   `fromRoute` when the URL is already this commit (restore on load), so
    *   the route is not rewritten. Pointer and keyboard paths pass their row
    *   so immediate feedback does not search the mounted history.
@@ -3792,6 +5229,7 @@
     if (!bridge) {
       return;
     }
+    const targetFile = typeof options.file === "string" && options.file ? options.file : "";
     selectionCount += 1;
     /** @type {number | null} */
     let selectionClaim = null;
@@ -3799,6 +5237,9 @@
     let selectedRowForAnchor = null;
     /** @type {RevisionPreparation | null} */
     let selectedPreparation = null;
+    /** @type {number | undefined} */
+    let warmupPauseGen;
+    const warmup = sdk()?.warmup;
     return measureAsync(
       "gitRevision:selectToReady",
       async () => {
@@ -3833,7 +5274,11 @@
                   !options.fromRoute &&
                   typeof window.history?.replaceState === "function"
                 ) {
-                  window.history.replaceState(null, "", routes.commitHref(revision));
+                  window.history.replaceState(
+                    null,
+                    "",
+                    routes.commitHref(revision, targetFile || undefined),
+                  );
                   bridge.rememberMainTabAddress();
                 }
                 state.selectedId = revision;
@@ -3876,16 +5321,74 @@
           { revision },
         );
         const { previewClaim, retainedPreview, revisionChanged } = feedback;
-        if (revisionChanged) {
+        const store = gitSurfaceStore();
+        if (!options.forceReload && FULL_COMMIT_ID.test(revision) && store) {
+          const scope = gitSurfaceScope();
+          const trustMode = gitTrustMode();
+          store.evict(
+            (entry) =>
+              entry.tab === "git" &&
+              (entry.validator.sourceScope !== scope || entry.validator.trustMode !== trustMode),
+          );
+          const key = gitSurfaceKey(revision);
+          const retained = store.acquire(key);
+          if (retained && !retained.disposed) {
+            const wasAlreadyActive = store.active() === retained;
+            const displayRevision = options.displayRevision || lastSelection?.revision || revision;
+            const resumed = store.resume(key, {
+              claim: previewClaim,
+              restoreScroll: !targetFile,
+              suppressScrollRestore: Boolean(targetFile),
+              previewOwner: "git",
+              paneAttrs: { scrollAddress: window.location?.pathname ?? "" },
+              onBeforeResume: () => {
+                window.MetabrowserSurfaceStore?.clearUnmanagedHosts?.(
+                  document.getElementById("preview-pane"),
+                );
+              },
+              routeContext: {
+                revision: displayRevision,
+                fullSha: revision,
+                file: targetFile,
+                historyGeneration,
+              },
+            });
+            if (resumed) {
+              if (wasAlreadyActive) {
+                const activeStage = resumed.host.querySelector(".git-commit-stage");
+                if (activeStage instanceof HTMLElement) {
+                  activeStage.dataset.revision = displayRevision;
+                  syncCommitCounterpart(activeStage, revision);
+                }
+                if (targetFile) {
+                  commitDiffHandle?.scrollToFile?.(targetFile);
+                }
+              }
+              if (pendingPreviewClaim === previewClaim) {
+                clearPendingState();
+              }
+              warmupPauseGen = warmup?.pauseForNavigation?.("git-commit-intent");
+              cancelActiveWarmup();
+              scheduleAdjacentCommitWarmup(revision, historyGeneration);
+              return;
+            }
+          }
+        }
+        if (revisionChanged && store?.active()?.tab !== "git") {
           // Keep the prior DOM as the handoff surface, but stop its deferred
           // hydration and syntax work from competing with the selected diff.
           // Pointer and keyboard paths have already updated their exact two
           // rows and the claim-owned busy state before this bounded cancellation
-          // work.
+          // work. Store-managed git surfaces suspend atomically on commit/resume.
           commitDiffHandle?.cancelPending?.();
         }
 
         const preparation = prepareRevision(revision, false);
+        // Preempt background warmup AFTER `prepareRevision` joins any shared in-flight
+        // comparison fetch for `revision`, so clicking a commit already being warmed
+        // inherits its in-flight fetch while aborting any unrelated background work.
+        warmupPauseGen = warmup?.pauseForNavigation?.("git-commit-intent");
+        cancelActiveWarmup();
         selectedPreparation = preparation;
         if (!preparation) {
           clearPendingState();
@@ -3912,7 +5415,9 @@
           return;
         }
         if (!detail) {
-          disposeCommitDiff();
+          if (gitSurfaceStore()?.active()?.tab !== "git") {
+            disposeCommitDiff();
+          }
           if (missingRevisions.has(revision)) {
             // Waits for the first state only, so the pane stays busy until it shows
             // one; a mirror's fetch from the origin continues after it.
@@ -3930,12 +5435,16 @@
           }
           return;
         }
-        await renderCommitDetail(detail, previewClaim, preparation);
+        await renderCommitDetail(detail, previewClaim, preparation, {
+          ...(targetFile ? { file: targetFile } : {}),
+          ...(options.displayRevision ? { displayRevision: options.displayRevision } : {}),
+        });
         if (state.selectedId === revision && bridge.isPreviewClaimCurrent(previewClaim)) {
           await afterNextPaint();
           if (pendingPreviewClaim === previewClaim) {
             clearPendingState();
           }
+          scheduleAdjacentCommitWarmup(revision, historyGeneration);
         }
       },
       { revision },
@@ -3962,6 +5471,9 @@
       if (preparationSlot === selectedPreparation && !preparationSlot?.speculative) {
         preparationSlot = null;
       }
+      if (warmupPauseGen !== undefined && warmup?.generation?.() === warmupPauseGen) {
+        warmup.resumeWhenIdle?.();
+      }
     });
   }
 
@@ -3969,8 +5481,9 @@
    * @param {MetabrowserGitCommitDetail} detail
    * @param {number} [claim]
    * @param {RevisionPreparation | null} [preparation]
+   * @param {{file?: string, displayRevision?: string}} [options]
    */
-  async function renderCommitDetail(detail, claim, preparation = null) {
+  async function renderCommitDetail(detail, claim, preparation = null, options = {}) {
     const bridge = shell();
     if (!bridge) {
       return;
@@ -4017,7 +5530,7 @@
 
     const stage = document.createElement("div");
     stage.className = "git-commit-stage";
-    stage.dataset.revision = lastSelection?.revision || commit.id;
+    stage.dataset.revision = options.displayRevision || lastSelection?.revision || commit.id;
     measure(
       "gitRevision:commitMarkup",
       () => {
@@ -4028,13 +5541,197 @@
     const stageByline = stage.querySelector(".git-commit-byline");
     applyCommitByline(stageByline, commit);
     void loadContributorIdentities();
+    const diffPreparation = preparation ?? {
+      ...beginDiffPreparation(commit.id, null),
+    };
+    const store = gitSurfaceStore();
+    if (store && FULL_COMMIT_ID.test(commit.id)) {
+      const surfaceStage = store.stage({
+        key: gitSurfaceKey(commit.id),
+        tab: "git",
+        kind: "git",
+        claim: previewClaim,
+        retainable: true,
+        preferDetached: false,
+      });
+      surfaceStage.host.appendChild(stage);
+      /** @type {SurfaceEntry | null} */
+      let committedEntry = null;
+      void placeCommitBody(stage, detail).then(() => {
+        const activeStore = gitSurfaceStore();
+        const host = committedEntry?.host ?? stage.parentElement;
+        if (activeStore && host) {
+          activeStore.updateEntryMeta(host, {
+            preferDetached: commitHasGlobalIds(host) || committedEntry?.preferDetached === true,
+          });
+        }
+      });
+      void placeCommitSize(stage, detail);
+      let committed = false;
+      try {
+        const nextHandle = await mountCommitDiff(
+          stage,
+          commit.id,
+          diffPreparation,
+          previewClaim,
+          commitTotals(stats),
+        );
+        if (
+          state.selectedId !== commit.id ||
+          !bridge.isPreviewClaimCurrent(previewClaim) ||
+          !store.isStageCurrent(surfaceStage.host)
+        ) {
+          nextHandle?.dispose?.();
+          unlinkCommitBodiesIn(stage);
+          store.cancelStage(surfaceStage);
+          return;
+        }
+
+        wireCommitFileNavigation(stage);
+        const identity = stage.querySelector(".git-commit-identity");
+        const mountedByline = stage.querySelector(".git-commit-byline");
+        // A detail the cache did not hand out is the caller's, which vouches for it.
+        const generation = refsReadIn.get(detail) ?? historyGeneration;
+        /** @type {MountedSummary | null} */
+        const summary = identity
+          ? {
+              token: ++summaryMounts,
+              revision: commit.id,
+              commit,
+              refs: refsKey(commit.refs),
+              generation,
+              identity,
+              byline: mountedByline instanceof HTMLElement ? mountedByline : null,
+            }
+          : null;
+        let entryDisposed = false;
+
+        /** @type {SurfaceLifecycle} */
+        const lifecycle = {
+          suspend() {
+            const activeStore = gitSurfaceStore();
+            const host = committedEntry?.host ?? stage.parentElement;
+            if (activeStore && host && committedEntry) {
+              const hasIds = commitHasGlobalIds(host);
+              activeStore.updateEntryMeta(host, {
+                preferDetached: hasIds || committedEntry.preferDetached,
+              });
+            }
+            nextHandle?.suspend?.();
+            if (commitDiffHandle === nextHandle) {
+              commitDiffHandle = null;
+            }
+            if (summary && mountedSummary === summary) {
+              releaseMountedSummary(summary);
+            }
+            sdk()?.tooltip?.hide?.(stage);
+          },
+          resume(ctx) {
+            if (entryDisposed) {
+              return;
+            }
+            stage.dataset.revision =
+              typeof ctx?.revision === "string" && ctx.revision
+                ? ctx.revision
+                : lastSelection?.revision || commit.id;
+            commitDiffHandle = nextHandle || null;
+            mountedSummary = summary;
+            if (summary?.byline) {
+              applyCommitByline(summary.byline, commit);
+            }
+            if (summary && summary.generation !== historyGeneration) {
+              const cachedDetail = detailCache.get(commit.id);
+              if (cachedDetail && refsReadIn.get(cachedDetail) === historyGeneration) {
+                applySummaryRefs(summary, cachedDetail.commit.refs, historyGeneration);
+              } else {
+                void revalidateMountedSummary();
+              }
+            }
+            syncCommitCounterpart(stage, commit.id);
+            nextHandle?.resume?.();
+            const file = typeof ctx?.file === "string" && ctx.file ? ctx.file : "";
+            if (file) {
+              nextHandle?.scrollToFile?.(file);
+            }
+          },
+          dispose() {
+            if (entryDisposed) {
+              return;
+            }
+            entryDisposed = true;
+            if (commitDiffHandle === nextHandle) {
+              commitDiffHandle = null;
+            }
+            if (summary && mountedSummary === summary) {
+              releaseMountedSummary(summary);
+            }
+            nextHandle?.dispose?.();
+            unlinkCommitBodiesIn(stage);
+          },
+        };
+
+        const cacheKey = comparisonCacheKey({ revision: commit.id });
+        const cachedComparison = cacheKey === null ? undefined : comparisonCache.get(cacheKey);
+        const rawPayloadBytes = (cachedComparison?.bytes ?? 0) + (detail.body?.length ?? 0);
+        const previewPaneEl = document.getElementById("preview-pane");
+        const prevScrollAddress = previewPaneEl?.dataset?.scrollAddress ?? "";
+        const scrollAddress = window.location?.pathname ?? "";
+        const entry = store.commit(surfaceStage, {
+          validator: {
+            sourceScope: gitSurfaceScope(),
+            trustMode: gitTrustMode(),
+            historyGeneration,
+            headSha: state.headRevision ?? null,
+            recordRevision: commit.id,
+          },
+          lifecycle,
+          paneAttrs: { scrollAddress },
+          previewOwner: "git",
+          retainable: true,
+          preferDetached: commitHasGlobalIds(surfaceStage.host),
+          rawPayloadBytes,
+        });
+        if (!entry) {
+          nextHandle?.dispose?.();
+          unlinkCommitBodiesIn(stage);
+          return;
+        }
+        committedEntry = entry;
+        committed = true;
+        store.updateEntryMeta(surfaceStage.host, {
+          preferDetached: commitHasGlobalIds(surfaceStage.host) || entry.preferDetached,
+        });
+        const targetFile = typeof options.file === "string" && options.file ? options.file : "";
+        if (previewPaneEl && !targetFile && prevScrollAddress !== scrollAddress) {
+          previewPaneEl.scrollTop = 0;
+        }
+        const previousUnmanaged = commitDiffHandle;
+        commitDiffHandle = nextHandle || null;
+        if (previousUnmanaged && previousUnmanaged !== nextHandle) {
+          previousUnmanaged.dispose?.();
+        }
+        unlinkCommitBodies(stage);
+        mountedSummary = summary;
+        syncCommitCounterpart(stage, commit.id);
+        if (mountedSummary?.byline) {
+          applyCommitByline(mountedSummary.byline, commit);
+        }
+        void revalidateMountedSummary();
+        if (targetFile) {
+          nextHandle?.scrollToFile?.(targetFile);
+        }
+      } finally {
+        if (!committed) {
+          store.cancelStage(surfaceStage);
+        }
+      }
+      return;
+    }
+
     // Before the stage is shown: a kept render is in place at once, and one on its way
     // lands in the stage or the page, whichever holds the body when it comes.
     void placeCommitBody(stage, detail);
     void placeCommitSize(stage, detail);
-    const diffPreparation = preparation ?? {
-      ...beginDiffPreparation(commit.id, null),
-    };
     // Keep the previous view visible while the diff measures a connected,
     // inert stage. A detached mount has no viewport geometry and draws every
     // hydrated file when its first width arrives.
@@ -4065,7 +5762,7 @@
       commitDiffHandle = nextHandle || null;
       previousHandle?.dispose?.();
       unlinkCommitBodies(stage);
-      mountCommitCounterpart(stage, commit.id);
+      syncCommitCounterpart(stage, commit.id);
       const identity = stage.querySelector(".git-commit-identity");
       const mountedByline = stage.querySelector(".git-commit-byline");
       // A detail the cache did not hand out is the caller's, which vouches for it.
@@ -4088,9 +5785,32 @@
       // Staged in an older session, as when the history was rebuilt while the diff's
       // assets loaded: confirm its refs now.
       void revalidateMountedSummary();
+      const targetFile = typeof options.file === "string" && options.file ? options.file : "";
+      if (targetFile) {
+        nextHandle?.scrollToFile?.(targetFile);
+      }
     } finally {
       unstage();
     }
+  }
+
+  /**
+   * The page address the commit's View on GitHub counterpart corresponds to: the current
+   * pathname when it names this commit (including `/commit/<rev>/<file>`), else the
+   * commit's own route.
+   *
+   * @param {string} revision
+   * @returns {string | null}
+   */
+  function commitCounterpartPage(revision) {
+    const routes = window.MetabrowserNavigationRoute;
+    if (!routes) {
+      return null;
+    }
+    const pathname = window.location?.pathname ?? "";
+    return routes.parseCommit(pathname)?.revision === revision
+      ? pathname
+      : routes.commitHref(revision);
   }
 
   /**
@@ -4101,17 +5821,37 @@
    *
    * @param {HTMLElement} root
    * @param {string} revision
+   * @param {string | null} [pageOverride]
+   * @returns {boolean}
    */
-  function mountCommitCounterpart(root, revision) {
+  function mountCommitCounterpart(root, revision, pageOverride = null) {
     const slot = root.querySelector(".git-commit-header .view-header-end[data-counterpart]");
-    const routes = window.MetabrowserNavigationRoute;
-    if (!slot || !routes || typeof window.metabrowser?.mountCounterpart !== "function") {
+    if (!slot || typeof window.metabrowser?.mountCounterpart !== "function") {
+      return false;
+    }
+    const page = pageOverride ?? commitCounterpartPage(revision);
+    if (!page) {
+      return false;
+    }
+    void window.metabrowser.mountCounterpart(slot, page);
+    return true;
+  }
+
+  /**
+   * Mount the commit counterpart only when the target page pathname changed since this
+   * stage last mounted it.
+   *
+   * @param {HTMLElement} root
+   * @param {string} revision
+   */
+  function syncCommitCounterpart(root, revision) {
+    const nextPage = commitCounterpartPage(revision);
+    if (nextPage === null || counterpartPageByStage.get(root) === nextPage) {
       return;
     }
-    const pathname = window.location?.pathname ?? "";
-    const page =
-      routes.parseCommit(pathname)?.revision === revision ? pathname : routes.commitHref(revision);
-    void window.metabrowser.mountCounterpart(slot, page);
+    if (mountCommitCounterpart(root, revision, nextPage)) {
+      counterpartPageByStage.set(root, nextPage);
+    }
   }
 
   /** @param {HTMLElement} root */
@@ -4139,7 +5879,7 @@
    * @param {ReturnType<typeof commitTotals>} [totals] The commit's own totals, which its Diff
    *   summary says where the comparison's list of files is cut short at its bound (A3 of review
    *   A on #470).
-   * @returns {Promise<{cancelPending?: () => void, dispose?: () => void} | null>}
+   * @returns {Promise<MetabrowserDiffViewHandle | null>}
    */
   async function mountCommitDiff(preview, revision, preparation, claim, totals = null) {
     const host = preview.querySelector(".git-commit-diff");
@@ -4177,7 +5917,7 @@
           }
           // The Diff summary at the page's top, under the commit's identity (mb-pb35).
           const summaryHost = preview.querySelector(".git-commit-diff-summary");
-          return /** @type {{cancelPending?: () => void, dispose?: () => void} | null} */ (
+          return /** @type {MetabrowserDiffViewHandle | null} */ (
             await view.render(host, {
               revision,
               raw,
@@ -4244,7 +5984,17 @@
 
   // ── Paging on scroll ───────────────────────────────────────
 
-  function onTreeScroll() {
+  function cancelPendingScrollFrame() {
+    if (scrollFrameId !== null) {
+      if (typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(scrollFrameId);
+      }
+      scrollFrameId = null;
+    }
+  }
+
+  function flushTreeScroll() {
+    scrollFrameId = null;
     const content = historyScroller();
     const panel = panelElement();
     if (!content || !panel || panel.style.display === "none") {
@@ -4260,19 +6010,60 @@
     }
   }
 
+  function onTreeScroll() {
+    const content = historyScroller();
+    const panel = panelElement();
+    if (!content || !panel || panel.style.display === "none") {
+      cancelPendingScrollFrame();
+      return;
+    }
+    if (typeof requestAnimationFrame !== "function") {
+      flushTreeScroll();
+      return;
+    }
+    if (scrollFrameId !== null) {
+      return;
+    }
+    scrollFrameId = requestAnimationFrame(flushTreeScroll);
+  }
+
   // ── Lifecycle ──────────────────────────────────────────────
+
+  function cancelActiveWarmup() {
+    warmupRunGeneration += 1;
+    cancelWarmupYield?.();
+    cancelWarmupYield = null;
+    warmupAbortController?.abort();
+    warmupAbortController = null;
+  }
+
+  function cancelPendingIdleWarmup() {
+    cancelIdleWarmup?.();
+    cancelIdleWarmup = null;
+    cancelAdjacentWarmup?.();
+    cancelAdjacentWarmup = null;
+    sdk()?.warmup?.cancelScope?.("panel:git");
+    cancelActiveWarmup();
+  }
 
   /** @param {PanelState} current */
   function disposeHistoryState(current) {
     releaseRowCopies();
+    rowDataVersion += 1;
     current.pageCache.dispose();
     current.virtualWindow.dispose();
   }
 
   function resetHistoryRequests() {
+    cancelPendingIdleWarmup();
+    cancelPendingScrollFrame();
     historyAbortController.abort();
     historyAbortController = new AbortController();
     historyGeneration += 1;
+    repoHeadCheckInFlight = null;
+    warmedRevisions.clear();
+    warmupFailedAt.clear();
+    rowDataVersion += 1;
     // The summary on screen drops its refs the moment a new session begins, before any
     // read that could fail: until that session's row or a read in it confirms them, it
     // shows none (revalidateMountedSummary).
@@ -4364,17 +6155,28 @@
 
   /**
    * Load the required views once, retaining a visible, retryable Git panel on failure.
+   *
+   * @param {{background?: boolean}} [options]
    * @returns {Promise<boolean>}
    */
-  async function ensureViewHelpers() {
+  async function ensureViewHelpers(options = {}) {
     if (viewHelpersReady) {
       return true;
     }
+    const background = options.background === true;
     if (viewHelpersPending !== null) {
+      if (!background && !viewHelpersForegroundRequested) {
+        viewHelpersForegroundRequested = true;
+        viewHelpersFailed = false;
+        renderPanel();
+      }
       return viewHelpersPending;
     }
     const generation = historyGeneration;
-    viewHelpersFailed = false;
+    viewHelpersForegroundRequested = !background;
+    if (!background) {
+      viewHelpersFailed = false;
+    }
     /** @type {Promise<boolean>} */
     const pending = window.metabrowser.ensureAsset("sdk-views").then(
       () => {
@@ -4382,20 +6184,27 @@
           return false;
         }
         viewHelpersPending = null;
+        viewHelpersForegroundRequested = false;
         viewHelpersReady = true;
         return true;
       },
       () => {
         if (viewHelpersPending === pending && generation === historyGeneration) {
+          const showFailure = viewHelpersForegroundRequested;
           viewHelpersPending = null;
-          viewHelpersFailed = true;
-          renderPanel();
+          viewHelpersForegroundRequested = false;
+          if (showFailure) {
+            viewHelpersFailed = true;
+            renderPanel();
+          }
         }
         return false;
       },
     );
     viewHelpersPending = pending;
-    renderPanel();
+    if (!background) {
+      renderPanel();
+    }
     return pending;
   }
 
@@ -4412,18 +6221,19 @@
     const bound = PAGE_CACHE_PAGES * LOG_LIMIT;
     const range = state.mountedRange;
     const scroller = historyScroller();
-    const rowHeight = graphModule().SWIMLANE_HEIGHT;
     const shown = panelInFront() && scroller !== null && range !== null;
-    const logicalPx =
+    const located =
       shown && range
-        ? range.segmentStart * rowHeight + Math.max(0, (scroller?.scrollTop || 0) - historyOrigin())
-        : 0;
-    const top = Math.floor(logicalPx / rowHeight);
+        ? state.virtualWindow.ordinalAtScrollTop(
+            Math.max(0, (scroller?.scrollTop || 0) - historyOrigin()),
+          )
+        : { ordinal: 0, offsetPx: 0 };
+    const top = located.ordinal;
     const ordinal = Math.min(top, bound - 1);
     return {
       shown,
       ordinal,
-      offsetPx: ordinal === top ? logicalPx - top * rowHeight : 0,
+      offsetPx: ordinal === top ? located.offsetPx : 0,
       through: Math.min(range?.visibleEnd ?? 0, bound),
     };
   }
@@ -4458,7 +6268,11 @@
    * scrolled, and then the new rows replace them where they were, with no skeleton between
    * (docs/design-system.md, "Refresh, Retry, and Reload Page").
    *
-   * @param {{inPlace?: boolean, preserveDetail?: boolean, selectedId?: string | null, supersede?: boolean, _stale?: boolean, _place?: {shown: boolean, ordinal: number, offsetPx: number, through: number} | null}} [options]
+   * `reuseInitialRepo` consumes the fresh `/api/git/repo` response `init()` already read
+   * instead of firing a duplicate request on the first Commits load; explicit Refresh and
+   * Retry calls omit it so they always ask `/api/git/repo` again.
+   *
+   * @param {{inPlace?: boolean, preserveDetail?: boolean, selectedId?: string | null, supersede?: boolean, reuseInitialRepo?: boolean, _stale?: boolean, _place?: {shown: boolean, ordinal: number, offsetPx: number, through: number} | null}} [options]
    * @returns {Promise<void>}
    */
   async function refreshHistory(options = {}) {
@@ -4472,6 +6286,8 @@
     }
 
     refreshing = true;
+    const reusedRepo = options.reuseInitialRepo === true ? initialRepoInfo : null;
+    initialRepoInfo = null;
     if (!options._stale) {
       staleAutoRefreshes = 0;
       staleRecoveryPlace = null;
@@ -4525,12 +6341,18 @@
       missingRevisions.clear();
       clearComparisonCache();
     }
-    state.loading = true;
     paintHeld = place !== null;
-    renderPanel();
     let retryStale = false;
     try {
-      const read = await fetchRepoInfo();
+      /** @type {RepoRead} */
+      let read;
+      if (reusedRepo !== null) {
+        read = { status: "repo", info: reusedRepo };
+      } else {
+        state.loading = true;
+        renderPanel();
+        read = await fetchRepoInfo();
+      }
       if (read.status !== "repo") {
         state.loading = false;
         state.failed = true;
@@ -4540,11 +6362,18 @@
       const info = read.info;
       state.headRevision = info.head?.revision ?? null;
       state.headRef = info.head?.ref ?? null;
+      // Seed HEAD's lane color from repoInfo immediately so page 0 can lay out
+      // in parallel with /api/git/refs; if /api/git/refs differs, loadRefColors
+      // repaints the mounted rows in place.
+      applyRefColors(graphModule().buildRefColors(state.headRef));
 
-      // Ref colors are an input to lane assignment, so they must settle
-      // before the first page is laid out.
-      await loadRefColors();
       state.loading = false;
+      // Run refs, first log page, summary, and offline contributor lookup in parallel
+      // instead of serially. The tally walks the whole graph server-side and must never
+      // hold up the first page of history.
+      void loadRefColors();
+      void loadHistorySummary();
+      void loadContributorIdentities(options.inPlace === true && !options._stale);
       await loadNextPage(true);
       let replayed = false;
       while (
@@ -4577,13 +6406,6 @@
         staleAutoRefreshes < MAX_STALE_AUTO_REFRESHES;
       if (!retryStale && walk === historyGeneration && state.failed && state.retryStaleRefresh) {
         staleRecoveryPlace = place;
-      }
-      // Fired, not awaited: the tally walks the whole graph server-side
-      // and must never hold up the first page of history. Offline GitHub
-      // contributor lookup runs beside it when cached on a GitHub repo.
-      if (!retryStale) {
-        void loadHistorySummary();
-        void loadContributorIdentities(options.inPlace === true && !options._stale);
       }
     } finally {
       if (place !== null && !retryStale) {
@@ -4624,37 +6446,105 @@
    * @returns {Promise<void>}
    */
   async function refresh() {
+    const isLocalFolder = window.METABROWSER_SOURCE_KIND !== "git_revision";
+    const store = gitSurfaceStore();
+    const activeGit = store?.active()?.tab === "git" ? store.active() : null;
+    const activeRevision =
+      activeGit && typeof activeGit.validator.recordRevision === "string"
+        ? activeGit.validator.recordRevision
+        : null;
+    if (isLocalFolder) {
+      evictGitSurfaces({ keepActive: activeGit !== null });
+    }
     if (!started || (state.rowCount === 0 && !state.endReached && !state.failed)) {
+      if (isLocalFolder && activeGit && activeRevision) {
+        detailInFlight.clear();
+        detailCache.clear();
+        bodyInFlight.clear();
+        bodyCache.clear();
+        missingRevisions.clear();
+        clearComparisonCache();
+        warmedRevisions.clear();
+        warmupFailedAt.clear();
+        const parsed = window.MetabrowserNavigationRoute?.parseCommit?.(
+          window.location?.pathname ?? "",
+        );
+        const targetFile = parsed?.revision === activeRevision ? parsed.file : "";
+        await selectCommit(activeRevision, {
+          fromRoute: true,
+          forceReload: true,
+          ...(targetFile ? { file: targetFile } : {}),
+        });
+      }
       return;
     }
     staleAutoRefreshes = 0;
     staleRecoveryPlace = null;
     await refreshHistory({ inPlace: true, selectedId: state.selectedId });
+    if (
+      isLocalFolder &&
+      activeGit !== null &&
+      activeRevision !== null &&
+      store?.active() === activeGit &&
+      state.selectedId === activeRevision
+    ) {
+      const parsed = window.MetabrowserNavigationRoute?.parseCommit?.(
+        window.location?.pathname ?? "",
+      );
+      const targetFile = parsed?.revision === activeRevision ? parsed.file : "";
+      await selectCommit(activeRevision, {
+        fromRoute: true,
+        forceReload: true,
+        ...(targetFile ? { file: targetFile } : {}),
+      });
+    }
   }
 
-  /** @returns {Promise<void>} */
-  async function ensureHistory() {
-    const generation = historyGeneration;
-    if ((!viewHelpersReady && !(await ensureViewHelpers())) || generation !== historyGeneration) {
-      return;
+  /**
+   * Re-read repository identity to detect a checkout made while another tab was showing.
+   * Runs in the background on Commits revisits so the cached rows and newest commit show
+   * immediately; only calls `refreshHistory({ supersede: true })` if HEAD actually moved.
+   *
+   * Coalesces concurrent calls for the same generation onto one promise so `onShow` and
+   * `restoreCommitLanding` never issue duplicate `/api/git/repo` requests, and skips
+   * background re-reads within `REPO_HEAD_CHECK_COOLDOWN_MS` when surface retention is active.
+   *
+   * @param {number} generation
+   * @param {{allowCooldown?: boolean}} [options]
+   * @returns {Promise<void>}
+   */
+  function checkRepoHead(generation, options = {}) {
+    if (repoHeadCheckInFlight?.generation === generation) {
+      return repoHeadCheckInFlight.promise;
     }
-    if (state.loading) {
-      return;
+    const useCooldown =
+      options.allowCooldown === true &&
+      !state.failed &&
+      REPO_HEAD_CHECK_COOLDOWN_MS > 0 &&
+      gitSurfaceStore() !== null;
+    if (
+      useCooldown &&
+      lastRepoCheckAt > 0 &&
+      Date.now() - lastRepoCheckAt < REPO_HEAD_CHECK_COOLDOWN_MS
+    ) {
+      optimisticLanding = null;
+      selectNewestWhenReady();
+      return Promise.resolve();
     }
-    if (state.rowCount === 0 && state.endReached) {
-      renderPanel();
-      return;
-    }
-    if (state.rowCount === 0) {
-      await refreshHistory();
-      return;
-    }
+    const promise = runCheckRepoHead(generation).finally(() => {
+      if (repoHeadCheckInFlight?.promise === promise) {
+        repoHeadCheckInFlight = null;
+      }
+    });
+    repoHeadCheckInFlight = { generation, promise };
+    return promise;
+  }
 
-    // HEAD is an input to lane layout, baked into each row when the page
-    // was laid out — so a checkout made while another tab was showing
-    // cannot be repainted, only recomputed. Re-reading identity on every
-    // activation is what catches that; the response is TTL-cached
-    // server-side, so a tab switch that changes nothing costs nothing.
+  /**
+   * @param {number} generation
+   * @returns {Promise<void>}
+   */
+  async function runCheckRepoHead(generation) {
     headReads.set(generation, (headReads.get(generation) ?? 0) + 1);
     /** @type {RepoRead} */
     let read;
@@ -4673,6 +6563,7 @@
     }
     if (read.status === "not-repo") {
       // The served root stopped being a repository under us.
+      optimisticLanding = null;
       teardown();
       return;
     }
@@ -4680,6 +6571,7 @@
       // No answer is not "no repository": keep the tab and the rows already read, and
       // check again the next time it shows. Tearing down here removed Commits from the
       // page for good on one refused or timed-out request.
+      optimisticLanding = null;
       renderVirtualRows(true);
       // Nor is it news that HEAD moved: the walk the panel holds answers a landing that a
       // page settling during the read left to it, as it did before the read began.
@@ -4691,10 +6583,37 @@
       (info.head?.revision ?? null) !== state.headRevision ||
       (info.head?.ref ?? null) !== state.headRef
     ) {
+      // If we optimistically selected the cached newest commit while HEAD was checked
+      // and the reader is still on that landing, re-arm the landing so the new walk
+      // selects the new newest commit and preserves key focus semantics.
+      const optimistic = optimisticLanding;
+      optimisticLanding = null;
+      const bridge = shell();
+      if (
+        optimistic !== null &&
+        newestLanding === null &&
+        bridge &&
+        optimistic.landing === landingGeneration &&
+        lastSelection?.revision === optimistic.revision &&
+        bridge.isPreviewClaimCurrent(lastSelection.claim)
+      ) {
+        const claim = bridge.claimPreview("git");
+        if (bridge.beginPreviewNavigation(claim)) {
+          pendingPreviewClaim = claim;
+        }
+        newestLanding = {
+          landing: optimistic.landing,
+          claim,
+          keyFocus: optimistic.keyFocus,
+          rowReplaced: false,
+          rearmed: true,
+        };
+      }
       // A page of the old walk that began during the read is obsolete with it.
       await refreshHistory({ supersede: true });
       return;
     }
+    optimisticLanding = null;
     // A summary whose refs a read could not confirm tries again each time the panel shows.
     void revalidateMountedSummary();
     void loadContributorIdentities(Boolean(contributorIdentities.etag));
@@ -4713,13 +6632,64 @@
     selectNewestWhenReady();
   }
 
+  /**
+   * @param {{backgroundHeadCheck?: boolean}} [options]
+   * @returns {Promise<void>}
+   */
+  async function ensureHistory(options = {}) {
+    cancelPendingIdleWarmup();
+    const generation = historyGeneration;
+    if ((!viewHelpersReady && !(await ensureViewHelpers())) || generation !== historyGeneration) {
+      return;
+    }
+    if (state.loading) {
+      if (state.rowCount === 0) {
+        renderPanel();
+      }
+      return;
+    }
+    if (state.rowCount === 0 && state.endReached) {
+      renderPanel();
+      return;
+    }
+    if (state.rowCount === 0) {
+      await refreshHistory({ reuseInitialRepo: !state.failed });
+      return;
+    }
+
+    // If idle warm-up populated state while the panel was hidden (before view helpers
+    // mounted the list), mount the panel now so rows and summary paint immediately.
+    invalidateHistoryOrigin();
+    if (!panelElement()?.querySelector(".git-graph-list")) {
+      renderPanel();
+    } else if (!state.failed) {
+      renderVirtualRows(true);
+    }
+
+    // HEAD is an input to lane layout, baked into each row when the page was laid out.
+    // On a Commits tab revisit (`backgroundHeadCheck`), show the cached rows and newest
+    // commit immediately while checking `/api/git/repo` in the background; only rebuild
+    // if HEAD actually moved.
+    const check = checkRepoHead(generation, {
+      allowCooldown: options.backgroundHeadCheck === true,
+    });
+    if (!options.backgroundHeadCheck) {
+      await check;
+    }
+  }
+
   function teardown() {
     cancelDiscoveryRetry();
+    clearPointerPauseListeners?.();
+    clearPointerPauseListeners = null;
+    cancelPendingIdleWarmup();
+    cancelPendingScrollFrame();
     resetHistoryRequests();
     clearPendingState();
     cancelHover();
     abortPreparation(preparationSlot);
     preparationSlot = null;
+    evictGitSurfaces();
     disposeCommitDiff();
     // The focus-suspension path writes ``tabindex`` onto the shared
     // ``#tree-content`` node, which the shell owns and other panels keep
@@ -4735,6 +6705,14 @@
     summaryResizeObserver = null;
     disposeHistoryState(state);
     state = emptyState();
+    showMerges = false;
+    graphSide = DEFAULT_GRAPH_SIDE;
+    const toolbarInput = asInputElement(
+      historyToolbar()?.querySelector('input[data-chip-check="show-merges"]'),
+    );
+    if (toolbarInput) {
+      toolbarInput.checked = false;
+    }
     detailCache.clear();
     detailInFlight.clear();
     bodyCache.clear();
@@ -4745,8 +6723,15 @@
     refusedRevision = null;
     lastSelection = null;
     newestLanding = null;
+    optimisticLanding = null;
+    initialRepoInfo = null;
+    repoHeadCheckInFlight = null;
+    lastRepoCheckAt = 0;
+    warmedRevisions.clear();
+    warmupFailedAt.clear();
     waitingReveal = null;
     refColors = new Map();
+    refColorsVersion += 1;
     repoRefNames = [];
     compactNavRefCache = null;
     resetContributorIdentities();
@@ -4754,6 +6739,7 @@
     viewHelpersReady = false;
     viewHelpersFailed = false;
     viewHelpersPending = null;
+    viewHelpersForegroundRequested = false;
     window.removeEventListener("popstate", restoreCommitLanding);
     shell()?.removeNavPanel("git");
   }
@@ -4777,7 +6763,9 @@
     const routes = window.MetabrowserNavigationRoute;
     const bridge = shell();
     const pathname = window.location?.pathname ?? "";
-    const wanted = routes?.parseCommit?.(pathname)?.revision;
+    const parsed = routes?.parseCommit?.(pathname) ?? null;
+    const wanted = parsed?.revision;
+    const wantedFile = parsed?.file || "";
     if (!bridge) {
       return;
     }
@@ -4788,6 +6776,13 @@
       return;
     }
     if (lastSelection?.revision === wanted && bridge.isPreviewClaimCurrent(lastSelection.claim)) {
+      if (wantedFile) {
+        commitDiffHandle?.scrollToFile?.(wantedFile);
+      }
+      const activeStage = gitSurfaceStore()?.active()?.host?.querySelector?.(".git-commit-stage");
+      if (activeStage instanceof HTMLElement) {
+        syncCommitCounterpart(activeStage, wanted);
+      }
       return;
     }
     try {
@@ -4795,7 +6790,11 @@
       if (!viewHelpersReady && !(await ensureViewHelpers())) {
         return;
       }
-      await ensureHistory();
+      await ensureHistory(
+        state.rowCount > 0 && gitSurfaceStore() !== null
+          ? { backgroundHeadCheck: true }
+          : undefined,
+      );
       // The panel may have gone, or the reader stepped on, while it caught up.
       if (
         started &&
@@ -4806,7 +6805,10 @@
       ) {
         // The selection marks the row as it begins, and the row is then revealed, now or
         // when the page of history that holds it settles.
-        const selecting = selectCommit(wanted, { fromRoute: true });
+        const selecting = selectCommit(wanted, {
+          fromRoute: true,
+          ...(wantedFile ? { file: wantedFile } : {}),
+        });
         waitingReveal = wanted;
         revealWaitingCommit();
         await selecting;
@@ -4840,6 +6842,7 @@
    */
   async function landOnNewestCommit(landing, bridge) {
     clearPendingState();
+    optimisticLanding = null;
     const claim = bridge.claimPreview("git");
     if (bridge.beginPreviewNavigation(claim)) {
       pendingPreviewClaim = claim;
@@ -4851,7 +6854,7 @@
     try {
       bridge.activateNavPanel("git");
       if (viewHelpersReady || (await ensureViewHelpers())) {
-        await ensureHistory();
+        await ensureHistory({ backgroundHeadCheck: true });
       }
     } catch (error) {
       console.error("metabrowser git panel: landing on the newest commit failed", error);
@@ -4863,9 +6866,9 @@
    * Answer a waiting newest landing once history can. It runs when the landing has caught
    * up, whenever a page of history settles, and as a HEAD read ends, so the first page
    * selects the newest commit whichever arrives last, and nothing asks for history twice.
-   * While HEAD is being read it waits: a page of the walk that settles then must not answer
-   * from a walk the read may replace, or the refresh that follows would leave the list with
-   * no selection under the old newest commit. Anything that took the pane or the address
+   * When history is already loaded, the cached newest commit is selected immediately while
+   * HEAD verification runs in the background; if HEAD moved, `checkRepoHead` re-arms the
+   * landing and supersedes the walk cleanly. Anything that took the pane or the address
    * since, a file, a pull request, or a commit's own address, ends the wait.
    */
   function selectNewestWhenReady() {
@@ -4879,12 +6882,7 @@
       newestLanding = null;
       return;
     }
-    if (
-      refreshing ||
-      headReads.has(historyGeneration) ||
-      viewHelpersPending !== null ||
-      (state.rowCount === 0 && state.loading)
-    ) {
+    if (refreshing || viewHelpersPending !== null || (state.rowCount === 0 && state.loading)) {
       return;
     }
     if (state.rowCount === 0) {
@@ -4909,6 +6907,15 @@
     if (!newest) {
       return;
     }
+    if (headReads.has(historyGeneration)) {
+      optimisticLanding = {
+        landing: waiting.landing,
+        revision: newest,
+        keyFocus: waiting.keyFocus,
+      };
+    } else {
+      optimisticLanding = null;
+    }
     newestLanding = null;
     // The key asked for the newest row, and the reveal has mounted it.
     if (waiting.keyFocus !== null && focusAwaitsNewest(waiting)) {
@@ -4921,7 +6928,7 @@
    * Whether a newest landing still waits: no later landing replaced it, and nothing took the
    * pane or the address since it began.
    *
-   * @param {{landing: number, claim: number}} waiting
+   * @param {NewestLanding} waiting
    * @param {MetabrowserShellRuntime} bridge
    */
   function newestLandingHolds(waiting, bridge) {
@@ -4929,7 +6936,7 @@
       started &&
       waiting.landing === landingGeneration &&
       bridge.isPreviewClaimCurrent(waiting.claim) &&
-      bridge.isGitHistoryLanding()
+      (waiting.rearmed === true || bridge.isGitHistoryLanding())
     );
   }
 
@@ -5064,6 +7071,627 @@
   }
 
   /**
+   * True when *revision* should not be background-warmed right now (already warmed,
+   * known missing, or still within its bounded failure-retry cooldown).
+   *
+   * @param {string} revision
+   * @returns {boolean}
+   */
+  function isWarmupSkipped(revision) {
+    if (warmedRevisions.has(revision) || missingRevisions.has(revision)) {
+      return true;
+    }
+    const failedAt = warmupFailedAt.get(revision);
+    if (failedAt !== undefined) {
+      if (Date.now() - failedAt < WARMUP_RETRY_COOLDOWN_MS) {
+        return true;
+      }
+      warmupFailedAt.delete(revision);
+    }
+    return false;
+  }
+
+  /**
+   * Keep priority revisions (`HEAD`, newest loaded commit, active selection) at the MRU end
+   * of `comparisonCache` so warming neighbor commits does not evict them.
+   */
+  function touchPriorityComparisons() {
+    const newestId = state.pageCache.peek(0)?.commits[0]?.id ?? null;
+    for (const rev of [state.headRevision, newestId, state.selectedId]) {
+      if (typeof rev === "string" && FULL_COMMIT_ID.test(rev)) {
+        const key = comparisonCacheKey({ revision: rev });
+        if (key !== null) {
+          keptComparison(key);
+        }
+      }
+    }
+  }
+
+  /** @returns {boolean} */
+  function isDocumentHidden() {
+    return document.hidden === true;
+  }
+
+  /**
+   * Yield one idle turn between sequential background warmup entries via `metabrowser.whenIdle`
+   * (never raw `setTimeout(0)`). Resolves `false` if preempted, aborted, or hidden.
+   *
+   * @param {number} runGen
+   * @param {AbortSignal | undefined} signal
+   * @returns {Promise<boolean>}
+   */
+  function waitForIdleTurn(runGen, signal) {
+    if (runGen !== warmupRunGeneration || signal?.aborted || isDocumentHidden()) {
+      return Promise.resolve(false);
+    }
+    const pluginSdk = sdk();
+    if (typeof pluginSdk?.whenIdle !== "function") {
+      return Promise.resolve(false);
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      /** @type {(() => void) | null} */
+      let cancelIdle = null;
+      const finish = (/** @type {boolean} */ ok) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        if (cancelWarmupYield === cancel) {
+          cancelWarmupYield = null;
+        }
+        resolve(ok);
+      };
+      const onAbort = () => {
+        cancelIdle?.();
+        cancelIdle = null;
+        finish(false);
+      };
+      const cancel = () => {
+        cancelIdle?.();
+        cancelIdle = null;
+        finish(false);
+      };
+      cancelWarmupYield = cancel;
+      signal?.addEventListener("abort", onAbort, { once: true });
+      cancelIdle = pluginSdk.whenIdle(
+        () => {
+          cancelIdle = null;
+          finish(runGen === warmupRunGeneration && signal?.aborted !== true && !isDocumentHidden());
+        },
+        { timeout: 200 },
+      );
+    });
+  }
+
+  /**
+   * Warm one commit's detail, comparison, size, body Markdown, and diff `view=types`
+   * directly into the panel's caches without touching or aborting `preparationSlot`.
+   * Marks *revision* in `warmedRevisions` only after required reads succeed so transient
+   * failures or preempted warmups do not poison warming permanently.
+   *
+   * @param {string} revision
+   * @param {number} generation
+   * @param {AbortSignal | undefined} [warmupSignal]
+   * @returns {Promise<void>}
+   */
+  async function warmCommitInBackground(revision, generation, warmupSignal) {
+    if (
+      !started ||
+      generation !== historyGeneration ||
+      !FULL_COMMIT_ID.test(revision) ||
+      isWarmupSkipped(revision) ||
+      warmupSignal?.aborted ||
+      isDocumentHidden()
+    ) {
+      return;
+    }
+    const pluginSdk = sdk();
+    const signal = warmupSignal ?? historyAbortController.signal;
+    // Use `historyAbortController.signal` for the tiny commit-detail read so clicking this
+    // commit while warming can join `detailInFlight` safely when `warmupSignal` is preempted.
+    const detailPromise = fetchCommitDetail(revision, historyAbortController.signal).catch(
+      () => null,
+    );
+    const sizePromise = fetchCommitSize(revision).catch(() => null);
+    const hasComparisonRoute = typeof pluginSdk?.fetchPluginData === "function";
+    let comparisonOk = !hasComparisonRoute;
+    const comparisonPromise = hasComparisonRoute
+      ? fetchComparison(pluginSdk, revision, signal).then(
+          () => {
+            comparisonOk = true;
+          },
+          () => {
+            comparisonOk = false;
+          },
+        )
+      : Promise.resolve();
+    const diffView =
+      /** @type {{preloadChanges?: (target: {revision: string}, signal?: AbortSignal) => Promise<unknown>} | null} */ (
+        /** @type {unknown} */ (pluginSdk?.getRegisteredView?.("diff", "diff") ?? null)
+      );
+    const preloadPromise = Promise.resolve(diffView?.preloadChanges?.({ revision }, signal)).catch(
+      () => {},
+    );
+    const detail = await detailPromise;
+    let bodyOk = true;
+    if (
+      started &&
+      generation === historyGeneration &&
+      !signal.aborted &&
+      !historyAbortController.signal.aborted &&
+      detail?.body &&
+      !bodyCache.has(revision)
+    ) {
+      const outcome = await fetchCommitBody(revision, true).catch(() => null);
+      bodyOk = outcome !== null;
+    }
+    await Promise.allSettled([sizePromise, comparisonPromise, preloadPromise]);
+    if (
+      !started ||
+      generation !== historyGeneration ||
+      signal.aborted ||
+      historyAbortController.signal.aborted
+    ) {
+      return;
+    }
+    if (detail !== null && comparisonOk && bodyOk) {
+      warmedRevisions.add(revision);
+      warmupFailedAt.delete(revision);
+    } else if (!missingRevisions.has(revision)) {
+      warmupFailedAt.set(revision, Date.now());
+    }
+  }
+
+  /**
+   * Sequentially background-warm a small list of revisions without displacing
+   * `preparationSlot`, preempting any prior warmup loop and yielding between entries via
+   * `metabrowser.whenIdle` so clicks stay responsive.
+   *
+   * @param {string[]} revisions
+   * @param {number} generation
+   * @param {AbortSignal | undefined} [externalSignal]
+   * @returns {Promise<void>}
+   */
+  async function warmCommitsSequentially(revisions, generation, externalSignal) {
+    if (
+      revisions.length === 0 ||
+      !started ||
+      generation !== historyGeneration ||
+      historyAbortController.signal.aborted ||
+      externalSignal?.aborted ||
+      isDocumentHidden()
+    ) {
+      return;
+    }
+    cancelActiveWarmup();
+    const runGen = warmupRunGeneration;
+    const controller = typeof AbortController === "undefined" ? null : new AbortController();
+    warmupAbortController = controller;
+    /** @type {(() => void) | null} */
+    let detachExternalAbort = null;
+    if (controller && externalSignal && typeof externalSignal.addEventListener === "function") {
+      const onExternalAbort = () => controller.abort();
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+      detachExternalAbort = () => {
+        externalSignal.removeEventListener("abort", onExternalAbort);
+      };
+    }
+    const signal = controller?.signal ?? externalSignal;
+    try {
+      for (let i = 0; i < revisions.length; i += 1) {
+        const revision = revisions[i];
+        if (
+          runGen !== warmupRunGeneration ||
+          !started ||
+          generation !== historyGeneration ||
+          historyAbortController.signal.aborted ||
+          signal?.aborted ||
+          externalSignal?.aborted ||
+          isDocumentHidden()
+        ) {
+          return;
+        }
+        if (isWarmupSkipped(revision)) {
+          continue;
+        }
+        // Keep HEAD / newest / active commits at the MRU end and stop before filling the
+        // last 25% (`COMPARISON_ENTRY_BYTES`) so background warmup never evicts them.
+        touchPriorityComparisons();
+        if (comparisonCacheBytes >= COMPARISON_CACHE_BYTES - COMPARISON_ENTRY_BYTES) {
+          return;
+        }
+        await warmCommitInBackground(revision, generation, signal);
+        touchPriorityComparisons();
+        if (
+          runGen !== warmupRunGeneration ||
+          !started ||
+          generation !== historyGeneration ||
+          historyAbortController.signal.aborted ||
+          signal?.aborted ||
+          externalSignal?.aborted ||
+          isDocumentHidden()
+        ) {
+          return;
+        }
+        if (i + 1 < revisions.length) {
+          const canContinue = await waitForIdleTurn(runGen, signal);
+          if (!canContinue) {
+            return;
+          }
+        }
+      }
+    } finally {
+      detachExternalAbort?.();
+      if (warmupAbortController === controller) {
+        warmupAbortController = null;
+      }
+    }
+  }
+
+  /**
+   * Register a T2 commits warmup batch with the warmup coordinator when available,
+   * falling back to `pluginSdk.whenIdle` in standalone DOM sessions.
+   *
+   * @param {string[]} revisions
+   * @param {number} generation
+   */
+  function scheduleCommitsBatchWarmup(revisions, generation) {
+    if (revisions.length === 0 || isDocumentHidden()) {
+      return;
+    }
+    const pluginSdk = sdk();
+    const warmup = pluginSdk?.warmup;
+    if (typeof warmup?.registerWarmup === "function") {
+      cancelAdjacentWarmup?.();
+      cancelActiveWarmup();
+      cancelAdjacentWarmup = warmup.registerWarmup(
+        "T2",
+        "git:commits-batch",
+        ({ signal }) => {
+          cancelAdjacentWarmup = null;
+          if (
+            !started ||
+            generation !== historyGeneration ||
+            signal.aborted ||
+            isDocumentHidden()
+          ) {
+            return;
+          }
+          return warmCommitsSequentially(revisions, generation, signal);
+        },
+        { scope: "panel:git", timeoutMs: 200 },
+      );
+      return;
+    }
+    if (typeof pluginSdk?.whenIdle !== "function") {
+      return;
+    }
+    cancelAdjacentWarmup?.();
+    cancelActiveWarmup();
+    cancelAdjacentWarmup = pluginSdk.whenIdle(
+      () => {
+        cancelAdjacentWarmup = null;
+        if (started && generation === historyGeneration && !isDocumentHidden()) {
+          void warmCommitsSequentially(revisions, generation);
+        }
+      },
+      { timeout: 200 },
+    );
+  }
+
+  /**
+   * Schedule idle warming for top visible commits (`commits[1..4]`) when page 0 arrives
+   * on a direct Commits open (before idle warmup ran).
+   *
+   * @param {number} generation
+   */
+  function scheduleTopCommitsWarmup(generation) {
+    const pluginSdk = sdk();
+    if (
+      (typeof pluginSdk?.warmup?.registerWarmup !== "function" &&
+        typeof pluginSdk?.whenIdle !== "function") ||
+      isDocumentHidden()
+    ) {
+      return;
+    }
+    const page0 = state.pageCache.peek(0);
+    const candidates = (page0?.commits ?? [])
+      .slice(1, IDLE_WARMUP_COMMIT_COUNT)
+      .map((commit) => commit.id)
+      .filter((id) => FULL_COMMIT_ID.test(id) && !isWarmupSkipped(id));
+    if (candidates.length === 0) {
+      return;
+    }
+    scheduleCommitsBatchWarmup(candidates, generation);
+  }
+
+  /**
+   * After a commit is selected, idle-warm its immediate neighbors (`i - 1`, `i + 1`)
+   * in the loaded history pages so stepping through rows is instant.
+   *
+   * @param {string} revision
+   * @param {number} generation
+   */
+  function scheduleAdjacentCommitWarmup(revision, generation) {
+    const pluginSdk = sdk();
+    if (
+      (typeof pluginSdk?.warmup?.registerWarmup !== "function" &&
+        typeof pluginSdk?.whenIdle !== "function") ||
+      isDocumentHidden()
+    ) {
+      return;
+    }
+    const ordinal = loadedOrdinalOf(revision);
+    if (ordinal === null) {
+      return;
+    }
+    /** @type {string[]} */
+    const neighbors = [];
+    for (const candidateOrdinal of [ordinal + 1, ordinal - 1]) {
+      if (candidateOrdinal < 0 || candidateOrdinal >= state.rowCount) {
+        continue;
+      }
+      const page = state.pageCache.peek(Math.floor(candidateOrdinal / LOG_LIMIT));
+      const neighborId = page?.commits[candidateOrdinal - page.startOrdinal]?.id;
+      const compKey = neighborId ? comparisonCacheKey({ revision: neighborId }) : null;
+      const alreadyCached =
+        neighborId !== undefined &&
+        detailCache.has(neighborId) &&
+        (compKey === null || comparisonCache.has(compKey));
+      if (
+        neighborId &&
+        FULL_COMMIT_ID.test(neighborId) &&
+        !alreadyCached &&
+        !isWarmupSkipped(neighborId)
+      ) {
+        neighbors.push(neighborId);
+      }
+    }
+    if (neighbors.length === 0) {
+      return;
+    }
+    scheduleCommitsBatchWarmup(neighbors, generation);
+  }
+
+  /**
+   * Schedule post-paint idle warm-up for Commits history and the newest commits' diffs
+   * so clicking Commits after Files settles paints rows and the newest commit immediately.
+   * Coordinates under `metabrowser.warmup` (T1 `"git:head-and-log"`) when present, with
+   * `metabrowser.whenIdle` fallback for standalone DOM tests.
+   *
+   * @param {number} generation
+   */
+  function scheduleIdleWarmup(generation) {
+    const pluginSdk = sdk();
+    const warmup = pluginSdk?.warmup;
+    const hasCoordinator = typeof warmup?.registerWarmup === "function";
+    if (!hasCoordinator && typeof pluginSdk?.whenIdle !== "function") {
+      return;
+    }
+    cancelPendingIdleWarmup();
+    let active = true;
+    /** @type {(() => void) | null} */
+    let cancelScheduled = null;
+    /** @type {(() => void) | null} */
+    let removeSettledListener = null;
+
+    /** @param {AbortSignal | undefined} [signal] */
+    const run = (signal) => {
+      if (!active) {
+        return;
+      }
+      active = false;
+      cancelScheduled = null;
+      removeSettledListener?.();
+      removeSettledListener = null;
+      cancelIdleWarmup = null;
+      return runIdleWarmup(generation, signal);
+    };
+
+    const scheduleWithTimeout = (/** @type {number} */ timeout) => {
+      cancelScheduled?.();
+      if (hasCoordinator && warmup) {
+        cancelScheduled = warmup.registerWarmup(
+          "T1",
+          "git:head-and-log",
+          ({ signal }) => run(signal),
+          { scope: "panel:git", timeoutMs: timeout },
+        );
+      } else if (typeof pluginSdk?.whenIdle === "function") {
+        cancelScheduled = pluginSdk.whenIdle(
+          () => {
+            void run();
+          },
+          { timeout },
+        );
+      }
+    };
+
+    if (firstViewSettled) {
+      scheduleWithTimeout(200);
+    } else {
+      scheduleWithTimeout(2000);
+      const onSettled = () => {
+        if (!active) {
+          return;
+        }
+        removeSettledListener = null;
+        scheduleWithTimeout(200);
+      };
+      window.addEventListener?.("metabrowser:first-view-settled", onSettled, { once: true });
+      removeSettledListener = () => {
+        window.removeEventListener?.("metabrowser:first-view-settled", onSettled);
+      };
+    }
+
+    cancelIdleWarmup = () => {
+      if (!active) {
+        return;
+      }
+      active = false;
+      removeSettledListener?.();
+      removeSettledListener = null;
+      cancelScheduled?.();
+      cancelScheduled = null;
+    };
+  }
+
+  /**
+   * Track an idle `RevisionPreparation` and record *revision* in `warmedRevisions` only once
+   * its detail, assets, and comparison succeed without error or abort.
+   *
+   * @param {string} revision
+   * @param {RevisionPreparation | null} preparation
+   * @param {number} generation
+   */
+  function trackIdleTopPreparation(revision, preparation, generation) {
+    if (!preparation) {
+      return;
+    }
+    void Promise.allSettled([
+      preparation.detail,
+      preparation.assets,
+      preparation.comparison ?? Promise.resolve(null),
+    ]).then(([detailRes, assetsRes, comparisonResult]) => {
+      if (
+        !started ||
+        generation !== historyGeneration ||
+        preparation.controller?.signal.aborted === true
+      ) {
+        return;
+      }
+      const ok =
+        !preparation.failed &&
+        detailRes.status === "fulfilled" &&
+        detailRes.value !== null &&
+        assetsRes.status === "fulfilled" &&
+        comparisonResult.status === "fulfilled";
+      if (ok) {
+        warmedRevisions.add(revision);
+        warmupFailedAt.delete(revision);
+      } else if (!missingRevisions.has(revision)) {
+        warmupFailedAt.set(revision, Date.now());
+      }
+    });
+  }
+
+  /**
+   * Warm Commits history (`refs`, `log` page 0, `summary`), view helpers (`sdk-views`),
+   * `inert-html`, contributor identities, hidden `#tab-git` sidebar DOM, diff assets and
+   * sub-modules, and the top 5 commits' detail/body/size/comparison/`view=types` while
+   * the panel is hidden.
+   *
+   * @param {number} generation
+   * @param {AbortSignal | undefined} [warmupSignal]
+   * @returns {Promise<void>}
+   */
+  async function runIdleWarmup(generation, warmupSignal) {
+    if (
+      !started ||
+      generation !== historyGeneration ||
+      panelInFront() ||
+      warmupSignal?.aborted ||
+      isDocumentHidden() ||
+      state.rowCount > 0 ||
+      state.loading ||
+      refreshing ||
+      newestLanding !== null
+    ) {
+      return;
+    }
+    initialRepoInfo = null;
+    applyRefColors(graphModule().buildRefColors(state.headRef));
+    const helpersReady = ensureViewHelpers({ background: true });
+    void sdk()
+      ?.ensureAsset?.("inert-html")
+      ?.catch(() => {});
+    void loadContributorIdentities();
+    void loadRefColors();
+    void loadHistorySummary();
+    const head = state.headRevision;
+    const warmedHead = head && FULL_COMMIT_ID.test(head) ? head : null;
+    /** @type {RevisionPreparation | null} */
+    let topPreparation = null;
+    /** @type {Promise<unknown> | null} */
+    let topSizePromise = null;
+    if (warmedHead) {
+      topPreparation = prepareRevision(warmedHead, true);
+      trackIdleTopPreparation(warmedHead, topPreparation, generation);
+      topSizePromise = fetchCommitSize(warmedHead);
+    }
+    const page0Loaded = loadPage(null, 0, { initial: true, background: true });
+    const renderReady = Promise.all([page0Loaded, helpersReady]).then(([loaded, ready]) => {
+      if (!started || generation !== historyGeneration) {
+        return;
+      }
+      if (
+        loaded &&
+        ready &&
+        !panelInFront() &&
+        !paintHeld &&
+        state.rowCount > 0 &&
+        panelElement() &&
+        !panelElement()?.querySelector(".git-graph-list")
+      ) {
+        renderPanel();
+      }
+    });
+    const loaded = await page0Loaded;
+    await renderReady;
+    if (
+      !loaded ||
+      !started ||
+      generation !== historyGeneration ||
+      warmupSignal?.aborted ||
+      isDocumentHidden()
+    ) {
+      return;
+    }
+    const page0 = state.pageCache.peek(0);
+    const topIds = (page0?.commits ?? [])
+      .slice(0, IDLE_WARMUP_COMMIT_COUNT)
+      .map((commit) => commit.id)
+      .filter((id) => FULL_COMMIT_ID.test(id));
+    if (topIds.length === 0) {
+      return;
+    }
+    if (topIds[0] !== warmedHead) {
+      topPreparation = prepareRevision(topIds[0], true);
+      trackIdleTopPreparation(topIds[0], topPreparation, generation);
+      topSizePromise = fetchCommitSize(topIds[0]);
+    }
+    // Hold the warmup coordinator's single execution slot until HEAD's detail,
+    // assets, comparison, and size requests have all settled.
+    await Promise.allSettled([
+      topPreparation ? preparationSettled(topPreparation) : Promise.resolve(),
+      topSizePromise ?? Promise.resolve(),
+    ]);
+    // Re-check panel visibility and commit selection after awaiting so a user who
+    // opened Commits or selected a commit mid-warmup never has their adjacent
+    // warmup clobbered by the background batch.
+    if (
+      !started ||
+      generation !== historyGeneration ||
+      warmupSignal?.aborted ||
+      isDocumentHidden() ||
+      panelInFront() ||
+      state.selectedId
+    ) {
+      return;
+    }
+    const rest = topIds.slice(1);
+    if (rest.length > 0) {
+      if (typeof sdk()?.warmup?.registerWarmup === "function") {
+        scheduleCommitsBatchWarmup(rest, generation);
+      } else {
+        void warmCommitsSequentially(rest, generation);
+      }
+    }
+  }
+
+  /**
    * Register the Commits tab if the served root is a repository.
    *
    * The deferred shell awaits registration. The required view helpers load when
@@ -5096,6 +7724,7 @@
     }
     repoRetryMs = REPO_RETRY_FIRST_MS;
     const info = read.info;
+    initialRepoInfo = info;
     state.headRevision = info.head?.revision ?? null;
     state.headRef = info.head?.ref ?? null;
 
@@ -5105,9 +7734,12 @@
       focusRow: focusCommitRow,
       onFirstShow: null,
       onShow: () => {
-        void ensureHistory();
+        ensureHistoryToolbarControl();
+        void ensureHistory({ backgroundHeadCheck: true });
       },
+      home: () => setShowMerges(false),
     });
+    ensureHistoryToolbarControl();
 
     scrollOwner = document.getElementById("tree-content");
     scrollOwner?.addEventListener("scroll", onTreeScroll, { passive: true });
@@ -5116,6 +7748,21 @@
     // Where the reader is now, not where the page opened: no listener heard a step taken
     // while the gate above was answering.
     await restoreCommitLanding();
+
+    // Warm Commits history and HEAD diff once the browser goes idle while Commits is hidden.
+    if (
+      started &&
+      generation === historyGeneration &&
+      !info.head?.unborn &&
+      state.headRevision &&
+      !panelInFront() &&
+      state.rowCount === 0 &&
+      !state.loading &&
+      !refreshing &&
+      newestLanding === null
+    ) {
+      scheduleIdleWarmup(generation);
+    }
   }
 
   window.MetabrowserGitPanel = Object.freeze({
@@ -5167,16 +7814,31 @@
       commitBodyNote,
       keptCommitBodies: () => [...bodyCache.keys()],
       mountedSummaryRevision: () => mountedSummary?.revision ?? null,
+      getShowMerges: () => showMerges,
+      setShowMerges,
+      getGraphSide: () => graphSide,
+      setGraphSide,
+      rowHeightForOrdinal: (/** @type {number} */ ordinal) => rowHeightForOrdinal(state, ordinal),
       wireCommitFileNavigation,
       setStateForTests: (/** @type {PanelState} */ next) => {
         if (state.pageCache !== next.pageCache) {
           disposeHistoryState(state);
+        } else {
+          releaseRowCopies();
+          rowDataVersion += 1;
         }
         staleAutoRefreshes = 0;
         staleRecoveryPlace = null;
+        repoHeadCheckInFlight = null;
+        lastRepoCheckAt = 0;
+        warmedRevisions.clear();
+        warmupFailedAt.clear();
         repoRefNames = [];
         compactNavRefCache = null;
         state = next;
+        for (const pageNumber of state.pageCache.keys()) {
+          updatePageCompactHeights(state, pageNumber);
+        }
       },
       stateForTests: () => {
         const mounted = rowsForRange(0, state.rowCount);

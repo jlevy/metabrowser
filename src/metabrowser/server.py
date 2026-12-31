@@ -37,16 +37,19 @@ import asyncio
 import contextlib
 import datetime as _dt
 import hashlib
+import io
 import json as _json
 import logging
 import os
 import re
 import secrets
 import sys
+import threading
 import time
+from collections import OrderedDict
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, MutableMapping
 from contextlib import asynccontextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from html import escape as html_escape
 from pathlib import Path
 from stat import S_ISREG
@@ -75,6 +78,7 @@ from metabrowser import (
     delivery,
     event_log,
     event_log_reports,
+    http_caching,
     kpress_adapter,
     server_timing,
 )
@@ -127,6 +131,7 @@ from metabrowser.event_log_route import EVENT_LOG_ROUTES
 from metabrowser.file_extensions import (
     BROWSER_IMAGE_EXTS,
     BROWSER_TEXT_EXTS,
+    JSONL_EXTS,
     syntax_language_for_path,
 )
 from metabrowser.file_kinds import (
@@ -140,6 +145,8 @@ from metabrowser.file_kinds import (
 from metabrowser.file_type_filters import FILTER_TYPE_PRESETS, serialize_distribution_colors
 from metabrowser.file_type_legend import build_file_type_legend
 from metabrowser.folder_discovery import discover_folder
+from metabrowser.fonts.registry import DEFAULT_FONTSET_ID
+from metabrowser.fonts.routes import FONT_ROUTES, shell_font_bootstrap
 from metabrowser.frontmatter_yaml import (
     frontmatter_error_fields,
     frontmatter_title,
@@ -1623,25 +1630,13 @@ def _static_asset_url(rel_path: str) -> str:
     return f"/static/{rel_path}" if digest is None else f"/static/{rel_path}?v={digest}"
 
 
-# Interface-font sets offered by the settings dropdown. The first entry is the
-# default. Each set's actual font stacks live in styles.css as a
-# `html[data-app-font="<value>"]` block (the default uses the :root base). To add
-# a set, append one entry here and one CSS block there, which sets both --font-sans and
-# the sans's x-height, --font-sans-ex-height (tests/test_short_commit.py checks each) —
-# the dropdown options and the pre-paint bootstrap both derive from this single list,
-# so they stay in sync.
-_FONT_SETS: tuple[dict[str, str], ...] = (
-    {"value": "clean", "label": "Clean Fonts"},
-    {"value": "system", "label": "System Fonts"},
-)
-_DEFAULT_FONT_SET = _FONT_SETS[0]["value"]
-
 # The theme, reading font, and font set a page paints with on its first frame, from the
 # preference cookies (see the index shell below, which explains the keys). It reads the
 # reading width from `window.MetabrowserDocumentWidth`, so a page embeds
 # :data:`_DOCUMENT_WIDTH_SCRIPT` before it, and that script reads its default from
-# `window.METABROWSER_SETTINGS`, which the shell writes first.
-_THEME_BOOTSTRAP_SCRIPT = """
+# `window.METABROWSER_SETTINGS`, which the shell writes first. Available fontset IDs
+# come dynamically from :func:`shell_font_bootstrap` (`fonts/routes.py`).
+_THEME_BOOTSTRAP_TEMPLATE = """
   (function () {
     function cookie(name) {
       try {
@@ -1665,19 +1660,21 @@ _THEME_BOOTSTRAP_SCRIPT = """
     de.setAttribute("data-theme-mode", mode);
     de.setAttribute("data-theme", resolved);
     de.setAttribute("data-kpress-resolved-theme", resolved);
-    de.setAttribute("data-prose-font", cookie("metabrowser.proseFont") === "sans" ? "sans" : "serif");
+    var prosePref = cookie("metabrowser.proseFont") === "sans" ? "sans" : "serif";
+    de.setAttribute("data-prose-font", prosePref);
+    de.setAttribute("data-kpress-prose-font", prosePref);
     var fontSets = __FONT_VALUES__;
     var fontPref = cookie("metabrowser.interfaceFont");
-    de.setAttribute("data-app-font", fontSets.indexOf(fontPref) >= 0 ? fontPref : "__FONT_DEFAULT__");
+    var activeFont = fontSets.indexOf(fontPref) >= 0 ? fontPref : "__FONT_DEFAULT__";
+    de.setAttribute("data-app-font", activeFont);
+    if (activeFont === "system") de.setAttribute("data-kpress-math-text", "katex");
     // Reading width is also pre-paint. The exact browserless-tested state
     // machine is embedded above this bootstrap, so cookie normalization has
     // one implementation rather than a second copy of its bounds here.
     var width = window.MetabrowserDocumentWidth;
     de.style.setProperty("--doc-max-chars", String(width.readStored(cookie)));
   })();
-  """.replace("__FONT_VALUES__", _json.dumps([s["value"] for s in _FONT_SETS])).replace(
-    "__FONT_DEFAULT__", _DEFAULT_FONT_SET
-)
+  """
 
 
 # Prefetched-tier scheduling. The chain waits for the page to be idle so it
@@ -2058,21 +2055,29 @@ async def index(
     # runs so JS can read window.METABROWSER_SETTINGS.* without
     # duplicating constants in the source. A store's token travels beside the build, so
     # an answer a browser keeps is scoped to this store; a folder has none.
+    sans_url = kpress_adapter.kpress_static_url(
+        "fonts/source-sans-3-latin-wght-normal.woff2", prefix=kpress_prefix
+    )
+    font_bootstrap = shell_font_bootstrap(
+        request.cookies.get("metabrowser.interfaceFont"),
+        kpress_default_sans_url=sans_url,
+    )
     client_settings = {
         **client_settings_dict(
             syntax_highlight_max_bytes=_SYNTAX_HIGHLIGHT_MAX_BYTES,
             capabilities=page_capabilities,
             block_remote_images=block_remote_images,
         ),
+        "FONTSETS": font_bootstrap.client_map,
         "BUILD_TAG": BUILD_TAG,
         "EVENT_REPORTS": event_log_reports.browser_settings(long_lived=LONG_LIVED_PATHS),
         "SSE_HEARTBEAT_INTERVAL_MS": int(SSE_HEARTBEAT_INTERVAL_S * 1000),
+        "OFFERED_VIEW_PLUGINS": _offered_view_plugins(),
     }
     if pin is not None:
         client_settings["STORE_TAG"] = store_tag(pin.command_target.git_dir)
-    client_settings_block = (
-        f"<script>window.METABROWSER_SETTINGS={_json.dumps(client_settings)};</script>"
-    )
+    client_settings_json = _json.dumps(client_settings).replace("<", "\\u003c")
+    client_settings_block = f"<script>window.METABROWSER_SETTINGS={client_settings_json};</script>"
     settings_block = (
         f"<script>window.METABROWSER_PATH_ENCODING={_json.dumps('utf16' if os.name == 'nt' else 'bytes')};</script>"
         f"<script>window.METABROWSER_CONTAINER_EXTS={_json.dumps(_container_exts())};</script>"
@@ -2189,8 +2194,12 @@ async def index(
         (
             '\n      <div class="nav-toolbar" id="nav-toolbar-git" data-nav-toolbar="git"'
             f"{'' if commits_in_front else ' hidden'}>"
-            # The pending tally sits in the count's own span, where the count will be, as the
-            # Files totals' does: a lone flex item would sit at the top of the line.
+            '<div class="nav-toolbar-row">'
+            '<label class="filter-check git-history-show-merges">'
+            '<input type="checkbox" data-chip-check="show-merges">'
+            "<span>Show merges</span></label></div></div>"
+            # The band under the Commits toolbar holds its tally, matching Files, Pulls, and Issues.
+            '\n      <div class="nav-metadata-band" id="nav-metadata-git">'
             '<div class="git-history-summary nav-metadata">'
             f'<span class="git-history-summary-count">{pending_tally}</span></div></div>'
             if commits_tab
@@ -2498,10 +2507,30 @@ async def index(
     # stylesheet applies so the page paints in the right theme, reading font, and
     # font set on the first frame (no flash). The keys mirror app.js constants;
     # _THEME_BOOTSTRAP_SCRIPT fills the font-set placeholders from _FONT_SETS.
-    theme_bootstrap = f"<script>{_THEME_BOOTSTRAP_SCRIPT}</script>"
+    theme_bootstrap_script = _THEME_BOOTSTRAP_TEMPLATE.replace(
+        "__FONT_VALUES__", _json.dumps(font_bootstrap.fontset_ids)
+    ).replace("__FONT_DEFAULT__", DEFAULT_FONTSET_ID)
+    theme_bootstrap = f"<script>{theme_bootstrap_script}</script>"
     app_font_options = "".join(
-        f'<option value="{s["value"]}">{s["label"]}</option>' for s in _FONT_SETS
+        f'<option value="{html_escape(entry.id)}"'
+        f"{' selected' if entry.id == font_bootstrap.active.id else ''}>"
+        f"{html_escape(entry.label)}</option>"
+        for entry in font_bootstrap.entries
     )
+    active_role_summary = font_bootstrap.active.role_summary or {
+        "sans": "",
+        "serif": "",
+        "mono": "",
+    }
+    app_font_details_html = "".join(
+        f'<div class="menu-fontset-detail">'
+        f'<span class="menu-fontset-role">{label}</span>'
+        f'<span class="menu-fontset-value" data-font-role="{role_key}">'
+        f"{html_escape(active_role_summary.get(role_key, ''))}</span>"
+        f"</div>"
+        for role_key, label in (("sans", "Sans"), ("serif", "Serif"), ("mono", "Mono"))
+    )
+    fontset_switch_url = _static_asset_url("fontset-switch.js")
     # Every third-party browser library is vendored into the wheel from
     # lockfile-verified npm packages (see devtools/vendor_assets.py and
     # static/vendor/manifest.json) and served same-origin, so the page has
@@ -2532,13 +2561,24 @@ async def index(
     # eager loading measured ~374 ms of every document's load event whether or
     # not that view was ever opened. See docs/project/architecture/arch-browser-shell.md,
     # "Asset Loading Tiers", and the load-time plan for the measurement.
+    surface_store_asset = {
+        "src": _static_asset_url("surface-store.js"),
+        "provides": "MetabrowserSurfaceStore",
+    }
     main_tabs_asset = {"src": _static_asset_url("main-tabs.js"), "provides": "MetabrowserMainTabs"}
+    warmup_scheduler_asset = {
+        "src": _static_asset_url("warmup-scheduler.js"),
+        "provides": "MetabrowserWarmup",
+    }
     on_demand_script_bundles = {
         # Idle prefetch and plugin demand share this loader. A plugin may call
         # synchronous mb.render() while its module evaluates, before idle runs.
         "mustache": [{"src": _static_asset_url("vendor/mustache.min.js"), "provides": "Mustache"}],
+        # Unified preview surface retention store. Loaded on demand before main-tabs.js
+        # and inside shell-tools, adding 0 bytes to eager startup scripts.
+        "surface-store": [surface_store_asset],
         # A main tab click can arrive before the initial tree request settles.
-        "main-tabs": [main_tabs_asset],
+        "main-tabs": [surface_store_asset, main_tabs_asset],
         # Navigation, search, Help, and Git controls are application-lifetime
         # tools, but none is needed to paint or fetch the first tree. Keeping
         # their ordered classic scripts behind that usable-state boundary
@@ -2546,7 +2586,9 @@ async def index(
         # begin immediately after loadTree settles, before inventory delivery
         # continues in the background.
         "shell-tools": [
+            surface_store_asset,
             main_tabs_asset,
+            warmup_scheduler_asset,
             {"src": menus_url, "provides": "MetabrowserMenus"},
             {"src": known_file_catalog_url},
             {"src": catalog_feed_url},
@@ -2559,6 +2601,7 @@ async def index(
             # Hiding the navigation pane: app.js draws its chevron at first paint, and a
             # click before this bundle arrives loads it and then hides the pane.
             {"src": nav_collapse_url},
+            {"src": fontset_switch_url},
             {"src": shell_keymap_url},
             {"src": plugin_shortcuts_url},
             {"src": tree_keyboard_navigation_url},
@@ -2647,6 +2690,14 @@ async def index(
         # with no layout shift in the pane, in this tier as in the eager one. See
         # explorations/performance-loop/experiments/exp-037.
         "sdk-views": [{"src": plugin_sdk_views_url, "provides": "MetabrowserSourceLineAnchors"}],
+        # Off-main-thread Highlight.js classic Web Worker. Constructed lazily via
+        # `new Worker(url)` by plugin-sdk-views.js when highlighting large blocks;
+        # never evaluated as a main-thread <script>. Adds 0 eager startup bytes.
+        # Its imported Highlight.js runtime and grammar scripts are published
+        # separately in `window.METABROWSER_SYNTAX_SCRIPT_ASSETS` inside the
+        # post-app optional-assets block so core scripts always precede optional
+        # assets and worker imports stay decoupled from future DOM-only scripts.
+        "syntax-worker": [{"src": _static_asset_url("syntax-worker.js")}],
         # The shared object list host (`mb.objects.mountList`, static/object-list.js):
         # variable-height windowing, compact Overview slices, both keyboard contracts, and
         # automatic in-place updates. On-demand ES module, idle-prefetched once a list
@@ -2725,6 +2776,7 @@ async def index(
         ],
         # These preferences need listeners only when the reader opens the menu.
         "settings-menu": [
+            {"src": fontset_switch_url},
             {"src": remote_images_url, "provides": "MetabrowserRemoteImages"},
             {"src": diff_settings_url},
         ],
@@ -2800,9 +2852,16 @@ async def index(
         f"<script>window.METABROWSER_ASSET_BUNDLES="
         f"{_json.dumps(on_demand_script_bundles)};</script>"
     )
+    syntax_worker_script_assets = [
+        _static_asset_url("vendor/highlight.min.js"),
+        _static_asset_url("vendor/highlight-toml.min.js"),
+        _static_asset_url("syntax/lean.js"),
+    ]
     optional_assets_block = f"""<script>
   (function () {{
     var assets = {_json.dumps(optional_script_assets)};
+    window.METABROWSER_OPTIONAL_SCRIPT_ASSETS = assets;
+    window.METABROWSER_SYNTAX_SCRIPT_ASSETS = {_json.dumps(syntax_worker_script_assets)};
     function notifyLoaded(src) {{
       window.dispatchEvent(new CustomEvent("metabrowser:optional-asset-loaded", {{
         detail: {{ src: src }}
@@ -2860,22 +2919,19 @@ async def index(
     }}
   }})();
   </script>"""
-    # The sidebar uses an optional-display alias of KPress's stamped Source Sans
-    # faces so a late response cannot move its tabs, filter bar, or root menu.
-    # The rest of the app uses KPress's original faces and the same font bytes.
-    sans_url = kpress_adapter.kpress_static_url(
-        "fonts/source-sans-3-latin-wght-normal.woff2", prefix=kpress_prefix
-    )
+    # Offline KPress falls back to KPress's bundled Source Sans faces, so keep the
+    # optional-display sidebar alias registered to guarantee zero CLS when a late
+    # response arrives after first paint.
     italic_sans_url = kpress_adapter.kpress_static_url(
         "fonts/source-sans-3-latin-wght-italic.woff2", prefix=kpress_prefix
     )
     tokens_url = kpress_adapter.kpress_static_url("css/style-tokens.css", prefix=kpress_prefix)
     sidebar_sans_faces = _json.dumps((("normal", sans_url), ("italic", italic_sans_url)))
-    # System mode never consumes this face, but a preload fetches it regardless of the
-    # CSS font stack. Keep the optional aliases registered for an in-page font switch.
+    # System mode never consumes a webfont, so preload only when the active fontset has one.
     sans_preload = (
-        f'<link rel="preload" as="font" type="font/woff2" crossorigin href="{sans_url}">'
-        if request.cookies.get("metabrowser.interfaceFont") != "system"
+        f'<link rel="preload" as="font" type="font/woff2" crossorigin '
+        f'href="{html_escape(font_bootstrap.preload_href)}">'
+        if font_bootstrap.preload_href
         else ""
     )
     kpress_font_head = f"""{sans_preload}
@@ -2889,6 +2945,10 @@ async def index(
       }}
     }}
   </script>"""
+    fontset_css_link = (
+        f'<link rel="stylesheet" id="app-fontset-css" '
+        f'href="{html_escape(font_bootstrap.active.css_url)}">'
+    )
 
     html = f"""<!DOCTYPE html>
 <html lang="en" style="--doc-max-chars: {DOC_MAX_CHARS_DEFAULT}">
@@ -2897,7 +2957,7 @@ async def index(
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
   <title>{page_title}</title>
-  <!-- Preload the shared Source Sans bytes and register the sidebar face before layout. -->
+  <!-- Preload the active fontset's sans face when cached (or offline KPress fallback). -->
   {kpress_font_head}
   {client_settings_block}
   <script>{_DOCUMENT_WIDTH_SCRIPT}</script>
@@ -2906,6 +2966,7 @@ async def index(
        same-origin (see static/vendor/manifest.json), so the page loads
        with no external origins and works offline. -->
   <link rel="stylesheet" href="{styles_url}">
+  {fontset_css_link}
 </head>
 <body>
   <main class="container{mirror_class}">
@@ -2990,9 +3051,9 @@ async def index(
            change would talk over the polite index-progress row below. -->
       <div class="nav-shortcut-hints" id="nav-shortcut-hints" role="group"
            aria-label="Keyboard shortcuts" hidden></div>
-      <div class="index-progress" id="index-progress" role="status" aria-live="polite" hidden>
+      <div class="index-progress" id="index-progress" role="status" aria-live="polite" aria-label="Scanning files" hidden>
         <span class="index-progress-spinner" aria-hidden="true"></span>
-        <span class="index-progress-text">Scanning…</span>
+        <span class="index-progress-text" hidden></span>
       </div>
     </div>
     <div class="resize-handle" id="tree-resize"></div>
@@ -3036,10 +3097,13 @@ async def index(
       <button class="menu-seg" type="button" role="menuitemradio" data-font-choice="sans" data-tip-text="Sans-serif reading font" aria-label="Sans-serif reading font"></button>
     </div>
     <div class="menu-separator"></div>
-    <select class="field menu-select" id="app-font-select" aria-label="Fonts">{app_font_options}</select>
+    <label class="menu-row" for="app-font-select">Fontset
+      <select class="field menu-select" id="app-font-select" aria-label="Fontset">{app_font_options}</select>
+    </label>
+    <div class="menu-fontset-details" id="app-font-details" aria-live="polite">{app_font_details_html}</div>
     <div class="menu-separator"></div>
     <label class="menu-row" for="default-diff-layout">Default diff layout
-      <select class="field" id="default-diff-layout" disabled
+      <select class="field menu-select" id="default-diff-layout" disabled
               data-tip-text="Layout for source diffs in new comparisons">
         <option value="split">Split</option>
         <option value="unified">Unified</option>
@@ -4504,51 +4568,6 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
             }
         )
 
-    try:
-        # Validated compression scans must not run on the event loop.
-        with server_timing.phase("read"):
-            logical_size = await asyncio.to_thread(lambda: artifact.logical_size)
-    except ArtifactCompressionError as exc:
-        if artifact.is_gzip:
-            # Caller-specific readers below can still return a bounded preview
-            # or a limit error before reaching a malformed gzip trailer.
-            logical_size = None
-        else:
-            try:
-                disk_size = target.stat().st_size
-            except OSError:
-                return JSONResponse({"error": "Not found"}, status_code=404)
-            return JSONResponse(
-                {
-                    "type": "error",
-                    "kind": "error",
-                    "views": [],
-                    "path": subpath,
-                    "size": disk_size,
-                    **_mtime_field(file_mtime),
-                    "error": exc.reader_message,
-                    "detail": str(exc),
-                    **_compression_identity_fields(artifact),
-                }
-            )
-    except OSError:
-        return JSONResponse(
-            {
-                "type": "binary",
-                "kind": "binary",
-                "views": _views_for_kind("binary"),
-                "path": subpath,
-                "size": disk_size,
-                **_mtime_field(file_mtime),
-                **_compression_identity_fields(artifact),
-            }
-        )
-    mtime_hash = file_mtime_hash(target)
-    compression_fields = (
-        _compression_envelope_fields(artifact, logical_size)
-        if logical_size is not None
-        else _compression_identity_fields(artifact)
-    )
     requested_text_offset = max(0, _query_int(request, "offset", 0))
     default_text_limit = _TEXT_PREVIEW_CHUNK_BYTES
     if (
@@ -4563,6 +4582,69 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
             _query_int(request, "limit", default_text_limit),
             _TEXT_PREVIEW_MAX_CHUNK_BYTES,
         ),
+    )
+    mtime_hash = file_mtime_hash(target)
+
+    # Pre-scan 304 short-circuit for compressed artifacts: when the client
+    # already holds the validator for this file's stat fingerprint and window,
+    # return 304 before performing a full gzip/zlib decompression validation scan.
+    if (
+        artifact.is_compressed
+        and requested_text_offset + text_limit <= _TEXT_PREVIEW_MAX_CHUNK_BYTES
+    ):
+        pre_etag = _etag_for(f"{mtime_hash}-{requested_text_offset}-{text_limit}")
+        if matches_if_none_match(request, pre_etag, wildcard=False):
+            return Response(
+                status_code=304,
+                headers={"etag": pre_etag, "cache-control": "no-cache"},
+            )
+
+    if artifact.is_compressed:
+        try:
+            # Validated compression scans must not run on the event loop.
+            with server_timing.phase("read"):
+                logical_size = await asyncio.to_thread(lambda: artifact.logical_size)
+        except ArtifactCompressionError as exc:
+            if artifact.is_gzip:
+                # Caller-specific readers below can still return a bounded preview
+                # or a limit error before reaching a malformed gzip trailer.
+                logical_size = None
+            else:
+                try:
+                    disk_size = target.stat().st_size
+                except OSError:
+                    return JSONResponse({"error": "Not found"}, status_code=404)
+                return JSONResponse(
+                    {
+                        "type": "error",
+                        "kind": "error",
+                        "views": [],
+                        "path": subpath,
+                        "size": disk_size,
+                        **_mtime_field(file_mtime),
+                        "error": exc.reader_message,
+                        "detail": str(exc),
+                        **_compression_identity_fields(artifact),
+                    }
+                )
+        except OSError:
+            return JSONResponse(
+                {
+                    "type": "binary",
+                    "kind": "binary",
+                    "views": _views_for_kind("binary"),
+                    "path": subpath,
+                    "size": disk_size,
+                    **_mtime_field(file_mtime),
+                    **_compression_identity_fields(artifact),
+                }
+            )
+    else:
+        logical_size = disk_size
+    compression_fields = (
+        _compression_envelope_fields(artifact, logical_size)
+        if logical_size is not None
+        else _compression_identity_fields(artifact)
     )
     if (
         artifact.is_compressed
@@ -4596,10 +4678,10 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
     if matches_if_none_match(request, etag):
         return Response(status_code=304, headers=etag_headers)
 
-    # JSONL gets parsed into structured events (single-pass streaming).
-    # ``ext`` is the *logical* extension here, so ``foo.jsonl.gz`` lands
-    # in this branch the same as ``foo.jsonl``.
-    if ext == ".jsonl":
+    # JSONL/NDJSON gets parsed into structured events (single-pass streaming).
+    # ``ext`` is the *logical* extension here, so ``foo.jsonl.gz`` and
+    # ``foo.ndjson.gz`` land in this branch the same as ``foo.jsonl``.
+    if ext in JSONL_EXTS:
         try:
             from metabrowser.projections import (
                 parse_jsonl_file_cached,
@@ -4750,9 +4832,18 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
             str, list[dict[str, Any]], dict[str, Any] | None, str | None
         ]:
             classified = _classify_with_plugins(target, ext, file_ctx=ctx)
+            file_prefix: tuple[bytes, str] | None = None
+            if classified in _FILE_OFFER_KINDS:
+                inline_only = all(
+                    pred is None or getattr(pred, "_inline_offer", False)
+                    for (offer_kind, _view_id), pred in _FILE_OFFERS.items()
+                    if offer_kind == classified
+                )
+                cap = 4096 if inline_only else CONTENT_PREDICATE_MAX_BYTES + 1
+                file_prefix = (content[:cap].encode("utf-8", errors="replace"), ext)
             return (
                 classified,
-                _views_for_kind(classified, target=target),
+                _views_for_kind(classified, target=target, prefix=file_prefix),
                 *_markdown_frontmatter(ctx, ext),
             )
 
@@ -4867,6 +4958,159 @@ def _frontmatter_detail(reason: str | None) -> dict[str, str]:
     return {} if reason is None else {"frontmatter_error_detail": reason}
 
 
+_KPRESS_RENDER_CACHE_MAX_ENTRIES: Final = 64
+_KPRESS_RENDER_CACHE_MAX_BYTES: Final = 16 * 1024 * 1024
+_KPRESS_RENDER_CACHE_MAX_ENTRY_BYTES: Final = 4 * 1024 * 1024
+_KPRESS_POST_RENDER_CACHE_MAX_ENTRIES: Final = 8
+_KPRESS_POST_RENDER_CACHE_MAX_BYTES: Final = 4 * 1024 * 1024
+_KPRESS_POST_RENDER_CACHE_MAX_ENTRY_BYTES: Final = 2 * 1024 * 1024
+
+
+@dataclass(slots=True)
+class _CachedKpressRender:
+    """One completed KPress render held in the parent process.
+
+    ``base_payload`` holds everything except ``raw_versions`` and is retained only
+    when ``embedded_paths`` is non-empty (so an asset change can re-serialize without
+    re-rendering); ``weight`` accounts for both ``body_bytes`` and ``base_payload``
+    when both are retained (2x ``len(body_bytes)``, measured with tracemalloc).
+    """
+
+    base_payload: dict[str, Any] | None
+    embedded_paths: tuple[str, ...]
+    logical_size: int
+    raw_versions: dict[str, str]
+    body_bytes: bytes
+    weight: int
+
+
+def _cached_kpress_render_entry(
+    *,
+    base_payload: dict[str, Any],
+    embedded_paths: tuple[str, ...],
+    logical_size: int,
+    raw_versions: dict[str, str],
+    body_bytes: bytes,
+) -> _CachedKpressRender:
+    kept_base = base_payload if embedded_paths else None
+    weight = len(body_bytes) * (2 if kept_base is not None else 1)
+    return _CachedKpressRender(
+        base_payload=kept_base,
+        embedded_paths=embedded_paths,
+        logical_size=logical_size,
+        raw_versions=raw_versions,
+        body_bytes=body_bytes,
+        weight=weight,
+    )
+
+
+def _encode_json_bytes(payload: dict[str, Any]) -> bytes:
+    return bytes(JSONResponse(payload).body)
+
+
+def _hash_source_override(source_override: str) -> str:
+    return hashlib.sha256(source_override.encode("utf-8")).hexdigest()
+
+
+class _KpressRenderCache:
+    """Bounded parent-side LRU cache for completed ``/api/kpress/render`` payloads."""
+
+    def __init__(
+        self,
+        *,
+        max_entries: int = _KPRESS_RENDER_CACHE_MAX_ENTRIES,
+        max_bytes: int = _KPRESS_RENDER_CACHE_MAX_BYTES,
+        max_entry_bytes: int = _KPRESS_RENDER_CACHE_MAX_ENTRY_BYTES,
+    ) -> None:
+        self._max_entries = max_entries
+        self._max_bytes = max_bytes
+        self._max_entry_bytes = max_entry_bytes
+        self._items: OrderedDict[tuple[object, ...], _CachedKpressRender] = OrderedDict()
+        self._bytes = 0
+
+    def get(self, key: tuple[object, ...]) -> _CachedKpressRender | None:
+        entry = self._items.get(key)
+        if entry is not None:
+            self._items.move_to_end(key)
+        return entry
+
+    def put(self, key: tuple[object, ...], entry: _CachedKpressRender) -> None:
+        replaced = self._items.pop(key, None)
+        if replaced is not None:
+            self._bytes -= replaced.weight
+        weight = entry.weight
+        if weight > self._max_entry_bytes:
+            return
+        self._items[key] = entry
+        self._bytes += weight
+        while len(self._items) > self._max_entries or self._bytes > self._max_bytes:
+            _, dropped = self._items.popitem(last=False)
+            self._bytes -= dropped.weight
+
+    def clear(self) -> None:
+        self._items.clear()
+        self._bytes = 0
+
+
+_KPRESS_RENDER_CACHE = _KpressRenderCache()
+# Keep POST `source_override` renders in a separate small partition so arbitrary
+# POST bodies cannot evict cached GET renders.
+_KPRESS_POST_RENDER_CACHE = _KpressRenderCache(
+    max_entries=_KPRESS_POST_RENDER_CACHE_MAX_ENTRIES,
+    max_bytes=_KPRESS_POST_RENDER_CACHE_MAX_BYTES,
+    max_entry_bytes=_KPRESS_POST_RENDER_CACHE_MAX_ENTRY_BYTES,
+)
+_paths_safe.register_root_callback(_KPRESS_RENDER_CACHE.clear)
+_paths_safe.register_root_callback(_KPRESS_POST_RENDER_CACHE.clear)
+
+
+def _file_stat_fingerprint(stat: os.stat_result) -> str:
+    return f"{stat.st_size}:{stat.st_mtime_ns}:{stat.st_ctime_ns}:{stat.st_ino}:{stat.st_dev}"
+
+
+def _raw_versions_fingerprint(raw_versions: dict[str, str]) -> str:
+    if not raw_versions:
+        return ""
+    joined = "\0".join(
+        f"{identity}={version}" for identity, version in sorted(raw_versions.items())
+    )
+    return hashlib.sha256(joined.encode("utf-8", errors="surrogatepass")).hexdigest()[:32]
+
+
+def _kpress_render_etag(
+    *,
+    target: Path,
+    subpath: str,
+    content_fingerprint: str,
+    view: str,
+    profile: str | None,
+    include_toc: str,
+    trust_mode: str,
+    asset_prefix: str,
+    raw_versions: dict[str, str],
+) -> str:
+    return build_scoped_etag(
+        "\0".join(
+            (
+                "kpress-render",
+                str(target),
+                subpath,
+                content_fingerprint,
+                view,
+                profile or "",
+                include_toc,
+                trust_mode,
+                asset_prefix,
+                _raw_versions_fingerprint(raw_versions),
+            )
+        )
+    )
+
+
+def _kpress_render_headers(etag: str) -> dict[str, str]:
+    return {"ETag": etag, "Cache-Control": "no-cache"}
+
+
 @log_async_calls(if_slower_than=0.1)
 async def api_kpress_render(request: Request) -> Response:
     """Render a safe served-root-relative file through the KPress adapter."""
@@ -4964,9 +5208,84 @@ async def api_kpress_render(request: Request) -> Response:
     ext = artifact.logical_ext
     content: str | None = source_override
     try:
-        disk_size = artifact.disk_size
+        target_stat = target.stat()
+        disk_size = target_stat.st_size
+        mtime_hash = file_mtime_hash(target)
     except OSError as exc:
         return _unreadable_file(exc)
+
+    active_content = get_capabilities().active_content
+    trust_mode = "trusted" if active_content else "inert"
+    asset_prefix = kpress_adapter.kpress_asset_url_prefix()
+    content_fingerprint = f"{mtime_hash}:{_file_stat_fingerprint(target_stat)}"
+    source_override_hash = (
+        ""
+        if source_override is None
+        else await asyncio.to_thread(_hash_source_override, source_override)
+    )
+    render_cache = _KPRESS_RENDER_CACHE if source_override is None else _KPRESS_POST_RENDER_CACHE
+    renderer_identity: object = (
+        id(kpress_adapter.render_kpress_view) if trust_mode == "trusted" else id(shared_worker())
+    )
+    cache_key: tuple[object, ...] = (
+        str(target),
+        subpath,
+        content_fingerprint,
+        view,
+        profile or "",
+        include_toc,
+        trust_mode,
+        source_override_hash,
+        asset_prefix,
+        http_caching.BUILD_TAG,
+        renderer_identity,
+    )
+
+    cached = render_cache.get(cache_key)
+    if cached is not None and cached.logical_size <= _TEXT_PREVIEW_MAX_CHUNK_BYTES:
+        if cached.embedded_paths:
+            with server_timing.phase("read"):
+                raw_versions = await asyncio.to_thread(
+                    _raw_versions_for_paths, cached.embedded_paths
+                )
+        else:
+            raw_versions = {}
+        if is_get and source_override is None:
+            etag = _kpress_render_etag(
+                target=target,
+                subpath=subpath,
+                content_fingerprint=content_fingerprint,
+                view=view,
+                profile=profile,
+                include_toc=include_toc,
+                trust_mode=trust_mode,
+                asset_prefix=asset_prefix,
+                raw_versions=raw_versions,
+            )
+            response_headers = _kpress_render_headers(etag)
+            if matches_if_none_match(request, etag, wildcard=False):
+                return Response(status_code=304, headers=response_headers)
+        else:
+            response_headers = {"cache-control": "no-cache"}
+        if raw_versions == cached.raw_versions:
+            body_bytes = cached.body_bytes
+        elif cached.base_payload is not None:
+            body_bytes = await asyncio.to_thread(
+                _encode_json_bytes, {**cached.base_payload, "raw_versions": raw_versions}
+            )
+            render_cache.put(
+                cache_key,
+                _cached_kpress_render_entry(
+                    base_payload=cached.base_payload,
+                    embedded_paths=cached.embedded_paths,
+                    logical_size=cached.logical_size,
+                    raw_versions=raw_versions,
+                    body_bytes=body_bytes,
+                ),
+            )
+        else:
+            body_bytes = cached.body_bytes
+        return Response(body_bytes, media_type="application/json", headers=response_headers)
 
     try:
         if artifact.is_compressed and source_override is None:
@@ -4976,8 +5295,11 @@ async def api_kpress_render(request: Request) -> Response:
                     artifact,
                     _TEXT_PREVIEW_MAX_CHUNK_BYTES,
                 )
+        elif artifact.is_compressed:
+            with server_timing.phase("read"):
+                logical_size = await asyncio.to_thread(lambda: artifact.logical_size)
         else:
-            logical_size = artifact.logical_size
+            logical_size = disk_size
     except _ArtifactTextLimitError:
         return JSONResponse(
             {
@@ -5055,10 +5377,8 @@ async def api_kpress_render(request: Request) -> Response:
 
     with server_timing.phase("read"):
         kind, frontmatter, frontmatter_error = await asyncio.to_thread(_classify_markdown)
-    mtime_hash = file_mtime_hash(target)
     fence_origin = await read_fence_origin(subpath, mtime_hash, content, ext, view, profile)
 
-    active_content = get_capabilities().active_content
     try:
         with server_timing.phase("render"):
             if active_content:
@@ -5134,41 +5454,51 @@ async def api_kpress_render(request: Request) -> Response:
         )
     # The version of each file the document embeds, which the page puts in that file's
     # /raw address, so a replaced image is a new address (_raw_versions). Read on every
-    # render, which is never kept: a render names the files as they are when it is asked.
+    # render, including cache hits: a render names the files as they are when it is asked.
     # A new mapping: KPress keeps renders, and this one must not change what it keeps.
+    rendered_html = str(rendered.get("html") or "")
+
+    def _extract_raw_versions() -> tuple[tuple[str, ...], dict[str, str]]:
+        paths = tuple(embedded_raw_paths(rendered_html, subpath, limit=_MAX_RAW_VERSIONS))
+        return paths, _raw_versions_for_paths(paths)
+
     with server_timing.phase("read"):
-        raw_versions = await asyncio.to_thread(
-            _raw_versions, str(rendered.get("html") or ""), subpath
-        )
-    payload = {
-        **rendered,
-        **_frontmatter_detail(frontmatter_error),
-        "raw_versions": raw_versions,
-    }
-    if not is_get:
-        return JSONResponse(payload, headers={"cache-control": "no-cache"})
-    body_bytes = bytes(JSONResponse(payload).body)
-    body_digest = hashlib.sha256(body_bytes).hexdigest()[:32]
-    raw_versions_key = _json.dumps(sorted(raw_versions.items()), separators=(",", ":"))
-    etag = build_scoped_etag(
-        "\0".join(
-            (
-                "kpress-render",
-                subpath,
-                view,
-                profile or "",
-                include_toc,
-                mtime_hash,
-                "active" if active_content else "inert",
-                raw_versions_key,
-                body_digest,
-            )
-        )
+        embedded_paths, raw_versions = await asyncio.to_thread(_extract_raw_versions)
+    base_payload = {**rendered, **_frontmatter_detail(frontmatter_error)}
+    body_bytes = await asyncio.to_thread(
+        _encode_json_bytes, {**base_payload, "raw_versions": raw_versions}
     )
-    headers = etag_headers(etag)
-    if matches_if_none_match(request, etag, wildcard=False):
-        return Response(status_code=304, headers=headers)
-    return Response(content=body_bytes, media_type="application/json", headers=headers)
+    render_cache.put(
+        cache_key,
+        _cached_kpress_render_entry(
+            base_payload=base_payload,
+            embedded_paths=embedded_paths,
+            logical_size=logical_size,
+            raw_versions=raw_versions,
+            body_bytes=body_bytes,
+        ),
+    )
+    if is_get and source_override is None:
+        etag = _kpress_render_etag(
+            target=target,
+            subpath=subpath,
+            content_fingerprint=content_fingerprint,
+            view=view,
+            profile=profile,
+            include_toc=include_toc,
+            trust_mode=trust_mode,
+            asset_prefix=asset_prefix,
+            raw_versions=raw_versions,
+        )
+        response_headers = _kpress_render_headers(etag)
+        if matches_if_none_match(request, etag, wildcard=False):
+            return Response(status_code=304, headers=response_headers)
+        return Response(body_bytes, media_type="application/json", headers=response_headers)
+    return Response(
+        body_bytes,
+        media_type="application/json",
+        headers={"cache-control": "no-cache"},
+    )
 
 
 _KPRESS_EXPORT_MODES_SUPPORTED = {"page", "static-hosted", "hashed-static-hosted", "pdf"}
@@ -5581,15 +5911,10 @@ def _raw_version(target: Path, stat: os.stat_result) -> str:
 _MAX_RAW_VERSIONS = 256
 
 
-def _raw_versions(rendered_html: str, source_path: str) -> dict[str, str]:
-    """The version of each served file *rendered_html* embeds, by its ``/raw`` identity.
-
-    Each identity is resolved as ``/raw`` resolves its ``path``, safe-path check included,
-    so a version names the file that address serves; one that resolves to no regular file
-    is left out. Runs in a worker thread: a ``stat`` per resource.
-    """
+def _raw_versions_for_paths(paths: tuple[str, ...]) -> dict[str, str]:
+    """Resolve and version each pre-extracted ``/raw`` identity."""
     versions: dict[str, str] = {}
-    for identity in embedded_raw_paths(rendered_html, source_path, limit=_MAX_RAW_VERSIONS):
+    for identity in paths:
         try:
             target = resolve_session_identity(identity)
             if target is None:
@@ -5600,6 +5925,18 @@ def _raw_versions(rendered_html: str, source_path: str) -> dict[str, str]:
         if S_ISREG(stat.st_mode):
             versions[identity] = _raw_version(target, stat)
     return versions
+
+
+def _raw_versions(rendered_html: str, source_path: str) -> dict[str, str]:
+    """The version of each served file *rendered_html* embeds, by its ``/raw`` identity.
+
+    Each identity is resolved as ``/raw`` resolves its ``path``, safe-path check included,
+    so a version names the file that address serves; one that resolves to no regular file
+    is left out. Runs in a worker thread: a ``stat`` per resource.
+    """
+    return _raw_versions_for_paths(
+        tuple(embedded_raw_paths(rendered_html, source_path, limit=_MAX_RAW_VERSIONS))
+    )
 
 
 def _media_type_from_file(target: Path) -> str | None:
@@ -5866,17 +6203,127 @@ def _magic_kind(disk_prefix: bytes | None) -> str | None:
     return classify_magic(_PLUGIN_KIND_RULES, disk_prefix)
 
 
-def _classify_content_kind(target: Path, ext: str) -> str:
+_JSONL_ADAPTER_SNIFF_BYTES = 256 * 1024
+_JSONL_ADAPTER_SNIFF_LINES = 20
+_JSONL_ADAPTER_CACHE_MAX = 256
+_JSONL_CACHE_MISS = object()
+_JsonlSniffEntry = tuple[str, str | None]
+_JsonlCacheKey = tuple[str, str, str, tuple[str, ...]]
+_JSONL_ADAPTER_CACHE: OrderedDict[_JsonlCacheKey, _JsonlSniffEntry] = OrderedDict()
+_JSONL_ADAPTER_CACHE_LOCK = threading.Lock()
+
+
+def _clear_jsonl_adapter_cache() -> None:
+    with _JSONL_ADAPTER_CACHE_LOCK:
+        _JSONL_ADAPTER_CACHE.clear()
+
+
+_paths_safe.register_root_callback(_clear_jsonl_adapter_cache)
+
+
+def _jsonl_adapter_cache_key(ref: ContentRef) -> _JsonlCacheKey:
+    from metabrowser.logutil.parsing import registered_log_adapters
+
+    try:
+        scope = get_source_session().subject.identity
+    except Exception:
+        scope = ""
+    return (scope, ref.storage_tag, ref.fingerprint, registered_log_adapters())
+
+
+def _jsonl_adapter_cache_get(key: _JsonlCacheKey) -> _JsonlSniffEntry | object:
+    with _JSONL_ADAPTER_CACHE_LOCK:
+        entry = _JSONL_ADAPTER_CACHE.get(key)
+        if entry is None:
+            return _JSONL_CACHE_MISS
+        _JSONL_ADAPTER_CACHE.move_to_end(key)
+        return entry
+
+
+def _jsonl_adapter_cache_put(key: _JsonlCacheKey, entry: _JsonlSniffEntry) -> None:
+    with _JSONL_ADAPTER_CACHE_LOCK:
+        _JSONL_ADAPTER_CACHE[key] = entry
+        _JSONL_ADAPTER_CACHE.move_to_end(key)
+        while len(_JSONL_ADAPTER_CACHE) > _JSONL_ADAPTER_CACHE_MAX:
+            _JSONL_ADAPTER_CACHE.popitem(last=False)
+
+
+def _sniff_jsonl_adapter_lines(lines: list[str]) -> str | None:
+    if not lines:
+        return None
+    from metabrowser.logutil.parsing import detect_adapter
+
+    return detect_adapter(lines)
+
+
+def _read_jsonl_sniff_prefix(target: Path) -> bytes:
+    """Read at most ``_JSONL_ADAPTER_SNIFF_BYTES`` logical bytes from *target*.
+
+    Uses ``open_binary`` with bounded chunk reads so uncompressed ``.jsonl``/``.ndjson``
+    files with huge or blank leading lines cannot read past the 256 KiB sniff ceiling.
+    """
+    chunks: list[bytes] = []
+    remaining = _JSONL_ADAPTER_SNIFF_BYTES
+    try:
+        with ArtifactPath(target).open_binary(max_output_bytes=_JSONL_ADAPTER_SNIFF_BYTES) as fh:
+            while remaining > 0:
+                chunk = fh.read(min(65_536, remaining))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+    except (ArtifactCompressionError, OSError):
+        pass
+    return b"".join(chunks)
+
+
+def _sniff_jsonl_adapter_bytes(data: bytes) -> str | None:
+    """Sniff a JSONL/NDJSON prefix's log adapter from its first non-empty lines.
+
+    Iterates through ``io.StringIO(..., newline=None)`` rather than ``str.splitlines()``
+    so literal U+2028/U+2029 inside JSON strings never split a record mid-line.
+    """
+    from metabrowser.jsonl_view import _MAX_LINE_LEN
+
+    lines: list[str] = []
+    for raw in io.StringIO(data.decode("utf-8", errors="replace"), newline=None):
+        stripped = raw.strip()
+        if not stripped or len(stripped) > _MAX_LINE_LEN:
+            continue
+        lines.append(stripped)
+        if len(lines) >= _JSONL_ADAPTER_SNIFF_LINES:
+            break
+    return _sniff_jsonl_adapter_lines(lines)
+
+
+def _sniff_jsonl_adapter(target: Path, *, cache_key: _JsonlCacheKey | None = None) -> str | None:
+    """Sniff a JSONL/NDJSON file's log adapter from a bounded 256 KiB byte prefix."""
+    if cache_key is not None:
+        cached = _jsonl_adapter_cache_get(cache_key)
+        if cached is not _JSONL_CACHE_MISS:
+            entry = cast(_JsonlSniffEntry, cached)
+            if entry[0] == "adapter":
+                return entry[1]
+    adapter = _sniff_jsonl_adapter_bytes(_read_jsonl_sniff_prefix(target))
+    if cache_key is not None:
+        _jsonl_adapter_cache_put(cache_key, ("adapter", adapter))
+    return adapter
+
+
+def _classify_content_kind(
+    target: Path, ext: str, *, jsonl_cache_key: _JsonlCacheKey | None = None
+) -> str:
     """The kind ``/api/file`` gives a file on the served folder, for a caller with no
     envelope of its own: an image extension, then text or JSONL through the plugin
     classifier, then a ``magic`` kind, a ``binary = true`` claim, or ``binary`` for bytes that sniff as binary."""
     if ext in BROWSER_IMAGE_EXTS:
         return "image"
-    if ext != ".jsonl" and ext not in BROWSER_TEXT_EXTS:
+    if ext not in JSONL_EXTS and ext not in BROWSER_TEXT_EXTS:
         text_body, disk_prefix = _sniff_text_body(target)
         if not text_body:
             return _magic_kind(disk_prefix) or _binary_kind(target, ext)
-    return _classify_with_plugins(target, ext)
+    adapter = _sniff_jsonl_adapter(target, cache_key=jsonl_cache_key) if ext in JSONL_EXTS else None
+    return _classify_with_plugins(target, ext, adapter)
 
 
 def _binary_kind(target: Path, ext: str) -> str:
@@ -6027,7 +6474,8 @@ def _classify_served_file(ref: ContentRef) -> str | None:
     target = resolve_session_identity(ref.identity)
     if target is None or not target.is_file():
         return None
-    return _classify_content_kind(target, ref.logical_ext)
+    cache_key = _jsonl_adapter_cache_key(ref) if ref.logical_ext in JSONL_EXTS else None
+    return _classify_content_kind(target, ref.logical_ext, jsonl_cache_key=cache_key)
 
 
 async def _table_content_kind(ref: ContentRef) -> str | None:
@@ -6045,6 +6493,28 @@ async def _table_content_kind(ref: ContentRef) -> str | None:
     kind = plugin_kind_for_git_wire(ref.identity)
     if kind is not None or ref.logical_ext in BROWSER_IMAGE_EXTS:
         return kind or "image"
+    if ref.logical_ext in JSONL_EXTS:
+        cache_key = _jsonl_adapter_cache_key(ref)
+        cached = _jsonl_adapter_cache_get(cache_key)
+        if cached is not _JSONL_CACHE_MISS:
+            tag, value = cast(_JsonlSniffEntry, cached)
+            if tag == "binary":
+                return value
+            matched = plugin_kind_for_git_wire(ref.identity, adapter=value)
+            return matched or classify_by_ext(ref.logical_ext, value)
+        prefix = await read_content_window(ref, max_bytes=_JSONL_ADAPTER_SNIFF_BYTES)
+        head_bytes = prefix.data[:SNIFF_PREFIX_BYTES]
+        content_class = classify_prefix(head_bytes)
+        if content_class is ContentClass.BINARY or (
+            ref.logical_ext not in BROWSER_TEXT_EXTS and content_class is not ContentClass.TEXT
+        ):
+            magic = plugin_magic_kind(head_bytes)
+            _jsonl_adapter_cache_put(cache_key, ("binary", magic))
+            return magic
+        adapter = await asyncio.to_thread(_sniff_jsonl_adapter_bytes, prefix.data)
+        _jsonl_adapter_cache_put(cache_key, ("adapter", adapter))
+        matched = plugin_kind_for_git_wire(ref.identity, adapter=adapter)
+        return matched or classify_by_ext(ref.logical_ext, adapter)
     head = await read_content_window(ref, max_bytes=SNIFF_PREFIX_BYTES)
     content_class = classify_prefix(head.data)
     if content_class is ContentClass.BINARY or (
@@ -6147,15 +6617,55 @@ def _offered_folder_views(views: list[dict[str, Any]], target: Path | None) -> l
 
 
 def _place_folder_views(views: list[dict[str, Any]]) -> None:
-    for view in tuple(views):
-        before = _FOLDER_VIEW_BEFORE.get(view["id"])
-        if before is None:
+    """Order *views* in place according to ``[[view]] before`` constraints.
+
+    Each valid ``before`` link attaches a view (together with its own incoming
+    ``before`` chain) ahead of its anchor in post-order, preserving contiguous chains
+    such as ``pulse -> activity -> contributors -> treemap`` even when another plugin
+    sorting earlier in discovery order also declares ``before = "treemap"``. Missing
+    anchors and cyclic links are ignored cleanly.
+    """
+    by_id = {view["id"]: view for view in views}
+    parent: dict[str, str] = {}
+    for view in views:
+        vid = view["id"]
+        anchor = _FOLDER_VIEW_BEFORE.get(vid)
+        if anchor is None or anchor == vid or anchor not in by_id:
             continue
-        for anchor in views:
-            if anchor["id"] == before:
-                views.remove(view)
-                views.insert(views.index(anchor), view)
+        # Reject any edge that would close a cycle.
+        cursor: str | None = anchor
+        cyclic = False
+        while cursor is not None:
+            if cursor == vid:
+                cyclic = True
                 break
+            cursor = parent.get(cursor)
+        if not cyclic:
+            parent[vid] = anchor
+
+    if not parent:
+        return
+
+    children: dict[str, list[str]] = {}
+    roots: list[str] = []
+    for view in views:
+        vid = view["id"]
+        anchor = parent.get(vid)
+        if anchor is None:
+            roots.append(vid)
+        else:
+            children.setdefault(anchor, []).append(vid)
+
+    ordered: list[dict[str, Any]] = []
+
+    def emit(vid: str) -> None:
+        for child in children.get(vid, ()):
+            emit(child)
+        ordered.append(by_id[vid])
+
+    for root in roots:
+        emit(root)
+    views[:] = ordered
 
 
 async def _views_for_directory(
@@ -6331,15 +6841,41 @@ async def _shell_asset_config() -> tuple[str, str]:
     return config() if settled else await asyncio.to_thread(config)
 
 
+def _offered_view_plugins() -> dict[str, dict[str, str]]:
+    """Map ``kind -> {view_id: plugin_name}`` for views loaded only when offered.
+
+    A plugin that owns a kind or declares at least one unconditional view for that kind
+    is already listed under ``kinds[kind]`` and loaded whenever the kind opens. A plugin
+    that contributes only offer-gated views (``offer`` / ``directory_offer``) to a kind
+    is omitted from ``kinds[kind]`` and loaded on demand by ``view-composition.js`` only
+    when an item's ``views`` list actually contains one of its offered view IDs.
+    """
+    unconditional: dict[str, set[str]] = {}
+    for plugin in _LOADED_PLUGINS:
+        for kind in plugin.manifest.kind:
+            unconditional.setdefault(kind.id, set()).add(plugin.name)
+        for view in plugin.manifest.view:
+            if view.offer is None and view.directory_offer is None:
+                unconditional.setdefault(view.kind, set()).add(plugin.name)
+    offered: dict[str, dict[str, str]] = {}
+    for plugin in _LOADED_PLUGINS:
+        for view in plugin.manifest.view:
+            if (view.offer is not None or view.directory_offer is not None) and (
+                plugin.name not in unconditional.get(view.kind, ())
+            ):
+                offered.setdefault(view.kind, {})[view.id] = plugin.name
+    return offered
+
+
 def _build_plugin_asset_config_block() -> str:
     """Configure manifest-owned assets by plugin, and the plugins each kind consumes.
 
     No plugin asset is an eager shell dependency. The private plugin host
     loads one plugin at most once, when ``app.js`` selects any kind in its
     manifest or code asks for its exports by name (``metabrowser.plugins.load``),
-    which is how a plugin with no kind of its own is reached. Extra classic
-    scripts retain manifest order before ``index.js``; styles load in parallel
-    and settle before the plugin renderer mounts.
+    which is how a plugin with no kind of its own or with offer-gated views on
+    another kind is reached. Extra classic scripts retain manifest order before
+    ``index.js``; styles load in parallel and settle before the plugin renderer mounts.
 
     The prefix and default stylesheet use the same stamp, which also versions the
     plugin's relative imports and workers. :func:`_shell_asset_config` keeps walks
@@ -6369,11 +6905,19 @@ def _build_plugin_asset_config_block() -> str:
             "scripts": [f"{prefix}/{extra}" for extra in plugin.manifest.plugin.extra_scripts],
             "styles": styles,
         }
-        owned = {view.kind for view in plugin.manifest.view}
+        owned = {
+            view.kind
+            for view in plugin.manifest.view
+            if view.offer is None and view.directory_offer is None
+        }
         owned.update(kind.id for kind in plugin.manifest.kind)
         for kind in sorted(owned):
             kinds.setdefault(kind, []).append(plugin.name)
-    encoded = _json.dumps({"plugins": plugins, "kinds": kinds}).replace("<", "\\u003c")
+    payload: dict[str, object] = {"plugins": plugins, "kinds": kinds}
+    offered = _offered_view_plugins()
+    if offered:
+        payload["offeredViews"] = offered
+    encoded = _json.dumps(payload).replace("<", "\\u003c")
     return f"<script>window.MetabrowserPluginHost.configureAssets({encoded});</script>"
 
 
@@ -6553,6 +7097,8 @@ routes = [
     *EVENT_LOG_ROUTES,
     # Strictly in-memory reachability, subsystem health, and rolling activity meter.
     *HEALTH_ROUTES,
+    # Configurable fontset metadata, compiled CSS, on-demand pulls, and local blobs.
+    *FONT_ROUTES,
     # A page's github.com counterpart, which every View on GitHub control links to.
     *COUNTERPART_ROUTES,
     *build_plugin_routes(_LOADED_PLUGINS, asset_trees=_PLUGIN_ASSET_TREES),

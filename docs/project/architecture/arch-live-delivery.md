@@ -392,6 +392,8 @@ Each has a test that fails when it breaks.
 
 - [Inventory Provider Contract](arch-inventory-provider.md): `changes()` and its
   guarantees
+- [Caching and Prefetching Architecture](../../arch-caching.md): unified invalidation
+  matrix across all five caching tiers
 - [Server and Content](arch-server-and-content.md#validators-and-caching): validators
   and retained bodies
 - [Real-Time Debugging](../../dev-realtime-debugging.md): observing this path

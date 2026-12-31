@@ -77,7 +77,7 @@ try {
     const page = document.querySelector(".github-pull-stack-page");
     const status = page?.querySelector(".github-pull-status") ?? null;
     const action = status?.querySelector(".github-pull-stack-take") ?? null;
-    const drawn = page?.querySelector(".github-pull-body > .github-pull-diff") ?? null;
+    const drawn = page?.querySelector('.github-pull-body .github-pull-subtab[data-subtab-state="active"] > .github-pull-diff') ?? null;
     return {
       members: [...(page?.querySelectorAll(".github-pull-stack-members .github-pull-stack-member") ?? [])]
         .map((row) => row.innerText.replace(/\\s+/g, " ").trim()),
@@ -115,7 +115,7 @@ try {
   /** Mark the body's drawing, so a step can tell whether the page drew it again. */
   const mark = (name) =>
     evaluate(
-      `document.querySelector(".github-pull-stack-page .github-pull-body > .github-pull-diff").dataset.checkDrawn = ${JSON.stringify(name)}`,
+      `document.querySelector('.github-pull-stack-page .github-pull-body .github-pull-subtab[data-subtab-state="active"] > .github-pull-diff').dataset.checkDrawn = ${JSON.stringify(name)}`,
     );
   /** Move the stack: the fake gh answers *answers*, and the server reads the stacks again. */
   const move = async (answers) => {

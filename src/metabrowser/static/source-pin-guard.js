@@ -93,7 +93,8 @@
       // an old pin still reports what it saw, and its Details still read the log
       // (`_PIN_EXEMPT_EVENT_LOG` in source_routes.py).
       path !== "/api/event-log" &&
-      !path.startsWith("/api/event-log/")
+      !path.startsWith("/api/event-log/") &&
+      !path.startsWith("/api/fonts/")
     );
   }
 

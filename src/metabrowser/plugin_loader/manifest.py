@@ -42,7 +42,7 @@ from metabrowser.keymap import view_key_error
 # built-in manifest in the same commit. The host ships no shims for older
 # values: an external plugin is expected to update and declare it. See
 # docs/dev-workflow.md "Compatibility and Legacy Code".
-PLUGIN_SDK_VERSION = "0.9"
+PLUGIN_SDK_VERSION = "0.10"
 
 # Metabrowser 0.4.0 allowed manifests to omit sdk_version. Such a manifest
 # targets the only SDK that existed under that contract. Keep this value pinned
@@ -418,7 +418,10 @@ class TableSourceSpec(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    kind: str = Field(..., description="A [[kind]].id this plugin declares, or folder.")
+    kind: str = Field(
+        ...,
+        description="A [[kind]].id this plugin declares, or a core-owned kind (folder, unknown-jsonl).",
+    )
     adapter: str = Field(
         ...,
         description=(
@@ -436,6 +439,10 @@ class TableSourceSpec(BaseModel):
 
 # The plugin that owns the table routes; a plugin declaring a [[table_source]] requires it.
 TABLE_PLUGIN = "table"
+
+# Core-owned kinds (not declared via a plugin's [[kind]] block) that a plugin may serve
+# through [[table_source]]. Only "folder" takes an offer predicate.
+_CORE_TABLE_SOURCE_KINDS: frozenset[str] = frozenset({"folder", "unknown-jsonl"})
 
 
 # ── Plugin manifest ────────────────────────────────────────────
@@ -476,6 +483,17 @@ class PluginInfo(BaseModel):
             "load error."
         ),
         pattern=r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$",
+    )
+    availability: str | None = Field(
+        default=None,
+        description=(
+            "Optional Python callable in ``module.path:callable`` form returning a "
+            ":class:`~metabrowser.plugin_loader.availability.PluginAvailability`. "
+            "Evaluated at discovery for built-in and entry-point plugins (ignored with "
+            "a warning for operator-directory plugins). When ``enabled=False``, the "
+            "plugin disables itself cleanly without raising a discovery error."
+        ),
+        pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$",
     )
     extra_scripts: list[str] = Field(
         default_factory=list,
@@ -602,7 +620,7 @@ class PluginManifest(BaseModel):
                 spec.offer is not None or spec.directory_offer is not None
             ):
                 problems.append("only a folder table source can declare an offer")
-            if spec.kind not in local_kinds and spec.kind != "folder":
+            if spec.kind not in local_kinds and spec.kind not in _CORE_TABLE_SOURCE_KINDS:
                 problems.append(
                     f"table_source kind '{spec.kind}' is not a [[kind]] this plugin declares"
                 )

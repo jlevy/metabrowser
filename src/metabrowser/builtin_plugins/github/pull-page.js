@@ -74,6 +74,12 @@ import {
 } from "./copy.js";
 import { CHANGES_DRAWING, citedPullComparison, DOCS_DRAWING, DOCS_GROUP } from "./diff-drawing.js";
 import {
+  createDetailCommentAnchor,
+  pullCommentBreakdown,
+  pullCommentsCount,
+  scrollToConversationTarget,
+} from "./entity-presentation.js";
+import {
   actionText,
   actorSentence,
   agesLine,
@@ -106,7 +112,6 @@ import {
   showNote,
   stateBadge,
   statusLine,
-  stickyHeaderBar,
   tipWhenCut,
   titleHeading,
   widestNote,
@@ -124,7 +129,6 @@ import {
   checkBadge,
   readinessBadge,
   readinessForState,
-  readinessIcon,
   requirementBadge,
   STATUS_ORDER,
   statusWord,
@@ -616,7 +620,6 @@ const REFRESH_FAILURES = Object.freeze({
   lender_missing: "The checkout cannot supply these changes.",
 });
 const REFRESH_FAILED = "Could not refresh this pull request.";
-const REFRESH_PROGRESS = "Refreshing…";
 /**
  * Ambient connectivity and rate-limit outcomes: when a cached pull request is already
  * displayed, these surface through the Cloud Status health provider rather than injecting
@@ -827,6 +830,7 @@ const TRUNCATED = Object.freeze({
  *   message: string | null,
  *   refreshing: boolean,
  *   revalidating: boolean,
+ *   refreshingProgress: boolean,
  *   canRefresh: boolean,
  *   retryRead?: true,
  *   canRetryComparison: boolean,
@@ -851,6 +855,8 @@ const TRUNCATED = Object.freeze({
  *   },
  *   timeline: TimelineItem[],
  *   reviewComments: ReviewCommentItem[],
+ *   commentsCount: number,
+ *   commentBreakdown: import("./entity-presentation.js").CommentBreakdown | null,
  *   checks: {headline: string, counts: Record<string, number>, items: CheckItem[],
  *     listing?: true} | null,
  *   checkNotes: string[],
@@ -1922,7 +1928,7 @@ function describeCore(pull, known = new Map()) {
  * comparison's, else the record's or the core's, and null before either; `baseRef` is the
  * record's or the core's base branch.
  *
- * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, resetting?: boolean, readerRefresh?: boolean, refreshDue?: boolean, online?: boolean, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, sourceRoutes?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null}} page
+ * @param {{number: number, tab: string, nowMs: number, error?: string | null, errorFromComparison?: boolean, errorFromRefresh?: boolean, fetching?: boolean, fetchQueued?: boolean, refreshPending?: boolean, resetting?: boolean, readerRefresh?: boolean, refreshDue?: boolean, online?: boolean, ownsChanges?: boolean, comparisonAttempted?: boolean, comparisonRefusal?: string | null, waitForReader?: boolean, checkoutHead?: string | null, checkoutPin?: boolean, sourceRoutes?: boolean, listed?: {state: import("./pull-state.js").PullState, updatedAt: string} | null, listedComments?: number | null}} page
  * @returns {PullModel}
  */
 export function describePull(envelope, page) {
@@ -1938,6 +1944,7 @@ export function describePull(envelope, page) {
     message: page.error ?? null,
     refreshing: false,
     revalidating: false,
+    refreshingProgress: false,
     canRefresh: false,
     canRetryComparison: false,
     canFetchComparison: false,
@@ -1947,6 +1954,8 @@ export function describePull(envelope, page) {
     pull: null,
     timeline: [],
     reviewComments: [],
+    commentsCount: 0,
+    commentBreakdown: null,
     checks: null,
     checkNotes: [],
     readiness: null,
@@ -2033,6 +2042,8 @@ export function describePull(envelope, page) {
       knownLabels(envelope.repository_labels),
     );
     model.corePreview = true;
+    model.commentBreakdown = null;
+    model.commentsCount = pullCommentsCount(null, page.listedComments ?? null);
     model.textRevision = textRevision(envelope);
     model.head = text(preview.pull?.head?.sha) || null;
     model.baseRef = text(preview.pull?.base?.ref) || null;
@@ -2052,9 +2063,8 @@ export function describePull(envelope, page) {
     );
     model.contentReady = true;
     model.message = page.error ?? null;
-    if (model.refreshing) {
-      model.freshness = REFRESH_PROGRESS;
-    } else if (offline) {
+    model.refreshingProgress = model.refreshing && model.failure === null;
+    if (offline) {
       model.freshness = `Offline · description fetched ${relativeAge(preview.observed_at, page.nowMs)} via GitHub CLI`;
     }
     model.canRefresh =
@@ -2068,9 +2078,8 @@ export function describePull(envelope, page) {
     model.changesPending =
       model.refreshing ||
       (diffTab(page.tab) && (page.fetching === true || page.fetchQueued === true));
-    model.filesUnavailable = model.changesPending
-      ? "Changes are still being prepared."
-      : "Changes are unavailable because the full pull request could not be loaded.";
+    model.filesUnavailable =
+      "Changes are unavailable because the full pull request could not be loaded.";
     // The record follows the core, and its comparison with it unless the server has no store;
     // a core read from the cache (`not_started`) has its record coming once a read runs.
     model.comparisonComing =
@@ -2115,10 +2124,13 @@ export function describePull(envelope, page) {
   // A refresh the page is about to ask for, said or not, is not offered as well.
   model.canRefresh =
     !envelope.refreshing && !model.revalidating && page.refreshDue !== true && !held && !offline;
-  if (model.failure === null && (model.revalidating || (envelope.refreshing && news))) {
-    model.freshness = REFRESH_PROGRESS;
-  } else if (offline && envelope.state === "stale") {
+  const stamp = record.fetched_at ?? envelope.fetched_at ?? null;
+  model.refreshingProgress =
+    model.failure === null && (model.revalidating || (envelope.refreshing && news));
+  if (offline && envelope.state === "stale") {
     model.freshness = offlineFetchNote(relativeAge(record.fetched_at ?? null, page.nowMs));
+  } else if (model.refreshingProgress && stamp !== null) {
+    model.freshness = `Updated ${relativeAge(stamp, page.nowMs)}`;
   }
   if (envelope.head_moved === true) {
     // The diff on screen stays until the reader takes the newer one, which a refresh offers.
@@ -2133,6 +2145,8 @@ export function describePull(envelope, page) {
   );
   model.timeline = timeline(record);
   model.reviewComments = reviewComments(record);
+  model.commentBreakdown = pullCommentBreakdown(record);
+  model.commentsCount = pullCommentsCount(record, page.listedComments ?? null);
   const head = text(pull.head?.sha);
   // The checks and the verdict are the status's, beside the record: a check that finishes
   // changes them and leaves the record, and the conversation drawn from it, alone. The
@@ -2185,14 +2199,14 @@ export function describePull(envelope, page) {
     model.canRetryComparison = !offline && !model.changesPending && failed;
     model.canFetchComparison = !offline && !model.changesPending && !failed && !queued;
     model.canRefresh = false;
-    if (model.changesPending) {
-      model.filesUnavailable = "Fetching changes…";
-    } else if (!failed) {
-      model.filesUnavailable = CHANGES_NOT_FETCHED;
-    } else if (typeof page.comparisonRefusal === "string") {
-      // A later read clears the refusal's error; its reason stays until the page asks again.
-      // Each refusal is one sentence (copy.js), so the two make the message's limit of two.
-      model.filesUnavailable = `${model.filesUnavailable} ${page.comparisonRefusal}`;
+    if (!model.changesPending) {
+      if (!failed) {
+        model.filesUnavailable = CHANGES_NOT_FETCHED;
+      } else if (typeof page.comparisonRefusal === "string") {
+        // A later read clears the refusal's error; its reason stays until the page asks again.
+        // Each refusal is one sentence (copy.js), so the two make the message's limit of two.
+        model.filesUnavailable = `${model.filesUnavailable} ${page.comparisonRefusal}`;
+      }
     }
   }
   const comparison = pullComparison(envelope);
@@ -2579,6 +2593,7 @@ export function renderedTextsHeld() {
  *   renderMarkdown(part: string, rendered: Record<string, any>, text: string): void,
  *   textUnavailable?(part: string, text: string, note?: string | null): void,
  *   listed?(source: string | null, number: number): {state: import("./pull-state.js").PullState, updatedAt: string} | null,
+ *   listedComments?(number: number): number | null,
  *   noteRecord?(source: string, pull: Record<string, any>): void,
  *   heardStatus?(source: string, number: number, observedAt: string): void,
  *   refreshDetailChanged?(): void,
@@ -2644,6 +2659,8 @@ export function createPullController(deps, options) {
   let consecutiveReadErrors = 0;
   let inFlightRefreshes = 0;
   let disposed = false;
+  let paused = false;
+  let dirty = false;
 
   /** @returns {MetabrowserRefreshTooltipTiming | null} */
   function refreshDetail() {
@@ -2861,6 +2878,7 @@ export function createPullController(deps, options) {
       typeof envelope?.probe_every_s === "number" ? envelope.probe_every_s * 1000 : null;
     if (
       disposed ||
+      paused ||
       !deps.isVisible() ||
       !online() ||
       envelope === null ||
@@ -2967,7 +2985,14 @@ export function createPullController(deps, options) {
    * is the one the envelope carries, and the next poll asks for a scan.
    */
   function catalogScanDue() {
-    if (disposed || !catalogBacked || envelope === null || !deps.isVisible() || !online()) {
+    if (
+      disposed ||
+      paused ||
+      !catalogBacked ||
+      envelope === null ||
+      !deps.isVisible() ||
+      !online()
+    ) {
       return false;
     }
     const windowMs = envelope.fresh_for_s * 1000;
@@ -3019,6 +3044,7 @@ export function createPullController(deps, options) {
       checkoutPin: options.checkoutPin === true,
       sourceRoutes: options.sourceRoutes === true,
       listed: deps.listed?.(envelope?.source ?? null, options.number) ?? null,
+      listedComments: deps.listedComments?.(options.number) ?? null,
     };
   }
 
@@ -3136,9 +3162,10 @@ export function createPullController(deps, options) {
     );
   }
 
-  function scheduleNext(fastDelay = FAST_POLL_MS) {
+  /** @param {number} [fastDelay] @param {number | null} [maxDelay] */
+  function scheduleNext(fastDelay = FAST_POLL_MS, maxDelay = null) {
     clearTimer();
-    if (disposed || !deps.isVisible()) {
+    if (disposed || paused || !deps.isVisible()) {
       return;
     }
     const baseDelay = pollsFast() ? fastDelay : SLOW_POLL_MS;
@@ -3147,12 +3174,48 @@ export function createPullController(deps, options) {
         ? Math.max(baseDelay, Math.min(SLOW_POLL_MS, FAST_POLL_MS * 2 ** consecutiveReadErrors))
         : baseDelay;
     const lifts = untilHoldLifts();
-    const next = lifts === null ? delay : Math.min(delay, lifts);
+    let next = lifts === null ? delay : Math.min(delay, lifts);
+    if (maxDelay !== null) {
+      next = Math.min(next, Math.max(0, maxDelay));
+    }
     timerDue = deps.now() + next;
     timer = deps.schedule(() => {
       timer = null;
       void poll();
     }, next);
+  }
+
+  /**
+   * Milliseconds remaining in the current envelope's freshness window, or <= 0 when the
+   * controller must poll immediately on resume (`A3`).
+   */
+  function freshnessRemainingMs() {
+    if (
+      envelope === null ||
+      envelope.state !== "current" ||
+      envelope.refreshing ||
+      refreshPending ||
+      consecutiveReadErrors > 0 ||
+      failedRead > 0
+    ) {
+      return 0;
+    }
+    const stamp =
+      typeof envelope.verified_at === "string" && envelope.verified_at.length > 0
+        ? envelope.verified_at
+        : envelope.fetched_at;
+    if (typeof stamp !== "string" || stamp.length === 0) {
+      return 0;
+    }
+    const parsed = Date.parse(stamp);
+    if (!Number.isFinite(parsed)) {
+      return 0;
+    }
+    const freshMs =
+      typeof envelope.fresh_for_s === "number" && Number.isFinite(envelope.fresh_for_s)
+        ? envelope.fresh_for_s * 1000
+        : 0;
+    return parsed + freshMs - deps.now();
   }
 
   function pollsFast() {
@@ -3299,7 +3362,7 @@ export function createPullController(deps, options) {
   async function poll(first = false) {
     // Until the explicit POST is acknowledged, a newer GET could still see the pre-job
     // record. Keep it from outranking the job's acknowledgement in latest-wins metadata.
-    if (disposed || polling || refreshPending || (!first && !deps.isVisible())) {
+    if (disposed || paused || polling || refreshPending || (!first && !deps.isVisible())) {
       return;
     }
     polling = true;
@@ -3498,6 +3561,7 @@ export function createPullController(deps, options) {
     if (
       labelsAsked ||
       disposed ||
+      paused ||
       envelope === null ||
       envelope.labels_pending === true ||
       !deps.isVisible() ||
@@ -3534,6 +3598,7 @@ export function createPullController(deps, options) {
   function fetchForReader() {
     const promoting = promotablePrefetch();
     if (
+      paused ||
       !online() ||
       selectedFetchRequested ||
       (readerAsked && !promoting) ||
@@ -3812,6 +3877,10 @@ export function createPullController(deps, options) {
     error = null;
     errorFromComparison = false;
     errorFromRefresh = false;
+    if (paused) {
+      dirty = true;
+      return;
+    }
     void askForRefresh({ number: options.number, retry: true, wait_core: true });
   }
   const unsubscribeSavedData = deps.savedData?.subscribe(savedDataCleared) ?? (() => {});
@@ -3830,6 +3899,7 @@ export function createPullController(deps, options) {
   function fetchSelectedChanges() {
     if (
       !disposed &&
+      !paused &&
       deps.isVisible() &&
       hasPolled &&
       !polling &&
@@ -3874,6 +3944,7 @@ export function createPullController(deps, options) {
   function idleCandidate() {
     if (
       disposed ||
+      paused ||
       shownTab() !== "" ||
       !deps.isVisible() ||
       !online() ||
@@ -4125,7 +4196,7 @@ export function createPullController(deps, options) {
 
   /** Read the pull route now, as a render from a newer revision shows one has landed. */
   function pollNow() {
-    if (disposed) {
+    if (disposed || paused) {
       return;
     }
     if (polling) {
@@ -4207,7 +4278,7 @@ export function createPullController(deps, options) {
   }
 
   function onVisibilityChange() {
-    if (disposed) {
+    if (disposed || paused) {
       return;
     }
     if (!deps.isVisible()) {
@@ -4226,7 +4297,7 @@ export function createPullController(deps, options) {
 
   /** The browser's network came or went: online resets latches and polls; offline cancels asks and idle work. */
   function onConnectivityChange() {
-    if (disposed) {
+    if (disposed || paused) {
       return;
     }
     if (online()) {
@@ -4253,8 +4324,56 @@ export function createPullController(deps, options) {
     deps.timelineStateChanged?.();
   }
 
+  /**
+   * Pause recurring polling, scheduled asks, and idle comparison work while the surface is
+   * retained off-screen, without aborting `owner` or unsubscribing `savedData`.
+   */
+  function pause() {
+    if (disposed || paused) {
+      return;
+    }
+    paused = true;
+    clearTimer();
+    cancelAsk();
+    cancelIdleComparison();
+    if (fetching) {
+      fetching = false;
+      readerAsked = false;
+      selectedFetchRequested = false;
+    }
+  }
+
+  /**
+   * Resume a paused controller, optionally polling immediately when stale or empty.
+   *
+   * @param {{pollIfStale?: boolean}} [options]
+   */
+  function resume({ pollIfStale = false } = {}) {
+    if (disposed || !paused) {
+      return;
+    }
+    paused = false;
+    const wasDirty = dirty;
+    dirty = false;
+    if (!deps.isVisible()) {
+      dirty = wasDirty;
+      return;
+    }
+    const remaining = freshnessRemainingMs();
+    const stale = wasDirty || envelope === null || remaining <= 0;
+    if ((pollIfStale && stale) || envelope === null || wasDirty) {
+      void poll();
+    } else {
+      scheduleNext(FAST_POLL_MS, remaining > 0 ? remaining : null);
+      askIfStale();
+      fetchSelectedChanges();
+      fetchIdleChanges();
+    }
+  }
+
   function dispose() {
     disposed = true;
+    paused = false;
     unsubscribeSavedData();
     owner.abort();
     // The Pulls tab's read this page joined is its own now: a page that goes ends it.
@@ -4283,6 +4402,8 @@ export function createPullController(deps, options) {
       return firstRead();
     },
     poll: () => poll(),
+    pause,
+    resume,
     timelineAllowed: () =>
       online() &&
       hasPolled &&
@@ -4335,6 +4456,48 @@ export function createPullController(deps, options) {
  */
 
 /**
+ * The place a pane shows, measuring blocks lazily by binary search instead of reading every
+ * block's layout box. Blocks are in document order, so laid-out tops are non-decreasing;
+ * blocks with no layout box (`width === 0 && height === 0`, such as `display: none`) are
+ * stepped past so their zero rect cannot hijack the search.
+ *
+ * @param {number} count
+ * @param {(index: number) => { top: number, width?: number, height?: number }} boxAt
+ * @param {number} viewTop
+ * @param {number} scrollTop
+ * @returns {PanePlace}
+ */
+export function placeAtBlocks(count, boxAt, viewTop, scrollTop) {
+  let block = -1;
+  let blockTop = 0;
+  let low = 0;
+  let high = count - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    let probe = mid;
+    let rect = boxAt(probe);
+    while (rect.width === 0 && rect.height === 0 && probe < high) {
+      probe += 1;
+      rect = boxAt(probe);
+    }
+    if (rect.width === 0 && rect.height === 0) {
+      high = mid - 1;
+    } else {
+      const top = rect.top - viewTop + scrollTop;
+      if (top <= scrollTop) {
+        block = probe;
+        blockTop = top;
+        low = probe + 1;
+      } else {
+        high = mid - 1;
+      }
+    }
+  }
+  const offset = block < 0 ? 0 : scrollTop - blockTop;
+  return { block, offset: Math.round(offset), top: Math.round(scrollTop) };
+}
+
+/**
  * The place a pane shows. Pure.
  *
  * @param {number[]} tops Each block's top in the pane's scroll coordinates, in page order.
@@ -4348,6 +4511,29 @@ export function placeAt(tops, scrollTop) {
   }
   const offset = block < 0 ? 0 : scrollTop - tops[block];
   return { block, offset: Math.round(offset), top: Math.round(scrollTop) };
+}
+
+/**
+ * The scroll offset that shows *place*, reading only the single target block's top.
+ *
+ * @param {PanePlace} place
+ * @param {number} count
+ * @param {(index: number) => number} topAt
+ * @param {number} [fileBlock]
+ * @returns {number | null}
+ */
+export function scrollTopOfBlocks(place, count, topAt, fileBlock) {
+  if (count === 0) {
+    return null;
+  }
+  if (place.block < 0) {
+    return Math.min(place.top, topAt(0));
+  }
+  if (fileBlock !== undefined && fileBlock >= 0 && fileBlock < count) {
+    return topAt(fileBlock) + place.offset;
+  }
+  const top = topAt(Math.min(place.block, count - 1));
+  return fileBlock === undefined ? top + place.offset : top;
 }
 
 /**
@@ -4371,17 +4557,7 @@ export function placeAt(tops, scrollTop) {
  * @returns {number | null}
  */
 export function scrollTopOf(place, tops, fileBlock) {
-  if (tops.length === 0) {
-    return null;
-  }
-  if (place.block < 0) {
-    return Math.min(place.top, tops[0]);
-  }
-  if (fileBlock !== undefined && fileBlock >= 0 && fileBlock < tops.length) {
-    return tops[fileBlock] + place.offset;
-  }
-  const top = tops[Math.min(place.block, tops.length - 1)];
-  return fileBlock === undefined ? top + place.offset : top;
+  return scrollTopOfBlocks(place, tops.length, (index) => tops[index], fileBlock);
 }
 
 /**
@@ -5523,7 +5699,7 @@ export function attachTabKeys(shortcuts, tabLinks, setTab, signal, owner = "pull
           hint: tab.label,
         },
         group: "view-tabs",
-        id: `github.pull.tab.${id || "conversation"}`,
+        id: `${owner === "stack" ? "github.stack" : "github.pull"}.tab.${id || "conversation"}`,
         key: tab.key,
         order: 10 + index,
         signal,
@@ -5579,14 +5755,54 @@ export function numberHeaderControls(shortcuts, held, controls, signal) {
   }
 }
 
-/** What the Checks tab says while the server has counted the head's checks and not listed them. */
-const CHECKS_BEING_LISTED = "Reading the list of checks…";
-
 /**
  * The dot between the Checks summary's counts, "3 success · 1 failure": muted and hidden
  * from a screen reader, which is told a comma in its place.
  */
 const CHECKS_SEPARATOR = Object.freeze({ separator: "·", spoken: ", " });
+
+/**
+ * Check whether *el* carries CSS class *name* across real DOM and minimal fake-DOM test nodes.
+ *
+ * @param {Element} el
+ * @param {string} name
+ */
+function hasClass(el, name) {
+  if (typeof el.classList?.contains === "function") {
+    return el.classList.contains(name);
+  }
+  const classes = /** @type {{ classes?: Set<string> }} */ (/** @type {unknown} */ (el)).classes;
+  if (classes instanceof Set) {
+    return classes.has(name);
+  }
+  return typeof el.className === "string" && el.className.split(/\s+/).includes(name);
+}
+
+/**
+ * Apply active or suspended state to a sibling sub-tab host in-flow without flipping `position`.
+ *
+ * @param {HTMLElement} host
+ * @param {"active" | "suspended"} state
+ */
+export function setSubTabHostState(host, state) {
+  const suspended = state === "suspended";
+  host.setAttribute("data-subtab-state", state);
+  if (host.dataset && host.dataset.subtabState !== state) {
+    host.dataset.subtabState = state;
+  }
+  if (suspended) {
+    host.setAttribute("inert", "");
+    host.setAttribute("aria-hidden", "true");
+  } else {
+    host.removeAttribute("inert");
+    host.removeAttribute("aria-hidden");
+  }
+  try {
+    host.inert = suspended;
+  } catch {
+    // Browserless test elements may expose a getter-only `inert` reflecting attributes.
+  }
+}
 
 /**
  * Mount the page into *container*. Browser only.
@@ -5596,63 +5812,86 @@ const CHECKS_SEPARATOR = Object.freeze({ separator: "·", spoken: ", " });
  * @param {MetabrowserPublicSdk} mb
  */
 export function mountPullPage(container, ctx, mb) {
+  const warmup = /** @type {{
+    registerWarmup?: (
+      tier: "T1" | "T2" | "T3",
+      id: string,
+      fn: (ctx: {signal: AbortSignal, generation: number}) => void | Promise<unknown>,
+      options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
+    ) => () => void,
+    pauseForNavigation?: (reason?: string) => number,
+    resumeWhenIdle?: () => void,
+    generation?: () => number,
+    cancelScope?: (scope: string) => void,
+  } | null | undefined} */ (/** @type {any} */ (mb)?.warmup);
+  const mountWarmupGen = warmup?.generation?.();
+  /** @param {number | undefined} pauseGen */
+  const resumeWarmupIfCurrent = (pauseGen) => {
+    if (
+      typeof warmup?.resumeWhenIdle === "function" &&
+      (pauseGen === undefined ||
+        typeof warmup?.generation !== "function" ||
+        warmup.generation() === pauseGen)
+    ) {
+      warmup.resumeWhenIdle();
+    }
+  };
   const requests = createOperationalRequests(mb.errors);
-  // Disposing a page ends its work: a superseded page's requests are cancelled, whatever
-  // answer they were waiting for, and its listeners go with them.
+  // Page-lifetime abort controller, aborted ONLY on terminal `dispose()` (or legacy
+  // `cancelPending()`). Active-session listeners and shortcuts attach to `sessionAbort`,
+  // which is aborted on `suspend()` and recreated on `resume()`.
   const listening = new AbortController();
+  let sessionAbort = new AbortController();
+  let pageSuspended = false;
+  let disposed = false;
+  let cancelled = false;
   const number = typeof ctx.number === "number" ? ctx.number : 0;
   const checkoutPin = window.METABROWSER_SOURCE_CHECKOUT?.working_tree === false;
   const open = typeof ctx.open === "function" ? ctx.open : () => {};
   container.classList.add("github-pull");
-  // The shared page header's lines start with state and ages beneath the title and end
-  // with the Diff summary (docs/design-system.md, "Page Headers"); the lines a stack's page
-  // has too are `pageHeaderParts`'s.
+  // The shared page header's lines follow the 5-tier hierarchy (docs/design-system.md,
+  // "Page Headers"): Title -> Who & when (`meta`) -> Badges & labels (`labels`) ->
+  // Branches & browsing (`branches`) -> Details of the change (`size`, `summary`).
   const {
     header,
-    opened: openedRow,
     meta,
-    branches: branchesRow,
     labels: { row: labelsRow, list: labelList },
+    branches: branchesRow,
     status,
+    comments: commentsRow,
     size: sizeRow,
     summary: summaryRow,
   } = pageHeaderParts();
-  const { row: stateRow, details: stateDetails } = meta;
-  const body = h("div", { class: "github-pull-body" });
-  // The header's box is decided at first paint: every row is there in every state, at one
-  // line each, so nothing that arrives later, a stack, a label's color, a Refresh, the age
-  // ticking, a rate limit's hold, moves the tab bar or the rows below it. Two rows depend on
-  // what the page has to say. The labels row is held while the labels are unknown, and not
-  // there for a pull request with none (mb-2u08). The status line is there only for a
-  // failure, a message, or an offer, so those, and only those, move the tab bar as they come
-  // and go (mb-ne91). docs/design-system.md, "The Pull Request Page".
-  // A stack's chip arrives from its own /stacks answer, so it has a slot at the right end of
-  // the row of ages, ending under the end of the title's number (mb-646g, mb-dwha), with
-  // nothing after it: arriving, it lands in the row's empty end and moves nothing, and where
-  // the row has no room left the ages give way, cut short at their end as in a narrow pane,
-  // with Browse code after them, and the row never takes a second line. The page's Refresh
-  // once held a slot after Browse code and kept the chip a Refresh's width short of the
-  // number; the page has none now (mb-ablv). With no stack the slot holds a strut, which
-  // gives the row a chip's height (`rowStrut`). At the end of the author's row (mb-cf0l)
-  // it was a row below the state and ages it belongs with; at the end of the row that also
-  // held the branches, a chip took its width from the sentence and the merge, which slid up
-  // to 35 px.
-  const stackStrut = rowStrut();
-  const stackColumn = h("div", { class: "github-pull-stacks inline-text-box" }, [stackStrut]);
+  const { row: stateRow, primary: statePrimary, details: stateDetails } = meta;
+  const body = h("div", { class: "github-pull-body github-pull-body-tabbed" });
+  // The header's box is decided at first paint: every tier is held at its row envelope so
+  // nothing that arrives later—a stack chip, a label's color, an age tick, or a rate limit's
+  // hold—moves the tab bar or rows below it. Because Tier 3 (`labelsRow`) always carries the
+  // state badge (plus readiness when open and any GitHub labels), even an unlabelled pull
+  // request keeps that row on landing with zero layout shift. Only the status line comes and
+  // goes for a failure, a message, or an offer (`mb-ne91`).
+  // Stack buttons live on line 1 in `.github-pull-title-row` immediately beside the View on
+  // GitHub split button, matching its 24 px height (`--view-header-counterpart-height`) and
+  // 16 px icon (`--counterpart-icon-size`, `mb-wzpf`). Hidden when the PR is not in a stack so
+  // non-stacked PRs leave zero dead gap before View on GitHub; Tier 2 (`stateRow`) holds a
+  // zero-width `metaStrut` mirroring `issue-page.js` so its row envelope never shifts.
+  const metaStrut = rowStrut();
+  const stackColumn = h("div", { class: "github-pull-stacks", hidden: "" });
   const stateSlot = h("span", { class: "github-pull-state-slot" });
-  // An open pull request's readiness follows its state's badge (`paintReadiness`), sized
-  // naturally to its own label and glyph. A closed or merged pull request, and a page with
-  // no readiness yet, has no slot.
+  // An open pull request's readiness follows its state's badge in Tier 3 (`paintReadiness`),
+  // sized naturally to its own label and glyph. A closed or merged pull request, and a page
+  // with no readiness yet, has no slot.
   const readinessSlot = h("span", { class: "github-pull-readiness-slot" });
   // Keep the author's line in place while the first record is coming. The existing
   // freshness line remains available for the age and connectivity notices.
   const authorPending = mb.createLoadingProgress("missing", "Loading the pull request");
   authorPending.classList.add("github-pull-author-pending");
+  const refreshProgress = mb.createLoadingProgress("updating", "Refreshing pull request");
+  const checksListingPending = mb.createLoadingProgress("missing", "Reading checks");
+  const changesPendingNode = mb.createLoadingProgress("missing", "Fetching changes");
+  changesPendingNode.classList.add("github-pull-changes-pending");
   // The navigation's Refresh button reports the completed fetch.
-  // The head and base branches (`branchesRow`) are on a line of their own under the author's
-  // sentence: a line tall, the merge's arrow's, while no record is shown too.
-  // The pull request's state leads the row of its ages (`openedRow`): its badge, then when
-  // it was opened, updated, merged, or closed, and at its end the stack's chip.
+  // Tier 4 (`branchesRow`) holds `<head> → <base>` on the left and `Browse code` on the right.
   // The pull request's Diff summary, the header's last row, above the tabs and on every one
   // of them (mb-pb35): its header the change set's file and line totals, its tree the
   // changed files. Its row is held from first paint, so the summary arriving with the
@@ -5691,27 +5930,31 @@ export function mountPullPage(container, ctx, mb) {
   // members as it opens, from the cache alone, when the browser is idle, and kept for the
   // document with what the Pulls tab read, so a member the list drew draws its glyph at once.
   // An SDK without `whenIdle` reads none, and its menus draw no readiness.
-  const stackReadiness =
-    typeof mb.whenIdle !== "function"
-      ? null
-      : createRowReadiness({
-          requests,
-          async read(numbers, signal) {
-            const response = await fetch(`${PULL_STATUSES_ROUTE}?numbers=${numbers.join(",")}`, {
-              signal,
-            });
-            return { status: response.status, body: response.ok ? await response.json() : null };
-          },
-          schedule: (callback) => mb.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
-          cancel: (cancel) => /** @type {() => void} */ (cancel)(),
-          isVisible: () => document.visibilityState === "visible",
-          now: () => Date.now(),
-          changed() {
-            for (const menu of stackMenus.values()) {
-              menu.repaint();
-            }
-          },
+  /** @type {ReturnType<typeof createRowReadiness> | null} */
+  let stackReadiness = null;
+  function createStackReadiness() {
+    if (typeof mb.whenIdle !== "function") {
+      return null;
+    }
+    return createRowReadiness({
+      requests,
+      async read(numbers, signal) {
+        const response = await fetch(`${PULL_STATUSES_ROUTE}?numbers=${numbers.join(",")}`, {
+          signal,
         });
+        return { status: response.status, body: response.ok ? await response.json() : null };
+      },
+      schedule: (callback) => mb.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
+      cancel: (cancel) => /** @type {() => void} */ (cancel)(),
+      isVisible: () => !pageSuspended && document.visibilityState === "visible",
+      now: () => Date.now(),
+      changed() {
+        for (const menu of stackMenus.values()) {
+          menu.repaint();
+        }
+      },
+    });
+  }
   /**
    * A member as the stack menus' readiness reads it: its number, and the state the Pulls list
    * last said, with no head, which the menus do not know.
@@ -5724,7 +5967,6 @@ export function mountPullPage(container, ctx, mb) {
     state: listedState(stackIdentity?.source ?? null, target)?.state ?? null,
   });
   const live = h("span", { class: "sr-only", "aria-live": "polite" });
-  const stickySlot = h("div", { class: "github-sticky-slot" });
   const railSlot = h("div", { class: "github-rail-slot page-reading-column", hidden: "" });
   body.classList.add("github-detail-main");
   const detailLayout = h("div", { class: "github-detail-layout" }, [body, railSlot]);
@@ -5732,12 +5974,12 @@ export function mountPullPage(container, ctx, mb) {
   // Follow the reading column at every width; Files changed keeps the full pane.
   const tabBar = h("div", { class: "tab-bar", role: "tablist", "aria-label": "Pull request" });
   const tabColumn = h("div", { class: "page-reading-column" }, [tabBar]);
-  container.replaceChildren(eyebrow.element, header, stickySlot, detailLayout, live);
+  container.replaceChildren(eyebrow.element, header, detailLayout, live);
 
   /** @type {PullEnvelope | null} */
   let latestEnvelope = null;
-  /** @type {ReturnType<typeof stickyHeaderBar> | null} */
-  let sticky = null;
+  let pendingConversationScroll = false;
+  let inSetTab = false;
   /** @type {number | null} */
   let knownFilesCount = null;
   /** @type {PullModel | null} */
@@ -5746,10 +5988,17 @@ export function mountPullPage(container, ctx, mb) {
    * @type {PullModel | null} */
   let drawnConversation = null;
   let bodyKey = "";
+  let settledReady = false;
   /** @type {() => void} */
   let resolveReady = () => {};
   const ready = new Promise((resolve) => {
-    resolveReady = () => resolve(undefined);
+    resolveReady = () => {
+      if (!settledReady) {
+        settledReady = true;
+        resumeWarmupIfCurrent(mountWarmupGen);
+      }
+      resolve(undefined);
+    };
   });
   /** The record or core preview the conversation last asked for Markdown from. @type {string | null} */
   let markdownRevision = null;
@@ -5841,12 +6090,179 @@ export function mountPullPage(container, ctx, mb) {
   const inertReady = Promise.all([mb.ensureAsset("inert-html"), repositoryLinksReady])
     .then(() => window.MetabrowserInertHtml ?? null)
     .catch(() => null);
-  /** @type {{left: string, right: string, route?: string} | null} */
-  let diffFor = null;
-  /** @type {{cancelPending?: () => void, dispose?: () => void} | null} */
-  let diffHandle = null;
-  /** The diff tab the mounted diff was drawn for (`diffTab`): Docs narrows it. */
-  let diffShows = "";
+  /**
+   * 6 independent sibling sub-tab slots inside `body`, lazily created on first activation
+   * and suspended in-flow via `data-subtab-state="suspended"` so switching tabs preserves
+   * mounted DOM trees with 0 rebuild when `!slot.dirty`.
+   *
+   * @typedef {"guided" | "conversation" | "commits" | "docs" | "files" | "checks"} PullSubTabId
+   * @typedef {{
+   *   id: PullSubTabId,
+   *   host: HTMLElement,
+   *   mounted: boolean,
+   *   dirty: boolean,
+   *   suspended: boolean,
+   *   themeDirty: boolean,
+   *   renderedKey: string | null,
+   *   handle: { suspend?: () => void, resume?: () => void, dispose?: () => void } | null,
+   * }} PullSubTabSlot
+   */
+  /** @type {Map<PullSubTabId, PullSubTabSlot>} */
+  const subTabSlots = new Map();
+  /** @type {PullSubTabId | null} */
+  let activeSubTabId = null;
+
+  /** @param {Element} host @param {Node} node */
+  function hostContains(host, node) {
+    if (typeof host.contains === "function") {
+      return host.contains(node);
+    }
+    for (
+      let cur = node;
+      cur !== null && cur !== undefined;
+      cur = /** @type {Node} */ (cur.parentNode)
+    ) {
+      if (cur === host) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** @param {Element} host */
+  function refreshMathIn(host) {
+    if (
+      typeof host.querySelector === "function" &&
+      host.querySelector(".kpress-math-render") === null
+    ) {
+      return;
+    }
+    if (typeof mb.kpressInitMath === "function") {
+      void mb.kpressInitMath(host, { force: true });
+      return;
+    }
+    const kpressMath =
+      /** @type {{ kpressInitMath?: (el: Element, opts?: { force?: boolean }) => void }} */ (window)
+        .kpressInitMath;
+    if (typeof kpressMath === "function") {
+      kpressMath(host, { force: true });
+    }
+  }
+
+  /** @param {PullSubTabSlot} slot */
+  function refreshSubTabTheme(slot) {
+    for (const [element, entry] of [...textDiagrams.entries()]) {
+      if (hostContains(slot.host, element)) {
+        drawTextDiagrams(element, entry.article);
+      }
+    }
+    refreshMathIn(slot.host);
+  }
+
+  /** @param {string} tab @returns {PullSubTabId} */
+  function subTabIdFor(tab) {
+    if (
+      tab === "guided" ||
+      tab === "commits" ||
+      tab === "docs" ||
+      tab === "files" ||
+      tab === "checks"
+    ) {
+      return tab;
+    }
+    return "conversation";
+  }
+
+  /** @returns {PullSubTabSlot | null} */
+  function activeSubTabSlot() {
+    return activeSubTabId === null ? null : (subTabSlots.get(activeSubTabId) ?? null);
+  }
+
+  /** @param {PullSubTabId} id @returns {PullSubTabSlot} */
+  function ensureSubTabSlot(id) {
+    let slot = subTabSlots.get(id);
+    if (slot !== undefined) {
+      if (slot.host.parentNode !== body) {
+        body.append(slot.host);
+      }
+      return slot;
+    }
+    const host = h("div", {
+      class: "github-pull-subtab",
+      "data-subtab": id,
+      "data-subtab-state": "suspended",
+    });
+    setSubTabHostState(host, "suspended");
+    body.append(host);
+    slot = {
+      id,
+      host,
+      mounted: false,
+      dirty: true,
+      suspended: false,
+      themeDirty: false,
+      renderedKey: null,
+      handle: null,
+    };
+    subTabSlots.set(id, slot);
+    return slot;
+  }
+
+  /**
+   * Separate `docs` and `files` diff state so switching Docs ↔ Changes preserves BOTH
+   * mounted diff DOM trees without singleton handle collisions.
+   *
+   * @typedef {{
+   *   for: (ShownComparison & {branch?: {ref: string | null} | null}) | null,
+   *   handle: {
+   *     cancelPending?: () => void,
+   *     dispose?: () => void,
+   *     suspend?: () => void,
+   *     resume?: () => void,
+   *     scrollToFile?: (path: string) => import("../diff/diff-view.js").FileJump,
+   *     fileForPath?: (path: string) => import("../diff/diff-view.js").FileLookup,
+   *     currentFile?: () => Extract<import("../diff/diff-view.js").FileLookup, {kind: "file"}> | null,
+   *     pathForSection?: (section: Element) => string | null,
+   *     sectionForPath?: (path: string) => Element | null,
+   *     onCurrentFile?: (listener: (file: Extract<import("../diff/diff-view.js").FileLookup, {kind: "file"}> | null) => void) => () => void,
+   *   } | null,
+   *   host: HTMLElement | null,
+   *   mounted: Promise<void>,
+   *   claim: number,
+   *   renderAbort: AbortController | null,
+   * }} DiffSlotState
+   */
+  /** @type {{ docs: DiffSlotState, files: DiffSlotState }} */
+  const diffSlots = {
+    docs: {
+      for: null,
+      handle: null,
+      host: null,
+      mounted: Promise.resolve(),
+      claim: 0,
+      renderAbort: null,
+    },
+    files: {
+      for: null,
+      handle: null,
+      host: null,
+      mounted: Promise.resolve(),
+      claim: 0,
+      renderAbort: null,
+    },
+  };
+
+  /** @returns {DiffSlotState | null} */
+  function activeDiffSlot() {
+    if (activeSubTabId === "docs") {
+      return diffSlots.docs;
+    }
+    if (activeSubTabId === "files") {
+      return diffSlots.files;
+    }
+    return null;
+  }
+
   /** The comparison asked whether it changes a document (`askDocs`), and what it said. */
   let docsFor = "";
   /** @type {boolean | null} */
@@ -5860,8 +6276,6 @@ export function mountPullPage(container, ctx, mb) {
    * @type {Array<string> | null}
    */
   let diffTypes = null;
-  /** @type {HTMLElement | null} */
-  let diffHost = null;
   /** @type {Set<(file: Extract<import("../diff/diff-view.js").FileLookup, {kind: "file"}> | null) => void>} */
   const currentFileListeners = new Set();
   /** @type {(() => void) | null} */
@@ -5889,27 +6303,26 @@ export function mountPullPage(container, ctx, mb) {
    * paint first, so that read does not force their layout into the mounting task. The
    * page's explicit currentFile/onCurrentFile calls retain their immediate snapshot.
    *
+   * @param {"docs" | "files"} which
    * @param {HTMLElement} host
-   * @param {{dispose?: () => void} | null} handle
+   * @param {DiffSlotState["handle"]} handle
    */
-  function watchCurrentFileAfterPaint(host, handle) {
+  function watchCurrentFileAfterPaint(which, host, handle) {
     cancelCurrentFileBridge();
     const generation = currentFileGeneration;
     const owns = () =>
       generation === currentFileGeneration &&
+      !pageSuspended &&
       !listening.signal.aborted &&
-      diffHost === host &&
-      diffHandle === handle;
+      activeSubTabId === which &&
+      diffSlots[which].host === host &&
+      diffSlots[which].handle === handle;
     const subscribe = () => {
       if (!owns()) {
         return;
       }
-      const reporting =
-        /** @type {{onCurrentFile?: (listener: (file: Extract<import("../diff/diff-view.js").FileLookup, {kind: "file"}> | null) => void) => () => void} | null} */ (
-          handle
-        );
       const unwatch =
-        reporting?.onCurrentFile?.((file) => {
+        handle?.onCurrentFile?.((file) => {
           if (owns()) {
             reportCurrentFile(file);
           }
@@ -5959,11 +6372,10 @@ export function mountPullPage(container, ctx, mb) {
   }
   /** The mounted diff's answer, without asking it to render anything. */
   function currentDiffFile() {
-    const current =
-      /** @type {{currentFile?: () => Extract<import("../diff/diff-view.js").FileLookup, {kind: "file"}> | null} | null} */ (
-        diffHandle
-      );
-    return current?.currentFile?.() ?? null;
+    if (pageSuspended) {
+      return null;
+    }
+    return activeDiffSlot()?.handle?.currentFile?.() ?? null;
   }
   const pane = /** @type {HTMLElement | null} */ (container.closest("[data-kpress-viewport]"));
   // Rooted in the pane that scrolls, which the shell marks. With no root the root is the
@@ -6399,7 +6811,7 @@ export function mountPullPage(container, ctx, mb) {
    * long as its text's section: a section kept across polls and tabs keeps its drawings live,
    * one the conversation drops ends them (`paintConversation`), and so does the page's end.
    *
-   * @type {Map<Element, {dispose(): void}>}
+   * @type {Map<Element, {article: HTMLElement, suspend(): void, resume(): void, dispose(): void}>}
    */
   const textDiagrams = new Map();
 
@@ -6433,12 +6845,22 @@ export function mountPullPage(container, ctx, mb) {
     if (article.querySelector(TEXT_DIAGRAM) === null) {
       return;
     }
-    let disposed = false;
-    /** @type {{dispose(): void} | null} */
+    let diagramDisposed = false;
+    let diagramSuspended = pageSuspended;
+    /** @type {{suspend?: () => void, resume?: () => void, dispose(): void} | null} */
     let drawn = null;
     textDiagrams.set(element, {
+      article,
+      suspend() {
+        diagramSuspended = true;
+        drawn?.suspend?.();
+      },
+      resume() {
+        diagramSuspended = false;
+        drawn?.resume?.();
+      },
       dispose() {
-        disposed = true;
+        diagramDisposed = true;
         drawn?.dispose();
         drawn = null;
       },
@@ -6446,8 +6868,11 @@ export function mountPullPage(container, ctx, mb) {
     void mb.plugins
       .load("markdown")
       .then((markdown) => {
-        if (!disposed && !listening.signal.aborted) {
+        if (!diagramDisposed && !listening.signal.aborted) {
           drawn = markdown.drawDiagrams(article, { isolated: true });
+          if (diagramSuspended) {
+            drawn?.suspend?.();
+          }
         }
       })
       .catch((error) => {
@@ -6762,12 +7187,16 @@ export function mountPullPage(container, ctx, mb) {
     /** @type {{number: number, tab: string}} */
     const route = { number, tab: id };
     const link = pageLink(route, "tab-btn", [label]);
+    link.setAttribute("role", "tab");
+    link.addEventListener("pointerdown", () => warmup?.pauseForNavigation?.("pull-tab"), {
+      passive: true,
+      signal: listening.signal,
+    });
     if (id === "guided") {
       link.classList.add("github-pull-guide-tab");
     } else {
       tabBar.append(link);
     }
-    link.setAttribute("role", "tab");
     return { id, link, route };
   });
   /** The links' keys, from `attachTabKeys` once the page can end them. @type {MetabrowserPublicPluginShortcutHandle[]} */
@@ -6826,16 +7255,16 @@ export function mountPullPage(container, ctx, mb) {
           stackMemberState(stackIdentity?.source ?? null, target, number, stackPullState),
         author: () => stackPullAuthor,
         identity: stackMemberIdentity(mb),
-        ...(stackReadiness === null
+        ...(typeof mb.whenIdle !== "function"
           ? {}
           : {
               readiness: (target) =>
                 target === number
                   ? stackPullReadiness
-                  : stackReadiness.readiness(
+                  : (stackReadiness?.readiness(
                       memberReadinessRow(target),
                       stackIdentity?.source ?? null,
-                    ),
+                    ) ?? null),
             }),
         onOpen() {
           // The other members' readiness as it is now, each a minute old read again.
@@ -6854,14 +7283,15 @@ export function mountPullPage(container, ctx, mb) {
       stackMenus.set(stack.number, menu);
       return menu.element;
     });
-    const slot = nodes.length === 0 ? [stackStrut] : nodes;
+    const hasStacks = nodes.length > 0;
+    stackColumn.hidden = !hasStacks;
     if (
-      slot.length !== stackColumn.children.length ||
-      slot.some((node, at) => node !== stackColumn.children[at])
+      nodes.length !== stackColumn.children.length ||
+      nodes.some((node, at) => node !== stackColumn.children[at])
     ) {
       const focused = document.activeElement;
       const restore = focused instanceof HTMLElement && stackColumn.contains(focused);
-      stackColumn.replaceChildren(...slot);
+      stackColumn.replaceChildren(...nodes);
       if (restore && focused.isConnected) {
         focused.focus({ preventScroll: true });
       }
@@ -6874,6 +7304,7 @@ export function mountPullPage(container, ctx, mb) {
   function currentStack() {
     if (
       !active ||
+      pageSuspended ||
       listening.signal.aborted ||
       shown === null ||
       shown.pull === null ||
@@ -6932,12 +7363,9 @@ export function mountPullPage(container, ctx, mb) {
    * The readiness slot's badge (`readinessBadge`): a link to the Checks tab, which the Merge
    * status section opens, named by the server's label and auto-merge's sentence while it is
    * on, its tooltip the requirements that are not met. Kept across paints while what it says
-   * is the same. Answers whether there is one to show.
-   *
-   * The link holds the verdict's glyph too (`readinessIcon`), hidden from assistive
-   * technology, which a narrow row of ages shows in the badge's place
-   * (github/styles.css, `@container github-pull-opened`): the link's own name says the
-   * label in either form, so the two read alike.
+   * is the same. Because it sits on the unified wrapping badges & labels row (Tier 3), it
+   * always shows its full legible badge rather than collapsing to an unlabeled icon.
+   * Answers whether there is one to show.
    *
    * @param {ReadinessModel | null} readiness
    */
@@ -6950,7 +7378,6 @@ export function mountPullPage(container, ctx, mb) {
       headerPart("readiness", [verdict, tone, label, name, tip], () => {
         const link = pageLink({ number, tab: "checks" }, "github-pull-readiness-link", [
           readinessBadge({ verdict, tone, label }) ?? label,
-          readinessIcon({ verdict, tone, label }, { named: false }) ?? "",
         ]);
         link.setAttribute("aria-label", name);
         if (tip !== null) {
@@ -6963,19 +7390,20 @@ export function mountPullPage(container, ctx, mb) {
     return true;
   }
 
-  /** Keep stack disclosure and focus connected while ages and record details repaint.
+  /** Paint Tier 2 author sentence, Tier 3 state badge, and Tier 4 branches + Browse code.
    * @param {NonNullable<PullModel["pull"]>} pull
+   * @param {HTMLElement[]} openedNodes
+   * @param {HTMLElement | null} browseNode
    */
-  function paintStateRow(pull) {
+  function paintStateRows(pull, openedNodes, browseNode) {
     stateRow.hidden = false;
     placeChildren(stateSlot, [
       headerPart("badge", [pull.state, pull.stateLabel], () =>
         stateBadge(pull.state, pull.stateLabel),
       ),
     ]);
-    // A narrow row gives way in its sentence first: the action is cut short before the
-    // author is (styles.css, "One line"). The branches have the line below to themselves.
     const actor = pull.actor;
+    statePrimary.hidden = false;
     stateDetails.hidden = false;
     placeChildren(
       stateDetails,
@@ -6990,53 +7418,54 @@ export function mountPullPage(container, ctx, mb) {
         ),
       ),
     );
-    placeChildren(branchesRow, [
-      headerPart(
-        "branches",
-        [
-          pull.headRef,
-          pull.head,
-          pull.headRepository,
-          pull.headSha,
-          pull.baseRef,
-          pull.base,
-          pull.baseRepository,
-        ],
-        () => {
-          const sameRepository =
-            pull.headRepository !== null && pull.headRepository === pull.baseRepository;
-          const snapshot =
-            !sameRepository && mb.sourceKind() === "git_revision" ? pull.headSha : "";
-          const headRef = sameRepository
-            ? `refs/remotes/origin/${pull.headRef}`
-            : snapshot
-              ? `refs/pull/${pull.number}/head`
-              : undefined;
-          const baseRef = `refs/remotes/origin/${pull.baseRef}`;
-          return mb.mergeRefs(
-            {
-              name: pull.headRef,
-              label: pull.head,
-              repository: pull.headRepository,
-              ref: headRef,
-              snapshot: snapshot || undefined,
-            },
-            {
-              name: pull.baseRef,
-              label: pull.base,
-              repository: pull.baseRepository,
-              ref: baseRef,
-            },
-            { kind: "remote", size: "standard" },
-          );
-        },
-      ),
-    ]);
-    return stateRow;
+    placeChildren(statePrimary, [stateDetails, ...openedNodes]);
+    placeChildren(stateRow, [meta.lead, metaStrut]);
+    const mergeNode = headerPart(
+      "branches",
+      [
+        pull.headRef,
+        pull.head,
+        pull.headRepository,
+        pull.headSha,
+        pull.baseRef,
+        pull.base,
+        pull.baseRepository,
+      ],
+      () => {
+        const sameRepository =
+          pull.headRepository !== null && pull.headRepository === pull.baseRepository;
+        const snapshot = !sameRepository && mb.sourceKind() === "git_revision" ? pull.headSha : "";
+        const headRef = sameRepository
+          ? `refs/remotes/origin/${pull.headRef}`
+          : snapshot
+            ? `refs/pull/${pull.number}/head`
+            : undefined;
+        const baseRef = `refs/remotes/origin/${pull.baseRef}`;
+        return mb.mergeRefs(
+          {
+            name: pull.headRef,
+            label: pull.head,
+            repository: pull.headRepository,
+            ref: headRef,
+            snapshot: snapshot || undefined,
+          },
+          {
+            name: pull.baseRef,
+            label: pull.base,
+            repository: pull.baseRepository,
+            ref: baseRef,
+          },
+          { kind: "remote", size: "standard" },
+        );
+      },
+    );
+    placeChildren(branchesRow, [mergeNode, ...(browseNode === null ? [] : [browseNode])]);
   }
 
   /**
-   * Breathe the progress text while a refresh of what is shown runs or is due.
+   * Breathe the existing factual age line while a refresh of what is shown runs or is due,
+   * or mount the delayed neutral spinner in the note slot when a core preview has no
+   * full-record age yet.
    *
    * @param {PullModel | null} model
    */
@@ -7044,14 +7473,24 @@ export function mountPullPage(container, ctx, mb) {
     const busy =
       model !== null &&
       model.pull !== null &&
-      model.freshness === REFRESH_PROGRESS &&
+      model.refreshingProgress === true &&
       model.failureHold !== true;
-    meta.line.classList.toggle("mb-refreshing", busy);
-    // Busy belongs to the progress text; the header controls stay usable.
-    if (busy) {
+    const hasAge = busy && model.freshness !== null;
+    meta.line.classList.toggle("mb-refreshing", hasAge);
+    // Busy belongs to the breathing age line; the header controls stay usable.
+    if (hasAge) {
       meta.line.setAttribute("aria-busy", "true");
     } else {
       meta.line.removeAttribute("aria-busy");
+    }
+    if (busy && !hasAge) {
+      meta.note.hidden = false;
+      meta.sep.hidden = false;
+      if (refreshProgress.parentNode !== meta.note) {
+        meta.note.append(refreshProgress);
+      }
+    } else {
+      refreshProgress.remove();
     }
   }
 
@@ -7065,7 +7504,12 @@ export function mountPullPage(container, ctx, mb) {
     if (listening.signal.aborted || shown?.canRefresh !== true) {
       return;
     }
-    const displayed = diffTab(shown.tab) ? diffFor : null;
+    const displayed =
+      shown.tab === "docs"
+        ? diffSlots.docs.for
+        : shown.tab === "files"
+          ? diffSlots.files.for
+          : null;
     filesRefresh = displayed;
     await controller.requestRefresh(
       displayed === null ? undefined : { base: displayed.left, head: displayed.right },
@@ -7236,44 +7680,50 @@ export function mountPullPage(container, ctx, mb) {
         highlightShownChange(title);
       }
       const root = mb.navigation.href({ path: "" });
-      // The row's ages are told again below when it is kept; which of them it shows is
-      // among its inputs.
+      const convTab = routeForTab("", pull.text);
+      const convHref = `/pull/${pull.number}${convTab ? `/${convTab}` : ""}#conversation`;
+      // Tier 2 ages: told again in place below when kept; which ages show is among its inputs.
+      // Comments live on their own dark-font row (`commentsRow`) above commits/size (`mb-2zzb`),
+      // and Browse code lives on Tier 4 (`branchesRow`), each memoized on its own.
       const opened = headerPart(
         "opened",
-        [
-          pull.created,
-          pull.updated,
-          closedAt,
-          pull.closedLabel,
-          repeatsOpened,
-          repeatsClosed,
-          model.browse,
-          root,
-        ],
-        () => {
-          const browse = model.browse === null ? null : browseControl(model.browse);
-          // The ages give way first, cut short at their end, and the links after them stay
-          // whole: cut at the row's end, the row lost Browse code before any age (B4 of
-          // review B on #506).
-          const row = agesLine(
-            [
-              "Opened ",
-              age(pull.created, repeatsOpened ? also : null),
-              ...(repeatsClosed || repeatsOpened ? [] : [" · updated ", age(pull.updated)]),
-              ...(closedAt === null
-                ? []
-                : [` · ${pull.closedLabel} `, age(closedAt, repeatsClosed ? also : null)]),
-            ],
-            browse === null ? [] : [" · ", browse],
-          );
-          return { row, browse };
-        },
+        [pull.created, pull.updated, closedAt, pull.closedLabel, repeatsOpened, repeatsClosed],
+        () =>
+          agesLine([
+            " · Opened ",
+            age(pull.created, repeatsOpened ? also : null),
+            ...(repeatsClosed || repeatsOpened ? [] : [" · updated ", age(pull.updated)]),
+            ...(closedAt === null
+              ? []
+              : [` · ${pull.closedLabel} `, age(closedAt, repeatsClosed ? also : null)]),
+          ]),
       );
-      retellAges(mb, opened.row);
-      if (opened.browse !== null) {
+      for (const node of opened) {
+        retellAges(mb, node);
+      }
+      const commentLink = headerPart(
+        "comments",
+        [model.commentsCount, model.commentBreakdown, convHref],
+        () =>
+          createDetailCommentAnchor(model.commentsCount, {
+            doc: document,
+            mb,
+            href: convHref,
+            breakdown: model.commentBreakdown,
+            onActivate: jumpToConversation,
+            signal: listening.signal,
+          }),
+      );
+      placeChildren(commentsRow, [commentLink]);
+      const browseSpec = model.browse;
+      const browse =
+        browseSpec === null
+          ? null
+          : headerPart("browse", [browseSpec, root], () => browseControl(browseSpec));
+      if (browse !== null) {
         const href = mb.navigation.treeHref?.("pull", String(number));
         numbered.set("browse", {
-          element: opened.browse,
+          element: browse,
           run: href
             ? () => window.location.assign(href)
             : model.browse?.kind === "link"
@@ -7281,31 +7731,22 @@ export function mountPullPage(container, ctx, mb) {
               : () => controller.browseCode(root),
         });
       }
-      placeChildren(openedRow, [
+      paintStateRows(pull, opened, browse);
+      const labelNodes = headerPart("labels", pull.labels, () =>
+        pull.labels.map((label) => labelChip(label)),
+      );
+      // Tier 3: unified wrapping row of state badge, readiness badge (when open), and all
+      // GitHub labels. Always present on a loaded pull request so unlabelled PRs keep zero CLS.
+      placeChildren(labelList, [
         stateSlot,
         ...(paintReadiness(model.readiness) ? [readinessSlot] : []),
-        opened.row,
-        stackColumn,
+        ...labelNodes,
       ]);
-      placeChildren(titleRow, [title, counterpartSlot]);
-      children.push(titleRow, openedRow);
-      // The labels sit right below the status/ages row (`[ Open ]`, mb-fj2i) and take no
-      // row or gap if absent. They come with the record or core, so the row is decided
-      // with the record's first paint; a label's color and tooltip, which the repository's
-      // set may bring later, change no chip's box.
-      if (pull.labels.length > 0) {
-        placeChildren(
-          labelList,
-          headerPart("labels", pull.labels, () => pull.labels.map((label) => labelChip(label))),
-        );
-        children.push(labelsRow);
-        if (changes.has("labels")) {
-          highlightShownChange(labelsRow);
-        }
-      }
-      children.push(paintStateRow(pull), branchesRow);
+      placeChildren(titleRow, [title, stackColumn, counterpartSlot]);
+      children.push(titleRow, stateRow, labelsRow, branchesRow);
       for (const [name, node] of /** @type {[string, HTMLElement][]} */ ([
         ["state", stateRow],
+        ["labels", labelsRow],
         ["branches", branchesRow],
         ["readiness", readinessSlot],
       ])) {
@@ -7327,30 +7768,24 @@ export function mountPullPage(container, ctx, mb) {
               ])
             : pullTitle(seed.state, seed.title, model.number).heading,
         ),
+        stackColumn,
         counterpartSlot,
       ]);
       children.push(titleRow);
-      // While the record is on its way the header keeps the rows it will have, empty, at
-      // their heights, and its title the Pulls tab's row's or two lines held (`coldSeed`,
-      // `holdColdPage`), so the record lands without moving the tab bar. The labels row is
-      // among them while the labels are unknown, so a record with labels lands moving
-      // nothing; one with none takes the row and its gap away in the paint that lands it,
-      // the one paint that changes the header and the body together (mb-2u08).
+      // While the record is on its way the header keeps all rows it will have, empty, at
+      // their heights, so both labelled and unlabelled pull requests land with zero shift.
       if (model.status !== "unavailable") {
         placeChildren(stateSlot, []);
-        // No sentence yet, so the note, the page's word on the record, leads the row alone.
+        placeChildren(readinessSlot, []);
         placeChildren(stateDetails, []);
         stateDetails.hidden = true;
+        statePrimary.hidden = true;
+        placeChildren(statePrimary, [stateDetails]);
+        placeChildren(stateRow, [meta.lead, metaStrut]);
+        placeChildren(labelList, [stateSlot]);
         placeChildren(branchesRow, []);
-        placeChildren(openedRow, [
-          stateSlot,
-          headerPart("opened placeholder", null, () =>
-            h("div", { class: "github-pull-quiet inline-text-anchor" }, ["\u00a0"]),
-          ),
-          stackColumn,
-        ]);
-        placeChildren(labelList, []);
-        children.push(openedRow, labelsRow, stateRow, branchesRow);
+        placeChildren(commentsRow, []);
+        children.push(stateRow, labelsRow, branchesRow);
       }
     }
     // Tier 1: when a cached pull request is already visible, ambient connectivity failures
@@ -7483,7 +7918,6 @@ export function mountPullPage(container, ctx, mb) {
       ending.push(held.offer);
     }
     const end = headerPart("status end", null, () => statusLine.end());
-    const agesRow = children.includes(openedRow);
     placeChildren(end, ending);
     const resetFailed = message === savedDataCopy().failed;
     /** @type {Element[]} */
@@ -7523,45 +7957,20 @@ export function mountPullPage(container, ctx, mb) {
     }
     placeChildren(status, [...statusText, end]);
     // The line is there only while it has something to say, from what this paint put on it:
-    // the note says the rest. With no row of ages it holds the page’s message, so it is
+    // the note says the rest. With no metadata row it holds the page’s message, so it is
     // there.
-    status.hidden = agesRow && statusText.length === 0 && ending.length === 0;
+    status.hidden = noteRow && statusText.length === 0 && ending.length === 0;
     children.push(status);
     if (pull !== null || model.status !== "unavailable") {
-      children.push(sizeRow, summaryRow);
+      children.push(commentsRow, sizeRow, summaryRow);
     }
     paintSummaryWait(model);
     placeChildren(header, children);
     followCounterpart();
-    if (model.pull !== null) {
-      const pull = model.pull;
-      const subtitle = pull.head && pull.base ? `${pull.head} → ${pull.base}` : null;
-      if (sticky === null) {
-        sticky = stickyHeaderBar({
-          headerEl: header,
-          paneEl: pane,
-          stateIcon: pullStateIcon(pull.state, { named: false }),
-          titleNodes: mb.titleNodes(pull.title),
-          number: pull.number,
-          subtitle,
-          signal: listening.signal,
-        });
-        stickySlot.replaceChildren(sticky.element);
-      } else {
-        sticky.update({
-          stateIcon: pullStateIcon(pull.state, { named: false }),
-          titleNodes: mb.titleNodes(pull.title),
-          number: pull.number,
-          subtitle,
-        });
-      }
-    }
     if (model.pull === null && model.status === "unavailable") {
       tabColumn.remove();
     } else {
-      const convCount = model.corePreview
-        ? null
-        : model.timeline.length + model.reviewComments.length;
+      const convCount = model.corePreview ? null : model.commentsCount;
       const checksCount = model.checks ? model.checks.items.length : null;
       const tabCounts = /** @type {Record<string, number | null>} */ ({
         "": convCount && convCount > 0 ? convCount : null,
@@ -7616,7 +8025,9 @@ export function mountPullPage(container, ctx, mb) {
     if (live.textContent !== said) {
       live.textContent = said;
     }
-    numberHeaderControls(mb.shortcuts, headerNumbers, numbered, listening.signal);
+    if (!pageSuspended && !sessionAbort.signal.aborted) {
+      numberHeaderControls(mb.shortcuts, headerNumbers, numbered, sessionAbort.signal);
+    }
   }
 
   /**
@@ -7742,7 +8153,7 @@ export function mountPullPage(container, ctx, mb) {
     const hashIdx = safe.indexOf("#");
     if (hashIdx >= 0 && safe.slice(0, hashIdx) === window.location.pathname) {
       window.history?.pushState?.(window.history.state, "", safe);
-      scrollToCommentFragment(body, mb, listening.signal);
+      scrollToCommentFragment(body, mb, sessionAbort.signal);
       return;
     }
     if (typeof mb.navigation?.openRoute === "function") {
@@ -7870,6 +8281,7 @@ export function mountPullPage(container, ctx, mb) {
       return row ? { key, row } : null;
     };
     if (!discussion.fresh) {
+      const convHost = ensureSubTabSlot("conversation").host;
       for (const [idx, event] of projection.events.entries()) {
         if (event.kind === "comment" || event.kind === "review") {
           continue;
@@ -7878,9 +8290,9 @@ export function mountPullPage(container, ctx, mb) {
         if (built !== null) {
           const prevNode = previousInserts.get(built.key);
           if (prevNode === undefined) {
-            body.append(built.row);
+            convHost.append(built.row);
           } else if (prevNode !== built.row) {
-            body.insertBefore(built.row, prevNode);
+            convHost.insertBefore(built.row, prevNode);
             prevNode.remove();
           }
           inserts.set(built.key, built.row);
@@ -7891,7 +8303,7 @@ export function mountPullPage(container, ctx, mb) {
           previousInserts.get("partial") ??
           h("p", { class: "github-pull-quiet" }, ["Some commits may be missing."]);
         if (!previousInserts.has("partial")) {
-          body.append(note);
+          convHost.append(note);
         }
         inserts.set("partial", note);
       }
@@ -7905,6 +8317,7 @@ export function mountPullPage(container, ctx, mb) {
       }
       return;
     }
+    const convHost = ensureSubTabSlot("conversation").host;
     const unmatched = new Map(cards);
     /** @type {HTMLElement[]} */
     const ordered = [];
@@ -7946,7 +8359,7 @@ export function mountPullPage(container, ctx, mb) {
     for (let index = focused - 1; index >= 0; index -= 1) {
       const node = ordered[index];
       if (next.previousElementSibling !== node) {
-        body.insertBefore(node, next);
+        convHost.insertBefore(node, next);
       }
       next = node;
     }
@@ -7954,7 +8367,7 @@ export function mountPullPage(container, ctx, mb) {
     for (let index = focused + 1; index < ordered.length; index += 1) {
       const node = ordered[index];
       if (previous.nextElementSibling !== node) {
-        body.insertBefore(node, previous.nextElementSibling);
+        convHost.insertBefore(node, previous.nextElementSibling);
       }
       previous = node;
     }
@@ -8095,7 +8508,7 @@ export function mountPullPage(container, ctx, mb) {
             if (isPlainClick(event)) {
               event.preventDefault();
               window.history?.replaceState?.(window.history.state, "", `#${anchorId}`);
-              scrollToCommentFragment(body, mb, listening.signal);
+              scrollToCommentFragment(body, mb, sessionAbort.signal);
             }
           });
           head.append(link);
@@ -8174,6 +8587,7 @@ export function mountPullPage(container, ctx, mb) {
     }
     sections = next;
 
+    const convHost = ensureSubTabSlot("conversation").host;
     const before = discussion;
     const inserts = model.corePreview ? new Map() : (before?.inserts ?? new Map());
     const rows = new Set(inserts.values());
@@ -8181,16 +8595,15 @@ export function mountPullPage(container, ctx, mb) {
       retellAges(mb, row);
     }
     const placed = new Set(order);
-    const cover = firstPaint?.cover ?? null;
-    // The body holds only these sections and commit rows, all elements, and the loading
-    // blocks a held first paint keeps over them.
-    for (const child of [...body.childNodes]) {
+    // The conversation slot holds only its sections and commit rows (any held first-paint
+    // loading cover sits directly in `body` as a sibling of `.github-pull-subtab`).
+    for (const child of [...convHost.childNodes]) {
       const node = /** @type {HTMLElement} */ (child);
-      if (!placed.has(node) && !rows.has(node) && node !== cover) {
+      if (!placed.has(node) && !rows.has(node)) {
         node.remove();
       }
     }
-    let cursor = body.firstChild;
+    let cursor = convHost.firstChild;
     for (const node of order) {
       while (cursor !== null && cursor !== node && rows.has(/** @type {HTMLElement} */ (cursor))) {
         cursor = cursor.nextSibling;
@@ -8198,7 +8611,7 @@ export function mountPullPage(container, ctx, mb) {
       if (cursor === node) {
         cursor = cursor.nextSibling;
       } else {
-        body.insertBefore(node, cursor);
+        convHost.insertBefore(node, cursor);
       }
     }
     const sameCards =
@@ -8223,7 +8636,7 @@ export function mountPullPage(container, ctx, mb) {
     });
     askForTexts(textElements);
     paintMetadataRail(model);
-    scrollToCommentFragment(body, mb, listening.signal);
+    scrollToCommentFragment(convHost, mb, sessionAbort.signal);
   }
 
   /** @param {PullModel} model @param {ReturnType<typeof livePullChanges>} changes */
@@ -8380,9 +8793,7 @@ export function mountPullPage(container, ctx, mb) {
       if (summary.listing === true) {
         // The server counted the head's checks and has not listed them yet: the page's own
         // read lists them, and the counts and the verdict above stand meanwhile.
-        checksSection.append(
-          h("p", { class: "github-pull-quiet mb-refreshing-muted" }, [CHECKS_BEING_LISTED]),
-        );
+        checksSection.append(checksListingPending);
       }
       checkRows = summary.items.map((item) =>
         h("li", {}, [
@@ -8419,7 +8830,7 @@ export function mountPullPage(container, ctx, mb) {
           : h("p", { class: "github-pull-quiet" }, ["Checks and statuses have not been fetched."]),
       );
     }
-    body.replaceChildren(
+    ensureSubTabSlot("checks").host.replaceChildren(
       ...(model.readiness === null ? [] : [mergeStatus(model, model.readiness, checkRows)]),
       checksSection,
       ...model.checkNotes.map((note) => notice("warning", [note])),
@@ -8526,89 +8937,123 @@ export function mountPullPage(container, ctx, mb) {
   /** Whether the keeper holds the place of a diff the one mounting replaces. */
   let keptThrough = false;
 
-  function disposeDiff() {
-    cancelCurrentFileBridge();
-    unwatchCurrentFile?.();
-    unwatchCurrentFile = null;
-    diffHandle?.dispose?.();
-    diffHandle = null;
-    diffHost = null;
-    diffFor = null;
-    diffShows = "";
-    reportCurrentFile(null);
+  /** @param {"docs" | "files"} which */
+  function disposeDiffSlot(which) {
+    if (activeSubTabId === which) {
+      cancelCurrentFileBridge();
+      unwatchCurrentFile?.();
+      unwatchCurrentFile = null;
+      reportCurrentFile(null);
+    }
+    const slot = diffSlots[which];
+    slot.claim += 1;
+    slot.renderAbort?.abort();
+    slot.renderAbort = null;
+    slot.handle?.dispose?.();
+    slot.handle = null;
+    slot.host = null;
+    slot.for = null;
+    const sub = subTabSlots.get(which);
+    if (sub !== undefined) {
+      sub.handle = null;
+      sub.mounted = false;
+      sub.dirty = true;
+      sub.suspended = false;
+      sub.themeDirty = false;
+      sub.renderedKey = null;
+      sub.host.replaceChildren();
+    }
   }
 
-  const prefetch = createComparisonPrefetch({
-    // The diff plugin spells the address, so the request `mountDiff` would make is this
-    // one, byte for byte, and the browser's cache answers a Back from it.
-    load: diffComparisonLoader(mb),
-    warm(comparison) {
-      // The shared changed-files tree every diff draws its paths and summary with, so Changes
-      // never waits for it after its comparison (docs/dev-workflow.md, Asset Loading Tiers).
-      void mb.loadChangedFilesTree().catch(() => {});
-      // The diff's own on-demand modules too, the View file controls and the File type
-      // filter, which its render otherwise imports and awaits after the key opens Changes.
-      mb.ensureKindAssets("diff").then(
-        () => {
-          const view = /** @type {{preloadChanges?: (comparison: object) => void} | null} */ (
-            mb.getRegisteredView("diff", "diff")
-          );
-          view?.preloadChanges?.({
-            left: comparison.left,
-            right: comparison.right,
-            base_policy: "merge_base",
-            branch: /** @type {{branch?: object | null}} */ (comparison).branch ?? null,
-          });
-        },
-        () => {},
-      );
-    },
-    // What it read is the page's Diff summary too, on every tab (mb-pb35); a read on its way
-    // holds the summary's placeholder, and one that failed leaves its row empty (mb-onr2). A
-    // comparison the document keeps is handed over in the paint that shows its record, so the
-    // summary is drawn in that paint once the diff's view is registered, as it is after any
-    // first read (mb-neg9). Its first screen's Markdown is this page's own to ask for, once it
-    // is idle. The files it changes are what a text's links to them open (`learnChangedPaths`).
-    reading: (comparison) => summaryReading(comparison),
-    loaded(comparison, payload) {
-      learnChangedPaths(comparison, payload);
-      if (mb.getRegisteredView("diff", "diff")) {
-        showSummary(comparison, payload);
-        askMarkdown(comparison, payload);
-      } else {
-        void mb.ensureKindAssets("diff").then(
-          () => {
-            showSummary(comparison, payload);
-            askMarkdown(comparison, payload);
-          },
-          () => summaryUnavailable(comparison),
-        );
-      }
-    },
-    failed: (comparison) => summaryUnavailable(comparison),
-    schedule: (callback) => mb.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
-    cancel: (cancel) => /** @type {() => void} */ (cancel)(),
-    isVisible: () => document.visibilityState === "visible",
-  });
+  function disposeAllDiffs() {
+    disposeDiffSlot("docs");
+    disposeDiffSlot("files");
+  }
 
-  // Docs reads the comparison narrowed to its documents (`DOCS_GROUP`), another answer at
-  // another address, kept in the document's keep under its own key. It is read once the
-  // page knows the comparison changes a document, while the reader is on another tab, so
-  // Docs is drawn from it at once, as Changes is from the whole comparison, and so is its
-  // first screen's Markdown, asked for in the view Docs opens a document in. It is not the
-  // page's Diff summary, which is the whole comparison's, so it reports nothing more.
-  const docsPrefetch = createComparisonPrefetch({
-    load: diffComparisonLoader(mb),
-    warm() {
-      void mb.ensureKindAssets("diff").catch(() => {});
-    },
-    loaded(comparison, payload) {
-      askMarkdown(comparison, payload, "prefer-full");
-    },
-    schedule: (callback) => mb.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
-    cancel: (cancel) => /** @type {() => void} */ (cancel)(),
-    isVisible: () => document.visibilityState === "visible",
-  });
+  function makePrefetch() {
+    return createComparisonPrefetch({
+      // The diff plugin spells the address, so the request `mountDiff` would make is this
+      // one, byte for byte, and the browser's cache answers a Back from it.
+      load: diffComparisonLoader(mb),
+      warm(comparison) {
+        // The shared changed-files tree every diff draws its paths and summary with, so Changes
+        // never waits for it after its comparison (docs/dev-workflow.md, Asset Loading Tiers).
+        void mb.loadChangedFilesTree().catch(() => {});
+        // The diff's own on-demand modules too, the View file controls and the File type
+        // filter, which its render otherwise imports and awaits after the key opens Changes.
+        mb.ensureKindAssets("diff").then(
+          () => {
+            const view = /** @type {{preloadChanges?: (comparison: object) => void} | null} */ (
+              mb.getRegisteredView("diff", "diff")
+            );
+            view?.preloadChanges?.({
+              left: comparison.left,
+              right: comparison.right,
+              base_policy: "merge_base",
+              branch: /** @type {{branch?: object | null}} */ (comparison).branch ?? null,
+            });
+          },
+          () => {},
+        );
+      },
+      // What it read is the page's Diff summary too, on every tab (mb-pb35); a read on its way
+      // holds the summary's placeholder, and one that failed leaves its row empty (mb-onr2). A
+      // comparison the document keeps is handed over in the paint that shows its record, so the
+      // summary is drawn in that paint once the diff's view is registered, as it is after any
+      // first read (mb-neg9). Its first screen's Markdown is this page's own to ask for, once it
+      // is idle. The files it changes are what a text's links to them open (`learnChangedPaths`).
+      reading: (comparison) => summaryReading(comparison),
+      loaded(comparison, payload) {
+        learnChangedPaths(comparison, payload);
+        if (mb.getRegisteredView("diff", "diff")) {
+          showSummary(comparison, payload);
+          askMarkdown(comparison, payload);
+        } else {
+          void mb.ensureKindAssets("diff").then(
+            () => {
+              showSummary(comparison, payload);
+              askMarkdown(comparison, payload);
+            },
+            () => summaryUnavailable(comparison),
+          );
+        }
+      },
+      failed: (comparison) => summaryUnavailable(comparison),
+      schedule: (callback) =>
+        typeof warmup?.registerWarmup === "function"
+          ? warmup.registerWarmup("T3", `pull:${number}:diff`, ({ signal: s }) => callback(s), {
+              scope: `pull:${number}`,
+              timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
+            })
+          : mb.whenIdle(() => void callback(), { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
+      cancel: (cancel) => /** @type {() => void} */ (cancel)(),
+      isVisible: () => !pageSuspended && document.visibilityState === "visible",
+    });
+  }
+
+  function makeDocsPrefetch() {
+    return createComparisonPrefetch({
+      load: diffComparisonLoader(mb),
+      warm() {
+        void mb.ensureKindAssets("diff").catch(() => {});
+      },
+      loaded(comparison, payload) {
+        askMarkdown(comparison, payload, "prefer-full");
+      },
+      schedule: (callback) =>
+        typeof warmup?.registerWarmup === "function"
+          ? warmup.registerWarmup("T3", `pull:${number}:docs`, ({ signal: s }) => callback(s), {
+              scope: `pull:${number}`,
+              timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
+            })
+          : mb.whenIdle(() => void callback(), { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
+      cancel: (cancel) => /** @type {() => void} */ (cancel)(),
+      isVisible: () => !pageSuspended && document.visibilityState === "visible",
+    });
+  }
+
+  let prefetch = makePrefetch();
+  let docsPrefetch = makeDocsPrefetch();
 
   /**
    * A changed file at its address, `/pull/<n>/files/<path>`, the route a press on it in the
@@ -8638,7 +9083,10 @@ export function mountPullPage(container, ctx, mb) {
    * @param {string} path
    */
   function goToFileInPlace(path) {
-    if (listening.signal.aborted || diffHandle !== null) {
+    if (
+      listening.signal.aborted ||
+      (activeSubTabId === "files" && diffSlots.files.handle !== null)
+    ) {
       jumpTo(path);
       return;
     }
@@ -8655,7 +9103,9 @@ export function mountPullPage(container, ctx, mb) {
   let summaryShown = {
     key: "",
     claim: 0,
-    handle: /** @type {{dispose: () => void} | null} */ (null),
+    handle: /** @type {{suspend?: () => void, resume?: () => void, dispose: () => void} | null} */ (
+      null
+    ),
   };
   /**
    * The comparison whose last read drew no Diff summary, whose row is left empty until a
@@ -8716,8 +9166,13 @@ export function mountPullPage(container, ctx, mb) {
    * @param {PullModel | null} model
    */
   function briefFor(model) {
-    const compared =
-      diffTab(model?.tab) && diffFor !== null ? diffFor : (model?.comparison ?? null);
+    const activeFor =
+      model?.tab === "docs"
+        ? diffSlots.docs.for
+        : model?.tab === "files"
+          ? diffSlots.files.for
+          : null;
+    const compared = activeFor ?? model?.comparison ?? null;
     const summary =
       summaryBrief?.summary({
         head: compared?.right ?? model?.head ?? null,
@@ -8767,25 +9222,45 @@ export function mountPullPage(container, ctx, mb) {
     slot.controller?.abort();
     const controller = new AbortController();
     markdownAsked[opens] = { key, controller };
-    const cancel = mb.whenIdle(
-      () => {
-        const view =
-          /** @type {{prefetchMarkdown?: (comparison: object, raw: unknown, signal: AbortSignal, view?: "concise" | "prefer-full") => Promise<void>} | null} */ (
-            mb.getRegisteredView("diff", "diff")
-          );
-        if (!controller.signal.aborted && typeof view?.prefetchMarkdown === "function") {
-          const asked = {
-            left: comparison.left,
-            right: comparison.right,
-            base_policy: "merge_base",
-            ...(comparison.route === undefined ? {} : { route: comparison.route }),
-            rendered_route: comparison.rendered_route,
-          };
-          void view.prefetchMarkdown(asked, raw, controller.signal, opens).catch(() => {});
-        }
-      },
-      { timeout: PREFETCH_IDLE_TIMEOUT_MS },
-    );
+    const runPrefetch = (/** @type {AbortSignal | undefined} */ warmSignal) => {
+      if (warmSignal?.aborted || controller.signal.aborted) {
+        return;
+      }
+      const onWarmAbort = () => controller.abort();
+      warmSignal?.addEventListener("abort", onWarmAbort, { once: true });
+      const view =
+        /** @type {{prefetchMarkdown?: (comparison: object, raw: unknown, signal: AbortSignal, view?: "concise" | "prefer-full") => Promise<void>} | null} */ (
+          mb.getRegisteredView("diff", "diff")
+        );
+      if (typeof view?.prefetchMarkdown !== "function") {
+        warmSignal?.removeEventListener("abort", onWarmAbort);
+        return;
+      }
+      const asked = {
+        left: comparison.left,
+        right: comparison.right,
+        base_policy: "merge_base",
+        ...(comparison.route === undefined ? {} : { route: comparison.route }),
+        rendered_route: comparison.rendered_route,
+      };
+      return Promise.resolve(view.prefetchMarkdown(asked, raw, controller.signal, opens))
+        .catch(() => {})
+        .finally(() => {
+          warmSignal?.removeEventListener("abort", onWarmAbort);
+        });
+    };
+    const cancel =
+      typeof warmup?.registerWarmup === "function"
+        ? warmup.registerWarmup(
+            "T3",
+            `pull:${number}:md:${opens}`,
+            ({ signal: s }) => runPrefetch(s),
+            {
+              scope: `pull:${number}`,
+              timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
+            },
+          )
+        : mb.whenIdle(() => void runPrefetch(undefined), { timeout: PREFETCH_IDLE_TIMEOUT_MS });
     controller.signal.addEventListener("abort", () => cancel(), { once: true });
   }
 
@@ -8885,7 +9360,14 @@ export function mountPullPage(container, ctx, mb) {
       noteSummaryWait();
       return;
     }
-    const awaited = model === null ? null : diffTab(model.tab) ? diffFor : model.comparison;
+    const awaited =
+      model === null
+        ? null
+        : model.tab === "docs"
+          ? diffSlots.docs.for
+          : model.tab === "files"
+            ? diffSlots.files.for
+            : model.comparison;
     const waits =
       awaited === null
         ? model?.comparisonComing === true
@@ -9044,7 +9526,7 @@ export function mountPullPage(container, ctx, mb) {
       return;
     }
     const view =
-      /** @type {{summary?: (slot: HTMLElement, ctx: {raw: unknown, openFile: (path: string) => void}) => Promise<{dispose: () => void} | null>} | null} */ (
+      /** @type {{summary?: (slot: HTMLElement, ctx: {raw: unknown, openFile: (path: string) => void}) => Promise<{suspend?: () => void, resume?: () => void, dispose: () => void} | null>} | null} */ (
         mb.getRegisteredView("diff", "diff")
       );
     if (typeof view?.summary !== "function") {
@@ -9067,6 +9549,9 @@ export function mountPullPage(container, ctx, mb) {
         }
         summaryShown.handle?.dispose();
         summaryShown = { key, claim, handle };
+        if (pageSuspended) {
+          handle.suspend?.();
+        }
         summaryFiles = { key, files: manifestFiles(raw) };
         // In place of the placeholder or an older summary, in one step.
         summaryRow.replaceChildren(...stage.childNodes);
@@ -9193,7 +9678,7 @@ export function mountPullPage(container, ctx, mb) {
    */
   function keepPlaceThrough() {
     if (place !== null) {
-      place.keeper.holdThrough(diffHandle !== null);
+      place.keeper.holdThrough(activeDiffSlot()?.handle !== null);
       keptThrough = true;
     }
   }
@@ -9212,8 +9697,10 @@ export function mountPullPage(container, ctx, mb) {
     changesState = next;
     // An explicit choice of the earlier diff ends an older repair's hold on Changes.
     filesRefresh = null;
+    const which = shown?.tab === "docs" ? "docs" : "files";
+    disposeDiffSlot(which === "docs" ? "files" : "docs");
     keepPlaceThrough();
-    diffMounted = mountDiff(next.drawn);
+    diffMounted = mountDiff(next.drawn, which);
   }
 
   /** Adopt the latest offered comparison, clearing the pin and offer.
@@ -9226,14 +9713,17 @@ export function mountPullPage(container, ctx, mb) {
       keepEarlier: true,
     });
     changesState = next;
+    const which = shown?.tab === "docs" ? "docs" : "files";
     if (next.action === "takeLatest" && next.drawn !== null) {
+      disposeDiffSlot(which === "docs" ? "files" : "docs");
       keepPlaceThrough();
-      diffMounted = mountDiff(next.drawn);
+      diffMounted = mountDiff(next.drawn, which);
     } else {
       rememberChanges();
     }
-    body.querySelector(".github-pull-newer-offer")?.remove();
-    paintFollowed();
+    const diffSubHost = subTabSlots.get(which)?.host ?? body;
+    diffSubHost.querySelector(".github-pull-newer-offer")?.remove();
+    paintFollowed(which);
   }
 
   /** Whether the address is this page's entry on a tab that shows the diff (`diffTab`). */
@@ -9272,42 +9762,54 @@ export function mountPullPage(container, ctx, mb) {
    * mount writes it.
    */
   function rememberLanded() {
-    if (diffFor !== null) {
+    if (activeDiffSlot()?.for !== null) {
       rememberChanges();
     }
   }
 
-  /** @param {ShownComparison & {branch?: {ref: string | null} | null}} comparison */
+  /** @param {ShownComparison & {branch?: {ref: string | null} | null}} comparison @param {string} [tab] */
   async function mountDiff(comparison, tab = shown?.tab ?? "files") {
     if (listening.signal.aborted) {
       return;
     }
-    disposeDiff();
+    /** @type {"docs" | "files"} */
+    const which = tab === "docs" ? "docs" : "files";
+    disposeDiffSlot(which);
+    const sub = ensureSubTabSlot(which);
+    const slot = diffSlots[which];
+    const claim = ++slot.claim;
+    const renderAbort = new AbortController();
+    slot.renderAbort = renderAbort;
+    const onListenAbort = () => renderAbort.abort();
+    listening.signal.addEventListener("abort", onListenAbort, { once: true });
     // The diff's host, with progress kept below it so it cannot move the diff's first row
     // (`holdDiff`, which a stack's page holds its diff with too).
     // Docs is the comparison's documents alone, drawn whole: the whole comparison, which
     // the page's Diff summary describes, is read apart from it, as on Conversation.
-    const docs = tab === "docs";
+    const docs = which === "docs";
     // A comparison the document keeps is in hand, and what the diff then waits on is the
     // browser's own drawing, which the progress block waits longer for (`holdDiff`).
-    const held = holdDiff(body, {
+    const held = holdDiff(sub.host, {
       inHand:
         documentComparisons.held(
           comparisonKey(docs ? { ...comparison, group: DOCS_GROUP } : comparison),
         ) !== undefined,
     });
     const { host, loading } = held;
-    diffHost = host;
-    diffFor = comparison;
+    slot.host = host;
+    slot.for = comparison;
     rememberChanges();
-    diffShows = docs ? "docs" : "files";
     if (docs) {
       prefetch.want(comparison);
     } else {
       // The page's Diff summary waits on this diff's read now, a Retry's too (mb-onr2).
       summaryReading(comparison);
     }
-    const owns = () => !listening.signal.aborted && diffHost === host;
+    const owns = () =>
+      !listening.signal.aborted &&
+      !renderAbort.signal.aborted &&
+      slot.claim === claim &&
+      slot.host === host;
     // Whether the diff read its document, which the page's Diff summary is drawn from: a
     // diff that could not leaves the summary's row empty rather than pending (mb-onr2).
     let documented = false;
@@ -9339,12 +9841,12 @@ export function mountPullPage(container, ctx, mb) {
       if (holds) {
         held.hold();
       }
-      const handle = /** @type {{dispose?: () => void, currentFile?: () => unknown} | null} */ (
+      const handle = /** @type {DiffSlotState["handle"]} */ (
         await mb.perf.measureAsync(
           "githubPull:filesRender",
           async () =>
             view.render(host, {
-              comparisonSignal: listening.signal,
+              comparisonSignal: renderAbort.signal,
               comparison: {
                 left: comparison.left,
                 right: comparison.right,
@@ -9409,20 +9911,28 @@ export function mountPullPage(container, ctx, mb) {
           .querySelector(".diff-type-empty")
           ?.append(" ", pageLink({ number, tab: "files" }, "", ["Show every change"]));
       }
-      diffHandle = handle;
-      watchCurrentFileAfterPaint(host, handle);
-      // Landed before the wait, so the first screen the Markdown layer reports is the one the
-      // reader lands on: a file the address names, not the top of the diff.
-      if (landFile() === null) {
-        // A held place, a landing's or one kept through a replaced diff, can find its file
-        // now that the diff says where each one is.
-        place?.keeper.contentChanged();
-      } else if (keptThrough) {
-        // The file the reader asked for is where they are now: a place kept through the
-        // replaced diff gives way to it, as it did when it was held only from here.
-        place?.keeper.readerMoved();
+      slot.handle = handle;
+      sub.handle = handle;
+      sub.mounted = true;
+      if (activeSubTabId === which && !pageSuspended) {
+        sub.suspended = false;
+        watchCurrentFileAfterPaint(which, host, handle);
+        // Landed before the wait, so the first screen the Markdown layer reports is the one the
+        // reader lands on: a file the address names, not the top of the diff.
+        if (landFile() === null) {
+          // A held place, a landing's or one kept through a replaced diff, can find its file
+          // now that the diff says where each one is.
+          place?.keeper.contentChanged();
+        } else if (keptThrough) {
+          // The file the reader asked for is where they are now: a place kept through the
+          // replaced diff gives way to it, as it did when it was held only from here.
+          place?.keeper.readerMoved();
+        }
+        keptThrough = false;
+      } else {
+        sub.suspended = true;
+        handle?.suspend?.();
       }
-      keptThrough = false;
       const since = Date.now();
       const outcome = holds ? await held.firstScreen(handle) : null;
       if (outcome !== null) {
@@ -9456,13 +9966,19 @@ export function mountPullPage(container, ctx, mb) {
       const retry = h("button", { type: "button", class: "btn" }, ["Retry"]);
       retry.addEventListener("click", () => {
         if (owns()) {
-          diffMounted = mountDiff(comparison, tab);
+          const run = mountDiff(comparison, which);
+          slot.mounted = run;
+          diffMounted = run;
         }
       });
       host.replaceChildren(
         notice("error", [docs ? "Docs could not load. " : "Changes could not load. ", retry]),
       );
     } finally {
+      listening.signal.removeEventListener("abort", onListenAbort);
+      if (slot.renderAbort === renderAbort) {
+        slot.renderAbort = null;
+      }
       loading.remove();
     }
   }
@@ -9496,28 +10012,36 @@ export function mountPullPage(container, ctx, mb) {
    * @param {PullModel} model
    */
   function paintCommits(model) {
+    const sub = ensureSubTabSlot("commits");
     const nextHeadSha = model.pull?.headSha ?? "";
     if (commitsMount.view !== null) {
       const headChanged = commitsMount.headSha !== "" && nextHeadSha !== commitsMount.headSha;
       commitsMount.headSha = nextHeadSha;
+      if (sub.suspended) {
+        sub.suspended = false;
+        commitsMount.view.resume?.();
+      }
       commitsMount.view.showCommit(wantedCommit);
       if (headChanged) {
         void commitsMount.view.reload();
       }
+      sub.handle = commitsMount.view;
+      sub.mounted = true;
       return;
     }
     commitsMount.headSha = nextHeadSha;
     const claim = ++commitsMount.claim;
     const host = h("div", { class: "github-pull-commits-host" });
-    body.replaceChildren(host);
+    sub.host.replaceChildren(host);
     void import("./pull-commits-view.js").then(
       ({ mountPullCommitsView }) => {
-        if (listening.signal.aborted || commitsMount.claim !== claim || shown?.tab !== "commits") {
+        if (listening.signal.aborted || commitsMount.claim !== claim) {
           return;
         }
-        commitsMount.view = mountPullCommitsView(host, {
+        const view = mountPullCommitsView(host, {
           number,
           mb,
+          headSha: nextHeadSha,
           signal: listening.signal,
           initialCommitSha: wantedCommit,
           onOpenCommit: (sha) => {
@@ -9540,6 +10064,15 @@ export function mountPullPage(container, ctx, mb) {
               : null,
           changesDrawing: CHANGES_DRAWING,
         });
+        commitsMount.view = view;
+        sub.handle = view;
+        sub.mounted = true;
+        if (activeSubTabId !== "commits" || pageSuspended) {
+          sub.suspended = true;
+          view.suspend();
+        } else {
+          sub.suspended = false;
+        }
       },
       () => {
         if (!listening.signal.aborted && commitsMount.claim === claim) {
@@ -9562,10 +10095,7 @@ export function mountPullPage(container, ctx, mb) {
    * @returns {import("../diff/diff-view.js").FileJump | {kind: "no_diff", path: string}}
    */
   function jumpTo(path) {
-    const jump =
-      /** @type {{scrollToFile?: (path: string) => import("../diff/diff-view.js").FileJump} | null} */ (
-        diffHandle
-      )?.scrollToFile;
+    const jump = activeDiffSlot()?.handle?.scrollToFile;
     // A diff that did not load answers with no handle to jump in.
     if (typeof jump !== "function") {
       return { kind: "no_diff", path };
@@ -9577,7 +10107,7 @@ export function mountPullPage(container, ctx, mb) {
 
   /** Show the file asked for, once there is a diff to show it in. */
   function landFile() {
-    if (wantedFile === null || diffHandle === null) {
+    if (wantedFile === null || activeSubTabId !== "files" || diffSlots.files.handle === null) {
       return null;
     }
     const path = wantedFile;
@@ -9587,13 +10117,36 @@ export function mountPullPage(container, ctx, mb) {
 
   /** @param {PullModel} model */
   function paintFiles(model) {
+    /** @type {"docs" | "files"} */
+    const which = model.tab === "docs" ? "docs" : "files";
+    const sub = ensureSubTabSlot(which);
+    const slot = diffSlots[which];
+    const startMount = (
+      /** @type {ShownComparison & {branch?: {ref: string | null} | null}} */ target,
+    ) => {
+      const run = mountDiff(target, which);
+      slot.mounted = run;
+      diffMounted = run;
+      return run;
+    };
     if (filesRefresh !== null) {
       const displayed = filesRefresh;
       if (model.refreshing) {
         // Returning from Conversation still has to render Files while repair runs, and
         // moving between Changes and Docs draws the other tab's diff of the same repair.
-        if (diffFor === null || diffShows !== model.tab) {
-          diffMounted = mountDiff(displayed, model.tab);
+        if (
+          slot.for === null ||
+          pullComparisonItem(slot.for)?.key !== pullComparisonItem(displayed)?.key
+        ) {
+          startMount(displayed);
+        } else {
+          if (sub.suspended) {
+            sub.suspended = false;
+            slot.handle?.resume?.();
+          }
+          if (slot.host !== null && slot.handle !== null) {
+            watchCurrentFileAfterPaint(which, slot.host, slot.handle);
+          }
         }
         return;
       }
@@ -9602,20 +10155,22 @@ export function mountPullPage(container, ctx, mb) {
       const follows = filesAction(displayed, model.comparison, changesState.pinned) === "follow";
       if (
         !follows &&
-        (diffFor === null ||
-          (model.failure === null && model.message === null && diffFor === displayed))
+        (slot.for === null ||
+          (model.failure === null && model.message === null && slot.for === displayed))
       ) {
         // Only an existing Files mount can supply the place this remount preserves.
         // A history arrival already owns its saved place; Conversation must not overwrite it.
-        if (diffFor !== null) {
+        if (slot.for !== null) {
           place?.keeper.flush();
         }
-        diffMounted = mountDiff(displayed).then(() => {
-          if (!listening.signal.aborted && diffTab(shown?.tab) && diffFor === displayed) {
+        const run = startMount(displayed).then(() => {
+          if (!listening.signal.aborted && shown?.tab === which && slot.for === displayed) {
             paintFiles(shown);
             place?.keeper.land();
           }
         });
+        slot.mounted = run;
+        diffMounted = run;
         return;
       }
       // The reader may have explicitly selected another comparison during the job.
@@ -9624,24 +10179,17 @@ export function mountPullPage(container, ctx, mb) {
     const comparison = model.comparison;
     const nextItem = pullComparisonItem(comparison);
     if (comparison === null || nextItem === null) {
-      disposeDiff();
+      disposeDiffSlot(which);
+      disposeDiffSlot(which === "docs" ? "files" : "docs");
       changesState = transitionComparison(changesState, { type: "reset" });
       // The header was painted while the diff was mounted: its summary waited on that read.
       paintSummaryWait(model);
       if (model.changesPending) {
-        // Nothing of Changes is cached yet and its shape is unknown: the shared spinner after
-        // the quiet period, and the sentence only for a screen reader.
-        body.replaceChildren(
-          h(
-            "div",
-            {
-              class: "loading mb-delayed-loading github-pull-changes-pending",
-              role: "status",
-              "aria-label": model.filesUnavailable,
-            },
-            [h("span", { class: "spinner", "aria-hidden": "true" })],
-          ),
-        );
+        // Nothing of Changes is cached yet and its shape is unknown: Case 2 breathing
+        // placeholder after the quiet period, with the accessible name on aria-label only.
+        if (sub.host.firstChild !== changesPendingNode || sub.host.childNodes.length !== 1) {
+          sub.host.replaceChildren(changesPendingNode);
+        }
         return;
       }
       const message = notice(model.corePreview ? null : "error", [model.filesUnavailable]);
@@ -9658,11 +10206,11 @@ export function mountPullPage(container, ctx, mb) {
         ask.addEventListener("click", () => void controller.requestComparison());
         message.append(ask);
       }
-      body.replaceChildren(message);
+      sub.host.replaceChildren(message);
       return;
     }
-    const hadDiff = diffFor !== null;
-    if (!hadDiff) {
+    const hadDiff = slot.for !== null;
+    if (!hadDiff && changesState.drawn === null) {
       const memory = entryMemory();
       const earlier = chosenEarlier(memory, comparison);
       if (earlier !== null) {
@@ -9672,7 +10220,7 @@ export function mountPullPage(container, ctx, mb) {
           target: earlierItem,
           offer: nextItem,
         });
-        diffMounted = mountDiff(earlier);
+        startMount(earlier);
       } else if (memory !== null) {
         const rememberedShown = pullComparisonItem(memory.shown);
         if (rememberedShown !== null && rememberedShown.key !== nextItem.key) {
@@ -9692,7 +10240,7 @@ export function mountPullPage(container, ctx, mb) {
             followed: pullComparisonItem(rememberedFrom),
             offer: null,
           };
-          diffMounted = mountDiff(comparison);
+          startMount(comparison);
         }
       }
     }
@@ -9701,24 +10249,39 @@ export function mountPullPage(container, ctx, mb) {
       next: nextItem,
     });
     changesState = transition;
+    const targetComparison =
+      changesState.offer !== null ? (changesState.drawn ?? comparison) : comparison;
+    const targetKey = pullComparisonItem(targetComparison)?.key ?? null;
+    const slotKey = pullComparisonItem(slot.for)?.key ?? null;
     if (transition.action === "show" || transition.action === "follow") {
-      if (transition.action === "follow" && hadDiff) {
-        keepPlaceThrough();
+      if (transition.action === "follow") {
+        // Accepted head_moved / newer comparison: immediately dispose the sibling diff slot
+        // too so stale diff DOM never lingers offscreen.
+        disposeDiffSlot(which === "docs" ? "files" : "docs");
+        if (hadDiff) {
+          keepPlaceThrough();
+        }
       }
-      diffMounted = mountDiff(comparison);
-    } else if (diffFor === null || diffShows !== model.tab) {
-      // Returning from another tab, or switching between Changes and Docs: draw the
-      // comparison again, the record's as it is now, or an earlier one the reader chose (mb-825n).
-      diffMounted = mountDiff(
-        changesState.offer !== null ? (changesState.drawn ?? comparison) : comparison,
-        model.tab,
-      );
+      if (slot.for === null || slotKey !== nextItem.key) {
+        startMount(comparison);
+      }
+    } else if (slot.for === null || slotKey !== targetKey) {
+      // First visit to this diff slot or comparison changed: mount it in its own slot while
+      // leaving the sibling diff slot intact.
+      startMount(targetComparison);
     } else {
-      // A keep transition can clear an obsolete pin when upstream reverts to the drawn head;
-      // keep history state in sync on every answer.
+      // Same comparison already mounted in this slot: 0 DOM rebuild — just resume it and keep
+      // history state and notices in sync.
+      if (sub.suspended) {
+        sub.suspended = false;
+        slot.handle?.resume?.();
+      }
+      if (slot.host !== null && slot.handle !== null && unwatchCurrentFile === null) {
+        watchCurrentFileAfterPaint(which, slot.host, slot.handle);
+      }
       rememberChanges();
     }
-    body.querySelector(".github-pull-newer-offer")?.remove();
+    sub.host.querySelector(".github-pull-newer-offer")?.remove();
     if (changesState.offer !== null) {
       const offered = changesState.offer;
       const offer = h("button", { type: "button", class: "btn github-pull-newer" }, [
@@ -9738,17 +10301,18 @@ export function mountPullPage(container, ctx, mb) {
         offer,
       ]);
       said.classList.add("github-pull-newer-offer");
-      body.prepend(said);
+      sub.host.prepend(said);
     }
-    paintFollowed();
+    paintFollowed(which);
     // The repository's list says the head moved before the record was read again: the diff
     // shown stays until the refresh brings the newer one, which Changes then follows.
-    body.querySelector(".github-pull-new-commits")?.remove();
+    sub.host.querySelector(".github-pull-new-commits")?.remove();
     if (model.newCommits !== null && changesState.offer === null) {
       const said = notice(null, [model.newCommits]);
       said.classList.add("github-pull-new-commits");
-      body.prepend(said);
+      sub.host.prepend(said);
     }
+    landFile();
   }
 
   function disposeGuided() {
@@ -9888,6 +10452,14 @@ export function mountPullPage(container, ctx, mb) {
   let guideAhead = null;
   /** @type {(() => void) | null} */
   let cancelGuideAhead = null;
+  let commitsAheadKey = "";
+  /** @type {(() => void) | null} */
+  let cancelCommitsAhead = null;
+  let counterpartsAheadKey = "";
+  /** @type {(() => void) | null} */
+  let cancelCounterpartsAhead = null;
+  /** @type {(() => void) | null} */
+  let cancelTimelineWarmup = null;
 
   /**
    * Read the guide ahead of the reader: once a full record whose description carries a guide
@@ -9912,17 +10484,149 @@ export function mountPullPage(container, ctx, mb) {
     }
     guideAhead = ahead;
     cancelGuideAhead?.();
-    cancelGuideAhead = mb.whenIdle(
-      () => {
-        cancelGuideAhead = null;
-        if (listening.signal.aborted) {
+    const runGuide = async (/** @type {AbortSignal | undefined} */ warmSignal) => {
+      cancelGuideAhead = null;
+      if (listening.signal.aborted || warmSignal?.aborted) {
+        return;
+      }
+      guideReads.prefetch(guideAsks({ kind: "pull", number }), 1, revision, moved);
+      await import("./guided-review.js").catch(() => {});
+    };
+    cancelGuideAhead =
+      typeof warmup?.registerWarmup === "function"
+        ? warmup.registerWarmup("T3", `pull:${number}:guide`, ({ signal: s }) => runGuide(s), {
+            scope: `pull:${number}`,
+            timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
+          })
+        : mb.whenIdle(() => void runGuide(undefined), { timeout: PREFETCH_IDLE_TIMEOUT_MS });
+  }
+
+  /**
+   * Warm `pull-commits-view.js` and `GET /api/plugin/github/pull-commits` in T3 idle time
+   * while the reader is on Guided Review / Conversation / other tabs so clicking `Commits`
+   * paints immediately with 0 fetches.
+   *
+   * @param {PullModel} model
+   */
+  function scheduleCommitsWarmup(model) {
+    if (
+      listening.signal.aborted ||
+      pageSuspended ||
+      model.pull === null ||
+      model.corePreview ||
+      model.tab === "commits"
+    ) {
+      return;
+    }
+    const headSha = model.pull.headSha ?? "";
+    const key = `${number}:${headSha}`;
+    if (key === commitsAheadKey) {
+      return;
+    }
+    commitsAheadKey = key;
+    cancelCommitsAhead?.();
+    const runCommits = async (/** @type {AbortSignal | undefined} */ warmSignal) => {
+      cancelCommitsAhead = null;
+      if (listening.signal.aborted || pageSuspended || warmSignal?.aborted) {
+        return;
+      }
+      const mod = await import("./pull-commits-view.js").catch(() => null);
+      if (
+        mod &&
+        typeof mod.prefetchPullCommits === "function" &&
+        !listening.signal.aborted &&
+        !pageSuspended &&
+        !warmSignal?.aborted
+      ) {
+        await mod.prefetchPullCommits(number, headSha, warmSignal ?? listening.signal, mb);
+      }
+    };
+    if (typeof warmup?.registerWarmup === "function") {
+      cancelCommitsAhead = warmup.registerWarmup(
+        "T3",
+        `pull:${number}:commits`,
+        ({ signal: s }) => runCommits(s),
+        { scope: `pull:${number}`, timeoutMs: PREFETCH_IDLE_TIMEOUT_MS },
+      );
+    } else if (typeof mb.whenIdle === "function") {
+      const ac = new AbortController();
+      const cancelIdle = mb.whenIdle(() => void runCommits(ac.signal), {
+        timeout: PREFETCH_IDLE_TIMEOUT_MS,
+      });
+      cancelCommitsAhead = () => {
+        ac.abort();
+        cancelIdle();
+      };
+    }
+  }
+
+  /**
+   * Warm sibling PR tab counterparts in T3 idle time so tab switches never refetch `/api/counterpart`.
+   *
+   * @param {PullModel} model
+   */
+  function schedulePullCounterpartsWarmup(model) {
+    if (
+      listening.signal.aborted ||
+      pageSuspended ||
+      model.pull === null ||
+      typeof mb.prefetchCounterpart !== "function"
+    ) {
+      return;
+    }
+    const hasGuide = GUIDED_FENCE.test(model.pull.text ?? "");
+    /** @type {string[]} */
+    const pages = [];
+    if (hasGuide && model.tab !== "guided") {
+      pages.push(`/pull/${number}/guided`);
+    }
+    if (model.tab !== "") {
+      pages.push(hasGuide ? `/pull/${number}/conversation` : `/pull/${number}`);
+    }
+    if (model.tab !== "commits") {
+      pages.push(`/pull/${number}/commits`);
+    }
+    if (docsChanged !== false && model.tab !== "docs") {
+      pages.push(`/pull/${number}/docs`);
+    }
+    if (model.tab !== "files") {
+      pages.push(`/pull/${number}/files`);
+    }
+    if (model.tab !== "checks") {
+      pages.push(`/pull/${number}/checks`);
+    }
+    const key = pages.join("|");
+    if (key === "" || key === counterpartsAheadKey) {
+      return;
+    }
+    counterpartsAheadKey = key;
+    cancelCounterpartsAhead?.();
+    const run = async (/** @type {AbortSignal | undefined} */ warmSignal) => {
+      cancelCounterpartsAhead = null;
+      for (const page of pages) {
+        if (listening.signal.aborted || pageSuspended || warmSignal?.aborted) {
           return;
         }
-        guideReads.prefetch(guideAsks({ kind: "pull", number }), 1, revision, moved);
-        void import("./guided-review.js").catch(() => {});
-      },
-      { timeout: PREFETCH_IDLE_TIMEOUT_MS },
-    );
+        await Promise.resolve(mb.prefetchCounterpart?.(page)).catch(() => {});
+      }
+    };
+    if (typeof warmup?.registerWarmup === "function") {
+      cancelCounterpartsAhead = warmup.registerWarmup(
+        "T3",
+        `pull:${number}:counterparts`,
+        ({ signal: s }) => run(s),
+        { scope: `pull:${number}`, timeoutMs: PREFETCH_IDLE_TIMEOUT_MS },
+      );
+    } else if (typeof mb.whenIdle === "function") {
+      const ac = new AbortController();
+      const cancelIdle = mb.whenIdle(() => void run(ac.signal), {
+        timeout: PREFETCH_IDLE_TIMEOUT_MS,
+      });
+      cancelCounterpartsAhead = () => {
+        ac.abort();
+        cancelIdle();
+      };
+    }
   }
 
   /**
@@ -9970,10 +10674,12 @@ export function mountPullPage(container, ctx, mb) {
 
   /** @param {PullModel} model */
   function paintGuided(model) {
+    const sub = ensureSubTabSlot("guided");
     const moved = model.newCommits !== null;
     if (guided !== null) {
       paintGuideIntroduction(model, guided);
       guided.view?.show(model.recordRevision, moved);
+      sub.mounted = true;
       return;
     }
     // The guide's first step is asked for now, beside the module's import, rather than
@@ -9998,7 +10704,8 @@ export function mountPullPage(container, ctx, mb) {
     /** @type {GuidedMount} */
     const mount = { view: null, introduction: { node: introduction, key: null, block: null } };
     guided = mount;
-    body.replaceChildren(host);
+    sub.host.replaceChildren(host);
+    sub.mounted = true;
     paintGuideIntroduction(model, mount);
     void import("./guided-review.js").then(
       ({ mountGuidedReview }) => {
@@ -10132,12 +10839,20 @@ export function mountPullPage(container, ctx, mb) {
   /**
    * The note over a diff that replaced another by itself, and the way back.
    * Kept as painted while it says the same, so focus on its button survives a repaint.
+   *
+   * @param {"docs" | "files"} [which]
    */
-  function paintFollowed() {
+  function paintFollowed(which = shown?.tab === "docs" ? "docs" : "files") {
+    const slot = diffSlots[which];
+    const diffSubHost = ensureSubTabSlot(which).host;
     const note =
-      diffFor === null || changesState.pinned ? null : followedNote(changesState.followed, diffFor);
+      slot.for === null || changesState.pinned
+        ? null
+        : followedNote(changesState.followed, slot.for);
     const key = JSON.stringify(note);
-    const painted = /** @type {HTMLElement | null} */ (body.querySelector(".github-pull-followed"));
+    const painted = /** @type {HTMLElement | null} */ (
+      diffSubHost.querySelector(".github-pull-followed")
+    );
     if (painted !== null && painted.dataset.note === key) {
       return;
     }
@@ -10162,13 +10877,282 @@ export function mountPullPage(container, ctx, mb) {
     ]);
     said.classList.add("github-pull-followed");
     said.dataset.note = key;
-    body.prepend(said);
+    diffSubHost.prepend(said);
+  }
+
+  /**
+   * Suspend an outgoing or page-suspended sub-tab slot in-flow without destroying its DOM.
+   *
+   * @param {PullSubTabSlot} slot
+   */
+  function suspendSubTab(slot) {
+    setSubTabHostState(slot.host, "suspended");
+    const wasSuspended = slot.suspended;
+    slot.suspended = true;
+    if (slot.id === "conversation") {
+      if (!wasSuspended) {
+        slot.handle?.suspend?.();
+      }
+      observer?.disconnect();
+    } else if (slot.id === "docs" || slot.id === "files") {
+      const diffHandle = diffSlots[slot.id].handle;
+      if (diffHandle === null) {
+        // Leaving a diff tab before its initial mount completed retires its in-flight spinner.
+        disposeDiffSlot(slot.id);
+      } else if (!wasSuspended) {
+        diffHandle.suspend?.();
+      }
+      cancelCurrentFileBridge();
+      unwatchCurrentFile?.();
+      unwatchCurrentFile = null;
+      reportCurrentFile(null);
+    } else if (slot.id === "commits") {
+      if (!wasSuspended) {
+        (commitsMount.view ?? slot.handle)?.suspend?.();
+      }
+    } else if (!wasSuspended) {
+      slot.handle?.suspend?.();
+    }
+    for (const [element, entry] of textDiagrams) {
+      if (hostContains(slot.host, element)) {
+        entry.suspend();
+      }
+    }
+  }
+
+  /**
+   * Resume a clean, already-mounted sub-tab slot with 0 DOM rebuild.
+   *
+   * @param {PullSubTabSlot} slot
+   */
+  function resumeSubTab(slot) {
+    const wasSuspended = slot.suspended;
+    slot.suspended = false;
+    if (slot.id === "conversation") {
+      if (wasSuspended) {
+        slot.handle?.resume?.();
+      }
+      texts.clear();
+      const keptTexts = [...sections.values()].flatMap((node) => sectionTexts.get(node) ?? []);
+      askForTexts(keptTexts);
+      retellAges(mb, slot.host);
+    } else if (slot.id === "guided") {
+      if (wasSuspended) {
+        slot.handle?.resume?.();
+      }
+      if (guided?.introduction.block !== null && guided?.introduction.block !== undefined) {
+        askForTexts([guided.introduction.block]);
+      }
+      retellAges(mb, slot.host);
+    } else if (slot.id === "docs" || slot.id === "files") {
+      const diffSlot = diffSlots[slot.id];
+      if (wasSuspended) {
+        (diffSlot.handle ?? slot.handle)?.resume?.();
+      }
+      if (diffSlot.host !== null && diffSlot.handle !== null) {
+        watchCurrentFileAfterPaint(slot.id, diffSlot.host, diffSlot.handle);
+      }
+    } else if (slot.id === "commits") {
+      if (wasSuspended) {
+        (commitsMount.view ?? slot.handle)?.resume?.();
+      }
+      retellAges(mb, slot.host);
+    } else if (slot.id === "checks") {
+      if (wasSuspended) {
+        slot.handle?.resume?.();
+      }
+      retellAges(mb, slot.host);
+    } else if (wasSuspended) {
+      slot.handle?.resume?.();
+    }
+    if (slot.themeDirty) {
+      slot.themeDirty = false;
+      refreshSubTabTheme(slot);
+    } else {
+      for (const [element, entry] of textDiagrams) {
+        if (hostContains(slot.host, element)) {
+          entry.resume();
+        }
+      }
+    }
+  }
+
+  /**
+   * Switch the active sibling sub-tab slot inside `body`.
+   *
+   * @param {PullSubTabId} nextId
+   * @returns {{ slot: PullSubTabSlot, switched: boolean }}
+   */
+  function activateSubTab(nextId) {
+    if (activeSubTabId === nextId) {
+      const existing = ensureSubTabSlot(nextId);
+      if (!pageSuspended && existing.host.getAttribute("data-subtab-state") !== "active") {
+        setSubTabHostState(existing.host, "active");
+        place?.invalidate?.();
+      }
+      return { slot: existing, switched: false };
+    }
+    if (activeSubTabId !== null) {
+      const outgoing = subTabSlots.get(activeSubTabId);
+      if (outgoing !== undefined) {
+        suspendSubTab(outgoing);
+      }
+    }
+    const incoming = ensureSubTabSlot(nextId);
+    activeSubTabId = nextId;
+    if (!pageSuspended) {
+      setSubTabHostState(incoming.host, "active");
+    }
+    place?.invalidate?.();
+    return { slot: incoming, switched: true };
+  }
+
+  /**
+   * Compute the rendered key for a given sub-tab against *model* so background polls can
+   * mark non-active mounted slots `dirty = true` without offscreen DOM churn.
+   *
+   * @param {PullSubTabId} id
+   * @param {PullModel} model
+   * @returns {string}
+   */
+  function subTabKeyFor(id, model) {
+    if (id === "conversation") {
+      return conversationKey(model);
+    }
+    if (id === "guided") {
+      return JSON.stringify([
+        model.recordRevision,
+        model.newCommits !== null,
+        model.pull?.text ?? "",
+        model.pull?.truncated ?? false,
+        model.pull?.state ?? "",
+        model.pull?.author ?? "",
+        model.pull?.avatar ?? null,
+        model.pull?.created ?? "",
+        model.textRevision,
+      ]);
+    }
+    if (id === "commits") {
+      return JSON.stringify(["commits", model.number, model.pull?.headSha ?? "", wantedCommit]);
+    }
+    if (id === "checks") {
+      return JSON.stringify([
+        "checks",
+        model.corePreview,
+        model.checks === null && model.refreshing,
+        model.checks,
+        model.checkNotes,
+        model.readiness,
+        model.pull?.htmlUrl ?? "",
+      ]);
+    }
+    return JSON.stringify([
+      id,
+      pullComparisonItem(model.comparison)?.key ?? null,
+      model.changesPending,
+      model.filesUnavailable,
+      model.canRetryComparison,
+      model.canFetchComparison,
+      model.newCommits,
+      model.refreshing,
+      pullComparisonItem(filesRefresh)?.key ?? null,
+      changesState.pinned,
+      changesState.offer?.key ?? null,
+      changesState.followed?.key ?? null,
+    ]);
+  }
+
+  /**
+   * Mark non-active mounted slots dirty when their rendered key changed during a poll, and
+   * immediately dispose stale `docs`/`files` diff slots when the comparison moved.
+   *
+   * @param {PullSubTabId} activeId
+   * @param {PullModel} model
+   */
+  function reconcileInactiveSubTabs(activeId, model) {
+    const nextCompKey = pullComparisonItem(model.comparison)?.key ?? null;
+    for (const [id, slot] of subTabSlots) {
+      if (id === activeId) {
+        continue;
+      }
+      if (id === "docs" || id === "files") {
+        const diffSlot = diffSlots[id];
+        if (
+          !changesState.pinned &&
+          diffSlot.for !== null &&
+          (nextCompKey === null || pullComparisonItem(diffSlot.for)?.key !== nextCompKey)
+        ) {
+          // Accepted head_moved / newer comparison while off-tab: dispose stale diff now.
+          disposeDiffSlot(id);
+          continue;
+        }
+      }
+      if (slot.mounted) {
+        const expected = subTabKeyFor(id, model);
+        if (
+          slot.renderedKey !== expected ||
+          (id === "conversation" && model.textRevision !== markdownRevision)
+        ) {
+          slot.dirty = true;
+        }
+      }
+    }
+  }
+
+  /** Remove any transient `model.pull === null` loading blocks not held as `firstPaint.cover`. */
+  function removeTransientLoading() {
+    const cover = firstPaint?.cover ?? null;
+    for (const child of [...body.childNodes]) {
+      const el = /** @type {HTMLElement} */ (child);
+      if (
+        el !== cover &&
+        !hasClass(el, "github-pull-subtab") &&
+        hasClass(el, "mb-delayed-loading")
+      ) {
+        el.remove();
+      }
+    }
+  }
+
+  /** Dispose all mounted sibling sub-tabs (when `model.pull === null` or terminal `dispose()`). */
+  function resetAllSubTabs() {
+    if (activeSubTabId !== null) {
+      const outgoing = subTabSlots.get(activeSubTabId);
+      if (outgoing !== undefined) {
+        suspendSubTab(outgoing);
+      }
+      activeSubTabId = null;
+    }
+    disposeGuided();
+    disposeCommitsView();
+    disposeAllDiffs();
+    for (const node of sections.values()) {
+      for (const text of sectionTexts.get(node) ?? []) {
+        disposeTextDiagrams(text);
+      }
+      unlinkTexts([node]);
+    }
+    sections = new Map();
+    discussion = null;
+    drawnConversation = null;
+    texts.clear();
+    observer?.disconnect();
+    bodyKey = "";
+    for (const slot of subTabSlots.values()) {
+      slot.handle = null;
+      slot.mounted = false;
+      slot.dirty = true;
+      slot.renderedKey = null;
+      slot.host.replaceChildren();
+      slot.host.remove();
+    }
+    subTabSlots.clear();
   }
 
   /** @param {PullModel} model */
   function paint(model) {
     const changes = livePullChanges(shown, model);
-    if (model.tab !== "" || model.pull === null) {
+    if (model.pull === null) {
       drawnConversation = null;
     }
     container.dataset.corePreview = String(model.corePreview);
@@ -10176,12 +11160,6 @@ export function mountPullPage(container, ctx, mb) {
     // The texts drawn read their links again if what they describe moved with the record.
     relinkTexts();
     noteRefreshWait(model);
-    if (model.tab !== "guided" || model.pull === null) {
-      disposeGuided();
-    }
-    if (model.tab !== "commits" || model.pull === null) {
-      disposeCommitsView();
-    }
     if (model.tab !== "commits") {
       wantedCommit = "";
     }
@@ -10193,13 +11171,14 @@ export function mountPullPage(container, ctx, mb) {
       releaseFirstPaint("closed");
     }
     const conversation = model.pull !== null && model.tab === "";
-    const key = conversation ? conversationKey(model) : null;
+    const convSlotExisting = subTabSlots.get("conversation");
+    const convKey = conversation ? conversationKey(model) : null;
     const action =
-      key === null
+      convKey === null
         ? null
         : conversationAction(
-            { key: bodyKey, textRevision: markdownRevision },
-            { key, textRevision: model.textRevision },
+            { key: convSlotExisting?.renderedKey ?? bodyKey, textRevision: markdownRevision },
+            { key: convKey, textRevision: model.textRevision },
           );
     const hold = action === "repaint" ? holdFirstPaint(model) : null;
     // The header paints the record at once, held or not: only the body waits for its
@@ -10207,16 +11186,21 @@ export function mountPullPage(container, ctx, mb) {
     paintHeader(model, changes.headers);
     askDocs(model);
     readGuideAhead(model);
+    if (active) {
+      scheduleCommitsWarmup(model);
+      schedulePullCounterpartsWarmup(model);
+      if (model.pull !== null && !model.corePreview && model.tab !== "") {
+        followTimeline();
+      }
+    }
     paintStacks(model);
     // Conversation, Guided Review, and Checks use the reading column. Changes and Docs use the
     // full pane.
     body.classList.toggle("page-reading-column", model.pull === null || !diffTab(model.tab));
     paintMetadataRail(model);
     if (model.pull === null) {
-      disposeDiff();
+      resetAllSubTabs();
       paintSummaryWait(model);
-      discussion = null;
-      texts.clear();
       // A known text layout uses the shell's neutral pulse. The reveal wrapper has its
       // own node so its animation does not replace the skeleton's pulse/reduced motion.
       body.replaceChildren(
@@ -10234,80 +11218,171 @@ export function mountPullPage(container, ctx, mb) {
             ]
           : []),
       );
-      bodyKey = "";
       bodyShows = "loading";
       return;
     }
+
+    const nextId = subTabIdFor(model.tab);
+    reconcileInactiveSubTabs(nextId, model);
+
+    // When the page is suspended, record dirty flags on the active slot too without touching
+    // offscreen DOM; `resume()` will reconcile lazily when visible again.
+    if (pageSuspended) {
+      const heldSlot = subTabSlots.get(nextId);
+      if (heldSlot !== undefined) {
+        const expected = subTabKeyFor(nextId, model);
+        if (heldSlot.renderedKey !== expected) {
+          heldSlot.dirty = true;
+        }
+      }
+      return;
+    }
+
+    if (conversation && hold === "delayed") {
+      return;
+    }
+    if (
+      conversation &&
+      action === "repaint" &&
+      firstPaint?.mode === "hidden" &&
+      firstPaint.cover === null
+    ) {
+      firstPaint.cover = shownLoading();
+      firstPaint.cover?.classList.add("github-pull-loading-cover");
+    }
+    removeTransientLoading();
+
+    const { slot, switched } = activateSubTab(nextId);
+    const nextKey = subTabKeyFor(nextId, model);
+
     if (diffTab(model.tab)) {
-      bodyKey = "";
       bodyShows = "files";
-      discussion = null;
-      texts.clear();
+      const diffSlot = diffSlots[nextId === "docs" ? "docs" : "files"];
+      if (!slot.dirty && slot.mounted && diffSlot.handle !== null && slot.renderedKey === nextKey) {
+        if (switched) {
+          resumeSubTab(slot);
+        }
+        landFile();
+        return;
+      }
       paintFiles(model);
+      slot.dirty = false;
+      slot.themeDirty = false;
+      slot.renderedKey = nextKey;
       return;
     }
-    disposeDiff();
+
     wantComparison(model);
-    if (model.tab === "guided") {
-      bodyKey = "";
+
+    if (nextId === "guided") {
       bodyShows = "guided";
-      discussion = null;
-      texts.clear();
-      observer?.disconnect();
+      if (!slot.dirty && slot.mounted && guided !== null && slot.renderedKey === nextKey) {
+        if (switched) {
+          resumeSubTab(slot);
+        }
+        return;
+      }
       paintGuided(model);
+      slot.mounted = true;
+      slot.dirty = false;
+      slot.themeDirty = false;
+      slot.renderedKey = nextKey;
       return;
     }
-    if (model.tab === "commits") {
-      const key = JSON.stringify(["commits", model.number, model.pull.headSha ?? "", wantedCommit]);
-      if (key !== bodyKey) {
-        bodyKey = key;
-        bodyShows = "commits";
-        discussion = null;
-        texts.clear();
-        observer?.disconnect();
-        paintCommits(model);
+
+    if (nextId === "commits") {
+      bodyShows = "commits";
+      if (
+        !slot.dirty &&
+        slot.mounted &&
+        commitsMount.view !== null &&
+        slot.renderedKey === nextKey
+      ) {
+        if (switched) {
+          resumeSubTab(slot);
+        }
+        return;
       }
+      paintCommits(model);
+      slot.dirty = false;
+      slot.themeDirty = false;
+      slot.renderedKey = nextKey;
       return;
     }
-    if (model.tab === "checks") {
-      const key = JSON.stringify([
-        "checks",
-        model.corePreview,
-        model.checks === null && model.refreshing,
-        model.checks,
-        model.checkNotes,
-        model.readiness,
-        model.pull.htmlUrl,
-      ]);
-      if (key !== bodyKey) {
-        bodyKey = key;
-        bodyShows = "checks";
-        discussion = null;
-        texts.clear();
-        observer?.disconnect();
-        paintChecks(model, changes);
+
+    if (nextId === "checks") {
+      bodyShows = "checks";
+      if (!slot.dirty && slot.mounted && slot.renderedKey === nextKey) {
+        if (switched) {
+          resumeSubTab(slot);
+        }
+        return;
       }
+      paintChecks(model, changes);
+      slot.mounted = true;
+      slot.dirty = false;
+      slot.themeDirty = false;
+      slot.renderedKey = nextKey;
       return;
     }
-    if (hold === "delayed" || key === null) {
+
+    if (convKey === null) {
       return;
     }
-    bodyKey = key;
-    if (action === "repaint") {
-      if (firstPaint?.mode === "hidden" && firstPaint.cover === null) {
-        firstPaint.cover = shownLoading();
-        firstPaint.cover?.classList.add("github-pull-loading-cover");
+    bodyKey = convKey;
+    bodyShows = "conversation";
+    if (!slot.dirty && slot.mounted && action === "keep") {
+      if (switched) {
+        resumeSubTab(slot);
       }
-      bodyShows = "conversation";
+    } else if (action === "repaint" || !slot.mounted || slot.dirty) {
       paintConversation(model, livePullChanges(drawnConversation, model));
       drawnConversation = model;
+      slot.mounted = true;
+      slot.dirty = false;
+      slot.themeDirty = false;
+      slot.renderedKey = convKey;
     } else if (action === "reask") {
-      askForTexts([...texts.values()]);
+      if (switched) {
+        resumeSubTab(slot);
+      } else {
+        askForTexts([...texts.values()]);
+      }
     }
     if (firstPaint?.mode === "hidden") {
       body.classList.add("github-pull-body-holding");
     }
     markdownRevision = model.textRevision;
+    if (pendingConversationScroll && !inSetTab && model.tab === "" && model.pull !== null) {
+      pendingConversationScroll = false;
+      scrollToConversation();
+    }
+  }
+
+  function scrollToConversation() {
+    const convHost = subTabSlots.get("conversation")?.host ?? body;
+    const firstComment =
+      convHost.querySelector(
+        '[id^="issuecomment-"], [id^="pullrequestreview-"], [id^="discussion_r"]',
+      ) ??
+      convHost.querySelectorAll(".github-pull-card")[1] ??
+      convHost.firstElementChild ??
+      convHost;
+    scrollToConversationTarget(firstComment);
+  }
+
+  function jumpToConversation() {
+    if (shown?.tab === "") {
+      scrollToConversation();
+      return;
+    }
+    const targetTab = routeForTab("", shown?.pull?.text ?? null);
+    pendingConversationScroll = true;
+    if (typeof ctx.open === "function") {
+      void open({ number, tab: targetTab });
+    } else {
+      controller.setTab(targetTab);
+    }
   }
 
   /**
@@ -10529,6 +11604,8 @@ export function mountPullPage(container, ctx, mb) {
   }
 
   function cancelTimeline() {
+    cancelTimelineWarmup?.();
+    cancelTimelineWarmup = null;
     if (commitTimeline?.read) {
       const { abort } = commitTimeline.read;
       commitTimeline.read = null;
@@ -10536,7 +11613,8 @@ export function mountPullPage(container, ctx, mb) {
     }
   }
 
-  /** Timeline work follows an active Conversation with a full record. */
+  /** Timeline work follows an active Conversation with a full record (and Plane-A cache-only
+   * reads may also warm ahead in T3 while viewing Guided Review or another PR sub-tab). */
   function followTimeline() {
     const revision = shown?.recordRevision ?? null;
     const source = stackIdentity?.source ?? null;
@@ -10567,13 +11645,14 @@ export function mountPullPage(container, ctx, mb) {
     }
     const held = commitTimeline;
     paintTimeline(held?.projection ?? null, source ?? "");
+    const onConversation = addressShows("");
     if (
       !active ||
+      pageSuspended ||
       listening.signal.aborted ||
-      discussion === null ||
       held === null ||
       document.visibilityState !== "visible" ||
-      !addressShows("")
+      (onConversation && discussion === null)
     ) {
       cancelTimeline();
       return;
@@ -10589,8 +11668,12 @@ export function mountPullPage(container, ctx, mb) {
     /** @type {"cache" | "refresh" | "poll" | null} */
     let wantedKind = null;
     if (!held.cacheChecked) {
-      // Cache-only GET is a Plane A local read: safe offline and while stale.
+      // Cache-only GET is a Plane A local read: safe offline, while stale, and on any sub-tab.
       wantedKind = "cache";
+    } else if (!onConversation) {
+      // Keep upstream refresh & poll strictly gated on active Conversation.
+      cancelTimeline();
+      return;
     } else if (held.polling) {
       if (!isBrowserOnline || held.pollAttempts >= MAX_TIMELINE_POLLS) {
         held.polling = false;
@@ -10614,158 +11697,267 @@ export function mountPullPage(container, ctx, mb) {
     cancelTimeline();
     const kind = wantedKind;
     const retrying = kind === "refresh" && held.retryPending;
-    const read = { kind, abort: new AbortController() };
-    held.read = read;
-    const owns = () => commitTimeline === held && held.read === read && addressShows("");
-    const adoptProjection = (/** @type {TimelineProjection | null} */ projection) => {
+    const startRead = (/** @type {AbortSignal | undefined} */ warmSignal = undefined) => {
       if (
-        projection !== null &&
-        projection.state !== "unavailable" &&
-        (held.projection === null ||
-          projection.state === "complete" ||
-          projection.events.length > held.projection.events.length)
+        !active ||
+        pageSuspended ||
+        listening.signal.aborted ||
+        warmSignal?.aborted ||
+        commitTimeline !== held ||
+        held.settled ||
+        (kind === "cache" && held.cacheChecked) ||
+        (kind !== "cache" && !addressShows("")) ||
+        held.read?.kind === kind
       ) {
-        const first = held.projection === null;
-        const next = projection;
-        held.projection = next;
-        const nextEnrichmentKey = JSON.stringify([
-          next.descriptionEditedAt ?? null,
-          next.descriptionReactions ?? [],
-          next.commentMeta ?? null,
-          next.reviewThreads ?? [],
-        ]);
-        if (
-          shown !== null &&
-          shown.tab === "" &&
-          shown.pull !== null &&
-          !shown.corePreview &&
-          nextEnrichmentKey !== lastTimelineEnrichmentKey
-        ) {
-          const wasFresh = discussion?.fresh ?? false;
-          paintConversation(shown, livePullChanges(null, shown));
-          if (discussion !== null) {
-            discussion.fresh = wasFresh;
-            discussion.projection = null;
-          }
-        }
-        mb.perf.measure("githubPull:timelinePaint", () => paintTimeline(next, held.source), {
-          number,
-        });
-        if (first) {
-          mb.perf.measure("githubPull:timelineReady", () => {}, { number });
-        }
-      }
-    };
-    const timelineGetUrl = () =>
-      `${TIMELINE_ROUTE}?number=${encodeURIComponent(String(number))}&record_revision=${encodeURIComponent(held.revision)}`;
-    const load = async () => {
-      if (!owns()) {
         return;
       }
-      if (kind === "cache") {
-        /** @type {TimelineProjection | null} */
-        let projection = null;
-        let ok = false;
-        try {
-          const response = await fetch(timelineGetUrl(), {
-            method: "GET",
-            headers: held.etag ? { "if-none-match": held.etag } : {},
-            cache: "no-store",
-            signal: read.abort.signal,
-          });
-          if (response.status === 200 && owns()) {
-            held.etag = response.headers.get("etag") ?? held.etag;
-            projection = readTimelineProjection(await response.json(), held.revision);
-            ok = projection !== null;
+      const read = { kind, abort: new AbortController() };
+      held.read = read;
+      const onWarmAbort = () => read.abort.abort();
+      warmSignal?.addEventListener("abort", onWarmAbort, { once: true });
+      const owns = () =>
+        commitTimeline === held && held.read === read && (kind === "cache" || addressShows(""));
+      const adoptProjection = (/** @type {TimelineProjection | null} */ projection) => {
+        if (
+          projection !== null &&
+          projection.state !== "unavailable" &&
+          (held.projection === null ||
+            projection.state === "complete" ||
+            projection.events.length > held.projection.events.length)
+        ) {
+          const first = held.projection === null;
+          const next = projection;
+          held.projection = next;
+          const nextEnrichmentKey = JSON.stringify([
+            next.descriptionEditedAt ?? null,
+            next.descriptionReactions ?? [],
+            next.commentMeta ?? null,
+            next.reviewThreads ?? [],
+          ]);
+          if (
+            shown !== null &&
+            shown.tab === "" &&
+            shown.pull !== null &&
+            !shown.corePreview &&
+            nextEnrichmentKey !== lastTimelineEnrichmentKey
+          ) {
+            const wasFresh = discussion?.fresh ?? false;
+            paintConversation(shown, livePullChanges(null, shown));
+            if (discussion !== null) {
+              discussion.fresh = wasFresh;
+              discussion.projection = null;
+            }
           }
-        } catch {
-          // The held discussion is already readable when the optional projection fails.
+          mb.perf.measure("githubPull:timelinePaint", () => paintTimeline(next, held.source), {
+            number,
+          });
+          if (first) {
+            mb.perf.measure("githubPull:timelineReady", () => {}, { number });
+          }
         }
+      };
+      const timelineGetUrl = () =>
+        `${TIMELINE_ROUTE}?number=${encodeURIComponent(String(number))}&record_revision=${encodeURIComponent(held.revision)}`;
+      const load = async () => {
         if (!owns()) {
           return;
         }
-        held.read = null;
-        held.cacheChecked = true;
-        adoptProjection(projection);
-        if (!ok) {
+        if (kind === "cache") {
+          /** @type {TimelineProjection | null} */
+          let projection = null;
+          let ok = false;
+          try {
+            const response = await fetch(timelineGetUrl(), {
+              method: "GET",
+              headers: held.etag ? { "if-none-match": held.etag } : {},
+              cache: "no-store",
+              signal: read.abort.signal,
+            });
+            if (response.status === 200 && owns()) {
+              held.etag = response.headers.get("etag") ?? held.etag;
+              projection = readTimelineProjection(await response.json(), held.revision);
+              ok = projection !== null;
+            }
+          } catch {
+            // The held discussion is already readable when the optional projection fails.
+          }
+          if (!owns() || read.abort.signal.aborted) {
+            if (held.read === read) {
+              held.read = null;
+            }
+            return;
+          }
+          held.read = null;
+          held.cacheChecked = true;
+          adoptProjection(projection);
+          if (!ok) {
+            held.settled = true;
+            if (held.projection === null) {
+              retireRows();
+            }
+            return;
+          }
+          if (projection !== null && projection.state !== "unavailable" && !projection.retryable) {
+            held.settled = true;
+            return;
+          }
+          if (projection?.refreshing) {
+            held.polling = true;
+            held.pollAttempts = 0;
+            followTimeline();
+            return;
+          }
+          if (projection?.retryable && projection.heldMs !== null) {
+            held.retryPending = true;
+            held.heldMs = projection.heldMs;
+            held.heldUntil = Date.now() + projection.heldMs;
+          }
+          followTimeline();
+          return;
+        }
+        if (kind === "poll") {
+          let status = 0;
+          /** @type {TimelineProjection | null} */
+          let projection = null;
+          try {
+            const response = await fetch(timelineGetUrl(), {
+              method: "GET",
+              headers: held.etag ? { "if-none-match": held.etag } : {},
+              cache: "no-store",
+              signal: read.abort.signal,
+            });
+            status = response.status;
+            if (status === 200 && owns()) {
+              held.etag = response.headers.get("etag") ?? held.etag;
+              projection = readTimelineProjection(await response.json(), held.revision);
+            }
+          } catch {
+            // Back off on transient transport errors while polling.
+          }
+          if (!owns()) {
+            return;
+          }
+          held.read = null;
+          if (status === 304) {
+            held.pollAttempts += 1;
+            followTimeline();
+            return;
+          }
+          if (status !== 200 || projection === null) {
+            held.pollAttempts += 1;
+            if (held.pollAttempts >= MAX_TIMELINE_POLLS) {
+              held.polling = false;
+              held.settled = true;
+              if (held.projection === null) {
+                retireRows();
+              }
+            } else {
+              followTimeline();
+            }
+            return;
+          }
+          adoptProjection(projection);
+          if (projection.refreshing) {
+            held.pollAttempts += 1;
+            followTimeline();
+            return;
+          }
+          held.polling = false;
+          held.pollAttempts = 0;
+          if (projection.state !== "unavailable" && !projection.retryable) {
+            held.settled = true;
+            return;
+          }
+          if (projection.retryable && projection.heldMs !== null) {
+            held.settled = false;
+            held.retryPending = true;
+            held.heldMs = projection.heldMs;
+            held.heldUntil = Date.now() + projection.heldMs;
+            followTimeline();
+            return;
+          }
+          if (projection.retryable && !held.transientRetrySpent) {
+            held.settled = false;
+            held.retryPending = true;
+            held.heldUntil = null;
+            held.heldMs = 0;
+            followTimeline();
+            return;
+          }
+          if (projection.state === "unavailable" && !held.refreshRequested) {
+            // If an earlier in-flight job ended without publishing for this revision (e.g.
+            // cancelled or superseded), issue one refresh request for this revision before
+            // settling.
+            followTimeline();
+            return;
+          }
           held.settled = true;
           if (held.projection === null) {
             retireRows();
           }
           return;
         }
+        // kind === "refresh": coordinator-managed POST pull-timeline-refresh (Plane B upstream).
+        if (
+          !controller.timelineAllowed() ||
+          navigator.onLine === false ||
+          /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline === true
+        ) {
+          held.read = null;
+          followTimeline();
+          return;
+        }
+        if (retrying) {
+          // The transient retry budget is spent when the provider request starts, even if aborted.
+          // A read the server's budget held spent none: it is asked for until it is read.
+          const afterHold = held.heldUntil !== null;
+          held.retryPending = false;
+          held.heldUntil = null;
+          if (!afterHold) {
+            held.transientRetrySpent = true;
+          }
+        }
+        held.refreshRequested = true;
+        let status = 0;
+        /** @type {TimelineProjection | null} */
+        let projection = null;
+        try {
+          const response = await fetch(TIMELINE_REFRESH_ROUTE, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            cache: "no-store",
+            body: JSON.stringify({ number, record_revision: held.revision }),
+            signal: read.abort.signal,
+          });
+          status = response.status;
+          if ((status === 200 || status === 202) && owns()) {
+            const decoded = await response.json();
+            const rawTimeline =
+              decoded !== null && typeof decoded === "object" && "timeline" in decoded
+                ? decoded.timeline
+                : decoded;
+            projection = readTimelineProjection(rawTimeline, held.revision);
+          }
+        } catch {
+          // The held discussion is already readable when the optional refresh fails.
+        }
+        if (!owns()) {
+          return;
+        }
+        held.read = null;
+        adoptProjection(projection);
         if (projection !== null && projection.state !== "unavailable" && !projection.retryable) {
           held.settled = true;
           return;
         }
-        if (projection?.refreshing) {
+        if (status === 202 || projection?.refreshing) {
           held.polling = true;
           held.pollAttempts = 0;
           followTimeline();
           return;
         }
         if (projection?.retryable && projection.heldMs !== null) {
-          held.retryPending = true;
-          held.heldMs = projection.heldMs;
-          held.heldUntil = Date.now() + projection.heldMs;
-        }
-        followTimeline();
-        return;
-      }
-      if (kind === "poll") {
-        let status = 0;
-        /** @type {TimelineProjection | null} */
-        let projection = null;
-        try {
-          const response = await fetch(timelineGetUrl(), {
-            method: "GET",
-            headers: held.etag ? { "if-none-match": held.etag } : {},
-            cache: "no-store",
-            signal: read.abort.signal,
-          });
-          status = response.status;
-          if (status === 200 && owns()) {
-            held.etag = response.headers.get("etag") ?? held.etag;
-            projection = readTimelineProjection(await response.json(), held.revision);
-          }
-        } catch {
-          // Back off on transient transport errors while polling.
-        }
-        if (!owns()) {
-          return;
-        }
-        held.read = null;
-        if (status === 304) {
-          held.pollAttempts += 1;
-          followTimeline();
-          return;
-        }
-        if (status !== 200 || projection === null) {
-          held.pollAttempts += 1;
-          if (held.pollAttempts >= MAX_TIMELINE_POLLS) {
-            held.polling = false;
-            held.settled = true;
-            if (held.projection === null) {
-              retireRows();
-            }
-          } else {
-            followTimeline();
-          }
-          return;
-        }
-        adoptProjection(projection);
-        if (projection.refreshing) {
-          held.pollAttempts += 1;
-          followTimeline();
-          return;
-        }
-        held.polling = false;
-        held.pollAttempts = 0;
-        if (projection.state !== "unavailable" && !projection.retryable) {
-          held.settled = true;
-          return;
-        }
-        if (projection.retryable && projection.heldMs !== null) {
+          // The server's budget or rate limit refused the read: ask again when it says.
           held.settled = false;
           held.retryPending = true;
           held.heldMs = projection.heldMs;
@@ -10773,7 +11965,7 @@ export function mountPullPage(container, ctx, mb) {
           followTimeline();
           return;
         }
-        if (projection.retryable && !held.transientRetrySpent) {
+        if (projection?.retryable && !held.transientRetrySpent) {
           held.settled = false;
           held.retryPending = true;
           held.heldUntil = null;
@@ -10781,127 +11973,76 @@ export function mountPullPage(container, ctx, mb) {
           followTimeline();
           return;
         }
-        if (projection.state === "unavailable" && !held.refreshRequested) {
-          // If an earlier in-flight job ended without publishing for this revision (e.g.
-          // cancelled or superseded), issue one refresh request for this revision before
-          // settling.
-          followTimeline();
-          return;
-        }
         held.settled = true;
         if (held.projection === null) {
+          // This record has no projection, so the rows an earlier one placed are not its own.
           retireRows();
         }
-        return;
-      }
-      // kind === "refresh": coordinator-managed POST pull-timeline-refresh (Plane B upstream).
-      if (
-        !controller.timelineAllowed() ||
-        navigator.onLine === false ||
-        /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline === true
-      ) {
-        held.read = null;
-        followTimeline();
-        return;
-      }
-      if (retrying) {
-        // The transient retry budget is spent when the provider request starts, even if aborted.
-        // A read the server's budget held spent none: it is asked for until it is read.
-        const afterHold = held.heldUntil !== null;
-        held.retryPending = false;
-        held.heldUntil = null;
-        if (!afterHold) {
-          held.transientRetrySpent = true;
-        }
-      }
-      held.refreshRequested = true;
-      let status = 0;
-      /** @type {TimelineProjection | null} */
-      let projection = null;
-      try {
-        const response = await fetch(TIMELINE_REFRESH_ROUTE, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          cache: "no-store",
-          body: JSON.stringify({ number, record_revision: held.revision }),
-          signal: read.abort.signal,
+      };
+      if (kind === "poll") {
+        const delay = Math.min(
+          TIMELINE_POLL_CAP_MS,
+          TIMELINE_POLL_BASE_MS * 2 ** held.pollAttempts,
+        );
+        const timer = window.setTimeout(() => void load(), delay);
+        read.abort.signal.addEventListener("abort", () => window.clearTimeout(timer), {
+          once: true,
         });
-        status = response.status;
-        if ((status === 200 || status === 202) && owns()) {
-          const decoded = await response.json();
-          const rawTimeline =
-            decoded !== null && typeof decoded === "object" && "timeline" in decoded
-              ? decoded.timeline
-              : decoded;
-          projection = readTimelineProjection(rawTimeline, held.revision);
-        }
-      } catch {
-        // The held discussion is already readable when the optional refresh fails.
-      }
-      if (!owns()) {
-        return;
-      }
-      held.read = null;
-      adoptProjection(projection);
-      if (projection !== null && projection.state !== "unavailable" && !projection.retryable) {
-        held.settled = true;
-        return;
-      }
-      if (status === 202 || projection?.refreshing) {
-        held.polling = true;
-        held.pollAttempts = 0;
-        followTimeline();
-        return;
-      }
-      if (projection?.retryable && projection.heldMs !== null) {
-        // The server's budget or rate limit refused the read: ask again when it says.
-        held.settled = false;
-        held.retryPending = true;
-        held.heldMs = projection.heldMs;
-        held.heldUntil = Date.now() + projection.heldMs;
-        followTimeline();
-        return;
-      }
-      if (projection?.retryable && !held.transientRetrySpent) {
-        held.settled = false;
-        held.retryPending = true;
-        held.heldUntil = null;
-        held.heldMs = 0;
-        followTimeline();
-        return;
-      }
-      held.settled = true;
-      if (held.projection === null) {
-        // This record has no projection, so the rows an earlier one placed are not its own.
-        retireRows();
+      } else if (retrying) {
+        // A paint during a refresh ask cancels the wait (`timelineAllowed`), and the next one
+        // waits only what is left of it, so the server's minute is a period, not a minimum
+        // that each refresh ask starts again (review B3 of #737), and never more than the
+        // server asked when the clock steps back (review D4).
+        const delay =
+          held.heldUntil === null
+            ? TIMELINE_RETRY_MS
+            : Math.min(held.heldMs, Math.max(0, held.heldUntil - Date.now()));
+        const timer = window.setTimeout(() => void load(), delay);
+        read.abort.signal.addEventListener("abort", () => window.clearTimeout(timer), {
+          once: true,
+        });
+      } else if (kind === "cache" && !addressShows("")) {
+        return load().finally(() => {
+          warmSignal?.removeEventListener("abort", onWarmAbort);
+        });
+      } else if (typeof window.requestAnimationFrame === "function") {
+        let frame = window.requestAnimationFrame(() => {
+          frame = window.requestAnimationFrame(() => void load());
+        });
+        read.abort.signal.addEventListener("abort", () => window.cancelAnimationFrame(frame), {
+          once: true,
+        });
+      } else {
+        const timer = window.setTimeout(() => void load(), 0);
+        read.abort.signal.addEventListener("abort", () => window.clearTimeout(timer), {
+          once: true,
+        });
       }
     };
-    if (kind === "poll") {
-      const delay = Math.min(TIMELINE_POLL_CAP_MS, TIMELINE_POLL_BASE_MS * 2 ** held.pollAttempts);
-      const timer = window.setTimeout(() => void load(), delay);
-      read.abort.signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
-    } else if (retrying) {
-      // A paint during a refresh ask cancels the wait (`timelineAllowed`), and the next one
-      // waits only what is left of it, so the server's minute is a period, not a minimum
-      // that each refresh ask starts again (review B3 of #737), and never more than the
-      // server asked when the clock steps back (review D4).
-      const delay =
-        held.heldUntil === null
-          ? TIMELINE_RETRY_MS
-          : Math.min(held.heldMs, Math.max(0, held.heldUntil - Date.now()));
-      const timer = window.setTimeout(() => void load(), delay);
-      read.abort.signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
-    } else if (typeof window.requestAnimationFrame === "function") {
-      let frame = window.requestAnimationFrame(() => {
-        frame = window.requestAnimationFrame(() => void load());
-      });
-      read.abort.signal.addEventListener("abort", () => window.cancelAnimationFrame(frame), {
-        once: true,
-      });
-    } else {
-      const timer = window.setTimeout(() => void load(), 0);
-      read.abort.signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
+    if (kind === "cache" && !onConversation) {
+      const runWarmup = (/** @type {AbortSignal | undefined} */ warmSignal) => {
+        cancelTimelineWarmup = null;
+        if (!warmSignal?.aborted) {
+          return startRead(warmSignal);
+        }
+      };
+      if (typeof warmup?.registerWarmup === "function") {
+        cancelTimelineWarmup = warmup.registerWarmup(
+          "T3",
+          `pull:${number}:timeline`,
+          ({ signal: s }) => runWarmup(s),
+          { scope: `pull:${number}`, timeoutMs: PREFETCH_IDLE_TIMEOUT_MS },
+        );
+      } else if (typeof mb.whenIdle === "function") {
+        cancelTimelineWarmup = mb.whenIdle(() => void runWarmup(undefined), {
+          timeout: PREFETCH_IDLE_TIMEOUT_MS,
+        });
+      } else {
+        void startRead();
+      }
+      return;
     }
+    void startRead();
   }
 
   /**
@@ -10940,19 +12081,6 @@ export function mountPullPage(container, ctx, mb) {
       relinkTexts();
     },
     { signal: listening.signal, once: true },
-  );
-  // The tab keys end with it too: cancelPending() aborts the signal. A page the shell
-  // stages for a retained navigation is inert, so its keys wait until it is shown.
-  tabKeys = attachTabKeys(
-    mb.shortcuts,
-    tabLinks,
-    (tab) => {
-      // A hidden tab's key does nothing, as its link offers nothing.
-      if (!tabLinks.some(({ id, link }) => id === tab && link.hidden)) {
-        page.setTab(routeForTab(tab, shown?.pull?.text ?? null));
-      }
-    },
-    listening.signal,
   );
   /** @type {Set<() => void>} */
   const refreshDetailListeners = new Set();
@@ -11005,12 +12133,13 @@ export function mountPullPage(container, ctx, mb) {
       schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
       cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
       now: () => Date.now(),
-      isVisible: () => document.visibilityState === "visible",
+      isVisible: () => !pageSuspended && document.visibilityState === "visible",
       isOnline: () =>
         globalThis.navigator?.onLine !== false &&
         /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
-      ownsChanges: () => onDiffRoute(),
-      ownsConversation: () => active && mb.sourceKind() === "filesystem" && addressShows(""),
+      ownsChanges: () => !pageSuspended && onDiffRoute(),
+      ownsConversation: () =>
+        active && !pageSuspended && mb.sourceKind() === "filesystem" && addressShows(""),
       scheduleComparison(callback) {
         /** @type {(() => void) | undefined} */
         let cancelIdle;
@@ -11059,6 +12188,10 @@ export function mountPullPage(container, ctx, mb) {
       navigate: (href) => window.location.assign(href),
       renderMarkdown,
       listed: listedState,
+      listedComments(pullNumber) {
+        const stored = mb.objects?.get?.({ type: "pull-request", id: String(pullNumber) });
+        return stored && typeof stored.comments_count === "number" ? stored.comments_count : null;
+      },
       noteRecord,
       heardStatus: documentReadiness.heard,
       refreshDetailChanged() {
@@ -11095,30 +12228,16 @@ export function mountPullPage(container, ctx, mb) {
       sourceRoutes: window.METABROWSER_SOURCE_ROUTES === true,
     },
   );
-  const releaseHealth =
-    mb.objects?.registerHealthProvider?.("github-pull", () => controller.health()) ?? (() => {});
-  document.addEventListener(
-    "visibilitychange",
-    () => {
-      controller.onVisibilityChange();
-      if (document.visibilityState !== "visible") {
-        for (const node of container.querySelectorAll(".tree-item-flash-in")) {
-          mb.clearChangeHighlight(/** @type {HTMLElement} */ (node));
-        }
-      }
-      followTimeline();
-      // A page opened behind another tab is not prefetched until it is looked at: the
-      // wish is not recorded while hidden, so it is asked again when shown, on every tab
-      // that paints it (A2 of review A on #470).
-      if (document.visibilityState === "visible" && shown !== null) {
-        wantComparison(shown);
-      }
-    },
-    { signal: listening.signal },
-  );
+  /** @type {() => void} */
+  let releaseHealth = () => {};
+  /** @type {ReturnType<typeof watchStacks> | null} */
+  let stacks = null;
+  /** @type {ReturnType<typeof keepPlace> | null} */
+  let place = null;
+
   // The browserless sessions' window has no event target; a browser's always does.
   const handleConnectivity = (/** @type {boolean} */ nowOnline) => {
-    if (listening.signal.aborted) {
+    if (listening.signal.aborted || pageSuspended) {
       return;
     }
     if (!nowOnline) {
@@ -11151,111 +12270,421 @@ export function mountPullPage(container, ctx, mb) {
     }
     followTimeline();
   };
-  for (const type of ["online", "offline"]) {
+
+  function attachPlace() {
+    if (pane === null || place !== null || pageSuspended || listening.signal.aborted) {
+      return;
+    }
+    place = keepPlace(
+      pane,
+      body,
+      () => !pageSuspended && addressShows(shown?.tab ?? ""),
+      {
+        pathOf: (block) => activeDiffSlot()?.handle?.pathForSection?.(block) ?? null,
+        sectionOf(path) {
+          const section = activeDiffSlot()?.handle?.sectionForPath;
+          return typeof section === "function" ? section(path) : undefined;
+        },
+      },
+      () => activeSubTabSlot()?.host ?? body,
+    );
+  }
+
+  /**
+   * Attach active-session shortcuts, health provider, document/window listeners, stack
+   * watcher, and stack readiness. Called on initial mount and on `resume()`.
+   */
+  function attachActiveSession() {
+    sessionAbort.abort();
+    sessionAbort = new AbortController();
+    const { signal } = sessionAbort;
+    tabKeys = attachTabKeys(
+      mb.shortcuts,
+      tabLinks,
+      (tab) => {
+        // A hidden tab's key does nothing, as its link offers nothing.
+        if (!tabLinks.some(({ id, link }) => id === tab && link.hidden)) {
+          page.setTab(routeForTab(tab, shown?.pull?.text ?? null));
+        }
+      },
+      signal,
+    );
+    releaseHealth();
+    releaseHealth =
+      mb.objects?.registerHealthProvider?.("github-pull", () => controller.health()) ?? (() => {});
+    document.addEventListener(
+      "visibilitychange",
+      () => {
+        controller.onVisibilityChange();
+        if (document.visibilityState !== "visible") {
+          for (const node of container.querySelectorAll(".tree-item-flash-in")) {
+            mb.clearChangeHighlight(/** @type {HTMLElement} */ (node));
+          }
+        }
+        followTimeline();
+        // A page opened behind another tab is not prefetched until it is looked at: the
+        // wish is not recorded while hidden, so it is asked again when shown, on every tab
+        // that paints it (A2 of review A on #470).
+        if (document.visibilityState === "visible" && shown !== null) {
+          wantComparison(shown);
+        }
+      },
+      { signal },
+    );
+    for (const type of ["online", "offline"]) {
+      window.addEventListener?.(
+        type,
+        () => {
+          handleConnectivity(
+            type === "online" &&
+              /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
+          );
+        },
+        { signal },
+      );
+    }
     window.addEventListener?.(
-      type,
+      "metabrowser:connectivity",
       () => {
         handleConnectivity(
-          type === "online" &&
+          navigator.onLine !== false &&
             /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
         );
       },
-      { signal: listening.signal },
+      { signal },
+    );
+    window.addEventListener?.(
+      "hashchange",
+      () => {
+        if (shown?.tab === "") {
+          scrollToCommentFragment(subTabSlots.get("conversation")?.host ?? body, mb, signal);
+        }
+      },
+      { signal },
+    );
+    stackReadiness?.dispose();
+    stackReadiness = createStackReadiness();
+    stacks?.dispose();
+    stacks = watchStacks(
+      (index) => {
+        stackIndex = index;
+        if (shown !== null && !listening.signal.aborted && !pageSuspended) {
+          paintStacks(shown);
+        }
+      },
+      true,
+      false,
+      requests,
     );
   }
-  window.addEventListener?.(
-    "metabrowser:connectivity",
-    () => {
-      handleConnectivity(
-        navigator.onLine !== false &&
-          /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
-      );
-    },
-    { signal: listening.signal },
-  );
-  window.addEventListener?.(
-    "hashchange",
-    () => {
-      if (shown?.tab === "") {
-        scrollToCommentFragment(body, mb, listening.signal);
-      }
-    },
-    { signal: listening.signal },
-  );
-  const stacks = watchStacks(
-    (index) => {
-      stackIndex = index;
-      if (shown !== null && !listening.signal.aborted) {
-        paintStacks(shown);
-      }
-    },
-    true,
-    false,
-    requests,
-  );
+
+  attachActiveSession();
   void controller.start();
-  /** @type {ReturnType<typeof keepPlace> | null} */
-  let place = null;
+
   function activate() {
     if (listening.signal.aborted || active) {
       return;
     }
     active = true;
     followTimeline();
-    controller.fetchIdleChanges();
-    if (pane === null) {
-      return;
+    if (shown !== null) {
+      scheduleCommitsWarmup(shown);
+      schedulePullCounterpartsWarmup(shown);
     }
-    place = keepPlace(pane, body, () => addressShows(shown?.tab ?? ""), {
-      pathOf: (block) =>
-        /** @type {{pathForSection?: (section: Element) => string | null} | null} */ (
-          diffHandle
-        )?.pathForSection?.(block) ?? null,
-      sectionOf(path) {
-        const section = /** @type {{sectionForPath?: (path: string) => Element | null} | null} */ (
-          diffHandle
-        )?.sectionForPath;
-        return typeof section === "function" ? section(path) : undefined;
-      },
-    });
-    place.keeper.land();
+    controller.fetchIdleChanges();
+    attachPlace();
+    place?.keeper.land();
   }
 
-  /** Stop ownership-bound work while preserving this page's inert handoff DOM. */
+  /**
+   * Stop active-session work (shortcuts, listeners, health provider, timers, observers,
+   * prefetches) without mutating mounted sub-tab DOM. Shared by reversible `suspend()` and
+   * legacy handoff `cancelPending()`.
+   */
+  function stopActiveSession() {
+    if (firstPaint !== null) {
+      releaseFirstPaint("closed", false);
+    }
+    sessionAbort.abort();
+    tabKeys = [];
+    headerNumbers.clear();
+    releaseHealth();
+    releaseHealth = () => {};
+    place?.dispose();
+    place = null;
+    controller.pause();
+    cancelTimeline();
+    cancelGuideAhead?.();
+    cancelGuideAhead = null;
+    guideAhead = null;
+    cancelCommitsAhead?.();
+    cancelCommitsAhead = null;
+    commitsAheadKey = "";
+    cancelCounterpartsAhead?.();
+    cancelCounterpartsAhead = null;
+    counterpartsAheadKey = "";
+    warmup?.cancelScope?.(`pull:${number}`);
+    observer?.disconnect();
+    stacks?.dispose();
+    stacks = null;
+    stackReadiness?.dispose();
+    stackReadiness = null;
+    for (const menu of stackMenus.values()) {
+      menu.close();
+    }
+    prefetch.dispose();
+    docsPrefetch.dispose();
+    markdownAsked.concise.controller?.abort();
+    markdownAsked.concise = { key: "", controller: null };
+    markdownAsked["prefer-full"].controller?.abort();
+    markdownAsked["prefer-full"] = { key: "", controller: null };
+    docsAsking?.abort();
+    docsAsking = null;
+    if (docsChanged === null) {
+      docsFor = "";
+    }
+    cancelCurrentFileBridge();
+    unwatchCurrentFile?.();
+    unwatchCurrentFile = null;
+    reportCurrentFile(null);
+  }
+
+  /**
+   * Reversible surface suspension: tears down active-session shortcuts, listeners, health
+   * provider, timers, observers, and active sub-tab observers WITHOUT aborting `listening`,
+   * disposing `controller`, or destroying mounted sub-tab DOM trees.
+   */
+  function suspend() {
+    if (disposed || pageSuspended) {
+      return;
+    }
+    pageSuspended = true;
+    stopActiveSession();
+    summaryShown.handle?.suspend?.();
+    for (const entry of textDiagrams.values()) {
+      entry.suspend();
+    }
+    const currentSlot = activeSubTabSlot();
+    if (currentSlot !== null) {
+      suspendSubTab(currentSlot);
+    }
+  }
+
+  /**
+   * Apply a route passed via `resume(ctx)`.
+   *
+   * @param {Record<string, unknown> | undefined} resumeCtx
+   * @returns {boolean}
+   */
+  function applyResumeRoute(resumeCtx) {
+    if (!resumeCtx || typeof resumeCtx !== "object") {
+      return false;
+    }
+    const raw =
+      "route" in resumeCtx && resumeCtx.route && typeof resumeCtx.route === "object"
+        ? /** @type {{ tab?: string, file?: string, commit?: string, jumped?: boolean, restore?: boolean }} */ (
+            resumeCtx.route
+          )
+        : typeof resumeCtx.tab === "string"
+          ? /** @type {{ tab: string, file?: string, commit?: string, jumped?: boolean, restore?: boolean }} */ (
+              resumeCtx
+            )
+          : null;
+    if (raw === null || typeof raw.tab !== "string") {
+      return false;
+    }
+    const restore = resumeCtx.restore === true || raw.restore === true;
+    const commitTarget =
+      typeof raw.commit === "string" && raw.commit !== ""
+        ? raw.commit
+        : typeof raw.file === "string"
+          ? raw.file
+          : "";
+    if (raw.jumped === true) {
+      page.setTab(raw.tab);
+    } else if (restore) {
+      const target = raw.tab === "commits" ? commitTarget : (raw.file ?? "");
+      page.land({ tab: raw.tab, ...(target ? { file: target } : {}) });
+    } else if (raw.tab === "commits") {
+      page.showCommit(commitTarget);
+    } else if (raw.file) {
+      page.showFile(raw.file);
+    } else {
+      page.setTab(raw.tab);
+    }
+    return true;
+  }
+
+  /**
+   * Resume a suspended pull-request surface: recreates `sessionAbort`, re-attaches active
+   * shortcuts, listeners, health provider, stack watcher, and `keepPlace`, reconciles
+   * theme/ages/route, and resumes controller polling and timeline work.
+   *
+   * @param {Record<string, unknown>} [resumeCtx]
+   */
+  function resume(resumeCtx = {}) {
+    if (disposed) {
+      return;
+    }
+    if (!pageSuspended) {
+      applyResumeRoute(resumeCtx);
+      return;
+    }
+    pageSuspended = false;
+    prefetch = makePrefetch();
+    docsPrefetch = makeDocsPrefetch();
+    attachActiveSession();
+    summaryShown.handle?.resume?.();
+    if (active) {
+      attachPlace();
+    }
+    retellAges(mb, header);
+    if (shown !== null) {
+      paintHeader(shown);
+      paintStacks(shown);
+      askDocs(shown);
+      wantComparison(shown);
+    }
+    if (resumeCtx?.themeEpochChanged === true) {
+      for (const slot of subTabSlots.values()) {
+        if (slot.mounted) {
+          slot.themeDirty = true;
+        }
+      }
+    }
+    const currentSlot = activeSubTabSlot();
+    const rawResumeRoute =
+      resumeCtx && typeof resumeCtx === "object"
+        ? "route" in resumeCtx && resumeCtx.route && typeof resumeCtx.route === "object"
+          ? /** @type {{ tab?: string, file?: string }} */ (resumeCtx.route)
+          : typeof resumeCtx.tab === "string"
+            ? /** @type {{ tab: string, file?: string }} */ (resumeCtx)
+            : null
+        : null;
+    const targetTabId =
+      rawResumeRoute?.tab === "commits"
+        ? "commits"
+        : typeof rawResumeRoute?.file === "string" && rawResumeRoute.file !== ""
+          ? "files"
+          : typeof rawResumeRoute?.tab === "string"
+            ? subTabIdFor(shownTabFor(rawResumeRoute.tab, shown?.pull?.text ?? null))
+            : null;
+    const switchingToOtherTab =
+      targetTabId !== null && currentSlot !== null && targetTabId !== currentSlot.id;
+    if (
+      currentSlot !== null &&
+      !switchingToOtherTab &&
+      shown !== null &&
+      shown.pull !== null &&
+      (currentSlot.host.getAttribute("data-subtab-state") !== "active" || currentSlot.suspended)
+    ) {
+      setSubTabHostState(currentSlot.host, "active");
+      place?.invalidate?.();
+      if (currentSlot.dirty || !currentSlot.mounted) {
+        paint(shown);
+      } else {
+        resumeSubTab(currentSlot);
+      }
+    }
+    applyResumeRoute(resumeCtx);
+    const visibleSlot = activeSubTabSlot();
+    if (
+      visibleSlot !== null &&
+      shown !== null &&
+      shown.pull !== null &&
+      (visibleSlot.host.getAttribute("data-subtab-state") !== "active" || visibleSlot.suspended)
+    ) {
+      setSubTabHostState(visibleSlot.host, "active");
+      place?.invalidate?.();
+      if (visibleSlot.dirty || !visibleSlot.mounted) {
+        paint(shown);
+      } else {
+        resumeSubTab(visibleSlot);
+      }
+    } else if (visibleSlot?.mounted && visibleSlot.themeDirty) {
+      visibleSlot.themeDirty = false;
+      refreshSubTabTheme(visibleSlot);
+    }
+    controller.resume({ pollIfStale: true });
+    followTimeline();
+  }
+
+  /**
+   * Evict one heavy sub-tab slot under composite weight pressure in priority order
+   * (inactive `files` -> inactive `docs` -> inactive `commits` -> if suspended, active
+   * `files`/`docs`). Returns true if a slot was evicted, false when none remain.
+   *
+   * @returns {boolean}
+   */
+  function trim() {
+    if (disposed) {
+      return false;
+    }
+    /** @type {Array<"files" | "docs" | "commits">} */
+    const candidates = [];
+    for (const id of /** @type {const} */ (["files", "docs", "commits"])) {
+      if (id !== activeSubTabId) {
+        candidates.push(id);
+      }
+    }
+    if (pageSuspended && (activeSubTabId === "files" || activeSubTabId === "docs")) {
+      candidates.push(activeSubTabId);
+    }
+    for (const id of candidates) {
+      const slot = subTabSlots.get(id);
+      if (slot === undefined) {
+        continue;
+      }
+      if (id === "files" || id === "docs") {
+        if (diffSlots[id].handle !== null || slot.mounted || slot.host.childNodes.length > 0) {
+          disposeDiffSlot(id);
+          return true;
+        }
+      } else if (id === "commits") {
+        if (commitsMount.view !== null || slot.mounted || slot.host.childNodes.length > 0) {
+          disposeCommitsView();
+          slot.handle = null;
+          slot.mounted = false;
+          slot.dirty = true;
+          slot.renderedKey = null;
+          slot.host.replaceChildren();
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Stop ownership-bound work while preserving this page's inert handoff DOM (legacy path). */
   function cancelPending() {
-    releaseFirstPaint("closed", false);
+    if (cancelled || disposed) {
+      return;
+    }
+    cancelled = true;
+    pageSuspended = true;
     resolveReady();
     filesRefresh = null;
     wantedFile = null;
     wantedCommit = "";
+    stopActiveSession();
     disposeCommitsView();
     listening.abort();
     refreshDetailListeners.clear();
     // The handoff keeps the texts on screen, but their links' cards are this page's.
     unlinkTexts([container, ...sections.values()]);
     disposeGuided();
-    cancelGuideAhead?.();
-    cancelGuideAhead = null;
     for (const check of [...pendingWatchers]) {
       check();
     }
     summaryBrief?.dispose();
-    stackReadiness?.dispose();
     // A disposed binding leaves its figures as drawn, so the handoff keeps them on screen.
     for (const text of [...textDiagrams.keys()]) {
       disposeTextDiagrams(text);
     }
-    cancelTimeline();
-    sticky?.dispose();
-    sticky = null;
-    body.querySelector(".github-pull-diff-loading")?.remove();
-    observer?.disconnect();
-    place?.dispose();
+    for (const node of body.querySelectorAll(".github-pull-diff-loading")) {
+      node.remove();
+    }
     controller.dispose();
-    prefetch.dispose();
-    docsPrefetch.dispose();
-    markdownAsked.concise.controller?.abort();
-    markdownAsked["prefer-full"].controller?.abort();
     summaryShown.handle?.dispose();
     summaryShown = { key: "", claim: summaryShown.claim + 1, handle: null };
     // A wait the reader left before it ended never completed for them (reported if late).
@@ -11263,21 +12692,83 @@ export function mountPullPage(container, ctx, mb) {
     summaryWait = null;
     refreshWait?.end("never_completed");
     refreshWait = null;
-    releaseHealth();
-    stacks.dispose();
     for (const menu of stackMenus.values()) {
       menu.dispose();
     }
     stackMenus.clear();
-    cancelCurrentFileBridge();
-    unwatchCurrentFile?.();
-    unwatchCurrentFile = null;
-    diffHandle?.cancelPending?.();
+    diffSlots.docs.handle?.cancelPending?.();
+    diffSlots.files.handle?.cancelPending?.();
     currentFileListeners.clear();
   }
+
+  /** Idempotent terminal teardown of the entire pull-request page and all mounted sub-tabs. */
+  function dispose() {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    pageSuspended = true;
+    stopActiveSession();
+    releaseFirstPaint("closed", false);
+    resolveReady();
+    filesRefresh = null;
+    wantedFile = null;
+    wantedCommit = "";
+    listening.abort();
+    refreshDetailListeners.clear();
+    unlinkTexts([container, ...sections.values()]);
+    disposeGuided();
+    disposeCommitsView();
+    for (const which of /** @type {const} */ (["docs", "files"])) {
+      const diffSlot = diffSlots[which];
+      diffSlot.claim += 1;
+      diffSlot.renderAbort?.abort();
+      diffSlot.renderAbort = null;
+      diffSlot.handle?.dispose?.();
+      diffSlot.handle = null;
+      diffSlot.host = null;
+      diffSlot.for = null;
+    }
+    for (const slot of subTabSlots.values()) {
+      slot.handle = null;
+      slot.mounted = false;
+      slot.dirty = true;
+      slot.suspended = false;
+      slot.themeDirty = false;
+      slot.renderedKey = null;
+    }
+    subTabSlots.clear();
+    activeSubTabId = null;
+    for (const check of [...pendingWatchers]) {
+      check();
+    }
+    summaryBrief?.dispose();
+    for (const text of [...textDiagrams.keys()]) {
+      disposeTextDiagrams(text);
+    }
+    for (const node of body.querySelectorAll(".github-pull-diff-loading")) {
+      node.remove();
+    }
+    controller.dispose();
+    summaryShown.handle?.dispose();
+    summaryShown = { key: "", claim: summaryShown.claim + 1, handle: null };
+    summaryWait?.end("never_completed");
+    summaryWait = null;
+    refreshWait?.end("never_completed");
+    refreshWait = null;
+    for (const menu of stackMenus.values()) {
+      menu.dispose();
+    }
+    stackMenus.clear();
+    currentFileListeners.clear();
+  }
+
   const page = Object.freeze({
     ready,
     activate,
+    suspend,
+    resume,
+    trim,
     cancelPending,
     /** Whether the displayed PR has authoritative membership for stack navigation. */
     hasStack: () => currentStack() !== null,
@@ -11319,18 +12810,42 @@ export function mountPullPage(container, ctx, mb) {
         wantedCommit = "";
       }
       const changed = controller.snapshot().tab !== shownTabFor(next, shown?.pull?.text ?? null);
-      controller.setTab(next);
+      if (shownTabFor(next, shown?.pull?.text ?? null) !== "") {
+        pendingConversationScroll = false;
+      }
+      inSetTab = true;
+      try {
+        controller.setTab(next);
+      } finally {
+        inSetTab = false;
+      }
       if (clearedCommit) {
-        bodyKey = "";
+        const commitsSlot = subTabSlots.get("commits");
+        if (commitsSlot !== undefined) {
+          commitsSlot.dirty = true;
+          commitsSlot.renderedKey = null;
+        }
         commitsMount.view?.showCommit("");
       }
-      if (changed || clearedCommit) {
+      const consumeConversationScroll =
+        pendingConversationScroll && shown?.tab === "" && shown?.pull !== null;
+      if (consumeConversationScroll) {
+        pendingConversationScroll = false;
+      }
+      if ((changed || clearedCommit) && !consumeConversationScroll) {
         place?.keeper.land();
       }
       rememberLanded();
-      if (shown?.tab === "" && window.location.hash) {
-        scrollToCommentFragment(body, mb, listening.signal);
+      if (consumeConversationScroll) {
+        scrollToConversation();
+      } else if (shown?.tab === "" && window.location.hash) {
+        scrollToCommentFragment(
+          subTabSlots.get("conversation")?.host ?? body,
+          mb,
+          sessionAbort.signal,
+        );
       }
+      resumeWarmupIfCurrent(warmup?.generation?.());
     },
     /**
      * History arrived at this route. Its saved position takes priority over a file start,
@@ -11338,6 +12853,7 @@ export function mountPullPage(container, ctx, mb) {
      * @param {{tab: string, file?: string}} route
      */
     land(route) {
+      const landGen = warmup?.generation?.();
       if (route.tab === "commits") {
         wantedCommit = (route.file ?? "").trim().toLowerCase();
       } else {
@@ -11353,8 +12869,13 @@ export function mountPullPage(container, ctx, mb) {
       landFile();
       rememberLanded();
       if (shown?.tab === "" && window.location.hash) {
-        scrollToCommentFragment(body, mb, listening.signal);
+        scrollToCommentFragment(
+          subTabSlots.get("conversation")?.host ?? body,
+          mb,
+          sessionAbort.signal,
+        );
       }
+      resumeWarmupIfCurrent(landGen);
     },
     /**
      * Show one commit of this pull request (`/pull/<n>/commits/<sha>`), or the commit list
@@ -11363,9 +12884,15 @@ export function mountPullPage(container, ctx, mb) {
      * @param {string} sha
      */
     showCommit(sha) {
-      wantedCommit = (sha ?? "").trim().toLowerCase();
+      const nextSha = (sha ?? "").trim().toLowerCase();
+      const changedCommit = wantedCommit !== nextSha;
+      wantedCommit = nextSha;
+      const commitsSlot = subTabSlots.get("commits");
+      if (commitsSlot !== undefined && changedCommit) {
+        commitsSlot.dirty = true;
+      }
       controller.setTab("commits");
-      if (commitsMount.view !== null) {
+      if (commitsMount.view !== null && changedCommit) {
         commitsMount.view.showCommit(wantedCommit);
       }
     },
@@ -11409,9 +12936,7 @@ export function mountPullPage(container, ctx, mb) {
       if (!settling) {
         rememberLanded();
       }
-      // Still on Docs, its diff holds the documents alone: the file lands once Changes
-      // has mounted the whole comparison.
-      return (diffShows === "docs" ? null : landFile()) ?? { kind: "no_diff", path };
+      return (activeSubTabId === "files" ? landFile() : null) ?? { kind: "no_diff", path };
     },
     /**
      * Whether Files changed holds a path, typed as `scrollToFile` is: `no_diff` while no
@@ -11421,15 +12946,11 @@ export function mountPullPage(container, ctx, mb) {
      * @returns {import("../diff/diff-view.js").FileLookup | {kind: "no_diff", path: string}}
      */
     fileForPath(path) {
-      if (diffShows === "docs") {
-        // Docs holds the documents alone, so its diff cannot say a path is not in the
-        // comparison; showing one moves to Changes, which can.
+      if (activeSubTabId !== "files") {
+        // Docs holds the documents alone, and other tabs do not display the full diff.
         return { kind: "no_diff", path };
       }
-      const lookup =
-        /** @type {{fileForPath?: (path: string) => import("../diff/diff-view.js").FileLookup} | null} */ (
-          diffHandle
-        )?.fileForPath;
+      const lookup = diffSlots.files.handle?.fileForPath;
       return typeof lookup === "function" ? lookup(path) : { kind: "no_diff", path };
     },
     /** A walk that showed a file with *settling* stopped without moving the address there. */
@@ -11452,7 +12973,7 @@ export function mountPullPage(container, ctx, mb) {
      * Whether the page can refresh now. The navigation checks this before it requests the
      * displayed pull request and, on Changes or Docs, its displayed comparison.
      */
-    canRefresh: () => !listening.signal.aborted && shown?.canRefresh === true,
+    canRefresh: () => !listening.signal.aborted && !pageSuspended && shown?.canRefresh === true,
     /**
      * What the page's own Refresh did, which the navigation's one Refresh runs as the page's
      * part (static/refresh-plan.js, through the Pulls tab's list): the record, with the
@@ -11466,12 +12987,44 @@ export function mountPullPage(container, ctx, mb) {
       refreshDetailListeners.add(listener);
       return () => refreshDetailListeners.delete(listener);
     },
-    dispose() {
-      cancelPending();
-      disposeDiff();
-    },
+    dispose,
   });
   return page;
+}
+
+/**
+ * Whether a batch of DOM mutations could add, remove, or hide/show a `PLACE_BLOCKS` container.
+ * Diff hydration mutates inside `.diff-file-body`, which never changes the block list.
+ *
+ * @param {readonly MutationRecord[]} records
+ */
+export function mutationsAffectPlaceBlocks(records) {
+  for (const record of records) {
+    const target = record.target;
+    if (target instanceof Element && target.closest?.(".diff-file-body") !== null) {
+      continue;
+    }
+    if (record.type === "attributes") {
+      if (
+        target instanceof Element &&
+        (record.attributeName === "data-subtab-state" || target.matches?.(PLACE_BLOCKS))
+      ) {
+        return true;
+      }
+      continue;
+    }
+    for (const list of [record.addedNodes, record.removedNodes]) {
+      for (const node of list) {
+        if (
+          node instanceof Element &&
+          (node.matches?.(PLACE_BLOCKS) || node.querySelector?.(PLACE_BLOCKS) !== null)
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 /**
@@ -11484,20 +13037,99 @@ export function mountPullPage(container, ctx, mb) {
  *   Which changed file a block of Changes is, and the block of a file, as the mounted diff
  *   says, so a place there is its file's whichever diff shows it (`PanePlace`). *sectionOf*
  *   answers null for a file the diff lacks and undefined while no diff can say.
+ * @param {() => HTMLElement | null | undefined} [activeRoot]
+ *   Returns the active sibling sub-tab root so binary search never scans suspended sibling
+ *   sub-tabs whose `top === 0` boxes would break monotonicity.
  */
-export function keepPlace(pane, body, owns, files) {
-  const blocks = () => Array.from(body.querySelectorAll(PLACE_BLOCKS));
-  /** @param {Element[]} [of] */
-  const tops = (of = blocks()) => {
-    const viewTop = pane.getBoundingClientRect().top;
-    return of.map((block) => block.getBoundingClientRect().top - viewTop + pane.scrollTop);
+export function keepPlace(pane, body, owns, files, activeRoot = () => body) {
+  /** @type {Element[] | null} */
+  let cachedBlocks = null;
+  /** @type {number[] | null} */
+  let cachedVisibleIndices = null;
+  /** @type {HTMLElement | null} */
+  let lastRoot = null;
+  const invalidate = () => {
+    cachedBlocks = null;
+    cachedVisibleIndices = null;
+  };
+  const mutations =
+    typeof MutationObserver === "function"
+      ? new MutationObserver((records) => {
+          if (mutationsAffectPlaceBlocks(records)) {
+            invalidate();
+          }
+        })
+      : null;
+  mutations?.observe(body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["hidden", "data-subtab-state"],
+  });
+  const blocks = () => {
+    const currentRoot = activeRoot() ?? body;
+    if (currentRoot !== lastRoot) {
+      invalidate();
+      lastRoot = currentRoot;
+    }
+    if (mutations === null) {
+      return Array.from(currentRoot.querySelectorAll(PLACE_BLOCKS));
+    }
+    // Drain queued records synchronously so a measurement in the same turn as a DOM
+    // replacement never reads the detached block list.
+    const pending = mutations.takeRecords();
+    if (pending.length > 0 && mutationsAffectPlaceBlocks(pending)) {
+      invalidate();
+    }
+    if (cachedBlocks === null) {
+      cachedBlocks = Array.from(currentRoot.querySelectorAll(PLACE_BLOCKS));
+      cachedVisibleIndices = null;
+    }
+    return cachedBlocks;
+  };
+  /** @param {Element[]} of */
+  const visibleIndices = (of) => {
+    if (mutations === null) {
+      const indices = [];
+      for (let i = 0; i < of.length; i += 1) {
+        if (!(/** @type {HTMLElement} */ (of[i]).hidden)) {
+          indices.push(i);
+        }
+      }
+      return indices;
+    }
+    if (cachedVisibleIndices === null) {
+      cachedVisibleIndices = [];
+      for (let i = 0; i < of.length; i += 1) {
+        if (!(/** @type {HTMLElement} */ (of[i]).hidden)) {
+          cachedVisibleIndices.push(i);
+        }
+      }
+    }
+    return cachedVisibleIndices;
   };
   /** @returns {PanePlace} */
   const measure = () => {
     const of = blocks();
-    const at = placeAt(tops(of), pane.scrollTop);
-    const file = at.block < 0 ? null : files.pathOf(of[at.block]);
-    return file === null ? at : { ...at, file };
+    const scrollTop = pane.scrollTop;
+    if (of.length === 0) {
+      return { block: -1, offset: 0, top: Math.round(scrollTop) };
+    }
+    const visible = visibleIndices(of);
+    if (visible.length === 0) {
+      return { block: -1, offset: 0, top: Math.round(scrollTop) };
+    }
+    const viewTop = pane.getBoundingClientRect().top;
+    const at = placeAtBlocks(
+      visible.length,
+      (visiblePos) => of[visible[visiblePos]].getBoundingClientRect(),
+      viewTop,
+      scrollTop,
+    );
+    const blockIndex = at.block < 0 ? -1 : visible[at.block];
+    const resolved = blockIndex === at.block ? at : { ...at, block: blockIndex };
+    const file = blockIndex < 0 ? null : files.pathOf(of[blockIndex]);
+    return file === null ? resolved : { ...resolved, file };
   };
   const keeper = createScrollKeeper({
     read: () => window.history?.state?.[PLACE_KEY],
@@ -11511,11 +13143,19 @@ export function keepPlace(pane, body, owns, files) {
     measure,
     apply(place) {
       const of = blocks();
+      if (of.length === 0) {
+        return false;
+      }
       const section = place.file === undefined ? undefined : files.sectionOf(place.file);
-      const top = scrollTopOf(
+      const fileBlock =
+        section === undefined ? undefined : section === null ? -1 : of.indexOf(section);
+      const viewTop = pane.getBoundingClientRect().top;
+      const scrollTop = pane.scrollTop;
+      const top = scrollTopOfBlocks(
         place,
-        tops(of),
-        section === undefined ? undefined : section === null ? -1 : of.indexOf(section),
+        of.length,
+        (index) => of[index].getBoundingClientRect().top - viewTop + scrollTop,
+        fileBlock,
       );
       if (top === null) {
         return false;
@@ -11560,9 +13200,14 @@ export function keepPlace(pane, body, owns, files) {
   return {
     keeper,
     measure,
+    invalidate,
     dispose() {
       listening.abort();
       heights.disconnect();
+      mutations?.disconnect();
+      cachedBlocks = null;
+      cachedVisibleIndices = null;
+      lastRoot = null;
       keeper.dispose();
     },
   };

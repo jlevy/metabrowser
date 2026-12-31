@@ -32,8 +32,10 @@
 // usable, so nothing marks them busy; the live region says what changed. The spinner is only
 // for a list with no rows yet.
 
-import { createFileTreeController, LISTING_FILES } from "./pull-files-tree.js";
+import { createFileTreeController } from "./pull-files-tree.js";
 import { alignRefreshing, h, isPlainClick } from "./pull-page.js";
+
+const LISTING_FILES = "Listing changed files…";
 
 // Rows drawn past the view each way. Chrome 152, 2026-11-03, with a 700px nav pane:
 // 67 DOM rows at the top and 111 mid-list, including the anchored row, for 1,503 real
@@ -93,11 +95,17 @@ export function mountFileTree(host) {
   });
   const listening = new AbortController();
   const { signal } = listening;
+  const missing =
+    typeof window.metabrowser?.createLoadingProgress === "function"
+      ? window.metabrowser.createLoadingProgress("missing", LISTING_FILES)
+      : h("span", { class: "mb-delayed-loading", role: "status", "aria-label": LISTING_FILES }, [
+          h("span", { class: "recent-loading", "aria-hidden": "true" }),
+        ]);
   const spinner = h("span", { class: "mb-delayed-loading", "aria-hidden": "true" }, [
     h("span", { class: "spinner spinner-sm" }),
   ]);
   const lineText = h("span");
-  const line = h("p", { class: "github-pull-files-line" }, [spinner, lineText]);
+  const line = h("p", { class: "github-pull-files-line" }, [missing, spinner, lineText]);
   const notice = h("div", { class: "github-pull-files-notice-host" });
   const list = h("div", { class: "github-pull-files-rows" });
   const live = h("span", { class: "sr-only", "aria-live": "polite" });
@@ -497,9 +505,13 @@ export function mountFileTree(host) {
       group.classList.toggle("tree-children-collapsed", !next.expanded || next.opening);
       group.setAttribute("aria-label", next.label);
       showState(next.expanded);
-      lineText.textContent = next.line ?? (next.loading ? LISTING_FILES : "");
-      line.hidden = next.line === null && !next.loading;
-      spinner.hidden = !next.loading;
+      const showMissing = next.loading && next.line === null;
+      const showLineCount = next.line !== null;
+      missing.hidden = !showMissing;
+      lineText.textContent = showLineCount ? next.line : "";
+      lineText.hidden = !showLineCount;
+      spinner.hidden = !(next.loading && showLineCount);
+      line.hidden = !showMissing && !showLineCount;
       // The names breathe as paint; the rows stay fully usable, so the group is not marked busy.
       group.classList.toggle("mb-refreshing-group", next.refreshing);
       retryButton = null;
@@ -536,7 +548,8 @@ export function mountFileTree(host) {
         notice.replaceChildren(box);
       }
       // Error notices announce assertively; exclude them from the polite live span.
-      const politeLive = next.notice?.severity === "error" ? "" : next.live;
+      const politeLive =
+        next.notice?.severity === "error" ? "" : next.live || (next.loading ? LISTING_FILES : "");
       if (live.textContent !== politeLive) {
         live.textContent = politeLive;
       }

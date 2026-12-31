@@ -45,7 +45,7 @@ aliases. A source holds provider records, and its alias names a store by identit
 The store holds a bare Git database, provider manifests, and computed change sizes.
 Some stores borrow objects from a checkout.
 The cache also holds abandoned staging work and plugin results.
-See [Repository Cache](../../architecture/arch-repository-cache.md) and the
+See [Repository Cache](../../architecture/arch-repository-stores.md) and the
 [thin-mirror plan](plan-2026-09-23-v012-thin-mirror.md).
 
 The home, alias, store, fetch, and staging locks coordinate writers.
@@ -369,7 +369,7 @@ bytes recovered.
 ## References
 
 - [Storage locations](../../../reference-cli.md#storage-locations)
-- [Repository cache locks](../../architecture/arch-repository-cache.md#locks)
+- [Repository cache locks](../../architecture/arch-repository-stores.md#locks)
 - [Mirror acquisition and refresh](../../architecture/arch-mirror-acquisition-and-refresh.md)
 - [Metabrowser agent skill](../../../../skills/metabrowser/SKILL.md)
 

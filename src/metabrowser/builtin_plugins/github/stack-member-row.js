@@ -56,16 +56,18 @@ export const PULLS_RUN = /** @type {MemberRowLayout} */ (
 
 /** @typedef {{
  *   link: HTMLElement,
+ *   copy: HTMLElement,
  *   title: HTMLElement,
  *   place: HTMLElement,
+ *   by: HTMLElement,
  *   end: HTMLElement,
  *   show(member: StackMemberLine): void,
  * }} StackMemberRow */
 
 /**
- * Keep the title and its inline details in one wrapping column. The number and readiness
- * share the trailing column, aligned to the last line. A repaint changes only fields whose
- * values changed, preserving the avatar and the focused row.
+ * Keep the title and its inline details in one wrapping column, with readiness and the PR
+ * number pinned to the upper-right trailing column aligned with line 1. A repaint changes
+ * only fields whose values changed, preserving the avatar and the focused row.
  *
  * @param {HTMLElement} link
  * @param {(title: string) => Array<Node | string>} titleNodes
@@ -103,21 +105,26 @@ export function stackMemberRow(link, titleNodes, identity, layout = MEMBER_LINE)
   place.hidden = true;
   const by = make(layout.by);
   by.hidden = true;
-  copy.append(title, place, by);
+  if (sidebar) {
+    copy.append(title, place);
+  } else {
+    copy.append(title, place, by);
+  }
 
   const end = make("github-pull-row-end");
   const number = make(layout.number);
   if (sidebar) {
     number.setAttribute("aria-hidden", "true");
     by.setAttribute("aria-hidden", "true");
-  }
-  end.append(number);
-  if (sidebar) {
     place.classList.add("sr-only");
+    end.append(number);
   } else {
-    copy.append(" ", end);
+    // Non-sidebar member rows keep a leading space inside the flex container so
+    // `link.textContent` separates `#N` from the preceding author/place/title without
+    // generating a visual flex item (CSS Flexbox ignores whitespace-only text nodes).
+    end.append(" ", number);
   }
-  link.replaceChildren(icon, copy);
+  link.replaceChildren(icon, copy, end);
 
   const spoken = make("sr-only github-pull-readiness-said");
   const cell = make(layout.readiness);
@@ -126,8 +133,10 @@ export function stackMemberRow(link, titleNodes, identity, layout = MEMBER_LINE)
   const shown = {};
   return {
     link,
+    copy,
     title,
     place,
+    by,
     end,
     show(member) {
       const words = member.title || `Pull request #${member.number}`;
@@ -176,7 +185,7 @@ export function stackMemberRow(link, titleNodes, identity, layout = MEMBER_LINE)
       if (authorKey !== shown.author) {
         const drawn =
           author === null || identity === undefined ? null : identity(author.login, author.avatar);
-        by.replaceChildren(...(drawn === null ? [] : [...separator(), drawn]));
+        by.replaceChildren(...(drawn === null ? [] : sidebar ? [drawn] : [...separator(), drawn]));
         by.hidden = drawn === null;
         shown.author = authorKey;
       }

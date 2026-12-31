@@ -22,7 +22,7 @@ it, may read them, and an installed plugin uses the SDK.
 | Area | Modules |
 | --- | --- |
 | Loading and the SDK | `asset-loader.js`, `plugin-sdk.js`, `plugin-sdk-views.js` (`mb.objects`, `mb.mountViewHeaderFrame`), `object-list.js`, `perf.js` |
-| Navigation and the pane | `navigation.js` (routes and the pane’s claim lifecycle), `view-composition.js`, `view-header.js`, `view-state.js`, `nav-collapse.js` (hiding the navigation pane) |
+| Navigation and the pane | `navigation.js` (routes and the pane’s claim lifecycle), `surface-store.js` (bounded two-tier preview surface retention), `view-composition.js`, `view-header.js`, `view-state.js`, `nav-collapse.js` (hiding the navigation pane) |
 | Stores | `resource-context.js`, `directory-totals-store.js`, `inventory-scope.js`, `known-file-catalog.js`, `catalog-feed.js` |
 | Tree and filters | `tree-expansion.js`, `tree-keyboard-navigation.js`, `tree-filter-model.js`, `filter-state.js`, `filter-controls.js`, `pending-tally-diagnostics.js` |
 | Main tabs | `main-tabs.js`, `git-panel.js` with `git-graph.js` and `git-history-window.js`, `pulls-nav.js`, `pull-route.js`, `refresh-plan.js` (the navigation’s one Refresh, which refreshes every tab’s part, those on screen first) |
@@ -63,6 +63,7 @@ the SDK on purpose.
 | `known-file-catalog.js` | Quick Search candidates: path, basename, logical extension | Quick Search; plugins, through `mb.fileCatalog` |
 | Object store (`mb.objects` in `plugin-sdk-views.js`) | Scope-partitioned typed objects, monotonic facet lanes, collection sources, and aggregate projections ([Object Data Model](arch-object-model.md)) | Core and plugin views through `window.metabrowser.objects` |
 | File cache (`fileCache`, `fileETags` in `app.js`) | Bounded file envelopes, revalidated by ETag | File selection and hover prefetch |
+| `surface-store.js` | Active, Tier 1 connected-hidden, and Tier 2 detached preview surface hosts under `#preview-pane`, bound to `navigation.js` claims and composite retention budgets | `app.js` and `main-tabs.js`, through `window.MetabrowserSurfaceStore` |
 | `filter-state.js`, `tree-filter-model.js` | The navigation filter and the presentation tree it yields | The tree, Recent, and the filter bar |
 
 Each store owns its bounds and invalidation, and a plugin reads one only through its SDK
@@ -114,6 +115,37 @@ The tab functions are the compositor’s (`bindTabs`, `selectTab`, `setActiveVie
 `stagedFile` in `view-composition.js`), which reach a host’s own views only, since a
 stage sits inside the pane.
 `tests/dom/view-tab-hold-session.js` runs these orders against the production functions.
+
+### Surface Retention
+
+`surface-store.js` (`window.MetabrowserSurfaceStore`) wraps each active and staged
+preview inside a `.preview-surface-host` container under `#preview-pane` and retains
+recently viewed File, Folder, Commits/Diff, and GitHub Pull Request, Stack, Issue, and
+Pulls/Issues list surfaces across file switches, main-tab switches, and browser history
+navigation. Every `commit` and `resume` checks its `navigation.js` claim so a superseded
+navigation can never reactivate an older surface.
+Leaving a retainable surface saves `#preview-pane`’s scroll position, calls any
+view-provided `suspend` hook, re-measures composite weight (DOM nodes, raw payload
+bytes, and decoded image and canvas backing bytes), invokes bounded `trim()` on heavy
+composite surfaces (Pull Request and Stack diff sub-tabs) before evicting, and parks the
+host in Tier 1 (connected-hidden) or Tier 2 (detached), enforcing `DEFAULT_BUDGETS` with
+unpinned LRU eviction ahead of per-tab pinned surfaces.
+Kinds in `PREFER_DETACHED_KINDS` demote directly to Tier 2 so document-global heading or
+SVG marker IDs cannot collide across retained hosts, and only file kinds explicitly
+listed in `RETAINABLE_FILE_KINDS` (or opting in via `retainable: true`) are retained
+while all other kinds dispose on leave.
+Live inventory changes and cache clears mark affected surfaces dirty through
+`markFilesDirty` and `handleCacheCleared` so the next visit revalidates before resuming
+or re-renders when a folder or dependent asset changed.
+`tests/dom/surface-store-session.js`, `tests/dom/file-surface-retention-session.js`,
+`tests/dom/git-surface-retention-session.js`,
+`tests/dom/github-surface-retention-session.js`, and
+`tests/dom/diff-suspend-resume-session.js` verify the store, diff lifecycle, and shell
+integration browserlessly.
+See [Caching and Prefetching Architecture](../../arch-caching.md) for how retained
+surfaces, client keeps, and prefetch schemes compose with server and disk tiers, and
+[Unified Surface Retention](../../arch-performance.md#unified-surface-retention) for how
+retention fits into the end-to-end performance architecture and testing loop.
 
 ### Composition and Disposal
 
@@ -232,7 +264,9 @@ Every browser asset has a loading tier, chosen from what the asset costs, not fr
 is convenient to write.
 Parse and evaluation are paid on load whether or not anything uses the code, so a
 library in the eager path costs every reader on every page, and a request count does not
-show it.
+show it. See
+[Startup-Script Budget and Asset Loading Tiers](../../arch-performance.md#startup-script-budget-and-asset-loading-tiers)
+for how these tiers connect to the wider performance and measurement architecture.
 
 - **Eager:** a blocking `<script>` in the shell, for code without which the first render
   is wrong. The shell template in `server.py` lists them, and the list stays small.
@@ -297,6 +331,12 @@ re-enhances what is on screen through `metabrowser:optional-asset-loaded`.
 `metabrowser.whenIdle(callback, {timeout})` in `plugin-sdk.js` is the one way the shell
 and built-in plugins schedule work for when the page is free, and it returns a
 canceller. `tests/test_idle_work_js.py` fails on any other `requestIdleCallback` call.
+Background prefetch and warmup producers coordinate above `whenIdle` through
+`metabrowser.warmup` (`static/warmup-scheduler.js`, loaded on demand in `shell-tools`):
+strict `T1` → `T2` → `T3` tier ordering, single-slot execution (`1` task at a time),
+visibility gating, and immediate `T4` preemption on interactive navigation targets with
+a bounded `PAUSE_SAFETY_MS` auto-resume watchdog.
+`tests/dom/warmup-scheduler-session.js` pins these invariants browserlessly.
 Where the engine has `requestIdleCallback`, the helper is that.
 The macOS app’s `WKWebView` has none (measured on macOS 26.5.2 on 2026-11-11; WebKit bug
 285049), so there the helper waits for `metabrowser:first-view-settled` and then for
@@ -340,6 +380,8 @@ them; the note beside the budget says why.
 | --- | --- | --- | --- |
 | Core shell modules | Eager | The shell template’s script tags in `server.py` | The note beside the startup gates in `performance-budgets.toml` |
 | Search, Help, keyboard, Git, Pulls, and Refresh tools | On demand, once the first tree is usable; Pulls only in a shell that drew the tab | `shell-tools` in `on_demand_script_bundles` | The same note |
+| Unified preview surface retention store (`src/metabrowser/static/surface-store.js`) | On demand, before `main-tabs.js` and inside `shell-tools`, or when file navigation adopts or retains a surface | `surface-store`, `main-tabs`, and `shell-tools` in `on_demand_script_bundles` | The comment beside `surface-store` in `server.py`; adds zero bytes to eager startup scripts |
+| Unified top-down tiered warmup coordinator (`src/metabrowser/static/warmup-scheduler.js`) | On demand, inside `shell-tools` immediately after `surface-store.js` and `main-tabs.js` | `shell-tools` in `on_demand_script_bundles` | `tests/test_warmup_scheduler_js.py` and `devtools/check_startup_scripts.py`; adds zero bytes to eager startup scripts |
 | The event log’s reporter and its Details | On demand, with the shell’s tools once the first tree is usable, or at a page’s first wait or Details before then; requests answered before it loaded are read from Resource Timing | `event-reports`, and the last script of `shell-tools`, in `on_demand_script_bundles` | The comment beside the bundle in `server.py` |
 | How every menu closes | On demand, with the shell’s tools once the first tree is usable, or at the first menu opened before then | `menus.js` in `shell-tools`, and the SDK’s `menus.dismissible` in `filter-controls.js`, which forwards to it | The comment beside `menus_url` in `server.py` |
 | Remote images and default diff layout preferences | On demand, when the Metabrowser menu opens | `settings-menu` in `on_demand_script_bundles` | The startup script budget surfaced the cost of binding the layout preference on every page |

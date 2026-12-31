@@ -107,7 +107,7 @@ function createMiniDocument() {
         tabIndex: -1,
         scrollTop: 0,
         clientHeight: 600,
-        scrollHeight: 600,
+        scrollHeight: 2000,
         offsetWidth: 200,
         offsetHeight: 120,
         scrollIntoViewCalls: 0,
@@ -1945,7 +1945,7 @@ async function main() {
       Boolean(viewContainer.querySelector(".folder-pulse-kpi-grid.pulse-kpi-strip")) &&
       viewContainer.querySelectorAll(".pulse-kpi.folder-pulse-kpi").length >= 5;
 
-    // Band 2 Releases inline "Show all" + "Load more" pagination backed by `"github-releases"`.
+    // Band 2 Releases inline "Show all" expansion + automatic scroll-driven pagination backed by `"github-releases"`.
     const releasesPreviewCount = viewContainer.querySelectorAll(
       ".folder-pulse-release-item",
     ).length;
@@ -1956,14 +1956,24 @@ async function main() {
     const releasesAfterShowAll = viewContainer.querySelectorAll(
       ".folder-pulse-release-item",
     ).length;
-    const loadMoreReleasesBtn = viewContainer.querySelector(".folder-pulse-releases-load-more");
-    assert.ok(loadMoreReleasesBtn, "expected inline Load more releases button");
-    loadMoreReleasesBtn.click();
+    const releasesSentinel = viewContainer.querySelector(
+      ".folder-pulse-releases-sentinel .mb-infinite-scroll-sentinel",
+    );
+    assert.ok(
+      releasesSentinel &&
+        !releasesSentinel.hidden &&
+        releasesSentinel.getAttribute("data-state") === "ready",
+      "expected ready infinite-scroll sentinel for expanded releases",
+    );
+    const releasesScroller = viewContainer.closest("#preview-pane") ?? viewContainer;
+    releasesScroller.scrollTop = 1200;
+    releasesScroller.dispatchEvent({ type: "scroll" });
     await new Promise((r) => setTimeout(r, 20));
     await turn();
     const releasesAfterLoadMore = viewContainer.querySelectorAll(
       ".folder-pulse-release-item",
     ).length;
+    releasesScroller.scrollTop = 0;
 
     // Expand KPress release notes on v2.0.0 (inert HTML) and v2.0.0-rc.1 (plain fallback).
     const notesToggles = viewContainer.querySelectorAll(".folder-pulse-release-notes-toggle");
@@ -2248,9 +2258,15 @@ async function main() {
       assert.ok(capShowAll, "expected Show all button before expanding preview");
       capShowAll.click();
       await turn();
-      const capLoadMore = capContainer.querySelector(".folder-pulse-releases-load-more");
-      assert.ok(capLoadMore, "expected Load more while next_after cursor remains");
-      capLoadMore.click();
+      const capSentinel = capContainer.querySelector(
+        ".folder-pulse-releases-sentinel .mb-infinite-scroll-sentinel",
+      );
+      assert.ok(
+        capSentinel && !capSentinel.hidden && capSentinel.getAttribute("data-state") === "ready",
+        "expected ready infinite-scroll sentinel while next_after cursor remains",
+      );
+      capContainer.scrollTop = 1200;
+      capContainer.dispatchEvent({ type: "scroll" });
       await new Promise((r) => setTimeout(r, 20));
       await turn();
       assert.equal(
@@ -2259,9 +2275,9 @@ async function main() {
         "must preserve all 7 loaded release rows at the cache cap",
       );
       assert.equal(
-        capContainer.querySelector(".folder-pulse-releases-load-more"),
-        null,
-        "must NOT render Load more once truncated cache cap reaches next_after === null",
+        capSentinel.hidden,
+        true,
+        "must hide infinite-scroll sentinel once truncated cache cap reaches next_after === null",
       );
       assert.equal(
         capContainer.querySelector(".folder-pulse-releases-count")?.textContent.trim(),

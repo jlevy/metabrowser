@@ -30,20 +30,6 @@
   gap: 10px;
 }
 
-.repo-pulse-about {
-  min-height: var(--ui-row-height);
-}
-
-.repo-pulse-description {
-  margin: 0;
-  color: var(--text);
-  line-height: var(--ui-row-height);
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
 .repo-pulse-history {
   display: flex;
   flex-direction: column;
@@ -655,23 +641,16 @@ a.pulse-commit-bracket--stack:hover {
   min-width: 0;
 }
 
-/* Each digest column carries `.section-heading` on its heading with no bottom divider:
-   horizontal rules appear at the top-level section level only. */
+/* Each digest column carries `.section-heading` inside `.section-heading-row` with no
+   bottom divider: horizontal rules appear at the top-level section level only. */
 .repo-pulse-col-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
+  width: 100%;
 }
 
 .repo-pulse-col-heading {
   margin: 0;
   padding: 0;
   border-bottom: 0;
-  display: flex;
-  align-items: center;
-  min-width: 0;
 }
 
 .repo-pulse-col-action {
@@ -811,6 +790,8 @@ a.pulse-commit-bracket--stack:hover {
   color: var(--text);
   text-decoration: none;
   border-radius: var(--radius-chrome);
+  min-width: 0;
+  overflow: hidden;
 }
 
 .pulse-digest-activity-row:hover,
@@ -839,6 +820,78 @@ a.pulse-commit-bracket--stack:hover {
   height: 100%;
 }
 
+/* Semantic event icon tones and compact verb badges mapped strictly to host OKLCH status
+   and badge tokens so Overview Recent Activity matches Activity (`Y`) in both themes without
+   loading `activity.css` or importing from the GitHub plugin. */
+.pulse-digest-tone-neutral {
+  color: var(--muted);
+}
+
+.pulse-digest-tone-success {
+  color: var(--status-success-text);
+}
+
+.pulse-digest-tone-warning {
+  color: var(--status-warning-text);
+}
+
+.pulse-digest-tone-danger {
+  color: var(--status-error-text);
+}
+
+.pulse-digest-tone-info {
+  color: var(--status-info-text);
+}
+
+.pulse-digest-tone-merged {
+  color: var(--status-merged-text);
+}
+
+.pulse-digest-verb-badge {
+  flex: none;
+}
+
+.pulse-digest-badge-neutral {
+  background: var(--badge-pending-bg);
+  color: var(--badge-pending-text);
+}
+
+.pulse-digest-badge-success {
+  background: var(--badge-completed-bg);
+  color: var(--badge-completed-text);
+}
+
+.pulse-digest-badge-warning {
+  background: var(--badge-running-bg);
+  color: var(--badge-running-text);
+}
+
+.pulse-digest-badge-danger {
+  background: var(--badge-failed-bg);
+  color: var(--badge-failed-text);
+}
+
+.pulse-digest-badge-info {
+  background: var(--badge-adapter-bg);
+  color: var(--badge-adapter-text);
+}
+
+.pulse-digest-badge-merged {
+  background: var(--badge-merged-bg);
+  color: var(--badge-merged-text);
+}
+
+/* Entity numbers (`#N`, `Stack #N`) follow the repository's one Pull Request & Issue
+   Number contract: bold `--pull-number-weight` in normal text ink (`--text`), tabular
+   numerals, never muted gray and never prefixed before the title (`mb-uvc1`). */
+.pulse-digest-entity-ref {
+  flex: none;
+  color: var(--text);
+  font-weight: var(--pull-number-weight);
+  font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+}
+
 .repo-pulse-activity-title {
   flex: 1 1 auto;
   min-width: 0;
@@ -848,7 +901,9 @@ a.pulse-commit-bracket--stack:hover {
 }
 
 @supports (text-box: trim-both cap alphabetic) {
-  .repo-pulse-activity-title {
+  .repo-pulse-activity-title,
+  .pulse-digest-entity-ref,
+  .pulse-digest-comment-tally-num {
     padding-block: 4px;
     text-box: var(--text-box-trim);
   }
@@ -856,8 +911,37 @@ a.pulse-commit-bracket--stack:hover {
 
 .pulse-digest-ref-slot {
   display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  max-width: 12rem;
+}
+
+.pulse-digest-comment-tally {
+  display: inline-flex;
   flex: none;
   align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+  white-space: nowrap;
+}
+
+.pulse-digest-comment-tally-link:hover {
+  color: var(--text);
+}
+
+.pulse-digest-comment-tally-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+
+.pulse-digest-comment-tally-icon > svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
 }
 
 /* Short commit IDs keep `.git-commit-sha`'s muted gray ink and never wrap or shrink beside titles. */
@@ -938,10 +1022,6 @@ a.pulse-commit-bracket--stack:hover {
   margin: 0;
   padding: 0;
   border-bottom: 0;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  white-space: nowrap;
 }
 
 .repo-pulse-rail-link {
@@ -974,12 +1054,7 @@ a.pulse-commit-bracket--stack:hover {
 }
 
 .repo-pulse-rail-releases-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
   width: 100%;
-  min-width: 0;
 }
 
 .repo-pulse-rail-releases-list {
@@ -1035,25 +1110,6 @@ a.pulse-commit-bracket--stack:hover {
 .repo-pulse-rail-release-age {
   text-align: end;
   white-space: nowrap;
-}
-
-.repo-pulse-topic {
-  display: inline-block;
-  block-size: var(--compact-chip-height);
-  padding: 0 var(--compact-chip-padding-inline);
-  border: var(--chip-border) solid var(--viz-border);
-  border-radius: var(--radius-chrome);
-  background: var(--viz-surface-sunken);
-  color: var(--muted);
-  font-size: var(--ui-small-font-size);
-  line-height: calc(var(--compact-chip-height) - 2 * var(--chip-border));
-  white-space: nowrap;
-  align-content: center;
-  text-box: var(--text-box-trim);
-}
-
-.repo-pulse-topic-more {
-  border-style: dashed;
 }
 
 @media screen {

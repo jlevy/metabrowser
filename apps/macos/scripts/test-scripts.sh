@@ -470,6 +470,18 @@ else
 fi
 
 # ── The release scripts' decisions ─────────────────────────────
+# Confirm login_keychain_path works against real macOS security(1) (macOS 26 exits 1
+# silently on `security login-keychain -d user`, so signing-lib.sh must use plain
+# `security login-keychain`).
+# shellcheck source=signing-lib.sh
+source scripts/signing-lib.sh
+real_login_kc="$(login_keychain_path || true)"
+if [[ -n "$real_login_kc" && "$real_login_kc" == *.keychain* ]]; then
+  pass "login_keychain_path resolves this Mac's login keychain ($real_login_kc)"
+else
+  fail "login_keychain_path returned '${real_login_kc:-empty}'"
+fi
+
 # The same checks Linux CI runs, on this Mac's tools.
 if scripts/test-release-logic.sh; then
   pass "the release-logic checks pass with macOS's tools"
@@ -601,10 +613,25 @@ EOF
       APPLE_API_KEY_P8=$'-----BEGIN PRIVATE KEY-----\nthrowaway\n-----END PRIVATE KEY-----' \
       scripts/ci-keychain.sh import >>"$work/out" 2>&1 &&
     security find-identity -p codesigning "$ci_dir/release.keychain-db" | grep -q "Metabrowser CI Keychain Rehearsal" &&
-    [[ "$(stat -f %Lp "$ci_dir/AuthKey.p8")" == 600 ]]; then
-    pass "ci-keychain.sh creates an ephemeral keychain, imports a throwaway identity and G2 cert, and writes mode-600 API key"
+    [[ "$(stat -f %Lp "$ci_dir/AuthKey.p8")" == 600 ]] &&
+    grep -qx 'SIGN_KEYCHAIN_EPHEMERAL=1' "$rehearsal_env" &&
+    ci_status="$(bounded "$ci_bound" "$work/keychain-status" "$ci_dir/release.keychain-db" 2>&1)" &&
+    grep -qx 'unlocked=1' <<<"$ci_status" &&
+    grep -qx 'lock_on_sleep=0' <<<"$ci_status" &&
+    grep -qx "lock_interval=$no_lock_timeout_seconds" <<<"$ci_status"; then
+    pass "ci-keychain.sh creates an ephemeral keychain with no idle auto-lock, imports a throwaway identity and G2 cert, and writes mode-600 API key"
   else
-    fail "ci-keychain.sh rehearsal failed: $(cat "$work/out")"
+    fail "ci-keychain.sh rehearsal failed (status=[${ci_status:-none}]): $(cat "$work/out")"
+  fi
+  set +e
+  SIGN_KEYCHAIN="$ci_dir/release.keychain-db" SIGN_KEYCHAIN_EPHEMERAL=1 \
+    bounded "$ci_bound" scripts/check-signing.sh >"$work/doctor-ephemeral" 2>&1
+  set -e
+  if grep -qx 'ok: it is unlocked (ephemeral CI keychain, deleted on job exit)' "$work/doctor-ephemeral" &&
+    grep -qx 'ok: it stays unlocked for this ephemeral CI job (no idle lock timeout)' "$work/doctor-ephemeral"; then
+    pass "the signing doctor accepts ci-keychain.sh's unlocked no-timeout ephemeral keychain under SIGN_KEYCHAIN_EPHEMERAL=1"
+  else
+    fail "the signing doctor on ci-keychain.sh's ephemeral keychain: $(cat "$work/doctor-ephemeral")"
   fi
   CI_KEYCHAIN_DIR="$ci_dir" scripts/ci-keychain.sh cleanup >"$work/out" 2>&1 || true
   rehearsal_after="$(security list-keychains -d user | parse_keychain_list)"

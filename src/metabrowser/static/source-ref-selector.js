@@ -2641,6 +2641,207 @@
     return "";
   }
 
+  /** @typedef {"branch" | "tag"} CachedRefKind */
+  /** @typedef {{ promise: Promise<MetabrowserSourceRefListing | null>, controller: AbortController | null, waiters: number, generation: number }} InflightRefsEntry */
+  /** @type {Map<CachedRefKind, { refs: MetabrowserSourceRef[], body: MetabrowserSourceRefListing, revision: string, generation: number }>} */
+  const cachedRefsByKind = new Map();
+  /** @type {Map<CachedRefKind, InflightRefsEntry>} */
+  const inflightRefsByKind = new Map();
+  let refsCacheGeneration = 0;
+
+  /** @returns {string} */
+  function currentRefsRevision() {
+    const ctx = window.METABROWSER_REPOSITORY_CONTEXT;
+    const pin = window.METABROWSER_SOURCE_PIN;
+    return `${pin?.pin ?? ""}\0${ctx?.revision ?? ""}\0${ctx?.branch ?? ""}`;
+  }
+
+  function invalidateCachedRefs() {
+    refsCacheGeneration += 1;
+    cachedRefsByKind.clear();
+    for (const entry of inflightRefsByKind.values()) {
+      entry.controller?.abort();
+    }
+    inflightRefsByKind.clear();
+  }
+
+  /**
+   * @param {string} kind
+   * @param {MetabrowserSourceRefListing} body
+   * @param {string} [revision]
+   * @param {number} [generation]
+   */
+  function storeCachedRefs(
+    kind,
+    body,
+    revision = currentRefsRevision(),
+    generation = refsCacheGeneration,
+  ) {
+    if ((kind !== "branch" && kind !== "tag") || !isListing(body)) {
+      return;
+    }
+    // Never cache a partial listing whose pull-request enrichment is still refreshing.
+    if (body.pull_requests?.refreshing === true) {
+      return;
+    }
+    if (generation !== refsCacheGeneration || revision !== currentRefsRevision()) {
+      return;
+    }
+    cachedRefsByKind.set(kind, {
+      refs: Array.isArray(body.refs) ? body.refs : [],
+      body,
+      revision,
+      generation,
+    });
+  }
+
+  /**
+   * Read warm cached refs for `"branch"` or `"tag"` at the current repository revision,
+   * or `null` on miss/staleness.
+   *
+   * @param {string} kind
+   * @returns {{ refs: MetabrowserSourceRef[], body: MetabrowserSourceRefListing, revision: string, generation: number } | null}
+   */
+  function readCachedRefs(kind) {
+    if (kind !== "branch" && kind !== "tag") {
+      return null;
+    }
+    const entry = cachedRefsByKind.get(kind);
+    if (
+      !entry ||
+      entry.generation !== refsCacheGeneration ||
+      entry.revision !== currentRefsRevision()
+    ) {
+      if (entry) {
+        cachedRefsByKind.delete(kind);
+      }
+      return null;
+    }
+    return entry;
+  }
+
+  /**
+   * Wait for *entry* while observing an optional caller *signal* with reference-counted
+   * cancellation so aborting one caller never aborts or poisons a concurrent caller.
+   *
+   * @param {InflightRefsEntry} entry
+   * @param {AbortSignal | undefined} signal
+   * @returns {Promise<MetabrowserSourceRefListing | null>}
+   */
+  function awaitInflightRefs(entry, signal) {
+    if (signal?.aborted) {
+      return Promise.resolve(null);
+    }
+    entry.waiters += 1;
+    let released = false;
+    const release = () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      if (entry.waiters === 0) {
+        entry.controller?.abort();
+      }
+    };
+    if (!signal) {
+      return entry.promise.finally(() => {
+        if (!released) {
+          released = true;
+          entry.waiters = Math.max(0, entry.waiters - 1);
+        }
+      });
+    }
+    return new Promise((resolve) => {
+      const onAbort = () => {
+        release();
+        resolve(null);
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      entry.promise.then(
+        (result) => {
+          signal.removeEventListener("abort", onAbort);
+          if (!released) {
+            released = true;
+            entry.waiters = Math.max(0, entry.waiters - 1);
+          }
+          resolve(result);
+        },
+        () => {
+          signal.removeEventListener("abort", onAbort);
+          if (!released) {
+            released = true;
+            entry.waiters = Math.max(0, entry.waiters - 1);
+          }
+          resolve(null);
+        },
+      );
+    });
+  }
+
+  /**
+   * Prefetch `"branch"` and/or `"tag"` listings into the bounded per-kind ref cache so
+   * both the ref selector and Pulse view reuse the same warm responses.
+   *
+   * @param {ReadonlyArray<CachedRefKind>} [kinds]
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<void>}
+   */
+  async function prefetchRefs(kinds = ["branch", "tag"], signal) {
+    if (mountedSelector?.snapshot?.()?.open === true) {
+      return;
+    }
+    for (const kind of kinds) {
+      if (signal?.aborted || mountedSelector?.snapshot?.()?.open === true) {
+        return;
+      }
+      if (kind !== "branch" && kind !== "tag") {
+        continue;
+      }
+      if (readCachedRefs(kind)) {
+        continue;
+      }
+      const rev = currentRefsRevision();
+      const gen = refsCacheGeneration;
+      let entry = inflightRefsByKind.get(kind);
+      if (!entry || entry.generation !== gen) {
+        const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        const params = new URLSearchParams({ kind });
+        /** @type {InflightRefsEntry} */
+        const created = {
+          promise: Promise.resolve(null),
+          controller,
+          waiters: 0,
+          generation: gen,
+        };
+        created.promise = fetch(
+          `${REFS_ROUTE}?${params}`,
+          controller ? { signal: controller.signal } : undefined,
+        )
+          .then(async (response) => {
+            if (!response.ok) {
+              return null;
+            }
+            const body = await response.json();
+            if (!isListing(body)) {
+              return null;
+            }
+            storeCachedRefs(kind, body, rev, gen);
+            return body;
+          })
+          .catch(() => null)
+          .finally(() => {
+            if (inflightRefsByKind.get(kind) === created) {
+              inflightRefsByKind.delete(kind);
+            }
+          });
+        inflightRefsByKind.set(kind, created);
+        entry = created;
+      }
+      await awaitInflightRefs(entry, signal);
+    }
+  }
+
   /**
    * Start the selector on this page with the browser's fetch, timers, focus, and paint.
    *
@@ -2659,12 +2860,16 @@
     let observedHeadAt = 0;
     /** @type {string | null} */
     let viewTip = null;
+    /** @type {(() => void) | null} */
+    let cancelRefsWarmup = null;
     const freshness = document.getElementById("source-freshness");
     selector = createSelector(
       {
         request(method, route, body, signal) {
           /** @param {AbortSignal | undefined} requestSignal */
           const send = async (requestSignal) => {
+            const reqRev = currentRefsRevision();
+            const reqGen = refsCacheGeneration;
             const response = await fetch(route, {
               method,
               signal: requestSignal,
@@ -2680,6 +2885,18 @@
               parsed = await response.json();
             } catch {
               parsed = null;
+            }
+            if (
+              method === "GET" &&
+              response.status === 200 &&
+              route.startsWith(`${REFS_ROUTE}?`) &&
+              isListing(parsed)
+            ) {
+              const queryParams = new URLSearchParams(route.slice(REFS_ROUTE.length + 1));
+              const reqKind = queryParams.get("kind");
+              if (!queryParams.has("q") && (reqKind === "branch" || reqKind === "tag")) {
+                storeCachedRefs(reqKind, parsed, reqRev, reqGen);
+              }
             }
             return { status: response.status, etag: null, body: parsed };
           };
@@ -2703,6 +2920,10 @@
         schedule: (callback, delayMs) => window.setTimeout(callback, delayMs),
         cancel: (handle) => window.clearTimeout(/** @type {number} */ (handle)),
         render(model) {
+          if (model.open && cancelRefsWarmup) {
+            cancelRefsWarmup();
+            cancelRefsWarmup = null;
+          }
           viewTip = model.viewTip;
           paint(parts, model);
         },
@@ -2710,6 +2931,10 @@
           observedHeadAt = Date.now();
           element.dataset.sourceObservedAt = new Date(observedHeadAt).toISOString();
           window.MetabrowserRefreshPlan?.plan()?.updateTooltip?.();
+          if (moved) {
+            invalidateCachedRefs();
+            /** @type {any} */ (window.metabrowser)?.invalidateCounterpartCache?.();
+          }
           if (moved && !filesCovered) {
             void window.MetabrowserShell?.rereadFiles();
           }
@@ -2803,6 +3028,7 @@
     window.addEventListener(
       "metabrowser:pin-changed",
       (event) => {
+        invalidateCachedRefs();
         const detail = /** @type {CustomEvent<{pin?: unknown}>} */ (event).detail;
         mounted.servedChanged(typeof detail?.pin === "string" ? detail.pin : "");
       },
@@ -2960,6 +3186,27 @@
       },
       { signal },
     );
+    const mbSdk = /** @type {any} */ (window.metabrowser);
+    const runRefsWarmup = (/** @type {AbortSignal | undefined} */ warmSignal) => {
+      if (parts.disposed || !parts.panel.hidden) {
+        return;
+      }
+      return prefetchRefs(["branch", "tag"], warmSignal);
+    };
+    if (typeof mbSdk?.warmup?.registerWarmup === "function") {
+      cancelRefsWarmup = mbSdk.warmup.registerWarmup(
+        "T1",
+        "chrome:source-refs",
+        (/** @type {{ signal: AbortSignal }} */ { signal: warmSignal }) =>
+          runRefsWarmup(warmSignal),
+        { priority: 5 },
+      );
+    } else if (typeof mbSdk?.whenIdle === "function") {
+      cancelRefsWarmup = mbSdk.whenIdle(() => void runRefsWarmup(undefined), {
+        timeout: 2000,
+      });
+    }
+
     const handle = Object.freeze({
       ...mounted,
       // The control a key's badge marks, and what the key does: the button's path,
@@ -2977,6 +3224,7 @@
       },
       /** @param {{filesCovered?: boolean}} [options] */
       async reread(options) {
+        invalidateCachedRefs();
         if (parts.panel.hidden && element.dataset.sourceMode === "working-tree") {
           await mounted.headChanged(options?.filesCovered);
         } else {
@@ -2994,6 +3242,8 @@
         back.focus({ preventScroll: true });
       },
       dispose() {
+        cancelRefsWarmup?.();
+        cancelRefsWarmup = null;
         window.MetabrowserTooltip?.hide(parts.root);
         parts.disposed = true;
         dismissal.dispose();
@@ -3014,21 +3264,25 @@
     return handle;
   }
 
-  window.MetabrowserSourceRefSelector = Object.freeze({
-    FILTER_DELAY_MS,
-    ROWS_OVERSCAN,
-    createSelector,
-    describe,
-    mount,
-    mounted: () => mountedSelector,
-    anchoredScroll,
-    moveRow,
-    openKind,
-    PULLS_POLL_MS,
-    rowOffsets,
-    rowWindow,
-    sameListing,
-    sameRefLines,
-    shownLabel,
-  });
+  window.MetabrowserSourceRefSelector = /** @type {any} */ (
+    Object.freeze({
+      FILTER_DELAY_MS,
+      ROWS_OVERSCAN,
+      createSelector,
+      describe,
+      mount,
+      mounted: () => mountedSelector,
+      readCachedRefs,
+      prefetchRefs,
+      anchoredScroll,
+      moveRow,
+      openKind,
+      PULLS_POLL_MS,
+      rowOffsets,
+      rowWindow,
+      sameListing,
+      sameRefLines,
+      shownLabel,
+    })
+  );
 })();

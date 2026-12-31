@@ -21,6 +21,10 @@
     { "name": "ATX heading with a pipe in its text", "source": "# A | B\n\nText.\n", "anchors": 1 },
     { "name": "image alone directly above an ATX heading stays a figure", "source": "![Map](map.png)\n# Heading\n\nText.\n", "anchors": 1 },
     { "name": "ATX heading directly after a table adds no row", "source": "| a |\n|---|\n| b |\n# Heading\n\nText.\n", "anchors": 1 },
+    { "name": "multi-line LaTeX display math above a thematic break", "source": "\\[\nx^2\n\\]\n---\n", "anchors": 0 },
+    { "name": "multi-line LaTeX display math with content before closer above a thematic break", "source": "\\[\nx^2 + y^2\\]\n---\n", "anchors": 0 },
+    { "name": "multi-line dollar display math with content before closer above a thematic break", "source": "$$\nx^2 + y^2$$\n---\n", "anchors": 0 },
+    { "name": "prose setext heading with escaped brackets", "source": "Nagamochi \\[7\\]\n---\n", "anchors": 1 },
     { "name": "known approximation: setext text that reads as a definition is refused", "source": "[Draft]: Release notes\n===\n", "anchors": 0 }
   ]
 }

@@ -77,12 +77,25 @@
     return extension === suffix || extension.endsWith(suffix);
   }
 
-  /** @param {unknown} rawRegistry */
+  /**
+   * @param {string} key
+   * @param {number} count
+   */
+  function distributionHashIndex(key, count) {
+    let hash = 2166136261;
+    for (let index = 0; index < key.length; index += 1) {
+      hash ^= key.charCodeAt(index);
+      hash = Math.imul(hash, 16777619);
+    }
+    return Math.floor((((hash >>> 0) * 0.6180339887) % 1) * count);
+  }
+
   /**
    * @param {unknown} rawRegistry
    * @param {unknown} [displayOrder] group ids in the order the app lists groups for a reader
+   * @param {unknown} [rawDistributionColors] theme-resolved OKLCH swatches by distribution key
    */
-  function createRuntime(rawRegistry, displayOrder) {
+  function createRuntime(rawRegistry, displayOrder, rawDistributionColors) {
     const raw = objectValue(rawRegistry, "FILE_TYPE_REGISTRY");
     if (raw.schema !== "file-type-registry-v5" || raw.schema_version !== 5) {
       throw new TypeError("unsupported file-type registry schema");
@@ -369,6 +382,46 @@
       return familiesById.get(key.slice(FAMILY_KEY_PREFIX.length))?.hue ?? null;
     }
 
+    /** @type {Array<Readonly<{key: string, light: string, dark: string}>>} */
+    const resolvedColors = [];
+    /** @type {Map<string, Readonly<{key: string, light: string, dark: string}>>} */
+    const colorsByKey = new Map();
+    if (Array.isArray(rawDistributionColors)) {
+      for (const candidate of rawDistributionColors) {
+        if (
+          candidate &&
+          typeof candidate === "object" &&
+          typeof candidate.key === "string" &&
+          typeof candidate.light === "string" &&
+          typeof candidate.dark === "string"
+        ) {
+          const entry = Object.freeze({
+            key: candidate.key,
+            light: candidate.light,
+            dark: candidate.dark,
+          });
+          resolvedColors.push(entry);
+          colorsByKey.set(entry.key, entry);
+        }
+      }
+    }
+
+    /**
+     * Theme-resolved OKLCH distribution color for *key* (e.g. `"family:python"` or
+     * an unfamilied extension), or `null` for the neutral Other bucket (`""`).
+     * @param {unknown} key
+     */
+    function distributionColor(key) {
+      if (typeof key !== "string" || key === REMAINING_KEY || resolvedColors.length === 0) {
+        return null;
+      }
+      const declared = colorsByKey.get(key);
+      if (declared) {
+        return declared;
+      }
+      return resolvedColors[distributionHashIndex(key, resolvedColors.length)];
+    }
+
     const frozenGroups = Object.freeze(groups);
     // The order the app lists groups in for a reader, Documentation first: the server's
     // FILE_TYPE_GROUP_DISPLAY_ORDER (file_type_filters.py). `groups` keeps the registry's
@@ -398,6 +451,7 @@
       groupForFile,
       distributionKeyForExtension,
       hueForDistributionKey,
+      distributionColor,
       iconForFamily,
     });
   }
@@ -405,5 +459,6 @@
   global.MetabrowserFileTypeTaxonomy = createRuntime(
     global.METABROWSER_SETTINGS?.FILE_TYPE_REGISTRY,
     global.METABROWSER_SETTINGS?.FILE_TYPE_GROUP_ORDER,
+    global.METABROWSER_SETTINGS?.DISTRIBUTION_COLORS,
   );
 })(window);

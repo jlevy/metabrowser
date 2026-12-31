@@ -50,14 +50,15 @@ export const EVENTS_PAGE = 200;
 export const CATALOG_INCOMPLETE = "catalog_incomplete";
 
 /**
- * What the page says while it waits for the catalog's first pass.
+ * Measured catalog progress text while waiting for the catalog's first pass, or `""` when
+ * no factual count exists yet (the view renders a shape placeholder instead of status prose).
  *
  * @param {import("./home-model.js").Progress | null} progress
  * @param {(value: number) => string} formatInteger
  * @returns {string}
  */
 export function waitingText(progress, formatInteger) {
-  return progress ? progressView(progress, formatInteger).text : "Reading the session catalog…";
+  return progress ? progressView(progress, formatInteger).text : "";
 }
 
 /**
@@ -246,7 +247,7 @@ export function mountSession(container, ctx, mb, withHeader) {
     '<p class="agents-empty" role="status" hidden></p>' +
     '<ol class="agents-events"></ol>' +
     '<p class="agents-muted agents-events-note" role="status" hidden></p>' +
-    '<div class="agents-more" hidden><button type="button" class="btn" data-agents-more>Load more events</button></div>';
+    '<div class="agents-more" hidden></div>';
   container.append(root);
   const headerEl = /** @type {HTMLElement} */ (root.querySelector(".agents-session-header"));
   const filterEl = /** @type {HTMLElement} */ (root.querySelector(".agents-event-filter"));
@@ -255,6 +256,28 @@ export function mountSession(container, ctx, mb, withHeader) {
   const more = /** @type {HTMLElement} */ (root.querySelector(".agents-more"));
 
   const noteEl = /** @type {HTMLElement} */ (root.querySelector(".agents-events-note"));
+  const catalogPending = mb.createLoadingProgress("missing", "Reading the session catalog");
+  const catalogCount = document.createElement("span");
+
+  let hasMoreEvents = false;
+  let loadingEvents = false;
+  /** @type {string | null} */
+  let loadMoreError = null;
+  const moreSentinel = mb.mountInfiniteScrollSentinel(more, {
+    label: "Loading more events",
+    canLoadMore: () => hasMoreEvents,
+    isLoading: () => loadingEvents,
+    hasError: () => loadMoreError !== null,
+    errorMessage: () => loadMoreError ?? "Could not read the next page.",
+    onLoadMore: () => {
+      if (!loadingEvents && hasMoreEvents) {
+        return loadEvents();
+      }
+      return undefined;
+    },
+    onRetry: () => loadEvents(),
+    signal: controller.signal,
+  });
 
   /** A failed read, as the shell shows one: a notice with a severity, announced. @param {string} message */
   function showFailure(message) {
@@ -280,6 +303,37 @@ export function mountSession(container, ctx, mb, withHeader) {
     notice.removeAttribute("data-severity");
     notice.setAttribute("role", "status");
     notice.textContent = message;
+  }
+
+  /**
+   * Show Case 2 breathing placeholder or measured count while waiting for the catalog's
+   * first pass, keeping the progress node mounted across polls.
+   *
+   * @param {import("./home-model.js").Progress | null} progress
+   */
+  function showWaiting(progress) {
+    root.querySelector(".agents-loading")?.remove();
+    notice.hidden = false;
+    notice.className = "agents-empty";
+    notice.removeAttribute("data-severity");
+    notice.setAttribute("role", "status");
+    if (progress && progress.total > 0) {
+      const view = progressView(progress, mb.formatInteger);
+      mb.renderIndexProgress(catalogCount, {
+        label: view.ariaLabel || "Reading the session catalog",
+        count: view.done ?? 0,
+        total: progress.total,
+        unit: "session",
+        verb: "checked",
+      });
+      if (catalogCount.parentNode !== notice) {
+        notice.replaceChildren(catalogCount);
+      }
+      return;
+    }
+    if (catalogPending.parentNode !== notice) {
+      notice.replaceChildren(catalogPending);
+    }
   }
 
   function paintFilter() {
@@ -308,6 +362,10 @@ export function mountSession(container, ctx, mb, withHeader) {
         menuOpen = false;
         kind = value === null || value === "all" ? null : value;
         cursor = 0;
+        hasMoreEvents = false;
+        loadMoreError = null;
+        more.hidden = true;
+        moreSentinel.sync();
         list.replaceChildren();
         void loadEvents();
         paintFilter();
@@ -325,6 +383,13 @@ export function mountSession(container, ctx, mb, withHeader) {
   async function loadEvents() {
     const token = ++generation;
     const mine = controller.signal;
+    const isMorePage = cursor > 0;
+    loadingEvents = true;
+    loadMoreError = null;
+    if (isMorePage) {
+      more.hidden = false;
+    }
+    moreSentinel.sync();
     try {
       const answer =
         /** @type {{events: ReadonlyArray<EventRow>, next_cursor: number | null, truncated: boolean}} */ (
@@ -340,11 +405,14 @@ export function mountSession(container, ctx, mb, withHeader) {
       if (disposed || token !== generation) {
         return false;
       }
+      loadingEvents = false;
       root.querySelector(".agents-loading")?.remove();
       list.insertAdjacentHTML("beforeend", answer.events.map((e) => eventHtml(mb, e)).join(""));
       cursor = answer.next_cursor ?? cursor;
-      // A scan the route's bound stopped has no next cursor: no button, and a sentence.
-      more.hidden = answer.next_cursor === null;
+      // A scan the route's bound stopped has no next cursor: hide the sentinel and state why.
+      hasMoreEvents = answer.next_cursor !== null;
+      more.hidden = !hasMoreEvents;
+      moreSentinel.sync();
       const said = eventsSaid({
         shown: list.childElementCount,
         nextCursor: answer.next_cursor,
@@ -358,13 +426,28 @@ export function mountSession(container, ctx, mb, withHeader) {
       if (disposed || mine.aborted || token !== generation) {
         return false;
       }
+      loadingEvents = false;
       const failed = refusal(error);
       if (failed.code === CATALOG_INCOMPLETE) {
-        showMessage(waitingText(failed.progress, mb.formatInteger));
+        if (isMorePage) {
+          loadMoreError = failed.message || "The session catalog is still updating.";
+          more.hidden = false;
+        }
+        moreSentinel.sync();
+        showWaiting(failed.progress);
         return true;
       }
       root.querySelector(".agents-loading")?.remove();
-      showFailure(failed.message);
+      if (isMorePage) {
+        loadMoreError = failed.message;
+        more.hidden = false;
+        moreSentinel.sync();
+      } else {
+        hasMoreEvents = false;
+        more.hidden = true;
+        moreSentinel.sync();
+        showFailure(failed.message);
+      }
       return false;
     }
   }
@@ -413,7 +496,7 @@ export function mountSession(container, ctx, mb, withHeader) {
         }
         const failed = refusal(error);
         if (failed.code === CATALOG_INCOMPLETE) {
-          showMessage(waitingText(failed.progress, mb.formatInteger));
+          showWaiting(failed.progress);
           return true;
         }
         if (failed.code && NOT_A_SESSION.includes(failed.code)) {
@@ -451,13 +534,7 @@ export function mountSession(container, ctx, mb, withHeader) {
 
   /** @param {MouseEvent} event */
   function onClick(event) {
-    if (openSessionLink(mb, event, container)) {
-      return;
-    }
-    const target = /** @type {Element | null} */ (event.target);
-    if (target?.closest?.("[data-agents-more]")) {
-      void loadEvents();
-    }
+    openSessionLink(mb, event, container);
   }
   container.addEventListener("click", onClick);
 

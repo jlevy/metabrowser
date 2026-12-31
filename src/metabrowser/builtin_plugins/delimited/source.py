@@ -1,8 +1,9 @@
-"""The delimited-text table source: a `.csv` or `.tsv` file as one table.
+"""The delimited-text table source: a `.csv`, `.tsv`, or `.psv` file as one table.
 
 The file parses with the standard library's ``csv`` under these rules:
 
-- The extension sets the delimiter, comma or tab; quoting is RFC 4180's double quote.
+- The extension sets the delimiter (comma, tab, or pipe); quoting is RFC 4180's double
+  quote.
 - Bytes are UTF-8, with a leading byte-order mark dropped. Invalid bytes are replaced
   and the cell holding them is marked ``invalid_utf8``.
 - The first row is the header. An empty name becomes ``column_<n>``, counting columns
@@ -36,6 +37,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 import threading
 from array import array
@@ -74,6 +76,7 @@ from metabrowser.plugin_api import (
     content_generation,
     integer_cell,
     real_cell,
+    register_root_callback,
     stored_cell,
     text_cell,
 )
@@ -143,7 +146,7 @@ _HELD_BYTES_PER_ROW = 96
 _HELD_BYTES_PER_CELL = 56
 _HELD_BYTES_PER_INVALID_CELL = 160
 
-_DELIMITERS = {".csv": ",", ".tsv": "\t"}
+_DELIMITERS = {".csv": ",", ".tsv": "\t", ".psv": "|"}
 _BOM = b"\xef\xbb\xbf"
 _EXTRA = "extra"
 # Decoding with `surrogateescape` turns each invalid byte into one of these.
@@ -333,7 +336,12 @@ class _Parsed:
         return self.columns[column].sort_key(self.value(index, column))
 
     def text(self, index: int, column: int) -> str | None:
-        return self.value(index, column)
+        value = self.value(index, column)
+        if value is None:
+            return None
+        if not value and self.columns[column].type != "text":
+            return None
+        return value
 
     def operand_key(self, column: int, raw: str) -> SortKey:
         found = self.columns[column]
@@ -415,6 +423,7 @@ def _read_records(
     cells = 0
     cells_cut = False
     stopped = False
+    errored = False
     try:
         for record in reader:
             if not record:
@@ -433,7 +442,8 @@ def _read_records(
                 "This file cannot be read as a table.",
                 detail=f"not readable as delimited text: {exc}",
             ) from exc
-    if has_more and not stopped and records:
+        errored = True
+    if has_more and not stopped and not errored and records:
         # The read stopped at the byte cap, so the last record may be cut.
         cells -= len(records.pop())
     return records, has_more or stopped, cells_cut, cells
@@ -497,6 +507,7 @@ CacheKey = tuple[str, str]
 PARSE_CACHE: MemoryCache[_Parsed] = MemoryCache(
     max_entries=lambda: DELIMITED_CACHE_MAX_ENTRIES, max_bytes=lambda: DELIMITED_CACHE_MAX_BYTES
 )
+register_root_callback(PARSE_CACHE.clear)
 
 
 class DelimitedSource:
@@ -671,6 +682,62 @@ def _cells_per_row(parsed: _Parsed, plan: CellPlan) -> int:
     return sum(1 if number is not None else extra for _name, number in plan)
 
 
+def _serialized_bytes(cell: Cell) -> int:
+    return len(json.dumps(cell, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+
+
+def _extra_cells(
+    parsed: _Parsed,
+    index: int,
+    extra: Sequence[str],
+    *,
+    max_chars: int | None,
+    max_bytes: int | None,
+) -> list[Cell]:
+    offset = len(parsed.columns)
+    if max_bytes is None:
+        return [
+            text_cell(
+                value,
+                max_chars=max_chars,
+                max_bytes=None,
+                invalid_utf8=(index, offset + place) in parsed.invalid,
+            )
+            for place, value in enumerate(extra)
+        ]
+    items: list[Cell] = []
+    # Bound the serialized JSON array (`[...]`) across all extra elements to `max_bytes`.
+    used = 2
+    for place, value in enumerate(extra):
+        sep = 1 if items else 0
+        avail = max_bytes - used - sep
+        if avail <= 0:
+            break
+        invalid = (index, offset + place) in parsed.invalid
+        item = text_cell(value, max_chars=max_chars, max_bytes=avail, invalid_utf8=invalid)
+        size = _serialized_bytes(item)
+        if size <= avail:
+            items.append(item)
+            used += sep + size
+            continue
+        empty_item = text_cell(value, max_chars=max_chars, max_bytes=0, invalid_utf8=invalid)
+        if _serialized_bytes(empty_item) > avail:
+            break
+        lo, hi = 0, avail
+        best = empty_item
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            candidate = text_cell(value, max_chars=max_chars, max_bytes=mid, invalid_utf8=invalid)
+            if _serialized_bytes(candidate) <= avail:
+                lo = mid
+                best = candidate
+            else:
+                hi = mid - 1
+        items.append(best)
+        break
+    return items
+
+
 def _cells(
     parsed: _Parsed,
     index: int,
@@ -684,16 +751,9 @@ def _cells(
         if number is None:
             extra = parsed.extra(index)
             if extra is not None:
-                offset = len(parsed.columns)
-                cells[name] = [
-                    text_cell(
-                        value,
-                        max_chars=max_chars,
-                        max_bytes=max_bytes,
-                        invalid_utf8=(index, offset + place) in parsed.invalid,
-                    )
-                    for place, value in enumerate(extra)
-                ]
+                cells[name] = _extra_cells(
+                    parsed, index, extra, max_chars=max_chars, max_bytes=max_bytes
+                )
             continue
         present, cell = _cell(parsed, index, number, max_chars=max_chars, max_bytes=max_bytes)
         if present:

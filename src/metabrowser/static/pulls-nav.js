@@ -112,8 +112,11 @@
    *   openPull(route: {number: number, tab: string, file?: string, jumped?: boolean, reader?: unknown, replace?: boolean, stack?: boolean}): Promise<unknown>,
    *   pageFor(number: number): unknown,
    *   stackFor?(number: number): unknown,
-   *   schedulePrefetch(callback: () => void): unknown,
+   *   schedulePrefetch(callback: () => void | Promise<unknown>): unknown,
    *   cancelPrefetch(handle: unknown): void,
+   *   pauseForNavigation?(reason: string): number | undefined,
+   *   resumeWhenIdle?(pauseGen?: number): void,
+   *   prefetchList?(): void | Promise<unknown>,
    *   showFailure(container: HTMLElement): void,
    *   checkout?: boolean,
    * }} deps
@@ -157,6 +160,7 @@
           return;
         }
         try {
+          deps.prefetchList?.();
           const view = await deps.loadView(KIND);
           if (!view) {
             throw new Error("no plugin renders the list of pull requests");
@@ -188,7 +192,12 @@
                 scrollRoot: deps.scrollRoot(),
                 open: (
                   /** @type {{number: number, tab: string, file?: string, jumped?: boolean, reader?: unknown, replace?: boolean, stack?: boolean}} */ route,
-                ) => deps.openPull(route),
+                ) => {
+                  const pauseGen = deps.pauseForNavigation?.("nav:pulls:open");
+                  return Promise.resolve(deps.openPull(route)).finally(() => {
+                    deps.resumeWhenIdle?.(pauseGen);
+                  });
+                },
                 // A changed file's row links to its address through the route's encoder, and
                 // has no link where the path cannot be one.
                 fileHref: (/** @type {number} */ number, /** @type {string} */ path) => {
@@ -265,10 +274,17 @@
 
     function onShow() {
       shown = true;
+      const pauseGen = deps.pauseForNavigation?.("nav:pulls");
       if (handle === null) {
-        void ensureMounted();
+        void ensureMounted()
+          .then(() => /** @type {any} */ (handle)?.whenReady?.())
+          .finally(() => {
+            deps.resumeWhenIdle?.(pauseGen);
+          });
       } else {
-        handle.setShown(true);
+        void Promise.resolve(handle.setShown(true)).finally(() => {
+          deps.resumeWhenIdle?.(pauseGen);
+        });
       }
     }
 
@@ -444,7 +460,7 @@
         if (handle === null && mounting === null) {
           prefetch = deps.schedulePrefetch(() => {
             prefetch = null;
-            void ensureMounted();
+            return ensureMounted();
           });
         }
       },
@@ -820,6 +836,30 @@
       if (!routes) {
         return;
       }
+      const warmup = /** @type {{
+        registerWarmup?: (
+          tier: "T1" | "T2" | "T3",
+          id: string,
+          fn: (ctx: {signal: AbortSignal, generation: number}) => void | Promise<unknown>,
+          options?: {priority?: number, scope?: string, signal?: AbortSignal, timeoutMs?: number},
+        ) => () => void,
+        pauseForNavigation?: (reason?: string) => number,
+        resumeWhenIdle?: () => void,
+        generation?: () => number,
+      } | null | undefined} */ (/** @type {any} */ (sdk)?.warmup);
+      /** @param {string} reason */
+      const pauseWarmup = (reason) => warmup?.pauseForNavigation?.(reason);
+      /** @param {number | undefined} [pauseGen] */
+      const resumeWarmup = (pauseGen) => {
+        if (
+          typeof warmup?.resumeWhenIdle === "function" &&
+          (pauseGen === undefined ||
+            typeof warmup?.generation !== "function" ||
+            warmup.generation() === pauseGen)
+        ) {
+          warmup.resumeWhenIdle();
+        }
+      };
       const nav = createPullsNav({
         routes,
         checkout: sdk.sourceKind() === "filesystem" || Boolean(window.METABROWSER_SOURCE_CHECKOUT),
@@ -851,8 +891,28 @@
         // The page host the shell made, which pull-route.js keeps for what sits beside the pane.
         pageFor: (number) => routes.attachedHost()?.pageFor(number) ?? null,
         stackFor: (number) => routes.attachedHost()?.stackFor?.(number) ?? null,
-        schedulePrefetch: (callback) =>
-          sdk.whenIdle(callback, { timeout: PREFETCH_IDLE_TIMEOUT_MS }),
+        pauseForNavigation: pauseWarmup,
+        resumeWhenIdle: resumeWarmup,
+        prefetchList: () => sdk.objects?.prefetchList?.(),
+        schedulePrefetch: (callback) => {
+          const run = async (/** @type {AbortSignal | undefined} */ warmSignal) => {
+            if (warmSignal?.aborted) {
+              return;
+            }
+            await Promise.resolve(sdk.objects?.prefetchList?.()).catch(() => {});
+            if (warmSignal?.aborted) {
+              return;
+            }
+            await callback();
+          };
+          if (typeof warmup?.registerWarmup === "function") {
+            return warmup.registerWarmup("T1", "nav:pulls", ({ signal: s }) => run(s), {
+              scope: "nav:pulls",
+              timeoutMs: PREFETCH_IDLE_TIMEOUT_MS,
+            });
+          }
+          return sdk.whenIdle(() => void run(undefined), { timeout: PREFETCH_IDLE_TIMEOUT_MS });
+        },
         cancelPrefetch: (cancel) => /** @type {() => void} */ (cancel)(),
         showFailure(container) {
           const said = document.createElement("p");
@@ -868,6 +928,25 @@
       const container = document.getElementById("tab-pulls");
       listening = new AbortController();
       const { signal } = listening;
+      const tabTrigger = document.querySelector('.nav-tab-bar .tab-btn[data-tab="pulls"]');
+      /** @type {number | undefined} */
+      let pointerPauseGen;
+      tabTrigger?.addEventListener(
+        "pointerdown",
+        () => {
+          pointerPauseGen = pauseWarmup("nav:pulls");
+          sdk.objects?.prefetchList?.();
+        },
+        { passive: true, signal },
+      );
+      const cancelPointerPause = () => {
+        if (pointerPauseGen !== undefined) {
+          resumeWarmup(pointerPauseGen);
+          pointerPauseGen = undefined;
+        }
+      };
+      tabTrigger?.addEventListener("pointercancel", cancelPointerPause, { passive: true, signal });
+      tabTrigger?.addEventListener("pointerleave", cancelPointerPause, { passive: true, signal });
       container?.addEventListener(
         "focusin",
         (event) => {

@@ -37,8 +37,8 @@ const GLYPHS = Object.freeze({
   `<svg ${STROKE}><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" x2="6" y1="9" y2="21"/></svg>`,
   gitPullRequestDraft: // Lucide `git-pull-request-draft`
   `<svg ${STROKE}><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M18 6V5"/><path d="M18 11v-1"/><line x1="6" x2="6" y1="9" y2="21"/></svg>`,
-  gitMerge: // Lucide `git-merge`
-  `<svg ${STROKE}><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>`,
+  gitMerge: // Bespoke: Lucide git-merge with upper-right completion check mark (Principle 10)
+  `<svg ${STROKE}><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/><path d="m15 6.5 2 2 4-4"/></svg>`,
   gitPullRequestClosed: // Lucide `git-pull-request-closed`
   `<svg ${STROKE}><circle cx="6" cy="6" r="3"/><path d="M6 9v12"/><path d="m21 3-6 6"/><path d="m21 9-6-6"/><path d="M18 11.5V15"/><circle cx="18" cy="18" r="3"/></svg>`,
 });

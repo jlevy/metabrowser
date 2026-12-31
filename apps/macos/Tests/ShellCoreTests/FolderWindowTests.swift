@@ -411,7 +411,7 @@ import WebKit
 
         _ = try await page.webView.evaluateJavaScript("""
             window.webkit.messageHandlers.metabrowserNavigation.postMessage({
-                kind: "interface-font", url: location.href + "stale", font: "clean"
+                kind: "interface-font", url: location.href + "stale", font: "kpress"
             })
             window.webkit.messageHandlers.metabrowserNavigation.postMessage({
                 kind: "interface-font", url: location.href, font: "unrecognized"
@@ -422,7 +422,7 @@ import WebKit
 
         _ = try await page.webView.evaluateJavaScript("""
             window.webkit.messageHandlers.metabrowserNavigation.postMessage({
-                kind: "interface-font", url: location.href, font: "clean"
+                kind: "interface-font", url: location.href, font: "kpress"
             })
             true
             """)

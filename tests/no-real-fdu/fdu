@@ -1,0 +1,6 @@
+#!/bin/sh
+# A failing stand-in for fdu, placed on PATH during pytest and tryscript goldens so
+# existing tests and goldens never depend on whether a developer installed fdu locally.
+# Tests that exercise fdu prepend tests/fixtures/fdu-status ahead of this directory.
+echo "fdu is not available to tests; prepend tests/fixtures/fdu-status" >&2
+exit 1

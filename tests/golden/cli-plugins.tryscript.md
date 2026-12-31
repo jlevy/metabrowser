@@ -1,6 +1,7 @@
 ---
 path:
   - ../fixtures/github-status
+  - ../fixtures/fdu-status
   - ../../.venv/bin
 env:
   TERM: "dumb"
@@ -10,6 +11,7 @@ env:
 patterns:
   BUILTIN: '\S+/builtin_plugins'
   FAKE_GH: '[^\s"]+/fixtures/github-status/gh'
+  FAKE_FDU: '[^\s"]+/fixtures/fdu-status/fdu'
 ---
 # Golden tests: plugin modes
 
@@ -27,26 +29,28 @@ The setup checks that end the report depend on the host, so they are elided here
 
 ```console
 $ metab plugins list
-NAME           SOURCE   KINDS                   REQUIRES                 VIEWS  HOOKS
--------------  -------  ----------------------  -----------------------  -----  -----
-agents         builtin  agent-log,agent-thread  structured                   8      6
-binary         builtin  -                       -                            1      1
-delimited      builtin  delimited               table                        2      -
-diff           builtin  diff                    structured,pdf,markdown      1      3
-event-log      builtin  event-log               agents                       5      4
-folder         builtin  -                       markdown                     5      -
-fsqlite        builtin  sqlite-store            sqlite,table                 3      3
-github         builtin  -                       markdown,diff                5     47
-html           builtin  html                    -                            2      -
-image          builtin  -                       -                            1      -
-markdown       builtin  markdown,mermaid        pdf                          4      -
-pdf            builtin  pdf                     -                            1      2
-softschema     builtin  -                       structured,table             1      1
-sqlite         builtin  sqlite                  table                        3      3
-structured     builtin  structured              table                        3      1
-table          builtin  -                       -                            0      5
-text           builtin  -                       -                            1      -
-unknown-jsonl  builtin  -                       agents                       2      -
+NAME          SOURCE  STATUS KINDS                  REQUIRES                VIEWS HOOKS
+------------- ------- ------ ---------------------- ----------------------- ----- -----
+agents        builtin active agent-log,agent-thread structured                  8     6
+binary        builtin active -                      -                           1     1
+code-analysis builtin active -                      -                           1     3
+delimited     builtin active delimited              table                       2     -
+diff          builtin active diff                   structured,pdf,markdown     1     3
+event-log     builtin active event-log              agents                      5     4
+folder        builtin active -                      markdown                    5     -
+fsqlite       builtin active sqlite-store           sqlite,table                3     3
+github        builtin active -                      markdown,diff               5    47
+html          builtin active html                   -                           2     -
+image         builtin active -                      -                           1     -
+markdown      builtin active markdown,mermaid       pdf                         4     -
+pdf           builtin active pdf                    -                           1     2
+softschema    builtin active -                      markdown,structured,        4     2
+                                                    table
+sqlite        builtin active sqlite                 table                       3     3
+structured    builtin active structured             table                       3     1
+table         builtin active -                      -                           0     5
+text          builtin active -                      -                           1     -
+unknown-jsonl builtin active -                      agents,table                3     -
 ? 0
 ```
 
@@ -61,6 +65,9 @@ $ metab plugins list --json
       "display_name": "Agent Session Browser",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/agents",
       "kinds": [
         "agent-log",
@@ -100,6 +107,9 @@ $ metab plugins list --json
       "display_name": "Binary",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/binary",
       "kinds": [],
       "requires": [],
@@ -116,10 +126,38 @@ $ metab plugins list --json
       "disabled_data_hooks": []
     },
     {
+      "name": "code-analysis",
+      "display_name": "Code Analysis",
+      "version": "0.0.1",
+      "source": "builtin",
+      "enabled": true,
+      "availability_summary": "fdu 0.8.1 is available; the Code Analysis tab is enabled.",
+      "remedy": null,
+      "static_root": "[BUILTIN]/code_analysis",
+      "kinds": [],
+      "requires": [],
+      "python_requires": [
+        "starlette"
+      ],
+      "views": [
+        "code"
+      ],
+      "view_count": 1,
+      "data_hooks": [
+        "status",
+        "report",
+        "graph"
+      ],
+      "disabled_data_hooks": []
+    },
+    {
       "name": "delimited",
       "display_name": "Delimited Text",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/delimited",
       "kinds": [
         "delimited"
@@ -141,6 +179,9 @@ $ metab plugins list --json
       "display_name": "Diff",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/diff",
       "kinds": [
         "diff"
@@ -169,6 +210,9 @@ $ metab plugins list --json
       "display_name": "Event log",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/event_log",
       "kinds": [
         "event-log"
@@ -200,6 +244,9 @@ $ metab plugins list --json
       "display_name": "Folder",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/folder",
       "kinds": [],
       "requires": [
@@ -222,6 +269,9 @@ $ metab plugins list --json
       "display_name": "fsqlite",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/fsqlite",
       "kinds": [
         "sqlite-store"
@@ -251,6 +301,9 @@ $ metab plugins list --json
       "display_name": "GitHub",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/github",
       "kinds": [],
       "requires": [
@@ -327,6 +380,9 @@ $ metab plugins list --json
       "display_name": "HTML",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/html",
       "kinds": [
         "html"
@@ -346,6 +402,9 @@ $ metab plugins list --json
       "display_name": "Image",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/image",
       "kinds": [],
       "requires": [],
@@ -362,6 +421,9 @@ $ metab plugins list --json
       "display_name": "Markdown",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/markdown",
       "kinds": [
         "markdown",
@@ -386,6 +448,9 @@ $ metab plugins list --json
       "display_name": "PDF",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/pdf",
       "kinds": [
         "pdf"
@@ -410,22 +475,31 @@ $ metab plugins list --json
       "display_name": "SoftSchema Collections",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/softschema",
       "kinds": [],
       "requires": [
+        "markdown",
         "structured",
         "table"
       ],
       "python_requires": [
+        "pyyaml",
         "softschema",
         "starlette"
       ],
       "views": [
-        "table"
+        "table",
+        "record",
+        "record",
+        "schema"
       ],
-      "view_count": 1,
+      "view_count": 4,
       "data_hooks": [
-        "collection"
+        "collection",
+        "describe"
       ],
       "disabled_data_hooks": []
     },
@@ -434,6 +508,9 @@ $ metab plugins list --json
       "display_name": "SQLite",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/sqlite",
       "kinds": [
         "sqlite"
@@ -462,6 +539,9 @@ $ metab plugins list --json
       "display_name": "Structured Data",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/structured",
       "kinds": [
         "structured"
@@ -493,6 +573,9 @@ $ metab plugins list --json
       "display_name": "Tables",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/table",
       "kinds": [],
       "requires": [],
@@ -515,6 +598,9 @@ $ metab plugins list --json
       "display_name": "Text",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/text",
       "kinds": [],
       "requires": [],
@@ -531,17 +617,22 @@ $ metab plugins list --json
       "display_name": "Unknown JSONL",
       "version": "0.0.1",
       "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
       "static_root": "[BUILTIN]/unknown_jsonl",
       "kinds": [],
       "requires": [
-        "agents"
+        "agents",
+        "table"
       ],
       "python_requires": [],
       "views": [
         "log",
+        "table",
         "raw"
       ],
-      "view_count": 2,
+      "view_count": 3,
       "data_hooks": [],
       "disabled_data_hooks": []
     }
@@ -558,7 +649,7 @@ $ metab plugins show markdown
 name:            markdown
 display_name:    Markdown
 version:         0.0.1
-sdk_version:     0.9
+sdk_version:     0.10
 source:          builtin
 static_root:     [BUILTIN]/markdown
 requires:        pdf
@@ -623,8 +714,11 @@ $ metab plugins show markdown --json
     "name": "markdown",
     "display_name": "Markdown",
     "version": "0.0.1",
-    "sdk_version": "0.9",
+    "sdk_version": "0.10",
     "source": "builtin",
+    "enabled": true,
+    "availability_summary": null,
+    "remedy": null,
     "static_root": "[BUILTIN]/markdown",
     "requires": [
       "pdf"
@@ -747,7 +841,7 @@ recorded on its own: the answer is on stdout, and stderr is empty.
 ```console
 $ metab doctor 2>/dev/null
 metab doctor: open_in browser (environment); --present looks for no app
-metab doctor: 18 plugin(s) OK
+metab doctor: 19 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table
@@ -757,10 +851,10 @@ plugin requirements:
   fsqlite: requires sqlite, table
   github: requires markdown, diff
   markdown: requires pdf
-  softschema: requires structured, table
+  softschema: requires markdown, structured, table
   sqlite: requires table
   structured: requires table
-  unknown-jsonl: requires agents
+  unknown-jsonl: requires agents, table
 github: ok: GitHub CLI is signed in to github.com as octo-reader.
   gh: [FAKE_GH] (version 2.98.0; needs 2.81.0 or later)
   account: octo-reader (token from keyring)
@@ -782,7 +876,7 @@ $ metab doctor >/dev/null
 $ metab doctor --json 2>/dev/null
 {
   "ok": true,
-  "plugin_count": 18,
+  "plugin_count": 19,
   "problems": [],
   "open_in": {
     "value": "browser",
