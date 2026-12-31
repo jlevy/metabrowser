@@ -15,18 +15,14 @@ These guides follow `main`. See the [changelog](../CHANGELOG.md) for published r
 and the repository commit history for changes since the latest release.
 
 The
-[0.2.0 alpha for macOS](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.2.0)
-ships with an ad hoc signature and no Apple notarization.
-It requires a separate installation of `metab` 0.19.0 or later.
-[CLI 0.19.0](https://github.com/jlevy/metabrowser/releases/tag/v0.19.0) is the release
-tested with that image.
-The alpha uses **Settings > Setup** to choose a runtime.
-On `main`, this tab is **Settings > CLI Setup**.
-
-On `main`, the app needs `metab` 0.20.0 or later for automatic font downloads.
-Until that CLI reaches PyPI, select the runtime from the same source checkout.
-The first Developer ID signed and notarized image is planned for 0.3.0. See
-[The macOS App](#the-macos-app) for the download and verification steps.
+[0.3.1 release for macOS](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.3.1)
+is Developer ID signed, Apple notarized, and stapled for offline Gatekeeper
+verification. For 0.3.1 and `main`, the app needs `metab` 0.20.0 or later
+([CLI 0.20.0](https://github.com/jlevy/metabrowser/releases/tag/v0.20.0) is the
+qualified release). The earlier
+[0.2.0 alpha](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.2.0) was ad hoc
+signed and paired with `metab` 0.19.0. See [The macOS App](#the-macos-app) for download
+and verification steps.
 
 ## Requirements
 
@@ -372,12 +368,13 @@ Without the extension, pull requests still open and show no stack labels.
 ### Verify a Download
 
 Download the disk image and its `.sha256` file from the same `macos-v*` release.
-For the [current alpha](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.2.0)
-use `version=0.2.0`. For another release set `version` to the number on its tag.
+For the
+[current release](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.3.1) use
+`version=0.3.1`. For another release set `version` to the number on its tag.
 In the download folder, verify the checksum and the build’s GitHub attestation.
 
 ```shell
-version=0.2.0
+version=0.3.1
 image="Metabrowser-$version-arm64.dmg"
 shasum -a 256 -c "$image.sha256"
 gh attestation verify "$image" --repo jlevy/metabrowser \
