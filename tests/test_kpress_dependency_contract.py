@@ -9,7 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from kpress import runtime
-from kpress.contract import PUBLIC_DIAGRAM_SCRIPT_MODULES
+from kpress.contract import (
+    PUBLIC_CSS_VARIABLES,
+    PUBLIC_DIAGRAM_SCRIPT_MODULES,
+    PUBLIC_FRAGMENT_CSS_VARIABLES,
+)
 from kpress.runtime import KPressRenderRequest, get_static_asset
 from pytest import MonkeyPatch
 
@@ -358,12 +362,21 @@ def test_the_app_owns_the_palette_and_corners_of_every_kpress_fragment() -> None
         "--kpress-doc-muted",
         "--kpress-doc-border",
         "--kpress-doc-link",
+        "--kpress-doc-accent",
+        "--kpress-doc-surface-hover",
+        "--kpress-doc-surface-selected",
         "--kpress-code-border",
         "--kpress-radius-sm",
         "--kpress-radius-md",
         "--kpress-radius-lg",
         "--kpress-code-radius",
     }
+    assert bridged <= set(PUBLIC_CSS_VARIABLES)
+    assert {
+        "--kpress-doc-accent",
+        "--kpress-doc-surface-hover",
+        "--kpress-doc-surface-selected",
+    } <= set(PUBLIC_FRAGMENT_CSS_VARIABLES)
     keyed: dict[str, set[str]] = {}
     for selector, declarations in _rules_of(SOURCE_DIR / "static" / "styles.css"):
         for token in bridged & declarations.keys():

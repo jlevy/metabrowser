@@ -1677,16 +1677,21 @@ both modes and a toggle never has to chase rendered elements.
 The default fragment manifest omits KPress’s standalone theme resolver; the host loads
 the entry points the manifest declares without maintaining a second exclusion list.
 KPress’s symmetric theme selectors keep its palette and `color-scheme` aligned, while
-the bridge maps the public `--kpress-doc-*` color tokens to Metabrowser’s semantic
-surface, text, border, muted, and link tokens, and KPress’s corner tokens to the app’s
-square corners. It keys on every KPress fragment in the page, not on
-`.metabrowser-kpress-host`: a rendered Markdown diff mounts its `article.kpress` in the
-diff plugin’s host, so a bridge on the document host left it in KPress’s own palette.
+the screen-only bridge maps the public `--kpress-doc-*` color tokens to Metabrowser’s
+semantic surface, text, border, muted, link, accent, hover, and selection tokens
+(`--kpress-doc-accent: var(--link)`, `--kpress-doc-surface-hover: var(--hover-bg)`, and
+`--kpress-doc-surface-selected: var(--highlight-bg)`), and KPress’s corner tokens to the
+app’s square corners, so embedded TOC selection/hover and document control focus states
+match the navigation column in both themes while print keeps KPress’s print palette.
+It keys on every KPress fragment in the page, not on `.metabrowser-kpress-host`: a
+rendered Markdown diff mounts its `article.kpress` in the diff plugin’s host, so a
+bridge on the document host left it in KPress’s own palette.
 Tooltips, which KPress portals to the body, have always had a rule of their own,
 `:root .kpress-tooltip`.
 `test_the_app_owns_the_palette_and_corners_of_every_kpress_fragment` holds the scope,
-and `tests/test_diff_markdown_fold_chrome.py` measures a rendered diff’s quote and code
-against a document’s in both themes.
+`tests/test_overview_readme_toc_chrome.py` verifies TOC active/hover color parity with
+the navigation column in both themes, and `tests/test_diff_markdown_fold_chrome.py`
+measures a rendered diff’s quote and code against a document’s in both themes.
 
 ### Embedded Document Navigation
 
