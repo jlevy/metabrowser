@@ -5,7 +5,7 @@ title: Resolve the CLI and native macOS release readiness review
 kind: task
 status: in_progress
 priority: 1
-version: 15
+version: 16
 spec_path: TODO.md
 definition:
   text: |
@@ -44,6 +44,10 @@ definition:
     See github.com/jlevy/practical-prose and review guidelines before editing.
     -->
   source: inline
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1356
+    at: 2026-12-31T05:24:11.465Z
 delegate: codex@spud10.local
 labels: []
 dependencies: []
@@ -64,7 +68,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-12-31T04:37:17.045Z
-updated_at: 2026-12-31T04:47:45.265Z
+updated_at: 2026-12-31T05:24:11.468Z
 started_at: 2026-12-31T04:38:23.482Z
 ---
 Implement Review A of Metabrowser 2575a82ce. Preserve edited data and offline intent, correct history and navigation, harden native behavior and release evidence, and check the downstream SDK. Track individual work in child issues. Qualify the code in one PR before separate release decisions.

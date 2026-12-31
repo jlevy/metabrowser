@@ -5,12 +5,15 @@ title: Post-v0.1 MetaBrowser core roadmap
 kind: epic
 status: in_progress
 priority: 2
-version: 37
+version: 38
 spec_path: TODO.md
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/974
     at: 2026-11-30T02:35:26.512Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1356
+    at: 2026-12-31T05:24:12.400Z
 delegate: codex@spud10.local
 labels:
   - roadmap
@@ -50,7 +53,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-07-16T16:48:44.719Z
-updated_at: 2026-12-31T04:37:17.045Z
+updated_at: 2026-12-31T05:24:12.403Z
 started_at: 2026-11-30T02:35:20.544Z
 extensions:
   linear:
