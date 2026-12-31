@@ -4415,6 +4415,9 @@ html[data-prose-font="sans"] .kpress-prose h2,
   gap: var(--tree-icon-gap);
   font-size: var(--nav-font-size);
   transition: background var(--transition-fast);
+  /* Isolate per-row layout and style work during large-tree updates without
+     paint containment so focus rings and icon badges are never clipped. */
+  contain: layout style;
 }
 .tree-item:hover {
   background: var(--hover-bg);
@@ -4669,6 +4672,9 @@ html[data-prose-font="sans"] .kpress-prose h2,
   transition:
     height var(--transition-disclosure),
     visibility var(--transition-disclosure) allow-discrete;
+  /* Scope subtree layout/style work per expanded directory while preserving
+     intrinsic height: auto disclosure transitions. */
+  contain: layout style;
 }
 .tree-folder .tree-item-icon {
   color: var(--text);

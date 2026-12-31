@@ -3446,6 +3446,249 @@ async function tableErgonomicsAndResilienceInvariants() {
     );
     assert.equal(expandedWidths.widths.name, 18);
     assert.equal(expandedWidths.lines, 1, "rowLines stays 1 when column expands to fit value");
+
+    // 2i. Windowed scroll overlap retention, persistent spacers, cached theadHeight,
+    // and clean full rebuild on sort / filter / empty / live-insert / dispose.
+    let windowGen = "WR1";
+    let windowRows = Array.from({ length: 650 }, (_, idx) => ({
+      key: `@${idx + 1}`,
+      cells: { n: idx + 1, label: `row-${idx + 1}` },
+    }));
+    let onWindowWatchChange = null;
+    sdk.watchFile = (_file, opts) => {
+      onWindowWatchChange = opts.onChange;
+      void Promise.resolve().then(() => opts.onState?.("live", null));
+      return () => {
+        onWindowWatchChange = null;
+      };
+    };
+    sdk.fetchPluginData = async (_p, route, params) => {
+      if (route === "schema") {
+        return {
+          generation: windowGen,
+          fields: [
+            { name: "n", type: "integer", sortable: true, filterable: true, numeric: true },
+            { name: "label", type: "text", sortable: true, filterable: true },
+          ],
+        };
+      }
+      let source = windowRows;
+      if (params.q === "empty-query") {
+        source = [];
+      } else if (params.q === "subset") {
+        source = windowRows.slice(0, 620);
+      } else if (params.sort === "n" && params.order === "asc") {
+        source = [...windowRows].sort((a, b) => a.cells.n - b.cells.n);
+      } else if (params.sort === "n" && params.order === "desc") {
+        source = [...windowRows].sort((a, b) => b.cells.n - a.cells.n);
+      }
+      const offset = params.after ? Number(params.after) : 0;
+      const limit = Number(params.limit ?? 200);
+      const slice = source.slice(offset, offset + limit);
+      const next = offset + slice.length < source.length ? String(offset + slice.length) : null;
+      return {
+        generation: windowGen,
+        columns: ["n", "label"],
+        rows: slice,
+        count: source.length,
+        count_complete: true,
+        complete: next === null,
+        next_after: next,
+      };
+    };
+    const wView = mount("window-retain.csv");
+    wView.scroller.clientHeight = 352;
+    const wThead = find(wView.container, (node) => node.localName === "thead");
+    const wTbody = find(wView.container, (node) => node.localName === "tbody");
+    let theadRectCalls = 0;
+    wThead.getBoundingClientRect = () => {
+      theadRectCalls += 1;
+      return { top: 0, bottom: 32, left: 0, right: 800, width: 800, height: 32 };
+    };
+    await ready(wView);
+    assert.equal(theadRectCalls, 1, "thead height is measured once on initial windowed draw");
+
+    const snapshotWindow = () => {
+      const children = [...wTbody.childNodes];
+      assert.ok(children.length >= 3, "windowed tbody has beforeSpacer, rows, and afterSpacer");
+      const firstSpacer = children[0];
+      const lastSpacer = children.at(-1);
+      assert.ok(firstSpacer.classes.has("table-spacer"), "first child is beforeSpacer");
+      assert.ok(lastSpacer.classes.has("table-spacer"), "last child is afterSpacer");
+      const byIndex = new Map();
+      const rowNodes = children.slice(1, -1);
+      for (let i = 0; i < rowNodes.length; i += 1) {
+        const tr = rowNodes[i];
+        assert.ok(!tr.classes.has("table-spacer"), "middle children are data rows");
+        const idx = Number(tr.dataset.index);
+        assert.equal(
+          tr.attributes.get("aria-rowindex"),
+          String(idx + 2),
+          "aria-rowindex matches row index + 2",
+        );
+        if (i > 0) {
+          assert.equal(idx, Number(rowNodes[i - 1].dataset.index) + 1, "rows stay in exact order");
+        }
+        byIndex.set(idx, tr);
+      }
+      return {
+        beforeSpacer: firstSpacer,
+        afterSpacer: lastSpacer,
+        byIndex,
+        start: Number(rowNodes[0].dataset.index),
+        end: Number(rowNodes.at(-1).dataset.index) + 1,
+      };
+    };
+
+    const snap0 = snapshotWindow();
+    assert.equal(snap0.start, 0);
+    // Focus and select rows 9..10 (inside the upcoming overlap [6, 22)) via keyboard.
+    const firstRow0 = snap0.byIndex.get(0);
+    assert.ok(firstRow0);
+    firstRow0.focus();
+    for (let stepIdx = 0; stepIdx < 9; stepIdx += 1) {
+      key(documentStandIn.activeElement, "ArrowDown");
+    }
+    key(documentStandIn.activeElement, "ArrowDown", { shiftKey: true });
+    const focusedRowAfterKey = documentStandIn.activeElement;
+    assert.equal(focusedRowAfterKey.dataset.index, "10", "keyboard focus stands on row 10");
+    assert.equal(theadRectCalls, 1, "revealRow reuses cached theadHeight without layout read");
+
+    // Incremental scroll DOWN past overscan (ROWS_OVERSCAN = 12): overlapping <tr> elements
+    // and both spacers are retained (===), while exited top rows detach.
+    wView.scroller.scrollTop = 18 * 32;
+    dispatch(wView.scroller, "scroll");
+    tick(16);
+    const snap1 = snapshotWindow();
+    assert.ok(snap1.start > snap0.start, "window shifted down");
+    assert.ok(snap1.start < snap0.end, "window overlaps previous range");
+    assert.equal(snap1.beforeSpacer, snap0.beforeSpacer, "beforeSpacer node reused in place");
+    assert.equal(snap1.afterSpacer, snap0.afterSpacer, "afterSpacer node reused in place");
+    assert.equal(
+      snap1.beforeSpacer.firstChild.attributes.get("style"),
+      `height: ${snap1.start * 32}px`,
+      "beforeSpacer height updated in place",
+    );
+    const downOverlapStart = Math.max(snap0.start, snap1.start);
+    const downOverlapEnd = Math.min(snap0.end, snap1.end);
+    assert.ok(downOverlapEnd > downOverlapStart, "non-empty overlap on scroll down");
+    for (let idx = downOverlapStart; idx < downOverlapEnd; idx += 1) {
+      assert.equal(
+        snap1.byIndex.get(idx),
+        snap0.byIndex.get(idx),
+        `overlapping row ${idx} retained same DOM node on scroll down`,
+      );
+    }
+    for (let idx = snap0.start; idx < downOverlapStart; idx += 1) {
+      assert.equal(
+        snap0.byIndex.get(idx).parentNode,
+        null,
+        `exited row ${idx} detached from tbody`,
+      );
+    }
+    assert.equal(
+      documentStandIn.activeElement,
+      focusedRowAfterKey,
+      "focus stays on retained row node across overlap scroll",
+    );
+    assert.equal(
+      snap1.byIndex.get(10)?.attributes.get("aria-selected"),
+      "true",
+      "aria-selected preserved on retained rows",
+    );
+    assert.equal(theadRectCalls, 1, "scroll down did not re-read thead.getBoundingClientRect()");
+
+    // Incremental scroll UP: overlapping <tr> elements and both spacers are retained (===),
+    // newly entered top rows prepend in exact order, and exited bottom rows detach.
+    wView.scroller.scrollTop = 15 * 32;
+    dispatch(wView.scroller, "scroll");
+    tick(16);
+    const snap2 = snapshotWindow();
+    assert.ok(snap2.start < snap1.start, "window shifted up");
+    assert.ok(snap2.end < snap1.end, "bottom of window shifted up");
+    assert.equal(snap2.beforeSpacer, snap0.beforeSpacer, "beforeSpacer reused on scroll up");
+    assert.equal(snap2.afterSpacer, snap0.afterSpacer, "afterSpacer reused on scroll up");
+    const upOverlapStart = Math.max(snap1.start, snap2.start);
+    const upOverlapEnd = Math.min(snap1.end, snap2.end);
+    assert.ok(upOverlapEnd > upOverlapStart, "non-empty overlap on scroll up");
+    for (let idx = upOverlapStart; idx < upOverlapEnd; idx += 1) {
+      assert.equal(
+        snap2.byIndex.get(idx),
+        snap1.byIndex.get(idx),
+        `overlapping row ${idx} retained same DOM node on scroll up`,
+      );
+    }
+    for (let idx = upOverlapEnd; idx < snap1.end; idx += 1) {
+      assert.equal(
+        snap1.byIndex.get(idx).parentNode,
+        null,
+        `exited bottom row ${idx} detached from tbody`,
+      );
+    }
+    assert.equal(theadRectCalls, 1, "scroll up did not re-read thead.getBoundingClientRect()");
+
+    // Disjoint jump (no overlap) still reuses persistent spacers cleanly.
+    wView.scroller.scrollTop = 120 * 32;
+    dispatch(wView.scroller, "scroll");
+    tick(16);
+    const snapJump = snapshotWindow();
+    assert.ok(snapJump.start >= snap2.end, "disjoint scroll jump");
+    assert.equal(snapJump.beforeSpacer, snap0.beforeSpacer, "beforeSpacer reused on jump");
+    assert.equal(snapJump.afterSpacer, snap0.afterSpacer, "afterSpacer reused on jump");
+    assert.equal(
+      documentStandIn.activeElement,
+      wView.scroller,
+      "focus moves to scroller when focused row exits window",
+    );
+    assert.equal(theadRectCalls, 1, "disjoint scroll jump still reuses cached theadHeight");
+
+    // Sort triggers force full rebuild and invalidates cached theadHeight once.
+    const callsBeforeSort = theadRectCalls;
+    click(headerButton(wView, "n"));
+    await settle();
+    const snapSort = snapshotWindow();
+    assert.equal(
+      theadRectCalls,
+      callsBeforeSort + 1,
+      "header redraw invalidates theadHeight so it re-measures once",
+    );
+    for (const [idx, tr] of snapSort.byIndex) {
+      const prev = snap2.byIndex.get(idx);
+      if (prev) {
+        assert.notEqual(tr, prev, `sort force-rebuilds row ${idx} cleanly`);
+      }
+    }
+
+    // Filter to empty resets window state cleanly, then clearing filter rebuilds cleanly.
+    const wSearch = find(wView.container, hasClass("table-search"));
+    wSearch.value = "empty-query";
+    dispatch(wSearch, "keydown", { key: "Enter" });
+    await settle();
+    assert.equal(wTbody.childNodes.length, 0, "empty table clears tbody and spacers");
+    wSearch.value = "subset";
+    dispatch(wSearch, "keydown", { key: "Enter" });
+    await settle();
+    const snapFilter = snapshotWindow();
+    for (const [idx, tr] of snapFilter.byIndex) {
+      assert.notEqual(tr, snapSort.byIndex.get(idx), `filter rebuilds row ${idx} cleanly`);
+    }
+
+    // Live insert rebuilds cleanly with no stale retained rows.
+    windowGen = "WR2";
+    windowRows = [{ key: "@0", cells: { n: 0, label: "inserted-top" } }, ...windowRows];
+    onWindowWatchChange?.({ path: "window-retain.csv", generation: "WR2" });
+    tick(LIVE_COALESCE * 2);
+    await settle();
+    const snapLive = snapshotWindow();
+    assert.match(text(snapLive.byIndex.get(0)), /inserted-top/, "live insert renders new row");
+    assert.notEqual(
+      snapLive.byIndex.get(0),
+      snapFilter.byIndex.get(0),
+      "live insert force-rebuilds window cleanly",
+    );
+
+    wView.handle.dispose();
+    wView.container.remove();
   } finally {
     sdk.fetchPluginData = originalFetch;
     if (originalWatch) {
