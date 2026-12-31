@@ -8992,17 +8992,22 @@ function _createInventoryEventSource() {
       /* ignore */
     }
   });
-  inventoryEventSource.addEventListener("health.update", (e) => {
-    _noteEsActivity();
-    try {
-      var detail = JSON.parse(e.data);
-      if (detail && typeof detail === "object") {
-        window.dispatchEvent(new CustomEvent("metabrowser:health-update", { detail }));
+  for (const [wireType, domEvent] of [
+    ["health.update", "metabrowser:health-update"],
+    ["plugin.event", "metabrowser:plugin-event"],
+  ]) {
+    inventoryEventSource.addEventListener(wireType, (e) => {
+      _noteEsActivity();
+      try {
+        var detail = JSON.parse(e.data);
+        if (detail && typeof detail === "object") {
+          window.dispatchEvent(new CustomEvent(domEvent, { detail }));
+        }
+      } catch (_e) {
+        /* ignore */
       }
-    } catch (_e) {
-      /* ignore */
-    }
-  });
+    });
+  }
   inventoryEventSource.addEventListener("catalog.change", (e) => {
     _noteEsActivity();
     try {

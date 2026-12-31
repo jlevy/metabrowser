@@ -32,6 +32,7 @@ import { COLUMNS, sessionTableHtml } from "./session-rows.js";
 import {
   AGENTS,
   agentLabel,
+  createWatchLease,
   ensureViewStyles,
   folderParam,
   openSessionLink,
@@ -379,19 +380,43 @@ export function mountSessionList(container, ctx, mb) {
     }
   }
 
+  const isVisible = () => clock.isVisible() && mb.viewState.isActive(container);
+  /** @param {() => void} listener */
+  function subscribeVisibility(listener) {
+    const stopPage = clock.subscribeVisibility(listener);
+    const stopView = mb.viewState.subscribeActive(container, listener);
+    return () => {
+      stopPage();
+      stopView();
+    };
+  }
+
   const progressPoll = createPoller({
     ...clock,
-    isVisible: () => clock.isVisible() && mb.viewState.isActive(container),
-    subscribeVisibility(listener) {
-      const stopPage = clock.subscribeVisibility(listener);
-      const stopView = mb.viewState.subscribeActive(container, listener);
-      return () => {
-        stopPage();
-        stopView();
-      };
-    },
+    isVisible,
+    subscribeVisibility,
     intervalMs: PROGRESS_POLL_MS,
     run: progressRun(() => load()),
+  });
+
+  const watchLease = createWatchLease(
+    { scope: "home", folder },
+    { isVisible, subscribeVisibility },
+  );
+  const unsubEvents = mb.subscribePluginEvents?.("agents", "update", (payload) => {
+    if (disposed || !isVisible()) {
+      return;
+    }
+    const detail =
+      /** @type {{folder?: unknown, catalog_changed?: unknown, live_changed?: unknown}} */ (
+        payload ?? {}
+      );
+    if (typeof detail.folder === "string" && detail.folder !== folder) {
+      return;
+    }
+    if (detail.catalog_changed === true || detail.live_changed === true) {
+      progressPoll.nudge();
+    }
   });
 
   /** @param {MouseEvent} event */
@@ -430,6 +455,8 @@ export function mountSessionList(container, ctx, mb) {
         return;
       }
       disposed = true;
+      watchLease.dispose();
+      unsubEvents?.();
       flight?.abort();
       progressPoll.dispose();
       unbindFilters?.();

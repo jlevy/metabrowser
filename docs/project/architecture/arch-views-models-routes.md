@@ -276,16 +276,17 @@ Plugin hooks currently registered: `code-analysis/status`, `code-analysis/report
 `agents/charts` ([Plugin System](arch-plugin-system.md)); `event-log/timeline`,
 `event-log/slowest`, `event-log/kinds`, and `event-log/errors`
 ([Real-Time Debugging](../../dev-realtime-debugging.md#browsing-the-log));
-`agents/catalog`, `agents/sessions`, `agents/session`, `agents/records`, and
-`agents/live`, the catalog of Claude Code, Codex, and Gemini (Antigravity and Gemini
-CLI) sessions under a served folder ([Agent Catalog](#agent-catalog));
-`log-tail/records`, bounded recent, forward, and backward reads of complete lines from a
-live uncompressed local file; `table/tables`, `table/schema`, `table/rows`,
-`table/record`, and `table/card` ([Table Sources](arch-plugin-system.md#table-sources));
-`softschema/collection` and `softschema/describe`, which report a served folder’s index
-state, contract tables, collection overview, and single-file SoftSchema record and
-schema metadata; `sqlite/info`, `sqlite/schema`, and `sqlite/children`, a SQLite
-database’s Info and Schema views and its tables as container children
+`agents/catalog`, `agents/sessions`, `agents/session`, `agents/records`, `agents/live`,
+and `agents/watch`, the catalog and session-monitor hooks for Claude Code, Codex, and
+Gemini (Antigravity and Gemini CLI) sessions under a served folder
+([Agent Catalog](#agent-catalog)); `log-tail/records`, bounded recent, forward, and
+backward reads of complete lines from a live uncompressed local file; `table/tables`,
+`table/schema`, `table/rows`, `table/record`, and `table/card`
+([Table Sources](arch-plugin-system.md#table-sources)); `softschema/collection` and
+`softschema/describe`, which report a served folder’s index state, contract tables,
+collection overview, and single-file SoftSchema record and schema metadata;
+`sqlite/info`, `sqlite/schema`, and `sqlite/children`, a SQLite database’s Info and
+Schema views and its tables as container children
 ([Navigation Containers](arch-plugin-system.md#navigation-containers)); `pdf/preview`
 and `pdf/preview-image`, a PDF’s first page as a PNG the server draws
 ([PDF plan](../specs/done/plan-2026-11-24-pdf-plugin-and-open-in-default-app.md)); and
@@ -311,13 +312,19 @@ the servers asked of GitHub ([GitHub Pull Requests](arch-plugin-github.md)).
 ## Agent Catalog
 
 The `agents` plugin keeps a catalog of the Claude Code, Codex, Antigravity, and Gemini
-CLI sessions under a served folder and answers five data hooks from it.
+CLI sessions under a served folder and answers six data hooks from it.
 The
 [operational views plan](../specs/active/plan-2026-11-19-agent-operations-views.md#engines-and-the-catalog)
-gives the design. `builtin_plugins/agents/homes.py` decides which folders hold a home
+and the
+[real-time agent conversations plan](../specs/active/plan-2026-12-30-realtime-agent-conversations-and-telemetry.md)
+give the design. `builtin_plugins/agents/homes.py` decides which folders hold a home
 (`homes_in`, and `holds_homes` for a view’s `offer`), `providers.py` registers each
-provider in `PROVIDERS`, `catalog.py` keeps the sessions current on a worker thread,
-`store.py` caches each summary, and `routes.py` serves them.
+provider in `PROVIDERS`, `ledger.py` maintains each home’s fail-closed SQLite WAL ledger
+(sessions, source byte-offset checkpoints, usage facts, turn models, and rate limits),
+`catalog.py` serves instant warm overlays and keeps sessions current on a worker thread,
+`monitor.py` runs priority-tiered hot/cold ingestion and coalesced `/api/events`
+invalidations for active watch leases, and `routes.py` serves them with build-scoped
+ETags (`304 Not Modified`).
 
 | Route | Parameters | Returns |
 | --- | --- | --- |
@@ -326,6 +333,7 @@ provider in `PROVIDERS`, `catalog.py` keeps the sessions current on a worker thr
 | `session` | `agent` and `id`, or `path`, the session’s source file | One row, its parent, its children, and its drift |
 | `records` | the session as above; `kind`, `tool`, `locator`, `limit`, `cursor` | One page of the session’s normalized events, with `next_cursor`, which is null at the end and where the scan bound stopped (`truncated`) |
 | `live` | `folder` | Sessions a pid file, an active turn, a recent update, or an Antigravity presence lock vouches for |
+| `watch` | `POST` JSON: `action` (`watch`/`unwatch`), `scope` (`home`/`session`), `folder` or `path` / `agent`+`id`, optional `ttl` | Deduplicated lease acceptance, applied TTL, and active watch count for `SessionMonitor` |
 
 Paths in `folder` and `path` are served-root-relative and resolve through `plugin_api`;
 every path in a response is relative to the served root, and a project shows the user’s

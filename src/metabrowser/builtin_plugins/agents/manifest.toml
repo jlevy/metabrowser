@@ -154,3 +154,8 @@ methods = ["GET"]
 route = "live"
 sidekick = "metabrowser.builtin_plugins.agents.routes:live_handler"
 methods = ["GET"]
+
+[[data_hook]]
+route = "watch"
+sidekick = "metabrowser.builtin_plugins.agents.routes:watch_handler"
+methods = ["POST"]

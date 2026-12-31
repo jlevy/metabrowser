@@ -31,7 +31,7 @@ The setup checks that end the report depend on the host, so they are elided here
 $ metab plugins list
 NAME          SOURCE  STATUS KINDS                  REQUIRES                VIEWS HOOKS
 ------------- ------- ------ ---------------------- ----------------------- ----- -----
-agents        builtin active agent-log,agent-thread structured                  8     6
+agents        builtin active agent-log,agent-thread structured                  8     7
 binary        builtin active -                      -                           1     1
 code-analysis builtin active -                      -                           1     3
 delimited     builtin active delimited              table                       2     -
@@ -99,7 +99,8 @@ $ metab plugins list --json
         "sessions",
         "session",
         "records",
-        "live"
+        "live",
+        "watch"
       ],
       "disabled_data_hooks": []
     },

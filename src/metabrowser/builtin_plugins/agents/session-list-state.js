@@ -14,7 +14,7 @@ export const PAGE_SIZE = 50;
 export const ORIGINS = Object.freeze(["human", "scheduled", "subagent", "review", "automation"]);
 
 /** The statuses a session can have, in the route's order. */
-export const STATUSES = Object.freeze(["running", "finished", "failed", "unknown"]);
+export const STATUSES = Object.freeze(["running", "finished", "failed", "interrupted", "unknown"]);
 
 /** Automatic reviews are most Codex threads, so the list starts without them. */
 export const DEFAULT_HIDDEN_ORIGINS = Object.freeze(["review"]);

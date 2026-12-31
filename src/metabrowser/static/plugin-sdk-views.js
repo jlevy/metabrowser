@@ -14570,6 +14570,37 @@
   }
 
   /**
+   * Subscribe to coalesced ``plugin.event`` pushes arriving over the shared ``/api/events``
+   * stream for *plugin* and *topic*. Returns an unsubscribe callback.
+   *
+   * @param {string} plugin
+   * @param {string} topic
+   * @param {(payload: Record<string, unknown>) => void} handler
+   * @returns {() => void}
+   */
+  mb.subscribePluginEvents = function subscribePluginEvents(plugin, topic, handler) {
+    /** @param {Event} event */
+    const onEvent = (event) => {
+      const detail = /** @type {CustomEvent<Record<string, unknown>>} */ (event).detail;
+      if (
+        !detail ||
+        typeof detail !== "object" ||
+        detail.plugin !== plugin ||
+        detail.topic !== topic
+      ) {
+        return;
+      }
+      const payload =
+        detail.payload && typeof detail.payload === "object"
+          ? /** @type {Record<string, unknown>} */ (detail.payload)
+          : {};
+      handler(payload);
+    };
+    global.addEventListener("metabrowser:plugin-event", onEvent);
+    return () => global.removeEventListener("metabrowser:plugin-event", onEvent);
+  };
+
+  /**
    * Fetch a normalized JSONL envelope through `/api/file?path=...`.
    *
    * @param {string} path

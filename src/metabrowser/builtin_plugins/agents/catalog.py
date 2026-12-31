@@ -1,24 +1,27 @@
 """The catalog: every session of a home, kept current by a background worker.
 
 A request never reads a transcript. It takes a :class:`Snapshot` of what the catalog
-holds now and may start a pass, which runs on a worker thread and has two parts:
+holds now and may start a pass, which runs on a worker thread and has three stages:
 
-1. **The fast pass** is the provider's ``discover``: a ``stat`` walk of Claude Code's
-   transcripts with their first and last records, or indexed reads of Codex's thread
-   store. It gives every session's size, times, place, title, and children, and it
-   replaces the catalog's session list at once.
-2. **The summary pass** runs the provider's ``summarize`` on each session whose cache key
-   changed, newest first, and stores the result (see :mod:`.store`). A session whose key
-   is unchanged keeps its summary, and one whose summary is already cached on disk is
-   loaded instead of read. The pass ends when it has read
-   :data:`SUMMARY_PASS_BUDGET_BYTES` of transcripts, so one pass is bounded work and the
-   next continues where it stopped.
+1. **Warm overlay:** On the first pass of a process, the worker loads every valid session
+   row from the home's unified SQLite WAL ledger (:mod:`.ledger`) in one query and makes
+   it readable immediately (setting ``_fast_ready`` in milliseconds on warm multi-thousand
+   session homes) while discovery reconciles on disk in the background.
+2. **The fast pass** is the provider's ``discover`` (or incremental ``discover_since`` on
+   warm Codex refreshes, with periodic full reconciliation): a ``stat`` walk of Claude
+   Code and Gemini CLI sessions, or indexed reads of Codex and Antigravity SQLite stores.
+3. **The summary pass** runs the provider's ``summarize`` on each session whose cache key
+   changed, newest first, and persists newly summarized rows in batches to the WAL ledger.
+   A session whose key is unchanged keeps its summary, and one already loaded from the
+   warm ledger counts as a cache hit without rereading its transcript. The pass ends when
+   it has read :data:`SUMMARY_PASS_BUDGET_BYTES` of transcripts, so one pass is bounded
+   work and the next continues where it stopped.
 
 One worker serves one home at a time (single-flight): a request that arrives while a pass
 runs joins it, and a request that needs a pass newer than the running one asks for one
 more. The worker is a daemon thread tied to the served root: :func:`reset` runs when the
-root changes, drops every catalog, and tells each worker to stop at its next session.
-Nothing here runs on the event loop.
+root changes, drops every catalog, closes pooled ledgers, and tells each worker to stop
+at its next session. Nothing here runs on the event loop.
 
 The cache directory may be unavailable. The catalog then holds summaries in memory only,
 reports ``cache: unavailable``, and every route still answers.
@@ -31,6 +34,7 @@ the catalog is fully summarized.
 from __future__ import annotations
 
 import logging
+import secrets
 import sqlite3
 import threading
 import time
@@ -40,6 +44,7 @@ from typing import Final, Literal
 
 from metabrowser.plugin_api import bound_cache_worker, register_root_callback
 
+from .ledger import AgentLedger
 from .model import (
     DriftCollector,
     DriftSummary,
@@ -52,7 +57,7 @@ from .model import (
 )
 from .providers import PROVIDERS
 from .readers import clip
-from .store import SummaryStore, session_key
+from .store import session_key
 
 _LOG = logging.getLogger(__name__)
 
@@ -94,9 +99,10 @@ REFRESH_DUTY_FACTOR: Final = 10.0
 # The shortest time between two passes that a request starts, however quick a pass was.
 REFRESH_MIN_INTERVAL_SECONDS: Final = 5.0
 
-# How long the first request for a home waits for the fast pass before it answers with an
-# empty, scanning catalog. A pass over a small home finishes inside it and answers
-# complete; the measured homes took seconds, so a view shows progress and polls.
+# How long the first request for a home waits for the fast pass (or warm ledger overlay)
+# before it answers with an empty, scanning catalog. A warm WAL ledger overlay loads in
+# a few milliseconds; cold small homes finish inside it and answer complete; large cold
+# homes show progress and stream in updates.
 FIRST_PASS_WAIT_SECONDS: Final = 0.25
 
 # How long one synchronous request (`sync=1`) waits, in all, for the catalog to be fully
@@ -109,6 +115,17 @@ SYNC_TIMEOUT_SECONDS: Final = 60.0
 
 # How many passes a failed read waits before it is tried again with the same key.
 FAILED_RETRY_PASSES: Final = 5
+
+# How many newly summarized session rows are batched into one WAL ledger transaction.
+LEDGER_SAVE_BATCH_SIZE: Final = 32
+
+# Run a full provider discovery every N incremental delta passes so deleted threads and
+# removed spawn edges converge cleanly even when incremental queries run in between.
+FULL_RECONCILE_EVERY_PASSES: Final = 10
+
+# Overlap window subtracted from the watermark on incremental Codex delta queries so
+# rows written within the same second as the prior watermark are never skipped.
+DELTA_WATERMARK_OVERLAP_SECONDS: Final = 2.0
 
 # One synchronous request waits at a time: a request holds this for its whole wait, and
 # one that cannot take it answers at once with the progress so far. Handlers share a
@@ -126,9 +143,9 @@ SUMMARY_PASS_BUDGET_BYTES: Final = 2 * 1024 * 1024 * 1024
 # a name or prompt, redacted; the display is one line.
 TITLE_MAX_CHARS: Final = 200
 
-# How long one liveness check is reused. `live` runs a process probe per Claude Code pid
-# file (about 16 on the measured machine), so a view polling every second must not repeat
-# it.
+# How long one liveness check is reused. `live` runs an in-process kernel check per Claude
+# Code pid file, presence lock probe, or active-turn lookup, so a burst of requests within
+# two seconds shares one check.
 LIVE_TTL_SECONDS: Final = 2.0
 
 # Replaceable by tests: the clock every pass stamps with, and the pid-liveness probe.
@@ -158,7 +175,7 @@ class CatalogEntry:
 
 @dataclass(frozen=True, slots=True)
 class Snapshot:
-    """What a catalog holds at one moment. ``sessions`` is newest first."""
+    """What a catalog holds at one moment. ``entries`` is newest first."""
 
     home: Home
     entries: tuple[CatalogEntry, ...]
@@ -175,6 +192,8 @@ class Snapshot:
     cache: CacheState
     cache_write_errors: int
     passes: int
+    revision: int = 0
+    nonce: str = ""
 
 
 class HomeCatalog:
@@ -182,23 +201,29 @@ class HomeCatalog:
 
     def __init__(self, home: Home) -> None:
         self.home = home
+        self._nonce = secrets.token_hex(6)
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
         self._fast_ready = threading.Event()
         self._by_id: dict[str, CatalogEntry] = {}
+        self._warm_ids: set[str] = set()
+        self._warm_loaded = False
         self._fast_drift = DriftSummary()
         self._thread: threading.Thread | None = None
         self._cancelled = False
         self._again = False
+        self._force_full = False
         self._started = 0
         self._completed = 0
         self._completed_budget_hit = False
         self._completed_error = False
         self._last_start: float | None = None
+        self._last_watermark: float | None = None
+        self._delta_passes = 0
         self._prune_ok = True
         self._state: CatalogState = "idle"
         self._cache: CacheState = "unknown"
-        self._store: SummaryStore | None = None
+        self._ledger: AgentLedger | None = None
         self._summarized = 0
         self._from_cache = 0
         self._read = 0
@@ -208,6 +233,7 @@ class HomeCatalog:
         self._fast_seconds = 0.0
         self._fast_at: float | None = None
         self._summary_at: float | None = None
+        self._revision = 0
         self._live: tuple[float, list[LiveSession]] | None = None
         self._live_lock = threading.Lock()
 
@@ -233,22 +259,28 @@ class HomeCatalog:
                 fast_at=self._fast_at,
                 summary_at=self._summary_at,
                 cache=self._cache,
-                cache_write_errors=self._store.write_errors if self._store else 0,
+                cache_write_errors=self._ledger.write_errors if self._ledger else 0,
                 passes=self._completed,
+                revision=self._revision,
+                nonce=self._nonce,
             )
 
-    def refresh(self, first_pass_wait: float = FIRST_PASS_WAIT_SECONDS) -> None:
+    def refresh(
+        self, first_pass_wait: float = FIRST_PASS_WAIT_SECONDS, *, force: bool = False
+    ) -> None:
         """Start a pass when none runs and the last one is old; wait briefly on a first one.
 
         A request calls this and then :meth:`snapshot`. It never waits for more than
-        *first_pass_wait*, and only while no pass has produced a session list yet.
+        *first_pass_wait*, and only while neither a warm ledger overlay nor a fast pass
+        has populated the session list yet. When *force* is True (used by the session
+        monitor after observing a file growth), starts a pass immediately if idle.
         """
 
         with self._lock:
             if self._cancelled:
                 return
             self._watched = True
-            if self._thread is None and self._should_start():
+            if self._thread is None and (force or self._should_start()):
                 self._spawn()
         if not self._fast_ready.is_set() and first_pass_wait > 0:
             self._fast_ready.wait(first_pass_wait)
@@ -268,6 +300,7 @@ class HomeCatalog:
                 if self._cancelled:
                     return False
                 self._watched = True
+                self._force_full = True
                 if self._thread is None:
                     self._spawn()
                     target = self._started
@@ -312,15 +345,51 @@ class HomeCatalog:
                 return cached[1]
             found = provider.live(self.home, now, PROBE)
             with self._lock:
+                prev = self._live[1] if self._live is not None else None
                 self._live = (time.monotonic(), found)
+                if prev != found:
+                    self._revision += 1
             return found
 
-    def cancel(self) -> None:
-        """Stop the worker at its next session and refuse new passes."""
+    def open_ledger(self) -> AgentLedger | None:
+        """Return this home's opened WAL ledger, opening it lazily on a worker thread."""
 
+        with self._lock:
+            if self._cancelled:
+                return None
+            existing = self._ledger
+        if existing is not None:
+            return existing
+        opened = AgentLedger.open(self.home.agent, self.home.path)
+        close_after = False
+        with self._lock:
+            if self._cancelled:
+                close_after = opened is not None
+                result = None
+            elif self._ledger is None:
+                self._ledger = opened
+                self._cache = "ok" if self._ledger is not None else "unavailable"
+                result = self._ledger
+            else:
+                # Another worker opened the exact same pooled SQLite slot first; keep its
+                # wrapper and never close the shared pool slot out from under it.
+                result = self._ledger
+        if close_after and opened is not None:
+            opened.close()
+        return result
+
+    def cancel(self) -> None:
+        """Stop the worker at its next session, refuse new passes, and close idle ledger."""
+
+        ledger_to_close: AgentLedger | None = None
         with self._cond:
             self._cancelled = True
+            if self._thread is None and self._ledger is not None:
+                ledger_to_close = self._ledger
+                self._ledger = None
             self._cond.notify_all()
+        if ledger_to_close is not None:
+            ledger_to_close.close()
 
     # -- the worker -------------------------------------------------------------------
 
@@ -341,10 +410,44 @@ class HomeCatalog:
         self._thread = thread
         thread.start()
 
+    def _load_warm_overlay(self) -> None:
+        """Populate memory in one SQLite read before the first slow discovery runs."""
+
+        if self._warm_loaded:
+            return
+        self._warm_loaded = True
+        ledger = self._ledger
+        if ledger is None:
+            return
+        warm = ledger.load_all_sessions()
+        if not warm:
+            return
+        ordered = sorted(
+            warm.items(),
+            key=lambda kv: (-(kv[1][1].last_activity or 0.0), kv[0]),
+        )
+        fresh: dict[str, CatalogEntry] = {}
+        for session_id, (key, summary, drift) in ordered:
+            fresh[session_id] = CatalogEntry(
+                summary=_bounded(summary),
+                key=key,
+                summarized=True,
+                drift=drift,
+            )
+        with self._cond:
+            if not self._by_id and not self._cancelled:
+                self._by_id = fresh
+                self._warm_ids = set(fresh)
+                self._summarized = len(fresh)
+                self._from_cache = len(fresh)
+                self._revision += 1
+        self._fast_ready.set()
+
     def _run(self) -> None:
+        ledger_to_close: AgentLedger | None = None
         try:
-            if self._store is None:
-                self._store = SummaryStore.open(self.home.agent, self.home.path)
+            self.open_ledger()
+            self._load_warm_overlay()
             while True:
                 pass_error = False
                 try:
@@ -354,6 +457,7 @@ class HomeCatalog:
                     pass_error = True
                     with self._lock:
                         self._state = "error"
+                        self._revision += 1
                     self._fast_ready.set()
                 with self._cond:
                     self._completed = self._started
@@ -373,6 +477,9 @@ class HomeCatalog:
                     if self._state != "error":
                         self._state = "idle"
                     self._thread = None
+                    if self._cancelled and self._ledger is not None:
+                        ledger_to_close = self._ledger
+                        self._ledger = None
                     return
         finally:
             self._fast_ready.set()
@@ -384,21 +491,47 @@ class HomeCatalog:
                     self._completed = self._started
                     self._completed_error = True
                     self._completed_budget_hit = False
+                    self._revision += 1
                     self._cond.notify_all()
+                if self._cancelled and self._ledger is not None:
+                    ledger_to_close = self._ledger
+                    self._ledger = None
+            if ledger_to_close is not None:
+                ledger_to_close.close()
 
     def _pass(self) -> None:
+        provider = PROVIDERS[self.home.agent]
         with self._lock:
             stamp = CLOCK()
             self._watched = False
-        with self._lock:
-            self._cache = "ok" if self._store is not None else "unavailable"
+            force_full = self._force_full
+            self._force_full = False
+            self._cache = "ok" if self._ledger is not None else "unavailable"
+            can_delta = (
+                not force_full
+                and provider.discover_since is not None
+                and self._fast_at is not None
+                and self._last_watermark is not None
+                and bool(self._by_id)
+                and self._delta_passes < FULL_RECONCILE_EVERY_PASSES
+            )
+            watermark = self._last_watermark
         drift = DriftCollector()
         began = time.monotonic()
-        found = PROVIDERS[self.home.agent].discover(self.home, drift)
+        used_delta = False
+        if can_delta and provider.discover_since is not None and watermark is not None:
+            since = max(0.0, watermark - DELTA_WATERMARK_OVERLAP_SECONDS)
+            found = provider.discover_since(self.home, since, drift)
+            used_delta = True
+        else:
+            found = provider.discover(self.home, drift)
         keyed = [(s, session_key(s, self.home.path)) for s in map(_bounded, found)]
         with self._lock:
             self._fast_seconds = time.monotonic() - began
-        self._publish(keyed, drift.freeze(), stamp)
+        if used_delta:
+            self._publish_delta(keyed, drift.freeze(), stamp)
+        else:
+            self._publish(keyed, drift.freeze(), stamp)
         self._summarize(stamp)
 
     def _publish(
@@ -408,17 +541,29 @@ class HomeCatalog:
 
         with self._cond:
             previous = self._by_id
+            warm_ids = self._warm_ids
+            self._warm_ids = set()
             fresh: dict[str, CatalogEntry] = {}
+            warm_hits = 0
+            max_activity: float | None = None
             for session, key in keyed:
                 if session.session_id in fresh:
                     # `keyed` is newest first, so keep the newest file when two files share an id.
                     continue
+                if session.last_activity is not None:
+                    max_activity = (
+                        session.last_activity
+                        if max_activity is None
+                        else max(max_activity, session.last_activity)
+                    )
                 old = previous.get(session.session_id)
                 if old is not None and old.key == key:
                     # A read that failed waits FAILED_RETRY_PASSES passes before a retry;
                     # a changed key is a new entry and is tried at once.
                     retry = old.failed and self._started - old.failed_pass >= FAILED_RETRY_PASSES
                     fresh[session.session_id] = replace(old, failed=False) if retry else old
+                    if old.summarized and session.session_id in warm_ids:
+                        warm_hits += 1
                 else:
                     fresh[session.session_id] = CatalogEntry(session, key)
             # A scan that found nothing where there was something, or that reported read
@@ -427,12 +572,78 @@ class HomeCatalog:
             self._by_id = fresh
             self._fast_drift = drift
             self._fast_at = stamp
+            self._last_watermark = max_activity
+            self._delta_passes = 0
             self._summarized = sum(1 for e in fresh.values() if e.summarized)
             self._failed = sum(1 for e in fresh.values() if e.failed)
+            self._from_cache = warm_hits
+            self._read = 0
+            self._budget_hit = False
+            self._state = "summarizing"
+            self._revision += 1
+        self._fast_ready.set()
+
+    def _publish_delta(
+        self, keyed: list[tuple[SessionSummary, str]], drift: DriftSummary, stamp: float
+    ) -> None:
+        """Merge incremental delta sessions into the existing catalog without pruning."""
+
+        with self._cond:
+            merged = dict(self._by_id)
+            max_activity = self._last_watermark
+            for session, key in keyed:
+                if session.last_activity is not None:
+                    max_activity = (
+                        session.last_activity
+                        if max_activity is None
+                        else max(max_activity, session.last_activity)
+                    )
+                old = merged.get(session.session_id)
+                if old is not None and old.key == key:
+                    retry = old.failed and self._started - old.failed_pass >= FAILED_RETRY_PASSES
+                    merged[session.session_id] = replace(old, failed=False) if retry else old
+                else:
+                    merged[session.session_id] = CatalogEntry(session, key)
+                # Keep an unmodified parent's child_ids current when a new child arrives in delta.
+                if session.parent_id and session.parent_id in merged:
+                    parent_entry = merged[session.parent_id]
+                    if session.session_id not in parent_entry.summary.child_ids:
+                        updated_children = tuple(
+                            sorted((*parent_entry.summary.child_ids, session.session_id))
+                        )
+                        updated_parent = replace(parent_entry.summary, child_ids=updated_children)
+                        merged[session.parent_id] = replace(
+                            parent_entry,
+                            summary=updated_parent,
+                            key=session_key(updated_parent, self.home.path),
+                        )
+            ordered = dict(
+                sorted(
+                    merged.items(),
+                    key=lambda kv: (-(kv[1].summary.last_activity or 0.0), kv[0]),
+                )
+            )
+            self._prune_ok = False  # incremental delta never sees the full home
+            self._by_id = ordered
+            # Never sum schema-column drift across delta passes; keep latest schema counts
+            # while preserving any read_errors / unknown_types / truncation flags.
+            self._fast_drift = DriftSummary(
+                unknown_types=drift.unknown_types or self._fast_drift.unknown_types,
+                unexpected_columns=drift.unexpected_columns or self._fast_drift.unexpected_columns,
+                missing_columns=drift.missing_columns or self._fast_drift.missing_columns,
+                read_errors=drift.read_errors or self._fast_drift.read_errors,
+                truncated=drift.truncated or self._fast_drift.truncated,
+            )
+            self._fast_at = stamp
+            self._last_watermark = max_activity
+            self._delta_passes += 1
+            self._summarized = sum(1 for e in ordered.values() if e.summarized)
+            self._failed = sum(1 for e in ordered.values() if e.failed)
             self._from_cache = 0
             self._read = 0
             self._budget_hit = False
             self._state = "summarizing"
+            self._revision += 1
         self._fast_ready.set()
 
     def _summarize(self, stamp: float) -> None:
@@ -442,17 +653,27 @@ class HomeCatalog:
                 for sid, e in self._by_id.items()
                 if not e.summarized and not e.failed
             ]
-        store = self._store
+        ledger = self._ledger
         spent = 0
+        pending_saves: list[tuple[str, SessionSummary, DriftSummary]] = []
+
+        def flush_saves() -> None:
+            if ledger is not None and pending_saves:
+                ledger.save_batch(pending_saves)
+                pending_saves.clear()
+
         for session_id, key, fast in todo:
             with self._lock:
-                if self._cancelled:
-                    return
+                cancelled = self._cancelled
+            if cancelled:
+                return
             if spent >= SUMMARY_PASS_BUDGET_BYTES:
+                flush_saves()
                 with self._lock:
                     self._budget_hit = True
+                    self._revision += 1
                 return
-            loaded = store.load(key) if store is not None else None
+            loaded = ledger.load(session_id, key) if ledger is not None else None
             if loaded is not None:
                 summary, drift = loaded
                 from_cache = True
@@ -465,22 +686,28 @@ class HomeCatalog:
                     self._record(session_id, key, None, DriftSummary(), False)
                     continue
                 spent += fast.size_bytes
-                if store is not None:
-                    store.save(key, summary, drift)
+                bounded = _bounded(summary)
+                if ledger is not None:
+                    pending_saves.append((key, bounded, drift))
+                    if len(pending_saves) >= LEDGER_SAVE_BATCH_SIZE:
+                        flush_saves()
+                summary = bounded
                 # Yield the GIL between disk reads so request handlers stay responsive
                 # while a large cold home is summarized in the background.
                 time.sleep(0)
             self._record(session_id, key, _bounded(summary), drift, from_cache)
+        flush_saves()
         with self._lock:
             if self._cancelled:
                 return
             self._summary_at = stamp
-        if store is not None:
+            self._revision += 1
+        if ledger is not None:
             with self._lock:
-                keep = [e.key for e in self._by_id.values()]
+                keep = list(self._by_id)
                 prune = self._prune_ok and not self._cancelled
             if prune:
-                store.prune(keep)
+                ledger.prune_sessions(keep)
 
     def _record(
         self,
@@ -497,6 +724,7 @@ class HomeCatalog:
             if summary is None:
                 self._by_id[session_id] = replace(entry, failed=True, failed_pass=self._started)
                 self._failed += 1
+                self._revision += 1
                 return
             self._by_id[session_id] = replace(entry, summary=summary, drift=drift, summarized=True)
             self._summarized += 1
@@ -504,6 +732,7 @@ class HomeCatalog:
                 self._from_cache += 1
             else:
                 self._read += 1
+            self._revision += 1
 
 
 def _bounded(summary: SessionSummary) -> SessionSummary:
@@ -551,14 +780,28 @@ def catalog_for(home: Home, expected_generation: int | None = None) -> HomeCatal
         return catalog
 
 
+_before_reset_callbacks: list[Callable[[], None]] = []
+
+
+def register_before_reset(callback: Callable[[], None]) -> None:
+    """Run *callback* (e.g. stopping SessionMonitor) before catalog ledgers close on reset."""
+
+    with _registry_lock:
+        if callback not in _before_reset_callbacks:
+            _before_reset_callbacks.append(callback)
+
+
 def reset() -> None:
-    """Drop every catalog and stop its worker; the served root changed."""
+    """Stop dependent monitors, drop every catalog, and stop its worker."""
 
     global _generation
     with _registry_lock:
         _generation += 1
+        callbacks = list(_before_reset_callbacks)
         catalogs = list(_registry.values())
         _registry.clear()
+    for cb in callbacks:
+        cb()
     for catalog in catalogs:
         catalog.cancel()
 

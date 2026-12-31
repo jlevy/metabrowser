@@ -59,6 +59,9 @@ _NON_FAIL_CLOSED_MODULES: dict[str, str] = {
     "metabrowser.inventory_engine.contract": (
         "INVENTORY_SCOPE_IDENTITY_SCHEMA is a scope-hash identity string, not a persisted store"
     ),
+    "metabrowser.plugin_sqlite": (
+        "shared plugin SQLite helper (`scan_plugin_sqlite_versions`) that reads PRAGMA user_version for registered plugin stores such as agents.ledger"
+    ),
 }
 
 
@@ -158,7 +161,7 @@ def test_ast_gate_ignores_unrelated_code() -> None:
     assert _versioned_store_markers("ANSWER = 42\nclass OrdinaryError(Exception): pass\n") == set()
 
 
-def test_registry_covers_all_four_fail_closed_persisted_stores() -> None:
+def test_registry_covers_all_fail_closed_persisted_stores() -> None:
     slug = "octo-demo-0123456789a"
     in_a_source = {store.id for store in stores_at("cache_source")}
     assert {
@@ -169,6 +172,7 @@ def test_registry_covers_all_four_fail_closed_persisted_stores() -> None:
         ("config", "config.yml"),
         ("config", "recent-targets.yml"),
         ("cache", "layout.yml"),
+        ("plugin_cache", "plugins/agents"),
     }
     # The one store in a source is the catalog this build writes, wherever its format puts it.
     (catalog,) = stores_at("cache_source")
@@ -184,6 +188,7 @@ def test_registry_covers_all_four_fail_closed_persisted_stores() -> None:
     assert [store.id for store in stores_at("config")] == ["config", "recent_targets"]
     assert [store.id for store in stores_at("cache")] == ["layout"]
     assert [store.id for store in stores_at("cache_source")] == ["pull_catalog"]
+    assert [store.id for store in stores_at("plugin_cache")] == ["agents_ledger"]
 
 
 def test_importing_compatibility_registry_is_lazy() -> None:

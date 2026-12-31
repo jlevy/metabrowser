@@ -1002,6 +1002,22 @@ def cache_check(*, app_path: str | None = None) -> Check:
             f"the cache directory is writable, but {skipped_sources} saved source(s) were not scanned in time",
             tuple(details),
         )
+    from metabrowser.cache.compatibility import stores_at
+
+    for plugin_store in stores_at("plugin_cache"):
+        verdict = plugin_store.check(directory, None)
+        if verdict is not None and verdict.status in ("newer", "unknown"):
+            details.append(
+                (plugin_store.relative_path(None), verdict.found_version or verdict.status)
+            )
+            return Check(
+                "cache",
+                heading,
+                "problem",
+                verdict.message,
+                tuple(details),
+                Remedy(plugin_store.remedy()),
+            )
     summary = "the cache directory is private and writable"
     return _cache_space(
         _overridden(

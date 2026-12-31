@@ -45,13 +45,15 @@ import contextlib
 import hashlib
 import json
 import logging
+import re
 import secrets
-from collections.abc import AsyncIterator, Callable, Iterator
+import threading
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Final, Literal, cast
 
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
@@ -60,6 +62,7 @@ from metabrowser.active_tracker import run_active_tracker
 from metabrowser.capabilities import get_capabilities
 from metabrowser.connectivity import ConnectivityEvent, connectivity_coordinator
 from metabrowser.events import (
+    PLUGIN_EVENT_MAX_BYTES,
     CapabilityUpdate,
     CatalogChange,
     CatalogUpsert,
@@ -71,6 +74,7 @@ from metabrowser.events import (
     FsResyncRequired,
     FsSnapshot,
     FsUpsert,
+    PluginEvent,
     RingBuffer,
     StreamEvent,
     encode_sse,
@@ -240,8 +244,14 @@ async def build_lifespan(
                 with source_for_read(watch_source):
                     return await watch_generation(path)
 
-            bus = _EventBus(runtime.coordinator, config=config, generation_of=worktree_generation)
+            bus = _EventBus(
+                runtime.coordinator,
+                config=config,
+                generation_of=worktree_generation,
+                loop=loop,
+            )
             app.state.inventory_event_bus = bus
+            _set_active_event_bus(loop, bus)
             await bus.start(after=cursor)
             coord = connectivity_coordinator(app)
             if coord is not None:
@@ -279,8 +289,94 @@ async def build_lifespan(
                 with contextlib.suppress(asyncio.CancelledError):
                     await t
         if bus is not None:
+            _clear_active_event_bus(bus)
             await bus.close()
         await runtime.close()
+
+
+_PLUGIN_EVENT_PLUGIN_RE: Final = re.compile(r"[a-z][a-z0-9_-]*")
+_PLUGIN_EVENT_TOPIC_RE: Final = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+
+_ACTIVE_BUS_LOCK = threading.Lock()
+_active_bus: tuple[asyncio.AbstractEventLoop, _EventBus] | None = None
+
+
+def _set_active_event_bus(loop: asyncio.AbstractEventLoop, bus: _EventBus) -> None:
+    global _active_bus
+    with _ACTIVE_BUS_LOCK:
+        _active_bus = (loop, bus)
+
+
+def _clear_active_event_bus(bus: _EventBus) -> None:
+    global _active_bus
+    with _ACTIVE_BUS_LOCK:
+        if _active_bus is not None and _active_bus[1] is bus:
+            _active_bus = None
+
+
+def publish_plugin_event(
+    plugin: str,
+    topic: str,
+    payload: Mapping[str, object],
+    *,
+    app: Starlette | None = None,
+) -> bool:
+    """Publish a compact JSON plugin event onto the active ``/api/events`` bus.
+
+    Safe to call from background worker threads or request handlers. Returns ``True``
+    when scheduled for delivery to at least one connected browser, or ``False`` when no
+    event bus or browser connection is active. Raises ``ValueError`` for an invalid
+    *plugin* name, *topic*, or oversized/non-JSON *payload*.
+    """
+
+    if not _PLUGIN_EVENT_PLUGIN_RE.fullmatch(plugin):
+        raise ValueError(f"invalid plugin name for event: {plugin!r}")
+    if not _PLUGIN_EVENT_TOPIC_RE.fullmatch(topic):
+        raise ValueError(f"invalid plugin event topic: {topic!r}")
+    try:
+        encoded = json.dumps(dict(payload), separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise ValueError("plugin event payload must be finite JSON") from exc
+    if len(encoded) > PLUGIN_EVENT_MAX_BYTES:
+        raise ValueError(f"plugin event payload exceeds {PLUGIN_EVENT_MAX_BYTES} bytes")
+    clean = cast("dict[str, object]", json.loads(encoded))
+
+    target_loop: asyncio.AbstractEventLoop | None = None
+    target_bus: _EventBus | None = None
+    if app is not None:
+        candidate = getattr(app.state, "inventory_event_bus", None)
+        if isinstance(candidate, _EventBus):
+            target_bus = candidate
+            target_loop = candidate._loop  # pyright: ignore[reportPrivateUsage]
+            if target_loop is None:
+                with _ACTIVE_BUS_LOCK:
+                    if _active_bus is not None and _active_bus[1] is candidate:
+                        target_loop = _active_bus[0]
+    else:
+        with _ACTIVE_BUS_LOCK:
+            if _active_bus is not None:
+                target_loop, target_bus = _active_bus
+
+    if (
+        target_bus is None
+        or target_bus._closed  # pyright: ignore[reportPrivateUsage]
+        or target_loop is None
+        or target_loop.is_closed()
+        or target_bus.connection_count() == 0
+    ):
+        return False
+    frame = PluginEvent(plugin=plugin, topic=topic, payload=clean)
+    running_loop: asyncio.AbstractEventLoop | None = None
+    with contextlib.suppress(RuntimeError):
+        running_loop = asyncio.get_running_loop()
+    if running_loop is target_loop:
+        target_bus.publish(frame)
+        return True
+    try:
+        target_loop.call_soon_threadsafe(target_bus.publish, frame)
+    except RuntimeError:
+        return False
+    return True
 
 
 # ── Process-wide ring buffer ──────────────────────────────────
@@ -363,9 +459,12 @@ class _EventBus:
         *,
         config: InventoryConfig,
         generation_of: WatchGeneration = watch_generation,
+        loop: asyncio.AbstractEventLoop | None = None,
     ) -> None:
         self._coordinator = coordinator
         self._config = config
+        self._loop = loop
+        self._closed = False
         self._ring = RingBuffer(capacity=RING_BUFFER_CAPACITY)
         self._connections: dict[asyncio.Queue[EventEnvelope], HostVersion | None] = {}
         self._relay_task: asyncio.Task[None] | None = None
@@ -381,6 +480,8 @@ class _EventBus:
         """Start once from an explicit captured coordinator cursor."""
 
         async with self._lock:
+            if self._loop is None:
+                self._loop = asyncio.get_running_loop()
             if self._relay_task is not None and not self._relay_task.done():
                 return
             self._after = after
@@ -394,6 +495,7 @@ class _EventBus:
     async def close(self) -> None:
         """Cancel and join the coordinator relay."""
 
+        self._closed = True
         async with self._lock:
             for task in (self._relay_task, self._watch_task):
                 if task is not None and not task.done():
@@ -682,6 +784,8 @@ class _EventBus:
         *,
         change: HostChange | None = None,
     ) -> None:
+        if self._closed:
+            return
         envelope = self._ring.append(event)
         event_type = getattr(event, "type", type(event).__name__)
         eligible = self._eligible_connections(change)

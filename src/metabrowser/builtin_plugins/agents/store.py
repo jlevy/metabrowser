@@ -56,7 +56,7 @@ _PRIVATE_DIRECTORY: Final = 0o700
 # A temporary file older than this is a crashed write's leftover, safe to remove.
 _TEMPORARY_MIN_AGE_SECONDS: Final = 60.0
 
-_STATUSES: Final = ("running", "finished", "failed", "unknown")
+_STATUSES: Final = ("running", "finished", "failed", "interrupted", "unknown")
 
 
 def _regular_stat(path: Path) -> tuple[int | None, int | None]:

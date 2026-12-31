@@ -38,6 +38,8 @@ from .model import (
     LiveSession,
     SessionSummary,
     Status,
+    UsageDelta,
+    UsageFactRecord,
     parse_timestamp,
 )
 from .readers import (
@@ -607,6 +609,54 @@ def stream_session(home: Home, session: SessionSummary, source: Path | None) -> 
     yield from stream_file(target, session.session_id)
 
 
+def _token_count(value: object) -> int | None:
+    number = as_int(value)
+    return number if number is not None and 0 <= number <= 2**53 - 1 else None
+
+
+def extract_usage_line(raw: bytes) -> UsageDelta | None:
+    """Extract step-level metering observations from one Antigravity transcript JSONL line."""
+
+    try:
+        record = as_dict(json.loads(raw))
+    except (ValueError, RecursionError):
+        return None
+    if record is None or record.get("type") not in ("PLANNER_RESPONSE", "CHECKPOINT"):
+        return None
+    inp = _token_count(record.get("input_tokens"))
+    out = _token_count(record.get("output_tokens"))
+    if inp is None or out is None:
+        return None
+    at = parse_timestamp(record.get("created_at"))
+    if at is None:
+        return None
+    step_index = as_int(record.get("step_index"))
+    response_id = f"step:{step_index}" if step_index is not None else as_str(record.get("id"))
+    if response_id is None:
+        return None
+    cache_read = _token_count(record.get("cache_read_tokens"))
+    cached = cache_read if cache_read is not None and cache_read <= inp else None
+    cache_write = _token_count(record.get("cache_write_tokens"))
+    if cache_write is not None and cache_write > inp - (cached or 0):
+        cache_write = None
+    reasoning = _token_count(record.get("thinking_tokens") or record.get("reasoning_tokens"))
+    if reasoning is not None and reasoning > out:
+        reasoning = None
+    raw_model = as_str(record.get("model"))
+    model = clip(raw_model, 160) if raw_model else None
+    fact = UsageFactRecord(
+        response_id=response_id,
+        at=at,
+        model=model,
+        input_tokens=inp,
+        output_tokens=out,
+        cached_input=cached,
+        cache_write_input=cache_write,
+        reasoning_output=reasoning,
+    )
+    return UsageDelta(facts=(fact,), primary=True)
+
+
 def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, DriftSummary]:
     """Read one conversation's transcript once to fill counts, models, times, and status."""
 
@@ -644,7 +694,7 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     ):
         subagent_prefix = title[: -len(_SUBAGENT_PLACEHOLDER_SUFFIX)].strip() or None
     needs_title = title is None or subagent_prefix is not None
-    last_substantive_failed = False
+    last_substantive_status: Status = "finished"
     for line_no, record in reader:
         if record is None:
             drift.unknown("invalid-json")
@@ -670,19 +720,15 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
                 first_ts = event.timestamp if first_ts is None else min(first_ts, event.timestamp)
                 last_ts = event.timestamp if last_ts is None else max(last_ts, event.timestamp)
             if event.kind not in ("context", "metering"):
-                last_substantive_failed = event.kind == "error"
+                last_substantive_status = "failed" if event.kind == "error" else "finished"
         if step_status == "ERROR" or raw_type == "ERROR_MESSAGE":
-            last_substantive_failed = True
+            last_substantive_status = "failed"
+        elif step_status in ("CANCELED", "CANCELLED", "INTERRUPTED"):
+            last_substantive_status = "interrupted"
     if reader.truncated:
         drift.truncated = True
 
-    status: Status
-    if records == 0:
-        status = "unknown"
-    elif last_substantive_failed:
-        status = "failed"
-    else:
-        status = "finished"
+    status: Status = "unknown" if records == 0 else last_substantive_status
 
     updated = dataclasses.replace(
         session,
@@ -828,6 +874,31 @@ def conversation_id_from_path(target: Path) -> str | None:
         cid = parts[-4]
         return cid if _is_safe_id(cid) else None
     return None
+
+
+def is_transcript_path(home: Home, target: Path) -> bool:
+    """True only when *target* is a regular transcript under ``brain/<id>/.system_generated/logs/``."""
+
+    cid = conversation_id_from_path(target)
+    if cid is None or not is_within(target, home.path):
+        return False
+    brain = home.path / "brain"
+    conv_dir = brain / cid
+    sys_dir = conv_dir / ".system_generated"
+    logs_dir = sys_dir / "logs"
+    for directory in (brain, conv_dir, sys_dir, logs_dir):
+        try:
+            if directory.is_symlink() or not directory.is_dir():
+                return False
+        except OSError:
+            return False
+    try:
+        if target.parent.resolve() != logs_dir.resolve():
+            return False
+        info = os.lstat(target)
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode)
 
 
 def locate_by_path(

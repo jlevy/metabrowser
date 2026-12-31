@@ -75,6 +75,7 @@ registered, any other status, and a golden that never runs the route.
 | `/api/plugin/agents/session` | covered | `api` | `cli-api-agents-sessions.tryscript.md`, `cli-api-agents-gemini.tryscript.md` |
 | `/api/plugin/agents/records` | covered | `api` | `cli-api-agents-sessions.tryscript.md`, `cli-api-agents-gemini.tryscript.md` |
 | `/api/plugin/agents/live` | covered | `api` | `cli-api-agents-sessions.tryscript.md`, `cli-api-agents-gemini.tryscript.md` |
+| `/api/plugin/agents/watch` | covered | `api --data` | `cli-api-agents-sessions.tryscript.md` |
 | `/api/plugin/log-tail/records` | covered | `api` | `cli-api-log-tail.tryscript.md` |
 | `/api/plugin/binary/chunk` | covered | `api` | `cli-api-plugins.tryscript.md` |
 | `/api/plugin/code-analysis/status` | covered | `api` | `cli-code-analysis-status.tryscript.md` |
@@ -454,6 +455,7 @@ interaction session and fails when a named function did not execute.
 | `agents.session-list-paging` | data | `/api/plugin/agents/sessions` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/sessions?sync=1&now=1800000000&sort=size&limit=2&offset=2' -C root` | `cli-api-agents-catalog.tryscript.md` |
 | `agents.session-list-default` | data | `/api/plugin/agents/sessions` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/sessions?sync=1&now=1800000000&sort=activity&order=desc&limit=50&origin=human%2Cscheduled%2Csubagent%2Cautomation' -C root` | `cli-api-agents-views.tryscript.md` |
 | `agents.live-strip` | data | `/api/plugin/agents/live` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/live?sync=1&now=1800000000' -C root` | `cli-api-agents-sessions.tryscript.md` |
+| `agents.watch-lease` | data | `/api/plugin/agents/watch` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/watch' --data watch.json -C root` | `cli-api-agents-sessions.tryscript.md` |
 | `log-tail.recent-and-resume` | data | `/api/plugin/log-tail/records` | `owned-route` | `metab api '/api/plugin/log-tail/records?path=run.log' -C root --format json > first.json` | `cli-api-log-tail.tryscript.md` |
 | `log-tail.follow-and-pause` | interaction | `builtin_plugins/log_tail/tail-view.js#mount` | `/api/plugin/log-tail/records` | `node tests/dom/log-tail-session.js` | `cli-ui-log-tail.tryscript.md` |
 | `agents.session-header` | data | `/api/plugin/agents/session` | `owned-route` | `METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/session?sync=1&now=1800000000&path=.claude/projects/-work-alpha/22222222-2222-4222-8222-222222222222.jsonl' -C root` | `cli-api-agents-sessions.tryscript.md` |

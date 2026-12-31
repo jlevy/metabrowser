@@ -55,6 +55,7 @@ export const PROGRESS_POLL_MS = 3000;
 /**
  * @typedef {object} Poller
  * @property {() => void} start Schedule the first tick one interval from now.
+ * @property {() => void} nudge Trigger an immediate tick when visible and idle (e.g. on SSE push).
  * @property {() => void} stop End the poll; `start` begins it again.
  * @property {() => void} dispose
  * @property {() => {running: boolean, inFlight: boolean, failures: number, waitMs: number}} state
@@ -114,6 +115,7 @@ export function createPoller(options) {
   let running = false;
   let disposed = false;
   let failures = 0;
+  let pendingNudge = false;
   /** @type {unknown} */
   let timer = null;
   /** @type {AbortController | null} */
@@ -173,6 +175,13 @@ export function createPoller(options) {
     if (controller.signal.aborted) {
       return;
     }
+    if (pendingNudge && !disposed && isVisible()) {
+      pendingNudge = false;
+      running = true;
+      void tick();
+      return;
+    }
+    pendingNudge = false;
     if (again) {
       schedule();
     } else {
@@ -205,8 +214,23 @@ export function createPoller(options) {
       schedule();
       unsubscribe ??= subscribeVisibility(onVisibility);
     },
+    nudge() {
+      if (disposed || !isVisible()) {
+        return;
+      }
+      if (flight) {
+        pendingNudge = true;
+        return;
+      }
+      pendingNudge = false;
+      running = true;
+      unsubscribe ??= subscribeVisibility(onVisibility);
+      clear();
+      void tick();
+    },
     stop() {
       running = false;
+      pendingNudge = false;
       clear();
       flight?.abort();
       flight = null;
@@ -214,6 +238,7 @@ export function createPoller(options) {
     dispose() {
       disposed = true;
       running = false;
+      pendingNudge = false;
       clear();
       flight?.abort();
       flight = null;

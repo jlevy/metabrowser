@@ -1359,6 +1359,10 @@ Folder aggregate views can use these bounded inventory helpers:
   Call the disposer when the view goes; the shell registers every watch again on each
   new connection
   ([File Watches](project/architecture/arch-live-delivery.md#file-watches)).
+- `subscribePluginEvents(plugin, topic, listener)` subscribes to compact `plugin.event`
+  frames emitted on the page’s `/api/events` stream via server-side
+  `publish_plugin_event(plugin, topic, payload)`, invoking `listener(payload)` whenever
+  a matching frame arrives and returning an unsubscribe function to call in `dispose()`.
 - Each `ext_tallies` row is
   `[extension, all_files, all_bytes, unignored_files, unignored_bytes]`. The empty
   extension is the aggregate **Other** tail; `(none)` is the extensionless category.
@@ -1722,9 +1726,25 @@ which a CLI integration can catch to keep a command’s message and exit code, a
   directory under the application cache root and returns it.
   It is a cache: a user may delete it at any time, so key what it holds by what it was
   computed from. It raises `PluginCacheUnavailableError` when no private cache root can
-  be made. Wrap a background thread’s cache work with
-  `bound_cache_worker(work, cancel=...)`. It keeps the lease through the worker’s last
-  access and calls the optional cancellation function when its runtime closes.
+  be made. `open_plugin_sqlite(plugin_name, database_name)` opens a WAL-mode SQLite store
+  inside that private directory through Metabrowser’s shared `LOCAL_SQLITE_POOL`,
+  returning a `PluginSqliteStore` with `ensure_initialized`, `read`, `write`,
+  `passive_checkpoint`, and `close` (optional `inspect_header` and `admit_write` guards
+  allow fail-closed schema checks before mutating an unknown or newer database).
+  `scan_plugin_sqlite_versions(plugin_name, filename_prefix=...)` inspects matching
+  databases under the plugin’s private cache directory through the shared pool without
+  creating files or writing WAL sidecars, so compatibility checks can detect newer or
+  corrupt stores safely.
+  Wrap a background thread’s cache work with `bound_cache_worker(work, cancel=...)`. It
+  keeps the lease through the worker’s last access and calls the optional cancellation
+  function when its runtime closes.
+- **Live events and HTTP caching:** `publish_plugin_event(plugin, topic, payload)`
+  publishes a bounded (`PLUGIN_EVENT_MAX_BYTES`) finite-JSON `plugin.event` frame onto
+  the active `/api/events` stream from any worker thread or request handler, returning
+  `False` when no browser is connected.
+  `build_scoped_etag(content_identity)`, `etag_headers(etag)`, and
+  `matches_if_none_match(request, etag)` build and validate build-scoped ETags
+  (`Cache-Control: no-cache`) for conditional `304 Not Modified` plugin routes.
 - **Availability and bounded subprocesses:** `PluginAvailability` and `Remedy` describe
   whether an optional external tool or runtime condition is satisfied for a
   `[plugin] availability` check.

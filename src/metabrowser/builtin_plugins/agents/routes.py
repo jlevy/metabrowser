@@ -23,7 +23,11 @@ session that is not there.
 
 from __future__ import annotations
 
+import asyncio
+import json
+import math
 import os
+import stat
 import time
 from bisect import bisect_right
 from collections import Counter
@@ -34,10 +38,13 @@ from pathlib import Path
 from typing import Final
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
 from metabrowser.plugin_api import (
     UnsupportedSourceCapabilityError,
+    build_scoped_etag,
+    etag_headers,
+    matches_if_none_match,
     relativize_path,
     resolve_directory,
     resolve_path,
@@ -45,6 +52,7 @@ from metabrowser.plugin_api import (
 )
 
 from . import catalog as catalogs
+from . import monitor as monitors
 from .homes import home_of, homes_in
 from .kinds import KINDS
 from .model import (
@@ -58,7 +66,7 @@ from .model import (
     parse_timestamp,
 )
 from .providers import AGENTS, PROVIDERS
-from .readers import clip
+from .readers import as_dict, as_str, clip
 
 # The limits below were set from the measurements recorded in :mod:`.catalog`.
 
@@ -109,7 +117,10 @@ SORTS: Final = (
     "status",
     "model",
 )
-STATUSES: Final = ("running", "finished", "failed", "unknown")
+STATUSES: Final = ("running", "finished", "failed", "interrupted", "unknown")
+
+# Maximum JSON body accepted by POST /api/plugin/agents/watch.
+MAX_WATCH_BODY_BYTES: Final = 16 * 1024
 
 # Which measure families each engine computes. Only the built-in engine exists yet.
 ENGINES: Final = {"session": "builtin", "drift": "builtin"}
@@ -439,10 +450,59 @@ def _cache(scope: _Scope) -> dict[str, object]:
 # -- routes ---------------------------------------------------------------------------
 
 
-def _guarded(handler: Callable[[Request], dict[str, object]]) -> Callable[[Request], JSONResponse]:
-    def wrapped(request: Request) -> JSONResponse:
+def _scope_etag(route: str, request: Request, scope: _Scope, extra: str = "") -> str:
+    """Compute a build- and state-scoped ETag for an agents route without scanning transcripts."""
+
+    snap_tokens = [
+        (
+            f"{s.home.agent}:{scope.relative(s.home)}:{s.nonce}:{s.revision}:{s.state}:"
+            f"{s.cache}:{s.cache_write_errors}:{s.fast_at}:{s.summary_at}:{s.passes}"
+        )
+        for s in scope.snapshots
+    ]
+    live_tokens = [
+        f"{h.agent}:{scope.relative(h)}:{i.session_id}:{i.source}:{i.status}:"
+        f"{i.updated_at}:{i.name}:{i.cwd}:{i.pid}"
+        for h, i in sorted(scope.live, key=lambda hi: (hi[0].agent, hi[1].session_id, hi[1].source))
+    ]
+    query_items = sorted((k, v) for k, v in request.query_params.multi_items() if k != "sync")
+    # When the caller did not pin `?now=`, fold a 60 s wall-clock bucket into the ETag so
+    # relative ages and midnight-rolling activity windows never freeze behind a stale 304.
+    clock_bucket = None if request.query_params.get("now") else int(scope.now // 60)
+    identity = json.dumps(
+        [
+            route,
+            catalogs.generation(),
+            scope.folder,
+            query_items,
+            clock_bucket,
+            snap_tokens,
+            live_tokens,
+            extra,
+        ],
+        separators=(",", ":"),
+    )
+    return build_scoped_etag(identity)
+
+
+def _conditional_json(
+    request: Request, etag: str, payload_fn: Callable[[], dict[str, object]]
+) -> Response:
+    headers = etag_headers(etag)
+    if matches_if_none_match(request, etag):
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(payload_fn(), headers=headers)
+
+
+def _guarded(
+    handler: Callable[[Request], dict[str, object] | Response],
+) -> Callable[[Request], Response]:
+    def wrapped(request: Request) -> Response:
         try:
-            return JSONResponse(handler(request))
+            result = handler(request)
+            if isinstance(result, Response):
+                return result
+            return JSONResponse(result)
         except _Refusal as refusal:
             return refusal.response()
 
@@ -452,74 +512,81 @@ def _guarded(handler: Callable[[Request], dict[str, object]]) -> Callable[[Reque
 
 
 @_guarded
-def catalog_handler(request: Request) -> dict[str, object]:
+def catalog_handler(request: Request) -> Response:
     """Homes, totals, size-histogram buckets, sessions per day, progress, and freshness."""
 
     scope = _scope(request)
-    homes: list[dict[str, object]] = []
-    rows: list[tuple[SessionSummary, str, bool]] = []
-    for snap in scope.snapshots:
-        mine = scope.rows(snap)
-        rows.extend(mine)
-        times = [s.last_activity for s, _, _ in mine if s.last_activity is not None]
-        provider = PROVIDERS[snap.home.agent]
-        discover_limit = provider.discover_limit() if provider.discover_limit is not None else None
-        homes.append(
-            {
-                "agent": snap.home.agent,
-                "path": scope.relative(snap.home),
-                "state": snap.state,
-                "sessions": snap.total,
-                "summarized": snap.summarized,
-                "running": sum(1 for s, _, _ in mine if s.status == "running"),
-                "size_bytes": sum(s.size_bytes for s, _, _ in mine),
-                "oldest_activity": min(times) if times else None,
-                "newest_activity": max(times) if times else None,
-                "discover_limit_reached": discover_limit is not None
-                and snap.total >= discover_limit,
-            }
-        )
-    sessions = [session for session, _, _ in rows]
-    counts = [0] * len(SIZE_BUCKET_LOWER_BOUNDS)
-    per_day: Counter[str] = Counter()
-    for session in sessions:
-        index = bisect_right(SIZE_BUCKET_LOWER_BOUNDS, session.size_bytes) - 1
-        counts[index] += 1
-        moment = _started(session)
-        if moment is not None:
-            per_day[_day(moment)] += 1
-    uppers: list[int | None] = [*SIZE_BUCKET_LOWER_BOUNDS[1:], None]
-    drift = merge_drift([s.drift for s in scope.snapshots])
-    return {
-        "folder": scope.folder,
-        "now": scope.now,
-        "homes": homes,
-        "totals": {
-            "sessions": len(sessions),
-            "summarized": sum(1 for _, _, done in rows if done),
-            "running": sum(1 for s in sessions if s.status == "running"),
-            "size_bytes": sum(s.size_bytes for s in sessions),
-            "by_agent": _counts(Counter(s.agent for s in sessions), AGENTS),
-            "by_origin": _counts(Counter(s.origin for s in sessions), ORIGINS),
-        },
-        "size_histogram": {
-            "unit": "bytes",
-            "buckets": [
-                {"lower": lower, "upper": upper, "count": count}
-                for lower, upper, count in zip(
-                    SIZE_BUCKET_LOWER_BOUNDS, uppers, counts, strict=True
-                )
+    etag = _scope_etag("agents/catalog", request, scope)
+
+    def build() -> dict[str, object]:
+        homes: list[dict[str, object]] = []
+        rows: list[tuple[SessionSummary, str, bool]] = []
+        for snap in scope.snapshots:
+            mine = scope.rows(snap)
+            rows.extend(mine)
+            times = [s.last_activity for s, _, _ in mine if s.last_activity is not None]
+            provider = PROVIDERS[snap.home.agent]
+            discover_limit = (
+                provider.discover_limit() if provider.discover_limit is not None else None
+            )
+            homes.append(
+                {
+                    "agent": snap.home.agent,
+                    "path": scope.relative(snap.home),
+                    "state": snap.state,
+                    "sessions": snap.total,
+                    "summarized": snap.summarized,
+                    "running": sum(1 for s, _, _ in mine if s.status == "running"),
+                    "size_bytes": sum(s.size_bytes for s, _, _ in mine),
+                    "oldest_activity": min(times) if times else None,
+                    "newest_activity": max(times) if times else None,
+                    "discover_limit_reached": discover_limit is not None
+                    and snap.total >= discover_limit,
+                }
+            )
+        sessions = [session for session, _, _ in rows]
+        counts = [0] * len(SIZE_BUCKET_LOWER_BOUNDS)
+        per_day: Counter[str] = Counter()
+        for session in sessions:
+            index = bisect_right(SIZE_BUCKET_LOWER_BOUNDS, session.size_bytes) - 1
+            counts[index] += 1
+            moment = _started(session)
+            if moment is not None:
+                per_day[_day(moment)] += 1
+        uppers: list[int | None] = [*SIZE_BUCKET_LOWER_BOUNDS[1:], None]
+        drift = merge_drift([s.drift for s in scope.snapshots])
+        return {
+            "folder": scope.folder,
+            "now": scope.now,
+            "homes": homes,
+            "totals": {
+                "sessions": len(sessions),
+                "summarized": sum(1 for _, _, done in rows if done),
+                "running": sum(1 for s in sessions if s.status == "running"),
+                "size_bytes": sum(s.size_bytes for s in sessions),
+                "by_agent": _counts(Counter(s.agent for s in sessions), AGENTS),
+                "by_origin": _counts(Counter(s.origin for s in sessions), ORIGINS),
+            },
+            "size_histogram": {
+                "unit": "bytes",
+                "buckets": [
+                    {"lower": lower, "upper": upper, "count": count}
+                    for lower, upper, count in zip(
+                        SIZE_BUCKET_LOWER_BOUNDS, uppers, counts, strict=True
+                    )
+                ],
+            },
+            "per_day": [
+                {"day": day, "sessions": per_day[day]} for day in sorted(per_day)[-PER_DAY_MAX:]
             ],
-        },
-        "per_day": [
-            {"day": day, "sessions": per_day[day]} for day in sorted(per_day)[-PER_DAY_MAX:]
-        ],
-        "progress": _progress(scope),
-        "freshness": _freshness(scope),
-        "cache": _cache(scope),
-        "drift": _drift_json(drift),
-        "engines": dict(ENGINES),
-    }
+            "progress": _progress(scope),
+            "freshness": _freshness(scope),
+            "cache": _cache(scope),
+            "drift": _drift_json(drift),
+            "engines": dict(ENGINES),
+        }
+
+    return _conditional_json(request, etag, build)
 
 
 def _counts(counter: Counter[str], order: Sequence[str]) -> dict[str, int]:
@@ -560,7 +627,7 @@ def _sorted(
 
 
 @_guarded
-def sessions_handler(request: Request) -> dict[str, object]:
+def sessions_handler(request: Request) -> Response:
     """Filtered, sorted, paged session rows, with totals and facets over the whole folder."""
 
     agent = _choice(request, "agent", AGENTS)
@@ -575,71 +642,76 @@ def sessions_handler(request: Request) -> dict[str, object]:
     limit = _integer(request, "limit", PAGE_DEFAULT, 1, PAGE_MAX)
     offset = _integer(request, "offset", 0, 0, 10**9)
     scope = _scope(request)
-    everything = scope.sessions()
+    etag = _scope_etag("agents/sessions", request, scope)
 
-    def keep(row: tuple[SessionSummary, str, bool]) -> bool:
-        session = row[0]
-        moment = _started(session)
-        return (
-            (agent is None or session.agent == agent)
-            and (not origins or session.origin in origins)
-            and (not statuses or session.status in statuses)
-            and (project is None or _project(session.cwd) == project)
-            and (model is None or model in session.models)
-            and (since is None or (moment is not None and moment >= since))
-            and (until is None or (moment is not None and moment < until))
-        )
+    def build() -> dict[str, object]:
+        everything = scope.sessions()
 
-    matched = _sorted([r for r in everything if keep(r)], sort, order == "desc")
-    page = matched[offset : offset + limit]
-    every = [r[0] for r in everything]
-    projects = Counter(p for p in (_project(s.cwd) for s in every) if p is not None)
-    models = Counter(name for s in every for name in s.models)
-    return {
-        "folder": scope.folder,
-        "now": scope.now,
-        "filters": {
-            "agent": agent,
-            "origin": list(origins),
-            "status": list(statuses),
-            "project": project,
-            "model": model,
-            "since": since,
-            "until": until,
-        },
-        "sort": sort,
-        "order": order,
-        "offset": offset,
-        "limit": limit,
-        "next_offset": offset + limit if offset + limit < len(matched) else None,
-        "total": len(matched),
-        "available": len(everything),
-        "totals": {
-            "size_bytes": sum(r[0].size_bytes for r in matched),
-            "running": sum(1 for r in matched if r[0].status == "running"),
-        },
-        "facets": {
-            "agent": _counts(Counter(s.agent for s in every), AGENTS),
-            "origin": _counts(Counter(s.origin for s in every), ORIGINS),
-            "status": _counts(Counter(s.status for s in every), STATUSES),
-            "project": [
-                [name, count]
-                for name, count in sorted(projects.items(), key=lambda kv: (-kv[1], kv[0]))[
-                    :PROJECT_FACET_MAX
-                ]
-            ],
-            "model": [
-                [name, count]
-                for name, count in sorted(models.items(), key=lambda kv: (-kv[1], kv[0]))[
-                    :MODEL_FACET_MAX
-                ]
-            ],
-        },
-        "progress": _progress(scope),
-        "freshness": _freshness(scope),
-        "cache": _cache(scope),
-        "sessions": [_row(s, home, done) for s, home, done in page],
-    }
+        def keep(row: tuple[SessionSummary, str, bool]) -> bool:
+            session = row[0]
+            moment = _started(session)
+            return (
+                (agent is None or session.agent == agent)
+                and (not origins or session.origin in origins)
+                and (not statuses or session.status in statuses)
+                and (project is None or _project(session.cwd) == project)
+                and (model is None or model in session.models)
+                and (since is None or (moment is not None and moment >= since))
+                and (until is None or (moment is not None and moment < until))
+            )
+
+        matched = _sorted([r for r in everything if keep(r)], sort, order == "desc")
+        page = matched[offset : offset + limit]
+        every = [r[0] for r in everything]
+        projects = Counter(p for p in (_project(s.cwd) for s in every) if p is not None)
+        models = Counter(name for s in every for name in s.models)
+        return {
+            "folder": scope.folder,
+            "now": scope.now,
+            "filters": {
+                "agent": agent,
+                "origin": list(origins),
+                "status": list(statuses),
+                "project": project,
+                "model": model,
+                "since": since,
+                "until": until,
+            },
+            "sort": sort,
+            "order": order,
+            "offset": offset,
+            "limit": limit,
+            "next_offset": offset + limit if offset + limit < len(matched) else None,
+            "total": len(matched),
+            "available": len(everything),
+            "totals": {
+                "size_bytes": sum(r[0].size_bytes for r in matched),
+                "running": sum(1 for r in matched if r[0].status == "running"),
+            },
+            "facets": {
+                "agent": _counts(Counter(s.agent for s in every), AGENTS),
+                "origin": _counts(Counter(s.origin for s in every), ORIGINS),
+                "status": _counts(Counter(s.status for s in every), STATUSES),
+                "project": [
+                    [name, count]
+                    for name, count in sorted(projects.items(), key=lambda kv: (-kv[1], kv[0]))[
+                        :PROJECT_FACET_MAX
+                    ]
+                ],
+                "model": [
+                    [name, count]
+                    for name, count in sorted(models.items(), key=lambda kv: (-kv[1], kv[0]))[
+                        :MODEL_FACET_MAX
+                    ]
+                ],
+            },
+            "progress": _progress(scope),
+            "freshness": _freshness(scope),
+            "cache": _cache(scope),
+            "sessions": [_row(s, home, done) for s, home, done in page],
+        }
+
+    return _conditional_json(request, etag, build)
 
 
 # What a sort ascends by default: the text columns. The others default to the largest or
@@ -744,27 +816,32 @@ def _locate(request: Request, *, include_live: bool = True) -> _Located:
 
 
 @_guarded
-def session_handler(request: Request) -> dict[str, object]:
+def session_handler(request: Request) -> Response:
     """One session's summary, its parent and children, and its drift."""
 
     found = _locate(request)
     session, scope = found.session, found.scope
-    by_id = {s.session_id: (s, done) for s, _, done in scope.rows(found.snap)}
-    children = [by_id[c] for c in session.child_ids if c in by_id]
-    parent = by_id.get(session.parent_id) if session.parent_id else None
-    relative = found.relative
-    return {
-        "folder": scope.folder,
-        "now": scope.now,
-        "session": _row(session, relative, found.summarized),
-        "parent": _row(parent[0], relative, parent[1]) if parent else None,
-        "children": [_row(c, relative, done) for c, done in children[:CHILDREN_MAX]],
-        "children_total": len(session.child_ids),
-        "drift": _drift_json(found.drift),
-        "provider_sections": [],
-        "progress": _progress(scope),
-        "freshness": _freshness(scope),
-    }
+    etag = _scope_etag("agents/session", request, scope, f"{session.agent}:{session.session_id}")
+
+    def build() -> dict[str, object]:
+        by_id = {s.session_id: (s, done) for s, _, done in scope.rows(found.snap)}
+        children = [by_id[c] for c in session.child_ids if c in by_id]
+        parent = by_id.get(session.parent_id) if session.parent_id else None
+        relative = found.relative
+        return {
+            "folder": scope.folder,
+            "now": scope.now,
+            "session": _row(session, relative, found.summarized),
+            "parent": _row(parent[0], relative, parent[1]) if parent else None,
+            "children": [_row(c, relative, done) for c, done in children[:CHILDREN_MAX]],
+            "children_total": len(session.child_ids),
+            "drift": _drift_json(found.drift),
+            "provider_sections": [],
+            "progress": _progress(scope),
+            "freshness": _freshness(scope),
+        }
+
+    return _conditional_json(request, etag, build)
 
 
 @_guarded
@@ -828,40 +905,242 @@ def _open_stream(found: _Located) -> Iterator[Event]:
 
 
 @_guarded
-def live_handler(request: Request) -> dict[str, object]:
+def live_handler(request: Request) -> Response:
     """Sessions something vouches for now, with what the catalog knows of each."""
 
     scope = _scope(request, wait=False)
-    known = {
-        (session.agent, session.session_id, rel): session for session, rel, _ in scope.sessions()
-    }
-    rows: list[dict[str, object]] = []
-    ordered = sorted(
-        scope.live, key=lambda hi: (-(hi[1].updated_at or 0.0), hi[1].agent, hi[1].session_id)
-    )
-    for home, item in ordered:
-        relative = scope.homes[(home.agent, str(home.path))]
-        session = known.get((item.agent, item.session_id, relative))
-        rows.append(
-            {
-                "agent": item.agent,
-                "session_id": item.session_id,
-                "home": relative,
-                "source": item.source,
-                "status": item.status,
-                "project": _clipped(_project(item.cwd)),
-                "name": _clipped(item.name),
-                "title": session.title if session else None,
-                "models": list(session.models) if session else [],
-                "started_at": session.started_at if session else None,
-                "source_paths": _source_files(session.source_paths) if session else [],
-                "pid": item.pid,
-                "updated_at": item.updated_at,
-            }
+    etag = _scope_etag("agents/live", request, scope)
+
+    def build() -> dict[str, object]:
+        known = {
+            (session.agent, session.session_id, rel): session
+            for session, rel, _ in scope.sessions()
+        }
+        rows: list[dict[str, object]] = []
+        ordered = sorted(
+            scope.live, key=lambda hi: (-(hi[1].updated_at or 0.0), hi[1].agent, hi[1].session_id)
         )
-    return {
-        "folder": scope.folder,
-        "now": scope.now,
-        "total": len(rows),
-        "sessions": rows[:LIVE_MAX],
+        for home, item in ordered:
+            relative = scope.homes[(home.agent, str(home.path))]
+            session = known.get((item.agent, item.session_id, relative))
+            rows.append(
+                {
+                    "agent": item.agent,
+                    "session_id": item.session_id,
+                    "home": relative,
+                    "source": item.source,
+                    "status": item.status,
+                    "project": _clipped(_project(item.cwd)),
+                    "name": _clipped(item.name),
+                    "title": session.title if session else None,
+                    "models": list(session.models) if session else [],
+                    "started_at": session.started_at if session else None,
+                    "source_paths": _source_files(session.source_paths) if session else [],
+                    "pid": item.pid,
+                    "updated_at": item.updated_at,
+                }
+            )
+        return {
+            "folder": scope.folder,
+            "now": scope.now,
+            "total": len(rows),
+            "sessions": rows[:LIVE_MAX],
+        }
+
+    return _conditional_json(request, etag, build)
+
+
+async def _read_watch_body(request: Request) -> dict[str, object]:
+    """Read and parse a bounded JSON body for ``POST /api/plugin/agents/watch``."""
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_WATCH_BODY_BYTES:
+            raise _Refusal(
+                413,
+                "payload_too_large",
+                f"Watch request body exceeds {MAX_WATCH_BODY_BYTES} bytes",
+            )
+        chunks.append(chunk)
+    raw = b"".join(chunks).strip()
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        raise _bad("body", "Request body must be valid JSON") from None
+    obj = as_dict(parsed)
+    if obj is None:
+        raise _bad("body", "Request body must be a JSON object")
+    return obj
+
+
+def _body_str(body: dict[str, object], key: str) -> str | None:
+    raw = body.get(key)
+    if raw is None or raw == "":
+        return None
+    val = as_str(raw)
+    if val is None:
+        raise _bad(key, f"{key} must be a string")
+    if len(val) > MAX_PARAM_CHARS:
+        raise _bad(key, f"{key} is longer than {MAX_PARAM_CHARS} characters")
+    return val
+
+
+def _apply_watch_request(body: dict[str, object]) -> tuple[int, dict[str, object]]:
+    """Synchronous watch resolution and lease mutation (run off the event loop)."""
+
+    action = _body_str(body, "action") or "watch"
+    if action not in ("watch", "unwatch"):
+        raise _bad("action", "action must be one of: watch, unwatch")
+    raw_ttl = body.get("ttl")
+    ttl = monitors.DEFAULT_WATCH_TTL_SECONDS
+    if raw_ttl is not None:
+        if isinstance(raw_ttl, bool) or not isinstance(raw_ttl, (int, float)):
+            raise _bad("ttl", "ttl must be a finite number of seconds")
+        ttl = float(raw_ttl)
+        if not math.isfinite(ttl) or ttl <= 0:
+            raise _bad("ttl", "ttl must be a finite positive number of seconds")
+
+    lease_id = _body_str(body, "lease_id")
+    path_param = _body_str(body, "path")
+    folder_param = _body_str(body, "folder")
+    agent_param = _body_str(body, "agent")
+    session_id_param = _body_str(body, "id") or _body_str(body, "session_id")
+    scope_param = _body_str(body, "scope")
+    if scope_param is not None and scope_param not in ("home", "session"):
+        raise _bad("scope", "scope must be one of: home, session")
+
+    is_session = scope_param == "session" or path_param is not None or session_id_param is not None
+    mon = monitors.monitor()
+    if is_session:
+        target_path: Path | None = None
+        rel_path: str | None = None
+        resolved_agent = None
+        resolved_sid = session_id_param
+        if path_param is not None:
+            try:
+                target = resolve_path(path_param)
+            except UnsupportedSourceCapabilityError:
+                raise _Refusal(
+                    400,
+                    "unsupported_source",
+                    "Agent sessions are read from a served folder",
+                    "path",
+                ) from None
+            if target is None:
+                raise _Refusal(404, "not_found", "No such session file", "path")
+            try:
+                info = os.lstat(target)
+            except OSError:
+                raise _Refusal(404, "not_found", "No such session file", "path") from None
+            if not stat.S_ISREG(info.st_mode):
+                raise _Refusal(404, "not_found", "No such session file", "path")
+            home = home_of(target, served_root())
+            if home is None:
+                raise _Refusal(
+                    404, "no_agent_homes", "This file is not inside an agent home", "path"
+                )
+            provider = PROVIDERS[home.agent]
+            if provider.is_transcript_path is not None and not provider.is_transcript_path(
+                home, target
+            ):
+                raise _Refusal(
+                    404,
+                    "not_found",
+                    "This file is not a recognized session transcript",
+                    "path",
+                )
+            homes_tuple = (home,)
+            rel_folder = _relative(home.path) or ""
+            rel_path = _relative(target)
+            target_path = target
+            resolved_agent = home.agent
+        else:
+            if agent_param is None or agent_param not in AGENTS or resolved_sid is None:
+                raise _bad("id", "session watch requires path, or agent and id")
+            rel_folder, resolved_homes = _resolve_homes(folder_param or "")
+            matching = [h for h in resolved_homes if h.agent == agent_param]
+            if not matching:
+                raise _Refusal(
+                    404, "no_agent_homes", f"No {agent_param} home in this folder", "agent"
+                )
+            homes_tuple = tuple(matching)
+            resolved_agent = matching[0].agent
+        key = monitors.WatchKey(
+            kind="session",
+            folder=rel_folder,
+            agent=resolved_agent,
+            session_id=resolved_sid,
+            path=rel_path,
+        )
+        if action == "unwatch":
+            removed = mon.unwatch(key, lease_id=lease_id)
+            return 200, {
+                "action": "unwatch",
+                "scope": "session",
+                "folder": rel_folder,
+                "agent": resolved_agent,
+                "session_id": resolved_sid,
+                "path": rel_path,
+                "accepted": removed,
+                "ttl_seconds": 0.0,
+                "active_watches": mon.active_count(),
+            }
+        accepted, applied_ttl = mon.watch(
+            key, homes_tuple, target_path=target_path, ttl_seconds=ttl, lease_id=lease_id
+        )
+        return (200 if accepted else 429), {
+            "action": "watch",
+            "scope": "session",
+            "folder": rel_folder,
+            "agent": resolved_agent,
+            "session_id": resolved_sid,
+            "path": rel_path,
+            "accepted": accepted,
+            "ttl_seconds": applied_ttl,
+            "active_watches": mon.active_count(),
+        }
+
+    rel_folder, resolved_homes = _resolve_homes(folder_param or "")
+    key = monitors.WatchKey(kind="home", folder=rel_folder)
+    if action == "unwatch":
+        removed = mon.unwatch(key, lease_id=lease_id)
+        return 200, {
+            "action": "unwatch",
+            "scope": "home",
+            "folder": rel_folder,
+            "agent": None,
+            "session_id": None,
+            "path": None,
+            "accepted": removed,
+            "ttl_seconds": 0.0,
+            "active_watches": mon.active_count(),
+        }
+    accepted, applied_ttl = mon.watch(
+        key, tuple(resolved_homes), ttl_seconds=ttl, lease_id=lease_id
+    )
+    return (200 if accepted else 429), {
+        "action": "watch",
+        "scope": "home",
+        "folder": rel_folder,
+        "agent": None,
+        "session_id": None,
+        "path": None,
+        "accepted": accepted,
+        "ttl_seconds": applied_ttl,
+        "active_watches": mon.active_count(),
     }
+
+
+async def watch_handler(request: Request) -> JSONResponse:
+    """``POST /api/plugin/agents/watch`` — register, renew, or release a session monitor lease."""
+
+    try:
+        body = await _read_watch_body(request)
+        status, payload = await asyncio.to_thread(_apply_watch_request, body)
+        return JSONResponse(payload, status_code=status)
+    except _Refusal as refusal:
+        return refusal.response()

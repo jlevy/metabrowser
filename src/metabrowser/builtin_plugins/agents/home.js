@@ -29,6 +29,7 @@ import { sessionRowsHtml } from "./session-rows.js";
 import {
   agentLabel,
   countHtml,
+  createWatchLease,
   ensureViewStyles,
   folderParam,
   joinGroups,
@@ -456,6 +457,29 @@ export function mountHome(container, ctx, mb) {
     }
   }
 
+  const watchLease = createWatchLease(
+    { scope: "home", folder },
+    { isVisible: visible, subscribeVisibility: subscribe },
+  );
+  const unsubEvents = mb.subscribePluginEvents?.("agents", "update", (payload) => {
+    if (disposed || !visible()) {
+      return;
+    }
+    const detail =
+      /** @type {{folder?: unknown, catalog_changed?: unknown, live_changed?: unknown}} */ (
+        payload ?? {}
+      );
+    if (typeof detail.folder === "string" && detail.folder !== folder) {
+      return;
+    }
+    if (detail.catalog_changed === true) {
+      progressPoll.nudge();
+    }
+    if (detail.live_changed === true && liveStarted) {
+      livePoll.nudge();
+    }
+  });
+
   const ready = (async () => {
     await ensureViewStyles();
     if (disposed) {
@@ -495,6 +519,8 @@ export function mountHome(container, ctx, mb) {
         return;
       }
       disposed = true;
+      watchLease.dispose();
+      unsubEvents?.();
       controller.abort();
       progressPoll.dispose();
       livePoll.dispose();

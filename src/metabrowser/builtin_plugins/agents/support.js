@@ -210,3 +210,96 @@ export function separatorHtml(mb) {
 export function joinGroups(mb, groups) {
   return groups.filter((group) => group !== "").join(separatorHtml(mb));
 }
+
+/** Renewal interval for an active `POST /api/plugin/agents/watch` lease (half the 30 s TTL). */
+const WATCH_RENEW_MS = 15_000;
+const WATCH_TTL_SECONDS = 30;
+let nextLeaseSeq = 0;
+
+/**
+ * Maintain a deduplicated server-side SessionMonitor watch lease while a view is visible,
+ * releasing only this view's `lease_id` on hide or dispose so sibling tabs stay live and
+ * stopping renewals on terminal 4xx refusals (e.g. non-home files).
+ *
+ * @param {Record<string, unknown>} payload Scope descriptor (`{ scope: "home", folder }` or `{ scope: "session", path }`)
+ * @param {{isVisible: () => boolean, subscribeVisibility: (listener: () => void) => () => void}} visibility
+ * @returns {{dispose: () => void}}
+ */
+export function createWatchLease(payload, visibility) {
+  const leaseId = `lease-${++nextLeaseSeq}-${Math.random().toString(36).slice(2, 10)}`;
+  let disposed = false;
+  let refused = false;
+  let active = false;
+  /** @type {number | null} */
+  let timer = null;
+
+  function clearTimer() {
+    if (timer !== null) {
+      window.clearInterval(timer);
+      timer = null;
+    }
+  }
+
+  /** @param {"watch" | "unwatch"} action */
+  function post(action) {
+    if (typeof fetch !== "function") {
+      return;
+    }
+    const body =
+      action === "watch"
+        ? { ...payload, action: "watch", lease_id: leaseId, ttl: WATCH_TTL_SECONDS }
+        : { ...payload, action: "unwatch", lease_id: leaseId };
+    void fetch("/api/plugin/agents/watch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      keepalive: action === "unwatch",
+    })
+      .then((res) => {
+        if (action === "watch" && (res.status === 400 || res.status === 404)) {
+          refused = true;
+          active = false;
+          clearTimer();
+        }
+      })
+      .catch(() => {});
+  }
+
+  function sync() {
+    if (disposed || refused) {
+      return;
+    }
+    const want = visibility.isVisible();
+    if (want && !active) {
+      active = true;
+      post("watch");
+      timer = window.setInterval(() => {
+        if (!disposed && !refused && visibility.isVisible()) {
+          post("watch");
+        }
+      }, WATCH_RENEW_MS);
+    } else if (!want && active) {
+      active = false;
+      clearTimer();
+      post("unwatch");
+    }
+  }
+
+  const unsub = visibility.subscribeVisibility(sync);
+  sync();
+
+  return Object.freeze({
+    dispose() {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      unsub();
+      clearTimer();
+      if (active) {
+        active = false;
+        post("unwatch");
+      }
+    },
+  });
+}

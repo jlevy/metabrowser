@@ -11,10 +11,14 @@ Times are Unix seconds as floats, ``None`` where the source does not say.
 
 from __future__ import annotations
 
+import contextlib
+import ctypes
 import dataclasses
+import functools
 import math
 import os
-import subprocess
+import struct
+import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -22,16 +26,35 @@ from pathlib import Path
 from typing import Final, Literal
 
 Agent = Literal["claude", "codex", "antigravity", "gemini"]
-Status = Literal["running", "finished", "failed", "unknown"]
+Status = Literal["running", "finished", "failed", "interrupted", "unknown"]
 
 # The origins a session can have; a provider picks the one its files support.
 ORIGINS: Final = ("human", "scheduled", "subagent", "review", "automation")
 
-# How long a `ps` probe may take before the pid is judged by `kill(pid, 0)` alone.
-_PS_TIMEOUT_SECONDS: Final = 2.0
-
 # The largest pid `os.kill` accepts; a larger one is not a process.
 _MAX_PID: Final = 2**31 - 1
+
+# Maximum allowed drift (in seconds) between a pid file's second-granularity UTC `lstart`
+# string and the kernel's sub-second process start timestamp. Accommodates integer-second
+# truncation/rounding on macOS (`proc_pidinfo`) and Linux (`/proc/stat` `btime` + jiffies)
+# while rejecting reused PIDs started two or more seconds later.
+_PID_START_TOLERANCE_SECONDS: Final = 1.5
+
+_WEEKDAYS: Final = frozenset({"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"})
+_MONTHS: Final[dict[str, int]] = {
+    "Jan": 1,
+    "Feb": 2,
+    "Mar": 3,
+    "Apr": 4,
+    "May": 5,
+    "Jun": 6,
+    "Jul": 7,
+    "Aug": 8,
+    "Sep": 9,
+    "Oct": 10,
+    "Nov": 11,
+    "Dec": 12,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,40 +289,171 @@ def apply_live(
     ]
 
 
+@dataclass(frozen=True, slots=True)
+class UsageFactRecord:
+    """One deduplicated response-level metering observation extracted from a source."""
+
+    response_id: str
+    at: float
+    model: str | None
+    input_tokens: int
+    output_tokens: int
+    cached_input: int | None = None
+    cache_write_input: int | None = None
+    reasoning_output: int | None = None
+    turn_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RateLimitRecord:
+    """One recorded rate-limit headroom observation."""
+
+    at: float
+    window: str
+    used_pct: float | None = None
+    reset_at: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UsageDelta:
+    """Structured telemetry extracted from one JSONL record or document slice."""
+
+    facts: tuple[UsageFactRecord, ...] = ()
+    turn_models: tuple[tuple[str, str], ...] = ()
+    rate_limits: tuple[RateLimitRecord, ...] = ()
+    legacy: bool = False
+    primary: bool = False
+
+
 # A liveness probe takes a pid and the process start time a pid file recorded, if any.
 PidProbe = Callable[[int, str | None], bool]
+
+
+def _parse_lstart_utc(proc_start: str) -> float | None:
+    """Parse a UTC ``ps -o lstart=`` string into Unix seconds without locale dependence."""
+
+    parts = proc_start.split()
+    if len(parts) != 5:
+        return None
+    weekday, month_name, day_s, hms, year_s = parts
+    if weekday not in _WEEKDAYS:
+        return None
+    month = _MONTHS.get(month_name)
+    if month is None:
+        return None
+    time_parts = hms.split(":")
+    if len(time_parts) != 3:
+        return None
+    try:
+        day = int(day_s)
+        year = int(year_s)
+        hour, minute, second = (int(p) for p in time_parts)
+        return datetime(year, month, day, hour, minute, second, tzinfo=UTC).timestamp()
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+@functools.cache
+def _load_darwin_libc() -> ctypes.CDLL | None:
+    with contextlib.suppress(OSError, AttributeError):
+        libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+        libc.proc_pidinfo.argtypes = [
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_uint64,
+            ctypes.c_void_p,
+            ctypes.c_int,
+        ]
+        libc.proc_pidinfo.restype = ctypes.c_int
+        return libc
+    return None
+
+
+@functools.cache
+def _linux_boot_time_seconds() -> float | None:
+    try:
+        raw = Path("/proc/stat").read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return None
+    for line in raw.splitlines():
+        if line.startswith("btime "):
+            parts = line.split()
+            if len(parts) >= 2:
+                try:
+                    return float(int(parts[1]))
+                except ValueError:
+                    return None
+    return None
+
+
+def _pid_start_time_seconds(pid: int) -> float | None:
+    """Kernel-reported Unix start timestamp of *pid* in-process, or ``None`` if unavailable."""
+
+    if pid <= 0 or pid > _MAX_PID:
+        return None
+    if sys.platform == "darwin":
+        libc = _load_darwin_libc()
+        if libc is None:
+            return None
+        with contextlib.suppress(OSError, AttributeError):
+            # struct proc_bsdinfo is 136 bytes; pbi_start_tvsec / tvusec sit at 120 / 128.
+            buf = ctypes.create_string_buffer(136)
+            if libc.proc_pidinfo(int(pid), 3, 0, buf, 136) >= 136:
+                sec, usec = struct.unpack_from("=QQ", buf.raw, 120)
+                if sec > 0:
+                    return float(sec) + float(usec) / 1_000_000.0
+        return None
+    if sys.platform.startswith("linux"):
+        btime = _linux_boot_time_seconds()
+        if btime is None:
+            return None
+        try:
+            ticks = float(os.sysconf("SC_CLK_TCK"))
+            raw = Path(f"/proc/{pid}/stat").read_text(encoding="ascii", errors="replace")
+        except (OSError, ValueError):
+            return None
+        if ticks <= 0:
+            return None
+        close = raw.rfind(")")
+        if close < 0:
+            return None
+        fields = raw[close + 2 :].split()
+        # Field 3 (index 0) is process state; reject zombies and dead tasks.
+        # Field 22 (index 19) is starttime in clock ticks since boot.
+        if len(fields) <= 19 or fields[0] in ("Z", "X"):
+            return None
+        try:
+            start_ticks = int(fields[19])
+        except ValueError:
+            return None
+        return btime + float(start_ticks) / ticks
+    return None
 
 
 def default_pid_probe(pid: int, proc_start: str | None) -> bool:
     """True only when *pid* is provably the process a pid file recorded.
 
-    ``kill(pid, 0)`` finds a live process but not a reused pid, so the recorded start
-    time (UTC, in ``ps -o lstart`` format) must match what ``ps`` reports. A missing
-    *proc_start*, or a ``ps`` that fails, cannot prove it, so the answer is False: a
-    session is never shown as running on weaker evidence.
+    ``kill(pid, 0)`` finds a live process owned by this user (rejecting ``EPERM`` foreign
+    processes) but not a reused pid, so the recorded start time (UTC, in ``ps -o lstart``
+    format) must match the kernel start timestamp read in-process via ``proc_pidinfo``
+    (macOS) or ``/proc/<pid>/stat`` (Linux), without forking ``ps``. A missing or
+    malformed *proc_start*, or an unreadable kernel start time, cannot prove identity and
+    returns False.
     """
 
     if pid <= 0 or pid > _MAX_PID or not proc_start:
         return False
+    expected = _parse_lstart_utc(proc_start)
+    if expected is None:
+        return False
     try:
         os.kill(pid, 0)
-    except PermissionError:
-        pass
-    except (OSError, OverflowError, ValueError):
+    except (PermissionError, OSError, OverflowError, ValueError):
         return False
-    try:
-        result = subprocess.run(
-            ["ps", "-o", "lstart=", "-p", str(pid)],
-            capture_output=True,
-            text=True,
-            timeout=_PS_TIMEOUT_SECONDS,
-            env={**os.environ, "TZ": "UTC"},
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+    actual = _pid_start_time_seconds(pid)
+    if actual is None:
         return False
-    started = result.stdout.split()
-    return result.returncode == 0 and bool(started) and started == proc_start.split()
+    return abs(actual - expected) <= _PID_START_TOLERANCE_SECONDS
 
 
 def parse_timestamp(value: object) -> float | None:
