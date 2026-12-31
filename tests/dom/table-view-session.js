@@ -1935,6 +1935,37 @@ async function recordLinks() {
   });
   view.handle.dispose();
   view.container.remove();
+
+  // A single-table folder opens on the clean address. Its catalog and a
+  // sibling table must leave the retained record alone until we return.
+  const single = await ready(
+    mount(scope.path, "table=people&record=r.ada", {
+      table: scope.table,
+      catalogAddress: { path: scope.path, query: "catalog=1" },
+      live: "external",
+    }),
+  );
+  const title = shown(single).record.title;
+  assert.ok(title);
+  for (const address of ["catalog=1", "table=other"]) {
+    await sdk.navigation.open({ path: scope.path, query: address });
+    emit("metabrowser:navigation-fragment");
+    await settle();
+    assert.equal(shown(single).record.title, title);
+  }
+  single.handle.suspend();
+  await sdk.navigation.open({ path: scope.path });
+  single.handle.resume();
+  await settle();
+  assert.equal(shown(single).record, null);
+  assert.equal(shown(single).table.drawn, 1);
+  await sdk.navigation.open({ path: scope.path, query: "table=people&record=r.ada" });
+  emit("metabrowser:navigation-fragment");
+  await settle();
+  assert.equal(shown(single).record.title, title);
+  single.handle.dispose();
+  single.container.remove();
+  takeRequests();
   assert.deepEqual(unrecorded, []);
 }
 
@@ -3740,6 +3771,169 @@ async function tableErgonomicsAndResilienceInvariants() {
 
     wView.handle.dispose();
     wView.container.remove();
+
+    // 2j. live: "external" exposes Pause pill, holds back refresh({ generation, live: true })
+    // while paused and applies on Resume, renders list-of-ref chips with hover cards, passes
+    // meta to renderJson, and mounts/disposes ctx.renderMarkdown.
+    let extLiveGen = "EX1";
+    let extLiveValue = "Initial";
+    let extLiveRowsFetches = 0;
+    let extSchemaFetches = 0;
+    let jsonMetaSeen = null;
+    let markdownMounted = 0;
+    let markdownDisposed = 0;
+    sdk.fetchPluginData = async (_p, route, params) => {
+      if (route === "schema") {
+        extSchemaFetches += 1;
+        return {
+          generation: extLiveGen,
+          table: "terms",
+          fields: [
+            { name: "term_id", type: "text", key: true, filterable: true },
+            { name: "title", type: "text", filterable: true },
+            {
+              name: "related_term_ids",
+              type: "text",
+              list: true,
+              filterable: true,
+              ref: { table: "terms", fields: ["related_term_ids"], to: ["term_id"] },
+            },
+            { name: "meta", type: "json", filterable: false },
+          ],
+        };
+      }
+      if (route === "rows") {
+        extLiveRowsFetches += 1;
+        return {
+          generation: extLiveGen,
+          columns: ["term_id", "title", "related_term_ids", "meta"],
+          rows: [
+            {
+              key: "r.alpha",
+              cells: {
+                term_id: "alpha",
+                title: extLiveValue,
+                related_term_ids: [
+                  { ref: { table: "terms", key: "r.beta", label: "Beta" } },
+                  { ref: { table: "terms", key: null, label: "ghost", missing: true } },
+                ],
+                meta: { json: { tag: "core" }, preview: '{"tag":"core"}' },
+              },
+            },
+          ],
+          count: 1,
+          count_complete: true,
+          complete: true,
+          next_after: null,
+        };
+      }
+      if (route === "record") {
+        return {
+          generation: extLiveGen,
+          key: params.key,
+          positional: false,
+          label: extLiveValue,
+          source_path: "terms/alpha.md",
+          body_markdown: "## Notes\n\nBody text.",
+          cells: {
+            term_id: "alpha",
+            title: extLiveValue,
+            related_term_ids: [
+              { ref: { table: "terms", key: "r.beta", label: "Beta" } },
+              { ref: { table: "terms", key: null, label: "ghost", missing: true } },
+            ],
+            meta: { json: { tag: "core" }, preview: '{"tag":"core"}' },
+          },
+          referenced_by: [],
+        };
+      }
+      if (route === "card") {
+        return { label: "Beta Term", cells: { term_id: "beta" } };
+      }
+      throw new Error(`unexpected ${route}`);
+    };
+    const extLiveView = mount("terms", "table=terms", {
+      table: "terms",
+      collectionRoot: "",
+      live: "external",
+      renderJson(_host, _val, meta) {
+        jsonMetaSeen = meta;
+        return { dispose() {} };
+      },
+      renderMarkdown(host, markdown, meta) {
+        markdownMounted += 1;
+        host.textContent = `[md:${meta?.record?.source_path}:${markdown}]`;
+        return {
+          dispose() {
+            markdownDisposed += 1;
+          },
+        };
+      },
+    });
+    await ready(extLiveView);
+    const extPill = find(extLiveView.container, hasClass("table-live-pill"));
+    assert.ok(extPill && !extPill.hidden, 'live: "external" shows the Live pill');
+    assert.equal(text(extPill), "Live");
+
+    // List-of-ref cell renders clickable .table-ref chip + hover card + missing badge in grid.
+    const gridRefChip = find(extLiveView.container, hasClass("table-ref"));
+    assert.ok(gridRefChip, "list-of-ref renders clickable .table-ref link");
+    assert.equal(text(gridRefChip), "Beta");
+    assert.equal(gridRefChip.dataset.refTable, "terms");
+    assert.equal(gridRefChip.dataset.refKey, "r.beta");
+    assert.ok(find(extLiveView.container, hasClass("table-stored-mark")), "missing ref marked");
+    dispatch(gridRefChip, "pointerover");
+    tick(1000);
+    await settle();
+    assert.match(tooltips.filter((t) => t.show).at(-1)?.show ?? "", /Beta Term/);
+
+    // Pause holds back live: true external refreshes with zero fetches, then Resume applies latest.
+    click(extPill);
+    assert.equal(text(extPill), "Paused");
+    const rowsBeforePause = extLiveRowsFetches;
+    const schemasBeforePause = extSchemaFetches;
+    extLiveGen = "EX2";
+    extLiveValue = "Intermediate";
+    await extLiveView.handle.refresh({ generation: "EX2", live: true });
+    extLiveGen = "EX3";
+    extLiveValue = "Final";
+    await extLiveView.handle.refresh({ generation: "EX3", live: true });
+    assert.equal(extLiveRowsFetches, rowsBeforePause, "paused external table skips row fetches");
+    assert.equal(
+      extSchemaFetches,
+      schemasBeforePause,
+      "paused external table skips schema fetches",
+    );
+    assert.equal(text(extPill), "Paused · 2 changes");
+
+    // Resume triggers live refresh and applies EX3.
+    click(extPill);
+    assert.equal(text(extPill), "Live");
+    tick(LIVE_COALESCE * 2);
+    await settle();
+    assert.ok(extLiveRowsFetches > rowsBeforePause, "resume fetches held-back external update");
+    assert.ok(extSchemaFetches > schemasBeforePause, "resume refreshes schema for new generation");
+    assert.match(text(rowsOf(extLiveView)[0]), /Final/);
+
+    // Open record: verifies list-of-ref in record, renderJson meta, and renderMarkdown mount+dispose.
+    click(rowsOf(extLiveView)[0]);
+    await settle();
+    const extRecordPane = find(extLiveView.container, hasClass("table-record"));
+    assert.equal(extRecordPane.hidden, false);
+    assert.ok(
+      find(extRecordPane, hasClass("table-ref")),
+      "record inspector renders list-of-ref link",
+    );
+    assert.equal(jsonMetaSeen?.field?.name, "meta");
+    assert.equal(jsonMetaSeen?.record?.source_path, "terms/alpha.md");
+    assert.equal(markdownMounted, 1);
+    assert.match(text(extRecordPane), /\[md:terms\/alpha\.md:## Notes/);
+    click(find(extRecordPane, hasClass("table-back")));
+    await settle();
+    assert.equal(markdownDisposed, 1, "closing record disposes ctx.renderMarkdown handle");
+
+    extLiveView.handle.dispose();
+    extLiveView.container.remove();
   } finally {
     sdk.fetchPluginData = originalFetch;
     if (originalWatch) {

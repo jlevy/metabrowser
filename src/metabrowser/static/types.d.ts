@@ -7643,6 +7643,8 @@ declare global {
     /** Container kinds by extension; see arch-plugin-system.md. */
     METABROWSER_CONTAINER_EXTS?: Record<string, { kind: string; plugin: string; children: string }>;
     METABROWSER_SETTINGS?: {
+      /** Offer-gated view plugins by kind -> view_id -> plugin name (loaded on demand in view-composition.js). */
+      OFFERED_VIEW_PLUGINS?: Readonly<Record<string, Readonly<Record<string, string>>>>;
       /** Configured fontsets available to `#app-font-select` (`fonts/routes.py`). */
       FONTSETS?: Readonly<Record<string, MetabrowserFontsetMeta>>;
       /** This build's tag, which a request names to be told its answer cannot change. */

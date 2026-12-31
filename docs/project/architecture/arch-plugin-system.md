@@ -312,15 +312,21 @@ opener: its file is the store’s marker, and the database it reads is the snaps
 store’s `current` names, under the store’s generation; `tests/test_fsqlite_store.py`
 checks it, and `tests/golden/cli-api-fsqlite.tryscript.md` pins its answers.
 
-**The view.** The table plugin’s `index.js` exports
-`mountTable(container, {path, renderJson})`, the table view, which a source plugin
-registers as its kind’s Table view through `mb.plugins.load("table")`, as
-`builtin_plugins/delimited/index.js` does; the plugin has no kind, so it registers no
-view of its own. `renderJson`, the context’s other member, draws a JSON value in a
-record: the table plugin requires no other plugin, and the structured plugin requires
-it, so the structured kind’s Table view (in `builtin_plugins/structured/index.js`) hands
-the table its inline tree rather than the table loading the structured plugin, which
-would be a cycle discovery refuses.
+**The view.** The table plugin’s `index.js` exports `mountTable(container, options)`,
+the table view, which a source plugin registers as its kind’s Table view through
+`mb.plugins.load("table")`, as `builtin_plugins/delimited/index.js` does; the plugin has
+no kind, so it registers no view of its own.
+Optional hooks let a source plugin keep domain rendering outside the table plugin:
+`renderJson(host, value, meta?)` draws `{json}` record cells with `{ field, record }`
+metadata, `renderMarkdown(host, markdown, meta?)` renders `body_markdown` sections
+lazily with `{ record }` metadata (both returning handles with `dispose()` and optional
+`suspend()`/`resume()`), `live: "external"` delegates change notifications to
+`handle.refresh({ generation, live: true })` under the table’s Pause pill, and
+`catalogAddress` accepts an optional `fragment` alongside `path` and `query`. The table
+plugin requires no other plugin, and the structured plugin requires it, so the
+structured kind’s Table view (in `builtin_plugins/structured/index.js`) hands the table
+its inline tree rather than the table loading the structured plugin, which would be a
+cycle discovery refuses.
 That requirement makes the table plugin a root of the built-in plugin graph: `agents`
 and `diff` require `structured`, and `event_log` and `unknown_jsonl` require `agents`,
 so a table plugin that discovery refused would refuse all of them, and the JSON Tree

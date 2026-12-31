@@ -255,27 +255,43 @@ const CELL_PAD_PX = 20;
  */
 /**
  * @typedef {{
+ *   key: string,
+ *   positional: boolean,
+ *   label?: string,
+ *   source_path?: string,
+ *   diagnostics?: string[],
+ *   field_diagnostics?: Record<string, string[]>,
+ *   body_markdown?: string | null,
+ *   generation_moved?: boolean | null,
+ *   cells: Record<string, unknown>,
+ *   referenced_by: Array<{table: string, table_label?: string, fields: string[], to: string[], count: number, count_complete: boolean}>,
+ * }} RecordAnswer
+ */
+/**
+ * @typedef {{
  *   ready: Promise<void>,
  *   dispose(): void,
  *   suspend(): void,
  *   resume(): void,
  *   state(): TableState,
- *   refresh(options?: {generation?: string}): Promise<void>,
+ *   refresh(options?: {generation?: string, live?: boolean}): Promise<boolean | void>,
  * }} TableHandle
  */
 /**
  * What a source's view hands the table: the address of the table, and how to draw a
- * JSON value in a record, which the table plugin, needing no other plugin, cannot. The
- * structured plugin passes its inline tree; without it a JSON value is its text.
+ * JSON value or Markdown body in a record, which the table plugin, needing no other
+ * plugin, cannot. The structured plugin passes its inline tree; without it a JSON value
+ * is its text.
  *
  * @typedef {{
  *   path: string,
  *   table?: string,
  *   collectionRoot?: string,
- *   catalogAddress?: {path: string, query?: string},
- *   openCollectionAddress?: (target: {path: string, query: string}) => void,
+ *   catalogAddress?: {path: string, query?: string, fragment?: string},
+ *   openCollectionAddress?: (target: {path: string, query: string, fragment?: string}) => void,
  *   rowAction?: {label: string, render(key: string, position: number | null): HTMLButtonElement | null},
- *   renderJson?: (container: HTMLElement, value: unknown) => ({dispose?: () => void} | void),
+ *   renderJson?: (container: HTMLElement, value: unknown, meta?: {field: TableField, record: RecordAnswer}) => ({dispose?: () => void, suspend?: () => void, resume?: () => void} | void),
+ *   renderMarkdown?: (container: HTMLElement, markdown: string, meta?: {record: RecordAnswer}) => ({dispose?: () => void, suspend?: () => void, resume?: () => void} | void),
  *   live?: "watch" | "external",
  *   onGenerationChange?: (generation: string) => void,
  * }} TableContext
@@ -396,6 +412,8 @@ export function mountTable(container, ctx, host = {}) {
   let heldBack = 0;
   /** Whether a live change was queued, in flight, or received while paused. */
   let liveDirty = false;
+  /** Latest externally-published generation waiting for a live refresh. @type {string | null} */
+  let pendingExternalGeneration = null;
   /** Permission-to-commit token for live work; incremented on pause and disposal. */
   let liveEpoch = 0;
   /** Active AbortController for an in-flight live read, so Pause cancels only live work.
@@ -433,8 +451,10 @@ export function mountTable(container, ctx, host = {}) {
   let watchNotice = null;
   /** The open record's controls by a name that survives a redraw, to put focus back on. @type {Map<string, HTMLElement>} */
   let recordControls = new Map();
-  /** What the open record's JSON values drew, released when the record goes. @type {Array<{dispose?: () => void}>} */
+  /** What the open record's JSON values and Markdown body drew, suspended/released with the record. @type {Array<{dispose?: () => void, suspend?: () => void, resume?: () => void}>} */
   let recordMounts = [];
+  /** Schema metadata updated while a record is open; forces the next live record redraw even if cells match. */
+  let recordSchemaDirty = false;
 
   // ── Markup ───────────────────────────────────────────────────
   const root = el("div", { class: "table-view" });
@@ -484,10 +504,15 @@ export function mountTable(container, ctx, host = {}) {
   // After the fit note, and before Columns, which its own margin holds at the toolbar's
   // end, so neither moves as the Live pill comes and goes; once shown, it keeps its slot
   // while hidden (styles.css).
+  /** @type {HTMLElement | null} */
+  let catalogLinkEl = null;
   if (ctx.catalogAddress) {
-    toolbar.append(
-      parentLink("table-catalog-link", sdk.navigation.href(ctx.catalogAddress), "Tables"),
+    catalogLinkEl = parentLink(
+      "table-catalog-link",
+      sdk.navigation.href(ctx.catalogAddress),
+      "Tables",
     );
+    toolbar.append(catalogLinkEl);
   }
   toolbar.append(
     search,
@@ -607,6 +632,36 @@ export function mountTable(container, ctx, host = {}) {
     return `${recordTemplate.before}${encoded}${recordTemplate.after}`;
   }
 
+  /** @param {{path: string, query?: string}} current */
+  function matchesCurrentAddress(current) {
+    if (normalPath(current.path) !== normalPath(path)) {
+      return false;
+    }
+    if (ctx.table === undefined) {
+      return true;
+    }
+    const currentParams = new URLSearchParams(current.query ?? "");
+    const qTable = currentParams.get("table");
+    if (qTable === ctx.table) {
+      return true;
+    }
+    // Single-table auto-open mounts on the clean folder address while its catalog
+    // address carries distinguishing query params (such as `catalog=1`).
+    if (qTable === null && ctx.catalogAddress?.query) {
+      const catalogParams = new URLSearchParams(ctx.catalogAddress.query);
+      let matchesCatalog = false;
+      for (const [key, val] of catalogParams.entries()) {
+        matchesCatalog = true;
+        if (currentParams.get(key) !== val) {
+          matchesCatalog = false;
+          break;
+        }
+      }
+      return !matchesCatalog;
+    }
+    return false;
+  }
+
   // A suspended grid misses popstate. A same-file link, unlike Back, doesn't
   // fire it at all. Reconcile both from the same address, once per change.
   function reconcileAddress() {
@@ -614,11 +669,7 @@ export function mountTable(container, ctx, host = {}) {
       return false;
     }
     const current = sdk.navigation.current();
-    if (
-      current &&
-      normalPath(current.path) === normalPath(path) &&
-      (ctx.table === undefined || new URLSearchParams(current.query).get("table") === ctx.table)
-    ) {
+    if (current && matchesCurrentAddress(current)) {
       const next = parseState(current.query ?? "");
       if (stateQuery(next) !== stateQuery(state)) {
         cancelPlace();
@@ -1068,8 +1119,23 @@ export function mountTable(container, ctx, host = {}) {
   // the focus and selection follow their rows by key. A read that fails keeps the rows on
   // screen and says so. Nothing is read while the page is hidden.
 
+  function showExternalLivePills() {
+    for (const pill of [livePill, recordPill]) {
+      pill.hidden = false;
+      pill.dataset.slot = "";
+    }
+    drawPill();
+  }
+
   function watchFile() {
-    if (ctx.live === "external" || unwatch || disposed || typeof sdk.watchFile !== "function") {
+    if (disposed) {
+      return;
+    }
+    if (ctx.live === "external") {
+      showExternalLivePills();
+      return;
+    }
+    if (unwatch || typeof sdk.watchFile !== "function") {
       return;
     }
     unwatch = sdk.watchFile(path, {
@@ -1181,6 +1247,7 @@ export function mountTable(container, ctx, host = {}) {
   }
 
   function drawPill() {
+    const external = ctx.live === "external";
     for (const pill of [livePill, recordPill]) {
       pill.textContent = livePillText(paused, heldBack);
       pill.setAttribute(
@@ -1188,8 +1255,12 @@ export function mountTable(container, ctx, host = {}) {
         `${pill.textContent}: ${paused ? "resume live updates" : "pause live updates"}`,
       );
       pill.dataset.tipText = paused
-        ? "Changes to the file are held back; press to show them"
-        : "The table follows changes to its file; press to pause it";
+        ? external
+          ? "Changes are held back; press to show them"
+          : "Changes to the file are held back; press to show them"
+        : external
+          ? "The table follows changes; press to pause it"
+          : "The table follows changes to its file; press to pause it";
     }
   }
 
@@ -1250,14 +1321,16 @@ export function mountTable(container, ctx, host = {}) {
 
   /**
    * Ask the question again, as refresh() does, and draw what changed automatically.
+   *
+   * @returns {Promise<boolean>} True when the live refresh committed without error or pause abort.
    */
   async function liveRefresh() {
     if (disposed || paused || !page) {
-      return;
+      return false;
     }
     if (refreshing || userLoading !== null) {
       refreshAgain = true;
-      return;
+      return false;
     }
     refreshing = true;
     const epoch = liveEpoch;
@@ -1266,7 +1339,45 @@ export function mountTable(container, ctx, host = {}) {
     let recordTask = Promise.resolve();
     /** @type {AbortController | null} */
     let recordController = null;
+    const nextGen = pendingExternalGeneration;
+    let schemaChanged = false;
+    let committed = false;
     try {
+      if (nextGen !== null && nextGen !== schemaGeneration) {
+        pendingExternalGeneration = null;
+        await schemaReady;
+        if (!canCommit()) {
+          if (pendingExternalGeneration === null) {
+            pendingExternalGeneration = nextGen;
+          }
+          return false;
+        }
+        const schemaController = new AbortController();
+        liveLoading = schemaController;
+        try {
+          hideCard();
+          cards.clear();
+          await loadSchema({ signal: schemaController.signal, canCommit });
+        } finally {
+          if (liveLoading === schemaController) {
+            liveLoading = null;
+          }
+        }
+        if (!canCommit()) {
+          if (pendingExternalGeneration === null) {
+            pendingExternalGeneration = nextGen;
+          }
+          return false;
+        }
+        schemaChanged = true;
+        recordSchemaDirty = true;
+        if (catalogLinkEl && ctx.catalogAddress) {
+          catalogLinkEl.setAttribute("href", sdk.navigation.href(ctx.catalogAddress));
+        }
+        drawChips();
+      } else if (nextGen !== null) {
+        pendingExternalGeneration = null;
+      }
       if (state.record && !recordPane.hidden) {
         if (recordPane.getAttribute("aria-busy") === "true") {
           refreshAgain = true;
@@ -1276,19 +1387,25 @@ export function mountTable(container, ctx, host = {}) {
           recordTask = showRecord(
             state.record,
             true,
-            false,
+            schemaChanged || recordSchemaDirty,
             canCommit,
             recordController.signal,
           ).catch(() => {});
         }
       }
-      await loadRows({ keep: true, live: true, canCommit });
+      await loadRows({ keep: true, live: true, canCommit, rechecked: schemaChanged });
       await recordTask;
+      committed = canCommit() && (nextGen === null || page?.generation === nextGen);
+      return committed;
     } catch (error) {
       await recordTask;
+      if (nextGen !== null && page?.generation !== nextGen && pendingExternalGeneration === null) {
+        pendingExternalGeneration = nextGen;
+      }
       if (canCommit() && !isAbort(error)) {
         liveFailed(error);
       }
+      return false;
     } finally {
       if (recordController && liveRecordLoading === recordController) {
         liveRecordLoading = null;
@@ -2229,6 +2346,39 @@ export function mountTable(container, ctx, host = {}) {
           view.text,
         ),
       );
+    } else if (view.kind === "list" && view.refItems && view.refItems.length > 0) {
+      view.refItems.forEach((entry, idx) => {
+        if (idx > 0) {
+          box.append(" ");
+        }
+        if (entry.ref) {
+          const target = referenceTarget(entry.ref);
+          box.append(
+            el(
+              "a",
+              {
+                class: "table-ref",
+                href: sdk.navigation.href(target),
+                tabindex: "-1",
+                "data-ref-table": entry.ref.table,
+                "data-ref-key": entry.ref.key,
+              },
+              entry.text,
+            ),
+          );
+        } else if (entry.missing) {
+          const chip = el("span", { class: "table-list-chip" }, entry.text);
+          chip.append(
+            el("span", { class: "table-stored-mark", "aria-label": "missing" }, "missing"),
+          );
+          if (entry.tip) {
+            chip.dataset.tipText = entry.tip;
+          }
+          box.append(chip);
+        } else {
+          box.append(el("span", { class: "table-list-chip" }, entry.text));
+        }
+      });
     } else if (view.kind === "list" && view.items && view.items.length > 0) {
       const filterable = Boolean(field?.filterable);
       view.items.forEach((item, idx) => {
@@ -2979,7 +3129,11 @@ export function mountTable(container, ctx, host = {}) {
     } else if (link.classList.contains("table-back")) {
       closeRecord();
     } else if (link.classList.contains("table-catalog-link") && ctx.catalogAddress) {
-      openAddress({ path: ctx.catalogAddress.path, query: ctx.catalogAddress.query ?? "" });
+      openAddress({
+        path: ctx.catalogAddress.path,
+        query: ctx.catalogAddress.query ?? "",
+        ...(ctx.catalogAddress.fragment ? { fragment: ctx.catalogAddress.fragment } : {}),
+      });
     } else if (link.classList.contains("table-open-ref")) {
       openAddress({ path: link.dataset.path ?? path, query: link.dataset.query ?? "" });
     } else if (link.dataset.sourcePath !== undefined) {
@@ -2999,7 +3153,7 @@ export function mountTable(container, ctx, host = {}) {
    * view of the file it shows when only the query changes, so this table's own address is
    * applied here.
    *
-   * @param {{path: string, query: string}} target
+   * @param {{path: string, query: string, fragment?: string}} target
    */
   function openAddress(target) {
     if (
@@ -3597,6 +3751,7 @@ export function mountTable(container, ctx, host = {}) {
         syncRecordNav();
         return;
       }
+      recordSchemaDirty = false;
       drawRecord(shownRecord.moved ? { ...record, generation_moved: true } : record, again);
     } catch (error) {
       if (seq !== recordSeq || disposed || isAbort(error) || (canCommit && !canCommit())) {
@@ -3635,24 +3790,10 @@ export function mountTable(container, ctx, host = {}) {
     }
   }
 
-  /**
-   * @typedef {{
-   *   key: string,
-   *   positional: boolean,
-   *   label?: string,
-   *   source_path?: string,
-   *   diagnostics?: string[],
-   *   field_diagnostics?: Record<string, string[]>,
-   *   body_markdown?: string | null,
-   *   generation_moved?: boolean | null,
-   *   cells: Record<string, unknown>,
-   *   referenced_by: Array<{table: string, table_label?: string, fields: string[], to: string[], count: number, count_complete: boolean}>,
-   * }} RecordAnswer
-   */
-
-  /** Dispose of what the open record's JSON values drew. */
+  /** Dispose of what the open record's JSON values and Markdown body drew. */
   function releaseRecord() {
     recordActionsEl = null;
+    recordSchemaDirty = false;
     const mounts = recordMounts;
     recordMounts = [];
     for (const mount of mounts) {
@@ -3897,6 +4038,37 @@ export function mountTable(container, ctx, host = {}) {
         );
         recordControls.set(`field:${field.name}`, link);
         value.append(link);
+      } else if (view.kind === "list" && view.refItems && view.refItems.length > 0) {
+        view.refItems.forEach((entry, idx) => {
+          if (idx > 0) {
+            value.append(" ");
+          }
+          if (entry.ref) {
+            const link = el(
+              "a",
+              {
+                class: "table-ref",
+                href: sdk.navigation.href(referenceTarget(entry.ref)),
+                "data-ref-table": entry.ref.table,
+                "data-ref-key": entry.ref.key,
+              },
+              entry.text,
+            );
+            recordControls.set(`field:${field.name}:${idx}`, link);
+            value.append(link);
+          } else if (entry.missing) {
+            const chip = el("span", { class: "table-list-chip" }, entry.text);
+            chip.append(
+              el("span", { class: "table-stored-mark", "aria-label": "missing" }, "missing"),
+            );
+            if (entry.tip) {
+              chip.dataset.tipText = entry.tip;
+            }
+            value.append(chip);
+          } else {
+            value.append(el("span", { class: "table-list-chip" }, entry.text));
+          }
+        });
       } else if (view.kind === "list" && view.items && view.items.length > 0) {
         const filterable = Boolean(field?.filterable);
         view.items.forEach((item, idx) => {
@@ -3942,7 +4114,7 @@ export function mountTable(container, ctx, host = {}) {
         value.append(link);
       } else if (view.kind === "json" && ctx.renderJson && jsonValue(cell)) {
         value.classList.add("table-record-json");
-        const mount = ctx.renderJson(value, jsonValue(cell)?.value);
+        const mount = ctx.renderJson(value, jsonValue(cell)?.value, { field, record });
         if (mount) {
           recordMounts.push(mount);
         }
@@ -4046,7 +4218,12 @@ export function mountTable(container, ctx, host = {}) {
     parts.push(list);
     if (typeof record.body_markdown === "string" && record.body_markdown.trim()) {
       const bodyHost = el("div", { class: "table-record-markdown" });
-      if (typeof sdk.renderMarkdown === "function") {
+      if (typeof ctx.renderMarkdown === "function") {
+        const mount = ctx.renderMarkdown(bodyHost, record.body_markdown, { record });
+        if (mount) {
+          recordMounts.push(mount);
+        }
+      } else if (typeof sdk.renderMarkdown === "function") {
         sdk.renderMarkdown(bodyHost, record.body_markdown);
       } else {
         bodyHost.append(el("div", { class: "table-record-markdown-plain" }, record.body_markdown));
@@ -4620,6 +4797,9 @@ export function mountTable(container, ctx, host = {}) {
       hideCard();
       sdk.tooltip?.hide(root);
       closeMenu(false);
+      for (const mount of recordMounts) {
+        mount.suspend?.();
+      }
       if (frame) {
         win.cancelAnimationFrame(frame);
         frame = 0;
@@ -4679,19 +4859,106 @@ export function mountTable(container, ctx, host = {}) {
       if (!pageHidden()) {
         onVisibility();
       }
+      for (const mount of recordMounts) {
+        mount.resume?.();
+      }
     },
     /**
      * Ask the current question again and draw its new answer in place: the focused row,
      * the row at the top of the view, and the selection stay, by key, when the answer
      * still holds them. A published collection generation invalidates its schema,
-     * cards and open record as well as its rows.
-     * @param {{generation?: string}} [options]
+     * cards and open record as well as its rows. When `live: true`, Pause gates the
+     * update and applies it on Resume through the same live refresh loop.
+     * @param {{generation?: string, live?: boolean}} [options]
      */
     async refresh(options = {}) {
       if (disposed) {
         return;
       }
+      if (options.live) {
+        if (ctx.live === "external") {
+          showExternalLivePills();
+        }
+        if (
+          options.generation !== undefined &&
+          page &&
+          options.generation === page.generation &&
+          options.generation === schemaGeneration
+        ) {
+          return true;
+        }
+        if (options.generation !== undefined) {
+          pendingExternalGeneration = options.generation;
+        }
+        if (paused) {
+          liveDirty = true;
+          heldBack += 1;
+          drawPill();
+          return false;
+        }
+        if (pageHidden()) {
+          hiddenHeld = true;
+          return false;
+        }
+        if (!page) {
+          if (userLoading !== null) {
+            refreshAgain = true;
+            return false;
+          }
+          await ready;
+          if (disposed) {
+            return false;
+          }
+          if (paused) {
+            liveDirty = true;
+            heldBack += 1;
+            drawPill();
+            return false;
+          }
+          if (pageHidden()) {
+            hiddenHeld = true;
+            return false;
+          }
+          if (!page) {
+            // Cold-load recovery: initial load failed (e.g. 422 while collection index
+            // was building) leaving `page === null`. Restore the table chrome and reload
+            // schema + rows when a later generation arrives.
+            try {
+              pendingExternalGeneration = null;
+              toolbar.hidden = false;
+              notes.replaceChildren();
+              await loadSchema();
+              if (disposed) {
+                return false;
+              }
+              if (paused) {
+                liveDirty = true;
+                heldBack += 1;
+                drawPill();
+                return false;
+              }
+              if (pageHidden()) {
+                hiddenHeld = true;
+                return false;
+              }
+              drawChips();
+              if (state.record) {
+                void showRecord(state.record);
+              }
+              await loadRows();
+              return Boolean(page);
+            } catch (error) {
+              if (!disposed && !isAbort(error)) {
+                failed(error);
+              }
+              return false;
+            }
+          }
+        }
+        return await liveRefresh();
+      }
       if (options.generation !== undefined) {
+        pendingExternalGeneration = null;
         await schemaReady;
         if (disposed) {
           return;

@@ -128,6 +128,28 @@
     if (options.isCurrent && !options.isCurrent()) {
       return Object.freeze({ initialView: null, status: "cancelled", views: [] });
     }
+    const offeredPlugins = window.METABROWSER_SETTINGS?.OFFERED_VIEW_PLUGINS?.[options.kind];
+    const loadPlugin = window.metabrowser?.plugins?.load;
+    if (offeredPlugins && typeof loadPlugin === "function") {
+      /** @type {Set<string>} */
+      const extraPlugins = new Set();
+      for (const view of options.views) {
+        if (!options.getRegisteredView(options.kind, view.id)) {
+          const owner = offeredPlugins[view.id];
+          if (typeof owner === "string" && owner) {
+            extraPlugins.add(owner);
+          }
+        }
+      }
+      if (extraPlugins.size > 0) {
+        await Promise.all(
+          Array.from(extraPlugins, (name) => loadPlugin(name).catch(() => undefined)),
+        );
+        if (options.isCurrent && !options.isCurrent()) {
+          return Object.freeze({ initialView: null, status: "cancelled", views: [] });
+        }
+      }
+    }
     const initialView =
       options.views.find((view) => view.id === options.preferredViewId) ??
       options.views.find((view) => view.default) ??
