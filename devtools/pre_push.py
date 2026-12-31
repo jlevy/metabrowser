@@ -44,6 +44,7 @@ from devtools.ci_gate import (
     DOCS_ONLY_PREFIXES,
     browser_reason,
     is_docs_only_path,
+    is_macos_only_path,
 )
 from devtools.lint import DOC_SKIP_PARTS, repository_markdown
 
@@ -92,7 +93,7 @@ DOC_PYTEST_MODULES: Final[tuple[str, ...]] = (
 _FLOWMARK_VERSION: Final = re.compile(r"^FLOWMARK_VERSION := (\S+)$", re.MULTILINE)
 _FLOWMARK_EXCEPTION: Final = re.compile(r"^FLOWMARK_EXCEPTION := (\S+)$", re.MULTILINE)
 
-GateClass = Literal["docs-only", "code-non-browser", "code-browser", "full"]
+GateClass = Literal["docs-only", "macos-only", "code-non-browser", "code-browser", "full"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,6 +315,19 @@ def _docs_only_commands(
     if "SUPPLY-CHAIN-SECURITY.md" in changed_files:
         commands.append((python, "-m", "devtools.check_supply_chain"))
 
+    if "apps/macos/README.md" in changed_files or "SUPPLY-CHAIN-SECURITY.md" in changed_files:
+        commands.append(
+            (
+                python,
+                "-m",
+                "pytest",
+                "-q",
+                "-k",
+                "not test_release_logic",
+                "tests/test_macos_release_scripts.py",
+            )
+        )
+
     if "README.md" in changed_files or any(
         path.startswith("docs/demos/") for path in changed_files
     ):
@@ -333,6 +347,69 @@ def _docs_only_commands(
             *DOC_PYTEST_MODULES,
         )
     )
+    return tuple(commands)
+
+
+def _macos_only_commands(
+    root: Path,
+    changed_files: Sequence[str],
+) -> tuple[tuple[str, ...], ...]:
+    """Fast local pre-push gate for native macOS app changes (plus optional docs)."""
+    python = sys.executable
+    commands: list[tuple[str, ...]] = []
+    changed_docs = [path for path in changed_files if path.endswith(".md")]
+    if changed_docs:
+        commands.append(flowmark_command(root))
+        spell_targets = _codespell_targets(root, changed_docs)
+        if spell_targets:
+            commands.append(("codespell", *spell_targets))
+
+    commands.append((python, "-m", "devtools.public_hygiene"))
+    commands.append((python, "-m", "devtools.check_app_contract", "check"))
+    commands.append((python, "-m", "pytest", "-q", "tests/test_macos_app_pins.py"))
+
+    if (
+        any(path.startswith("apps/macos/scripts/") for path in changed_files)
+        or "apps/macos/README.md" in changed_files
+        or "SUPPLY-CHAIN-SECURITY.md" in changed_files
+    ):
+        commands.append((python, "-m", "pytest", "-q", "tests/test_macos_release_scripts.py"))
+
+    if any(path.startswith("apps/macos/webkit-gate/") for path in changed_files):
+        commands.append(
+            ("npx", "--no-install", "tsc", "--noEmit", "-p", "apps/macos/webkit-gate/tsconfig.json")
+        )
+        commands.append(
+            (
+                "npx",
+                "--no-install",
+                "biome",
+                "ci",
+                "--error-on-warnings",
+                "apps/macos/webkit-gate",
+            )
+        )
+
+    if "README.md" in changed_files or any(
+        path.startswith("docs/demos/") for path in changed_files
+    ):
+        commands.append(("make", "demo-check"))
+
+    if changed_docs:
+        commands.append(
+            (
+                python,
+                "-m",
+                "pytest",
+                "-q",
+                "-n",
+                "4",
+                "--dist",
+                "loadfile",
+                "--max-worker-restart=0",
+                *DOC_PYTEST_MODULES,
+            )
+        )
     return tuple(commands)
 
 
@@ -429,6 +506,22 @@ def plan_gate(
         return GatePlan(
             gate_class="docs-only",
             reason=reason,
+            changed_files=sorted_changed,
+            browser_matches=(),
+            commands=commands,
+        )
+
+    if all(is_macos_only_path(path) or is_docs_only_path(path) for path in sorted_changed):
+        try:
+            commands = _macos_only_commands(root, sorted_changed)
+        except (OSError, ValueError) as exc:
+            return _full_plan(f"could not build macos-only gate: {exc}")
+        return GatePlan(
+            gate_class="macos-only",
+            reason=(
+                f"{len(sorted_changed)} macOS/doc path(s) changed "
+                "(full native build runs in macos-app.yml; use `make macos-test` locally)"
+            ),
             changed_files=sorted_changed,
             browser_matches=(),
             commands=commands,

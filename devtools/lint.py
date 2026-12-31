@@ -103,6 +103,15 @@ def _repo_check_commands() -> list[list[str]]:
     return [
         [python, "-m", "devtools.check_parity"],
         [python, "-m", "pytest", "-q", "tests/test_docs_discipline.py"],
+        [
+            python,
+            "-m",
+            "pytest",
+            "-q",
+            "-k",
+            "not test_release_logic",
+            "tests/test_macos_release_scripts.py",
+        ],
         [python, "-m", "devtools.public_hygiene"],
         [python, "-m", "devtools.check_startup_scripts"],
         [python, "-m", "devtools.check_plugin_deps"],

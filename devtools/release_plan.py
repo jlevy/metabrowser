@@ -31,6 +31,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -545,6 +546,50 @@ def classify_pypi_state(
     )
 
 
+def wait_for_pypi_state(
+    manifest: Json,
+    *,
+    require_match: bool = False,
+    wait_seconds: float = 0.0,
+    poll_interval: float = 15.0,
+    package: str = "metabrowser",
+    fetch_release: Callable[[str, str], Json | None] = _fetch_pypi_json,
+    sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> tuple[PyPIState, str]:
+    """Classify PyPI state, optionally polling past CDN propagation lag when *require_match*.
+
+    PyPI's Simple API can serve a newly published wheel before ``/pypi/<pkg>/<ver>/json``
+    invalidates its 404 edge cache. When *require_match* and *wait_seconds* > 0, retry
+    only ``absent`` responses until the deadline; ``matches`` returns immediately and
+    ``conflict`` fails closed immediately without waiting.
+    """
+    if wait_seconds < 0:
+        raise ReleaseError(f"wait_seconds must be non-negative, got {wait_seconds}")
+    if poll_interval <= 0:
+        raise ReleaseError(f"poll_interval must be positive, got {poll_interval}")
+    deadline = monotonic() + wait_seconds
+    attempt = 1
+    while True:
+        state, note = classify_pypi_state(
+            manifest,
+            package=package,
+            fetch_release=fetch_release,
+        )
+        if state != "absent" or not require_match:
+            return state, note
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            return state, note
+        delay = min(poll_interval, remaining)
+        print(
+            f"pypi-state: {note} (attempt {attempt}); retrying in {delay:.0f}s for CDN propagation...",
+            file=sys.stderr,
+        )
+        sleep(delay)
+        attempt += 1
+
+
 def write_evidence(
     *,
     dist_dir: Path,
@@ -611,6 +656,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_verify = sub.add_parser("verify-manifest")
     p_pypi = sub.add_parser("pypi-state")
     p_pypi.add_argument("--require-match", action="store_true")
+    p_pypi.add_argument("--wait-seconds", type=float, default=0.0)
+    p_pypi.add_argument("--poll-interval", type=float, default=15.0)
     p_ev = sub.add_parser("write-evidence")
     p_ev.add_argument("--output", type=Path, default=Path("release-evidence.json"))
     p_ev.add_argument("--initial-pypi-state", choices=("absent", "matches"))
@@ -695,7 +742,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "pypi-state":
             if build.mode != "release":
                 raise ReleaseError("can only verify PyPI state for a release")
-            state, note = classify_pypi_state(manifest)
+            state, note = wait_for_pypi_state(
+                manifest,
+                require_match=args.require_match,
+                wait_seconds=args.wait_seconds,
+                poll_interval=args.poll_interval,
+            )
             _write_github_output({"state": state})
             print(f"pypi-state: {state} ({note})")
             if state == "conflict" or (args.require_match and state != "matches"):

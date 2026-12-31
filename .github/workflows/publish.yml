@@ -179,7 +179,7 @@ jobs:
 
       - name: Verify the published files against the manifest
         id: verified
-        run: python3 -m devtools.release_plan pypi-state --mode release --require-match
+        run: python3 -m devtools.release_plan pypi-state --mode release --require-match --wait-seconds 180 --poll-interval 15
 
       - name: Emit separate release evidence record
         env:
