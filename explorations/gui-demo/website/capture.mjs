@@ -2,13 +2,14 @@
 //
 //   metab serve PATH --no-open --port 4890
 //   node explorations/gui-demo/website/capture.mjs treemap 4890 "$TMPDIR/map"
-//   ffmpeg -framerate 24 -i "$TMPDIR/map/%04d.png" -pix_fmt yuv420p map.mp4
+//   ffmpeg -framerate 30 -i "$TMPDIR/map/%04d.png" -pix_fmt yuv420p map.mp4
 //
 // Use a disposable HOME and a public corpus under ~/src as in ../corpus.mjs.
 // For treemap serve jlevy/flowmark (7dfd0421). For document serve tests/e2e/docs
-// from jlevy/kpress (ab0a790e). For grouping and network serve the public
-// Metabrowser files with their last commit times, excluding .git. Network needs
-// a private writable state directory for the event log. Pulls uses the public
+// from jlevy/kpress (ab0a790e). For grouping serve the public Metabrowser
+// files with their last commit times, excluding .git. Network needs a separate
+// live server with a public GitHub checkout, signed-in gh, and a private
+// writable event log. Open Pulls and Issues there before filming. Pulls uses the public
 // jlevy/metabrowser demo checkout with .git and a demo cache populated for
 // #1353 and #974. Enable Work offline on that demo server before filming.
 // Review frames for local paths, errors and private data before publishing.
@@ -85,47 +86,33 @@ async function scroll(selector, end, frames) {
   }
 }
 
-async function move(x, y) {
-  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-}
-
 async function click(selector) {
   await visible(selector);
   const [x, y] = await evaluate(`(() => {
     const r = ${element(selector)}.getBoundingClientRect();
     return [r.x + r.width / 2, r.y + r.height / 2];
   })()`);
-  await move(x, y);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
   for (const type of ["mousePressed", "mouseReleased"]) {
     await send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
   }
+  // Leave the viewport before a tooltip opens. A stationary pointer over
+  // scrolling content can otherwise hover a different row on every frame.
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: -1, y: -1 });
 }
 
 async function treemap() {
   await click('[data-tab="treemap"]');
   await visible(".folder-treemap-host .tm-cell-label");
   await pause(650);
-  await hold(24);
-  // Hit the canvas under the folder labels, then change the area metric.
-  await move(360, 362);
-  await pause(650);
-  await hold(35);
-  await move(951, 566);
-  await pause(650);
-  await hold(27);
+  await hold(90);
+  // One change of metric, with time to compare the two maps.
   const bytes =
     '[data-active-view="true"] [data-chip-key="folder-rollup-metric"][data-chip-value="size"]';
   await click(bytes);
   await visible(`${bytes}[aria-checked="true"]`);
-  await move(574, 170);
   await pause(900);
-  await hold(34);
-  await move(586, 583);
-  await pause(550);
-  await hold(33);
-  await move(988, 32);
-  await pause(450);
-  await hold(32);
+  await hold(120);
 }
 
 async function press(key, code, windowsVirtualKeyCode) {
@@ -148,54 +135,61 @@ async function documentView() {
   await evaluate(`document.querySelector("#preview-pane").scrollTop = ${table - 75}`);
   await pause(1000);
   await waitFor(`document.querySelector("#preview-pane").clientHeight >= ${height - 2}`, 30000);
-  await hold(26);
-  await scroll("#preview-pane", math - 110, 74);
+  await hold(33);
+  await scroll("#preview-pane", math - 110, 92);
   await visible('[data-kpress-diagram-status="rendered"]');
-  await hold(22);
-  await scroll("#preview-pane", math + 62, 32);
-  await hold(38);
+  await hold(28);
+  await scroll("#preview-pane", math + 62, 40);
+  await hold(47);
 }
 
 async function grouping() {
-  await hold(18);
+  await hold(30);
   for (const group of ["age", "type"]) {
     await click('[data-chip-menu-toggle="group"]');
     await pause(350);
-    await hold(24);
+    await hold(33);
     await click(`#filter-group-menu [data-chip-value="${group}"]`);
-    await move(850, 25);
     await visible('#tab-files:not([aria-busy="true"]) .tree-section[data-tree-group]');
     await pause(600);
-    await hold(group === "age" ? 45 : 30);
+    await hold(group === "age" ? 54 : 42);
   }
-  await scroll("#tree-content", 240, 30);
-  await hold(24);
+  await scroll("#tree-content", 240, 45);
+  await hold(33);
 }
 
 async function network() {
-  await hold(16);
+  await visible('#nav-network-btn[data-health="online"]');
+  await hold(24);
   await click('[aria-label^="Network and logs ("]');
-  await click(".event-log-traffic-chip-local");
-  await move(850, 25);
-  await visible(".network-status-event-log .event-log-row");
-  await pause(1200);
-  await hold(34);
-  const apiOffset = await evaluate(`(() => {
-    const pane = document.querySelector(".network-status-body");
-    const row = [...pane.querySelectorAll(".event-log-name")].find(n => n.innerText.includes("/api/"));
-    return row && Math.max(0, row.getBoundingClientRect().top - pane.getBoundingClientRect().top - 45);
-  })()`);
-  if (apiOffset == null) {
-    throw new Error("No local API call found in the Network timeline");
+  const panel = ".network-status-panel";
+  await visible(`${panel} [data-health-tab="github"]`);
+  await visible(".network-status-log-path-text");
+  if (
+    !(await evaluate(
+      'document.querySelector(".network-status-log-path-text").innerText.startsWith("~/")',
+    ))
+  ) {
+    throw new Error("Serve with a private log directory under the demo home");
   }
-  await scroll(".network-status-body", apiOffset, 36);
-  await hold(36);
-  await click('[data-health-tab="kinds"]');
-  await visible(".network-status-body .event-log-table");
-  await hold(36);
+  // Keep the remote API filter. The default also includes Git sync.
+  const git = `${panel} .event-log-traffic-chip-git-sync[aria-pressed="true"]`;
+  if (await evaluate(`!!${element(git)}`)) {
+    await click(git);
+  }
   await click('[data-health-tab="timeline"]');
-  await visible(".network-status-event-log .event-log-row");
-  await hold(34);
+  await waitFor(
+    `[...document.querySelectorAll('.network-status-event-log .event-log-row[data-traffic="api"] .event-log-name')].some(row =>
+      row.textContent.startsWith("gh api ") && row.getBoundingClientRect().bottom < innerHeight
+    )`,
+    readyMs,
+  );
+  await pause(650);
+  await hold(100);
+  await click('[data-health-tab="github"]');
+  await visible(".network-status-gh-table");
+  await pause(650);
+  await hold(101);
 }
 
 async function pulls() {
@@ -206,16 +200,15 @@ async function pulls() {
   await visible(".github-pulls-row[data-number]");
   await click('[data-pulls-filter="all"]');
   await visible('[data-pulls-filter="all"][aria-selected="true"]');
-  await move(850, 25);
-  const distance = 2850;
+  const distance = 650;
   await waitFor(
     `document.querySelector("#preview-pane").scrollHeight > ${distance + height}`,
     readyMs,
   );
   await pause(1200);
-  await hold(18);
-  await scroll("#preview-pane", distance, 54);
-  await hold(18);
+  await hold(30);
+  await scroll("#preview-pane", distance, 90);
+  await hold(24);
 
   // Cut to stable URLs. List order changes as new PRs arrive in the demo cache.
   for (const [number, heading] of [
@@ -232,7 +225,7 @@ async function pulls() {
     await evaluate("document.fonts.ready.then(() => true)");
     if (number === 1353) {
       await pause(850);
-      await hold(30);
+      await hold(36);
     }
     await press("d", "KeyD", 68);
     // The first block can be a short changelog fragment. Wait for the document itself.
@@ -241,7 +234,7 @@ async function pulls() {
       readyMs,
     );
     await pause(650);
-    await hold(36);
+    await hold(45);
   }
 }
 
@@ -253,6 +246,8 @@ try {
     mobile: false,
   });
   await send("Page.navigate", { url: `${base}/view/` });
+  // On a cold start the server-rendered tree can arrive before the shell's CSS.
+  await waitFor('document.readyState === "complete"', readyMs);
   await visible("#tab-files .tree-item");
   await waitFor(
     '!!document.querySelector("#preview-pane:not([aria-busy]):not([data-preview-pending-claim]) [data-active-view=true]")',
@@ -261,7 +256,7 @@ try {
   await evaluate("document.fonts.ready.then(() => true)");
   await pause(650);
   await shoot();
-  console.log(`${scene} captured ${frame} frames at 24 fps in ${output}`);
+  console.log(`${scene} captured ${frame} frames at 30 fps in ${output}`);
 } finally {
   await browser.close();
 }

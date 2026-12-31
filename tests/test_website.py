@@ -2,43 +2,99 @@
 
 import re
 from hashlib import sha256
+from html.parser import HTMLParser
 from pathlib import Path
 from shutil import copytree
+from urllib.parse import unquote, urlsplit
 
 import pytest
 import yaml
 
+from metabrowser.kpress_adapter import render_kpress_view
 from website import build, film
+from website.manuals import MANUALS
+
+
+class Page(HTMLParser):
+    """Collect actual destinations, leaving escaped examples in manuals alone."""
+
+    def __init__(self, html: str) -> None:
+        super().__init__()
+        self.ids: set[str] = set()
+        self.urls: list[str] = []
+        self.headings: list[str] = []
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for key, value in attrs:
+            if value and key == "id":
+                self.ids.add(value)
+                if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+                    self.headings.append(value)
+            if value and key in ("href", "src", "data-video"):
+                if key != "href" or tag == "link":
+                    assert not urlsplit(value).netloc or "canonical" in dict(attrs).values()
+                self.urls.append(value)
+
+
+def check_pages(root: Path) -> None:
+    pages = {path: Page(path.read_text(encoding="utf-8")) for path in root.rglob("*.html")}
+    assert set(pages) == {root / "index.html", *(root / rel for rel in MANUALS.values())}
+    for path, page in pages.items():
+        for value in page.urls:
+            url = urlsplit(value)
+            if url.scheme or url.netloc:
+                continue
+            target = (path.parent / unquote(url.path)).resolve() if url.path else path
+            assert target.is_relative_to(root) and target.is_file(), (path, value)
+            if url.fragment and target in pages:
+                assert unquote(url.fragment) in pages[target].ids, (path, value)
+    # Check a real manual against the app's dynamic document, including
+    # links in its generated table of contents.
+    guide = "docs/guide-installation.md"
+    source = (build.ROOT / guide).read_bytes()
+    view = render_kpress_view(
+        source_text=source.decode(),
+        source_path=guide,
+        kind="markdown",
+        view="document",
+        ext=".md",
+        mtime_hash=sha256(source).hexdigest(),
+        size=len(source),
+    )
+    native = Page(view["html"])
+    published = pages[root / MANUALS[guide]]
+    assert native.headings and native.headings == published.headings
+    assert {url for url in native.urls if url.startswith("#")} <= set(published.urls)
 
 
 def test_offline_site_is_repeatable_and_self_contained(tmp_path: Path) -> None:
     first, second = tmp_path / "first", tmp_path / "second"
     build.build(first)
     build.build(second)
-    html = (first / "index.html").read_text(encoding="utf-8")
-    assert html == (second / "index.html").read_text(encoding="utf-8")
+    check_pages(first)
+    for path in first.rglob("*"):
+        if path.is_file():
+            assert path.read_bytes() == (second / path.relative_to(first)).read_bytes()
     assets = first / "assets"
     for path in assets.iterdir():
-        data = path.read_bytes()
-        assert sha256(data).hexdigest().startswith(path.stem.rsplit("-", 1)[1])
-        assert data == (second / "assets" / path.name).read_bytes()
-    for src in re.findall(r'\bsrc="([^"]+)"', html):
-        assert (first / src).is_file() and (first / src).parent == assets
-    for link in re.findall(r'href="(assets/[^"]+)"', html):
-        assert (first / link).is_file()
-    for link in re.findall(r'href="#([^"]+)"', html):
-        assert f'id="{link}"' in html
+        if path.is_file():
+            assert sha256(path.read_bytes()).hexdigest().startswith(path.stem.rsplit("-", 1)[1])
     css = next(assets.glob("*.css")).read_text(encoding="utf-8")
     urls = re.findall(r"""url\(["']?([^)"']+)""", css)
     assert urls
     for url in urls:
+        if url.startswith("data:"):
+            continue
         assert (assets / url).is_file() and (assets / url).parent == assets
 
 
 def test_staging_a_recording_requires_the_whole_set(tmp_path: Path) -> None:
     media = copytree(build.SITE / "posters", tmp_path / "media")
     output = tmp_path / "site"
-    build.build(output)
+    output.mkdir()
+    (output / "index.html").write_bytes(b"previous release")
     previous = (output / "index.html").read_bytes()
     files = set(output.rglob("*"))
     with pytest.raises(FileNotFoundError):

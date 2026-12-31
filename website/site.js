@@ -17,14 +17,18 @@
   const command = get(".command code", HTMLElement);
   const examples = get(".examples div", HTMLElement);
   const hint = get(".hint", HTMLElement);
+  get("#download", HTMLAnchorElement).onclick = () => {
+    get(".mac-guide", HTMLElement).hidden = false;
+  };
   examples.hidden = false;
   copy.hidden = false;
   let generation = 0;
   for (const button of examples.querySelectorAll("button")) {
     button.onclick = () => {
       generation++;
-      feedback.textContent = "Copy";
+      feedback.textContent = "Copy CLI";
       for (const other of examples.querySelectorAll("button")) {
+        other.classList.toggle("active", other === button);
         other.setAttribute("aria-pressed", String(other === button));
       }
       get("#target", HTMLElement).textContent = button.dataset.target ?? ".";
@@ -48,9 +52,9 @@
     }
     setTimeout(() => {
       if (generation === current) {
-        feedback.textContent = "Copy";
+        feedback.textContent = "Copy CLI";
       }
-    }, 1800);
+    }, 1500);
   };
 
   const screen = get("#screen", HTMLElement);
@@ -95,12 +99,13 @@
   /** @param {HTMLAnchorElement} active */
   function select(active) {
     for (const tab of tabs) {
+      tab.classList.toggle("active", tab === active);
       tab.setAttribute("aria-selected", String(tab === active));
       tab.tabIndex = tab === active ? 0 : -1;
     }
     screen.setAttribute("aria-labelledby", active.id);
     const caption = active.dataset.caption ?? "";
-    get("figcaption", HTMLElement).textContent = caption;
+    get(".caption", HTMLElement).textContent = caption;
     still.href = screenshot.href = image.src = active.href;
     image.alt = caption;
     still.hidden = false;
@@ -219,8 +224,10 @@
     sync();
   };
   function markLocation() {
-    for (const link of document.querySelectorAll("nav a")) {
-      if (link.getAttribute("href") === (location.hash || "#get-started")) {
+    for (const link of document.querySelectorAll(".site-bar nav a")) {
+      const current = link.getAttribute("href") === (location.hash || "#get-started");
+      link.classList.toggle("active", current);
+      if (current) {
         link.setAttribute("aria-current", "location");
       } else {
         link.removeAttribute("aria-current");

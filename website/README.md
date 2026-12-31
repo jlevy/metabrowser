@@ -9,8 +9,21 @@ Each demo key names a WebP still and a matching MP4.
 From the repository root, run `make website` and open `website/dist/index.html`. Set
 `WEBSITE_OUTPUT` to build into a different directory.
 For a preview with HTTP byte ranges, serve that directory on loopback.
-The [builder](build.py) compiles the app’s Public fontset and reads its theme tokens and
-icons directly from the app sources.
+The [builder](build.py) renders the homepage, [documentation index](../docs/README.md)
+and [installed manuals](../src/metabrowser/cli/help_topics.py) as KPress pages.
+The [inventory](manuals.py) maps each manual to a file in `docs/` under the output
+directory. A link to repository-only material opens GitHub.
+Build from the checkout with the locked dependencies.
+The reader needs only static files.
+
+Edit shared appearance in [the app stylesheet](../src/metabrowser/static/styles.css).
+The regions marked `standalone:start` include the theme and document rules.
+Those marked `standalone:controls` put native controls inside the site header or
+interactive example, where they take precedence over prose links.
+The app and static pages use the same Public font compiler and document options.
+Keep [site.css](site.css) for site layout.
+Run `node explorations/gui-demo/website/check.mjs http://127.0.0.1:PORT/` against the
+preview to compare tab geometry, colors, hover and focus with the app in Chrome.
 
 The checkout includes [posters](posters/). Without a local film set, each tab shows its
 still and the longer video link uses the
@@ -35,7 +48,10 @@ For example, serve a Flowmark checkout, then record its treemap from another ter
 For `pulls`, use the Metabrowser demo checkout with the All list and documentation for
 [#1353](https://github.com/jlevy/metabrowser/pull/1353) and
 [#974](https://github.com/jlevy/metabrowser/pull/974) in its demo cache.
-Enable **Work offline** before recording.
+Enable **Work offline** for that scene.
+For Network, use an online public checkout with a signed-in GitHub CLI. Refresh a public
+PR and inspect the GitHub API calls before recording.
+Check that no private activity appears in the log.
 
 ```shell
 uv run --frozen metab serve "$FLOWMARK" --no-open --port 4890
@@ -45,6 +61,11 @@ node explorations/gui-demo/website/capture.mjs treemap 4890 "$CAPTURES/treemap"
 To add a view, name its actions in the capture script, give it a time range and a poster
 time in the edit list, and add a caption to the Markdown.
 Pick a frame that explains the action even when motion is disabled.
+Move the pointer off controls before holds.
+Capture scrolls at the delivery frame rate.
+Treemap and Grouping redraw in one paint, so the editor dissolves between the settled
+states. The cuts also shorten waits and slow some gestures.
+Measure performance separately from the edited footage.
 Review the still and the whole recording for private paths, credentials, and errors.
 
 ## Make the edits

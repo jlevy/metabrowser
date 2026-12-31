@@ -4,28 +4,31 @@
 
 **Author:** Drafted with Codex for maintainer review
 
-**Status:** Draft (website epic `mb-nh92`, planning task `mb-zqpz`)
+**Status:** In progress (website epic `mb-nh92`, homepage `mb-qqoi`, manuals `mb-8b0z`)
 
 ## Overview
 
 Lead with speed at scale and the ability to follow many agents at work.
 Give visitors one link to see Metabrowser in action and try it on their own folder.
-Make the page feel like a document open in Metabrowser.
-Give one tabbed demo the most space and put the command above it.
+Publish a Metabrowser document with a short interactive example.
+Let readers start from the terminal or download the Mac app, then use the same manuals
+they can read offline with `metab docs`.
 
 ## Goals
 
 - Show a real task in each view, with just enough text to try it.
 - Let a maintainer edit one Markdown page or add a recording without touching the
   layout.
-- Share the app’s typography and colors.
+- Give the app and its static pages a single source for typography, control states,
+  document rendering, and reading width.
   Serve all assets from the site’s origin so a returning visitor can reuse unchanged
   files.
 
 ## Non-Goals
 
-Keep the manuals and plugin reference in the repository.
-The site needs no backend, account, file upload, or hosted Metabrowser session.
+Keep editing the manuals in the repository.
+The site needs no separate documentation tree, backend, account, file upload, or hosted
+Metabrowser session.
 
 ## Design
 
@@ -40,8 +43,9 @@ and baselines of the letters with the **M** and **B** inside the icon.
 Use the app’s compact tab labels, tracking, thin rule, and blue underline for both
 navigation rows. Keep **Get started**, **Features**, **Plugins**, **Docs**, and
 **GitHub** as real links.
+Keep **Docs** text-only.
 Use the app’s GitHub mark for the repository and its
-[Lucide glyphs](../../../design-system-icons.md) for documents and copying.
+[Lucide glyphs](../../../design-system-icons.md) for screenshots and copying.
 
 Start the document with this draft copy.
 
@@ -49,6 +53,7 @@ Start the document with this draft copy.
 
 > See what dozens or hundreds of agents are changing on local or remote filesystems.
 > Works offline. Fully extensible.
+> Built for people and agents.
 
 **This folder** · **CPython** · **Mathlib** ·
 [Install uv](../../../guide-installation.md#install-uv)
@@ -57,7 +62,8 @@ Start the document with this draft copy.
 uvx metabrowser@latest serve .
 ```
 
-Keep one selectable command at `#get-started` with a quiet **Copy** action.
+Give both starting paths space above the gallery.
+The CLI path has one selectable command at `#get-started` and a **Copy CLI** action.
 Default to **This folder**. For **CPython** or **Mathlib**, replace `.` with the
 [CPython](https://github.com/python/cpython) or
 [Mathlib](https://github.com/leanprover-community/mathlib4) repository URL. Keep these
@@ -67,6 +73,15 @@ Mention that
 [Git clones the repository on first use](../../../reference-plugin-github.md#large-repositories)
 and suggest a filename to try with
 [Quick Search](../../../reference-files.md#quick-search).
+
+**Download for Mac** links to a published disk image for Apple silicon.
+Give the OS requirement, release status, and
+[setup steps](../../../guide-installation.md#the-macos-app) beside the download.
+On download show how to verify the image, install the CLI, and have the app discover it.
+Check first launch on a Mac without `metab`, with an older CLI, and with a compatible
+one. Verify the public release actually has the
+[guided setup](../../../../apps/macos/Sources/Metabrowser/SetupGuideView.swift) before
+relying on it. Keep the website instructions available to earlier builds.
 
 Use one compact frame for the [feature tabs](../../../../website/index.md).
 Start on the repository overview.
@@ -85,7 +100,9 @@ Time the first visible diff line on the same PR, then open it offline.
 For customization, show a plugin that turns a project’s files into a browsable view with
 the same navigation and CLI access as a built-in view.
 
-Keep **Features** (`#features`) short.
+Give **Features** (`#features`) one short example per task.
+Cover navigating code and math, following agent sessions, reading cached PRs and stacks,
+rendering documents, inspecting GitHub calls, and using the CLI from an agent.
 Link to [active sessions](../../../reference-plugin-agents.md#browsing-agent-history),
 [remote browsing](../../../reference-files.md#browsing-a-remote-host),
 [agent commands](../../../guide-working-with-agents.md), and the
@@ -113,20 +130,53 @@ Show the whole video and offer full-size stills for small details.
 
 ## Build and Delivery
 
-### Markdown and KPress
+### One publisher for the homepage and manuals
 
 The
 [KPress Pages workflow](https://github.com/jlevy/kpress/blob/0b58aa4aa2b0f735282f7c3f3b0d50bb4f281cbd/.github/workflows/pages.yml)
 publishes the directory its
 [homepage builder](https://github.com/jlevy/kpress/blob/0b58aa4aa2b0f735282f7c3f3b0d50bb4f281cbd/examples/modules/build.py)
-produces. Borrow its small template and versioned assets.
-Omit the document chooser, source views, settings, and table of contents.
+produces. Reuse the same separation of build and hosting.
+The app reads a file on demand.
+The website knows the complete set at build time.
+Use the same renderer and controls in both places and change how they get their data.
 
 - [The page](../../../../website/index.md) owns the copy, examples, tab order, and
   captions. A demo’s key names its WebP and MP4.
-- [The build](../../../../website/build.py) uses the [locked](../../../../uv.lock)
-  KPress `render_fragment` in sanitized mode, a small template, and digest-named local
-  files. Publish only `website/dist/`. Exclude the site from Python distributions.
+- [The inventory](../../../../website/manuals.py) maps
+  [the docs index](../../../README.md) to `/docs/` and each
+  [CLI topic](../../../../src/metabrowser/cli/help_topics.py) to `/docs/<topic>.html`.
+  Read those files in place.
+  This gives the CLI, app and site the same Markdown without mirroring a directory or
+  following symlinks into a deploy.
+- [The build](../../../../website/build.py) passes sanitized Markdown to the
+  [locked](../../../../uv.lock) KPress `render_page`. The app’s `render_view` uses the
+  same fragment renderer.
+  Share [document options](../../../../src/metabrowser/kpress_adapter.py) for the title,
+  heading depth, table of contents, and diagram policy.
+  Keep the complete KPress page, including its icon sprites, code controls, print rules,
+  and heading targets.
+  Only the homepage needs a gallery or playback script.
+- Give KPress a [shared header](../../../../website/header.html) and a footer.
+  Insert the trusted [demo controls](../../../../website/template.html) at the named
+  slot after sanitizing the Markdown.
+  Keep the homepage free of reader settings and a table of contents.
+  Long guides retain their outline and in-page navigation.
+- Resolve authored links against the original document with
+  [the app’s path resolver](../../../../src/metabrowser/embedded_resources.py).
+  Map published manuals to local links, preserve queries and fragments, and send
+  repository-only references to GitHub.
+  Copy only approved local images.
+  Check the links in the final HTML, including those in a fresh build without the app
+  running.
+- Merge the requested asset manifests and use `materialize_package_assets` to preserve
+  relative imports under one
+  [content stamp](../../../../src/metabrowser/asset_stamps.py).
+  Load math or diagram assets only for documents that use them.
+  Before adding a manual with Mermaid fences, share the app’s
+  [diagram loader](../../../../src/metabrowser/builtin_plugins/markdown/diagrams.js) and
+  verify the vendored modules work from a static host.
+  Publish only `website/dist/`. Exclude the site from Python distributions.
 - Run `make website` for the checked-in screenshots and existing README demo link.
   Pass `WEBSITE_MEDIA` to build with a complete local set of clips, posters, and the
   full walkthrough. See [the build instructions](../../../../website/README.md).
@@ -143,18 +193,32 @@ Keep the reviewed `FontsetManifest`, original WOFF2 files, provenance, and licen
 notices under `website/fonts/`. Verify the source digest, face coverage, file sizes, and
 hashes. Publish the notices.
 
-Pass the manifest to
-[`compile_fontset_base_css`](../../../../src/metabrowser/fonts/css.py) with
-`face_src_fn` returning local, digest-named URLs.
+Pass the manifest to [`compile_fontset_css`](../../../../src/metabrowser/fonts/css.py)
+with `face_src_fn` returning local, digest-named URLs.
 This preserves the app’s font roles, numeral overrides, weights, and optical adjustments
 without relying on a developer’s cache or contacting Google at page load.
 
-Share the light and dark declarations for `--bg`, `--text`, `--muted`, `--border`,
-`--link`, and `--code-bg` from
-[the app stylesheet](../../../../src/metabrowser/static/styles.css).
-Keep the `--kpress-doc-*` mapping on `.kpress`. Extract only the declarations and
-heading rules both consumers need.
-Keep the app’s loading path intact and its shell CSS out of the page.
+### Control and document parity
+
+Use [the app stylesheet](../../../../src/metabrowser/static/styles.css) as the source.
+Mark the shared regions there so the app still loads one file.
+The [static build](../../../../website/visuals.py) includes those regions, binds the
+KPress theme attribute to the same dark palette, and scopes controls above the prose
+link rules.
+Reserve [site CSS](../../../../website/site.css) for placement, the wordmark,
+responsive wrapping, and media framing.
+
+| Surface | Shared owner | Check in the browser |
+| --- | --- | --- |
+| Wordmark and Home | App header path | Align capitals with the icon and show the framed hover surface without shifting it. |
+| Navigation, CLI targets, gallery | Tab bar and tab button | Keep the standard row height. Compare idle, hover, selected and keyboard focus against an app tab in both themes. |
+| Selection | Active tab rule | Use its ink and underline. Never stretch a tab to the height of an enclosing header or substitute the link color. |
+| Copy, download, playback | Button family | Check the border, ink and focus ring. A button never gets a prose link underline. |
+| Reading | Public headings, body, mono and the KPress bridge | Compare line lengths, tables, headings, outline targets and code in the same manual in the app and on the site. |
+
+Keep app-only services out of the static runtime.
+A page reload, a direct link into a guide, or the back button must work on a plain file
+server with no calls to `/api`, `/raw`, or `/kpress-static`.
 
 ### Recordings and screenshots
 
@@ -172,7 +236,17 @@ Select the poster by time in the edit, away from transitions and loading states.
 | Pull requests | Scroll a large list, open two PRs, and show the rendered descriptions. |
 | Quick Search | Jump to a file and a PR. |
 | Grouping | Group the Files pane by age or type. |
-| Network | Inspect API calls and timing in the Network panel. |
+| Network | Inspect actual GitHub API requests made through `gh`, including response codes and timing. Verify remote activity is visible in the poster. |
+
+Record scroll positions at the delivery frame rate.
+Park the pointer away from hover targets before a hold.
+For an animated control, capture intermediate states through settling.
+A pause followed by a still discards the entire transition.
+The treemap changes its layout in one paint.
+Use a brief editorial dissolve between the two real layouts and leave time to compare
+them. Review the loop seam and the walkthrough cuts for incidental tooltips, loading
+flashes, and repeated moving frames.
+Use separate unedited runs for timing claims.
 
 Cut a roughly 70-second walkthrough from these scenes with additional footage of Pulse,
 the commit graph, and guided review.
@@ -242,9 +316,12 @@ If an older tab requests a retired clip, keep the caption and offer to reload th
 
 ## Implementation Plan
 
-- [ ] Build the page, share the design tokens and Public fontset, and stage reviewed
-  media.
-- [ ] Add playback and offline checks to the repository gates.
+- [x] Build the Markdown homepage and gallery with a repeatable capture and edit list.
+- [x] Share document options, Public typography, native controls, and the manual
+  inventory.
+- [ ] Verify document and interaction parity, real media playback, and a clean offline
+  build.
+- [ ] Publish the approved film set and verify the Mac setup path against the release.
 - [ ] Verify one complete preview on Render before a separate domain cutover.
 
 ## Testing and Rollout

@@ -864,11 +864,16 @@ def compile_fontset_css(
     manifest: FontsetManifest | None,
     *,
     base_url: str = "",
+    face_src_fn: FaceSrcFn | None = None,
+    root_selector: str | None = None,
 ) -> str:
-    """Compile *fontset* (and optional *manifest*) into Metabrowser's full CSS stylesheet."""
+    """Compile the shell and document styles for a switchable or fixed fontset.
 
-    src_fn = _blob_url_src_fn(base_url)
-    sel = f'html[data-app-font="{fontset.id}"]'
+    Static pages supply local face URLs and bind their single fontset to the root.
+    """
+
+    src_fn = face_src_fn or _blob_url_src_fn(base_url)
+    sel = root_selector or f'html[data-app-font="{fontset.id}"]'
     base = _compile_fontset_base(
         fontset,
         manifest,

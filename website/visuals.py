@@ -4,20 +4,6 @@ import re
 from pathlib import Path
 from urllib.parse import unquote
 
-_COLORS = ("bg", "text", "border", "link", "code-bg", "muted", "sidebar-bg")
-_SHARED = (
-    "tab-active-color",
-    "tab-active-border-width",
-    "ui-small-font-size",
-    "label-caps-scale",
-    "weight-bold",
-    "label-letter-spacing",
-    "label-font-weight",
-    "label-font-size",
-    "file-tab-padding-x",
-    "section-bar-height",
-)
-
 
 def _one(pattern: str, source: str, name: str) -> str:
     matches = re.findall(pattern, source, re.MULTILINE)
@@ -26,22 +12,35 @@ def _one(pattern: str, source: str, name: str) -> str:
     return matches[0]
 
 
+def _regions(stylesheet: Path) -> str:
+    """The shell consumes these regions in place. Static pages omit the rest."""
+    css = stylesheet.read_text(encoding="utf-8")
+    sections = css.split("/* standalone:")
+    if len(sections) == 1 or len(sections) % 2 == 0:
+        raise ValueError(f"Unbalanced standalone regions in {stylesheet.name}")
+    fragments: list[str] = []
+    for section, closing in zip(sections[1::2], sections[2::2], strict=True):
+        mode, _, block = section.partition(" */")
+        if mode not in ("start", "controls") or not closing.startswith("end */"):
+            raise ValueError(f"Invalid standalone region in {stylesheet.name}")
+        if mode == "controls":
+            # KPress prose styles all links. A control inside a document
+            # must keep the chrome's own ink, hover and focus rules.
+            block = f":root :is(.site-bar, .gallery, .quick-start) {{\n{block}\n}}"
+        fragments.append(block)
+    return re.sub(r"/\*.*?\*/", "", "\n".join(fragments), flags=re.DOTALL)
+
+
 def theme(package: Path) -> str:
-    """Load before the compiled Public fontset, which overrides the base font metrics."""
-    css = (package / "static/styles.css").read_text(encoding="utf-8")
-    css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
-    light = "\n".join(re.findall(r"^:root\s*\{([^{}]*)\}", css, re.MULTILINE))
-    dark = _one(r'^\[data-theme="dark"\]\s*\{([^{}]*)\}', css, "dark theme")
-
-    def token(block: str, name: str) -> str:
-        return _one(rf"^\s*--{name}:\s*([^;]+);", block, f"--{name}").strip()
-
-    lines = [":root {", "  color-scheme: light dark;"]
-    for name in _COLORS:
-        lines.append(f"  --{name}: light-dark({token(light, name)}, {token(dark, name)});")
-    for name in _SHARED:
-        lines.append(f"  --{name}: {token(light, name)};")
-    return "\n".join([*lines, "}", ""])
+    rules = _regions(package / "static/styles.css")
+    # KPress resolves the system theme before first paint. Bind it to the
+    # app's dark palette, including every alias used by a control state.
+    rules = rules.replace('[data-theme="dark"]', '[data-kpress-resolved-theme="dark"]')
+    # In a standalone page KPress owns the document host, including the
+    # desktop outline on the right and the narrow-screen drawer.
+    reader = _regions(package / "builtin_plugins/markdown/markdown.css")
+    reader = reader.replace(".metabrowser-markdown-document", ".kpress-page-main")
+    return rules + "\n@media screen {\n" + reader + "\n}\n"
 
 
 def _glyphs(source: str, table: str, names: tuple[str, ...]) -> dict[str, str]:
@@ -63,7 +62,7 @@ def icons(package: Path) -> dict[str, str]:
     stroke = _one(r"^\s*var S =\s*'([^']+)';", registry, "S")
     attrs = _one(r"^\s*var SA = \x60([^\x60]+)\x60;", registry, "SA")
     attrs = attrs.replace("${S}", stroke)
-    result = _glyphs(registry, "ICONS", ("copy", "doc"))
+    result = _glyphs(registry, "ICONS", ("copy",))
     result.update(_glyphs(sdk, "destinationGlyphs", ("github", "arrowRight")))
     css = (package / "static/styles.css").read_text(encoding="utf-8")
     mask = _one(

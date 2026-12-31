@@ -16,7 +16,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 FPS = 30
-CAPTURE_FPS = 24
 type Cut = tuple[str, float, float] | tuple[str, float, float, float]
 
 SOURCES: dict[str, str] = {
@@ -28,18 +27,31 @@ SOURCES: dict[str, str] = {
 # Each cut gives the source, in and out times and optional playback speed.
 # The poster time is relative to the finished clip.
 FILMS: dict[str, tuple[float, list[Cut]]] = {
-    "overview": (4.45, [("hero", 2.7, 8.5)]),
-    "treemap": (4.9, [("treemap", 0, 185 / 24)]),
+    "overview": (6.6, [("hero", 2.95, 8.4, 0.75)]),
+    # Return to the first layout through the same dissolve at the loop seam.
+    "treemap": (4.9, [("treemap", 0, 6.7), ("treemap", 0, 0.3)]),
     "documents": (4.25, [("document", 0, 8)]),
-    "pulls": (5.5, [("pulls", 0, 8)]),
-    "search": (1.6, [("hero", 18.75, 22.25), ("hero", 40.55, 44.65)]),
-    "grouping": (5.5, [("grouping", 0, 195 / 24)]),
-    "network": (4.4, [("network", 0, 156 / 24)]),
+    "pulls": (6.5, [("pulls", 0, 9)]),
+    # Start each search in the palette. Cut straight to the settled result,
+    # skipping the background view change while the palette is still open.
+    "search": (
+        2.05,
+        [
+            ("hero", 19.1, 20.71, 0.7),
+            ("hero", 21.65, 22.21, 0.35),
+            ("hero", 41.05, 42.17, 0.7),
+            ("hero", 43.15, 43.95, 0.5),
+        ],
+    ),
+    "grouping": (5.5, [("grouping", 0, 9)]),
+    "network": (4.4, [("network", 0, 7.5)]),
 }
 EXTRAS: dict[str, list[Cut]] = {
-    "pulse": [("pulse", 2.2, 11.05, 1.35)],
-    "commits": [("hero", 12.95, 18.85)],
-    "review": [("review", 12.1, 20.9, 1.25)],
+    "pulse": [("pulse", 2.6, 6.9), ("pulse", 7.2, 10.7)],
+    # The quick take crosses the treemap and commit rows, flashing both
+    # tooltips. The history take opens Git directly and scrolls the split diff.
+    "commits": [("pulse", 14.55, 15.75), ("pulse", 16.65, 20.35)],
+    "review": [("review", 12.5, 14.1), ("review", 15.1, 17.0), ("review", 17.45, 19.85)],
 }
 ORDER: tuple[str, ...] = (
     "overview",
@@ -84,14 +96,21 @@ def frames(masters: Path, captures: Path, cuts: list[Cut]) -> list[Path]:
         else:
             directory = captures / source
             result.extend(
-                directory / f"{int((start + i * rate / FPS) * CAPTURE_FPS):04d}.png"
-                for i in range(count)
+                directory / f"{round(start * FPS + i * rate):04d}.png" for i in range(count)
             )
     return result
 
 
 def encode(paths: list[Path], video: Path) -> None:
     # The direct app captures are all 2400×1640.
+    # The app redraws the map and regroups the tree in one paint. Mix a few
+    # successive stills to dissolve only the changed pixels. Stop before the
+    # grouping scroll so each moving row stays sharp.
+    filters = ["scale=1600:1094:flags=lanczos:out_range=tv", "setsar=1"]
+    if video.stem == "treemap":
+        filters.append("tmix=frames=9")
+    elif video.stem == "grouping":
+        filters.append("tmix=frames=6:enable='lt(t,6)'")
     codec = {".jpg": "mjpeg", ".png": "png"}[paths[0].suffix]
     if any(path.suffix != paths[0].suffix or not path.is_file() for path in paths):
         raise ValueError(f"Missing or mixed frame formats for {video.name}")
@@ -111,7 +130,7 @@ def encode(paths: list[Path], video: Path) -> None:
         "-i",
         "-",
         "-vf",
-        "scale=1600:1094:flags=lanczos:out_range=tv,setsar=1",
+        ",".join(filters),
         "-an",
         "-c:v",
         "libx264",
