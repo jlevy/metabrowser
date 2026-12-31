@@ -369,7 +369,7 @@ stream).
     for very long histories.
   - **Surface retention:** Integrates cleanly with `MetabrowserSurfaceStore`
     (`suspend()`/`resume()`/`dispose()`) from
-    [Phase 2 surface retention architecture](plan-2026-12-29-phase2-surface-retention-architecture.md)
+    [Phase 2 surface retention architecture](../done/plan-2026-12-29-phase2-surface-retention-architecture.md)
     so switching tabs and returning never replays cold fetches or leaks watchers.
 
 ### 2. Live Telemetry, Stats Rollups, and Agents Home Overview
@@ -598,7 +598,7 @@ the constants they justify:
 
 - [Preserved December 2026 live-agents reference implementation (#1347, do not merge)](https://github.com/jlevy/metabrowser/pull/1347)
 - [Operational views of Claude Code, Codex, and Gemini](plan-2026-11-19-agent-operations-views.md)
-- [Phase 2 surface retention architecture](plan-2026-12-29-phase2-surface-retention-architecture.md)
+- [Phase 2 surface retention architecture](../done/plan-2026-12-29-phase2-surface-retention-architecture.md)
 - [Cache format isolation and seamless refetch](plan-2026-12-25-cache-format-isolation-and-seamless-refetch.md)
 - [Agents plugin architecture](../../architecture/arch-plugin-agents.md)
 - [Live delivery, watches, and recovery](../../architecture/arch-live-delivery.md)
