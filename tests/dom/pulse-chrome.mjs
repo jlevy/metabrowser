@@ -603,12 +603,12 @@ try {
   );
   await reach("interact", `document.querySelectorAll(".pulse-commit-bar-slot").length > 0`);
 
-  // Shell Refresh (`1`): preserves decoded release avatar `<img>` identity!
+  // Shell Refresh (via `#nav-refresh` inside Cloud Status popover): preserves decoded release avatar `<img>` identity!
   await d.evaluate(`(() => {
     window.__pulseRelImgBefore = document.querySelector(".folder-pulse-releases img");
   })()`);
   const pulseCallsBefore = recordedUrls.filter((u) => u.includes("/api/git/pulse?")).length;
-  await press("1");
+  await d.evaluate(`document.getElementById("nav-refresh")?.click()`);
   await reach(
     "interact",
     `(() => {

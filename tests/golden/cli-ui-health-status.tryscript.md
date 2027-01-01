@@ -892,7 +892,8 @@ $ node tests/dom/health-status-session.js
         ],
         "statusGroupChildren": [
           "file-header-badge-slot network-status-badge-slot",
-          "network-status-offline-host"
+          "network-status-offline-host",
+          "btn nav-refresh network-status-refresh-btn"
         ]
       },
       "legendOnline": {

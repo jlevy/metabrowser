@@ -534,14 +534,18 @@ try {
   );
   assertChromeStable("zero-open Files -> Issues", t10, { checkRefreshing: true });
 
-  // A6 regression: clicking #nav-refresh once on unfiltered /issues sends strictly 1 POST
-  // (run at the end of Part 1 so hidden-tab refresh waves cannot affect cached-revisit checks).
+  // A6 regression: clicking #nav-refresh once inside Cloud Status popover on unfiltered
+  // /issues sends strictly 1 POST (run at the end of Part 1 so hidden-tab refresh waves
+  // cannot affect cached-revisit checks).
+  await browser.evaluate(`window.__clickVisible('#nav-network-btn', 'open cloud status popover')`);
+  await browser.waitFor(`document.getElementById("network-status-panel")?.hidden === false`, 5000);
   await browser.evaluate(`window.__net.length = 0`);
   await browser.evaluate(`window.__clickVisible('#nav-refresh', 'nav refresh on /issues')`);
   await browser.waitFor(
     `window.__net.some((f) => f.method === "POST" && f.url.startsWith("/api/plugin/github/issues-refresh")) && document.getElementById("nav-refresh")?.dataset.refreshing !== "true"`,
     10000,
   );
+  await browser.evaluate(`document.getElementById("nav-network-btn")?.click()`);
   await new Promise((r) => setTimeout(r, 250));
   const navRefreshPosts = await browser.evaluate(
     `window.__net.filter((f) => f.method === "POST" && f.url.startsWith("/api/plugin/github/issues-refresh"))`,

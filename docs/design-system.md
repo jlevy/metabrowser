@@ -2095,26 +2095,24 @@ the control does, not from where the answer comes from:
   instead. Such a sentence is a reader message’s one remedy, and
   [Reader Messages](design-system-messages.md#what-a-message-contains) holds the rest of
   it: one statement, at most one remedy, no internals.
-- **The same widget for the same word.** A `.btn` in a toolbar or after a notice’s
-  sentence; a [text action](#control-families) in a line of chrome among links, as a
-  pull request’s Retry or Fetch ends its status line; and an
-  [icon button](#every-icon-only-control-is-the-same-control) in the navigation’s
-  header, where the right-aligned icon trio places Info (`#root-details`), Refresh
-  (`#nav-refresh`), and the Metabrowser menu gear (`#settings-control`) in that order at
-  the right edge of the header (while the **Cloud Status** meter and cloud
-  `#nav-network-btn` sit immediately to the right of the root name), with Refresh drawn
-  as a circular arrow named Refresh.
-  The server writes it into the page, glyph and all, so nothing in the header appears or
-  moves after the first paint.
+- **The same widget for the same word.** A `.btn` in a toolbar, inside the **Cloud
+  Status** popover (`#nav-refresh` immediately right of **Work offline**, carrying its
+  circular arrow glyph beside its label), or after a notice’s sentence; and a
+  [text action](#control-families) in a line of chrome among links, as a pull request’s
+  Retry or Fetch ends its status line.
+  In the navigation’s header, Info (`#root-details`) sits immediately right of the root
+  name so it clearly describes the served checkout or folder, while the **Cloud Status**
+  meter and cloud (`#nav-network-btn`) and the Metabrowser menu gear
+  (`#settings-control`) sit right-aligned in that order at the right edge of the header.
   While a refresh is running, the button stays in place with `aria-disabled` and a
   spinner in the glyph’s slot.
   A quick press shows the spinner briefly, including when the data was already fresh.
-- **One Refresh for the page.** The Refresh at the top of the navigation refreshes
-  everything the page holds that can be read again, each part through the path it
-  already had: the mirror’s or origin’s fetch, the pull request or Stack Overview in the
-  main pane, the Files tree with the file or folder the pane shows, the Pulls list, the
-  Commits history, which follows the revision the server serves, and the branch and tag
-  chooser’s list while it is open.
+- **One Refresh for the page.** The Refresh inside the **Cloud Status** popover
+  refreshes everything the page holds that can be read again, each part through the path
+  it already had: the mirror’s or origin’s fetch, the pull request or Stack Overview in
+  the main pane, the Files tree with the file or folder the pane shows, the Pulls list,
+  the Commits history, which follows the revision the server serves, and the branch and
+  tag chooser’s list while it is open.
   A checkout’s working tree has no fetch its page waits for, so there the origin is
   fetched last, in the background, after the disk and the history are read again
   ([The Ref Selector](#the-ref-selector)). It refreshes what is on screen first, the tab
@@ -3013,11 +3011,11 @@ navigation’s text size and spacing, keeps pull request counts, freshness, and 
 place, announces state changes politely, and restores focus cleanly when its action
 retires. Content advisories keep the bordered notice beside the affected text or object.
 
-**Cloud Status control and popover.** The shell header places `#nav-network-btn`
-(`static/health-status.js`, loaded on demand in `shell-tools`) immediately to the right
-of the root Home link, and right-aligns Info (`#root-details`), Refresh
-(`#nav-refresh`), and the Metabrowser menu gear (`#settings-control`) in that order at
-the right edge of the navigation column.
+**Cloud Status control and popover.** The shell header places Info (`#root-details`)
+immediately to the right of the root Home link so it clearly refers to the served
+checkout or folder, and right-aligns `#nav-network-btn` (`static/health-status.js`,
+loaded on demand in `shell-tools`) immediately to the left of the Metabrowser menu gear
+(`#settings-control`) at the right edge of the navigation column.
 Inside `#nav-network-btn`, a calm MenuMeters-style completed-history thumbnail
 (`HEADER_BAR_COUNT` stacked micro-bars with no live slot or pulsing chrome, fading each
 newly completed bar in whole at rollover, `static/health-status.js`) sits immediately to
@@ -3074,17 +3072,19 @@ nearly full viewport height consistently across all tabs, pairing a square, fixe
 status badge (`.network-status-badge` inside `.file-header-badge-slot` sized with
 `.file-header-badge-sizer` across every compact label in `NETWORK_STATUS_BADGE_LABELS`:
 `Online`, `Degraded`, `Offline`, `No server`, `Reconnecting`, using `--radius-chrome`),
-the interactive **Work offline** toggle beside it on the left, and the fixed-width
-square active/idle status badge (`.network-status-inflight`, `--radius-chrome`) in the
-upper right on the same top line so clicking **Work offline** or changing task counts
-never shifts adjacent controls (hiding the redundant `.network-status-summary` line
-while healthy `"online"` and surfacing it only for non-online diagnostics), a unified
-interactive top category chooser directly above the bars
-([Color Swatches](#color-swatches): toggleable `API`, `Git Sync`, and `Local` buttons —
-defaulting to `API` + `Git Sync` active with `Local` off, never allowing zero active
-categories, and immediately updating the popover chart, rolling counts, and every Event
-Log tab together — beside the passive `Errors` indicator, with `API` and `Git Sync`
-showing paused state while offline), a full-width 24-bar activity meter
+the interactive **Work offline** toggle and the page’s **Refresh** button
+(`#nav-refresh`, wired by `static/refresh-plan.js` with a fixed-slot icon and spinner
+that never shifts neighboring controls) immediately to its right on the left, and the
+fixed-width square active/idle status badge (`.network-status-inflight`,
+`--radius-chrome`) in the upper right on the same top line so clicking **Work offline**
+or changing task counts never shifts adjacent controls (hiding the redundant
+`.network-status-summary` line while healthy `"online"` and surfacing it only for
+non-online diagnostics), a unified interactive top category chooser directly above the
+bars ([Color Swatches](#color-swatches): toggleable `API`, `Git Sync`, and `Local`
+buttons — defaulting to `API` + `Git Sync` active with `Local` off, never allowing zero
+active categories, and immediately updating the popover chart, rolling counts, and every
+Event Log tab together — beside the passive `Errors` indicator, with `API` and
+`Git Sync` showing paused state while offline), a full-width 24-bar activity meter
 (`POPOVER_BAR_COUNT`, configured via `ACTIVITY_BUCKET_S`: 23 gliding completed history
 bars sorted in canonical bottom-to-top category order (`Git Sync`, `API`, `Errors`,
 `Local`, anchoring heavier/darker remote and error slices at the bottom with lighter

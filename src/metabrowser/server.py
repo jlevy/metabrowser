@@ -282,7 +282,7 @@ from metabrowser.settings import (
     blocks_remote_images,
     client_settings_dict,
 )
-from metabrowser.shell_glyphs import CLOUD_SVG, REFRESH_SVG
+from metabrowser.shell_glyphs import CLOUD_SVG
 from metabrowser.source import (
     ContentRef,
     SourceSession,
@@ -2242,24 +2242,12 @@ async def index(
         if issues_tab
         else ""
     )
-    # The navigation's one Refresh, on the right side of the navigation header between
-    # Root details (`#root-details`) and the Metabrowser menu (`#settings-control`), an
-    # icon button on every page and under every tab. It is here, glyph and all, from the
-    # first paint (shell_glyphs.py), so nothing in the header appears or moves after it.
-    # A press refreshes what the page shows, the parts on screen first
-    # (static/refresh-plan.js, which wires it once `shell-tools` loads).
-    # Its cost is page bytes, not a request. With the original button and
-    # refresh-plan.js's entry in the `shell-tools` bundle, a folder's page grew from 67,950
-    # to 68,402 bytes, and from 17,772 to 17,881 as sent compressed, against main at
-    # a96ac3304, measured 2026-11-25 with `render_shells` and `sent_body_bytes` in
-    # devtools/check_startup_scripts.py (the served root's temporary name moves the sent
-    # size by a few bytes from run to run).
-    nav_refresh = (
-        '\n        <button class="icon-btn nav-refresh" id="nav-refresh" type="button"'
-        f' aria-label="Refresh" data-tip-text="Refresh">{REFRESH_SVG}'
-        '<span class="spinner spinner-sm nav-refresh-spinner" aria-hidden="true"></span>'
-        "</button>"
-    )
+    # The navigation's Cloud Status control, on the right side of the navigation header
+    # immediately left of the Metabrowser menu gear (`#settings-control`). It is here,
+    # meter slots and glyph alike, from the first paint (shell_glyphs.py), so nothing in
+    # the header appears or moves after it. Its popover (`#network-status-panel`, built
+    # by static/health-status.js in `shell-tools`) hosts both **Work offline** and the
+    # page's Refresh button (`#nav-refresh`, wired by static/refresh-plan.js).
     nav_network_bars = '<span class="nav-network-bar"></span>' * 8
     nav_network = (
         '\n        <button type="button" class="icon-btn nav-network-btn" id="nav-network-btn"'
@@ -2610,6 +2598,12 @@ async def index(
             {"src": nav_collapse_url},
             {"src": _static_asset_url("scrollbar-hover.js")},
             {"src": fontset_switch_url},
+            # Network health status, activity meter, and live event-log popover (which
+            # mounts `#nav-refresh` immediately right of Work offline before refresh-plan
+            # and shell-keymap bind to it).
+            {"src": _static_asset_url("health-status.js")},
+            # The navigation's Refresh: mounts as it evaluates, on `#nav-refresh`.
+            {"src": _static_asset_url("refresh-plan.js"), "provides": "MetabrowserRefreshPlan"},
             {"src": shell_keymap_url},
             {"src": plugin_shortcuts_url},
             {"src": tree_keyboard_navigation_url},
@@ -2618,10 +2612,6 @@ async def index(
             {"src": git_history_window_url},
             {"src": git_panel_url},
             {"src": _static_asset_url("page-labels.js")},
-            # Network health status, activity meter, and live event-log popover.
-            {"src": _static_asset_url("health-status.js")},
-            # The navigation's Refresh: mounts as it evaluates, on the button the server drew.
-            {"src": _static_asset_url("refresh-plan.js"), "provides": "MetabrowserRefreshPlan"},
             # Only a shell that drew the Pulls or Issues tab loads its deferred host.
             *([{"src": _static_asset_url("pulls-nav.js")}] if pulls_tab else []),
             *([{"src": _static_asset_url("issues-nav.js")}] if issues_tab else []),
@@ -2998,7 +2988,7 @@ async def index(
                 aria-label="{root_kind_tip}">{root_kind_svg}</span>
           <span class="header-home-name" id="header-home-name">{initial_path}</span>
         </a>
-        <span id="header-home-label" hidden>Home:</span>{nav_network}
+        <span id="header-home-label" hidden>Home:</span>
         <div id="root-details" class="root-details"{root_repository_attr}>
           <button type="button" class="icon-btn root-details-trigger disclosure-toggle"
                   aria-expanded="false" aria-controls="root-details-panel"
@@ -3017,13 +3007,13 @@ async def index(
             {root_repository_links}
             <div class="root-details-status" role="status"></div>
           </div>
-        </div>{nav_refresh}
-        <!-- The Metabrowser menu trigger. The right-aligned icon trio sits on the
-             far right in `[i] [refresh] [gear]` order, while the compact meter and
-             cloud status stay immediately right of the root name. `#settings-menu`
-             is body-portaled under `#settings-btn` so narrow sidebars never clip it
-             and wide sidebars never detach it from the gear. app.js
-             (initSettingsControl) fills the icon segments and wires
+        </div>{nav_network}
+        <!-- The Metabrowser menu trigger. The right-aligned control cluster sits on
+             the far right in `[meter+cloud] [gear]` order, while Info (`[i]`) stays
+             immediately right of the root name so it clearly describes the root
+             checkout or folder. `#settings-menu` is body-portaled under `#settings-btn`
+             so narrow sidebars never clip it and wide sidebars never detach it from
+             the gear. app.js (initSettingsControl) fills the icon segments and wires
              open/positioning/select + the dropdown. -->
         <div class="settings-toggle" id="settings-control" aria-expanded="false">
           <button class="icon-btn settings-btn" id="settings-btn" type="button"
