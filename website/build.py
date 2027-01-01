@@ -34,6 +34,7 @@ from metabrowser.settings import DOC_MAX_CHARS_DEFAULT
 from metabrowser.table_breaks import insert_table_cell_breaks
 from website import visuals
 from website.manuals import (
+    MANUAL_DESCRIPTIONS,
     MANUALS,
     REPO,
     quick_start,
@@ -58,7 +59,7 @@ def asset(output: Path, name: str, data: bytes) -> str:
     return relative
 
 
-def fonts(output: Path) -> str:
+def _compile_fonts(output: Path) -> tuple[str, dict[tuple[str, int | None, str], str]]:
     directory = SITE / "fonts"
     fontset = load_builtin_fontset("public")
     manifest = parse_manifest_bytes((directory / "public.yml").read_bytes(), "public")
@@ -79,13 +80,23 @@ def fonts(output: Path) -> str:
     if supplied != expected or len(manifest.faces) != len(supplied):
         raise ValueError("Incomplete or duplicate Public font faces")
 
+    face_paths: dict[tuple[str, int | None, str], str] = {}
+
     def face_url(face: ResolvedFontFace) -> str:
         data = (directory / f"{face.sha256}.woff2").read_bytes()
         if len(data) != face.size_bytes or sha256(data).hexdigest() != face.sha256:
             raise ValueError(f"Invalid font file: {face.sha256}")
-        return Path(asset(output, "public.woff2", data)).name
+        relative = asset(output, "public.woff2", data)
+        face_paths[(face.role, face.override_index, face.style)] = relative
+        return Path(relative).name
 
-    return compile_fontset_css(fontset, manifest, face_src_fn=face_url, root_selector=":root")
+    css_text = compile_fontset_css(fontset, manifest, face_src_fn=face_url, root_selector=":root")
+    return css_text, face_paths
+
+
+def fonts(output: Path) -> str:
+    css_text, _ = _compile_fonts(output)
+    return css_text
 
 
 def build(output: Path, media: Path | None = None) -> None:
@@ -119,8 +130,20 @@ def build(output: Path, media: Path | None = None) -> None:
 
 OG_WIDTH = 1200
 OG_HEIGHT = 630
-OG_ALT = "Metabrowser: Effortlessly browse millions of files and thousands of PRs."
 DEFAULT_DESCRIPTION = "Fast local browser for files, Git history, and offline PRs."
+TWITTER_CREATOR = "@ojoshe"
+DARK_THEME_COLOR = "#15171e"
+EARLY_FONT_OVERRIDE_STYLE = (
+    "<style>:root{"
+    '--kpress-host-font-sans:"Public Sans (mb cache)","Arimo (mb cache, sans override)",system-ui,sans-serif;'
+    '--kpress-host-font-serif:"Gelasio (mb cache)",ui-serif,Georgia,serif;'
+    "}</style>"
+)
+SPECULATION_RULES = (
+    '<script type="speculationrules">'
+    '{"prefetch":[{"where":{"href_matches":"/*"},"eagerness":"moderate"}]}'
+    "</script>"
+)
 ICO_SIZES = (16, 32)
 FAVICON_PNG_SIZE = 32
 APPLE_TOUCH_ICON_SIZE = 180
@@ -490,10 +513,11 @@ def render(output: Path, media: Path | None) -> None:
         HOME,
         _no_images,
     ).html
+    font_css, face_paths = _compile_fonts(output)
     styles = (
         visuals.theme(APP)
         + f"\n:root {{ --doc-max-chars: {DOC_MAX_CHARS_DEFAULT}; }}\n"
-        + fonts(output)
+        + font_css
         + (SITE / "site.css").read_text(encoding="utf-8")
     )
     css = asset(output, "site.css", styles.encode())
@@ -501,9 +525,21 @@ def render(output: Path, media: Path | None) -> None:
     _verify_png(
         icon_data, (MANIFEST_ICON_LARGE_SIZE, MANIFEST_ICON_LARGE_SIZE), "metabrowser-icon.png"
     )
-    icon = asset(output, "metabrowser.png", icon_data)
-    favicons = _load_favicons(output, icon)
+    manifest_icon_512 = asset(output, "metabrowser.png", icon_data)
+    favicons = _load_favicons(output, manifest_icon_512)
+    icon = favicons.svg
+    home_headline = (
+        body.strip()
+        .splitlines()[0]
+        .removeprefix("# ")
+        .replace("**", "")
+        .replace("*", "")
+        .rstrip(".")
+    )
+    og_alt = f"Metabrowser: {home_headline}."
     og_image = _load_og_image(output)
+    if set(MANUAL_DESCRIPTIONS) != set(MANUALS.values()):
+        raise ValueError("MANUAL_DESCRIPTIONS must cover every published manual route")
     script = asset(output, "site.js", (SITE / "site.js").read_bytes())
     kpress_licenses = Path(kpress.__file__).parent / "licenses"
     kpress_notices = "\n\n".join(
@@ -568,12 +604,8 @@ def render(output: Path, media: Path | None) -> None:
             .replace("*", "")
             .rstrip(".")
         )
-        page_title = (
-            "Metabrowser: Effortlessly browse millions of files and thousands of PRs."
-            if home
-            else f"{title} | Metabrowser"
-        )
-        description = _extract_description(markdown)
+        page_title = og_alt if home else f"{title} | Metabrowser"
+        description = _extract_description(markdown) if home else MANUAL_DESCRIPTIONS[route]
         canonical = route.removesuffix("index.html")
         page_url = f"https://metabrowser.dev/{canonical}"
         og_url = f"https://metabrowser.dev/{og_image}"
@@ -582,6 +614,20 @@ def render(output: Path, media: Path | None) -> None:
             ""
             if home
             else f'<link rel="alternate" type="text/markdown" href="{escape(md_name)}">\n'
+        )
+        preload_keys = (
+            (("sans", None, "normal"), ("serif", None, "normal"), ("sans", 0, "normal"))
+            if home
+            else (("sans", None, "normal"), ("sans", 0, "normal"), ("mono", None, "normal"))
+        )
+        early_head = (
+            EARLY_FONT_OVERRIDE_STYLE
+            + "\n"
+            + "\n".join(
+                f'<link rel="preload" as="font" type="font/woff2" href="{base}{face_paths[key]}" crossorigin>'
+                for key in preload_keys
+            )
+            + "\n"
         )
         # KPress emits og:title, og:type, twitter:card, and twitter:title; emit
         # only the remaining canonical, Open Graph, and Twitter Card tags here.
@@ -595,7 +641,7 @@ def render(output: Path, media: Path | None) -> None:
             f'<link rel="apple-touch-icon" sizes="180x180" href="{base}{favicons.apple_touch}">\n'
             f'<link rel="manifest" href="{base}site.webmanifest">\n'
             '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">\n'
-            '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#18191c">\n'
+            f'<meta name="theme-color" media="(prefers-color-scheme: dark)" content="{DARK_THEME_COLOR}">\n'
             '<meta property="og:site_name" content="Metabrowser">\n'
             f'<meta property="og:description" content="{escape(description)}">\n'
             f'<meta property="og:url" content="{page_url}">\n'
@@ -603,12 +649,14 @@ def render(output: Path, media: Path | None) -> None:
             '<meta property="og:image:type" content="image/png">\n'
             f'<meta property="og:image:width" content="{OG_WIDTH}">\n'
             f'<meta property="og:image:height" content="{OG_HEIGHT}">\n'
-            f'<meta property="og:image:alt" content="{escape(OG_ALT)}">\n'
+            f'<meta property="og:image:alt" content="{escape(og_alt)}">\n'
+            f'<meta name="twitter:creator" content="{TWITTER_CREATOR}">\n'
             f'<meta name="twitter:description" content="{escape(description)}">\n'
             f'<meta name="twitter:image" content="{og_url}">\n'
-            f'<meta name="twitter:image:alt" content="{escape(OG_ALT)}">\n'
+            f'<meta name="twitter:image:alt" content="{escape(og_alt)}">\n'
             f'<link rel="stylesheet" href="{base}{css}">\n'
-            f'<script defer src="{base}{script}"></script>'
+            f'<script defer src="{base}{script}"></script>\n'
+            f"{SPECULATION_RULES}"
         )
 
         hero_html = ""
@@ -668,6 +716,33 @@ def render(output: Path, media: Path | None) -> None:
         if page.diagnostics:
             raise ValueError(f"{source}: {page.diagnostics}")
         html = page.html
+        # Upstream KPress hygiene workarounds tracked in jlevy/kpress#112 (mb-hx82):
+        # 1. Declare host font overrides and font preloads before style-tokens.css so Blink
+        #    never race-downloads KPress's unused fallback Source Sans 3 / PT Serif faces.
+        # 2. Mark print.css and print-fonts.css media="print" so they never render-block.
+        # 3. Omit unused syntax.css and KPress theme.js module chain on the homepage.
+        html = re.sub(
+            r'(<link\s+rel="stylesheet"\s+href="[^"]*style-tokens\.css"[^>]*>)',
+            lambda m: f"{early_head}{m.group(1)}",
+            html,
+            count=1,
+        )
+        html = re.sub(
+            r'<link\s+rel="stylesheet"\s+href="([^"]*(?:print|print-fonts)\.css)"\s*/?>',
+            r'<link rel="stylesheet" href="\1" media="print">',
+            html,
+        )
+        if home:
+            html = re.sub(
+                r'\s*<link\s+rel="stylesheet"\s+href="[^"]*syntax\.css"\s*/?>',
+                "",
+                html,
+            )
+            html = re.sub(
+                r'\s*<script\s+type="module"\s+src="[^"]*js/theme\.js"\s*></script>',
+                "",
+                html,
+            )
         menu_html = _render_settings_menu(glyphs, include_reading_font=not home)
         if home:
             hero_block = (
@@ -697,7 +772,78 @@ def render(output: Path, media: Path | None) -> None:
     publish(HOME, "index.html", body.strip().replace("<!-- demos -->", "METABROWSER_GALLERY"))
     for path, route in MANUALS.items():
         publish(path, route, manuals[path])
-    materialize_package_assets(manifest, output / directory)
+    kpress_dir = output / directory
+    materialize_package_assets(manifest, kpress_dir)
+    # Normalize KPress materialized permissions (tracked upstream in jlevy/kpress#112).
+    kpress_dir.chmod(0o755)
+    for item in kpress_dir.rglob("*"):
+        item.chmod(0o755 if item.is_dir() else 0o644)
+
+    # Search and static-host support files: sitemap.xml, robots.txt, and 404.html.
+    urls = [
+        f"https://metabrowser.dev/{route.removesuffix('index.html')}"
+        for route in ("index.html", *MANUALS.values())
+    ]
+    sitemap_entries = "\n".join(f"  <url><loc>{escape(url)}</loc></url>" for url in urls)
+    (output / "sitemap.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{sitemap_entries}\n"
+        "</urlset>\n",
+        encoding="utf-8",
+    )
+    (output / "robots.txt").write_text(
+        "User-agent: *\nAllow: /\nSitemap: https://metabrowser.dev/sitemap.xml\n",
+        encoding="utf-8",
+    )
+    not_found_nav = header.substitute(
+        github=glyphs["github"],
+        gear=glyphs["gear"],
+        icon="/" + icon,
+        home="/",
+        repo=REPO,
+        docs="/docs/",
+        header_class=" mb-home-header",
+        drawer_btn="",
+        start_state="",
+        docs_state="",
+        start_current="",
+        docs_current="",
+    )
+    not_found_menu = _render_settings_menu(glyphs, include_reading_font=False)
+    (output / "404.html").write_text(
+        "<!DOCTYPE html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '  <meta charset="utf-8">\n'
+        '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        "  <title>Page Not Found | Metabrowser</title>\n"
+        '  <meta name="robots" content="noindex">\n'
+        '  <link rel="icon" href="/favicon.ico" sizes="32x32">\n'
+        f'  <link rel="icon" type="image/png" sizes="32x32" href="/{favicons.png_32}">\n'
+        f'  <link rel="icon" type="image/svg+xml" href="/{favicons.svg}">\n'
+        f'  <link rel="apple-touch-icon" sizes="180x180" href="/{favicons.apple_touch}">\n'
+        '  <link rel="manifest" href="/site.webmanifest">\n'
+        f'  <link rel="stylesheet" href="/{css}">\n'
+        f'  <script defer src="/{script}"></script>\n'
+        "</head>\n"
+        '<body class="kpress-frame mb-home-body">\n'
+        f"  {not_found_nav}\n"
+        '  <main class="kpress-page-main kpress-viewport mb-home-pane">\n'
+        '    <div class="mb-home-page">\n'
+        '      <section class="mb-hero">\n'
+        f'        <img class="mb-hero-logo" src="/{icon}" width="64" height="64" alt="">\n'
+        "        <h1>Page not found.</h1>\n"
+        "        <p>The page you requested does not exist on metabrowser.dev. "
+        '<a href="/">Return to the overview</a> or <a href="/docs/">browse the docs</a>.</p>\n'
+        "      </section>\n"
+        "    </div>\n"
+        "  </main>\n"
+        f"  {not_found_menu}\n"
+        "</body>\n"
+        "</html>\n",
+        encoding="utf-8",
+    )
 
 
 def video(output: Path, media: Path, key: str) -> str:
