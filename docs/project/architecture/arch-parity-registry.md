@@ -588,6 +588,7 @@ interaction session and fails when a named function did not execute.
 | `app.present-delivery` | data | `cli/present.py` | `owned-model` | `metab open notes --json` | `cli-present-delivery.txt` |
 | `app.present-open-in` | data | `cli/present.py` | `owned-model` | `metab open notes --open-in browser --json` | `cli-present-browser.txt` |
 | `operator.settings` | data | `cli/commands/config_cmd.py` | `owned-model` | `METABROWSER_CONFIG_DIR=$PWD/operator-config metab config show --json` | `cli-settings.tryscript.md` |
+| `agent.skill-bundle` | data | `cli/skill.py` | `owned-model` | `HOME=$PWD/userhome metab skill status --json` | `cli-skill.tryscript.md` |
 | `app.check-setup` | data | `cli/doctor.py` | `owned-model` | `metab doctor --json` | `cli-doctor.tryscript.md` |
 | `event-log.setup-check` | data | `cli/doctor.py` | `owned-model` | `metab doctor --json` | `cli-doctor.tryscript.md` |
 | `app.present-shown` | paint-exempt | `cli/present.py` | `local-only` | — | Whether the macOS app shows what `metab ROOT --present` hands it is LaunchServices’ and the app’s: `open -b` exits 0 once LaunchServices takes the target, before any window exists, and the app does not reply yet, so every report says `confirmed: false`. What `metab` resolves and hands over, and every refusal and delivery code, are the data rows above; the LaunchServices lookup itself, a sandboxed one included, runs on a Mac in `tests/test_present.py`, and delivery to a real app is a hand check in `docs/project/qa/qa-macos-app-hand-checks.md` |

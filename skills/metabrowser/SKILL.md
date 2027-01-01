@@ -22,11 +22,32 @@ compatibility: >-
 ---
 # Metabrowser
 
-Use the Metabrowser CLI to inspect content and open pages for the user.
-Run `metab open <target>` to open a target using the user’s default destination (the
-macOS app when installed, or the web browser otherwise); pass `--open-in browser` or
+This skill enables coding agents to open files, diffs, agent logs, and pull requests
+directly in Metabrowser, inspect the same views from the command line, and write or
+refresh Guided Reviews.
+
+`Metabrowser.app` and the `metab` CLI discover each other automatically regardless of
+which you install first.
+Run `metab open <target>` to open a target in the user’s default destination (the native
+macOS app when installed, or a web browser otherwise); pass `--open-in browser` or
 `--open-in app` when the user asks for one explicitly.
 Use `metab help <command>` for arguments and options.
+
+## Install and Update This Skill
+
+The `metab` CLI bundles this skill inside its package so the skill stays aligned with
+the installed release:
+
+```shell
+metab skill install --global    # install or update for all repositories (~/.agents/skills/metabrowser)
+metab skill install --project   # install or update for one repository (./.agents/skills/metabrowser)
+```
+
+Pass `--claude` to also maintain a `.claude/skills/metabrowser` link alongside
+`.agents/skills/metabrowser`. Run `metab skill status` to check whether installed copies
+match the current `metab` build, `metab skill show` to print the bundled `SKILL.md`, or
+`metab skill uninstall` to remove a managed copy.
+Re-run `metab skill install` after updating `metab` so the skill stays in sync.
 
 ## Choose the Invocation
 
@@ -60,10 +81,10 @@ authoritative rather than assuming this document matches the installed build.
 A release older than the subcommand CLI uses flat mode flags instead of subcommands;
 report that and use its own help if the environment resolves one.
 
-This skill is tested against the `metab` built from the same commit of its repository,
-so a skill installed from a release tag matches that release.
-The skill on `main` can name a command, flag, or route that no release has yet.
-`metab --version` identifies your build, and the
+This skill is bundled with `metab` from the same repository commit, so installing it
+with `metab skill install` matches the installed release automatically.
+`metab --version` identifies your build, `metab skill status` checks whether your
+installed skill matches it, and the
 [changelog](https://github.com/jlevy/metabrowser/blob/main/CHANGELOG.md) documents
 published releases (check `git log` on `main` for unreleased changes).
 If you need an unreleased feature, follow

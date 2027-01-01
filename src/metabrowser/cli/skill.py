@@ -1,0 +1,977 @@
+"""Self-installing Agent Skill bundle management for `metab skill`.
+
+Bundles the repository's `skills/metabrowser/` directory inside the Python wheel and
+publishes it to user-global (`~/.agents/skills/metabrowser`), project-local
+(`./.agents/skills/metabrowser`), or custom skill directories using atomic
+sibling-directory replacement with rollback on failure.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import posixpath
+import re
+import shutil
+import tempfile
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from importlib.resources import files
+from importlib.resources.abc import Traversable
+from pathlib import Path
+from typing import Final, Literal
+from urllib.parse import unquote, urlsplit
+
+import yaml
+
+from metabrowser import __version__
+from metabrowser.errors import CLIError
+
+SKILL_NAME: Final = "metabrowser"
+SKILL_ENTRY_FILE: Final = "SKILL.md"
+OPENAI_AGENT_FILE: Final = "agents/openai.yaml"
+AGENTS_SKILLS_REL: Final = Path(".agents") / "skills" / SKILL_NAME
+CLAUDE_SKILLS_REL: Final = Path(".claude") / "skills" / SKILL_NAME
+CLAUDE_RELATIVE_LINK_TARGET: Final = Path("..") / ".." / ".agents" / "skills" / SKILL_NAME
+
+type SkillScope = Literal["global", "project", "dir"]
+type LocationScope = Literal["global", "project", "claude_global", "claude_project"]
+type LocationStatus = Literal["not_installed", "current", "outdated", "unmanaged"]
+type InstallAction = Literal["installed", "updated", "unchanged"]
+type UninstallAction = Literal["uninstalled", "not_installed"]
+type ClaudeLinkMode = Literal["symlink", "copy"]
+
+_SCHEME_RE: Final = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_MARKDOWN_LINK_RE: Final = re.compile(
+    r"(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)"
+    r"|(?P<prefix>(?<!\\)\]\([ \t\n]*|^ {0,3}\[[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?)"
+    r"(?P<destination><[^<>\n]*>|[^\s()<>]+)",
+    re.MULTILINE | re.DOTALL,
+)
+_FENCE_RE: Final = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
+
+
+@dataclass(frozen=True, slots=True)
+class SkillBundle:
+    """In-memory snapshot of the complete logical skill directory."""
+
+    name: str
+    version: str
+    files: dict[str, bytes]
+    digest: str
+
+    @property
+    def file_names(self) -> tuple[str, ...]:
+        return tuple(sorted(self.files))
+
+
+@dataclass(frozen=True, slots=True)
+class SkillLocationReport:
+    """Status of one discovered or checked skill directory location."""
+
+    scope: LocationScope
+    path: Path
+    status: LocationStatus
+    installed_digest: str | None = None
+    is_symlink: bool = False
+    symlink_target: str | None = None
+    detail: str | None = None
+
+    def to_json(self) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "scope": self.scope,
+            "path": str(self.path),
+            "status": self.status,
+            "installed_digest": self.installed_digest,
+            "is_symlink": self.is_symlink,
+            "symlink_target": self.symlink_target,
+        }
+        if self.detail is not None:
+            payload["detail"] = self.detail
+        return payload
+
+
+@dataclass(frozen=True, slots=True)
+class SkillStatusReport:
+    """Complete read-only status of bundled and installed skill copies."""
+
+    skill: str
+    version: str
+    bundled_digest: str
+    bundled_files: tuple[str, ...]
+    locations: tuple[SkillLocationReport, ...]
+
+    def to_json(self) -> dict[str, object]:
+        return {
+            "skill": self.skill,
+            "version": self.version,
+            "bundled_digest": self.bundled_digest,
+            "bundled_files": list(self.bundled_files),
+            "locations": [loc.to_json() for loc in self.locations],
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ClaudeTargetResult:
+    """Result of installing or uninstalling the companion `.claude/skills/metabrowser` entry."""
+
+    path: Path
+    action: InstallAction | UninstallAction
+    mode: ClaudeLinkMode | None = None
+    target: str | None = None
+
+    def to_json(self) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "path": str(self.path),
+            "action": self.action,
+        }
+        if self.mode is not None:
+            payload["mode"] = self.mode
+        if self.target is not None:
+            payload["target"] = self.target
+        return payload
+
+
+@dataclass(frozen=True, slots=True)
+class InstallResult:
+    """Structured result of `metab skill install`."""
+
+    skill: str
+    version: str
+    scope: SkillScope
+    path: Path
+    action: InstallAction
+    digest: str
+    files: tuple[str, ...]
+    claude: ClaudeTargetResult | None = None
+
+    def to_json(self) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "skill": self.skill,
+            "version": self.version,
+            "scope": self.scope,
+            "path": str(self.path),
+            "action": self.action,
+            "digest": self.digest,
+            "files": list(self.files),
+        }
+        if self.claude is not None:
+            payload["claude"] = self.claude.to_json()
+        return payload
+
+
+@dataclass(frozen=True, slots=True)
+class UninstallResult:
+    """Structured result of `metab skill uninstall`."""
+
+    skill: str
+    scope: SkillScope
+    path: Path
+    action: UninstallAction
+    claude: ClaudeTargetResult | None = None
+
+    def to_json(self) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "skill": self.skill,
+            "scope": self.scope,
+            "path": str(self.path),
+            "action": self.action,
+        }
+        if self.claude is not None:
+            payload["claude"] = self.claude.to_json()
+        return payload
+
+
+def bundled_skill_root() -> Traversable:
+    """Locate the bundled `metabrowser` skill directory in the wheel or editable checkout."""
+    package = files("metabrowser")
+    bundled = package.joinpath("skills", SKILL_NAME)
+    if bundled.is_dir():
+        return bundled
+    if isinstance(package, Path) and package.parent.name == "src":
+        # Hatch's editable install points to src/ and does not copy force-include resources.
+        repo_skill = package.parent.parent / "skills" / SKILL_NAME
+        if repo_skill.is_dir():
+            return repo_skill
+    raise CLIError(
+        f"bundled agent skill '{SKILL_NAME}' is missing from this installation; "
+        "reinstall Metabrowser"
+    )
+
+
+def compute_bundle_digest(bundle_files: Mapping[str, bytes]) -> str:
+    """Compute a deterministic SHA-256 hex digest over sorted relative paths and bytes."""
+    hasher = hashlib.sha256()
+    for rel_path in sorted(bundle_files):
+        data = bundle_files[rel_path]
+        file_digest = hashlib.sha256(data).hexdigest()
+        hasher.update(f"{rel_path}\0{len(data)}\0{file_digest}\n".encode())
+    return hasher.hexdigest()
+
+
+def _collect_traversable_files(
+    root: Traversable,
+    prefix: str,
+    out: dict[str, bytes],
+) -> None:
+    entries = sorted(root.iterdir(), key=lambda entry: entry.name)
+    for entry in entries:
+        name = entry.name
+        if name == ".DS_Store":
+            continue
+        if name in {".", ".."} or "/" in name or "\\" in name:
+            raise CLIError(f"invalid entry name in skill bundle: {name!r}")
+        if isinstance(entry, Path) and entry.is_symlink():
+            raise CLIError(f"skill bundle contains unsupported symbolic link: {entry}")
+        rel = f"{prefix}/{name}" if prefix else name
+        if entry.is_dir():
+            _collect_traversable_files(entry, rel, out)
+        elif entry.is_file():
+            out[rel] = entry.read_bytes()
+        else:
+            raise CLIError(f"skill bundle contains unsupported non-regular entry: {rel}")
+
+
+def read_skill_bundle(root: Traversable | None = None) -> SkillBundle:
+    """Read and return the complete bundled skill directory in memory."""
+    source = bundled_skill_root() if root is None else root
+    if not source.is_dir():
+        raise CLIError(f"skill bundle directory not found: {source}")
+    collected: dict[str, bytes] = {}
+    _collect_traversable_files(source, "", collected)
+    if SKILL_ENTRY_FILE not in collected:
+        raise CLIError(f"skill bundle is missing required entry file {SKILL_ENTRY_FILE}")
+    digest = compute_bundle_digest(collected)
+    return SkillBundle(
+        name=SKILL_NAME,
+        version=__version__,
+        files=collected,
+        digest=digest,
+    )
+
+
+def _extract_frontmatter(text: str) -> tuple[dict[str, object], str]:
+    """Parse leading YAML frontmatter from `SKILL.md` and return `(metadata, body)`."""
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].strip() != "---":
+        raise CLIError(f"{SKILL_ENTRY_FILE} is missing leading YAML frontmatter")
+    end_idx: int | None = None
+    for idx in range(1, len(lines)):
+        if lines[idx].strip() in {"---", "..."}:
+            end_idx = idx
+            break
+    if end_idx is None:
+        raise CLIError(f"{SKILL_ENTRY_FILE} has unterminated YAML frontmatter")
+    raw_yaml = "".join(lines[1:end_idx])
+    try:
+        parsed = yaml.safe_load(raw_yaml)
+    except yaml.YAMLError as exc:
+        raise CLIError(f"{SKILL_ENTRY_FILE} has invalid YAML frontmatter: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise CLIError(f"{SKILL_ENTRY_FILE} frontmatter must be a YAML mapping")
+    body = "".join(lines[end_idx + 1 :])
+    return parsed, body
+
+
+def _strip_fenced_code_blocks(markdown: str) -> str:
+    """Remove fenced code blocks from *markdown* while preserving surrounding prose."""
+    out: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+    for line in markdown.splitlines(keepends=True):
+        if fence_char is None:
+            match = _FENCE_RE.match(line)
+            if match is not None:
+                marker = match.group(1)
+                fence_char = marker[0]
+                fence_len = len(marker)
+                continue
+            out.append(line)
+        else:
+            stripped = line.lstrip(" ")
+            if (
+                stripped.startswith(fence_char * fence_len)
+                and stripped.strip(fence_char + " \t\r\n") == ""
+            ):
+                fence_char = None
+                fence_len = 0
+    return "".join(out)
+
+
+def _iter_relative_markdown_links(body: str) -> list[str]:
+    """Return relative file link destinations referenced in *body* outside code blocks/spans."""
+    prose = _strip_fenced_code_blocks(body)
+    links: list[str] = []
+    for match in _MARKDOWN_LINK_RE.finditer(prose):
+        if match.group("ticks"):
+            continue
+        raw = match.group("destination")
+        target = raw[1:-1] if raw.startswith("<") and raw.endswith(">") else raw
+        if not target or target.startswith("#") or target.startswith("//"):
+            continue
+        if _SCHEME_RE.match(target):
+            continue
+        parts = urlsplit(target)
+        path = unquote(parts.path)
+        if not path:
+            continue
+        links.append(path)
+    return links
+
+
+def validate_skill_tree(directory: Path) -> dict[str, bytes]:
+    """Validate a staged or installed skill directory as one logical bundle.
+
+    Verifies:
+    - no symlinks anywhere under *directory*;
+    - `SKILL.md` exists, decodes as UTF-8, and has valid frontmatter with `name == "metabrowser"`
+      and a non-empty `description`;
+    - every relative Markdown link in `SKILL.md` stays inside *directory* and exists;
+    - `agents/openai.yaml` exists, parses as YAML, and declares `interface.display_name`
+      and `interface.short_description`.
+    """
+    if not directory.is_dir() or directory.is_symlink():
+        raise CLIError(f"skill path is not a regular directory: {directory}")
+
+    collected: dict[str, bytes] = {}
+    for root_str, dir_names, file_names in os.walk(directory, followlinks=False):
+        root_path = Path(root_str)
+        dir_names.sort()
+        file_names.sort()
+        for name in dir_names:
+            candidate = root_path / name
+            if candidate.is_symlink():
+                raise CLIError(f"skill bundle contains symbolic link: {candidate}")
+        for name in file_names:
+            if name == ".DS_Store":
+                continue
+            candidate = root_path / name
+            if candidate.is_symlink():
+                raise CLIError(f"skill bundle contains symbolic link: {candidate}")
+            if not candidate.is_file():
+                raise CLIError(f"skill bundle contains non-regular file: {candidate}")
+            rel = candidate.relative_to(directory).as_posix()
+            collected[rel] = candidate.read_bytes()
+
+    skill_md_path = directory / SKILL_ENTRY_FILE
+    if SKILL_ENTRY_FILE not in collected or not skill_md_path.is_file():
+        raise CLIError(f"skill bundle is missing {SKILL_ENTRY_FILE}: {directory}")
+    try:
+        skill_text = collected[SKILL_ENTRY_FILE].decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise CLIError(f"{SKILL_ENTRY_FILE} is not valid UTF-8: {exc}") from exc
+
+    meta, body = _extract_frontmatter(skill_text)
+    name_val = meta.get("name")
+    desc_val = meta.get("description")
+    if name_val != SKILL_NAME:
+        raise CLIError(
+            f"{SKILL_ENTRY_FILE} frontmatter name must be {SKILL_NAME!r}, found {name_val!r}"
+        )
+    if not isinstance(desc_val, str) or not desc_val.strip():
+        raise CLIError(f"{SKILL_ENTRY_FILE} frontmatter must include a non-empty description")
+
+    resolved_root = directory.resolve()
+    for rel_link in _iter_relative_markdown_links(body):
+        if rel_link.startswith("/"):
+            raise CLIError(f"{SKILL_ENTRY_FILE} contains absolute link outside bundle: {rel_link}")
+        normalized = posixpath.normpath(rel_link)
+        if normalized == ".." or normalized.startswith("../"):
+            raise CLIError(f"{SKILL_ENTRY_FILE} contains link escaping skill bundle: {rel_link}")
+        linked_path = (directory / normalized).resolve()
+        try:
+            linked_path.relative_to(resolved_root)
+        except ValueError as exc:
+            raise CLIError(
+                f"{SKILL_ENTRY_FILE} link escapes skill bundle directory: {rel_link}"
+            ) from exc
+        if not linked_path.exists():
+            raise CLIError(f"{SKILL_ENTRY_FILE} references missing bundled file: {rel_link}")
+
+    openai_path = directory / OPENAI_AGENT_FILE
+    if OPENAI_AGENT_FILE not in collected or not openai_path.is_file():
+        raise CLIError(f"skill bundle is missing {OPENAI_AGENT_FILE}: {directory}")
+    try:
+        openai_data = yaml.safe_load(collected[OPENAI_AGENT_FILE].decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise CLIError(f"{OPENAI_AGENT_FILE} is not valid YAML: {exc}") from exc
+    if not isinstance(openai_data, dict):
+        raise CLIError(f"{OPENAI_AGENT_FILE} must be a YAML mapping")
+    interface = openai_data.get("interface")
+    if (
+        not isinstance(interface, dict)
+        or not isinstance(interface.get("display_name"), str)
+        or not str(interface.get("display_name")).strip()
+        or not isinstance(interface.get("short_description"), str)
+        or not str(interface.get("short_description")).strip()
+    ):
+        raise CLIError(
+            f"{OPENAI_AGENT_FILE} must define interface.display_name and "
+            "interface.short_description"
+        )
+
+    return collected
+
+
+def is_managed_skill_directory(target: Path) -> tuple[bool, str | None]:
+    """Return `(True, None)` when *target* is a regular directory owned by the `metabrowser` skill."""
+    if target.is_symlink():
+        return False, "target is a symbolic link, not a managed skill directory"
+    if not target.is_dir():
+        return False, "target exists and is not a directory"
+    skill_md = target / SKILL_ENTRY_FILE
+    if skill_md.is_symlink() or not skill_md.is_file():
+        return False, f"directory does not contain a regular {SKILL_ENTRY_FILE} file"
+    try:
+        text = skill_md.read_text(encoding="utf-8")
+        meta, _ = _extract_frontmatter(text)
+    except (OSError, UnicodeDecodeError, CLIError) as exc:
+        return False, f"{SKILL_ENTRY_FILE} could not be verified as a {SKILL_NAME} skill ({exc})"
+    if meta.get("name") != SKILL_NAME:
+        return (
+            False,
+            f"{SKILL_ENTRY_FILE} declares skill name {meta.get('name')!r}, not {SKILL_NAME!r}",
+        )
+    return True, None
+
+
+def _ensure_managed_target(target: Path, *, operation: str) -> None:
+    managed, reason = is_managed_skill_directory(target)
+    if not managed:
+        raise CLIError(
+            f"refusing to {operation} {target}: {reason}; move or remove it manually if intended"
+        )
+
+
+def resolve_install_target(
+    *,
+    is_global: bool = False,
+    is_project: bool = False,
+    directory: Path | None = None,
+    home: Path | None = None,
+    cwd: Path | None = None,
+) -> tuple[SkillScope, Path]:
+    """Resolve `(scope, target_skill_dir)` from `--global`, `--project`, or `--dir`."""
+    chosen = int(is_global) + int(is_project) + int(directory is not None)
+    if chosen > 1:
+        raise CLIError("choose at most one of --global, --project, or --dir")
+    resolved_home = Path.home() if home is None else home
+    resolved_cwd = Path.cwd() if cwd is None else cwd
+    if directory is not None:
+        base = directory.expanduser()
+        if not base.is_absolute():
+            base = resolved_cwd / base
+        return "dir", base / SKILL_NAME
+    if is_project:
+        return "project", resolved_cwd / AGENTS_SKILLS_REL
+    return "global", resolved_home / AGENTS_SKILLS_REL
+
+
+def resolve_claude_target(
+    scope: SkillScope,
+    *,
+    home: Path | None = None,
+    cwd: Path | None = None,
+) -> Path:
+    """Resolve the companion `.claude/skills/metabrowser` path for `--global` or `--project`."""
+    resolved_home = Path.home() if home is None else home
+    resolved_cwd = Path.cwd() if cwd is None else cwd
+    if scope == "global":
+        return resolved_home / CLAUDE_SKILLS_REL
+    if scope == "project":
+        return resolved_cwd / CLAUDE_SKILLS_REL
+    raise CLIError("--claude cannot be combined with --dir; use --global or --project")
+
+
+def _stage_bundle(parent: Path, bundle: SkillBundle, target_name: str) -> Path:
+    """Write *bundle* into a sibling staging directory under *parent* and validate it."""
+    staging = Path(tempfile.mkdtemp(prefix=f".{target_name}.stage-", dir=parent))
+    try:
+        os.chmod(staging, 0o755)
+        for rel_path in sorted(bundle.files):
+            dest = staging / rel_path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(bundle.files[rel_path])
+            os.chmod(dest, 0o644)
+        validate_skill_tree(staging)
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return staging
+
+
+def _publish_directory_atomically(
+    bundle: SkillBundle,
+    target: Path,
+    *,
+    rename_fn: Callable[[Path, Path], None] = os.rename,
+) -> InstallAction:
+    """Install or update *bundle* at *target* using atomic sibling-directory replacement.
+
+    1. Verify ownership if *target* exists; return `"unchanged"` if already byte-identical.
+    2. Stage and validate the complete new bundle in a sibling directory.
+    3. Rename existing *target* to a sibling rollback path, rename staged dir into *target*,
+       validate *target*, and only then delete the rollback directory.
+    4. On any error after moving *target*, restore the rollback path and remove temp paths.
+    """
+    existed = target.exists() or target.is_symlink()
+    if existed:
+        _ensure_managed_target(target, operation="replace")
+        try:
+            current_files = validate_skill_tree(target)
+        except CLIError:
+            current_files = None
+        if current_files is not None and compute_bundle_digest(current_files) == bundle.digest:
+            return "unchanged"
+
+    parent = target.parent
+    try:
+        parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise CLIError(f"could not create skill parent directory {parent}: {exc}") from exc
+
+    staging = _stage_bundle(parent, bundle, target.name)
+    rollback: Path | None = None
+    moved_existing = False
+    published = False
+    try:
+        if existed:
+            rollback = parent / f".{target.name}.rollback-{uuid.uuid4().hex}"
+            rename_fn(target, rollback)
+            moved_existing = True
+
+        rename_fn(staging, target)
+        published = True
+
+        validate_skill_tree(target)
+    except Exception as exc:
+        if published and target.exists():
+            broken = parent / f".{target.name}.broken-{uuid.uuid4().hex}"
+            try:
+                os.rename(target, broken)
+            except OSError:
+                shutil.rmtree(target, ignore_errors=True)
+            else:
+                shutil.rmtree(broken, ignore_errors=True)
+        if moved_existing and rollback is not None and rollback.exists() and not target.exists():
+            try:
+                os.rename(rollback, target)
+            except OSError as restore_exc:
+                raise CLIError(
+                    f"failed to publish skill to {target} ({exc}) and failed to restore "
+                    f"rollback from {rollback}: {restore_exc}"
+                ) from exc
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+        if isinstance(exc, CLIError):
+            raise
+        raise CLIError(f"failed to publish skill to {target}: {exc}") from exc
+
+    if rollback is not None and rollback.exists():
+        shutil.rmtree(rollback, ignore_errors=True)
+    return "updated" if existed else "installed"
+
+
+def _is_managed_claude_symlink(claude_path: Path, primary_target: Path) -> bool:
+    if not claude_path.is_symlink():
+        return False
+    try:
+        raw = os.readlink(claude_path)
+    except OSError:
+        return False
+    if Path(raw) == CLAUDE_RELATIVE_LINK_TARGET:
+        return True
+    resolved_link = (claude_path.parent / raw).resolve()
+    return resolved_link == primary_target.resolve()
+
+
+def _install_claude_target(
+    bundle: SkillBundle,
+    primary_target: Path,
+    claude_path: Path,
+    *,
+    symlink_fn: Callable[[str | Path, Path], None] = os.symlink,
+) -> ClaudeTargetResult:
+    """Create or update `.claude/skills/metabrowser` as a symlink (falling back to atomic copy)."""
+    if claude_path.is_symlink():
+        if not _is_managed_claude_symlink(claude_path, primary_target):
+            raise CLIError(
+                f"refusing to replace symbolic link {claude_path}: "
+                f"points to {os.readlink(claude_path)!r}, not {primary_target}"
+            )
+        if claude_path.exists() and claude_path.resolve() == primary_target.resolve():
+            return ClaudeTargetResult(
+                path=claude_path,
+                action="unchanged",
+                mode="symlink",
+                target=os.readlink(claude_path),
+            )
+        # Broken or differently formatted link pointing at our target: replace atomically.
+        claude_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_link = claude_path.parent / f".{claude_path.name}.link-{uuid.uuid4().hex}"
+        try:
+            symlink_fn(CLAUDE_RELATIVE_LINK_TARGET, tmp_link)
+            os.replace(tmp_link, claude_path)
+            return ClaudeTargetResult(
+                path=claude_path,
+                action="updated",
+                mode="symlink",
+                target=str(CLAUDE_RELATIVE_LINK_TARGET),
+            )
+        except (OSError, NotImplementedError):
+            if tmp_link.is_symlink() or tmp_link.exists():
+                tmp_link.unlink(missing_ok=True)
+            claude_path.unlink(missing_ok=True)
+            action = _publish_directory_atomically(bundle, claude_path)
+            return ClaudeTargetResult(path=claude_path, action=action, mode="copy")
+
+    if claude_path.exists():
+        _ensure_managed_target(claude_path, operation="replace")
+        # Try replacing managed copy with symlink, or fall back to atomic copy update.
+        claude_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_link = claude_path.parent / f".{claude_path.name}.link-{uuid.uuid4().hex}"
+        try:
+            symlink_fn(CLAUDE_RELATIVE_LINK_TARGET, tmp_link)
+        except (OSError, NotImplementedError):
+            if tmp_link.is_symlink() or tmp_link.exists():
+                tmp_link.unlink(missing_ok=True)
+            action = _publish_directory_atomically(bundle, claude_path)
+            return ClaudeTargetResult(path=claude_path, action=action, mode="copy")
+        rollback = claude_path.parent / f".{claude_path.name}.rollback-{uuid.uuid4().hex}"
+        try:
+            os.rename(claude_path, rollback)
+            os.rename(tmp_link, claude_path)
+        except OSError as exc:
+            if rollback.exists() and not claude_path.exists():
+                os.rename(rollback, claude_path)
+            tmp_link.unlink(missing_ok=True)
+            raise CLIError(f"failed to link {claude_path}: {exc}") from exc
+        shutil.rmtree(rollback, ignore_errors=True)
+        return ClaudeTargetResult(
+            path=claude_path,
+            action="updated",
+            mode="symlink",
+            target=str(CLAUDE_RELATIVE_LINK_TARGET),
+        )
+
+    claude_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_link = claude_path.parent / f".{claude_path.name}.link-{uuid.uuid4().hex}"
+    try:
+        symlink_fn(CLAUDE_RELATIVE_LINK_TARGET, tmp_link)
+        os.rename(tmp_link, claude_path)
+        return ClaudeTargetResult(
+            path=claude_path,
+            action="installed",
+            mode="symlink",
+            target=str(CLAUDE_RELATIVE_LINK_TARGET),
+        )
+    except (OSError, NotImplementedError):
+        if tmp_link.is_symlink() or tmp_link.exists():
+            tmp_link.unlink(missing_ok=True)
+        action = _publish_directory_atomically(bundle, claude_path)
+        return ClaudeTargetResult(path=claude_path, action=action, mode="copy")
+
+
+def install_skill(
+    *,
+    is_global: bool = False,
+    is_project: bool = False,
+    directory: Path | None = None,
+    claude: bool = False,
+    home: Path | None = None,
+    cwd: Path | None = None,
+    bundle: SkillBundle | None = None,
+    rename_fn: Callable[[Path, Path], None] = os.rename,
+    symlink_fn: Callable[[str | Path, Path], None] = os.symlink,
+) -> InstallResult:
+    """Install or update the bundled `metabrowser` agent skill atomically."""
+    scope, target = resolve_install_target(
+        is_global=is_global,
+        is_project=is_project,
+        directory=directory,
+        home=home,
+        cwd=cwd,
+    )
+    claude_path = resolve_claude_target(scope, home=home, cwd=cwd) if claude else None
+    active_bundle = read_skill_bundle() if bundle is None else bundle
+
+    action = _publish_directory_atomically(active_bundle, target, rename_fn=rename_fn)
+    claude_result: ClaudeTargetResult | None = None
+    if claude_path is not None:
+        claude_result = _install_claude_target(
+            active_bundle,
+            target,
+            claude_path,
+            symlink_fn=symlink_fn,
+        )
+
+    return InstallResult(
+        skill=active_bundle.name,
+        version=active_bundle.version,
+        scope=scope,
+        path=target,
+        action=action,
+        digest=active_bundle.digest,
+        files=active_bundle.file_names,
+        claude=claude_result,
+    )
+
+
+def _inspect_location(
+    scope: LocationScope,
+    path: Path,
+    *,
+    bundled_digest: str,
+    expected_symlink_target: Path | None = None,
+) -> SkillLocationReport:
+    is_symlink = path.is_symlink()
+    raw_link: str | None = None
+    if is_symlink:
+        try:
+            raw_link = os.readlink(path)
+        except OSError:
+            raw_link = None
+
+    if not path.exists() and not is_symlink:
+        return SkillLocationReport(
+            scope=scope,
+            path=path,
+            status="not_installed",
+        )
+
+    if is_symlink:
+        if expected_symlink_target is not None and not _is_managed_claude_symlink(
+            path, expected_symlink_target
+        ):
+            return SkillLocationReport(
+                scope=scope,
+                path=path,
+                status="unmanaged",
+                is_symlink=True,
+                symlink_target=raw_link,
+                detail="symbolic link points outside the managed .agents/skills/metabrowser path",
+            )
+        if not path.exists():
+            return SkillLocationReport(
+                scope=scope,
+                path=path,
+                status="outdated",
+                is_symlink=True,
+                symlink_target=raw_link,
+                detail="symbolic link target does not exist",
+            )
+        target_dir = path.resolve()
+        managed, reason = is_managed_skill_directory(target_dir)
+        if not managed:
+            return SkillLocationReport(
+                scope=scope,
+                path=path,
+                status="unmanaged",
+                is_symlink=True,
+                symlink_target=raw_link,
+                detail=reason,
+            )
+        try:
+            installed_files = validate_skill_tree(target_dir)
+        except CLIError as exc:
+            return SkillLocationReport(
+                scope=scope,
+                path=path,
+                status="outdated",
+                is_symlink=True,
+                symlink_target=raw_link,
+                detail=str(exc),
+            )
+        digest = compute_bundle_digest(installed_files)
+        status: LocationStatus = "current" if digest == bundled_digest else "outdated"
+        return SkillLocationReport(
+            scope=scope,
+            path=path,
+            status=status,
+            installed_digest=digest,
+            is_symlink=True,
+            symlink_target=raw_link,
+        )
+
+    managed, reason = is_managed_skill_directory(path)
+    if not managed:
+        return SkillLocationReport(
+            scope=scope,
+            path=path,
+            status="unmanaged",
+            detail=reason,
+        )
+    try:
+        installed_files = validate_skill_tree(path)
+    except CLIError as exc:
+        return SkillLocationReport(
+            scope=scope,
+            path=path,
+            status="outdated",
+            detail=str(exc),
+        )
+    digest = compute_bundle_digest(installed_files)
+    status = "current" if digest == bundled_digest else "outdated"
+    return SkillLocationReport(
+        scope=scope,
+        path=path,
+        status=status,
+        installed_digest=digest,
+    )
+
+
+def skill_status(
+    *,
+    home: Path | None = None,
+    cwd: Path | None = None,
+    bundle: SkillBundle | None = None,
+) -> SkillStatusReport:
+    """Inspect bundled skill metadata and global/project (and present `.claude`) installations."""
+    active_bundle = read_skill_bundle() if bundle is None else bundle
+    resolved_home = Path.home() if home is None else home
+    resolved_cwd = Path.cwd() if cwd is None else cwd
+
+    global_path = resolved_home / AGENTS_SKILLS_REL
+    project_path = resolved_cwd / AGENTS_SKILLS_REL
+    claude_global_path = resolved_home / CLAUDE_SKILLS_REL
+    claude_project_path = resolved_cwd / CLAUDE_SKILLS_REL
+
+    locations: list[SkillLocationReport] = [
+        _inspect_location("global", global_path, bundled_digest=active_bundle.digest),
+        _inspect_location("project", project_path, bundled_digest=active_bundle.digest),
+    ]
+    if claude_global_path.exists() or claude_global_path.is_symlink():
+        locations.append(
+            _inspect_location(
+                "claude_global",
+                claude_global_path,
+                bundled_digest=active_bundle.digest,
+                expected_symlink_target=global_path,
+            )
+        )
+    if claude_project_path.exists() or claude_project_path.is_symlink():
+        locations.append(
+            _inspect_location(
+                "claude_project",
+                claude_project_path,
+                bundled_digest=active_bundle.digest,
+                expected_symlink_target=project_path,
+            )
+        )
+
+    return SkillStatusReport(
+        skill=active_bundle.name,
+        version=active_bundle.version,
+        bundled_digest=active_bundle.digest,
+        bundled_files=active_bundle.file_names,
+        locations=tuple(locations),
+    )
+
+
+def uninstall_skill(
+    *,
+    is_global: bool = False,
+    is_project: bool = False,
+    directory: Path | None = None,
+    claude: bool = False,
+    home: Path | None = None,
+    cwd: Path | None = None,
+) -> UninstallResult:
+    """Safely remove only the managed `metabrowser` skill directory (and optional `.claude` link)."""
+    scope, target = resolve_install_target(
+        is_global=is_global,
+        is_project=is_project,
+        directory=directory,
+        home=home,
+        cwd=cwd,
+    )
+    claude_path = resolve_claude_target(scope, home=home, cwd=cwd) if claude else None
+
+    # Validate ownership of all targets before removing anything.
+    target_present = target.exists() or target.is_symlink()
+    if target_present:
+        _ensure_managed_target(target, operation="uninstall")
+
+    claude_present = False
+    claude_is_link = False
+    if claude_path is not None:
+        claude_present = claude_path.exists() or claude_path.is_symlink()
+        if claude_present:
+            if claude_path.is_symlink():
+                if not _is_managed_claude_symlink(claude_path, target):
+                    raise CLIError(
+                        f"refusing to uninstall symbolic link {claude_path}: "
+                        f"points to {os.readlink(claude_path)!r}, not {target}"
+                    )
+                claude_is_link = True
+            else:
+                _ensure_managed_target(claude_path, operation="uninstall")
+
+    claude_result: ClaudeTargetResult | None = None
+    if claude_path is not None:
+        if claude_present:
+            if claude_is_link:
+                claude_path.unlink()
+            else:
+                shutil.rmtree(claude_path)
+            claude_result = ClaudeTargetResult(path=claude_path, action="uninstalled")
+        else:
+            claude_result = ClaudeTargetResult(path=claude_path, action="not_installed")
+
+    if target_present:
+        shutil.rmtree(target)
+        action: UninstallAction = "uninstalled"
+    else:
+        action = "not_installed"
+
+    return UninstallResult(
+        skill=SKILL_NAME,
+        scope=scope,
+        path=target,
+        action=action,
+        claude=claude_result,
+    )
+
+
+def show_skill_markdown(bundle: SkillBundle | None = None) -> tuple[SkillBundle, str]:
+    """Return `(bundle, skill_md_text)` for `metab skill show`."""
+    active_bundle = read_skill_bundle() if bundle is None else bundle
+    try:
+        text = active_bundle.files[SKILL_ENTRY_FILE].decode("utf-8")
+    except (KeyError, UnicodeDecodeError) as exc:
+        raise CLIError(f"bundled {SKILL_ENTRY_FILE} could not be read: {exc}") from exc
+    return active_bundle, text
+
+
+__all__ = [
+    "AGENTS_SKILLS_REL",
+    "CLAUDE_RELATIVE_LINK_TARGET",
+    "CLAUDE_SKILLS_REL",
+    "OPENAI_AGENT_FILE",
+    "SKILL_ENTRY_FILE",
+    "SKILL_NAME",
+    "ClaudeLinkMode",
+    "ClaudeTargetResult",
+    "InstallAction",
+    "InstallResult",
+    "LocationScope",
+    "LocationStatus",
+    "SkillBundle",
+    "SkillLocationReport",
+    "SkillScope",
+    "SkillStatusReport",
+    "UninstallAction",
+    "UninstallResult",
+    "bundled_skill_root",
+    "compute_bundle_digest",
+    "install_skill",
+    "is_managed_skill_directory",
+    "read_skill_bundle",
+    "resolve_claude_target",
+    "resolve_install_target",
+    "show_skill_markdown",
+    "skill_status",
+    "uninstall_skill",
+    "validate_skill_tree",
+]

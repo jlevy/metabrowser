@@ -31,8 +31,8 @@ metab [GLOBAL OPTIONS] COMMAND [ARGS]... [OPTIONS]
 Every operation is a subcommand.
 `metab` with no arguments prints its help.
 Bare resource groups (`metab config`, `metab cache`, `metab font`, `metab recent`,
-`metab plugins`, `metab logs`) print concise subcommand help and exit `0`. Incorrect
-usage exits `2` with the failing command’s usage line, the error, and
+`metab plugins`, `metab logs`, `metab skill`) print concise subcommand help and exit
+`0`. Incorrect usage exits `2` with the failing command’s usage line, the error, and
 `Try '<command> --help' for help.`.
 
 Target commands (`open`, `serve`, `walk`, `check`) require an explicit `<target>` such
@@ -44,10 +44,10 @@ Global options (`--format text|json|yaml`, `--json`, `--yaml`,
 `--color auto|always|never`, `--log-level LEVEL`, `--config-dir DIR`, `--cache-dir DIR`)
 are accepted before the subcommand or after it, except where a command forbids an option
 (`serve`, `remote`, `check`, `help`, `recent add|forget|clear`, and `logs serve` are
-text-only and reject format flags; `metab open` refuses `--config-dir`; `metab docs` and
-`metab help` refuse `--config-dir` and `--cache-dir`). `--json` and `--yaml` are
-shorthands for `--format json` and `--format yaml`, and conflicting format flags exit
-`2`. Structured output (`json` and `yaml`) is always ANSI-free.
+text-only and reject format flags; `metab open` refuses `--config-dir`; `metab docs`,
+`metab help`, and `metab skill` refuse `--config-dir` and `--cache-dir`). `--json` and
+`--yaml` are shorthands for `--format json` and `--format yaml`, and conflicting format
+flags exit `2`. Structured output (`json` and `yaml`) is always ANSI-free.
 
 ### What ROOT Names
 
@@ -114,6 +114,7 @@ To inspect or serve Metabrowser’s [own event log](#metabrowsers-own-event-log)
 | `metab recent …` | Inspect or change [recent targets](#recent-targets) (`list`, `add`, `forget`, `clear`) |
 | `metab plugins …` | Inspect plugins (`list`, `show NAME`) |
 | `metab logs …` | Inspect or serve Metabrowser’s [event log](#metabrowsers-own-event-log) (`list`, `path`, `open`, `serve`) |
+| `metab skill …` | Install, inspect, or remove the bundled [agent skill](#agent-skill-metab-skill) (`install`, `status`, `uninstall`, `show`) |
 | `metab doctor` | Diagnose the installation, tools, plugins, and storage |
 | `metab docs [TOPIC]` | List or read bundled manuals |
 | `metab help [COMMAND...]` | Show help for `metab` or any subcommand |
@@ -641,6 +642,10 @@ sentence, the details it read, and the step that fixes it:
   then recorded, and so is a state directory `metab` cannot create.
   A server whose folder is the events directory or inside it writes none, whatever the
   environment says, and its Details name that reason.
+- **`skill`:** omitted when no `metabrowser` agent skill is installed; when an installed
+  copy exists at `~/.agents/skills/metabrowser` or `./.agents/skills/metabrowser`,
+  reports `ok` if it matches this build’s bundled skill or an advisory `warning`
+  recommending `metab skill install --global` (or `--project`) when its digest differs.
 
 The macOS app runs its servers without `METABROWSER_CACHE_DIR`, `XDG_CONFIG_HOME`, or
 `XDG_CACHE_HOME`, and with a `METABROWSER_CONFIG_DIR` only when the app was itself
@@ -1334,6 +1339,44 @@ them; an exported value wins.
 A repository you browse can hold its own `.env`, so a file cannot change trust, plugins,
 hosts, budgets, or what runs; Metabrowser warns when it ignores one of its own names
 there.
+
+## Agent Skill (`metab skill`)
+
+```shell
+metab skill install --global              # install or update ~/.agents/skills/metabrowser (default)
+metab skill install --project             # install or update ./.agents/skills/metabrowser
+metab skill install --global --claude     # also link ~/.claude/skills/metabrowser
+metab skill install --dir ./custom-skills # install into ./custom-skills/metabrowser
+metab skill status --json                 # check bundled digest vs. installed copies
+metab skill show                          # print the bundled SKILL.md verbatim
+metab skill uninstall --global            # remove only the managed metabrowser skill directory
+```
+
+`metab` bundles the complete `metabrowser` Agent Skill (`SKILL.md` and
+`agents/openai.yaml`) inside its package so installing and updating the skill needs no
+external installer and stays matched to your CLI version.
+
+- **Scope:** `install` and `uninstall` default to `--global`
+  (`~/.agents/skills/metabrowser`). Pass `--project` for `./.agents/skills/metabrowser`
+  in the current directory, or `--dir <path>` to install into `<path>/metabrowser`.
+  Choose at most one scope flag.
+- **Claude harness link (`--claude`):** with `--global` or `--project`, also maintains a
+  relative symbolic link at `~/.claude/skills/metabrowser` or
+  `./.claude/skills/metabrowser` pointing to the `.agents/skills/metabrowser` directory
+  (falling back to an atomic directory copy if symbolic links are unsupported).
+- **Atomic publication and ownership safety:** `install` stages the complete bundle in a
+  sibling temporary directory, validates `SKILL.md` frontmatter (`name` and
+  `description`), relative links, and `agents/openai.yaml`, swaps any existing managed
+  directory to a sibling rollback path, moves the staged bundle into place, and restores
+  the previous copy on any failure.
+  Both `install` and `uninstall` refuse to overwrite or delete a directory or symlink
+  that is not a managed `metabrowser` skill bundle.
+- **Idempotence and status:** re-running `metab skill install` reports `installed`,
+  `updated`, or `unchanged`. `metab skill status` reports the bundled version and
+  SHA-256 digest alongside each location’s state (`not_installed`, `current`,
+  `outdated`, or `unmanaged`), including `.claude/skills/metabrowser` when present.
+- **Global options:** `metab skill` supports `--format text|json|yaml`, `--json`,
+  `--yaml`, and `--color`, and rejects `--cache-dir` and `--config-dir`.
 
 ## Why the Data Commands Exist
 

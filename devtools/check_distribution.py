@@ -166,6 +166,8 @@ WHEEL_SMOKE_SCRIPT = dedent(
         "builtin_plugins/table/table-catalog.js",
         "data/file-diff-format/file-diff.schema.json",
         "builtin_plugins/folder/file_type_summary.css",
+        "skills/metabrowser/SKILL.md",
+        "skills/metabrowser/agents/openai.yaml",
     )
     missing_assets = [asset for asset in required_assets if not package.joinpath(asset).is_file()]
     _require(not missing_assets, f"installed wheel is missing assets: {missing_assets}")
@@ -269,6 +271,24 @@ def _inspect_wheel(wheel: Path) -> None:
             member = f"metabrowser/docs/{topic.filename}"
             if archive.read(member) != source:
                 raise RuntimeError(f"wheel manual differs from its source: {member}")
+        skill_source_root = ROOT / "skills" / "metabrowser"
+        expected_skill = {
+            f"metabrowser/skills/metabrowser/{path.relative_to(skill_source_root).as_posix()}"
+            for path in skill_source_root.rglob("*")
+            if path.is_file() and path.name != ".DS_Store"
+        }
+        bundled_skill = {
+            name for name in names if name.startswith("metabrowser/skills/metabrowser/")
+        }
+        if bundled_skill != expected_skill:
+            raise RuntimeError(
+                f"wheel skill bundle differs: {sorted(bundled_skill ^ expected_skill)}"
+            )
+        for member in sorted(expected_skill):
+            rel = member.removeprefix("metabrowser/skills/metabrowser/")
+            source = (skill_source_root / rel).read_bytes()
+            if archive.read(member) != source:
+                raise RuntimeError(f"wheel skill file differs from its source: {member}")
         forbidden_parts = REPOSITORY_ONLY_PARTS | {"tests", "devtools"}
         leaked = [
             name

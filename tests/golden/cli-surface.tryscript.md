@@ -58,6 +58,7 @@ State & Extensions:
   recent   Manage recent targets (list, add, forget, clear).
   plugins  Inspect discovered plugins (list, show).
   logs     Inspect or open Metabrowser's own event log.
+  skill    Install, inspect, or remove the bundled agent skill.
 
 Diagnostics & Docs:
   doctor   Diagnose runtime, Git, gh, storage, app handoff, and plugins.

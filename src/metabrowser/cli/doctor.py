@@ -1436,6 +1436,69 @@ def running_app() -> tuple[str, str | None] | None:
     return named, declared if isinstance(declared, str) and declared else None
 
 
+def skill_check() -> Check | None:
+    """Advisory staleness check for installed `metabrowser` agent skill directories.
+
+    Returns ``None`` when no `metabrowser` skill is installed at `~/.agents/skills/metabrowser`
+    or `./.agents/skills/metabrowser` so setups without agent skills stay quiet. Never
+    modifies files or opens a network connection.
+    """
+
+    from metabrowser.cli.skill import skill_status
+    from metabrowser.errors import CLIError
+
+    try:
+        report = skill_status()
+    except CLIError:
+        return None
+
+    primary = [loc for loc in report.locations if loc.scope in {"global", "project"}]
+    installed = [loc for loc in primary if loc.status in {"current", "outdated"}]
+    if not installed:
+        return None
+
+    details: list[tuple[str, str]] = [
+        ("bundled", f"{report.version} ({report.bundled_digest[:12]})"),
+    ]
+    for loc in installed:
+        suffix = f" ({loc.installed_digest[:12]})" if loc.installed_digest else ""
+        details.append((loc.scope, f"{loc.status}: {_shown(loc.path)}{suffix}"))
+
+    outdated = [loc for loc in installed if loc.status == "outdated"]
+    if not outdated:
+        scopes = " and ".join(loc.scope for loc in installed)
+        return Check(
+            "skill",
+            "Agent skill",
+            "ok",
+            f"installed agent skill ({scopes}) matches metab {report.version}",
+            tuple(details),
+        )
+
+    outdated_scopes = [loc.scope for loc in outdated]
+    if outdated_scopes == ["project"]:
+        command = "metab skill install --project"
+        remedy_text = "Update the project agent skill to match this metab release:"
+    elif outdated_scopes == ["global"]:
+        command = "metab skill install --global"
+        remedy_text = "Update the global agent skill to match this metab release:"
+    else:
+        command = "metab skill install --global"
+        remedy_text = (
+            "Update the global and project agent skills to match this metab release "
+            "(also run `metab skill install --project`):"
+        )
+    scope_list = " and ".join(outdated_scopes)
+    return Check(
+        "skill",
+        "Agent skill",
+        "warning",
+        f"installed agent skill ({scope_list}) differs from metab {report.version}",
+        tuple(details),
+        Remedy(remedy_text, command=command),
+    )
+
+
 def doctor_checks(
     *,
     plugin_count: int,
@@ -1467,6 +1530,7 @@ def doctor_checks(
                 metab_app_path = app_section["bundle_path"]
         looked_up = open_in.section.get("app") is not None
     config = config_check(app_path=app_path, from_app=running is not None)
+    skill = skill_check()
     return (
         plugins_check(plugin_count, plugin_problems, disabled_count=disabled_plugin_count),
         open_in_check(open_in, config_unreadable=config.state == "problem"),
@@ -1483,6 +1547,7 @@ def doctor_checks(
         cache_filesystem_check(),
         fonts_check(),
         event_log_check(),
+        *((skill,) if skill is not None else ()),
         *extra_checks,
     )
 
@@ -1513,4 +1578,5 @@ __all__ = [
     "open_in_check",
     "plugins_check",
     "running_app",
+    "skill_check",
 ]

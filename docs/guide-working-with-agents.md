@@ -10,35 +10,50 @@ and stacks. To see what an agent did during a run, open its
 
 ## Install the Skill
 
-Metabrowser ships one Agent Skills package at
-[`skills/metabrowser/`](../skills/metabrowser/) containing `SKILL.md` and
-`agents/openai.yaml`. Install it with the `skills` CLI (there is no `metab` subcommand
-for skill installation):
+The `metabrowser` agent skill teaches your coding agent how to open files, diffs, agent
+logs, and pull requests directly in your Metabrowser window, inspect the same data from
+the command line, and author or refresh Guided Reviews.
+
+`Metabrowser.app` and the `metab` CLI discover each other automatically regardless of
+install order: `Metabrowser.app` finds `metab` when launched, and `metab open` finds
+`Metabrowser.app` when presenting targets (falling back to a web browser when the macOS
+app is not installed).
+
+The `metab` CLI bundles the complete Agent Skills directory (`SKILL.md` and
+`agents/openai.yaml` from [`skills/metabrowser/`](../skills/metabrowser/)) inside its
+package. Install or update it directly from `metab`:
 
 ```shell
-npx skills add jlevy/metabrowser --skill metabrowser
+# Install for all repositories (~/.agents/skills/metabrowser)
+metab skill install --global
+
+# Or install for one repository (./.agents/skills/metabrowser)
+metab skill install --project
 ```
 
-The installer prompts for project-local or user-global scope and lets you choose which
-coding agents to configure (such as Claude Code, Codex, and other tools supporting the
-[Agent Skills specification](https://agentskills.io/specification)). It places the skill
-files in the agent’s skill discovery path (such as `.agents/skills/metabrowser/` or
-`~/.agents/skills/metabrowser/`) so the agent discovers the skill automatically from its
-frontmatter, or when invoked explicitly (for example, `$metabrowser` in Codex).
+Both scopes work with coding agents that implement the
+[Agent Skills specification](https://agentskills.io/specification) (such as Claude Code,
+Codex, and other compatible harnesses).
+Pass `--claude` if your harness reads `~/.claude/skills/metabrowser` or
+`./.claude/skills/metabrowser` in addition to `.agents/skills/metabrowser`.
 
-The skill installs no Metabrowser of its own: it runs a local `metab` when there is one
-and otherwise falls back to `uvx metabrowser@latest`.
-[Installation](guide-installation.md#the-agent-skill) covers release-tag installs,
-copying `skills/metabrowser/` manually, pinning the installer, and holding `@latest` to
-releases past the cool-off.
+- **Update after upgrading `metab`:** re-run `metab skill install --global` (or
+  `--project`). Installation replaces the bundle atomically and is idempotent.
+- **Check alignment:** run `metab skill status` (or `metab doctor`, which emits an
+  advisory warning if an installed copy differs from the current `metab` build).
+- **Inspect or remove:** run `metab skill show` to print the bundled `SKILL.md`, or
+  `metab skill uninstall --global` (or `--project`) to remove a managed skill directory.
 
 Rather than repeating CLI syntax inside `SKILL.md`, the skill routes the agent to
-`metab --help` and the build-matched manuals bundled in `metab docs`. When upgrading the
-CLI, [refresh the skill](guide-installation.md#the-agent-skill) from the CLI’s release
-tag. An agent that still tries flat mode flags with 0.19.0 or later may have an older
-copy loaded. The skill on `main` can use features from a newer source checkout.
-See [Release Status](guide-installation.md#release-status) for the published CLI and the
-native app preview.
+`metab --help` and the build-matched manuals bundled in `metab docs`. When `metab` is
+not on `PATH`, the skill falls back to `uvx metabrowser@latest`.
+
+*Alternative install paths:* if you need to install the skill without a local `metab`
+executable, you can copy [`skills/metabrowser/`](../skills/metabrowser/) manually into
+`.agents/skills/metabrowser/` or use a pinned `npx skills@<reviewed-version>` invocation
+against a reviewed release tag; see
+[Installation](guide-installation.md#the-agent-skill) and
+[Release Status](guide-installation.md#release-status).
 
 ### What the Skill Covers
 

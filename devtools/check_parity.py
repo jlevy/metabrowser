@@ -66,6 +66,8 @@ _MODEL_MODES: dict[str, str] = {
     "doctor": "cli/doctor.py",
     # Operator configuration exists before any server; a request must not raise its budget.
     "config": "cli/commands/config_cmd.py",
+    # Bundled agent skill management operates on local skill directories before any server.
+    "skill": "cli/skill.py",
 }
 
 
@@ -195,6 +197,7 @@ _SUBCOMMAND_VALUE_OPTIONS = frozenset(
         "--ssh-options",
         "--zone",
         "--project",
+        "--dir",
     }
 )
 
