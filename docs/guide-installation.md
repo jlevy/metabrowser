@@ -584,7 +584,22 @@ performs it is still installed:
    defaults delete io.github.jlevy.metabrowser
    ```
 
-3. **Remove the `metab` CLI and cached data:** Stop any running `metab serve` processes.
+3. **Remove the Agent Skill (if installed):** While `metab` is still installed, remove
+   any managed global or project skill copies (add `--claude` if you installed the
+   Claude Code companion link):
+
+   ```shell
+   metab skill uninstall --global
+   # or inside a repository:
+   metab skill uninstall --project
+   ```
+
+   If you already uninstalled `metab` or copied the folder manually, delete
+   `~/.agents/skills/metabrowser` and any project `.agents/skills/metabrowser`
+   directories (plus `~/.claude/skills/metabrowser` or `.claude/skills/metabrowser` if
+   present).
+
+4. **Remove the `metab` CLI and cached data:** Stop any running `metab serve` processes.
    Optionally clear cached repository mirrors with `metab cache clean --all --apply`,
    then uninstall the CLI:
 
@@ -600,11 +615,6 @@ performs it is still installed:
    ```shell
    rm -rf ~/.cache/metabrowser ~/.config/metabrowser ~/.local/state/metabrowser
    ```
-
-4. **Remove the Agent Skill:** Run `metab skill uninstall --global` and/or
-   `metab skill uninstall --project` (run before uninstalling `metab` if you prefer the
-   CLI command, or delete `~/.agents/skills/metabrowser` and any project
-   `.agents/skills/metabrowser` directories directly).
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

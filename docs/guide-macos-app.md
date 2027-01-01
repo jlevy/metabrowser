@@ -471,13 +471,6 @@ Invisible characters are shown safely.
   **Choose metab…** selects an executable (confirming with a neutral notice for a
   trusted binary and offering **Restart Open Folders** when open windows run a different
   version), and **Places looked** lists every location checked.
-- **Updates:** the same view opened by **Metabrowser > Check for Updates…**, right below
-  **Settings…** (`⌘,`) in the app menu.
-  It runs `metab updates --json --refresh` to compare your installed `Metabrowser.app`
-  and `metab` CLI against the latest releases and this app’s recommended CLI minimum.
-  Native app updates appear first with an **Open metabrowser.dev** button and plain
-  quit-and-replace steps; CLI updates link directly to **Open CLI Setup**; and **Check
-  Again** refreshes the check on demand.
 - **General:** everyday window and link preferences under **Windows & Links**: **Reopen
   the last session’s folders when Metabrowser opens**
   ([The Last Session](#the-last-session)) and **External URL clicks open as preview
@@ -500,6 +493,14 @@ Invisible characters are shown safely.
   **Open Built-in Plugins Folder** opens its installed plugin directory in Metabrowser.
 - **Check Setup:** the [setup report](#checking-the-setup), matching **Help > Check
   Setup…**.
+- **Updates:** the same view opened by **Metabrowser > Check for Updates…**, right below
+  **Settings…** (`⌘,`) in the app menu.
+  Opening **Updates** directly uses the cached `metab updates --json` result when
+  available; choosing **Check for Updates…** or clicking **Check Again** runs a fresh
+  `metab updates --json --refresh` check against the latest releases and this app’s
+  recommended CLI minimum.
+  Native app updates appear first with an **Open metabrowser.dev** button and plain
+  quit-and-replace steps, and CLI updates link directly to **Open CLI Setup**.
 
 **Metabrowser > About Metabrowser** shows the native app build, the connected `metab`
 CLI version when available, and links to the
@@ -559,15 +560,16 @@ background update check (`metab updates --json`, respecting cache settings and
 
 - **First launch of a new app version (everything current):** Metabrowser opens a brief
   **Welcome to Metabrowser `<version>`** window confirming that both the app and `metab`
-  are up to date, with links to [metabrowser.dev/docs](https://metabrowser.dev/docs/)
-  and [metabrowser.dev](https://metabrowser.dev).
+  are up to date (or ready to use when offline), with links to
+  [metabrowser.dev/docs](https://metabrowser.dev/docs/) and
+  [metabrowser.dev](https://metabrowser.dev).
   Subsequent launches open your folders quietly with no interruption.
 - **When setup or an update is needed:** Whether on first launch or a later launch,
   Metabrowser shows a non-modal prompt with a situation-specific headline (missing
   `metab`, outdated `metab`, unreadable `metab`, untrusted location, or a newer
   `Metabrowser.app` release) and prioritized paragraphs: native app updates appear first
-  with a **Download on metabrowser.dev** link and quit-and-replace guidance, followed by
-  CLI setup or update guidance with an **Open CLI Setup** button (or **Not Now** to
+  with an **Open metabrowser.dev** button and quit-and-replace guidance, followed by CLI
+  setup or update guidance with an **Open CLI Setup** button (or **Not Now** to
   dismiss).
 
 Click **Open CLI Setup** to open **Settings > CLI Setup**, which shows the version this

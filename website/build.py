@@ -60,7 +60,7 @@ _CF_TOKEN_RE = re.compile(r"^[A-Za-z0-9]{16,64}$")
 _UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
-_GOATCOUNTER_CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+_GOATCOUNTER_CODE_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _DEFAULT_UMAMI_SRC = "https://cloud.umami.is/script.js"
 
 
@@ -100,8 +100,14 @@ def analytics_head_html(env: Mapping[str, str] | None = None) -> str:
             source.get("METABROWSER_UMAMI_SRC", _DEFAULT_UMAMI_SRC).strip() or _DEFAULT_UMAMI_SRC
         )
         parsed = urlsplit(umami_src)
-        if parsed.scheme != "https" or not parsed.netloc:
-            raise ValueError("METABROWSER_UMAMI_SRC must be an https:// URL")
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or any(ch.isspace() or ord(ch) < 0x20 for ch in umami_src)
+        ):
+            raise ValueError("METABROWSER_UMAMI_SRC must be an https:// URL without credentials")
         return (
             f'<script defer src="{escape(umami_src)}" '
             f'data-website-id="{escape(umami_id)}"></script>\n'

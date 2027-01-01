@@ -947,6 +947,14 @@ def test_analytics_head_html_supports_cookieless_providers_and_defaults_empty(
     assert 'src="https://cloud.umami.is/script.js"' in umami
     assert 'data-website-id="12345678-1234-1234-1234-123456789abc"' in umami
 
+    umami_custom = build.analytics_head_html(
+        {
+            "METABROWSER_UMAMI_WEBSITE_ID": "12345678-1234-1234-1234-123456789abc",
+            "METABROWSER_UMAMI_SRC": "https://analytics.example.com/script.js",
+        }
+    )
+    assert 'src="https://analytics.example.com/script.js"' in umami_custom
+
     goat = build.analytics_head_html({"METABROWSER_GOATCOUNTER_CODE": "metabrowser"})
     assert 'data-goatcounter="https://metabrowser.goatcounter.com/count"' in goat
     assert 'src="https://gc.zgo.at/count.js"' in goat
@@ -962,15 +970,22 @@ def test_analytics_head_html_supports_cookieless_providers_and_defaults_empty(
         build.analytics_head_html({"METABROWSER_CF_ANALYTICS_TOKEN": "bad token!"})
     with pytest.raises(ValueError, match="METABROWSER_UMAMI_WEBSITE_ID"):
         build.analytics_head_html({"METABROWSER_UMAMI_WEBSITE_ID": "not-a-uuid"})
-    with pytest.raises(ValueError, match="https://"):
-        build.analytics_head_html(
-            {
-                "METABROWSER_UMAMI_WEBSITE_ID": "12345678-1234-1234-1234-123456789abc",
-                "METABROWSER_UMAMI_SRC": "http://insecure.example/script.js",
-            }
-        )
-    with pytest.raises(ValueError, match="METABROWSER_GOATCOUNTER_CODE"):
-        build.analytics_head_html({"METABROWSER_GOATCOUNTER_CODE": "../evil"})
+    for bad_src in (
+        "http://insecure.example/script.js",
+        "https://user:pass@analytics.example/script.js",
+        "https://:443/script.js",
+        "https://analytics.example/script.js\nfoo",
+    ):
+        with pytest.raises(ValueError, match="https://"):
+            build.analytics_head_html(
+                {
+                    "METABROWSER_UMAMI_WEBSITE_ID": "12345678-1234-1234-1234-123456789abc",
+                    "METABROWSER_UMAMI_SRC": bad_src,
+                }
+            )
+    for bad_code in ("../evil", "metabrowser-"):
+        with pytest.raises(ValueError, match="METABROWSER_GOATCOUNTER_CODE"):
+            build.analytics_head_html({"METABROWSER_GOATCOUNTER_CODE": bad_code})
 
     # Default build omits third-party analytics when env vars are unset.
     for key in (
@@ -986,3 +1001,12 @@ def test_analytics_head_html_supports_cookieless_providers_and_defaults_empty(
     assert "cloudflareinsights.com" not in built_home
     assert "umami" not in built_home
     assert "goatcounter.com" not in built_home
+
+    # Configured build injects the deferred beacon into both homepage and manual pages.
+    monkeypatch.setenv("METABROWSER_CF_ANALYTICS_TOKEN", "a1b2c3d4e5f60718")
+    output_with_cf = tmp_path / "site-cf"
+    build.build(output_with_cf)
+    for rel in ("index.html", "docs/design.html"):
+        html = (output_with_cf / rel).read_text(encoding="utf-8")
+        assert "static.cloudflareinsights.com/beacon.min.js" in html, rel
+        assert '"token": "a1b2c3d4e5f60718"' in html, rel
