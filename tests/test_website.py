@@ -590,6 +590,7 @@ def test_root_render_blueprint_declares_static_headers_domains_and_zero_secrets(
     assert service["runtime"] == "static"
     assert service["staticPublishPath"] == "./website/dist"
     assert service["domains"] == ["metabrowser.dev", "www.metabrowser.dev"]
+    assert "apps/macos/PUBLISHED_VERSION" in service["buildFilter"]["paths"]
     env_keys = {entry["key"] for entry in service["envVars"]}
     assert env_keys == {"SKIP_INSTALL_DEPS", "UV_PYTHON_DOWNLOADS"}
     headers = {(h["path"], h["name"]): h["value"] for h in service["headers"]}

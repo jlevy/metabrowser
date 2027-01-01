@@ -466,9 +466,9 @@ Invisible characters are shown safely.
   the last session’s folders when Metabrowser opens**
   ([The Last Session](#the-last-session)) and **External URL clicks open as preview
   popover** ([Windows](#windows)).
-- **Folders:** the local directories Metabrowser uses—**Plugins** (the built-in plugins
-  folder for the selected runtime), **Cache** (`~/.cache/metabrowser`), and **Logs**
-  (`~/Library/Logs/Metabrowser`)—each with an **Open** button to browse it in
+- **Folders:** the local directories Metabrowser uses (**Plugins**, the built-in plugins
+  folder for the selected runtime; **Cache**, `~/.cache/metabrowser`; and **Logs**,
+  `~/Library/Logs/Metabrowser`), each with an **Open** button to browse it in
   Metabrowser, plus a note pointing to the Metabrowser CLI (`metab`) or a coding agent
   for cache management.
   The app offers Finder when it cannot serve a folder, including when the CLI is

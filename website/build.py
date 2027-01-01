@@ -366,7 +366,7 @@ def _render_home_sections(
         '<h2 id="examples-heading">Try Metabrowser on a Large Public Repository</h2>'
         '<p class="mb-editorial-note">'
         "Pass any public GitHub URL directly to <code>uvx</code> or <code>metab serve</code> "
-        "(requires Git). First run mirrors the repo locally; subsequent opens are instant."
+        "(requires Git; macOS, Linux, or WSL for GitHub URLs). First run mirrors the repo locally; subsequent opens are instant."
         "</p>"
         f'<div class="mb-card-grid">{"".join(example_cards)}</div>'
         "</section>"

@@ -413,8 +413,28 @@ and GitHub protections under O4 and O5.
    (full local XProtect `syspolicy_check distribution`, `spctl`, stapled tickets,
    `codesign --check-notarization`, checksum, and build provenance attestation).
    Publish with `--draft=false --latest=false`, re-run `make macos-check-release` to
-   verify the immutable release attestation, confirm the CLI remains Latest, and update
-   [Installation](guide-installation.md#the-macos-app) to point to the published image.
+   verify the immutable release attestation, and confirm the CLI remains Latest.
+
+5. **Promote the published app version on `metabrowser.dev`:** Update
+   `apps/macos/PUBLISHED_VERSION` to `<VERSION>` on `main` (1-line PR). Because
+   `render.yaml`’s `buildFilter.paths` includes `apps/macos/PUBLISHED_VERSION`, Render
+   automatically rebuilds `https://metabrowser.dev` so the **Download for Mac** button
+   points to `Metabrowser-<VERSION>-arm64.dmg` with zero 404 window during preparation
+   and zero manual version edits in `README.md` or prose in
+   `docs/guide-installation.md`. Verify the live homepage download link returns `302` to
+   the published DMG.
+
+## Routine Release Matrix (CLI, App, and Paired)
+
+`README.md` and `website/` never hardcode CLI or macOS app version strings: the CLI
+commands always use `metabrowser@latest`, and the website’s **Download for Mac** button
+reads `apps/macos/PUBLISHED_VERSION`. Only the files below change per release type:
+
+| Release type | Files edited before tagging | Post-publish website / README step |
+| --- | --- | --- |
+| **CLI only (`vX.Y.Z`)** | `CHANGELOG.md` (`## X.Y.Z`) | **None.** `README.md` and `metabrowser.dev` already use `metabrowser@latest`; Render auto-rebuilds only if `docs/` or `README.md` changed. |
+| **macOS app only (`macos-vA.B.C`)** | `apps/macos/VERSION`, `apps/macos/release-notes/A.B.C.md`, plus `MetabVersion.swift`, `Info.plist` (`MetabrowserMinimumMetab`), and the single test-pinned minimum line in `docs/guide-installation.md` if the required CLI version changed | Bump `apps/macos/PUBLISHED_VERSION` to `A.B.C` on `main` (1-line PR) after publishing the verified DMG; Render auto-deploys `metabrowser.dev`. **Zero `README.md` edits.** |
+| **Paired CLI + macOS app (most common)** | 1) Land CLI prep PR (`CHANGELOG.md`), rehearse, tag `vX.Y.Z`, wait for PyPI + GitHub Release. 2) Land app prep PR (`apps/macos/VERSION`, `MetabVersion.swift` `minimumRelease = [X, Y, Z]` + `isReleased = true`, `Info.plist`, `docs/guide-installation.md` minimum line, `apps/macos/release-notes/A.B.C.md`), qualify against published PyPI `X.Y.Z`, rehearse, tag `macos-vA.B.C`, verify on a physical Mac, publish `--draft=false --latest=false`. | Bump `apps/macos/PUBLISHED_VERSION` to `A.B.C` on `main` after publishing `macos-vA.B.C`; confirm `https://metabrowser.dev` links to `Metabrowser-A.B.C-arm64.dmg`. |
 
 ## Release Notes
 

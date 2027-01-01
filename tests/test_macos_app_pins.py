@@ -295,6 +295,24 @@ def test_the_minimum_macos_app_version_does_not_exceed_this_checkouts_app() -> N
     )
 
 
+def test_published_macos_version_is_valid_and_does_not_exceed_app_version() -> None:
+    """``apps/macos/PUBLISHED_VERSION`` drives the website's macOS download button and
+    must always name a valid published release with release notes, never ahead of
+    ``apps/macos/VERSION``.
+    """
+
+    published = (APP / "PUBLISHED_VERSION").read_text(encoding="utf-8").strip()
+    assert re.fullmatch(r"\d+\.\d+\.\d+", published), (
+        f"apps/macos/PUBLISHED_VERSION is not X.Y.Z: {published!r}"
+    )
+    app_version = (APP / "VERSION").read_text(encoding="utf-8").strip()
+    assert meets_release(app_version, published) is True, (
+        f"apps/macos/PUBLISHED_VERSION ({published}) exceeds apps/macos/VERSION ({app_version})"
+    )
+    notes = APP / "release-notes" / f"{published}.md"
+    assert notes.is_file(), f"missing release notes for published macOS version: {notes}"
+
+
 def test_the_apps_servers_get_the_storage_variables_the_doctor_expects() -> None:
     """``ChildEnvironment.passedThrough`` passes none of ``STORAGE_OVERRIDES`` and every one
     of ``LAUNCH_STORAGE_OVERRIDES``.
