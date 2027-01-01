@@ -42,22 +42,38 @@ public nonisolated struct SetupGuide: Equatable, Sendable {
         notices += refusedUv.map { "Automatic discovery skipped \($0.path): \($0.reason)." }
     }
 
-    /// Tailored heading for Settings → CLI Setup based on what automatic discovery found.
+    /// Tailored heading for Settings > CLI Setup based on what automatic discovery found.
     public var heading: String {
         switch situation {
         case .missing:
             "Install the metab CLI"
         case .outdated:
             "Update metab to \(MetabRequirement.minimum) or later"
+        case .untrusted:
+            "Confirm or install metab \(MetabRequirement.minimum) or later"
         case .unavailable:
             "Choose or install metab \(MetabRequirement.minimum) or later"
+        }
+    }
+
+    /// Situation-specific lead paragraph replacing generic first-run boilerplate.
+    public var lead: String {
+        switch situation {
+        case .missing:
+            "Metabrowser needs the metab CLI (version \(MetabRequirement.minimum) or later) to browse folders and GitHub repositories. Install uv and metab below to get started."
+        case .outdated:
+            "This version of Metabrowser requires metab \(MetabRequirement.minimum) or later. Run the update command below in your terminal, then click Refresh."
+        case .untrusted:
+            "Automatic discovery skipped an installed metab in a shared folder. Click Choose metab… below if you trust it, or install a private copy with uv."
+        case .unavailable:
+            "Metabrowser could not run the installed metab CLI. Reinstall or update metab below, or pick a working copy with Choose metab…."
         }
     }
 
     /// Whether discovery saw a rejected candidate that may indicate a newer `metab` CLI
     /// requiring an updated Metabrowser macOS app from GitHub Releases.
     public var suggestsAppUpdate: Bool {
-        if case .unavailable(_, let suggestAppUpdate) = situation { return suggestAppUpdate }
+        if case .unavailable = situation { return true }
         return false
     }
 
@@ -98,7 +114,7 @@ public nonisolated struct SetupGuide: Equatable, Sendable {
             case .outdated(let foundVersion, let path, let shortfall):
                 let detail = shortfall.map { DoctorRun.display($0) } ?? "needs >= \(minimum)"
                 lines.append("Status: found metab \(foundVersion) at \(path) (\(detail)).")
-            case .unavailable(let summary, _):
+            case .unavailable(let summary), .untrusted(let summary):
                 lines.append("Status: \(summary)")
             }
         }

@@ -459,13 +459,31 @@ def test_performance_seo_and_metadata_invariants(tmp_path: Path) -> None:
         if kpress_file.is_file():
             assert (kpress_file.stat().st_mode & 0o444) == 0o444, kpress_file
 
-    # sitemap.xml, robots.txt, and 404.html are present and consistent.
+    # sitemap.xml, robots.txt, releases.json, and 404.html are present and consistent.
     sitemap = (output / "sitemap.xml").read_text(encoding="utf-8")
     assert "https://metabrowser.dev/" in sitemap
     for route in MANUALS.values():
         assert f"https://metabrowser.dev/{route.removesuffix('index.html')}" in sitemap
     robots = (output / "robots.txt").read_text(encoding="utf-8")
     assert "Sitemap: https://metabrowser.dev/sitemap.xml" in robots
+    releases_path = output / "releases.json"
+    assert releases_path.is_file()
+    releases = json.loads(releases_path.read_text(encoding="utf-8"))
+    published = published_macos_version()
+    expected_min_cli = build.macos_minimum_cli()
+    assert releases == {
+        "schema_version": 1,
+        "macos": {
+            "latest": published,
+            "minimum_cli": expected_min_cli,
+            "download_url": (
+                f"{REPO}/releases/download/macos-v{published}/Metabrowser-{published}-arm64.dmg"
+            ),
+            "release_url": f"{REPO}/releases/tag/macos-v{published}",
+        },
+        "website_url": "https://metabrowser.dev",
+        "docs_url": "https://metabrowser.dev/docs/",
+    }
     not_found = (output / "404.html").read_text(encoding="utf-8")
     assert 'name="robots" content="noindex"' in not_found
     assert 'content="#15171e"' in not_found

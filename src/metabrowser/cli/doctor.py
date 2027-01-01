@@ -125,10 +125,10 @@ _PYPROJECT_MAX_BYTES: Final = 256 * 1024
 # runs, are `MetabInstall` in `apps/macos/Sources/ShellCore/Setup/MetabVersion.swift`, and
 # `tests/test_macos_app_pins.py` holds them to these.
 METAB_UPGRADE_COMMANDS: Final[dict[MetabInstallMethod, str]] = {
-    "uv_tool": "uv tool install --upgrade 'metabrowser>={minimum}'",
-    "pipx": "pipx install --force 'metabrowser>={minimum}'",
+    "uv_tool": "uv tool install metabrowser@latest",
+    "pipx": "pipx upgrade metabrowser",
     "checkout": "git pull && make install",
-    "environment": "uv tool install --upgrade 'metabrowser>={minimum}'",
+    "environment": "uv tool install metabrowser@latest",
 }
 # The bundle path of the app running `metab --doctor`, which Help > Check Setup… sets
 # (`DoctorRun.spec` in apps/macos/Sources/ShellCore/Setup/DoctorReport.swift). The metab
@@ -251,9 +251,9 @@ def metab_upgrade_remedy(method: MetabInstallMethod, where: Path, minimum: str) 
         )
     command = METAB_UPGRADE_COMMANDS[method].format(minimum=minimum)
     if method == "uv_tool":
-        text = "Upgrade the uv tool install:"
+        text = "Update the uv tool install:"
     elif method == "pipx":
-        text = "Upgrade the pipx install:"
+        text = "Update the pipx install:"
     elif method == "checkout":
         text = f"At the root of the checkout {_shown(where)}:"
     else:
@@ -418,9 +418,8 @@ def metab_check(
         details.append(("app", "not looked for"))
     if remedy is not None and valid_minimum and method == "uv_tool" and parser == "c-first":
         remedy = Remedy(
-            "Upgrade this uv tool install while preserving its YAML accelerator and "
-            "Python selection. Follow the installation options for the matching requirement.",
-            url=DOCTOR_DOCUMENTATION.partition("#")[0] + "#install-metab",
+            "Update this uv tool install while keeping its YAML accelerator:",
+            command="uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'",
         )
     if app_path is not None and app_version is not None:
         shown_version = _shown(app_version)

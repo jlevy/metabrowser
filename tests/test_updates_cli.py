@@ -1,0 +1,369 @@
+"""Unit tests for ``metab updates`` (``src/metabrowser/cli/updates.py``)."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import plistlib
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from metabrowser.cli.app import run_cli
+from metabrowser.cli.doctor import DOCTOR_APP_ENV
+from metabrowser.cli.present import APP_VERSION_KEY, MINIMUM_METAB_KEY
+from metabrowser.cli.updates import (
+    CACHE_TTL_S,
+    CLI_UPDATE_COMMAND,
+    DOCS_URL,
+    PYPI_URL,
+    RELEASES_URL,
+    WEBSITE_URL,
+    check_updates,
+)
+
+
+def _pypi_payload(*versions: str, yanked: set[str] | None = None) -> dict[str, Any]:
+    yanked = yanked or set()
+    releases: dict[str, list[dict[str, Any]]] = {}
+    for ver in versions:
+        releases[ver] = [{"filename": f"metabrowser-{ver}.whl", "yanked": ver in yanked}]
+    return {
+        "info": {"version": versions[-1] if versions else "0.0.0"},
+        "releases": releases,
+    }
+
+
+def _releases_payload(latest: str = "0.3.2", minimum_cli: str = "0.21.0") -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "macos": {
+            "latest": latest,
+            "minimum_cli": minimum_cli,
+            "download_url": (
+                f"https://github.com/jlevy/metabrowser/releases/download/"
+                f"macos-v{latest}/Metabrowser-{latest}-arm64.dmg"
+            ),
+            "release_url": f"https://github.com/jlevy/metabrowser/releases/tag/macos-v{latest}",
+        },
+        "website_url": WEBSITE_URL,
+        "docs_url": DOCS_URL,
+    }
+
+
+def test_offline_evaluates_local_cli_behind_app_minimum_without_network(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    def forbid_network(url: str, _timeout: float) -> dict[str, Any]:
+        calls.append(url)
+        raise AssertionError(f"unexpected network call: {url}")
+
+    report = check_updates(
+        installed_cli="0.21.0",
+        app_version="0.3.3",
+        app_min_cli="0.22.0",
+        offline=True,
+        cache_path=tmp_path / "update-check.json",
+        fetcher=forbid_network,
+    )
+
+    assert calls == []
+    assert report.remote_status == "offline"
+    assert report.status == "action_required"
+    assert report.cli_behind_app_minimum is True
+    assert report.cli_update_available is False
+    assert report.app_behind_cli_minimum is False
+    assert len(report.recommendations) == 1
+    rec = report.recommendations[0]
+    assert rec.id == "cli_minimum"
+    assert rec.priority == 2
+    assert rec.severity == "required"
+    assert rec.command == CLI_UPDATE_COMMAND
+    assert "0.22.0" in rec.title
+
+
+def test_offline_evaluates_app_behind_cli_minimum_as_priority_one(tmp_path: Path) -> None:
+    report = check_updates(
+        installed_cli="0.22.0",
+        app_version="0.1.0",
+        app_min_cli="0.22.0",
+        offline=True,
+        cache_path=tmp_path / "update-check.json",
+    )
+
+    assert report.remote_status == "offline"
+    assert report.status == "action_required"
+    assert report.app_behind_cli_minimum is True
+    assert report.app_update_available is True
+    assert len(report.recommendations) == 1
+    rec = report.recommendations[0]
+    assert rec.id == "app_update"
+    assert rec.priority == 1
+    assert rec.severity == "required"
+    assert rec.url == WEBSITE_URL
+
+
+def test_priority_ordering_puts_native_app_above_cli_minimum_and_optional_cli(
+    tmp_path: Path,
+) -> None:
+    def fake_fetch(url: str, _timeout: float) -> dict[str, Any]:
+        if url == PYPI_URL:
+            return _pypi_payload("0.21.0", "0.22.0", "0.23.0rc1", "0.24.0", yanked={"0.24.0"})
+        if url == RELEASES_URL:
+            return _releases_payload(latest="0.3.3", minimum_cli="0.22.0")
+        raise AssertionError(url)
+
+    # Both app outdated AND CLI behind installed app's minimum.
+    both_required = check_updates(
+        installed_cli="0.20.0",
+        app_version="0.3.2",
+        app_min_cli="0.21.0",
+        offline=False,
+        cache_path=tmp_path / "cache-1.json",
+        fetcher=fake_fetch,
+    )
+    assert both_required.latest_cli == "0.22.0"
+    assert both_required.latest_app == "0.3.3"
+    assert both_required.status == "action_required"
+    assert [r.id for r in both_required.recommendations] == ["app_update", "cli_minimum"]
+    assert [r.priority for r in both_required.recommendations] == [1, 2]
+
+    # App outdated AND CLI meets installed app's minimum, with newer CLI on PyPI.
+    app_and_optional_cli = check_updates(
+        installed_cli="0.21.0",
+        app_version="0.3.2",
+        app_min_cli="0.21.0",
+        offline=False,
+        cache_path=tmp_path / "cache-2.json",
+        fetcher=fake_fetch,
+    )
+    assert app_and_optional_cli.status == "update_available"
+    assert [r.id for r in app_and_optional_cli.recommendations] == ["app_update", "cli_update"]
+    assert [r.priority for r in app_and_optional_cli.recommendations] == [1, 3]
+    assert app_and_optional_cli.recommendations[0].severity == "recommended"
+    assert app_and_optional_cli.recommendations[1].severity == "optional"
+
+    # Both up to date.
+    current = check_updates(
+        installed_cli="0.22.0",
+        app_version="0.3.3",
+        app_min_cli="0.22.0",
+        offline=False,
+        cache_path=tmp_path / "cache-3.json",
+        fetcher=fake_fetch,
+    )
+    assert current.status == "up_to_date"
+    assert current.recommendations == ()
+
+
+def test_pep440_dev_build_comparisons(tmp_path: Path) -> None:
+    def fake_fetch(url: str, _timeout: float) -> dict[str, Any]:
+        if url == PYPI_URL:
+            return _pypi_payload("0.21.0")
+        return _releases_payload(latest="0.3.2", minimum_cli="0.21.0")
+
+    # Checkout 0.22.0.dev3+abc meets 0.22.0 minimum and is ahead of PyPI 0.21.0.
+    dev_ahead = check_updates(
+        installed_cli="0.22.0.dev3+abc1234",
+        app_version="0.3.2",
+        app_min_cli="0.22.0",
+        offline=False,
+        cache_path=tmp_path / "dev-1.json",
+        fetcher=fake_fetch,
+    )
+    assert dev_ahead.cli_behind_app_minimum is False
+    assert dev_ahead.cli_update_available is False
+    assert dev_ahead.status == "up_to_date"
+
+    # Once 0.22.0 final ships on PyPI, 0.22.0.dev3 is older than final 0.22.0.
+    def fake_fetch_released(url: str, _timeout: float) -> dict[str, Any]:
+        if url == PYPI_URL:
+            return _pypi_payload("0.21.0", "0.22.0")
+        return _releases_payload(latest="0.3.2", minimum_cli="0.21.0")
+
+    dev_behind_final = check_updates(
+        installed_cli="0.22.0.dev3+abc1234",
+        app_version="0.3.2",
+        app_min_cli="0.22.0",
+        offline=False,
+        cache_path=tmp_path / "dev-2.json",
+        fetcher=fake_fetch_released,
+    )
+    assert dev_behind_final.cli_behind_app_minimum is False
+    assert dev_behind_final.cli_update_available is True
+    assert [r.id for r in dev_behind_final.recommendations] == ["cli_update"]
+
+
+def test_cache_reused_within_ttl_and_bypassed_by_refresh_or_expiry(tmp_path: Path) -> None:
+    cache_path = tmp_path / "update-check.json"
+    calls: list[str] = []
+    clock = [1_700_000_000.0]
+
+    def fake_fetch(url: str, _timeout: float) -> dict[str, Any]:
+        calls.append(url)
+        if url == PYPI_URL:
+            return _pypi_payload("0.22.0")
+        return _releases_payload(latest="0.3.3", minimum_cli="0.22.0")
+
+    first = check_updates(
+        installed_cli="0.22.0",
+        app_version="0.3.3",
+        app_min_cli="0.22.0",
+        offline=False,
+        cache_path=cache_path,
+        fetcher=fake_fetch,
+        now=lambda: clock[0],
+    )
+    assert first.remote_status == "ok"
+    assert len(calls) == 2
+    assert cache_path.is_file()
+
+    # Within TTL: zero network calls, remote_status == "cached".
+    clock[0] += 600.0
+    second = check_updates(
+        installed_cli="0.22.0",
+        app_version="0.3.3",
+        app_min_cli="0.22.0",
+        offline=False,
+        cache_path=cache_path,
+        fetcher=fake_fetch,
+        now=lambda: clock[0],
+    )
+    assert second.remote_status == "cached"
+    assert second.checked_at == first.checked_at
+    assert len(calls) == 2
+
+    # --refresh bypasses cache.
+    third = check_updates(
+        refresh=True,
+        installed_cli="0.22.0",
+        app_version="0.3.3",
+        app_min_cli="0.22.0",
+        offline=False,
+        cache_path=cache_path,
+        fetcher=fake_fetch,
+        now=lambda: clock[0],
+    )
+    assert third.remote_status == "ok"
+    assert len(calls) == 4
+
+    # Past TTL expires cache automatically.
+    clock[0] += CACHE_TTL_S + 5.0
+    fourth = check_updates(
+        installed_cli="0.22.0",
+        app_version="0.3.3",
+        app_min_cli="0.22.0",
+        offline=False,
+        cache_path=cache_path,
+        fetcher=fake_fetch,
+        now=lambda: clock[0],
+    )
+    assert fourth.remote_status == "ok"
+    assert len(calls) == 6
+
+
+def test_network_failures_degrade_gracefully(tmp_path: Path) -> None:
+    def partial_fetch(url: str, _timeout: float) -> dict[str, Any]:
+        if url == PYPI_URL:
+            return _pypi_payload("0.22.0")
+        raise OSError("connection refused")
+
+    partial = check_updates(
+        installed_cli="0.21.0",
+        app_version="0.3.2",
+        app_min_cli="0.21.0",
+        offline=False,
+        cache_path=tmp_path / "partial.json",
+        fetcher=partial_fetch,
+    )
+    assert partial.remote_status == "partial"
+    assert partial.latest_cli == "0.22.0"
+    assert partial.latest_app is None
+    assert len(partial.remote_errors) == 1
+    assert [r.id for r in partial.recommendations] == ["cli_update"]
+
+    def failing_fetch(_url: str, _timeout: float) -> dict[str, Any]:
+        raise OSError("network unreachable")
+
+    unavailable = check_updates(
+        installed_cli="0.21.0",
+        app_version="0.3.2",
+        app_min_cli="0.21.0",
+        offline=False,
+        cache_path=tmp_path / "unavailable.json",
+        fetcher=failing_fetch,
+    )
+    assert unavailable.remote_status == "unavailable"
+    assert unavailable.status == "partial"
+    assert len(unavailable.remote_errors) == 2
+
+
+def test_discovers_app_version_and_minimum_from_doctor_app_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundle = tmp_path / "Metabrowser.app"
+    (bundle / "Contents").mkdir(parents=True)
+    (bundle / "Contents" / "Info.plist").write_bytes(
+        plistlib.dumps(
+            {
+                "CFBundleIdentifier": "io.github.jlevy.metabrowser",
+                APP_VERSION_KEY: "0.3.3",
+                MINIMUM_METAB_KEY: "0.22.0",
+            }
+        )
+    )
+    monkeypatch.setenv(DOCTOR_APP_ENV, str(bundle))
+
+    report = check_updates(
+        installed_cli="0.21.0",
+        offline=True,
+        cache_path=tmp_path / "cache.json",
+    )
+    assert report.installed_app == "0.3.3"
+    assert report.app_minimum_cli == "0.22.0"
+    assert report.cli_behind_app_minimum is True
+
+
+def test_cli_invocation_emits_json_and_text_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("METABROWSER_OFFLINE", "1")
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    with redirect_stdout(stdout), redirect_stderr(stderr):
+        try:
+            run_cli(
+                [
+                    "updates",
+                    "--app-version",
+                    "0.3.2",
+                    "--app-min-cli",
+                    "99.0.0",
+                    "--json",
+                ],
+                prog_name="metab",
+            )
+        except SystemExit as exc:
+            assert exc.code in (None, 0)
+    payload = json.loads(stdout.getvalue())
+    assert payload["schema_version"] == 1
+    assert payload["status"] == "action_required"
+    assert payload["remote_status"] == "offline"
+    assert payload["cli"]["behind_app_minimum"] is True
+    assert payload["recommendations"][0]["id"] == "cli_minimum"
+    assert os.environ.get("METABROWSER_OFFLINE") == "1"
+
+    text_out = io.StringIO()
+    with redirect_stdout(text_out), redirect_stderr(io.StringIO()):
+        try:
+            run_cli(
+                ["updates", "--offline", "--app-version", "0.3.2", "--app-min-cli", "0.1.0"],
+                prog_name="metab",
+            )
+        except SystemExit as exc:
+            assert exc.code in (None, 0)
+    assert "Offline mode active." in text_out.getvalue()

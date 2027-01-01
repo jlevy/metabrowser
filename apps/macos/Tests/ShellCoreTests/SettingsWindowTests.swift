@@ -36,6 +36,7 @@ import Testing
         let runtime: RuntimeModel
         let plugins: PluginListModel
         let checkSetup: CheckSetupModel
+        let updates: UpdatesModel
         let runs: Recorder<LaunchSpec>
         let openedPlugins: Recorder<URL>
         let openedCache: Recorder<Bool>
@@ -74,6 +75,7 @@ import Testing
         checkSetup.launchSpec = setup.map {
             DoctorRun.spec(setup: $0, inherited: [:], appBundle: "/Applications/Metabrowser Dev.app")
         }
+        let updates = UpdatesModel()
         let controller = SettingsWindowController(
             runtime: runtime, runtimeActions: RuntimeActions(refresh: {
                 var found = runtime.setup
@@ -82,6 +84,7 @@ import Testing
                 plugins.refresh(found)
             }, choose: {}),
             plugins: plugins, checkSetup: checkSetup, checkSetupActions: CheckSetupActions(refresh: {}),
+            updates: updates,
             folders: SettingsFolders(
                 cacheDirectory: cacheDirectory,
                 logsDirectory: logsDirectory,
@@ -94,7 +97,7 @@ import Testing
         controller.window?.animationBehavior = .none
         return Fixture(
             controller: controller, window: controller.window!, app: app, runtime: runtime, plugins: plugins,
-            checkSetup: checkSetup, runs: runs, openedPlugins: openedPlugins, openedCache: openedCache,
+            checkSetup: checkSetup, updates: updates, runs: runs, openedPlugins: openedPlugins, openedCache: openedCache,
             openedLogs: openedLogs, cacheDirectory: cacheDirectory, logsDirectory: logsDirectory,
             shownRecorder: shown)
     }
@@ -386,7 +389,7 @@ import Testing
     }
 
     @Test func everyTabKeepsTheUserSizedWindowAndItsNativeToolbar() async throws {
-        #expect(SettingsTab.allCases.map(\.label) == ["CLI Setup", "General", "Folders", "Plugins", "Check Setup"])
+        #expect(SettingsTab.allCases.map(\.label) == ["CLI Setup", "General", "Folders", "Plugins", "Check Setup", "Updates"])
 
         let fixture = await fixture()
         let window = fixture.window
@@ -410,7 +413,7 @@ import Testing
         }
         // CLI Setup came on screen with the window; each other pane once, as it was pressed.
         #expect(fixture.shown.first == .cliSetup)
-        #expect(Array(fixture.shown.drop(while: { $0 == .cliSetup })) == [.general, .folders, .plugins, .checkSetup])
+        #expect(Array(fixture.shown.drop(while: { $0 == .cliSetup })) == [.general, .folders, .plugins, .checkSetup, .updates])
         window.close()
         fixture.controller.show(nil)
         #expect(window.frame == first, "reopening preserves the chosen size too")
@@ -827,7 +830,7 @@ import Testing
         #expect(report.string.contains("runs metab \(MetabRequirement.minimum) or later"))
         #expect(report.string.contains("Selected metab: none; no executable path or version is selected."))
         #expect(report.string.contains("Doctor: not run"))
-        #expect(report.string.contains("/opt/older/bin/metab — metab 0.11.0"))
+        #expect(report.string.contains("/opt/older/bin/metab: metab 0.11.0"))
         #expect(report.string.contains("The chosen metab cannot run this app."))
         #expect(report.string.contains("Open CLI Setup"))
         #expect(report.string.contains(ProjectLinks.setupHelp.absoluteString))
@@ -1042,8 +1045,8 @@ import Testing
             expectedURL: ProjectLinks.releases,
             in: window.contentView)
         try await verifyLink(
-            title: "Installation and troubleshooting on GitHub",
-            expectedURL: ProjectLinks.macosSetupGuide,
+            title: "Installation and troubleshooting guide",
+            expectedURL: ProjectLinks.installationGuide,
             in: window.contentView)
 
         // Startup CLI setup prompt window (unavailable state exposing setup guide + Releases links)
@@ -1054,8 +1057,8 @@ import Testing
         defer { promptController.closePrompt() }
 
         try await verifyLink(
-            title: "Setup instructions on github.com/jlevy/metabrowser",
-            expectedURL: ProjectLinks.macosSetupGuide,
+            title: "Installation guide on metabrowser.dev",
+            expectedURL: ProjectLinks.installationGuide,
             in: promptController.window?.contentView)
         try await verifyLink(
             title: "Metabrowser Releases on GitHub",
@@ -1453,6 +1456,78 @@ import Testing
             (try? String(contentsOf: file, encoding: .utf8))?.contains(forbidden) == true
         }
         #expect(offenders.isEmpty, "use a tinted error/warning SF Symbol with .labelColor text in \(offenders.map(\.lastPathComponent))")
+    }
+
+    @Test func cliSetupShowsRecommendedVersionNeutralChooseNoticeAndRestartButton() async throws {
+        let fixture = await fixture()
+        let window = fixture.window
+        fixture.runtime.notice = "Selected metab \(MetabRequirement.minimum). Already-open folders keep their previous version until restarted."
+        fixture.runtime.noticeIsWarning = false
+        fixture.runtime.differingOpenFoldersCount = 2
+        fixture.controller.show(.cliSetup)
+        defer { window.orderOut(nil) }
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains {
+                $0.stringValue.contains("app recommends \(MetabRequirement.minimum)+")
+            }
+        })
+        let fields = views(NSTextField.self, in: window.contentView).map(\.stringValue)
+        let buttons = views(NSButton.self, in: window.contentView).map(\.title)
+        #expect(fields.contains { $0.contains("Already-open folders keep their previous version") })
+        #expect(buttons.contains("Restart Open Folders"))
+    }
+
+    @Test func updatesTabRendersPrioritizedAppAndCLIUpdateCardsAndUpToDateState() async throws {
+        let fixture = await fixture()
+        let window = fixture.window
+        fixture.updates.report = UpdateReport(
+            status: "action_required",
+            remoteStatus: "ok",
+            checkedAt: "2027-01-01T12:00:00Z",
+            cli: .init(installed: "0.20.0", appMinimum: "0.21.0", latest: "0.22.0", behindAppMinimum: true, updateAvailable: true),
+            app: .init(installed: "0.3.2", cliMinimum: "0.2.0", latest: "0.3.3", behindCLIMinimum: false, updateAvailable: true),
+            recommendations: [
+                .init(
+                    id: "app_update", priority: 1, severity: "recommended",
+                    title: "Update Metabrowser to 0.3.3",
+                    summary: "Metabrowser 0.3.2 is installed; 0.3.3 is available.",
+                    action: "Visit https://metabrowser.dev, download the latest disk image, quit Metabrowser, drag it to Applications to replace your current copy, and reopen.",
+                    command: nil,
+                    url: ProjectLinks.website.absoluteString),
+                .init(
+                    id: "cli_minimum", priority: 2, severity: "required",
+                    title: "Update metab to 0.21.0 or later",
+                    summary: "metab 0.20.0 is older than 0.21.0, recommended by this Metabrowser app.",
+                    action: "Update metab in your terminal or open Settings > CLI Setup.",
+                    command: SetupGuide.metabInstallCommand,
+                    url: ProjectLinks.installationGuide.absoluteString),
+            ])
+        fixture.controller.show(.updates)
+        defer { window.orderOut(nil) }
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains {
+                $0.stringValue.contains("Metabrowser 0.3.2 is installed")
+            }
+        })
+        let fields = views(NSTextField.self, in: window.contentView).map(\.stringValue)
+        let buttons = views(NSButton.self, in: window.contentView).map(\.title)
+        #expect(fields.contains { $0 == "Update Metabrowser to 0.3.3" })
+        #expect(fields.contains { $0 == "Update metab to 0.21.0 or later" })
+        #expect(buttons.contains("Open metabrowser.dev"))
+        #expect(buttons.contains("Open CLI Setup"))
+
+        fixture.updates.report = UpdateReport(
+            status: "up_to_date",
+            remoteStatus: "ok",
+            checkedAt: "2027-01-01T12:00:00Z",
+            cli: .init(installed: "0.22.0", appMinimum: "0.21.0", latest: "0.22.0", behindAppMinimum: false, updateAvailable: false),
+            app: .init(installed: "0.3.3", cliMinimum: "0.2.0", latest: "0.3.3", behindCLIMinimum: false, updateAvailable: false),
+            recommendations: [])
+        #expect(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains {
+                $0.stringValue == "Metabrowser and metab are up to date."
+            }
+        })
     }
 
     /// `tests/golden/cli-doctor.tryscript.md`'s `metab --doctor --json`, as `DoctorReportTests` reads it.

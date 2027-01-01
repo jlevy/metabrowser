@@ -1,6 +1,6 @@
 """The redesigned `metab` subcommand CLI application.
 
-Assembles all 19 top-level subcommands and resource groups under one unboxed, grouped,
+Assembles all 20 top-level subcommands and resource groups under one unboxed, grouped,
 `tbd`-style root command. Every subcommand is registered lazily via :class:`LazyCommandSpec`
 so `--version`, `--help`, and every single command only import the command module they
 need, avoiding Uvicorn, Starlette, and `server.py` on lightweight invocations.
@@ -33,7 +33,7 @@ COMMAND_GROUPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ("Viewing & Serving", ("open", "serve", "remote", "fetch")),
     ("Inspecting Data", ("show", "api", "walk", "diff")),
     ("State & Extensions", ("config", "cache", "font", "recent", "plugins", "logs", "skill")),
-    ("Diagnostics & Docs", ("doctor", "check", "docs", "help")),
+    ("Diagnostics & Docs", ("doctor", "updates", "check", "docs", "help")),
 )
 
 LAZY_COMMANDS: Final[dict[str, LazyCommandSpec]] = {
@@ -116,6 +116,11 @@ LAZY_COMMANDS: Final[dict[str, LazyCommandSpec]] = {
         "metabrowser.cli.commands.doctor_cmd",
         "build_doctor_command",
         "Diagnose runtime, Git, gh, storage, app handoff, and plugins.",
+    ),
+    "updates": LazyCommandSpec(
+        "metabrowser.cli.commands.updates_cmd",
+        "build_updates_command",
+        "Check for metab CLI and macOS app updates.",
     ),
     "check": LazyCommandSpec(
         "metabrowser.cli.commands.check_cmd",
