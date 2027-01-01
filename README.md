@@ -170,7 +170,8 @@ files by default; adjust the
 - [Guided Pull Requests](docs/spec-guided-pull-requests.md) for narrative single-PR and
   stack walkthroughs
 - [Command Line](docs/reference-cli.md),
-  [Metabrowser Concepts](docs/metabrowser-concepts.md), and
+  [Metabrowser Concepts](docs/metabrowser-concepts.md),
+  [System Design and Principles](docs/metabrowser-system-design.md), and
   [Documentation index](docs/README.md)
 - [Plugin Quickstart](docs/plugin-quickstart.md) for extending Metabrowser
 
