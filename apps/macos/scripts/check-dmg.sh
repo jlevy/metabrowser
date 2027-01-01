@@ -80,7 +80,19 @@ flags="$(xattr -px com.apple.FinderInfo "$mounted" 2>/dev/null | tr -d ' \n' | c
 ((0x${flags:-00} & 0x04)) || die "the volume root does not show its custom icon"
 ok "contents: $name, Applications -> /Applications, and the volume icon"
 
-# A tagged release must carry the notice from that commit.
+# A tagged release must carry the license and notices from that commit.
+for license_file in "${app_license_files[@]}"; do
+  expected_license="../../$license_file"
+  if [[ -n "${EXPECTED_COMMIT:-}" ]]; then
+    expected_license="$work/${license_file##*/}"
+    git cat-file blob "$EXPECTED_COMMIT:$license_file" >"$expected_license" ||
+      die "could not read $license_file at $EXPECTED_COMMIT; check out the release commit"
+  fi
+  cmp -s "$expected_license" "$app/Contents/Resources/${license_file##*/}" ||
+    die "$name is missing ${license_file##*/}, or its contents differ"
+done
+ok "$name includes LICENSE and NOTICE.md"
+
 expected_notice="../../$app_glyph_license"
 if [[ -n "${EXPECTED_COMMIT:-}" ]]; then
   expected_notice="$work/glyph-license.txt"
@@ -191,8 +203,14 @@ if is_developer_id_signed "$app"; then
     gatekeeper spctl --assess --type execute -vv "$app"
     ok "Gatekeeper accepts the image and the app (spctl)"
     # Apple DTS's check for an app on macOS 14 and later.
-    gatekeeper syspolicy_check distribution "$app"
-    ok "$name passes syspolicy_check distribution"
+    if ! syspolicy_out="$(run_syspolicy_check distribution "$app" 2>&1)"; then
+      die "syspolicy_check distribution $app refused: $syspolicy_out"
+    fi
+    if [[ "$syspolicy_out" == *"Internal Xprotect Error"* ]]; then
+      echo "$syspolicy_out"
+    else
+      ok "$name passes syspolicy_check distribution"
+    fi
     # DTS gives this for code other than an app; on an app and an image it is this
     # repository's own check, which only a signed release can prove.
     gatekeeper codesign -vvvv -R="notarized" --check-notarization "$app"

@@ -456,6 +456,12 @@ public nonisolated struct SessionStore: Sendable {
     /// `afterOpening` runs between the check and the read: the seam the tests use to
     /// replace or grow the file there.
     func load(afterOpening: (() throws -> Void)?) throws -> SavedSession? {
+        guard let data = try Self.readFile(url, limit: Self.byteLimit, afterOpening: afterOpening) else { return nil }
+        return try JSONDecoder().decode(SavedSession.self, from: data)
+    }
+
+    /// The same bounded read protects the app's port hints.
+    static func readFile(_ url: URL, limit: Int, afterOpening: (() throws -> Void)? = nil) throws -> Data? {
         let fd = open(url.path(percentEncoded: false), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else {
             switch errno {
@@ -471,8 +477,8 @@ public nonisolated struct SessionStore: Sendable {
         try afterOpening?()
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: Self.readChunk)
-        while data.count <= Self.byteLimit {
-            let count = read(fd, &buffer, min(buffer.count, Self.byteLimit + 1 - data.count))
+        while data.count <= limit {
+            let count = read(fd, &buffer, min(buffer.count, limit + 1 - data.count))
             if count < 0 {
                 if errno == EINTR { continue }
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
@@ -480,18 +486,21 @@ public nonisolated struct SessionStore: Sendable {
             if count == 0 { break }
             data.append(contentsOf: buffer[..<count])
         }
-        guard data.count <= Self.byteLimit else { throw LoadError.tooLarge }
-        return try JSONDecoder().decode(SavedSession.self, from: data)
+        guard data.count <= limit else { throw LoadError.tooLarge }
+        return data
     }
 
     public func save(_ session: SavedSession) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(session)
+        try Self.writeFile(encoder.encode(session), to: url)
+    }
+
+    static func writeFile(_ data: Data, to url: URL) throws {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(
             at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let temporary = directory.appending(path: ".\(Self.fileName).\(UUID().uuidString)")
+        let temporary = directory.appending(path: ".\(url.lastPathComponent).\(UUID().uuidString)")
         let temporaryPath = temporary.path(percentEncoded: false)
         let fd = open(temporaryPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }

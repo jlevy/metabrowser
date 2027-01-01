@@ -20,10 +20,12 @@ from devtools.ci_gate import (
     UNIT_SHARDS_PR,
     admitted_git_reason,
     browser_reason,
+    compute_macos_plan,
     compute_plan,
     evaluate_verdict,
     is_docs_only_path,
     is_macos_only_path,
+    is_macos_release_script_only_path,
     wheel_bundled_docs,
 )
 from tests.required_tools import require_git
@@ -122,9 +124,12 @@ def test_real_wheel_bundled_docs_reads_pyproject() -> None:
     [
         ("docs/dev-workflow.md", True),
         ("README.md", True),
-        ("changelog.d/mb-1234.md", True),
-        ("apps/macos/changelog.d/mb-1234.md", True),
+        ("CHANGELOG.md", True),
         ("explorations/perf/README.md", True),
+        ("apps/macos/README.md", True),
+        ("apps/macos/release-notes/0.3.1.md", True),
+        ("apps/macos/Sources/App.swift", False),
+        ("apps/macos/scripts/notarize.sh", False),
         ("pyproject.toml", False),
         ("tests/golden/cli-doctor.tryscript.md", False),
         ("src/metabrowser/cli/main.py", False),
@@ -490,3 +495,52 @@ def test_verdict_rejects_unplanned_skip_missing_job_failure_and_conflict() -> No
     )
     assert status4 == 1
     assert any("serial (missing)" in line for line in lines4)
+
+
+# ── macOS app workflow planner ────────────────────────────────────────────────────
+
+
+def test_macos_plan_selects_scripts_only_for_release_script_prs_and_fails_closed(
+    tmp_path: Path,
+) -> None:
+    assert is_macos_release_script_only_path("apps/macos/scripts/notarize.sh") is True
+    assert is_macos_release_script_only_path("apps/macos/scripts/fixtures/x.json") is True
+    assert is_macos_release_script_only_path("apps/macos/scripts/build-app.sh") is False
+    assert is_macos_release_script_only_path("apps/macos/Sources/App.swift") is False
+
+    # Pure release-script + doc PR -> fast scripts-only mode.
+    repo_scripts, _ = _make_repo(tmp_path / "scripts-pr")
+    _make_pr_merge(
+        repo_scripts,
+        {
+            "apps/macos/scripts/ci-release-draft.sh": "#!/usr/bin/env bash\n",
+            "apps/macos/README.md": "# macOS\n",
+        },
+        branch="fix-script",
+    )
+    assert compute_macos_plan(root=repo_scripts, event="pull_request").mode == "scripts-only"
+    # Non-PR events always run full verification even when only a script changed.
+    assert compute_macos_plan(root=repo_scripts, event="push").mode == "full"
+    assert compute_macos_plan(root=repo_scripts, event="workflow_dispatch").mode == "full"
+
+    # Packaging script not in allowlist -> fails closed to full.
+    repo_build, _ = _make_repo(tmp_path / "build-script-pr")
+    _make_pr_merge(
+        repo_build,
+        {"apps/macos/scripts/build-app.sh": "#!/usr/bin/env bash\n"},
+        branch="fix-build",
+    )
+    assert compute_macos_plan(root=repo_build, event="pull_request").mode == "full"
+
+    # Swift source change -> full.
+    repo_swift, _ = _make_repo(tmp_path / "swift-pr")
+    _make_pr_merge(
+        repo_swift,
+        {"apps/macos/Sources/App.swift": "// updated\n"},
+        branch="fix-swift",
+    )
+    assert compute_macos_plan(root=repo_swift, event="pull_request").mode == "full"
+
+    # Unreadable non-merge PR commit -> fails closed to full.
+    repo_nonmerge, _ = _make_repo(tmp_path / "nonmerge")
+    assert compute_macos_plan(root=repo_nonmerge, event="pull_request").mode == "full"

@@ -45,7 +45,10 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
         #expect(report.hasChecks)
         #expect(
             report.rows.map(\.id)
-                == ["plugins", "open_in", "metab", "git", "config", "cache", "fonts", "event_log", "fdu", "github"])
+                == [
+                    "plugins", "open_in", "metab", "git", "config", "cache", "cache_filesystem",
+                    "fonts", "event_log", "fdu", "github",
+                ])
         #expect(report.rows.allSatisfy { $0.state == .ok })
         // A check the app has no special word for is one more row, from the structured entry.
         let eventLog = try #require(report.rows.first { $0.id == "event_log" })

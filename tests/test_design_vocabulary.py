@@ -1663,6 +1663,10 @@ _FONT_SIZE_EXEMPT: dict[tuple[str, str], str] = {
     ("styles.css", ".md-body:not(.metabrowser-kpress-host) h2"): "relative fallback heading",
     ("styles.css", ".md-body:not(.metabrowser-kpress-host) h3"): "relative fallback heading",
     ("styles.css", ".md-body:not(.metabrowser-kpress-host) h4"): "relative fallback heading",
+    (
+        "styles.css",
+        ".md-body:not(.metabrowser-kpress-host) table",
+    ): "relative fallback table (0.90x)",
     ("styles.css", ".md-body:not(.metabrowser-kpress-host) .checkbox"): "relative to its text",
     # A treemap cell's label and value are sized from the cell's area, set on each cell inline
     # by treemap-map.js; the stylesheet's defaults are the small size.
@@ -1684,6 +1688,12 @@ _FONT_SIZE_EXEMPT: dict[tuple[str, str], str] = {
         "styles.css",
         ":root .git-commit-body .kpress .kpress-prose h3",
     ): "stepped KPress heading token",
+    # Dense Markdown tables sit uniformly on KPress's 0.90x tier (--kpress-font-size-smaller),
+    # matching Document code blocks' 0.90x dense-inset scale across normal and wide layouts.
+    (
+        "styles.css",
+        ":root .kpress .kpress-table",
+    ): "stepped KPress dense-inset table token (0.90x)",
 }
 # The ramp's tokens, and the role tokens that name one of them ("Type Scale"). A font size is
 # one of these, so a size is a decision about a role, not a variable a stylesheet invents.
@@ -1794,6 +1804,10 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     (
         "folder/contributors.css",
         ".folder-contributors-search",
+    ): "a toolbar search field aligned to the filter controls beside it",
+    (
+        "github/styles.css",
+        ".github-list-search-input",
     ): "a toolbar search field aligned to the filter controls beside it",
     (
         "folder/activity.css",
@@ -2438,6 +2452,7 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "folder/activity-view.js": (
         '"section-disclosure-trigger disclosure-toggle folder-activity-sub-disclosure"',
     ),
+    "code_analysis/code-analysis-view.js": ('"section-disclosure-trigger disclosure-toggle"',),
     "diff/diff-fold.js": ('"fold-expander diff-fold-control disclosure-toggle"',),
     "diff/diff-view.js": (
         '"diff-file-bar disclosure-toggle"',
@@ -3719,7 +3734,6 @@ _ALLOWED_PARTIAL_CONTENT_LOAD_MORE = frozenset(
     {
         ("src/metabrowser/static/plugin-sdk-views.js", "loadMoreButtonHtml"),
         ("src/metabrowser/static/plugin-sdk-views.js", "describe"),
-        ("src/metabrowser/static/app.js", "showTextChunkLoadError"),
         ("src/metabrowser/static/view-composition.js", "showTextChunkLoadError"),
     }
 )
@@ -4106,7 +4120,10 @@ def test_both_trees_of_changed_files_use_the_shells_rows() -> None:
 
     shell = dict(_rules_of(STATIC / "styles.css"))
     row = shell[".changed-file-row"]
-    assert row["padding"] == "2px 12px 2px calc(10px + var(--changed-file-indent, 0px))"
+    assert (
+        " ".join(row["padding"].split())
+        == "2px var(--pane-header-padding-x) 2px calc(var(--pane-header-padding-x) - 2px + var(--changed-file-indent, 0px))"
+    )
     assert row["border-left"] == "2px solid transparent"
     assert row["height"] == "var(--ui-row-height)"
     assert shell[".changed-file-row:hover"] == {"background": "var(--hover-bg)"}
@@ -5145,6 +5162,7 @@ _EXTERNAL_PROPERTIES: frozenset[str] = frozenset(
         "--kpress-font-size-h2",
         "--kpress-font-size-h3",
         "--kpress-font-size-h4",
+        "--kpress-font-size-smaller",
         "--kpress-line-height-normal",
         "--kpress-toc-toggle-clearance",
         "--kpress-column-inset",
@@ -5517,7 +5535,16 @@ def test_the_diff_row_tints_are_shell_tokens() -> None:
 _RADIUS_VALUE = r"(?:var\(--[\w-]*radius[\w-]*\)|0|inherit)"
 _BORDER_RADIUS = re.compile(rf"{_RADIUS_VALUE}(?:\s+{_RADIUS_VALUE})*")
 # A radius that is not a token, and why: a shape the token set cannot say.
-_RADIUS_EXCEPTIONS: dict[tuple[str, str], str] = {}
+_RADIUS_EXCEPTIONS: dict[tuple[str, str], str] = {
+    (
+        "styles.css",
+        "*::-webkit-scrollbar-thumb:vertical",
+    ): "elliptical pill cap derived from --sb-radius-in/--sb-radius-out across asymmetric transparent inset borders",
+    (
+        "styles.css",
+        "*::-webkit-scrollbar-thumb:horizontal",
+    ): "elliptical pill cap derived from --sb-radius-in/--sb-radius-out across asymmetric transparent inset borders",
+}
 
 
 def test_every_border_radius_is_a_radius_token() -> None:

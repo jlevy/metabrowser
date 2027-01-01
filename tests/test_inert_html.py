@@ -113,7 +113,7 @@ const escape = (value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   .replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const serialize = (list) => list.map((node) => "text" in node ? escape(node.text)
   : `<${node.tag}${node.attributes.map(([name, value]) => ` ${name}="${escape(value)}"`).join("")}>`
-    + (["br", "hr", "img", "input"].includes(node.tag) ? ""
+    + (["br", "hr", "img", "input", "wbr"].includes(node.tag) ? ""
       : `${serialize(node.children)}</${node.tag}>`))
   .join("");
 process.stdout.write(serialize(inert.sanitizeNodes(nodes(input.tree), doc, input.base, input.keepPathRelative)));

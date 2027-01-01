@@ -7,6 +7,10 @@ built-in view is a plugin of this shape;
 [Plugin System](project/architecture/arch-plugin-system.md) describes how the host loads
 them and walks through adding a file type.
 
+If you already maintain a plugin, check the host before changing its manifest.
+[Moving from SDK 0.9 to 0.10](plugin-sdk-reference.md#moving-from-sdk-09-to-010) covers
+the progress API and the matching dependency and SDK declaration.
+
 ## Minimal Plugin
 
 This plugin gives a Markdown file with a `hello` frontmatter field a **Hello** view.

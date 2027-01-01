@@ -1,29 +1,64 @@
 # Working With Agents
 
-Ask a coding agent to
+Install the [`metabrowser` agent skill](#install-the-skill) so a coding agent can
 [show you a file or pull request](#ask-an-agent-to-show-you-a-page) in the macOS app or
-your browser. The agent can also
-[inspect the same data from the command line](#reading-the-data-without-a-browser).
-To see what an agent did during a run, open its
+your browser,
+[inspect the same data from the command line](#reading-the-data-without-a-browser), and
+[write or refresh guided reviews](#ask-an-agent-for-a-guided-review) for pull requests
+and stacks. To see what an agent did during a run, open its
 [session log](reference-plugin-agents.md#reading-agent-logs) in Metabrowser.
 
 ## Install the Skill
+
+Metabrowser ships one Agent Skills package at
+[`skills/metabrowser/`](../skills/metabrowser/) containing `SKILL.md` and
+`agents/openai.yaml`. Install it with the `skills` CLI (there is no `metab` subcommand
+for skill installation):
 
 ```shell
 npx skills add jlevy/metabrowser --skill metabrowser
 ```
 
-The skill runs a local `metab` when there is one and otherwise `uvx metabrowser@latest`,
-so it needs no Metabrowser installed.
-[Installation](guide-installation.md#the-agent-skill) covers pinning the installer and
-holding `@latest` to releases past the cool-off.
-The skill itself is [skills/metabrowser/SKILL.md](../skills/metabrowser/SKILL.md).
+The installer prompts for project-local or user-global scope and lets you choose which
+coding agents to configure (such as Claude Code, Codex, and other tools supporting the
+[Agent Skills specification](https://agentskills.io/specification)). It places the skill
+files in the agent’s skill discovery path (such as `.agents/skills/metabrowser/` or
+`~/.agents/skills/metabrowser/`) so the agent discovers the skill automatically from its
+frontmatter, or when invoked explicitly (for example, `$metabrowser` in Codex).
 
-The skill uses `metab --help` for the commands your build supports.
-For a matching skill and CLI, use the skill from the CLI’s release tag.
-The skill on `main` can use features from a newer source checkout.
+The skill installs no Metabrowser of its own: it runs a local `metab` when there is one
+and otherwise falls back to `uvx metabrowser@latest`.
+[Installation](guide-installation.md#the-agent-skill) covers release-tag installs,
+copying `skills/metabrowser/` manually, pinning the installer, and holding `@latest` to
+releases past the cool-off.
+
+Rather than repeating CLI syntax inside `SKILL.md`, the skill routes the agent to
+`metab --help` and the build-matched manuals bundled in `metab docs`. When upgrading the
+CLI, [refresh the skill](guide-installation.md#the-agent-skill) from the CLI’s release
+tag. An agent that still tries flat mode flags with 0.19.0 or later may have an older
+copy loaded. The skill on `main` can use features from a newer source checkout.
 See [Release Status](guide-installation.md#release-status) for the published CLI and the
 native app preview.
+
+### What the Skill Covers
+
+With the skill installed, an agent can use Metabrowser across five workflows:
+
+- **Present pages in the Mac app or a browser:** open local folders, local files, and
+  GitHub URLs (repositories, pull requests, issues, commits, or files and folders at a
+  ref) with `metab open`, serve addresses that `metab open` cannot name (headings, local
+  commits, single PR files, stack pages) with `metab serve --no-open`, or guide SSH
+  tunnels with `metab remote`.
+- **Inspect workspace data without a browser:** query any view’s backing data in-process
+  (`metab show`, `metab api`, `metab walk`, `metab diff`) and read live or finished
+  agent session logs.
+- **Read GitHub pull requests and stacks:** fetch or read cached PR metadata, diffs,
+  hunks, checks, and combined stack comparisons.
+- **Author and refresh Guided Reviews:** write, verify, and update `guided-review` and
+  `stack-review` walkthroughs in PR descriptions whenever opening or pushing to a PR.
+- **Inspect setup, plugins, and cache:** diagnose tools with `metab doctor`, inspect
+  plugins with `metab plugins`, and audit or clean cached repositories with
+  `metab cache`.
 
 ## Ask an Agent to Show You a Page
 
@@ -147,10 +182,11 @@ it and nothing else.
 > in. A checkout’s `.venv/bin/metab` is an editable install that runs the checkout’s own
 > `src/`, so an agent that can write the checkout can change that code inside the
 > sandbox and then run it outside, with no prompt under an allow rule.
-> To use a source build, point the rule, and the app’s Settings > Setup > Choose metab…,
-> at a separate checkout the agent never works in; the app’s servers run that `metab`
-> too. Otherwise add no rule, and approve each run when the agent asks: the skill adds
-> `--open-in app` to each, so a run you approve hands the app a target or sends nothing.
+> To use a source build, point the rule, and the app’s Settings > CLI Setup > Choose
+> metab…, at a separate checkout the agent never works in; the app’s servers run that
+> `metab` too. Otherwise add no rule, and approve each run when the agent asks: the skill
+> adds `--open-in app` to each, so a run you approve hands the app a target or sends
+> nothing.
 
 - **Claude Code:** the sandbox is off by default.
   When it is on, it blocks the Apple Events and Launch Services requests `open` makes,
@@ -183,6 +219,27 @@ it and nothing else.
 
 Both rules match the command as the agent types it, so a `metab` the agent runs by its
 path, as it runs a separate checkout’s, needs that path in place of `metab`.
+
+## Ask an Agent for a Guided Review
+
+When a coding agent opens or updates a pull request (or finishes a multi-PR stack), the
+`metabrowser` skill instructs it to add or refresh a
+[Guided Review](spec-guided-pull-requests.md) in the PR description.
+You can also ask directly: “write a guided review for this pull request” or “refresh the
+stack guide after this push.”
+
+The agent writes a `guided-review` block (or a `stack-review` block on the top layer of
+a native stack), pins it to the exact merge base and head commits, publishes it to the
+PR description with `gh`, and verifies the outline and every step and line range through
+`metab api '/api/plugin/github/guided-review?number=N&step=K' -C URL --json` (or
+`?stack=S&step=K` for a stack, omitting `&step=K` for step 1 plus the full outline)
+before handing you the page.
+Instead of reading an unverified chat summary, you step through the agent’s rationale,
+open questions, and testing checklist directly alongside the real local diffs and
+rendered documents, with commit-pin checks flagging any step whose files changed since
+the guide was written.
+See [Pull Request Workflows](agent-pull-request-workflows.md#write-a-guided-review) for
+the full authoring and refresh workflow.
 
 ## Browsing Agent History
 

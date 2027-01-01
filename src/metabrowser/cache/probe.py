@@ -36,6 +36,7 @@ from typing import IO, Final
 
 from metabrowser.cache.atomic import publish_entry
 from metabrowser.cache.locks import CacheLock, staging_entry_lock
+from metabrowser.cache.mount_locality import require_sqlite_wal_safe
 from metabrowser.home import (
     PrivateStorageError,
     PrivateStorageLocation,
@@ -86,12 +87,14 @@ _RESULTS_MUTEX = threading.Lock()
 
 
 def probe_application_cache(home: Path, *, force: bool = False) -> ProbeReport:
-    """Verify *home*'s locks and publication once per process, or refuse the home.
+    """Verify *home*'s mount locality, locks, and publication once per process, or refuse.
 
-    The ``f03`` skeleton must exist. Raises :class:`PrivateStorageError` with violation
-    ``unverifiable`` when a check fails.
+    Fast-fails with :class:`PrivateStorageError` (violation ``unverifiable``) before
+    touching ``locks/`` or spawning the subprocess ``flock`` probe when OS mount-locality
+    inspection already proves *home* sits on a non-local or unverified FUSE mount.
     """
 
+    require_sqlite_wal_safe(home)
     locks = ensure_private_directory(home, "locks")
     status = os.stat(locks)
     key = (status.st_dev, status.st_ino)

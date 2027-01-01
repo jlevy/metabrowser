@@ -19,11 +19,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal, cast
 
+from devtools import app_contract
+from devtools.app_contract import ContractError
+from devtools.check_app_contract import APP, REQUIREMENT_FILE, runtime_floor
+from devtools.rehearsal import REPOSITORY, WORKFLOWS, Product, matching_evidence
+from devtools.release_plan import (
+    DEFAULT_MAIN_REF,
+    ReleaseError,
+    changelog_section_problem,
+    latest_changelog_version,
+)
+
 ROOT: Final = Path(__file__).resolve().parents[1]
 GIT_TIMEOUT_S: Final = 30
 GH_TIMEOUT_S: Final = 60
 
-Product = Literal["python", "macos"]
 CheckStatus = Literal["PASS", "WARN", "FAIL"]
 Json = dict[str, object]
 
@@ -62,6 +72,19 @@ def _gh_api(endpoint: str) -> Json:
     return cast("Json", parsed)
 
 
+def _download(artifact_id: int) -> bytes:
+    try:
+        return subprocess.run(
+            ["gh", "api", f"{REPOSITORY}/artifacts/{artifact_id}/zip"],
+            cwd=ROOT,
+            capture_output=True,
+            check=True,
+            timeout=GH_TIMEOUT_S,
+        ).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(f"could not download evidence artifact {artifact_id}: {exc}") from exc
+
+
 def _latest_workflow_status(
     workflow: str,
     *,
@@ -73,16 +96,34 @@ def _latest_workflow_status(
     if branch:
         query += f"&branch={branch}"
     if head_sha:
-        query += f"&head_sha={head_sha}"
+        query += f"&event=push&head_sha={head_sha}"
     data = ask(f"repos/{{owner}}/{{repo}}/actions/workflows/{workflow}/runs?{query}")
     runs = cast("list[object]", data.get("workflow_runs") or [])
     for raw in runs:
         if not isinstance(raw, dict):
             continue
         run = cast("Json", raw)
+        if head_sha and (
+            run.get("event") != "push"
+            or run.get("head_sha") != head_sha
+            or run.get("head_branch") != "main"
+        ):
+            continue
         status = str(run.get("status") or "")
         conclusion = str(run.get("conclusion") or "none")
         run_id = str(run.get("id") or "")
+        if status == "completed" and conclusion == "success" and workflow == "ci.yml":
+            attempt = run.get("run_attempt")
+            if not run_id.isdecimal() or type(attempt) is not int or attempt < 1:
+                return "failure", "CI run identity is missing"
+            jobs = ask(f"{REPOSITORY}/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+            verdicts = [
+                cast("Json", job).get("conclusion")
+                for job in cast("list[object]", jobs.get("jobs") or [])
+                if isinstance(job, dict) and cast("Json", job).get("name") == "ci-ok"
+            ]
+            if verdicts != ["success"]:
+                return "failure", f"run {run_id} attempt {attempt} lacks a green ci-ok verdict"
         if status == "completed":
             return conclusion, f"run {run_id} ({conclusion})"
         return status, f"run {run_id} ({status})"
@@ -94,9 +135,12 @@ def evaluate_readiness(
     root: Path = ROOT,
     product: Product = "python",
     commit: str = "HEAD",
-    main_ref: str = "origin/main",
+    main_ref: str = DEFAULT_MAIN_REF,
+    version: str | None = None,
+    allow_contract_fix: bool = False,
     require_rehearsal: bool = False,
     ask: Callable[[str], Json] = _gh_api,
+    download: Callable[[int], bytes] = _download,
 ) -> tuple[str, list[ReadinessItem]]:
     """Run all automated readiness checks for *product* at *commit*."""
     items: list[ReadinessItem] = []
@@ -122,30 +166,141 @@ def evaluate_readiness(
     else:
         items.append(ReadinessItem("Main ancestry", "FAIL", f"{sha[:7]} is not on {main_ref}"))
 
-    # 3. Changelog queue empty for the target product.
-    queue_rel = "changelog.d" if product == "python" else "apps/macos/changelog.d"
-    rc_tree, tree_out, _ = _run_cmd(
-        ["git", "-C", str(root), "ls-tree", "--name-only", sha, f"{queue_rel}/"]
-    )
-    if rc_tree == 0:
-        entries = [Path(line).name for line in tree_out.splitlines() if line]
-        leftover = [name for name in entries if name != "README.md"]
-        if not leftover:
-            items.append(
-                ReadinessItem("Changelog queue", "PASS", f"{queue_rel}/ has no pending fragments")
+    # 3. Release notes and app-contract delta for the target product.
+    if product == "python":
+        try:
+            prev_tag = app_contract.previous_release_tag(root, version)
+            prev_tag_err: str | None = None
+        except app_contract.ContractError as exc:
+            prev_tag = None
+            prev_tag_err = str(exc)
+
+        rc_cl, cl_text, _ = _run_cmd(["git", "-C", str(root), "show", f"{sha}:CHANGELOG.md"])
+        candidate_version: str | None = version
+        if rc_cl != 0 or not cl_text.strip():
+            items.append(ReadinessItem("Changelog", "FAIL", f"CHANGELOG.md missing at {sha[:7]}"))
+        else:
+            if candidate_version is None:
+                topmost = latest_changelog_version(cl_text)
+                if topmost is not None and (
+                    prev_tag is None
+                    or app_contract.parse_semver(topmost) > app_contract.parse_semver(prev_tag)
+                ):
+                    candidate_version = topmost
+            if candidate_version is not None:
+                problem = changelog_section_problem(cl_text, candidate_version)
+                if problem is None:
+                    items.append(
+                        ReadinessItem(
+                            "Changelog",
+                            "PASS",
+                            f"CHANGELOG.md has `## {candidate_version}` section",
+                        )
+                    )
+                else:
+                    items.append(ReadinessItem("Changelog", "FAIL", problem))
+            else:
+                latest_label = latest_changelog_version(cl_text) or "none"
+                items.append(
+                    ReadinessItem(
+                        "Changelog",
+                        "WARN",
+                        f"latest CHANGELOG.md section is {latest_label} (prev tag {prev_tag or 'none'}); "
+                        "draft `## X.Y.Z` or pass `--version` before tagging",
+                    )
+                )
+
+        if prev_tag_err is not None:
+            items.append(ReadinessItem("App contract", "FAIL", prev_tag_err))
+        elif candidate_version is not None:
+            try:
+                delta, problems = app_contract.evaluate_release(
+                    root,
+                    candidate_version,
+                    since=prev_tag,
+                    head=sha,
+                    allow_contract_fix=allow_contract_fix,
+                )
+            except app_contract.ContractError as exc:
+                items.append(ReadinessItem("App contract", "FAIL", str(exc)))
+            else:
+                if problems:
+                    items.append(ReadinessItem("App contract", "FAIL", "; ".join(problems)))
+                elif delta is None:
+                    items.append(
+                        ReadinessItem(
+                            "App contract", "PASS", f"no prior v* tag below {candidate_version}"
+                        )
+                    )
+                elif delta.surface_changed:
+                    items.append(
+                        ReadinessItem(
+                            "App contract",
+                            "PASS",
+                            f"declared surface changed since {delta.since_tag} (allowed for {candidate_version})",
+                        )
+                    )
+                elif delta.golden_changed:
+                    items.append(
+                        ReadinessItem(
+                            "App contract",
+                            "PASS",
+                            f"app-contract.txt changed since {delta.since_tag} (accepted for {candidate_version})",
+                        )
+                    )
+                else:
+                    items.append(
+                        ReadinessItem("App contract", "PASS", f"unchanged since {delta.since_tag}")
+                    )
+        else:
+            try:
+                if prev_tag is None:
+                    items.append(ReadinessItem("App contract", "PASS", "no prior v* tag"))
+                else:
+                    delta = app_contract.contract_delta(root, since=prev_tag, head=sha)
+                    if delta.surface_changed:
+                        items.append(
+                            ReadinessItem(
+                                "App contract",
+                                "WARN",
+                                f"declared surface changed since {prev_tag}; minor/major --version required",
+                            )
+                        )
+                    elif delta.golden_changed:
+                        items.append(
+                            ReadinessItem(
+                                "App contract",
+                                "WARN",
+                                f"app-contract.txt changed since {prev_tag}; pass --version "
+                                "(and --allow-contract-fix for a patch bug fix)",
+                            )
+                        )
+                    else:
+                        items.append(
+                            ReadinessItem("App contract", "PASS", f"unchanged since {prev_tag}")
+                        )
+            except app_contract.ContractError as exc:
+                items.append(ReadinessItem("App contract", "FAIL", str(exc)))
+    else:
+        rc_ver, ver_text, _ = _run_cmd(
+            ["git", "-C", str(root), "show", f"{sha}:apps/macos/VERSION"]
+        )
+        app_version = ver_text.strip()
+        if rc_ver == 0 and app_version:
+            notes_rel = f"apps/macos/release-notes/{app_version}.md"
+            rc_notes, notes_text, _ = _run_cmd(
+                ["git", "-C", str(root), "show", f"{sha}:{notes_rel}"]
             )
+            if rc_notes == 0 and notes_text.strip():
+                items.append(ReadinessItem("Release notes", "PASS", f"{notes_rel} present"))
+            else:
+                items.append(
+                    ReadinessItem("Release notes", "FAIL", f"{notes_rel} missing or empty")
+                )
         else:
             items.append(
-                ReadinessItem(
-                    "Changelog queue",
-                    "FAIL",
-                    f"{queue_rel}/ has unreleased fragments: {', '.join(leftover)}",
-                )
+                ReadinessItem("Release notes", "FAIL", f"apps/macos/VERSION missing at {sha[:7]}")
             )
-    else:
-        items.append(
-            ReadinessItem("Changelog queue", "WARN", f"could not inspect {queue_rel}/ at {sha[:7]}")
-        )
 
     # 4. Python [tool.uv.sources] empty.
     if product == "python":
@@ -170,22 +325,43 @@ def evaluate_readiness(
                 ReadinessItem("uv sources", "FAIL", f"could not read pyproject.toml at {sha[:7]}")
             )
 
-    # 5. GitHub Actions checks: ci.yml on commit, nightly.yml on main, rehearsal workflow.
-    ci_workflow = "ci.yml" if product == "python" else "macos-app.yml"
-    rehearsal_workflow = (
-        "release-rehearsal.yml" if product == "python" else "macos-release-rehearsal.yml"
-    )
-    try:
-        ci_state, ci_note = _latest_workflow_status(ci_workflow, ask=ask, head_sha=sha)
-        items.append(
-            ReadinessItem(
-                f"CI ({ci_workflow})",
-                "PASS" if ci_state == "success" else "FAIL",
-                ci_note,
-            )
+    else:
+        rc_floor, source, _ = _run_cmd(
+            ["git", "-C", str(root), "show", f"{sha}:{APP}/{REQUIREMENT_FILE}"]
         )
-    except RuntimeError as exc:
-        items.append(ReadinessItem(f"CI ({ci_workflow})", "FAIL", str(exc)))
+        try:
+            if rc_floor:
+                raise ContractError(f"could not read the app's CLI minimum at {sha[:7]}")
+            floor = runtime_floor(source)
+            items.append(
+                ReadinessItem(
+                    "App CLI minimum",
+                    "PASS" if floor.released else "FAIL",
+                    f"metab {floor.minimum} marked {'released' if floor.released else 'pending'}",
+                )
+            )
+        except ContractError as exc:
+            items.append(ReadinessItem("App CLI minimum", "FAIL", str(exc)))
+
+    # 5. GitHub Actions checks: ci.yml on commit, nightly.yml on main, rehearsal workflow.
+    rehearsal_workflow = WORKFLOWS[product]
+    for ci_workflow in ("ci.yml",) if product == "python" else ("ci.yml", "macos-app.yml"):
+        try:
+            ci_state, ci_note = _latest_workflow_status(
+                ci_workflow, ask=ask, branch="main", head_sha=sha
+            )
+            if ci_state == "missing" and ci_workflow == "macos-app.yml":
+                ci_note = matching_evidence("macos", sha, ask, download, mode="native-ci")
+                ci_state = "success"
+            items.append(
+                ReadinessItem(
+                    f"CI ({ci_workflow})",
+                    "PASS" if ci_state == "success" else "FAIL",
+                    ci_note,
+                )
+            )
+        except (ReleaseError, RuntimeError, ValueError) as exc:
+            items.append(ReadinessItem(f"CI ({ci_workflow})", "FAIL", str(exc)))
 
     try:
         nightly_state, nightly_note = _latest_workflow_status("nightly.yml", ask=ask, branch="main")
@@ -200,12 +376,9 @@ def evaluate_readiness(
         items.append(ReadinessItem("Nightly (nightly.yml)", "WARN", str(exc)))
 
     try:
-        reh_state, reh_note = _latest_workflow_status(rehearsal_workflow, ask=ask)
-        status: CheckStatus = (
-            "PASS" if reh_state == "success" else ("FAIL" if require_rehearsal else "WARN")
-        )
-        items.append(ReadinessItem(f"Rehearsal ({rehearsal_workflow})", status, reh_note))
-    except RuntimeError as exc:
+        reh_note = matching_evidence(product, sha, ask, download)
+        items.append(ReadinessItem(f"Rehearsal ({rehearsal_workflow})", "PASS", reh_note))
+    except (ReleaseError, RuntimeError, ValueError) as exc:
         items.append(
             ReadinessItem(
                 f"Rehearsal ({rehearsal_workflow})",
@@ -230,8 +403,9 @@ def render_report(product: Product, sha: str, items: Sequence[ReadinessItem]) ->
     if product == "python":
         lines.extend(
             [
-                f"1. Rehearse safely: gh workflow run release-rehearsal.yml -f commit_sha={sha}",
-                "2. Confirm performance-loop comparison and manual browser QA checklist.",
+                f"1. Rehearse safely: gh workflow run release-rehearsal.yml --ref main -f commit_sha={sha}",
+                "2. Require Python rehearsal evidence, review Nightly and run make test-live-github signed in.",
+                "   Check performance, browser and Mac visuals, and offline upgrades with the rehearsed wheel.",
                 f"3. Tag approved commit: gh api repos/jlevy/metabrowser/git/refs -f ref=refs/tags/vX.Y.Z -f sha={sha}",
                 "4. Watch publish.yml succeed on PyPI, then create public GitHub Release with --verify-tag.",
                 "5. Run post-release PyPI smoke test and fresh Agent Skill install verification.",
@@ -240,8 +414,10 @@ def render_report(product: Product, sha: str, items: Sequence[ReadinessItem]) ->
     else:
         lines.extend(
             [
-                f"1. Rehearse safely: gh workflow run macos-release-rehearsal.yml -f commit_sha={sha}",
-                "2. Confirm MetabRequirement.isReleased is true and app release notes are present.",
+                f"1. If native CI skipped this commit, run gh workflow run macos-app.yml --ref main -f commit_sha={sha}",
+                f"   Rehearse safely: gh workflow run macos-release-rehearsal.yml --ref main -f commit_sha={sha}",
+                "2. Require app rehearsal evidence, review Nightly and run make test-live-github signed in.",
+                "   Verify setup and upgrades with the qualified PyPI CLI minimum and review app notes.",
                 f"3. Tag approved commit: gh api repos/jlevy/metabrowser/git/refs -f ref=refs/tags/macos-vX.Y.Z -f sha={sha}",
                 "4. Watch macos-release.yml (check -> test -> sign -> draft), verify draft DMG + SHA-256, and publish with --latest=false.",
             ]
@@ -255,7 +431,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--product", choices=("python", "macos"), default="python")
     parser.add_argument("--commit", default="HEAD")
-    parser.add_argument("--main-ref", default="origin/main")
+    parser.add_argument("--main-ref", default=DEFAULT_MAIN_REF)
+    parser.add_argument(
+        "--version",
+        help="candidate semantic version X.Y.Z (defaults to topmost newer CHANGELOG.md heading)",
+    )
+    parser.add_argument(
+        "--allow-contract-fix",
+        action="store_true",
+        help="confirm a golden-only app-contract.txt change on a patch release is a bug fix",
+    )
     parser.add_argument("--require-rehearsal", action="store_true")
     parser.add_argument("--root", type=Path, default=ROOT)
     args = parser.parse_args(argv)
@@ -265,6 +450,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         product=cast("Product", args.product),
         commit=args.commit,
         main_ref=args.main_ref,
+        version=args.version,
+        allow_contract_fix=args.allow_contract_fix,
         require_rehearsal=args.require_rehearsal,
     )
     print(render_report(cast("Product", args.product), sha, items))

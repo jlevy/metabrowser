@@ -776,11 +776,9 @@ UPDATES_MAX_MEMBERS: Final[int] = 20
 # ``associated_truncated = True`` and resolve in full via ``GET /api/updates/item?type=event``.
 UPDATES_INLINE_ASSOCIATED_MAX: Final[int] = 12
 
-# Maximum commits read per ``GET /api/updates`` request via streaming ``git log -z``.
-# Measured 2026-12-21 on ``jlevy/metabrowser`` (7,281 default-branch commits, 13,995
-# all-branch commits, 1,451 public refs): at cap=1,000, windowed ``default`` walks take
-# 53.2–83.6 ms (~220 KB stdout) and ``all`` walks take 128.7–155.8 ms across 24h..all;
-# passing ``-n (UPDATES_COMMITS_CAP + 1)`` detects truncation in one pass.
+# Maximum commit rows per composed span. Existing measurements on 7,281 default
+# commits put a span at ~220 KB of Git metadata. Indexing the pinned walk uses the
+# Pulse walk ceiling and the common Git stdout limit independently of this bound.
 UPDATES_COMMITS_CAP: Final[int] = 1_000
 
 # Maximum ref events emitted per ``GET /api/updates`` request from ``git for-each-ref``.

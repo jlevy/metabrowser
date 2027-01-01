@@ -2,9 +2,15 @@ import Foundation
 
 /// Reports why automatic discovery found no usable metab and where the app watches for it.
 public nonisolated struct SetupGuide: Equatable, Sendable {
+    public static let uvInstallCommand = "curl -LsSf https://astral.sh/uv/install.sh | sh"
+    public static let metabInstallCommand = "uv tool install metabrowser@latest"
+
     public var binDirectory: String
     public var home: String
     public var notices: [String]
+    public var tried: [CandidateOutcome]
+    public var minimumIsReleased: Bool
+    public var situation: StartupSetupPrompt.Situation
 
     public init(
         tried: [CandidateOutcome], binDirectory: String, home: String,
@@ -12,6 +18,9 @@ public nonisolated struct SetupGuide: Equatable, Sendable {
     ) {
         self.binDirectory = binDirectory
         self.home = home
+        self.tried = tried
+        self.minimumIsReleased = minimumIsReleased
+        self.situation = StartupSetupPrompt.classify(tried: tried, home: home)
         notices = tried.compactMap { outcome in
             let path = FolderIdentity.abbreviatingHome(outcome.path, home: home)
             switch outcome.result {
@@ -33,6 +42,97 @@ public nonisolated struct SetupGuide: Equatable, Sendable {
         notices += refusedUv.map { "Automatic discovery skipped \($0.path): \($0.reason)." }
     }
 
+    /// Tailored heading for Settings → CLI Setup based on what automatic discovery found.
+    public var heading: String {
+        switch situation {
+        case .missing:
+            "Install the metab CLI"
+        case .outdated:
+            "Update metab to \(MetabRequirement.minimum) or later"
+        case .unavailable:
+            "Choose or install metab \(MetabRequirement.minimum) or later"
+        }
+    }
+
+    /// Whether discovery saw a rejected candidate that may indicate a newer `metab` CLI
+    /// requiring an updated Metabrowser macOS app from GitHub Releases.
+    public var suggestsAppUpdate: Bool {
+        if case .unavailable(_, let suggestAppUpdate) = situation { return suggestAppUpdate }
+        return false
+    }
+
+    /// Minimal setup and CLI usage instructions suitable for pasting into a coding agent.
+    public func agentInstructions(app: AppIdentity) -> String {
+        Self.agentInstructions(
+            app: app, currentSetup: nil, tried: tried, home: home,
+            minimumIsReleased: minimumIsReleased)
+    }
+
+    /// Formats minimal, control-character-safe instructions for a coding agent to install or
+    /// update `metab` so the native macOS app works and to use `metab` from the command line
+    /// (targeting either the discovered native app or a web browser).
+    public static func agentInstructions(
+        app: AppIdentity,
+        currentSetup: RuntimeSetup?,
+        tried: [CandidateOutcome],
+        home: String,
+        minimumIsReleased: Bool = MetabRequirement.isReleased
+    ) -> String {
+        let appName = DoctorRun.display(app.name)
+        let minimum = MetabRequirement.minimum
+
+        var lines: [String] = []
+        if let setup = currentSetup {
+            let version = DoctorRun.display(setup.runtime.version)
+            lines.append(
+                "Set up and use the Metabrowser CLI (`metab` >= \(minimum), currently \(version)) for the \(appName) macOS app and from the command line:"
+            )
+        } else {
+            lines.append(
+                "Set up and use the Metabrowser CLI (`metab` >= \(minimum)) for the \(appName) macOS app and from the command line:"
+            )
+            let situation = StartupSetupPrompt.classify(tried: tried, home: home)
+            switch situation {
+            case .missing:
+                break
+            case .outdated(let foundVersion, let path, let shortfall):
+                let detail = shortfall.map { DoctorRun.display($0) } ?? "needs >= \(minimum)"
+                lines.append("Status: found metab \(foundVersion) at \(path) (\(detail)).")
+            case .unavailable(let summary, _):
+                lines.append("Status: \(summary)")
+            }
+        }
+
+        lines += [
+            "1. Install uv if needed: \(ProjectLinks.uvInstallation.absoluteString)",
+            "2. Install or update Metabrowser CLI: \(metabInstallCommand)",
+        ]
+        if !minimumIsReleased {
+            lines.append(
+                "   (Note: metab \(minimum) is pending on PyPI; from a local checkout, choose .venv/bin/metab in Settings > CLI Setup.)"
+            )
+        }
+        lines += [
+            "3. Run `metab --help` for info (`metab doctor` checks setup; `metab docs` lists manuals), then click Refresh in Settings > CLI Setup.",
+            "Usage: `metab open <target>` opens folders, files, or GitHub URLs in the native app when discovered or in a browser (`--open-in auto|app|browser`; `metab serve` starts a local web server).",
+        ]
+
+        if currentSetup == nil, hasRejectedCandidate(tried) {
+            lines.append(
+                "If metab is newer than this app (\(DoctorRun.display(app.aboutApplicationVersion))), update \(appName): \(ProjectLinks.releases.absoluteString)"
+            )
+        }
+
+        return lines.joined(separator: "\n")
+    }
+
+    private static func hasRejectedCandidate(_ tried: [CandidateOutcome]) -> Bool {
+        tried.contains {
+            if case .rejected = $0.result { return true }
+            return false
+        }
+    }
+
     /// Where uv may be, in order: where its installer puts it (`XDG_BIN_HOME`, then
     /// `XDG_DATA_HOME/../bin`, then `~/.local/bin`), the Homebrew prefixes, and then the
     /// login shell's `PATH`, which reaches any other install the user's Terminal finds.
@@ -50,6 +150,44 @@ public nonisolated struct SetupGuide: Equatable, Sendable {
             candidates.append(directory + "/uv")
         }
         return candidates
+    }
+}
+
+/// Compact summary of `Places looked` for Settings > CLI Setup: keeps every standard
+/// location and every non-missing executable found on disk, while collapsing long runs
+/// of missing login-shell `$PATH` entries into one trailing note.
+public nonisolated struct PlacesLookedSummary: Equatable, Sendable {
+    public static let defaultMaxMissingLoginShell = 3
+
+    public var shown: [CandidateOutcome]
+    public var omittedLoginShellMissingCount: Int
+
+    public var omittedNote: String? {
+        guard omittedLoginShellMissingCount > 0 else { return nil }
+        let noun = omittedLoginShellMissingCount == 1 ? "location" : "locations"
+        return "… and the rest of your $PATH (\(omittedLoginShellMissingCount) more \(noun) not found)"
+    }
+
+    public static func summarize(
+        _ tried: [CandidateOutcome],
+        maxMissingLoginShell: Int = defaultMaxMissingLoginShell
+    ) -> PlacesLookedSummary {
+        var shown: [CandidateOutcome] = []
+        var keptLoginShellMissing = 0
+        var omitted = 0
+        for candidate in tried {
+            if candidate.source == .loginShell, candidate.result == .missing {
+                if keptLoginShellMissing < maxMissingLoginShell {
+                    shown.append(candidate)
+                    keptLoginShellMissing += 1
+                } else {
+                    omitted += 1
+                }
+            } else {
+                shown.append(candidate)
+            }
+        }
+        return PlacesLookedSummary(shown: shown, omittedLoginShellMissingCount: omitted)
     }
 }
 

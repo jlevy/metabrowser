@@ -87,13 +87,14 @@ _METAB = Path(sys.executable).with_name("metab")
 # which is all 8 under the sans reading font and the 4 chrome probes under the serif one;
 # and in each set, under the sans reading font, that each of the 6 h2s keeps its size,
 # weight and margins: 4 * (3 + 8 + 6 + 1) + 8 + 4 + 2 * 6.
-# Each pass also verifies 55 optical monospace and sans-reset invariants across prose
-# inline code, prose fenced and 4-space indented code blocks, KPress tooltips, fallback
-# .md-body blocks, chrome inline code (notices, Event Log Details, modals), standalone
-# 12 px chrome blocks (Source, Diff unified & split, Structured Tree, Data Table literals,
-# PR hunks, Event Log), PR commit bodies (.github-commit-body-pre), and commit-to-diff
-# visual continuity.
-CHECKS = 96 + 4 * 55
+# Each pass also verifies 69 optical monospace, framing, table-wrapping, and sans-reset
+# invariants across unified inline code (`--inline-code-scale`: borderless tinted prose
+# pills, unboxed headings/tables/chrome), 0.90x dense-inset Document `<pre>` blocks and
+# Markdown tables + `<wbr>` breaks, 0.86x `.chrome-prose`/tooltip `<pre>` blocks,
+# fallback `.md-body` blocks, standalone 12 px chrome blocks (Source, Diff unified &
+# split, Structured Tree, Data Table literals, PR hunks, Event Log), PR commit bodies
+# (`.github-commit-body-pre`), and commit-to-diff visual continuity.
+CHECKS = 96 + 4 * 69
 # The rendered diff session's checks: in each of its four passes, on each of its 2 pages,
 # that KPress's document.css loaded from the local version's address and that the diff
 # warned of nothing, and the face of the added paragraph, which in the kpress set under the
@@ -111,7 +112,9 @@ def _repository(root: Path) -> str:
         "## A document section [`reload`](doc.md)\n\n"
         "Read the *`output`* value.\n\n"
         "    indented --flag\n\n"
-        "| Name `key` |\n| --- |\n| Sample `value` |\n\n"
+        "| Name `key` | Path |\n"
+        "| --- | --- |\n"
+        "| Sample `value` | `src/metabrowser/fonts/css.py` |\n\n"
         "```text\nexample --version\n```\n",
         encoding="utf-8",
     )

@@ -174,6 +174,9 @@ def _check_macos_release_workflow(
             f"{path.name}: macOS release workflow trigger must be push with tags ['macos-v*'] only"
         )
 
+    workflow_env = _obj_dict(data.get("env")) or {}
+    if workflow_env.get("MACOS_RELEASE_SIGNING_MODE") != "notarized":
+        errors.append(f"{path.name}: tagged macOS releases require notarized signing")
     workflow_perms = data.get("permissions")
     if workflow_perms != {"contents": "read"}:
         errors.append(f"{path.name}: macOS release workflow permissions must be contents: read")
@@ -190,6 +193,13 @@ def _check_macos_release_workflow(
         job = _obj_dict(raw_job)
         if job is None:
             continue
+        steps_in_job = [
+            step for raw in (_obj_list(job.get("steps")) or []) if (step := _obj_dict(raw))
+        ]
+        for scope in [job, *steps_in_job]:
+            env = _obj_dict(scope.get("env")) or {}
+            if "MACOS_RELEASE_SIGNING_MODE" in env:
+                errors.append(f"{path.name}: job {name} must not override the signing mode")
         env_raw = _job_environment_raw(job)
         if env_raw is not None and "${{" in env_raw:
             errors.append(f"{path.name}: job {name} must not use a dynamic environment expression")
@@ -209,7 +219,9 @@ def _check_macos_release_workflow(
             f"{where} using {MACOS_RELEASE_ENV} must declare permissions contents: read only"
         )
     test_job = _obj_dict(jobs.get("test"))
-    if test_job is not None:
+    if test_job is None:
+        errors.append(f"{path.name}: missing read-only test job before signing")
+    else:
         raw_needs = sign_job.get("needs")
         sign_needs = (
             {raw_needs}
@@ -223,6 +235,11 @@ def _check_macos_release_workflow(
             for raw_step in (_obj_list(test_job.get("steps")) or [])
             if (step := _obj_dict(raw_step)) is not None
         ]
+        if not any(
+            "devtools.check_app_contract qualify" in cmd and "--require-published" in cmd
+            for cmd in test_runs
+        ):
+            errors.append(f"{path.name}: test must probe the published minimum before signing")
         if not any("make macos-test" in cmd for cmd in test_runs):
             errors.append(f"{path.name}: job test must run `make macos-test` before signing")
     if "container" in sign_job:
@@ -248,6 +265,10 @@ def _check_macos_release_workflow(
         uses = step.get("uses")
         if isinstance(uses, str):
             action = uses.split("@", 1)[0]
+            if action == "actions/checkout":
+                inputs = _obj_dict(step.get("with")) or {}
+                if inputs.get("ref") != "${{ github.sha }}" or inputs.get("fetch-depth") != 0:
+                    errors.append(f"{where} must check out the push SHA and fetch release tags")
             if action not in MACOS_RELEASE_SIGN_ACTIONS:
                 errors.append(f"{where} uses non-allowlisted action {uses}")
         run = step.get("run")

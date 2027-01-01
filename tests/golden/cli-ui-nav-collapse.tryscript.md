@@ -295,6 +295,62 @@ $ node tests/dom/nav-collapse-session.js
         "focus": "preview-pane"
       },
       "did": ["opened the group menu","closed the group menu","hid the navigation pane"]
+    },
+    {
+      "step": "a narrow window hides the tree and preserves the wide window's choice",
+      "reveal": "idle",
+      "rootMarked": false,
+      "keys": [
+        ["?","help.open",null],
+        ["T or /","quick-file.open",null],
+        ["0","shell.home","squares"],
+        ["\\","shell.nav-toggle","Hide navigation"],
+        ["F","main-tabs.files","Files tab"],
+        ["A","view-tabs.a","Values tab"],
+        ["V","view-tabs.v","Tree tab"],
+        ["S","view-tabs.s","Source tab"],
+        ["U","header.parent","Open parent folder /"],
+        ["1–9","numbered",null]
+      ],
+      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "badges": [],
+      "strip": {
+        "surface": "nav",
+        "items": ["⇧ Reveal keys","? Help","T Quick Search"]
+      },
+      "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"],
+      "wideHidden": {
+        "inert": true,
+        "inLayout": false,
+        "expanded": "false",
+        "label": "Show navigation"
+      },
+      "revealed": {
+        "inert": false,
+        "inLayout": true,
+        "expanded": "true",
+        "label": "Hide navigation"
+      },
+      "wideAgain": {
+        "inert": true,
+        "inLayout": false,
+        "expanded": "false",
+        "label": "Show navigation"
+      },
+      "automatic": {
+        "inert": true,
+        "inLayout": false,
+        "expanded": "false",
+        "label": "Show navigation",
+        "focus": "preview-pane"
+      },
+      "restored": {
+        "inert": false,
+        "inLayout": true,
+        "expanded": "true",
+        "label": "Hide navigation"
+      },
+      "did": ["showed the navigation pane","showed the navigation pane"]
     }
   ]
 }

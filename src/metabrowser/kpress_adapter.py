@@ -41,6 +41,7 @@ from metabrowser import encoded_assets
 from metabrowser.asset_stamps import MAX_PREPARED_STYLESHEET_BYTES, StampedTree, TreeStamp
 from metabrowser.http_caching import editable_install
 from metabrowser.kpress_fences import MarkedMarkdown, mark_fences
+from metabrowser.table_breaks import insert_table_cell_breaks
 
 if TYPE_CHECKING:
     # Annotations only. `from __future__ import annotations` makes these
@@ -363,6 +364,11 @@ def render_kpress_view(
         result = _separate_sanitizer_diagnostics(
             cast("dict[str, Any]", runtime.render_view(request))
         )
+        html = result.get("html")
+        if isinstance(html, str):
+            broken_html = insert_table_cell_breaks(html)
+            if broken_html is not html:
+                result = {**result, "html": broken_html}
         if marked.placements and result.get("profile") == "document":
             result = {
                 **result,

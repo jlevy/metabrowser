@@ -251,10 +251,8 @@ try {
       deviceScaleFactor: 1,
       mobile: false,
     });
-    await waitFor(`window.innerWidth === 375`);
-    await togglePane();
     await waitFor(
-      `${COLLAPSED} && document.querySelector(".github-pull-guide-outline").getBoundingClientRect().width > 250`,
+      `window.innerWidth === 375 && ${COLLAPSED} && document.querySelector(".github-pull-guide-outline").getBoundingClientRect().width > 250`,
     );
     await take(`${name}, dark, phone`, "dark");
     await take(`${name}, light, phone`, "light");

@@ -7,8 +7,8 @@ cleanly or when pushing to ``refs/heads/main``.
 Classes:
 - ``docs-only``: every changed path (pushed commits plus working tree) is a
   documentation or tracker path. Runs Flowmark, codespell, public hygiene,
-  changelog validation, conditional architecture/demo/supply-chain checks, and
-  the documentation-validating pytest modules.
+  conditional architecture/demo/supply-chain checks, and the documentation-validating
+  pytest modules.
 - ``code-non-browser`` / ``code-browser``: any non-doc path on a non-``main``
   branch. Browser-path detection is single-sourced from ``BROWSER_PATHS`` in
   ``devtools/ci_gate.py``. Runs ``make lint-check`` plus any directly changed
@@ -44,6 +44,7 @@ from devtools.ci_gate import (
     DOCS_ONLY_PREFIXES,
     browser_reason,
     is_docs_only_path,
+    is_macos_only_path,
 )
 from devtools.lint import DOC_SKIP_PARTS, repository_markdown
 
@@ -64,7 +65,6 @@ GIT_PINNING_VARS: Final[frozenset[str]] = frozenset(
 )
 MAKEFILE_RELATIVE: Final = "Makefile"
 GIT_TIMEOUT_S: Final = 30
-DEFAULT_CHANGELOG_BASE: Final = "origin/main"
 
 # Re-exported from devtools.ci_gate so local pre-push and CI share one source of truth.
 _SHARED_DOC_RULES: Final = (
@@ -88,13 +88,12 @@ DOC_PYTEST_MODULES: Final[tuple[str, ...]] = (
     "tests/test_cli_help_topics.py",
     "tests/test_experiment_storage.py",
     "tests/test_public_hygiene.py",
-    "tests/test_changelog.py",
 )
 
 _FLOWMARK_VERSION: Final = re.compile(r"^FLOWMARK_VERSION := (\S+)$", re.MULTILINE)
 _FLOWMARK_EXCEPTION: Final = re.compile(r"^FLOWMARK_EXCEPTION := (\S+)$", re.MULTILINE)
 
-GateClass = Literal["docs-only", "code-non-browser", "code-browser", "full"]
+GateClass = Literal["docs-only", "macos-only", "code-non-browser", "code-browser", "full"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,8 +296,6 @@ def _codespell_targets(root: Path, changed_files: Sequence[str]) -> list[str]:
 def _docs_only_commands(
     root: Path,
     changed_files: Sequence[str],
-    *,
-    changelog_base: str,
 ) -> tuple[tuple[str, ...], ...]:
     python = sys.executable
     commands: list[tuple[str, ...]] = [flowmark_command(root)]
@@ -308,22 +305,28 @@ def _docs_only_commands(
         commands.append(("codespell", *spell_targets))
 
     commands.append((python, "-m", "devtools.public_hygiene"))
-    commands.append((python, "-m", "devtools.changelog", "check", "--against", changelog_base))
 
     if any(PurePosixPath(path).name == "arch-parity-registry.md" for path in changed_files):
         commands.append((python, "-m", "devtools.check_parity"))
 
-    if any(
-        PurePosixPath(path).name == "arch-app-contract.md"
-        or path.startswith("apps/macos/changelog.d/")
-        for path in changed_files
-    ):
-        commands.append(
-            (python, "-m", "devtools.check_app_contract", "check", "--against", changelog_base)
-        )
+    if any(PurePosixPath(path).name == "arch-app-contract.md" for path in changed_files):
+        commands.append((python, "-m", "devtools.check_app_contract", "check"))
 
     if "SUPPLY-CHAIN-SECURITY.md" in changed_files:
         commands.append((python, "-m", "devtools.check_supply_chain"))
+
+    if "apps/macos/README.md" in changed_files or "SUPPLY-CHAIN-SECURITY.md" in changed_files:
+        commands.append(
+            (
+                python,
+                "-m",
+                "pytest",
+                "-q",
+                "-k",
+                "not test_release_logic",
+                "tests/test_macos_release_scripts.py",
+            )
+        )
 
     if "README.md" in changed_files or any(
         path.startswith("docs/demos/") for path in changed_files
@@ -344,6 +347,69 @@ def _docs_only_commands(
             *DOC_PYTEST_MODULES,
         )
     )
+    return tuple(commands)
+
+
+def _macos_only_commands(
+    root: Path,
+    changed_files: Sequence[str],
+) -> tuple[tuple[str, ...], ...]:
+    """Fast local pre-push gate for native macOS app changes (plus optional docs)."""
+    python = sys.executable
+    commands: list[tuple[str, ...]] = []
+    changed_docs = [path for path in changed_files if path.endswith(".md")]
+    if changed_docs:
+        commands.append(flowmark_command(root))
+        spell_targets = _codespell_targets(root, changed_docs)
+        if spell_targets:
+            commands.append(("codespell", *spell_targets))
+
+    commands.append((python, "-m", "devtools.public_hygiene"))
+    commands.append((python, "-m", "devtools.check_app_contract", "check"))
+    commands.append((python, "-m", "pytest", "-q", "tests/test_macos_app_pins.py"))
+
+    if (
+        any(path.startswith("apps/macos/scripts/") for path in changed_files)
+        or "apps/macos/README.md" in changed_files
+        or "SUPPLY-CHAIN-SECURITY.md" in changed_files
+    ):
+        commands.append((python, "-m", "pytest", "-q", "tests/test_macos_release_scripts.py"))
+
+    if any(path.startswith("apps/macos/webkit-gate/") for path in changed_files):
+        commands.append(
+            ("npx", "--no-install", "tsc", "--noEmit", "-p", "apps/macos/webkit-gate/tsconfig.json")
+        )
+        commands.append(
+            (
+                "npx",
+                "--no-install",
+                "biome",
+                "ci",
+                "--error-on-warnings",
+                "apps/macos/webkit-gate",
+            )
+        )
+
+    if "README.md" in changed_files or any(
+        path.startswith("docs/demos/") for path in changed_files
+    ):
+        commands.append(("make", "demo-check"))
+
+    if changed_docs:
+        commands.append(
+            (
+                python,
+                "-m",
+                "pytest",
+                "-q",
+                "-n",
+                "4",
+                "--dist",
+                "loadfile",
+                "--max-worker-restart=0",
+                *DOC_PYTEST_MODULES,
+            )
+        )
     return tuple(commands)
 
 
@@ -416,7 +482,6 @@ def plan_gate(
     root: Path,
     refs: Sequence[PushRef],
     *,
-    changelog_base: str = DEFAULT_CHANGELOG_BASE,
     parse_error: str | None = None,
 ) -> GatePlan:
     """Decide which pre-push gate class and commands to run."""
@@ -430,7 +495,7 @@ def plan_gate(
     sorted_changed = tuple(sorted(changed))
     if all(is_docs_only_path(path) for path in sorted_changed):
         try:
-            commands = _docs_only_commands(root, sorted_changed, changelog_base=changelog_base)
+            commands = _docs_only_commands(root, sorted_changed)
         except (OSError, ValueError) as exc:
             return _full_plan(f"could not build docs-only gate: {exc}")
         reason = (
@@ -441,6 +506,22 @@ def plan_gate(
         return GatePlan(
             gate_class="docs-only",
             reason=reason,
+            changed_files=sorted_changed,
+            browser_matches=(),
+            commands=commands,
+        )
+
+    if all(is_macos_only_path(path) or is_docs_only_path(path) for path in sorted_changed):
+        try:
+            commands = _macos_only_commands(root, sorted_changed)
+        except (OSError, ValueError) as exc:
+            return _full_plan(f"could not build macos-only gate: {exc}")
+        return GatePlan(
+            gate_class="macos-only",
+            reason=(
+                f"{len(sorted_changed)} macOS/doc path(s) changed "
+                "(full native build runs in macos-app.yml; use `make macos-test` locally)"
+            ),
             changed_files=sorted_changed,
             browser_matches=(),
             commands=commands,
@@ -522,11 +603,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Print the classified gate and planned commands without running them.",
     )
-    parser.add_argument(
-        "--changelog-base",
-        default=os.environ.get("CHANGELOG_BASE", DEFAULT_CHANGELOG_BASE),
-        help="Base ref for changelog and app-contract checks.",
-    )
     args = parser.parse_args(argv)
 
     stdin_text = "" if sys.stdin.isatty() else sys.stdin.read()
@@ -534,7 +610,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     plan = plan_gate(
         ROOT,
         refs,
-        changelog_base=args.changelog_base,
         parse_error=parse_error,
     )
     return execute_plan(plan, root=ROOT, dry_run=args.dry_run)

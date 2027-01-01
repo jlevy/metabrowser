@@ -441,21 +441,17 @@ class GraphAccumulator:
             for member in members:
                 scc_by_file[member] = idx
 
-        # Compute SLOC and degrees for ranking and bounding.
-        sloc_by_file: dict[str, int] = {}
-        for path, rec in source_files.items():
+        # A symbol's end line is a position, never a measured source line count.
+        # Files without a measurement contribute no lines to the ranking or roll-up.
+        def measured_sloc(path: str) -> int:
             hint = metrics.get(path)
-            if hint is not None and hint.code_lines is not None:
-                sloc_by_file[path] = hint.code_lines
-            else:
-                sloc_by_file[path] = rec.max_line
+            return hint.code_lines if hint and hint.code_lines is not None else 0
 
-        # Rank files deterministically: most structurally coupled first, then largest SLOC.
         ranked_paths = sorted(
             all_paths,
             key=lambda p: (
                 -(len(in_adj[p]) + len(out_adj[p])),
-                -sloc_by_file[p],
+                -measured_sloc(p),
                 p,
             ),
         )
@@ -485,15 +481,20 @@ class GraphAccumulator:
         region_counts: Counter[str] = Counter()
         total_symbols = 0
 
-        for path in kept_paths:
+        # Graph totals describe the selection. Only the detailed records and their
+        # directory roll-ups are limited to the displayed files.
+        for path in ranked_paths:
             rec = source_files[path]
-            hint = metrics.get(path)
             in_deg = len(in_adj[path])
             out_deg = len(out_adj[path])
             scc_id = scc_by_file.get(path)
             region = _classify_region(in_deg, out_deg, scc_id)
             region_counts[region] += 1
+            total_symbols += rec.symbol_count
+            if path not in kept_set:
+                continue
 
+            hint = metrics.get(path)
             code_lines = hint.code_lines if hint and hint.code_lines is not None else None
             comment_lines = hint.comment_lines if hint and hint.comment_lines is not None else None
             blank_lines = hint.blank_lines if hint and hint.blank_lines is not None else None
@@ -527,11 +528,10 @@ class GraphAccumulator:
                 parent_dir = ""
             sd = subdir_stats[parent_dir]
             sd["file_count"] += 1
-            sd["total_sloc"] += sloc_by_file[path]
+            sd["total_sloc"] += code_lines or 0
             sd["total_symbols"] += rec.symbol_count
             if scc_id is not None:
                 sd["cycle_files"] += 1
-            total_symbols += rec.symbol_count
 
             files_out.append(
                 {
@@ -608,9 +608,7 @@ class GraphAccumulator:
             )[:MAX_EXTERNAL_DEPS]
         ]
 
-        languages_present = sorted(
-            {lang for f in files_out if isinstance((lang := f["language"]), str) and lang}
-        )
+        languages_present = sorted({f.language for f in source_files.values() if f.language})
 
         return {
             "schema": "metabrowser.code_analysis.graph/1",

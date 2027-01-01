@@ -28,7 +28,7 @@ from metabrowser.fonts import (
     remove_fontset,
     validate_fontset_text,
 )
-from metabrowser.fonts.cache import PullResult
+from metabrowser.fonts.cache import INSTALLED_SUFFIXES, PullResult, installed_dir
 from metabrowser.fonts.schema import FONTSET_ID_RE
 from metabrowser.home import (
     PrivateFileTooLargeError,
@@ -292,6 +292,7 @@ def _pull_one_entry(
         packaged_sha256=packaged_yaml_digest(source_text) if source_text is not None else None,
         materialize_installed=True,
         overwrite_installed=False,
+        require_installed=source_text is None,
         force=force,
         allow_loopback=allow_loopback,
     )
@@ -302,6 +303,7 @@ def pull_fontsets(
     *,
     target: str | None,
     pull_all: bool,
+    builtins_only: bool,
     force: bool,
     reset: bool,
     output: OutputManager | None = None,
@@ -312,6 +314,8 @@ def pull_fontsets(
 
     if bool(target) == pull_all:
         ctx.fail("provide either a fontset ID/file path or --all (not both)")
+    if builtins_only and (not pull_all or reset):
+        ctx.fail("--builtins-only requires --all and cannot be combined with --reset")
 
     out = output if output is not None else OutputManager(CommandContext())
     registry = _registry(cache_root, allow_loopback=allow_loopback)
@@ -332,17 +336,25 @@ def pull_fontsets(
         if fontset.delivery != "system" and is_manual_offline():
             raise CLIError("cannot download fonts while offline (METABROWSER_OFFLINE is set)")
         try:
+            # Passing the editable file itself is a pull of that definition.
+            # Importing a separate file explicitly replaces the installed copy.
+            source = path.resolve()
+            importing = not (
+                source.parent == installed_dir(registry.cache_root).resolve()
+                and any(source.name == f"{fontset.id}{suffix}" for suffix in INSTALLED_SUFFIXES)
+            )
             pulled = pull_fontset(
                 fontset,
                 cache_root=registry.cache_root,
                 source_yaml_text=raw_text,
-                materialize_installed=True,
-                overwrite_installed=True,
+                materialize_installed=importing,
+                overwrite_installed=importing,
+                require_installed=not importing,
                 force=force,
                 allow_loopback=allow_loopback,
             )
             results.append(_pull_result_dict(pulled))
-        except (FontDownloadError, PrivateStorageError) as error:
+        except (FontDownloadError, PrivateStorageError, OSError, PrivateFileTooLargeError) as error:
             errors.append({"id": fontset.id, "error": str(error)})
     else:
         if pull_all:
@@ -354,7 +366,8 @@ def pull_fontsets(
                 selected = [
                     entry
                     for entry in registry.list_entries()
-                    if (
+                    if (not builtins_only or (entry.builtin and not entry.edited))
+                    and (
                         entry.effective_fontset is None
                         or entry.effective_fontset.delivery != "system"
                     )
@@ -396,7 +409,13 @@ def pull_fontsets(
                     allow_loopback=allow_loopback,
                 )
                 results.append(_pull_result_dict(pulled))
-            except (FontDownloadError, CLIError, PrivateStorageError) as error:
+            except (
+                FontDownloadError,
+                CLIError,
+                PrivateStorageError,
+                OSError,
+                PrivateFileTooLargeError,
+            ) as error:
                 errors.append({"id": entry.id, "error": str(error)})
 
     if out.is_structured:

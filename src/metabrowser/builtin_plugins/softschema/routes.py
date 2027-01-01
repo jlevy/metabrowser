@@ -70,7 +70,10 @@ def _answer(path: str, source: CollectionSource) -> dict[str, Any]:
         "root": source.root_wire,
         "generation": version.generation,
         "state": "failed" if version.failed else "indexing" if version.indexing else "ready",
+        "phase": version.phase,
         "paths_checked": version.paths_checked,
+        "records_processed": version.records_processed,
+        "files_total": version.files_total,
         "cache_available": version.cache_available,
         "complete": complete,
         "tables": source.table_summaries(),
@@ -283,6 +286,7 @@ def _record_payload(
     rel_to_collection: str,
     schema_wire: str | None,
     table_label: str | None,
+    external_body: bool = False,
 ) -> dict[str, Any]:
     contract = record.metadata.contract_id if record.metadata is not None else None
     row_key = record_key_for_path(rel_to_collection)
@@ -301,7 +305,7 @@ def _record_payload(
         "errors": json_safe_tree([dict(e) for e in record.errors]),
         "repairs": json_safe_tree([dict(r) for r in record.repairs]),
         "envelope": record.envelope,
-        "has_body": bool(record.body and record.body.strip()),
+        "has_body": external_body or bool(record.body and record.body.strip()),
         "table_query": table_query,
     }
 
@@ -423,6 +427,7 @@ def _describe_record_single(
                             rel_to_collection=rel_to_collection,
                             schema_wire=schema_wire,
                             table_label=table_label,
+                            external_body=rel_to_collection in version.external_body_paths,
                         )
 
     # Cold single-file parse + bounded explicit schema validation via public APIs.

@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Entity",
+  "description": "Tracked people and teams in the sample SoftSchema collection.",
+  "type": "object",
+  "x-softschema": {
+    "contract": "fixture.sample:Entity/v1",
+    "key": "entity_id"
+  },
+  "$defs": {
+    "EntityRole": {
+      "type": "string",
+      "enum": ["maintainer", "researcher", "partner"],
+      "description": "Primary role within the sample collection."
+    }
+  },
+  "properties": {
+    "entity_id": {
+      "type": "string",
+      "title": "Entity ID",
+      "description": "Unique identifier for the entity."
+    },
+    "name": {
+      "type": "string",
+      "title": "Name",
+      "description": "Display name."
+    },
+    "role": {
+      "$ref": "#/$defs/EntityRole",
+      "title": "Role",
+      "description": "Assigned role."
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["core", "docs", "storage", "ui"]
+      },
+      "title": "Tags",
+      "description": "Topic labels."
+    },
+    "homepage": {
+      "type": "string",
+      "format": "uri",
+      "title": "Homepage",
+      "description": "Optional public URL."
+    },
+    "summary": {
+      "type": "string",
+      "title": "Summary",
+      "description": "One-line overview."
+    }
+  },
+  "required": ["entity_id", "name", "role"]
+}

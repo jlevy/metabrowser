@@ -973,7 +973,7 @@
   background: var(--github-pull-open);
 }
 .github-pull-reply {
-  margin-left: var(--content-padding-x);
+  margin-left: var(--boxed-prose-padding-inline);
 }
 /* The space around a text. Its block inset is the content inset, not a header row's 8px:
    the first and last block give up their own margins to it (below), so a heading that opens
@@ -1536,7 +1536,8 @@
   align-items: center;
   min-height: var(--ui-row-height);
   /* A row under a stack's row is a tree level in (`--github-pulls-indent`, below). */
-  padding: 2px 12px 2px calc(10px + var(--github-pulls-indent, 0px));
+  padding: 2px var(--pane-header-padding-x) 2px
+    calc(var(--pane-header-padding-x) - 2px + var(--github-pulls-indent, 0px));
   border-left: 2px solid transparent;
   column-gap: var(--github-pull-row-gap);
   color: var(--text);
@@ -1775,7 +1776,8 @@
   margin: 0;
   padding: 2px var(--pane-header-padding-x) 2px
     calc(
-      10px +
+      var(--pane-header-padding-x) -
+      2px +
       var(--github-pulls-indent, 0px) +
       var(--github-pull-row-text-column) +
       var(--tree-indent)
@@ -1796,7 +1798,7 @@
   align-items: center;
   gap: var(--nav-toolbar-gap);
   margin: 2px var(--pane-header-padding-x) 4px
-    calc(10px + var(--github-pulls-indent, 0px) + var(--tree-indent));
+    calc(var(--pane-header-padding-x) - 2px + var(--github-pulls-indent, 0px) + var(--tree-indent));
 }
 .github-pulls-foot {
   display: flex;
@@ -2986,6 +2988,10 @@
   flex: none;
   align-items: center;
 }
+/* Align the toolbar search field text and placeholder with the adjacent `.chip`
+   density and filter controls (`--ui-small-font-size`), matching
+   `.folder-contributors-search` while keeping `min-height: 28px` clearance
+   for the 20 px clear button. */
 .github-list-search-input {
   width: 100%;
   min-height: 28px;
@@ -2994,7 +3000,12 @@
   border-radius: var(--radius-tag);
   background: var(--sidebar-bg);
   color: var(--text);
-  font: inherit;
+  font-family: var(--font-sans);
+  font-size: var(--ui-small-font-size);
+  line-height: 1.4;
+}
+.github-list-search-input::placeholder {
+  color: var(--muted);
 }
 .github-list-search-input:focus {
   outline: none;
@@ -3177,7 +3188,7 @@
   flex-direction: column;
   gap: 2px;
   min-height: var(--ui-row-height);
-  padding: 4px 12px 4px 10px;
+  padding: 4px var(--pane-header-padding-x) 4px calc(var(--pane-header-padding-x) - 2px);
   border-left: 2px solid transparent;
   color: var(--text);
   font-size: var(--nav-font-size);

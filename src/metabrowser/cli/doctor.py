@@ -26,6 +26,9 @@ changes nothing.
                created, and is apart from the configuration; an override the
                app's servers do not get, or free space below
                the reserve a first clone leaves free, is a warning
+``cache_filesystem``  The cache directory's backing mount, filesystem type, and    problem
+               SQLite WAL safety; an auto-relocated default cache is a warning,
+               and an explicit or un-relocatable non-local cache is a problem
 ``fonts``      Curated cached fontsets (``kpress``, ``public``, ``hanken``, ``hyperlegible``, ``noto``, ``plex``)   warning
                fontset YAML under ``fonts/installed/``; browsing falls back to
                system fonts when uncached or offline
@@ -89,6 +92,13 @@ from metabrowser.cache.free_space import (
     size_text,
     volume_free_bytes,
 )
+from metabrowser.cli.present import (
+    MACOS_RELEASES_URL,
+    MINIMUM_MACOS_APP_VERSION,
+    _minimum_release,
+    meets_release,
+    read_app_version,
+)
 from metabrowser.invisible_chars import display_segment
 from metabrowser.tool_install import Remedy
 
@@ -120,10 +130,6 @@ METAB_UPGRADE_COMMANDS: Final[dict[MetabInstallMethod, str]] = {
     "checkout": "git pull && make install",
     "environment": "uv tool install --upgrade 'metabrowser>={minimum}'",
 }
-_RELEASE: Final = re.compile(r"^([0-9]+(?:\.[0-9]+)*)")
-# App metadata is also interpolated into the quoted upgrade templates. Accept only a
-# complete ASCII dotted numeric release, never the running version's development suffix.
-_MINIMUM_RELEASE: Final = re.compile(r"[0-9]+(?:\.[0-9]+)+")
 # The bundle path of the app running `metab --doctor`, which Help > Check Setup… sets
 # (`DoctorRun.spec` in apps/macos/Sources/ShellCore/Setup/DoctorReport.swift). The metab
 # check compares with that build's minimum, not the app LaunchServices finds first, which
@@ -198,37 +204,6 @@ def _copyable_command(arguments: Sequence[str]) -> str:
     if any(_shown(argument) != argument for argument in arguments):
         return "A path contains invisible characters; rerun from the original launch environment."
     return shlex.join(arguments)
-
-
-def _release(version: str) -> tuple[int, ...] | None:
-    match = _RELEASE.match(version)
-    return tuple(int(part) for part in match.group(1).split(".")) if match else None
-
-
-def _minimum_release(minimum: str) -> tuple[int, ...] | None:
-    if _MINIMUM_RELEASE.fullmatch(minimum) is None:
-        return None
-    try:
-        return tuple(int(part) for part in minimum.split("."))
-    except ValueError:
-        # Python rejects excessively long numeric components; they are invalid app
-        # metadata too, rather than a reason for Doctor to fail without a report.
-        return None
-
-
-def meets_release(version: str, minimum: str) -> bool | None:
-    """Whether *version*'s release numbers are *minimum*'s or later, missing ones zero.
-
-    As the app's ``MetabRequirement.accepts`` compares: a development build of the minimum,
-    ``0.13.0.devN``, meets ``0.13.0``. ``None`` when the running version names no
-    release numbers or the minimum is not a complete dotted numeric release.
-    """
-
-    found, needed = _release(version), _minimum_release(minimum)
-    if found is None or needed is None:
-        return None
-    width = max(len(found), len(needed))
-    return found + (0,) * (width - len(found)) >= needed + (0,) * (width - len(needed))
 
 
 def metab_install() -> tuple[MetabInstallMethod, Path]:
@@ -366,13 +341,15 @@ def metab_check(
     app_path: str | None,
     app_minimum: str | None,
     looked_up: bool,
+    app_version: str | None = None,
     plugin_dirs: Sequence[Path] = (),
 ) -> Check:
-    """This ``metab``: its version, where it runs from, and the app's minimum if known.
+    """This ``metab``: its version, where it runs from, and the app's compatibility if known.
 
     *looked_up* says whether ``open_in`` looked for the app, which it does unless the
-    preference is ``browser``; *app_path* is the app it found that takes a target, and
-    *app_minimum* the oldest ``metab`` that app names.
+    preference is ``browser``; *app_path* is the app bundle being checked, *app_minimum*
+    the oldest ``metab`` that app names, and *app_version* its
+    ``CFBundleShortVersionString`` if present.
     """
 
     from softschema import yaml_parser_mode
@@ -445,6 +422,61 @@ def metab_check(
             "Python selection. Follow the installation options for the matching requirement.",
             url=DOCTOR_DOCUMENTATION.partition("#")[0] + "#install-metab",
         )
+    if app_path is not None and app_version is not None:
+        shown_version = _shown(app_version)
+        details.append(
+            ("app version", f"{shown_version} (needs {MINIMUM_MACOS_APP_VERSION} or later)")
+        )
+        app_meets = meets_release(app_version, MINIMUM_MACOS_APP_VERSION)
+        if app_meets is False:
+            app_message = (
+                f"Metabrowser.app {shown_version} is older than {MINIMUM_MACOS_APP_VERSION}, "
+                f"the oldest macOS app compatible with metab {__version__}"
+            )
+            if state == "ok":
+                state = "warning"
+                summary = app_message
+                details.append(
+                    (
+                        "if unresolved",
+                        "metab open refuses to hand targets to this app build and falls back "
+                        "to a browser under open_in auto",
+                    )
+                )
+                remedy = Remedy(
+                    f"Download Metabrowser.app {MINIMUM_MACOS_APP_VERSION} or later from "
+                    "GitHub Releases.",
+                    url=MACOS_RELEASES_URL,
+                )
+            else:
+                details.append(
+                    ("app compatibility", f"{app_message}; update from {MACOS_RELEASES_URL}")
+                )
+        elif app_meets is None:
+            app_message = (
+                f"cannot compare Metabrowser.app version {shown_version} with "
+                f"{MINIMUM_MACOS_APP_VERSION}, the oldest macOS app compatible with "
+                f"metab {__version__}"
+            )
+            if state == "ok":
+                state = "warning"
+                summary = app_message
+                details.append(
+                    (
+                        "if unresolved",
+                        "metab open refuses to hand targets to an app build whose version it "
+                        "cannot verify",
+                    )
+                )
+                remedy = Remedy(
+                    f"Download Metabrowser.app {MINIMUM_MACOS_APP_VERSION} or later from "
+                    "GitHub Releases.",
+                    url=MACOS_RELEASES_URL,
+                )
+            else:
+                details.append(
+                    ("app compatibility", f"{app_message}; update from {MACOS_RELEASES_URL}")
+                )
     rerun = [*invocation, "doctor", "--json"]
     for directory in plugin_dirs:
         rerun.extend(("--plugins-dir", str(directory)))
@@ -599,14 +631,19 @@ def _servers_directory(
     app's own, which its servers read too.
     """
 
-    from metabrowser.home import StorageDirectoryError, application_cache, configuration_directory
+    from metabrowser.cache.mount_locality import resolve_cache_location
+    from metabrowser.home import StorageDirectoryError, configuration_directory
 
     if source == "default" or app_path is None:
         return None
     dropped = STORAGE_OVERRIDES if from_app else STORAGE_OVERRIDES | LAUNCH_STORAGE_OVERRIDES
     environ = {name: value for name, value in os.environ.items() if name not in dropped}
     try:
-        theirs = application_cache(environ) if cache else configuration_directory(environ)
+        theirs = (
+            resolve_cache_location(environ, emit_warning=False).active.path
+            if cache
+            else configuration_directory(environ)
+        )
     except StorageDirectoryError:
         return None
     return None if theirs == directory else _shown(theirs)
@@ -867,10 +904,10 @@ def cache_check(*, app_path: str | None = None) -> Check:
 
     from metabrowser.cache.compatibility import versioned_store
     from metabrowser.cache.layout import FutureLayoutFormatError, LayoutError, check_layout_format
+    from metabrowser.cache.mount_locality import resolve_cache_location
     from metabrowser.home import (
         PrivateStorageError,
         StorageDirectoryError,
-        application_cache,
         private_directory_is_writable,
         validate_private_home,
         validate_storage_separation,
@@ -879,7 +916,8 @@ def cache_check(*, app_path: str | None = None) -> Check:
     heading = "Cache"
     source = _directory_source("METABROWSER_CACHE_DIR", "XDG_CACHE_HOME")
     try:
-        directory = application_cache()
+        resolved = resolve_cache_location(emit_warning=False)
+        directory = resolved.active.path
         validate_storage_separation(directory)
     except StorageDirectoryError as exc:
         return Check(
@@ -890,7 +928,11 @@ def cache_check(*, app_path: str | None = None) -> Check:
             (("source", source),),
             _directory_remedy("METABROWSER_CACHE_DIR", source),
         )
-    details: list[tuple[str, str]] = [("directory", _shown(directory)), ("source", source)]
+    reported_source = f"auto-relocated ({source})" if resolved.relocated else source
+    details: list[tuple[str, str]] = [
+        ("directory", _shown(directory)),
+        ("source", reported_source),
+    ]
     free = volume_free_bytes(directory)
     if free is not None:
         details.append(("free space", size_text(free)))
@@ -908,7 +950,9 @@ def cache_check(*, app_path: str | None = None) -> Check:
         return _cache_space(
             _overridden(
                 Check("cache", heading, "ok", summary, tuple(details)),
-                _servers_directory(directory, source, app_path, cache=True),
+                None
+                if resolved.relocated
+                else _servers_directory(directory, source, app_path, cache=True),
             ),
             free,
         )
@@ -1006,9 +1050,107 @@ def cache_check(*, app_path: str | None = None) -> Check:
     return _cache_space(
         _overridden(
             Check("cache", heading, "ok", summary, tuple(details)),
-            _servers_directory(directory, source, app_path, cache=True),
+            None
+            if resolved.relocated
+            else _servers_directory(directory, source, app_path, cache=True),
         ),
         free,
+    )
+
+
+def cache_filesystem_check() -> Check:
+    """Backing mount, filesystem type, and SQLite WAL safety of the cache directory.
+
+    Completely read-only: never creates or modifies cache directories. Reports ``ok`` on
+    a local SQLite-WAL-safe filesystem, ``warning`` when a non-local default or
+    ``XDG_CACHE_HOME`` cache was auto-relocated to local storage (naming both original
+    and active directories with reconfiguration advice), and ``problem`` whenever the
+    active cache filesystem is unsupported or cannot be verified for SQLite WAL.
+    """
+
+    from metabrowser.cache.mount_locality import (
+        CACHE_FILESYSTEM_REMEDY,
+        RELOCATED_CACHE_REMEDY,
+        resolve_cache_location,
+    )
+    from metabrowser.home import StorageDirectoryError
+
+    heading = "Cache filesystem"
+    source = _directory_source("METABROWSER_CACHE_DIR", "XDG_CACHE_HOME")
+    try:
+        resolved = resolve_cache_location(emit_warning=False)
+    except StorageDirectoryError as exc:
+        return Check(
+            "cache_filesystem",
+            heading,
+            "warning",
+            f"the cache directory does not resolve: {exc}",
+        )
+
+    active = resolved.active
+    configured = resolved.configured
+    mount_text = _shown(active.mount_point) if active.mount_point is not None else "unknown"
+    fs_text = _shown(active.fs_type) if active.fs_type is not None else "unknown"
+
+    if active.sqlite_wal_safe and active.relocated_from is None:
+        return Check(
+            "cache_filesystem",
+            heading,
+            "ok",
+            "local filesystem supports SQLite WAL",
+            (
+                ("directory", _shown(active.resolved_path)),
+                ("mount point", mount_text),
+                ("filesystem", fs_text),
+                ("sqlite wal", f"safe ({active.classification})"),
+            ),
+        )
+
+    if active.sqlite_wal_safe and active.relocated_from is not None:
+        orig_fs = (
+            _shown(configured.fs_type)
+            if configured.fs_type is not None
+            else configured.classification
+        )
+        orig_mount = (
+            _shown(configured.mount_point) if configured.mount_point is not None else "unknown"
+        )
+        origin_label = "XDG_CACHE_HOME cache" if source == "XDG_CACHE_HOME" else "default cache"
+        return Check(
+            "cache_filesystem",
+            heading,
+            "warning",
+            f"{origin_label} on {orig_fs} auto-relocated to local storage",
+            (
+                ("original directory", _shown(active.relocated_from)),
+                ("original filesystem", f"{orig_fs} on {orig_mount}"),
+                ("active directory", _shown(active.resolved_path)),
+                ("mount point", mount_text),
+                ("filesystem", fs_text),
+                ("sqlite wal", f"safe after relocation ({active.classification})"),
+            ),
+            Remedy(active.remedy or RELOCATED_CACHE_REMEDY),
+        )
+
+    # Unsupported or unverifiable filesystem: always fail closed as problem so Doctor's
+    # exit status matches require_sqlite_wal_safe().
+    if active.fs_type is not None:
+        summary = f"cache filesystem ({fs_text}) does not support SQLite WAL"
+    else:
+        summary = "could not verify that the cache filesystem supports SQLite WAL"
+    return Check(
+        "cache_filesystem",
+        heading,
+        "problem",
+        summary,
+        (
+            ("directory", _shown(active.resolved_path)),
+            ("mount point", mount_text),
+            ("filesystem", fs_text),
+            ("sqlite wal", f"unsupported ({active.classification})"),
+            ("reason", _shown(active.reason)),
+        ),
+        Remedy(active.remedy or CACHE_FILESYSTEM_REMEDY),
     )
 
 
@@ -1028,12 +1170,13 @@ def fonts_check() -> Check:
     pull --all`` runs. Never opens a network connection.
     """
 
+    from metabrowser.cache.mount_locality import resolve_cache_location
     from metabrowser.fonts import FontsetRegistry, font_cache_root
-    from metabrowser.home import StorageDirectoryError, application_cache
+    from metabrowser.home import StorageDirectoryError
 
     heading = "Fonts"
     try:
-        cache_dir = application_cache()
+        cache_dir = resolve_cache_location(emit_warning=False).active.path
     except StorageDirectoryError as exc:
         return Check(
             "fonts",
@@ -1307,20 +1450,37 @@ def doctor_checks(
     running = running_app()
     if running is not None:
         app_path, app_minimum = running
+        app_version = read_app_version(Path(app_path))
+        metab_app_path: str | None = app_path
         looked_up = True
     else:
         app_path, app_minimum = open_in.app_path, open_in.app_minimum_metab
+        app_version = open_in.app_version
+        metab_app_path = app_path
+        if metab_app_path is None:
+            app_section = open_in.section.get("app")
+            if (
+                isinstance(app_section, dict)
+                and app_section.get("code") == "app_too_old"
+                and isinstance(app_section.get("bundle_path"), str)
+            ):
+                metab_app_path = app_section["bundle_path"]
         looked_up = open_in.section.get("app") is not None
     config = config_check(app_path=app_path, from_app=running is not None)
     return (
         plugins_check(plugin_count, plugin_problems, disabled_count=disabled_plugin_count),
         open_in_check(open_in, config_unreadable=config.state == "problem"),
         metab_check(
-            app_path=app_path, app_minimum=app_minimum, looked_up=looked_up, plugin_dirs=plugin_dirs
+            app_path=metab_app_path,
+            app_minimum=app_minimum,
+            app_version=app_version,
+            looked_up=looked_up,
+            plugin_dirs=plugin_dirs,
         ),
         git_check(),
         config,
         cache_check(app_path=app_path),
+        cache_filesystem_check(),
         fonts_check(),
         event_log_check(),
         *extra_checks,
@@ -1339,6 +1499,9 @@ __all__ = [
     "Check",
     "CheckState",
     "MetabInstallMethod",
+    "cache_check",
+    "cache_filesystem_check",
+    "config_check",
     "declares_this_project",
     "doctor_checks",
     "event_log_check",

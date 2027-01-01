@@ -42,16 +42,19 @@ def _record_answers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str
     assert result.errors == []
     app = Starlette(routes=build_plugin_routes(result.plugins))
     with TestClient(app) as client:
-        rep_exclude = client.get("/api/plugin/code-analysis/report").json()
-        rep_include = client.get("/api/plugin/code-analysis/report?ignored=include").json()
-        graph_exclude = client.get("/api/plugin/code-analysis/graph").json()
+        params = {"size": "apparent", "time": "modified", "include_files": "0"}
+        rep_exclude = client.get(
+            "/api/plugin/code-analysis/report", params={**params, "ignored": "exclude"}
+        ).json()
+        rep_include = client.get(
+            "/api/plugin/code-analysis/report", params={**params, "ignored": "include"}
+        ).json()
         status_ok = client.get("/api/plugin/code-analysis/status").json()
         # Normalize fixture fdu_path so recording stays machine-independent.
         status_ok["fdu_path"] = "/fixtures/fdu-status/fdu"
         return {
             "report_exclude": rep_exclude,
             "report_include": rep_include,
-            "graph_exclude": graph_exclude,
             "status": status_ok,
         }
 
@@ -62,13 +65,15 @@ def test_recorded_answers_match_code_analysis_routes(
     recorded = _record_answers(tmp_path, monkeypatch)
     assert recorded["report_exclude"]["request"]["ignored"] == "exclude"
     assert recorded["report_include"]["request"]["ignored"] == "include"
-    assert recorded["graph_exclude"]["totals"]["cycles"] == 1
     check_recording(RECORDING, recorded, transcript=TRANSCRIPT)
 
 
 def test_code_analysis_view_session_invariants() -> None:
     out = run_session("code-analysis-view-session.js")
     assert out["default_ignored"] == "exclude"
-    assert out["sections"] == ["code", "documents", "tree", "classification", "files", "ages"]
-    assert out["opened_targets"] == [{"path": "src/core.py"}]
-    assert len(out["error_notices"]) == 1
+    assert "134" in out["excluded"]["summary"]
+    assert "145" in out["included"]["summary"]
+    assert out["edge_cases"]["unknown_code_lines"] is None
+    assert out["edge_cases"]["empty_code_lines"] == 0
+    assert out["edge_cases"]["unsupported_code_lines"] is None
+    assert all(out["lifecycle"].values())

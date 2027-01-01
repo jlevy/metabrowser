@@ -24,7 +24,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
   gap: 8px 16px;
-  padding: 12px var(--content-padding-x);
+  padding: 12px var(--boxed-prose-padding-inline);
   background: var(--sidebar-bg);
   border: 1px solid var(--border);
   border-radius: var(--radius-document);

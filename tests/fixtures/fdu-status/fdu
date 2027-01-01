@@ -174,12 +174,26 @@ fi
 
 # Combined 11-view report (`fdu.report/14`)
 if [ -n "$view_arg" ]; then
+  # The tree groups the six measured source files under src. In include mode the
+  # roll-up still contains vendor's lines even though that directory is omitted.
+  tree_children='{"name":"src","path":"src","kind":"dir","files":6,"metrics":{"all":{"code_lines":134,"coverage":{"code":{"measured_files":6}}}},"children":[]},{"name":"README.md","path":"README.md","kind":"file","files":1,"metrics":{"all":{"code_lines":null}}}'
+  omissions=''
+  lang_count=2
   if [ "$ignored_mode" = "exclude" ]; then
+    source_files=6; py_files=5
     tot_files=7; tot_bytes=6370; tot_alloc=28672; ign_files_n=0; ign_bytes_n=0; ign_alloc_n=0; py_code=124; total_code=134
   elif [ "$ignored_mode" = "only" ]; then
+    source_files=1; py_files=1; lang_count=1
+    tree_children='{"name":"vendor","path":"vendor","kind":"dir","files":1,"metrics":{"all":{"code_lines":11}}}'
     tot_files=1; tot_bytes=400; tot_alloc=4096; ign_files_n=1; ign_bytes_n=400; ign_alloc_n=4096; py_code=11; total_code=11
   else
+    source_files=7; py_files=6
+    omissions='{"reason":"share","entries":1,"files":1,"bytes":400,"allocated":4096}'
     tot_files=8; tot_bytes=6770; tot_alloc=32768; ign_files_n=1; ign_bytes_n=400; ign_alloc_n=4096; py_code=135; total_code=145
+  fi
+  js_row=''
+  if [ "$lang_count" = "2" ]; then
+    js_row=', {"language":"javascript","share":{"numerator":10,"denominator":'"${total_code}"'},"selected":{"source_files":1,"analyzed_files":1,"code_lines":10,"comment_lines":1,"blank_lines":1}}'
   fi
   cat <<EOF
 {
@@ -211,9 +225,9 @@ if [ -n "$view_arg" ]; then
   },
   "reports": [
     {"view": "summary", "summary": {"files": ${tot_files}, "dirs": 1, "bytes": ${tot_bytes}, "allocated": ${tot_alloc}, "ignored": {"files": ${ign_files_n}, "dirs": 0, "bytes": ${ign_bytes_n}, "allocated": ${ign_alloc_n}}, "newest_file_time_ns": 1798600000000000000}},
-    {"view": "tree", "tree": {"name": ".", "path": "", "kind": "dir", "bytes": ${tot_bytes}, "allocated": ${tot_alloc}, "files": ${tot_files}, "dirs": 1, "time_ns": 1798600000000000000, "age_ns": 3600000000000, "time_at": "2026-12-30T00:00:00Z", "type_mix": {"types": [{"file_type": "python", "family": "code", "metrics": {"all": {"files": 5, "bytes": 5550, "allocated_bytes": 20480, "code_lines": ${py_code}}}}], "others": null}, "children": []}},
-    {"view": "code", "code": {"population": "${ignored_mode}", "share_metric": "code_lines", "analyzed_languages": 2, "selected": {"source_files": 6, "analyzed_files": 6, "code_lines": ${total_code}, "comment_lines": 13, "blank_lines": 21, "missing_records": 0, "coverage": {"analyzed": 6}}, "languages": [{"language": "python", "share": {"numerator": ${py_code}, "denominator": ${total_code}}, "selected": {"source_files": 5, "analyzed_files": 5, "code_lines": ${py_code}, "comment_lines": 12, "blank_lines": 20}}, {"language": "javascript", "share": {"numerator": 10, "denominator": ${total_code}}, "selected": {"source_files": 1, "analyzed_files": 1, "code_lines": 10, "comment_lines": 1, "blank_lines": 1}}]}},
-    {"view": "documents", "metrics": {"group": "type", "share_metric": "document_words", "total": {"id": "total", "files": 1, "bytes": 500, "allocated": 4096, "metrics": {"document_words": 125, "paragraphs": 4}, "pages": {"words": 125, "words_per_page": 250, "pages": 0.5}}, "rows": [{"id": "markdown", "family": "prose", "files": 1, "bytes": 500, "allocated": 4096, "metrics": {"document_words": 125, "paragraphs": 4}, "pages": {"words": 125, "words_per_page": 250, "pages": 0.5}}]}},
+    {"view": "tree", "tree": {"name": ".", "path": "", "kind": "dir", "bytes": ${tot_bytes}, "allocated": ${tot_alloc}, "files": ${tot_files}, "dirs": 1, "time_ns": 1798600000000000000, "age_ns": 3600000000000, "time_at": "2026-12-30T00:00:00Z", "type_mix": {"types": [{"file_type": "python", "family": "code", "metrics": {"all": {"files": 5, "bytes": 5550, "allocated_bytes": 20480, "code_lines": ${py_code}}}}], "others": null}, "metrics": {"all": {"code_lines": ${total_code}}}, "children": [${tree_children}], "omissions": [${omissions}]}},
+    {"view": "code", "code": {"population": "${ignored_mode}", "share_metric": "code_lines", "analyzed_languages": ${lang_count}, "selected": {"source_files": ${source_files}, "analyzed_files": ${source_files}, "code_lines": ${total_code}, "comment_lines": 13, "blank_lines": 21, "missing_records": 0, "coverage": {"analyzed": ${source_files}}}, "languages": [{"language": "python", "share": {"numerator": ${py_code}, "denominator": ${total_code}}, "selected": {"source_files": ${py_files}, "analyzed_files": ${py_files}, "code_lines": ${py_code}, "comment_lines": 12, "blank_lines": 20}}${js_row}] }},
+    {"view": "documents", "metrics": {"group": "type", "share_metric": "document_words", "total": {"id": "total", "files": 1, "bytes": 500, "allocated": 4096, "metrics": {"document_words": 125, "paragraphs": 4}, "pages": {"words": 125, "words_per_page": 250}}, "rows": [{"id": "markdown", "family": "prose", "files": 1, "bytes": 500, "allocated": 4096, "metrics": {"document_words": 125, "paragraphs": 4}, "pages": {"words": 125, "words_per_page": 250}}]}},
     {"view": "languages", "metrics": {"group": "type", "share_metric": "code_lines", "rows": [{"id": "python", "family": "code", "files": 5, "bytes": 5550, "allocated": 20480, "metrics": {"code_lines": ${py_code}}}, {"id": "javascript", "family": "code", "files": 1, "bytes": 320, "allocated": 4096, "metrics": {"code_lines": 10}}]}},
     {"view": "families", "metrics": {"group": "family", "share_metric": "allocated_bytes", "rows": [{"id": "code", "family": "code", "files": 6, "bytes": 5870, "allocated": 24576, "metrics": {"code_lines": ${total_code}}}, {"id": "prose", "family": "prose", "files": 1, "bytes": 500, "allocated": 4096, "metrics": {"document_words": 125}}]}},
     {"view": "types", "metrics": {"group": "type", "share_metric": "allocated_bytes", "rows": [{"id": "python", "family": "code", "files": 5, "bytes": 5550, "allocated": 20480}, {"id": "javascript", "family": "code", "files": 1, "bytes": 320, "allocated": 4096}, {"id": "markdown", "family": "prose", "files": 1, "bytes": 500, "allocated": 4096}]}},

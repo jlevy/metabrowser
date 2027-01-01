@@ -59,11 +59,21 @@ const SHELL_FUNCTIONS = [
   "fileSelectionFailureOutcome",
   "beginViewCompositionLoad",
   "selectFile",
+  "textChunkRequestOwnsPreview",
+  "loadMoreCurrentText",
   "openedFileOutcome",
   "renderFile",
-  "takeAwaitedPreviewView",
   "showPreviewTab",
   "selectPreviewTab",
+  "addressedView",
+  "applyNavigationTarget",
+  "deliverNavigationFragment",
+  "closeLiveStream",
+  "maybeOpenLiveStream",
+  "openLiveStream",
+  "scopedEventSource",
+  "appendLiveEvents",
+  "_mirrorActiveFromFsEntry",
   "invalidateFilePreviews",
   "clearBrowserFileCache",
 ];
@@ -79,8 +89,9 @@ const shellSource = [
   appDeclaration(/^var pullPageHost = null;$/m, "pull page host"),
   appDeclaration(/^var issuePageHost = null;$/m, "issue page host"),
   appDeclaration(/^var retainedPullPageDispose = null;$/m, "retained pull page dispose"),
+  appDeclaration(/^var textChunkLoadClaim = null;$/m, "chunk load"),
   appDeclaration(/^var filePreviewClaim = null;$/m, "file preview claim"),
-  appDeclaration(/^var awaitedPreviewView = null;$/m, "awaited view"),
+  appDeclaration(/^var pendingFileSelection = null;$/m, "pending selection"),
   appDeclaration(/^var shellKeymap = null;$/m, "shell keymap"),
   appDeclaration(/^var treeKeyboard = null;$/m, "tree keyboard"),
   appDeclaration(/^var navScrollShadowUpdate = null;$/m, "nav scroll shadow"),
@@ -391,10 +402,13 @@ function createShell(fetchHandler) {
     },
     cachePut: (map, key, value) => map.set(key, value),
     evictFileCacheMetadata() {},
-    closeLiveStream() {},
+    currentLiveStream: null,
+    textChunkNextBytes: 256,
+    MetabrowserAssets: { ensureAsset: async () => {} },
+    pageConnections: null,
+    refreshActivityBadge() {},
     resetTextChunkGrowth() {},
     settleHoverPrefetchForSelection: async () => {},
-    maybeOpenLiveStream() {},
     knownFileCatalog: null,
     responsePerfMeta: () => ({}),
     measureNextPaint: async () => {},
@@ -412,12 +426,14 @@ function createShell(fetchHandler) {
     closeFilterMenu() {},
     resetFilesTab() {},
     revealFileRow: async () => true,
+    revealAddressedItem: async () => true,
     formatSize: (n) => `${n} B`,
     viewHeaderBuilders: () => ({
       renderFolderHeader: (data) => `<div class="view-header folder-header">${data.path}</div>`,
       renderFileHeader: (data) => `<div class="view-header">${data.path}</div>`,
     }),
     metabrowser: {
+      registerView() {},
       ensureKindAssets: async () => {},
       fetchPluginData: null,
       folderContext: { seed() {} },
@@ -535,6 +551,251 @@ function makeResponse(status, body, etag = null) {
     json: async () => body,
     text: async () => JSON.stringify(body),
   };
+}
+
+async function pendingDocumentDestinations() {
+  const results = [];
+  for (const [initial, latest, expected] of [
+    ["L1", "install", "rendered"],
+    ["install", "L1", "source"],
+  ]) {
+    for (const hold of ["response", "assets"]) {
+      const gate = Promise.withResolvers();
+      const entered = Promise.withResolvers();
+      const file = "guide.md";
+      const { sandbox, requests, renderCounts, location } = createShell(async () => {
+        if (hold === "response") {
+          entered.resolve();
+          await gate.promise;
+        }
+        return makeResponse(200, {
+          path: file,
+          kind: "markdown",
+          content: "# Install",
+          views: [
+            { id: "source", label: "Source" },
+            { id: "rendered", label: "Document", default: true },
+          ],
+        });
+      });
+      if (hold === "assets") {
+        sandbox.metabrowser.ensureKindAssets = () => {
+          entered.resolve();
+          return gate.promise;
+        };
+      }
+      const sdkViews = path.join(staticDir, "plugin-sdk-views.js");
+      vm.runInContext(fs.readFileSync(sdkViews, "utf8"), sandbox, { filename: sdkViews });
+      const controller = sandbox.MetabrowserNavigationRoute.createController({
+        apply: sandbox.applyNavigationTarget,
+      });
+      sandbox.navigationController = controller;
+      const store = sandbox.getSurfaceStore();
+      const deliveries = [];
+      sandbox.addEventListener("metabrowser:navigation-fragment", (event) => {
+        deliveries.push([event.detail.target.fragment, store.active()?.activeViewId]);
+      });
+      location.pathname = "/view/guide.md";
+      location.hash = `#${initial}`;
+      const first = controller.start();
+      await entered.promise;
+      const next = controller.open({ path: file, fragment: latest });
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(deliveries, [], "a fragment needs a committed recipient");
+      gate.resolve();
+      await first;
+      assert.equal((await next).status, "opened");
+      assert.deepEqual(deliveries, [[latest, expected]]);
+      assert.deepEqual(renderCounts, { [`md:${expected}:${file}`]: 1 });
+      assert.equal(requests.length, 1);
+      results.push({ hold, initial, deliveries });
+      controller.dispose();
+    }
+  }
+  return results;
+}
+
+async function addressedDocuments() {
+  const path = "guide.md";
+  const etag = '"guide-v1"';
+  const { sandbox, preview, requests, setRouteTarget, lifecycleEvents } = createShell(
+    (name, validator) =>
+      validator === etag
+        ? makeResponse(304, null, etag)
+        : makeResponse(
+            200,
+            {
+              path: name,
+              kind: "markdown",
+              content: "# Install",
+              views: [
+                { id: "source", label: "Source" },
+                { id: "rendered", label: "Document", default: true },
+              ],
+            },
+            etag,
+          ),
+  );
+  const store = sandbox.getSurfaceStore();
+  const visit = async (fragment) => {
+    setRouteTarget({ path, fragment });
+    await sandbox.selectFile(path, fragment === "L1" ? "source" : undefined);
+    return store.active().activeViewId;
+  };
+  const cold = await visit("install");
+  assert.equal(cold, "rendered");
+  await sandbox.navigateToPath("notes.md");
+  const source = await visit("L1");
+  assert.equal(source, "source");
+  preview.scrollTop = 150;
+  await sandbox.navigateToPath("notes.md");
+  lifecycleEvents.length = 0;
+  const retained = await visit("install");
+  assert.equal(retained, cold, "a heading targets Document even after a line opened Source");
+  assert.ok(!lifecycleEvents.includes("resume:md:source:guide.md"));
+  assert.equal(requests.length, 2, "the cached envelope suffices for a change of view");
+  await sandbox.navigateToPath("notes.md");
+  await visit("L1");
+  await sandbox.navigateToPath("notes.md");
+  sandbox.fileNeedsRevalidate.add(path);
+  const validated = await visit("install");
+  assert.equal(requests.at(-1).ifNoneMatch, etag);
+  assert.equal(validated, cold);
+  const host = store.active().host;
+  await sandbox.navigateToPath("notes.md");
+  sandbox.fileNeedsRevalidate.add(path);
+  assert.equal(await visit("install"), cold);
+  assert.equal(store.active().host, host, "an unchanged view resumes in place after a 304");
+  sandbox.showPreviewTab(path, "source");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(store.active().activeViewId, "source");
+  sandbox.showPreviewTab(path, null, { path, fragment: "install" });
+  assert.equal(store.active().activeViewId, cold, "the same-file heading selects Document");
+  return { cold, source, retained, validated };
+}
+
+async function partialDocuments() {
+  const { sandbox, preview } = createShell((name) =>
+    makeResponse(200, {
+      path: name,
+      kind: "text",
+      content: "opening lines",
+      content_truncated: true,
+      views: [{ id: "source", default: true }],
+    }),
+  );
+  const requests = [];
+  const store = sandbox.getSurfaceStore();
+  async function partial(name) {
+    await sandbox.navigateToPath(name);
+    const host = store.active().host;
+    const warning = element(sandbox.document, "div", {
+      class: "metabrowser-source-truncation-warning",
+    });
+    warning.textContent = "Partial";
+    host.querySelector('[data-tab-content="source"]').append(warning);
+    return warning;
+  }
+  const first = await partial("a.txt");
+  const second = await partial("b.txt");
+  assert.ok(preview.contains(first) && preview.contains(second));
+  sandbox.fetch = () => new Promise((resolve) => requests.push(resolve));
+  sandbox.console = { ...console, warn() {} };
+  const failed = sandbox.loadMoreCurrentText();
+  requests.shift()(makeResponse(503, {}));
+  await failed;
+  assert.match(second.textContent, /try again/i);
+  assert.equal(first.textContent, "Partial");
+  const retry = sandbox.loadMoreCurrentText();
+  await sandbox.navigateToPath("a.txt");
+  const next = sandbox.loadMoreCurrentText();
+  assert.equal(requests.length, 2, "a previous document cannot block Load more");
+  requests.shift()(makeResponse(503, {}));
+  await retry;
+  assert.equal(first.textContent, "Partial");
+  const before = first.textContent;
+  const duplicate = sandbox.loadMoreCurrentText();
+  assert.equal(requests.length, 1, "late cleanup cannot unlock a newer request");
+  await duplicate;
+  requests.shift()(makeResponse(503, {}));
+  await next;
+  assert.equal(first.getAttribute("role"), "alert");
+  return {
+    firstDuringRetry: before,
+    secondError: second.textContent,
+    activeError: first.textContent,
+  };
+}
+
+async function liveLog() {
+  const path = "live.jsonl";
+  const { sandbox, requests, preview } = createShell((name) =>
+    makeResponse(200, {
+      path: name,
+      kind: name === path ? "agent-log" : "text",
+      type: name === path ? "jsonl" : "text",
+      bytes_read: 5,
+      events: [],
+      views: [{ id: name === path ? "log" : "source", default: true }],
+    }),
+  );
+  const streams = [];
+  sandbox.EventSource = class extends EventTarget {
+    constructor(url) {
+      super();
+      this.url = url;
+      this.closed = false;
+      streams.push(this);
+    }
+    close() {
+      this.closed = true;
+    }
+  };
+  sandbox.metabrowser.plugins = {
+    load: async () => ({ loadLogRenderers: async () => ({ renderLogEvent: (_, row) => row }) }),
+  };
+  const activity = (active) => sandbox._mirrorActiveFromFsEntry({ path, type: "file", active });
+  activity(true);
+  await sandbox.navigateToPath(path);
+  const store = sandbox.getSurfaceStore();
+  const host = store.active().host;
+  const log = host.querySelector('[data-tab-content="log"]');
+  const rows = [];
+  log.insertAdjacentHTML = (_position, text) => rows.push(text);
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].url, "/api/stream?path=live.jsonl&cursor=5");
+  const append = () =>
+    streams[0].dispatchEvent(
+      new MessageEvent("append", { data: JSON.stringify({ events: ["after idle"], cursor: 16 }) }),
+    );
+  activity(false);
+  assert.ok(
+    store.active()?.host === host && preview.contains(host),
+    "idle removed the visible log",
+  );
+  assert.equal(store.active().retainable, false);
+  assert.equal(streams[0].closed, false);
+  append();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(rows, ["after idle"]);
+  activity(true);
+  assert.equal(streams.length, 1);
+  assert.equal(requests.length, 1);
+  // A batch already waiting for its renderer must also leave the disposed host alone.
+  let release;
+  const held = new Promise((resolve) => {
+    release = resolve;
+  });
+  sandbox.metabrowser.plugins.load = () => held;
+  append();
+  await sandbox.navigateToPath("next.txt");
+  release({ loadLogRenderers: async () => ({ renderLogEvent: (_, row) => row }) });
+  assert.equal(streams[0].closed, true);
+  assert.equal(preview.contains(host), false);
+  append();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(rows, ["after idle"]);
+  return { streams: streams.length, rows, closedOnLeave: streams[0].closed };
 }
 
 async function runAllScenarios() {
@@ -941,6 +1202,10 @@ async function runAllScenarios() {
     requests: requests.length,
     renderCounts,
     mathRefreshCalls: mathRefreshCalls.length,
+    liveLog: await liveLog(),
+    partialDocuments: await partialDocuments(),
+    addressedDocuments: await addressedDocuments(),
+    pendingDocumentDestinations: await pendingDocumentDestinations(),
   };
 }
 

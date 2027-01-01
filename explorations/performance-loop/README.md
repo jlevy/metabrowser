@@ -1890,11 +1890,11 @@ node explorations/performance-loop/tier-probe.mjs \
 ```
 
 It reports the scripts requested before `DOMContentLoaded` with the bytes they
-transferred, which is what the `startup_script_requests` and
-`startup_script_transfer_kb` gates bound; where a module that left that set is fetched
-instead; the named module’s compile and evaluate time; and, on a file address, whether
-the Source view had its line gutter when it first appeared, with every layout shift and
-the elements that moved.
+transferred (`startup_script_requests` is a hard gate and `startup_script_transfer_kb`
+is an informational trend target); where a module that left that set is fetched instead;
+the named module’s compile and evaluate time; and, on a file address, whether the Source
+view had its line gutter when it first appeared, with every layout shift and the
+elements that moved.
 Those answers do not depend on how busy the machine is.
 Its paint timings do, and they come from a headless window, so they are pair ratios for
 a quiet machine and never a substitute for the visible-Chrome captures `record` takes.

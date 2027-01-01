@@ -119,6 +119,23 @@ def pointer_enters_denied_dir(parts: Sequence[str]) -> bool:
     return any(part in DENIED_POINTER_DIRS for part in parts)
 
 
+def is_valid_relative_posix_path(path: str) -> bool:
+    """True when *path* is a normalized relative POSIX path without ``..``, ``\\``, or NUL."""
+    if not path or "\x00" in path or "\\" in path or path.startswith("/") or path.endswith("/"):
+        return False
+    return not any(part in ("", ".", "..") for part in path.split("/"))
+
+
+def is_valid_external_markdown_path(path: str) -> bool:
+    """True when *path* is a normalized, non-hidden, non-denied relative ``.md`` path."""
+    if not is_valid_relative_posix_path(path) or not path.lower().endswith(".md"):
+        return False
+    parts = path.split("/")
+    if any(part.startswith(".") for part in parts):
+        return False
+    return not pointer_enters_denied_dir(parts)
+
+
 def _schema_folder(folder: Path) -> bool:
     return any(
         candidate.is_dir() and not candidate.is_symlink()

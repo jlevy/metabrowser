@@ -19,8 +19,11 @@
 # notary_history_timeout_seconds (signing-lib.sh).
 #
 # Environment:
-#   SIGN_KEYCHAIN           the release keychain (default: release_keychain in common.sh)
-#   SIGN_IDENTITY           the identity a release signs with, when set
+#   SIGN_KEYCHAIN            the release keychain (default: release_keychain in common.sh)
+#   SIGN_KEYCHAIN_EPHEMERAL  1 for an ephemeral CI keychain created by scripts/ci-keychain.sh:
+#                            refuses the persistent release keychain and requires no idle
+#                            auto-lock so slow notarization waits cannot lock it mid-job
+#   SIGN_IDENTITY            the identity a release signs with, when set
 #   APPLE_KEYCHAIN_PROFILE  the notary profile in the release keychain (default
 #                           metabrowser-notary); or APPLE_API_KEY, APPLE_API_KEY_ID, and
 #                           APPLE_API_ISSUER, as scripts/notarize.sh takes them
