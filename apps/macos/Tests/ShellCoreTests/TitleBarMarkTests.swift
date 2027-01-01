@@ -20,7 +20,9 @@ import Testing
     @Test func theOtherLinksAreUnderTheRepository() {
         #expect(ProjectLinks.readme.absoluteString == "https://github.com/jlevy/metabrowser#readme")
         #expect(ProjectLinks.installationGuide.absoluteString
-            == "https://github.com/jlevy/metabrowser#installation")
+            == "https://metabrowser.dev/docs/installation.html")
+        #expect(ProjectLinks.website.absoluteString == "https://metabrowser.dev")
+        #expect(ProjectLinks.docs.absoluteString == "https://metabrowser.dev/docs/")
         #expect(ProjectLinks.setupHelp.absoluteString
             == "https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup")
     }

@@ -156,7 +156,8 @@ import Testing
         let untrusted = guide(tried: [
             CandidateOutcome(path: "/opt/homebrew/bin/metab", source: .homebrew, result: .untrusted("group writable")),
         ])
-        #expect(untrusted.heading == "Choose or install metab \(MetabRequirement.minimum) or later")
+        #expect(untrusted.heading == "Confirm or install metab \(MetabRequirement.minimum) or later")
+        #expect(untrusted.lead.contains("Choose metab…"))
         #expect(!untrusted.suggestsAppUpdate)
 
         let rejected = guide(tried: [
@@ -164,6 +165,9 @@ import Testing
         ])
         #expect(rejected.heading == "Choose or install metab \(MetabRequirement.minimum) or later")
         #expect(rejected.suggestsAppUpdate)
+        for sample in [missing, outdated, untrusted, rejected] {
+            #expect(!sample.lead.contains("one-time steps"))
+        }
     }
 
     @Test func agentInstructionsAreMinimalAndCoverSetupAndCLIUsage() {

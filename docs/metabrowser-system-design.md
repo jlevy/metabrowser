@@ -1,232 +1,236 @@
-# Metabrowser System Design and Principles
+# Metabrowser System Design Principles
 
-As agents take on more work, one task can span hundreds of files and several layers of a
-pull-request stack. People and agents need to see how the changes fit together and trace
-a result to the code, data, or logs behind it.
+## Motivation
 
-An agent can start from a folder summary or stack comparison, find a report, and open it
-for the reviewer. The reviewer can check the underlying data or diff and return to the
-overview. Follow a live folder while work is underway.
-Pin a revision when both participants need to return to the same evidence later.
+I’ve long been frustrated browsing files in Finder, VS Code, and similar tools,
+especially the Markdown, logs, code, and data that pile up while coding with agents.
+Markdown rendering is often absent or clunky; in a folder of 10,000 files I can’t see
+which are largest or newest; tailing a log or reading a large JSON, JSONL, or YAML file
+is hard; and a graphical view of a new file format seems to need a whole VS Code
+extension or Electron app.
+Metabrowser is the tool I wanted instead, and it is now my preferred way to read
+Markdown.
 
-Shorten the path from an overview to the evidence.
-Load useful content first and preserve the reader’s place during updates.
-A plugin for a new format should use the same navigation and share its data with the
-CLI.
+Coding agents now produce files, commits, logs, and pull requests far faster than
+traditional tools let people review them.
+One task can span hundreds of files and several layers of a pull-request stack.
+Metabrowser shortens the path from an overview to the evidence: an agent can open a
+report or diff directly in the reviewer’s window, and the reviewer can inspect the
+underlying data, follow live changes, or pin a revision to return to the same evidence
+later.
+
+### Where Metabrowser Fits
+
+Metabrowser is *not* an editor or an agent interface: it works with any coding agent
+environment, sits alongside the tools you already use, and effectively replaces browsing
+files in an IDE or on `github.com`:
+
+- **Finder** gives macOS users directory navigation, Quick Look previews, and file
+  details. Metabrowser adds recent changes across the whole tree, recursive size and
+  file-type breakdowns, and native views for structured data, logs, and Git history.
+  [Apple’s Finder guide](https://support.apple.com/guide/mac-help/organize-your-files-in-the-finder-mchle9f0a1b2/mac)
+- **VS Code** handles editing in large projects and supports custom views, which must
+  integrate with VS Code’s document model and webview messaging API. Metabrowser stays
+  focused on reading and lets thin plugins register views directly on top of the
+  browser’s shared navigation.
+  [VS Code custom editor documentation](https://code.visualstudio.com/api/extension-guides/custom-editors)
+- **Claude Code, Codex, and Antigravity desktop apps** organize work around agent
+  sessions and show previews and diffs in that session context.
+  Metabrowser lets a reader follow an agent’s handoff (`metab open`) out into the full
+  repository, file tree, structured dataset, or pull-request stack.
+  [Claude Code overview](https://code.claude.com/docs/en/overview),
+  [Codex app introduction](https://openai.com/index/introducing-the-codex-app/)
+- **GitHub** hosts remote discussions, reviews, and status checks.
+  Metabrowser uses a local mirror to read long diffs and multi-PR stacks quickly, even
+  offline, while linking back to the hosted record on github.com.
 
 ## System Design
 
+### Source-First Inventory and File Views
+
 A folder or repository remains the source of the work.
-The inventory answers questions about the whole tree, while a file view reads the
-selected artifact.
-This lets the reader open a known report before the inventory finishes
-and revisit its context while an agent writes nearby files.
+Metabrowser separates whole-tree indexing from single-artifact reading: the background
+inventory answers questions about counts, sizes, recency, and file types across the
+tree, while file views read and parse only the selected artifact on demand.
+This lets a reader open a known report before the inventory finishes and revisit its
+context while an agent continues writing nearby files.
 
-A Git revision pins the file contents.
-A pull request or stack combines revisions into a comparison and adds separately
-refreshed GitHub data.
-Keeping those lifetimes separate lets someone return to the same diff after the
-discussion or checks change.
+### Pinned Git Lifetimes and Live GitHub Metadata
 
-A selection has an address, a kind, and a data model.
-The browser renders that model, the native shell hosts the same browser interface, and
-the CLI exposes the data an agent needs to choose what to show.
-A plugin adds the model or the view a format needs and uses the same navigation.
-See [Metabrowser Concepts](metabrowser-concepts.md) and
-[Metabrowser Technical Architecture](metabrowser-architecture.md).
+A Git revision pins file contents permanently, so immutable commit snapshots and
+revision comparisons can cache without invalidation churn.
+Pull requests and multi-PR stacks combine those pinned Git comparisons with separately
+refreshed GitHub metadata (review state, discussions, and status checks).
+Keeping immutable Git lifetimes separate from live GitHub metadata lets cached diffs
+stay fast and permanent while live review state refreshes cheaply without losing the
+reader’s place.
 
-## Where Metabrowser Fits
+### One Surface Across Web, macOS App, CLI, and Plugins
 
-- **Finder** gives Mac users directory navigation, previews, and file details.
-  Metabrowser adds recent changes across the whole tree, recursive size and file-type
-  breakdowns, and views for structured data and Git history.
-  [Apple’s Finder guide](https://support.apple.com/guide/mac-help/organize-your-files-in-the-finder-mchle9f0a1b2/mac)
-- **VS Code** handles large projects and supports custom views.
-  A custom editor there needs to work with VS Code’s document model and webview
-  messaging API. Metabrowser plugins can register a renderer and reuse the browser’s
-  navigation.
-  [VS Code custom editor documentation](https://code.visualstudio.com/api/extension-guides/custom-editors)
-- **Claude Code Desktop and Codex Desktop** organize work around agent sessions and show
-  previews and diffs in that context.
-  Metabrowser lets a reader follow an agent’s handoff into the rest of the repository,
-  file tree, or dataset.
-  [Claude Code overview](https://code.claude.com/docs/en/overview),
-  [Codex app introduction](https://openai.com/index/introducing-the-codex-app/)
-- **GitHub** hosts the conversations and checks.
-  Metabrowser uses a local mirror to read a long change or a stack and links to the
-  hosted record.
+Every selection has an address, a kind, and a data model.
+Four clients share that single surface:
 
-Joshua Levy described the original motivation this way:
+- **The web shell** renders the model with a small Python local server and modular HTML,
+  CSS, and JavaScript views, light enough to run on a laptop or over SSH on a remote
+  host.
+- **The macOS App (`Metabrowser.app`)** hosts the same browser interface inside native
+  macOS windows with recent folders, managed per-folder servers, and automatic
+  bidirectional discovery with `metab`.
+- **The `metab` CLI** exposes the same inventories, models, diffs, and routes for
+  scripts and coding agents, and hands any target directly to `Metabrowser.app` (or a
+  web browser) via `metab open`.
+- **Plugins** add a format’s data model or view while inheriting the same addressing,
+  navigation, and CLI parity.
 
-> I’ve long been frustrated browsing files in Finder, VS Code, and similar tools,
-> especially the Markdown, logs, code, and data that pile up while coding with agents.
-> Markdown rendering is often absent or clunky; in a folder of 10,000 files I can’t see
-> which are largest or newest; tailing a log or reading a large JSON, JSONL, or YAML
-> file is hard; and a graphical view of a new file format seems to need a whole VS Code
-> extension or Electron app.
-> Metabrowser is the tool I wanted instead, and it is now my preferred way to read
-> Markdown.
-
-## Local Performance at Directory Scale
-
-Design for trees of 100,000 files or more on local and remote filesystems.
-Open known files while the inventory is still scanning.
-Measure time to the first useful view and responsiveness after indexing.
-For SSH, scan on the remote host and send the results to the browser.
-See the [Scale Benchmark](benchmark-scale.md) and
-[Remote Directories](reference-cli.md#remote-directories).
-
-## Live Files and Statistics
-
-Keep the file tree and summaries current while work is underway.
-The server watches the filesystem, including on an SSH host.
-Tables and watched logs can update in place.
-Other open files pick up changes on refresh.
-Keep a pinned revision fixed and show when a GitHub mirror last fetched.
-See [Files and Live Updates](reference-files.md),
-[Live Delivery](project/architecture/arch-live-delivery.md), and
-[Mirror Acquisition and Refresh](project/architecture/arch-mirror-acquisition-and-refresh.md).
-
-## Run Wherever the Files Are
-
-Keep the runtime small enough to serve a folder on a laptop or a remote host.
-A Python web server handles files and Git.
-The HTML, CSS, and JavaScript interface uses a shared shell and separately loaded plugin
-views. Keep renderer changes local to the view.
-See [Architecture](metabrowser-architecture.md) and the
-[Browser Shell](project/architecture/arch-browser-shell.md).
-
-## Make the Native Mac App a Convenience
-
-Use the optional macOS shell for native windows, recent folders, and server launches.
-Share rendering, navigation, and data models with the web browser.
-See [The Mac App](guide-macos-app.md) and the
+See [Metabrowser Concepts](metabrowser-concepts.md),
+[Metabrowser Technical Architecture](metabrowser-architecture.md),
+[The macOS App](guide-macos-app.md),
+[Browser Shell](project/architecture/arch-browser-shell.md), and
 [macOS App Architecture](project/architecture/arch-macos-app.md).
 
-## Make a Folder Explain Itself
+### Local-Only Security Boundary
 
-Use one inventory for recent changes, recursive counts, file sizes, and file-type
-breakdowns. Recent can surface a new report buried in the tree.
-Treemap can show where generated output is accumulating.
-Use the session timeline alongside them to see what the agent was doing.
-Link summaries to the files and events they describe, and show the scope of any filter.
+Metabrowser is built exclusively for trusted local filesystems and SSH tunnels to
+trusted hosts. The server binds to `127.0.0.1` by default and is never designed or
+hardened for public-facing internet hosting.
+GitHub access reuses your local `gh` sign-in rather than collecting or storing tokens in
+Metabrowser itself, and the operator controls which plugins run.
+See the [security policy](../SECURITY.md) and
+[Remote Directories](reference-cli.md#remote-directories).
 
-See [Folder Overview and Treemap](reference-files.md#folders-overview-and-treemap),
-[Filters and the Recent View](reference-files.md#filters-and-the-recent-view), and
-[Agent Sessions and Logs](reference-plugin-agents.md).
+## Design Principles
 
-## Treat Documents as Documents
+### Local Performance at Scale
 
-Render standalone Markdown, folder READMEs, and documents in review with KPress.
-Keep tables, math, Mermaid, and code legible, and make the original text accessible.
-Resolve links within the source so a report can point to the data beside it.
-See [Browsing Files](reference-files.md) and the [Design System](design-system.md).
+Design for trees of 100,000 files or more, scaling into millions of files with explicit,
+measured bounds on filesystem reads and synchronous server work.
+Open known files immediately while the background inventory scans, measure time to first
+useful view, and scan remote directories on the SSH host before streaming results to the
+browser. See the [Scale Benchmark](benchmark-scale.md),
+[Performance Engineering and Testing Architecture](arch-performance.md), and
+[Remote Directories](reference-cli.md#remote-directories).
 
-## Give Any Artifact a Path to a Good View
+### Live Files and Self-Explaining Folders
 
-Let plugins recognize files or directories and register views.
-Use HTML and JavaScript for rendering, with Python hooks for parsing or queries.
-Reuse components when the model fits, as SQLite and SoftSchema do with the table grid.
-The operator chooses which plugins run.
+Use one inventory to power recent changes, recursive counts, byte sizes, file-type
+breakdowns, Treemap, Activity, and **Code Analysis** (language and folder metrics via
+optional [`fdu`](guide-installation.md#code-analysis-setup-fdu)), alongside agent
+session timelines. Filesystem watching keeps directory trees, tables, and tailed logs
+current in place, including over SSH, while pinned Git revisions remain fixed and GitHub
+mirrors show when they last fetched.
+Link every summary directly to the files and events it describes, and make active filter
+scopes explicit. See
+[Folder Overview and Treemap](reference-files.md#folders-overview-and-treemap),
+[Filters and the Recent View](reference-files.md#filters-and-the-recent-view),
+[Agent Sessions and Logs](reference-plugin-agents.md), and
+[Live Delivery](project/architecture/arch-live-delivery.md).
+
+### Documents as Documents
+
+Render standalone Markdown, folder READMEs, and review prose with KPress so tables,
+LaTeX math, Mermaid diagrams, and fenced code stay legible.
+Give spreadsheets, tabular data, PDFs, notebooks, structured records, and media native
+views while keeping raw source text accessible and resolving local relative links within
+the source. See [Browsing Files](reference-files.md) and the
+[Design System](design-system.md).
+
+### Extensible Views and Agent-Friendly Architecture
+
+Metabrowser separates its Python data backend from a simple, high-performance JavaScript
+frontend over a stable SDK. Because both halves are decoupled and straightforward to
+work with, people and coding agents can easily add views for new file types, adapt the
+backend to browse remote or custom filesystems, or build custom text and graphical
+visualizations that inherit Metabrowser’s navigation, shared components (such as the
+table grid used by SQLite and SoftSchema), and CLI parity.
 See the [Plugin Quickstart](plugin-quickstart.md) and
 [Plugin SDK Reference](plugin-sdk-reference.md).
 
-## Make Git and GitHub Part of Browsing
+### Git, GitHub, and Guided Reviews
 
-Use the same file views for a working tree, a pin, and a mirror.
-Identify the source and honor Git ignore rules in working-tree counts, filters, and
-search. Keep a revision available for inspection while the checkout has local edits.
+Use the same file views across a working tree, a pinned revision, and a cached GitHub
+mirror, honoring Git ignore rules in working-tree counts, filters, and search.
+Show multi-PR stacks alongside each layer’s individual comparison and flag comparisons
+that reflect an earlier head.
+Support **Guided Reviews**, narrative walkthroughs authored by humans or coding agents
+that pair prose directly with anchored diff excerpts across single pull requests and
+whole stacks. See [Git History and Comparisons](reference-git-history.md),
+[Pull Requests and Stacks](reference-plugin-github.md), and
+[Guided Pull Requests](spec-guided-pull-requests.md).
 
-Show the stack’s combined change and link to each layer’s comparison.
-Refresh branches and pull-request data in the mirror and identify comparisons that
-reflect an earlier head.
-See [Git History and Comparisons](reference-git-history.md) and
-[Pull Requests and Stacks](reference-plugin-github.md).
-
-## Stay Fast Online and Graceful Offline
+### Stay Fast Online and Graceful Offline
 
 Separate local server reachability from upstream network reachability.
 When online, fetch and prefetch within rate-limit headroom so cached mirrors, pull
 requests, diffs, and views stay current and foreground transitions feel instant.
-When upstream connectivity drops or degrades—low bandwidth, brief outages, API
-flakiness, captive portals, or laptop sleep and wake—keep every locally saved view
-usable, including cloud mirrors, because Git objects, pull-request catalogs, and static
-assets live on disk.
+When upstream connectivity drops or degrades (low bandwidth, brief outages, API
+flakiness, captive portals, or laptop sleep and wake), keep every locally saved view
+usable, including cached cloud mirrors, because Git objects, pull-request catalogs, and
+fonts live on disk.
 
 Never let an upstream outage wipe mounted views, wedge interactive controls, or block
 local reads, search, and diffs.
-Surface connectivity health and live server activity through the header’s unified
-**Cloud Status** control (`#nav-network-btn`, placed immediately right of the root name,
-while Info, **Refresh**, and the Metabrowser menu gear sit right-aligned in that order):
-a smooth MenuMeters-style stacked activity meter paired with a sculpted status-colored
-cloud glyph (online, degraded, passive offline, manual offline, or server disconnected)
-backed by memory-only `GET /api/health`. Clicking Cloud Status opens a scrollable
-popover (`#network-status-panel`) with the **Work offline** toggle, per-subsystem health
-summaries, and an embedded live JSONL event-log minibrowser (Timeline, Errors, By kind,
-Latency, and GitHub API) so transport diagnostics and slow operations stay one click
-away without cluttering content views.
-
-Error presentation follows a **Two-Tier Error UX Grammar**: ambient connectivity,
-transient, and rate-limit degradations stay out of healthy local Git and cached content
-views and surface in Cloud Status instead, while empty, unfetched, or recovery-required
-states (such as corrupt saved data offering **Reset saved data**, or missing GitHub
-authentication) render a single calm inline notice with at most one primary action.
-See [Operational Status](design-system.md#operational-status) and
-[Reader Messages](design-system-messages.md).
-Connectivity coordination, refresh health telemetry, and online/offline fault simulation
-are detailed in the
-[online/offline graceful handling plan](project/specs/done/plan-2026-12-25-online-offline-graceful-handling.md),
-alongside
-[prefetching what each view shows first](project/specs/active/plan-2026-11-30-prefetch-visible-first.md),
+Surface ambient connectivity health, live server activity, offline mode, and transport
+diagnostics through a single operational status control in the header instead of
+cluttering content views.
+Error presentation follows a two-tier grammar: ambient connectivity, transient, and
+rate-limit degradations stay out of healthy local and cached views, while empty,
+unfetched, or recovery-required states render one calm inline notice with at most one
+primary action. See [Operational Status](design-system.md#operational-status),
+[Reader Messages](design-system-messages.md),
+[Caching and Prefetching Architecture](arch-caching.md),
 [Mirror Acquisition and Refresh](project/architecture/arch-mirror-acquisition-and-refresh.md),
 and [Live Delivery](project/architecture/arch-live-delivery.md).
 
-## Keep Very Large Diffs Readable
+### Large Diffs Without Collapsing Reviewability
 
-Keep comparisons of 100,000-line files browsable.
-Send the file list first, load patch text on demand, and draw lines near the viewport.
-Fold long runs and preserve the reader’s place when they expand them.
+Keep comparisons of 100,000-line files and thousand-file pull requests browsable.
+Send the changed-file manifest first, load patch text on demand, draw lines near the
+viewport, fold long unchanged runs, and preserve scroll position on expansion.
 
-In a head-to-head benchmark, Metabrowser painted the first diff line in roughly half to
-a third of GitHub.com’s time on three PRs with 36 to 93 changed files.
-GitHub painted first on the 1,031-file PR in that test.
-A later benchmark opening a cached 1,031-file PR locally measured about half a second to
-the first diff text.
-Local comparisons can also show changes beyond GitHub.com’s display limits, within the
-local pipeline’s bounds.
+In head-to-head benchmarks, Metabrowser painted the first diff line in roughly half to a
+third of GitHub.com’s time on three pull requests with 36 to 93 changed files; GitHub
+painted first on a 1,031-file pull request in that test, while a subsequent local
+benchmark on a cached 1,031-file pull request measured about half a second to the first
+diff text. Local comparisons also display changes past GitHub.com’s web display limits,
+within the local pipeline’s bounds.
 See the
 [GitHub baseline](../explorations/performance-loop/experiments/exp-040-files-changed-recomputes-the-whole-patch-per-request.md#the-github-baseline),
 [prepared comparison benchmark](../explorations/performance-loop/experiments/exp-041-pr-files-use-a-prepared-manifest-and-visible-prefix.md#cold-results),
 [GitHub’s diff limits](https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits#diff-limits),
 and the [Diff Pipeline](project/architecture/arch-diff-pipeline.md#hydration).
 
-## Optimize for Reading and Reviewing
+### Focused on Reading and Reviewing
 
-Agents and editors make the changes.
-Metabrowser follows their output in place and gives readers a way to inspect it live or
-at a fixed revision.
+Agents and editors author the changes.
+Metabrowser is neither an editor nor an agent interface: it avoids IDE and chat clutter
+so it can sit alongside whatever tools you use and give you clear visibility across live
+workspaces, remote hosts, and pinned revisions.
 See [Metabrowser Concepts](metabrowser-concepts.md).
 
-## Give Agents the Same Capabilities
+### Full CLI Parity for Agents
 
-Give agents a documented CLI for the same tasks readers can do in the interface.
-Check that both clients agree on answers such as matching rows and changed files.
-Use `metab open TARGET` to open the selected file, log, or review in the reader’s
-browser or Mac app. See [Agent Workflows](agent-workflows.md),
+Every route, kind, and data model the browser consumes has a `metab` CLI equivalent
+pinned by golden transcripts.
+Agents inspect the exact same matching rows, file rollups, and changed files that humans
+see, present any target directly in the reader’s window with `metab open TARGET`, read
+offline manuals with `metab docs`, and stay aligned with the installed CLI through the
+bundled self-installing [Agent Skill](guide-installation.md#the-agent-skill)
+(`metab skill install`). See [Agent Workflows](agent-workflows.md),
 [Presenting Targets](agent-presenting-targets.md), and the
 [Parity Registry](project/architecture/arch-parity-registry.md).
 
-## Design for Hours of Reading
+### Typography for Hours of Reading
 
-Use shared type and spacing for prose, data, and diffs.
-Keep controls next to the content they affect, and leave room for that content.
+Use calibrated fontsets, shared type scales, and generous spacing across prose,
+structured data, and diffs.
+Keep controls close to the content they affect and leave room for the reading surface.
 See the [Design System](design-system.md).
 
-## Make Keyboard Controls Easy to Discover
+### Discoverable Keyboard Controls
 
-Use consistent keys for common navigation and review actions.
-Hold Shift to show the keys beside their controls, or press `?` for the list.
-See [Keyboard Shortcuts](reference-keyboard-shortcuts.md).
+Use consistent single-key shortcuts for common navigation and review actions.
+Hold **Shift** to reveal shortcut badges beside their controls, or press `?` for the
+complete list. See [Keyboard Shortcuts](reference-keyboard-shortcuts.md).
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

@@ -28,6 +28,8 @@ enum SettingsTab: Int, CaseIterable {
     case plugins
     /// The report of `metab --doctor --json`, which Help > Check Setup… also shows.
     case checkSetup
+    /// Version checks for Metabrowser.app and `metab`, which Metabrowser > Check for Updates… opens.
+    case updates
 
     var label: String {
         switch self {
@@ -36,6 +38,7 @@ enum SettingsTab: Int, CaseIterable {
         case .folders: "Folders"
         case .plugins: "Plugins"
         case .checkSetup: "Check Setup"
+        case .updates: "Updates"
         }
     }
 
@@ -48,6 +51,7 @@ enum SettingsTab: Int, CaseIterable {
         case .folders: NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
         case .plugins: NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: nil)
         case .checkSetup: NSImage(systemSymbolName: "stethoscope", accessibilityDescription: nil)
+        case .updates: NSImage(systemSymbolName: "arrow.triangle.2.circlepath", accessibilityDescription: nil)
         }
     }
 }
@@ -71,17 +75,29 @@ final class SettingsWindowController: NSWindowController {
     init(
         runtime: RuntimeModel, runtimeActions: RuntimeActions, plugins: PluginListModel,
         checkSetup: CheckSetupModel, checkSetupActions: CheckSetupActions,
+        updates: UpdatesModel = UpdatesModel(),
+        updatesActions: UpdatesActions = UpdatesActions(
+            checkAgain: {},
+            openWebsite: { NSWorkspace.shared.open($0) },
+            openCLISetup: {}),
         folders: SettingsFolders, app: AppIdentity = appIdentity
     ) {
         tabs.tabStyle = .toolbar
         let openSetup: () -> Void = { [weak tabs] in
             tabs?.selectedTabViewItemIndex = SettingsTab.cliSetup.rawValue
         }
+        let openUpdates: () -> Void = { [weak tabs] in
+            tabs?.selectedTabViewItemIndex = SettingsTab.updates.rawValue
+        }
+        var resolvedUpdatesActions = updatesActions
+        resolvedUpdatesActions.openCLISetup = openSetup
         for tab in SettingsTab.allCases {
             let pane: NSViewController =
                 switch tab {
                 case .cliSetup:
-                    Self.pane(CLISetupView(model: runtime, actions: runtimeActions, app: app))
+                    Self.pane(CLISetupView(
+                        model: runtime, actions: runtimeActions, updates: updates,
+                        openUpdates: openUpdates, app: app))
                 case .general:
                     Self.pane(GeneralSettingsView())
                 case .folders:
@@ -95,6 +111,9 @@ final class SettingsWindowController: NSWindowController {
                     Self.pane(CheckSetupView(
                         model: checkSetup, runtime: runtime, actions: checkSetupActions,
                         openSetup: openSetup))
+                case .updates:
+                    Self.pane(UpdatesView(
+                        model: updates, runtime: runtime, app: app, actions: resolvedUpdatesActions))
                 }
             // The window's title names the pane shown, as in the system's settings windows.
             pane.title = tab.label

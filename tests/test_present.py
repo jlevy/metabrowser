@@ -174,23 +174,23 @@ def _installed(home: Path, info: dict[str, object] | list[str] | bytes) -> Path:
     ("info", "says"),
     [
         (_CURRENT_INFO, None),
-        ({"CFBundleName": APP_BUNDLE_NAME, OPENS_URLS_KEY: False}, OPENS_URLS_KEY),
+        ({"CFBundleName": APP_BUNDLE_NAME, OPENS_URLS_KEY: False}, "does not support metab open"),
         # Only a boolean declares it: a string or a number is not the key the app writes.
-        ({"CFBundleName": APP_BUNDLE_NAME, OPENS_URLS_KEY: "YES"}, OPENS_URLS_KEY),
-        ({"CFBundleName": APP_BUNDLE_NAME, OPENS_URLS_KEY: 1}, OPENS_URLS_KEY),
-        ({"CFBundleName": APP_BUNDLE_NAME}, OPENS_URLS_KEY),
-        ({"CFBundleName": "Terminal", OPENS_URLS_KEY: True}, f"not named {APP_BUNDLE_NAME}"),
-        ({OPENS_URLS_KEY: True}, f"not named {APP_BUNDLE_NAME}"),
-        ([OPENS_URLS_KEY], f"not named {APP_BUNDLE_NAME}"),
-        (b"not a property list", f"not named {APP_BUNDLE_NAME}"),
+        ({"CFBundleName": APP_BUNDLE_NAME, OPENS_URLS_KEY: "YES"}, "does not support metab open"),
+        ({"CFBundleName": APP_BUNDLE_NAME, OPENS_URLS_KEY: 1}, "does not support metab open"),
+        ({"CFBundleName": APP_BUNDLE_NAME}, "does not support metab open"),
+        ({"CFBundleName": "Terminal", OPENS_URLS_KEY: True}, f"not a valid {APP_BUNDLE_NAME}"),
+        ({OPENS_URLS_KEY: True}, f"not a valid {APP_BUNDLE_NAME}"),
+        ([OPENS_URLS_KEY], f"not a valid {APP_BUNDLE_NAME}"),
+        (b"not a property list", f"not a valid {APP_BUNDLE_NAME}"),
         # Malformed property lists raise more than plistlib's own error: ExpatError for
         # the first three, IndexError and AttributeError for the next two; a deep binary
         # one raises RecursionError (below).
-        (b'<?xml version="1.0"?><plist><dict><key>a</key>', f"not named {APP_BUNDLE_NAME}"),
-        (b"<plist><dict><key>a</key><true/></array></plist>", f"not named {APP_BUNDLE_NAME}"),
-        (b"<plist><dict>\x00</dict></plist>", f"not named {APP_BUNDLE_NAME}"),
-        (b"<plist><key>a</key></plist>", f"not named {APP_BUNDLE_NAME}"),
-        (b"<plist><date>nope</date></plist>", f"not named {APP_BUNDLE_NAME}"),
+        (b'<?xml version="1.0"?><plist><dict><key>a</key>', f"not a valid {APP_BUNDLE_NAME}"),
+        (b"<plist><dict><key>a</key><true/></array></plist>", f"not a valid {APP_BUNDLE_NAME}"),
+        (b"<plist><dict>\x00</dict></plist>", f"not a valid {APP_BUNDLE_NAME}"),
+        (b"<plist><key>a</key></plist>", f"not a valid {APP_BUNDLE_NAME}"),
+        (b"<plist><date>nope</date></plist>", f"not a valid {APP_BUNDLE_NAME}"),
     ],
 )
 def test_an_installed_bundle_needs_the_name_and_a_true_marker(
@@ -533,7 +533,7 @@ def test_an_app_an_override_names_is_sent_no_file(
 
     assert (delivery.delivered_to, delivery.code) == ("none", "app_not_installed")
     assert delivery.bundle_path == str(terminal)
-    assert "for com.apple.Terminal, which is not a Metabrowser app installed" in delivery.message
+    assert "for com.apple.Terminal is not a Metabrowser app installed" in delivery.message
     assert delivery.exit_code == PRESENT_NO_APP_EXIT_CODE
     # Copied to an install location, it is still not the Metabrowser app.
     monkeypatch.setattr(
@@ -1485,7 +1485,7 @@ def test_doctor_reports_a_browser_preference_and_looks_for_no_app(
         "present_browser": True,
         "app": None,
     }
-    assert report.line == "metab doctor: open_in browser (environment); --present looks for no app"
+    assert report.line == "metab doctor: open_in browser (environment); metab open looks for no app"
     assert (report.problems, asked) == ((), [])
 
 
@@ -1636,7 +1636,7 @@ def test_doctor_reports_a_browser_turned_off_and_settings_that_open_nothing(
         assert report.problems == ()
     else:
         assert len(report.problems) == 1 and report.problems[0].startswith(problem)
-        assert report.problems[0].endswith(": --present opens nothing")
+        assert report.problems[0].endswith(": metab open opens nothing")
 
 
 def test_doctor_reports_a_preference_it_cannot_read_and_still_looks(

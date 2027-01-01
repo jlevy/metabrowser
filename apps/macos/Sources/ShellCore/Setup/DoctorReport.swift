@@ -351,7 +351,8 @@ public nonisolated enum DoctorRun {
     }
 
     /// What the window says of an entry it cannot read.
-    static let unreadableSummary = "metab reported this in a shape this app cannot read; a newer Metabrowser may."
+    static let unreadableSummary =
+        "This version of Metabrowser could not read the output from metab. Update Metabrowser from GitHub Releases."
 
     private static func report(_ wire: Wire) -> DoctorReport {
         var rows: [DoctorReport.Row] = []
@@ -378,14 +379,14 @@ public nonisolated enum DoctorRun {
 
     private static func checkRow(_ check: Check) -> DoctorReport.Row {
         let state = DoctorReport.State(check.state)
-        // Older runtimes may suggest checkout commands. The app uses the README's setup guidance.
+        let structuredRemedy = check.remedy.map(remedyOf)
         let remedy: DoctorReport.Remedy?
-        if check.id == "metab" {
-            remedy = state == .ok
-                ? nil
-                : DoctorReport.Remedy(text: "See the README for runtime setup.", url: ProjectLinks.installationGuide)
+        if check.id == "metab", state != .ok, structuredRemedy == nil {
+            remedy = DoctorReport.Remedy(
+                text: "See the installation guide for metab setup.",
+                url: ProjectLinks.installationGuide)
         } else {
-            remedy = check.remedy.map(remedyOf)
+            remedy = structuredRemedy
         }
         return DoctorReport.Row(
             id: check.id, title: check.title, state: state, summary: check.summary,

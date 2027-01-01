@@ -23,6 +23,8 @@ import Testing
         let notice = try #require(location.notice)
         #expect(notice.title == "Move Metabrowser to Applications")
         #expect(notice.message.contains("“Metabrowser”"))
+        #expect(!notice.message.contains("cannot be updated"))
+        #expect(notice.message.contains("metab open"))
         #expect(notice.showsTheApp)
     }
 
@@ -34,6 +36,8 @@ import Testing
         #expect(location == .translocated)
         let notice = try #require(location.notice)
         #expect(notice.message.contains("temporary"))
+        #expect(!notice.message.contains("cannot be updated"))
+        #expect(notice.message.contains("metab open"))
         // The translocated path hides where the app really is, so there is nothing to show.
         #expect(!notice.showsTheApp)
     }
