@@ -311,7 +311,7 @@ def plugins_check(
         if disabled_count > 0:
             active = "1 active plugin" if plugin_count == 1 else f"{plugin_count} active plugins"
             summary = (
-                f"{active} ({disabled_count} disabled, optional tool unavailable) "
+                f"{active} ({disabled_count} disabled) "
                 "and the packaged cache record contracts check out"
             )
         else:

@@ -49,7 +49,12 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
                     "plugins", "open_in", "metab", "git", "config", "cache", "cache_filesystem",
                     "fonts", "event_log", "fdu", "github",
                 ])
-        #expect(report.rows.allSatisfy { $0.state == .ok })
+        // Code Analysis (`fdu`) is disabled by default while in progress, so its row is `.info`
+        // while every other check on a clean setup is `.ok`.
+        let fdu = try #require(report.rows.first { $0.id == "fdu" })
+        #expect(fdu.state == .info)
+        #expect(report.rows.filter { $0.id != "fdu" }.allSatisfy { $0.state == .ok })
+        #expect(report.attentionRows.isEmpty)
         // A check the app has no special word for is one more row, from the structured entry.
         let eventLog = try #require(report.rows.first { $0.id == "event_log" })
         #expect(eventLog.title == "Event log")

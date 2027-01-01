@@ -484,6 +484,7 @@ GOLDEN_DRIVERS := \
 	tests/test_cli_source_checkout_golden.py \
 	tests/test_cli_checkout_store_golden.py \
 	tests/test_cli_present_golden.py \
+	tests/test_cli_code_analysis_golden.py \
 	tests/test_app_contract_golden.py \
 	tests/test_diff_comparison_cache.py \
 	tests/test_agents_mapping_golden.py \
