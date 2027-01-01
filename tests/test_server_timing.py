@@ -27,6 +27,7 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
+from starlette.types import Message
 
 from metabrowser import server, server_timing
 from tests.loop_gate import held_until
@@ -459,3 +460,62 @@ def test_a_git_route_counts_the_processes_it_started(tmp_path: Path) -> None:
     counted = PROCESSES.search(answer.headers["server-timing"])
     assert counted is not None, answer.headers["server-timing"]
     assert int(counted.group(1)) >= 1
+
+
+def test_timed_gzip_exempts_ndjson_streams_without_buffering() -> None:
+    """NDJSON progress frames must bypass zlib buffering even when gzip is accepted."""
+    gate = asyncio.Event()
+    received_before_gate: list[bytes] = []
+
+    async def stream(_request: Request) -> StreamingResponse:
+        async def body() -> AsyncIterator[bytes]:
+            yield b'{"type":"progress","progress":{"count":1}}\n'
+            await gate.wait()
+            yield b'{"type":"result","data":{"ok":true}}\n'
+
+        return StreamingResponse(body(), media_type="application/x-ndjson; charset=utf-8")
+
+    app = _timed_app(stream)
+
+    async def exercise() -> None:
+        headers: dict[str, str] = {}
+        chunks: list[bytes] = []
+
+        async def receive() -> Message:
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                raw_headers = message.get("headers")
+                assert isinstance(raw_headers, list)
+                for k, v in raw_headers:
+                    headers[k.decode("latin-1").lower()] = v.decode("latin-1")
+            elif message["type"] == "http.response.body":
+                body_bytes = message.get("body", b"")
+                assert isinstance(body_bytes, bytes)
+                if body_bytes:
+                    chunks.append(body_bytes)
+                    if len(chunks) == 1:
+                        received_before_gate.append(body_bytes)
+                        gate.set()
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.5"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/x",
+            "raw_path": b"/x",
+            "query_string": b"",
+            "root_path": "",
+            "headers": [(b"host", b"example.test"), (b"accept-encoding", b"gzip")],
+            "client": ("192.0.2.10", 12345),
+            "server": ("example.test", 80),
+        }
+        await asyncio.wait_for(app(scope, receive, send), timeout=5.0)
+        assert "content-encoding" not in headers
+        assert received_before_gate == [b'{"type":"progress","progress":{"count":1}}\n']
+        assert len(chunks) == 2
+
+    asyncio.run(exercise())

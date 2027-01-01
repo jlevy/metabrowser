@@ -1842,6 +1842,7 @@ async def spawn_git_at(
     *,
     policy: GitProcessPolicy | None = None,
     pipe_stdin: bool = False,
+    release_on_exit: bool = True,
 ) -> asyncio.subprocess.Process:
     """Start a Git process at *location*, applying store isolation when pinned."""
 
@@ -1851,7 +1852,146 @@ async def spawn_git_at(
         target=location.target,
         policy=policy if policy is not None else location.read_policy,
         pipe_stdin=pipe_stdin,
+        release_on_exit=release_on_exit,
     )
+
+
+async def stream_git_nul_tokens(
+    location: GitLocation,
+    args: Sequence[str],
+    *,
+    on_token: Callable[[bytes], None],
+    timeout_s: float,
+    max_record_bytes: int = 1024 * 1024,
+    max_total_bytes: int = 32 * 1024 * 1024,
+    policy: GitProcessPolicy | None = None,
+    stdin_bytes: bytes | None = None,
+    skip_empty: bool = True,
+) -> tuple[int, bytes]:
+    """Stream NUL-delimited stdout tokens from ``git`` at *location* with hard bounds.
+
+    Reuses :func:`spawn_git_at` (which applies store isolation and calls
+    :func:`server_timing.git_process_started`), records the ``git`` timing phase and
+    subprocess event-log span, and kills/reaps the process group on timeout, byte-limit
+    overflow, callback failure, or cancellation.
+    """
+    chosen = policy if policy is not None else location.read_policy
+    full_args = [*location.config_args, *args]
+    attrs = _loggable(full_args, chosen)
+    attrs["timeout_s"] = timeout_s
+    with (
+        server_timing.phase("git"),
+        event_log.span(
+            "subprocess",
+            f"git {_subcommand(full_args) or ''}".rstrip(),
+            attrs=attrs,
+        ) as span,
+    ):
+        proc = await spawn_git_at(
+            args,
+            location,
+            policy=chosen,
+            pipe_stdin=stdin_bytes is not None,
+            release_on_exit=False,
+        )
+        total_bytes = 0
+        token_count = 0
+
+        async def _feed_stdin() -> None:
+            if stdin_bytes is None or proc.stdin is None:
+                return
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                proc.stdin.write(stdin_bytes)
+                await proc.stdin.drain()
+            proc.stdin.close()
+
+        async def _consume_stdout() -> None:
+            nonlocal total_bytes, token_count
+            stream = proc.stdout
+            if stream is None:
+                return
+            buf = bytearray()
+            while chunk := await stream.read(_READ_CHUNK_BYTES):
+                total_bytes += len(chunk)
+                if total_bytes > max_total_bytes:
+                    raise GitOutputTooLargeError(
+                        f"git {' '.join(args)} produced more than {max_total_bytes} bytes on stdout"
+                    )
+                buf.extend(chunk)
+                start = 0
+                while True:
+                    nul = buf.find(b"\x00", start)
+                    if nul < 0:
+                        break
+                    record_len = nul - start
+                    if record_len > max_record_bytes:
+                        raise GitOutputTooLargeError(
+                            f"git {' '.join(args)} emitted a record exceeding "
+                            f"{max_record_bytes} bytes"
+                        )
+                    token = bytes(buf[start:nul])
+                    start = nul + 1
+                    if token or not skip_empty:
+                        token_count += 1
+                        on_token(token)
+                if start > 0:
+                    del buf[:start]
+                if len(buf) > max_record_bytes:
+                    raise GitOutputTooLargeError(
+                        f"git {' '.join(args)} emitted a record exceeding {max_record_bytes} bytes"
+                    )
+            if buf:
+                if len(buf) > max_record_bytes:
+                    raise GitOutputTooLargeError(
+                        f"git {' '.join(args)} emitted a record exceeding {max_record_bytes} bytes"
+                    )
+                token = bytes(buf)
+                if token or not skip_empty:
+                    token_count += 1
+                    on_token(token)
+
+        stdin_task = asyncio.ensure_future(_feed_stdin())
+        stdout_task = asyncio.ensure_future(_consume_stdout())
+        stderr_task = asyncio.ensure_future(_read_capped(proc.stderr, _STDERR_MAX_BYTES))
+        try:
+            _fed, _, (stderr, _), returncode = await asyncio.wait_for(
+                asyncio.gather(stdin_task, stdout_task, stderr_task, proc.wait()),
+                timeout=timeout_s,
+            )
+            try:
+                await complete_process_group(proc)
+            except OSError as failure:
+                raise GitUnavailableError("could not confirm git process cleanup") from failure
+        except TimeoutError:
+            stdin_task.cancel()
+            stdout_task.cancel()
+            stderr_task.cancel()
+            await terminate_git_process(proc, preserve_error=True)
+            for task in (stdin_task, stdout_task, stderr_task):
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+            exc = GitTimeoutError(
+                f"git {' '.join(args)} exceeded {timeout_s:g}s and was terminated"
+            )
+            span.end("timeout", error=event_log.describe_error(exc))
+            raise exc from None
+        except BaseException as exc:
+            stdin_task.cancel()
+            stdout_task.cancel()
+            stderr_task.cancel()
+            await terminate_git_process(proc, preserve_error=True)
+            for task in (stdin_task, stdout_task, stderr_task):
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+            if isinstance(exc, GitOutputTooLargeError):
+                span.end("failed", error=event_log.describe_error(exc))
+            raise
+
+        span.stop()
+        span.set(exit=returncode, stdout_bytes=total_bytes, stdout_tokens=token_count)
+        if returncode != 0:
+            span.note_failure("exit", event_log.stderr_tail(stderr))
+        return returncode, stderr
 
 
 async def terminate_git_process(
@@ -2135,5 +2275,6 @@ __all__ = [
     "spawn_git_process",
     "spawn_tool",
     "stop_process_groups",
+    "stream_git_nul_tokens",
     "terminate_git_process",
 ]

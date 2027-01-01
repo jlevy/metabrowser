@@ -126,6 +126,9 @@ PLUGIN_API_EXPORTS = {
     "text_cell",
     "PluginAvailability",
     "PluginCacheUnavailableError",
+    "ProgressiveCache",
+    "ProgressReporter",
+    "ProgressSnapshot",
     "BoundedToolResult",
     "Remedy",
     "ToolErrorCode",
@@ -134,10 +137,13 @@ PLUGIN_API_EXPORTS = {
     "jsonl_parse_max_bytes",
     "lookup_agent_charts",
     "plugin_cache_directory",
+    "progressive_response",
     "registered_log_adapters",
     "remember_agent_charts",
+    "request_wants_ndjson",
     "run_bounded_tool",
     "stream_bounded_tool_lines",
+    "stream_bounded_tool_tokens",
 }
 
 

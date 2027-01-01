@@ -13,6 +13,7 @@ is why the parity rule prefers adding a route to adding a CLI mode.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -227,17 +228,71 @@ def _request_body(data: Path | None) -> bytes:
     return body
 
 
+def _is_ndjson_response(response: ApiResponse) -> bool:
+    content_type = response.headers.get("content-type", "")
+    return content_type.split(";", 1)[0].strip().lower() == "application/x-ndjson"
+
+
+def _parse_ndjson_frames(response: ApiResponse) -> list[Any] | None:
+    if not _is_ndjson_response(response):
+        return None
+    frames: list[Any] = []
+    for line in response.text().splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            frames.append(json.loads(stripped))
+        except ValueError:
+            return None
+    return frames
+
+
+def _ndjson_terminal_error(response: ApiResponse) -> tuple[int, str] | None:
+    frames = _parse_ndjson_frames(response)
+    if not frames:
+        return None
+    last = frames[-1]
+    if not isinstance(last, dict) or last.get("type") != "error":
+        return None
+    raw_status = last.get("status")
+    status = raw_status if isinstance(raw_status, int) else 500
+    err_obj = last.get("error")
+    detail = ""
+    if isinstance(err_obj, dict):
+        raw_msg = err_obj.get("error") or err_obj.get("code")
+        if isinstance(raw_msg, str):
+            detail = raw_msg
+    elif isinstance(err_obj, str):
+        detail = err_obj
+    return status, detail
+
+
 def _echo_envelope(
     label: str, route: str, response: ApiResponse, ctx: NormalizeContext, fmt: str, *, headers: bool
 ) -> None:
     """Print one answer: a transcript with *headers*, otherwise one document in *fmt*.
 
     Without headers a tool parses stdout, so a body that is not JSON is a string in *fmt*.
+    For terminating ``application/x-ndjson`` streams, every frame is decoded and normalized:
+    transcript mode (``headers=True`` and JSON format) emits one compact normalized JSON
+    object per line matching wire NDJSON, while structured mode (``headers=False`` or YAML)
+    emits the normalized frame list as one JSON array or YAML sequence so callers like
+    ``jq`` parse structured frames instead of a double-encoded JSON string.
     """
 
     if headers:
         typer.echo(f"{label}: {route}")
         typer.echo(f"status: {response.status_code}")
+    ndjson_frames = _parse_ndjson_frames(response)
+    if ndjson_frames is not None:
+        normalized = [normalize_payload(frame, ctx) for frame in ndjson_frames]
+        if headers and fmt != "yaml":
+            for frame in normalized:
+                typer.echo(json.dumps(frame, separators=(",", ":"), ensure_ascii=False))
+        else:
+            typer.echo(_render(normalized, fmt))
+        return
     try:
         payload = response.json()
     except ValueError:
@@ -311,6 +366,11 @@ def _emit_api_response(
         )
     if not 200 <= response.status_code < 300:
         raise CLIError(f"{route} returned HTTP {response.status_code}")
+    ndjson_error = _ndjson_terminal_error(response)
+    if ndjson_error is not None:
+        status_code, detail = ndjson_error
+        suffix = f": {detail}" if detail else ""
+        raise CLIError(f"{route} failed mid-stream with status {status_code}{suffix}")
     if after is not None:
         follow, followed = after
         _echo_envelope("after", follow, followed, ctx, fmt, headers=headers)

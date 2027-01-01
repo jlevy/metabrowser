@@ -210,6 +210,17 @@ def log_value(record: Record) -> str:
     return ",".join(f"{name}:{ms:.1f}" for name, ms in record.totals()) or "-"
 
 
+# Starlette's ``IdentityResponder`` exempts only ``text/event-stream`` and otherwise feeds
+# streaming chunks into ``gzip.GzipFile`` without ``Z_SYNC_FLUSH``, which buffers small
+# NDJSON progress frames in zlib until EOF for remote or proxied clients.
+_EXTRA_EXCLUDED_CONTENT_TYPES: Final[tuple[str, ...]] = ("application/x-ndjson",)
+
+
+def _is_extra_excluded_content_type(content_type: str) -> bool:
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    return media_type in _EXTRA_EXCLUDED_CONTENT_TYPES
+
+
 class _TimedGZipResponder(IdentityResponder):
     """Timed gzip responder that offloads large payloads without blocking teardown.
 
@@ -310,9 +321,10 @@ class _TimedGZipResponder(IdentityResponder):
             self.initial_message = message
             headers = Headers(raw=self.initial_message["headers"])
             self.content_encoding_set = "content-encoding" in headers
-            self.content_type_is_excluded = headers.get("content-type", "").startswith(
+            content_type = headers.get("content-type", "")
+            self.content_type_is_excluded = content_type.startswith(
                 DEFAULT_EXCLUDED_CONTENT_TYPES
-            )
+            ) or _is_extra_excluded_content_type(content_type)
         elif message_type == "http.response.body" and (
             self.content_encoding_set or self.content_type_is_excluded
         ):
