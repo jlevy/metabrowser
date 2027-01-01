@@ -645,11 +645,10 @@ def test_the_pulls_rows_use_inline_ages_and_filter_counts_keep_their_widths() ->
     )
     assert column in css
     assert "var(--tree-icon-slot) + 6px" not in css
-    count = _rule(css, ".github-pulls-filters .count")
-    assert "min-width: 3ch;" in count
-    assert "font-variant-numeric: var(--tabular-numerals);" in count
-    # Pending, the count is as wide as it will be once it lands.
-    assert "width: 3ch;" in _rule(css, ".github-pulls-filters .count.tally-pending")
+    # Inline control tallies on Pulls/Issues filter chips use the shell's shared
+    # `.control-tally` primitive (verified in tests/test_design_vocabulary.py and
+    # tests/test_control_tally_chrome.py), never a plugin-local `.count` override.
+    assert ".github-pulls-filters .count" not in css
 
 
 def test_a_pulls_rows_title_comes_first_and_runs_to_the_end() -> None:

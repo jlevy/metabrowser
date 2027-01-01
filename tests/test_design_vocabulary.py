@@ -7944,3 +7944,78 @@ def test_github_timeline_events_and_commit_day_headings_obey_design_system() -> 
         encoding="utf-8"
     )
     assert '"group-heading github-commits-day-label"' in commits_js
+
+
+def test_control_tallies_share_one_spacing_and_ink_primitive() -> None:
+    """Every inline tally in a `.tab-btn` or `.chip` rides `.control-tally` / `[data-count]`.
+
+    docs/design-system.md, "Control Tallies": one `--control-tally-gap` token across short
+    and long counts (no `min-width` + right-aligned slack), `--muted` ink on both inactive
+    and active controls (so inactive label and tally share one color while active controls
+    highlight only the label), tabular numerals at normal tracking, and no plugin-local
+    tally CSS overrides.
+    """
+
+    styles_text = (STATIC / "styles.css").read_text(encoding="utf-8")
+    assert "--control-tally-gap:" in styles_text
+    shell_rules = _rules_of(STATIC / "styles.css")
+    shell = dict(shell_rules)
+
+    tally = shell[".control-tally"]
+    assert tally["display"] == "inline-block"
+    assert tally["margin-inline-start"] == "var(--control-tally-gap)"
+    assert tally["color"] == "var(--muted)"
+    assert tally["font-variant-numeric"] == "var(--tabular-numerals)"
+    assert tally["letter-spacing"] == "normal"
+    assert tally["text-box"] == "var(--text-box-trim)"
+    assert "min-width" not in tally and "min-inline-size" not in tally
+    assert "text-align" not in tally
+
+    after_merged: dict[str, str] = {}
+    for selector, decls in shell_rules:
+        if selector == '.tab-btn[data-count]:not([data-count=""])::after':
+            after_merged.update(decls)
+    assert after_merged["content"] == '" " attr(data-count)'
+    assert after_merged["display"] == "inline-block"
+    assert after_merged["margin-inline-start"] == "var(--control-tally-gap)"
+    assert after_merged["color"] == "var(--muted)"
+    assert after_merged["font-variant-numeric"] == "var(--tabular-numerals)"
+    assert after_merged["letter-spacing"] == "normal"
+    assert after_merged["text-box"] == "var(--text-box-trim)"
+    assert shell[".control-tally[hidden]"]["display"] == "none"
+    assert shell[".control-tally:empty:not(.tally-pending)"]["display"] == "none"
+
+    # No plugin stylesheet may fork control-tally spacing, width, alignment, or color.
+    for sheet in _stylesheets()[1:]:
+        for selector, _decls in _rules_of(sheet):
+            for forbidden in (
+                ".control-tally",
+                ".github-pulls-filters .count",
+                ".github-pulls-filter-count",
+                ".github-section-count",
+                "[data-count]",
+            ):
+                assert forbidden not in selector, (
+                    f"{sheet.relative_to(REPO_ROOT)} forks control tally styling: {selector}"
+                )
+
+    # Every production tally surface uses `.control-tally` or `tally` on `groupHtml`.
+    for rel, needle in (
+        ("src/metabrowser/builtin_plugins/github/pulls-panel.js", 'class: "control-tally"'),
+        (
+            "src/metabrowser/builtin_plugins/github/issues-panel.js",
+            'tally.className = "control-tally"',
+        ),
+        (
+            "src/metabrowser/builtin_plugins/github/github-list-chrome.js",
+            'count.className = "control-tally github-pulls-filter-count"',
+        ),
+        (
+            "src/metabrowser/builtin_plugins/github/github-ui.js",
+            'class: "control-tally github-section-count"',
+        ),
+        ("src/metabrowser/builtin_plugins/folder/activity-view.js", "tally: chip.count > 0"),
+        ("src/metabrowser/builtin_plugins/agents/agent-log.js", "tally: mb.formatInteger"),
+    ):
+        text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        assert needle in text, f"{rel} missing unified control-tally wiring ({needle!r})"

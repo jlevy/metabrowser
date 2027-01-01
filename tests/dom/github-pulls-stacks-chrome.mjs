@@ -1363,7 +1363,7 @@ try {
       const row = document.querySelector("${ROW}");
       const pin = () => {
         for (const [value, text] of Object.entries(texts)) {
-          const tally = row.querySelector('[data-chip-value="' + value + '"] .count');
+          const tally = row.querySelector('[data-chip-value="' + value + '"] .control-tally');
           if (tally.textContent !== text) tally.textContent = text;
         }
       };
@@ -1372,7 +1372,7 @@ try {
       window.pinnedTallies.observe(row, { childList: true, characterData: true, subtree: true });
     }`;
     const shown = await evaluate(
-      `Object.fromEntries([...document.querySelectorAll('${ROW} .chip-group .chip')].map((chip) => [chip.dataset.chipValue, chip.querySelector(".count").textContent]))`,
+      `Object.fromEntries([...document.querySelectorAll('${ROW} .chip-group .chip')].map((chip) => [chip.dataset.chipValue, chip.querySelector(".control-tally").textContent]))`,
     );
     const initialFont =
       (await evaluate('document.documentElement.getAttribute("data-app-font")')) || "public";
@@ -1560,7 +1560,7 @@ try {
     }
     await evaluate(`(${TALLIES})(null), true`);
     await evaluate(
-      `(() => { for (const [value, text] of Object.entries(${JSON.stringify(shown)})) document.querySelector('${ROW} [data-chip-value="' + value + '"] .count').textContent = text; return true; })()`,
+      `(() => { for (const [value, text] of Object.entries(${JSON.stringify(shown)})) document.querySelector('${ROW} [data-chip-value="' + value + '"] .control-tally').textContent = text; return true; })()`,
     );
     await font(initialFont);
     // Bound, the observers fit a group; disposed, nothing of them fires.

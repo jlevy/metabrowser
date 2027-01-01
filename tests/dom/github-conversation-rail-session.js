@@ -401,7 +401,7 @@ async function main() {
   assert.equal(ui.botBadge(true)?.textContent, "bot");
   assert.equal(ui.botBadge(false), null);
   assert.equal(ui.editedCue("2026-12-24T12:00:00Z", mb)?.textContent, "edited");
-  assert.equal(ui.tabCountPill(1234, mb)?.textContent, "1,234");
+  assert.equal(ui.tabCountPill(1234, mb)?.textContent, " 1,234");
 
   const rxBar = ui.reactionsBar(
     [

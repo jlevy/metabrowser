@@ -713,7 +713,7 @@ export function createListStateTabs(doc, onSelect, mb, dataAttr = "data-list-fil
     const label = doc.createElement("span");
     label.textContent = tab.label;
     const count = doc.createElement("span");
-    count.className = "github-pulls-filter-count";
+    count.className = "control-tally github-pulls-filter-count";
     count.hidden = true;
     button.append(label, count);
     button.addEventListener("click", () => onSelect(tab.id));

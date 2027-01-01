@@ -4063,6 +4063,43 @@ enforce the neutral-border, constant-weight, `0.00px` toggle-shift, and check-ma
 ownership rules statically and in headless Chrome across both themes, both font sets,
 and `forced-colors: active`.
 
+### Control Tallies
+
+An inline numeric tally inside a tab (`.tab-btn`) or a filter chip and segmented chooser
+(`.chip`) uses one shared shell primitive in `static/styles.css`: `.control-tally` for a
+child span (or `tally` on `filterControls.groupHtml` options in
+`static/filter-controls.js`), and `.tab-btn[data-count]::after` for attribute-driven tab
+counts. Every surface that places a count beside a control label (Pulls and Issues
+sidebar state choosers, `/pulls` and `/issues` header tabs, pull-request detail tabs,
+Activity kind chips, and Agent Log kind chips) rides this single rule rather than adding
+local margin, width, or color overrides.
+
+- **One uniform gap (`--control-tally-gap`).** Every label-to-tally gap resolves from
+  `--control-tally-gap` in `static/styles.css`, independent of digit count.
+  Never set a fixed `min-width` with right alignment on a control tally: reserving
+  digit-column width inside a horizontal chooser pushes short counts away from their
+  labels (leaving a wide gap in `Open 23` beside tight `Closed 1,237` and `All 1,307`).
+  Because `.control-tally` is `display: inline-block`, a leading semantic space inside
+  the span collapses to zero at layout while preserving spaced `textContent`
+  (`"Open 23"`) for assistive technology and copy/paste.
+  Empty non-pending tallies collapse via `:empty:not(.tally-pending)` so they leave no
+  trailing space, while `.control-tally.tally-pending` holds a compact shimmer width
+  only until the figure arrives.
+- **Unified inactive and active ink.** Tabs and segmented choosers use the same ink
+  system for tallies. When a control is unselected, its label and its tally share the
+  same muted ink (`--muted`). When a control is selected, its label highlights (`--text`
+  on `.tab-btn.active`, `--link` on selected `.chip`) while its tally stays `--muted`,
+  never taking a separate semantic count hue such as `--size-color`.
+- **Tabular numerals at normal tracking.** Tallies inherit their control’s font size and
+  weight, enable `font-variant-numeric: var(--tabular-numerals)`, and reset
+  `letter-spacing: normal` so uppercase `.tab-btn` tracking does not stretch multi-digit
+  figures.
+
+`test_control_tallies_share_one_spacing_and_ink_primitive` in
+`tests/test_design_vocabulary.py` and `tests/test_control_tally_chrome.py` enforce
+uniform spacing across short and long counts and inactive/active ink parity in headless
+Chrome across both themes and both font sets.
+
 ### One State Mechanism, With One Exception
 
 Anything carrying a filter *value* is a `<button>` with `aria-pressed` or
@@ -4438,6 +4475,9 @@ centers its uppercase label symmetrically above the active bottom indicator with
 `display: inline-block; align-content: center; text-box: var(--text-box-trim);`.
 `.active` paints the selected tab; under `role="tab"`, `aria-selected` says the same to
 assistive technology, and both are set together.
+Inline numeric counts inside a tab use the shared [Control Tallies](#control-tallies)
+primitive (`.control-tally` or `data-count`), so every tab and segmented chooser shares
+one `--control-tally-gap` spacing and one muted tally ink.
 
 A tab that is an address is `<a class="tab-btn" href>`, so back, forward, and open in a
 new tab keep working.
