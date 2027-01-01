@@ -162,10 +162,10 @@ def test_a_database_with_any_name_has_tables(client: TestClient) -> None:
         assert page["path"] == f"{path}/{table}"
 
 
-def test_fsqlite_reserved_tables_are_internal(client: TestClient) -> None:
+def test_sqlite_internal_tables_are_grouped_as_internal(client: TestClient) -> None:
     listed = _get(client, "tables", path="snapshot.db")
     groups = {item["label"]: item["group"] for item in listed["tables"]}
-    assert groups == {"applied_tx": "internal", "fsqlite_meta": "internal", "items": "tables"}
+    assert groups == {"items": "tables", "sqlite_sequence": "internal"}
 
 
 def test_refusals(client: TestClient) -> None:
@@ -757,7 +757,8 @@ def test_a_pinned_database_lists_and_reads_its_tables(tmp_path: Path) -> None:
             listed = (
                 await pinned.get("/api/plugin/table/tables", params={"path": "g1-YXBwLmRi"})
             ).json()
-            address = listed["tables"][2]["path"]
+            items_entry = next(t for t in listed["tables"] if t["id"] == "items")
+            address = items_entry["path"]
             rows = (await pinned.get("/api/plugin/table/rows", params={"path": address})).json()
             children = (
                 await pinned.get("/api/plugin/sqlite/children", params={"path": "g1-YXBwLmRi"})
@@ -765,9 +766,10 @@ def test_a_pinned_database_lists_and_reads_its_tables(tmp_path: Path) -> None:
             return listed, rows, children
 
     listed, rows, children = asyncio.run(run())
-    assert listed["tables"][2]["path"] == "g1-YXBwLmRi/items"
+    items_entry = next(t for t in listed["tables"] if t["id"] == "items")
+    assert items_entry["path"] == "g1-YXBwLmRi/items"
     assert rows["rows"][0]["cells"] == {"id": 1, "name": "kept"}
-    assert children["children"][2]["path"] == "g1-YXBwLmRi/items"
+    assert any(child["path"] == "g1-YXBwLmRi/items" for child in children["children"])
 
 
 @pytest.mark.parametrize("order", ["asc", "desc"])

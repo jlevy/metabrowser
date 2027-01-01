@@ -1,0 +1,179 @@
+# Declarative manifest for Metabrowser website feature excerpts and walkthrough.
+#
+# Master takes (`sources`) resolve cuts via step and chapter anchors in each take's
+# `track.jsonl` — never hardcoded wall-clock seconds. Browser captures from
+# `explorations/gui-demo/website/capture.mjs` resolve cuts and posters via semantic
+# marks recorded in each capture directory's `marks.json`.
+
+fps: 30
+dimensions:
+  width: 1600
+  height: 1094
+
+sources:
+  hero: quick-macos-frame/quick.take
+  pulse: pulse-macos-frame/pulse-history.take
+  review: pulls-macos-frame/pr-review.take
+
+# Seven curated website showcase excerpts (keys match `website/index.md` demos).
+films:
+  overview:
+    poster: { mark: poster }
+    cuts:
+      - source: overview
+        start: { mark: start }
+        stop: { mark: end }
+
+  treemap:
+    poster: { mark: poster }
+    filters:
+      - tmix=frames=9
+    cuts:
+      - source: treemap
+        start: { mark: start }
+        stop: { mark: end }
+      # Dissolve cleanly back to the opening layout across the loop seam.
+      - source: treemap
+        start: { mark: start }
+        duration: 0.3
+
+  pulls:
+    poster: { mark: poster }
+    cuts:
+      - source: pulls
+        start: { mark: start }
+        stop: { mark: end }
+
+  commits:
+    poster: { mark: poster }
+    cuts:
+      - source: commits
+        start: { mark: start }
+        stop: { mark: end }
+
+  documents:
+    poster: { mark: poster }
+    cuts:
+      - source: documents
+        start: { mark: start }
+        stop: { mark: end }
+
+  search:
+    # Start each search in the palette and cut straight to the settled destination,
+    # skipping the background view swap while the palette is still open.
+    poster: { cut: 0, at: end, offset: -0.25 }
+    cuts:
+      - source: hero
+        start: { chapter: Quick Search, at: begin, offset: 0.17 }
+        stop:
+          in_chapter: Quick Search
+          verb: type
+          target: design-system.md
+          at: end
+          offset: -0.05
+        rate: 0.7
+      - source: hero
+        start:
+          in_chapter: Quick Search
+          verb: key
+          target: Enter
+          at: end
+          offset: -0.65
+        stop:
+          in_chapter: Quick Search
+          verb: key
+          target: Enter
+          at: end
+          offset: -0.09
+        rate: 0.35
+      - source: hero
+        start:
+          in_chapter: Pull Requests
+          verb: key
+          target: "#"
+          at: begin
+          offset: 0.30
+        stop:
+          in_chapter: Pull Requests
+          verb: type
+          target: "974"
+          at: end
+          offset: 0.0
+        rate: 0.7
+      - source: hero
+        start:
+          in_chapter: Pull Requests
+          verb: key
+          target: Enter
+          at: end
+          offset: -0.84
+        stop:
+          in_chapter: Pull Requests
+          verb: key
+          target: Enter
+          at: end
+          offset: -0.04
+        rate: 0.5
+
+  grouping:
+    poster: { mark: poster }
+    filters:
+      # Dissolve only the single-paint regrouping transitions, keeping the scroll sharp.
+      - tmix=frames=6:enable='lt(t,5.7)'
+    cuts:
+      - source: grouping
+        start: { mark: start }
+        stop: { mark: end }
+
+# Walkthrough-only scenes stitched between standalone showcase excerpts.
+extras:
+  pulse:
+    cuts:
+      - source: pulse
+        start: { chapter: Pulse, at: begin, offset: 0.28 }
+        stop:
+          in_chapter: Pulse
+          verb: scroll
+          target: preview.pane
+          at: end
+      - source: pulse
+        start: { chapter: Activity, at: begin, offset: 0.28 }
+        stop:
+          in_chapter: Activity
+          verb: scroll
+          target: preview.pane
+          at: end
+          offset: -0.46
+
+  review:
+    # Step-anchored directly on Guided Review so guided review steps are never skipped.
+    cuts:
+      - source: review
+        start: { chapter: Guided Review, at: begin, offset: 0.25 }
+        stop:
+          in_chapter: Guided Review
+          verb: click
+          target: guide.step(3)
+          at: end
+      - source: review
+        start: { chapter: PR Commits, at: begin, offset: 0.28 }
+        stop:
+          in_chapter: PR Commits
+          verb: click
+          target: pull.commit.row(1)
+          at: end
+      - source: review
+        start: { chapter: Docs Diff, at: begin, offset: 0.45 }
+        stop: { chapter: Docs Diff, at: end, offset: -0.10 }
+
+# Walkthrough concatenation order.
+order:
+  - overview
+  - treemap
+  - pulse
+  - commits
+  - documents
+  - pulls
+  - review
+  - search
+  - grouping

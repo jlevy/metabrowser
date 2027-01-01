@@ -2613,9 +2613,8 @@ async function tableErgonomicsAndResilienceInvariants() {
   assert.equal(listCell.kind, "list");
   assert.deepEqual(listCell.items, ["alpha", "beta"]);
 
-  // liveFailure covers SQLite source_busy and fSQLite snapshot_moved
+  // liveFailure covers SQLite source_busy
   assert.match(model.liveFailure("source_busy"), /busy/);
-  assert.match(model.liveFailure("snapshot_moved"), /snapshot/);
 
   // joinPage upgrades count_complete on final complete page and accumulates skipped
   const joinedFinal = model.joinPage(

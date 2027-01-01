@@ -127,6 +127,9 @@
      the app legible.
    ───────────────────────────────────────────────────────────────── */
 
+/* The standalone publisher includes the marked rules. The shell keeps a
+   single stylesheet, and published pages omit the app layout. */
+/* standalone:start */
 :root {
   color-scheme: light;
 
@@ -1957,6 +1960,7 @@ pre.code-block > code,
   --badge-compressed-text: oklch(84% 0 89.9);
   --badge-live-text: var(--file-age-live);
 }
+/* standalone:end */
 
 /* Which of the two colors on the element is live. Both are written once, when
    the segment is painted, so a theme change is a selector switch rather than a
@@ -2025,6 +2029,7 @@ body.standalone-page {
    underline at rest (Markdown, Help, an event's details) keep it, and every ring is the
    context's, so a link that is not styled as a control draws no ring of its own
    (docs/design-system.md, "Links Have a Base Color"). */
+/* standalone:start */
 :where(a:any-link) {
   color: var(--link);
 }
@@ -2042,6 +2047,7 @@ body.standalone-page {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
+/* standalone:end */
 
 /* Global scrollbars — every scroll container in the app inherits one unified
    12 px transparent native track (--scrollbar-width). Chromium 121+ (Blink)
@@ -2189,6 +2195,7 @@ body.standalone-page {
    below so hovering it matches the adjacent icon buttons with zero layout
    shift. The negative inline margins return the padding and 1 px border
    to the row so the source mark stays on the column inset. */
+/* standalone:controls */
 .header-path {
   font-weight: var(--weight-bold);
   letter-spacing: 0;
@@ -2224,6 +2231,7 @@ body.standalone-page {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
+/* standalone:end */
 /* The mark before the name for the kind of root the page shows: a cloud for a mirror, a
    folder with Git's branch for a checkout, a folder with a dot for a plain folder
    (docs/design-system-icons.md, "Source Kinds"). The server writes its glyph into the
@@ -2376,6 +2384,7 @@ body.standalone-page {
    single-line buttons keep exact 26 px centered geometry while wrapped
    labels always stay enclosed inside the button border by construction
    (mb-buex). */
+/* standalone:controls */
 .btn {
   display: inline-block;
   box-sizing: border-box;
@@ -2424,6 +2433,7 @@ body.standalone-page {
   color: var(--link);
   filter: var(--viz-hover-filter);
 }
+/* standalone:end */
 /* ── Text fields — shared single- and multi-line input primitives ──
    Bordered square text entry matching the app's body type, chrome radius,
    and shared focus ring. Use-site classes size or position the field;
@@ -2459,6 +2469,7 @@ body.standalone-page {
    Consumes the panel envelope tokens (--panel-border, --panel-header-bg,
    --radius-document, --shadow-sm) so cards across dashboards, plugins,
    and standalone tool surfaces share one square container grammar. */
+/* standalone:start */
 .panel-card {
   background: var(--viz-surface);
   border: var(--panel-border);
@@ -2468,6 +2479,7 @@ body.standalone-page {
   flex-direction: column;
   min-width: 0;
 }
+/* standalone:end */
 .panel-card-head {
   background: var(--panel-header-bg);
   border-bottom: 1px solid var(--border);
@@ -2806,6 +2818,7 @@ details[open] > summary.fold-expander::before {
    that floats above content takes `.icon-btn-overlay`, which is the
    one sanctioned resting surface: a bare glyph over source text is
    unreadable, so it needs an opaque plate of its own. */
+/* standalone:controls */
 .icon-btn {
   display: inline-flex;
   width: var(--icon-btn-size);
@@ -2919,6 +2932,7 @@ details[open] > summary.fold-expander::before {
 .icon-btn[hidden] {
   display: none;
 }
+/* standalone:end */
 
 /* ── Settings toggle (gear → theme + reading-font choosers) ───────
    The gear beside Info on the left of the nav header opens the body-level
@@ -2938,6 +2952,7 @@ details[open] > summary.fold-expander::before {
    line, the line the main page's Up is centered on across the divider. As a block it was
    a 25 px line box with the gear at its top, and the gear's center 0.5 px above the
    row's (Chrome 152, 2026-11-18). */
+/* standalone:start */
 .settings-toggle {
   display: flex;
   flex: 0 0 auto;
@@ -3229,6 +3244,7 @@ details[open] > summary.fold-expander::before {
   width: var(--menu-seg-icon-size);
   height: var(--menu-seg-icon-size);
 }
+/* standalone:end */
 /* The text field primitive (docs/design-system.md, "Text Fields"): the border, the
    recessed fill, the ink, the padding, the hover, and the focus ring of every typed or
    chosen value that is not a button. A use site carries `.field` in its markup and sets
@@ -3481,6 +3497,7 @@ html.theme-anim .menu {
    word "or" between alternatives, and one expanded spoken phrase for
    them; callers never assemble those pieces themselves. */
 
+/* standalone:start */
 .kbd {
   display: inline-block;
   box-sizing: border-box;
@@ -3502,6 +3519,7 @@ html.theme-anim .menu {
   text-box: var(--text-box-trim);
   vertical-align: baseline;
 }
+/* standalone:end */
 
 .visually-hidden {
   position: absolute;
@@ -4361,6 +4379,7 @@ html[data-app-font="system"] {
    interface sans, flipping the markdown body to the simpler look while
    leaving headings, UI, and code on their own stacks. Set on <html> by the
    pre-paint boot script (server.py) and the settings control (app.js). */
+/* standalone:start */
 html[data-prose-font="sans"] {
   --kpress-host-font-prose: var(--prose-sans-font);
   /* The sans face sets narrower than the serif, so the same character count is
@@ -4368,6 +4387,7 @@ html[data-prose-font="sans"] {
      105" honest across both reading modes instead of only the default one. */
   --doc-char-advance: var(--sans-char-advance);
 }
+/* standalone:end */
 /* Chrome prose (docs/design-system.md, "Serif Is for Documents"). The element that
    holds such a text carries this class, and nothing else sets a face for one: its plain
    text reads `font-family` here, and KPress Markdown inside it reads the prose hook,
@@ -4388,10 +4408,12 @@ html[data-prose-font="sans"] {
    that italic is KPress's own sans style, not the serif's accent. h6 follows the reading
    face like an h2 and keeps its italic because the request this rule answers named only
    h2s. The `md-body` fallback sets no italic, in either face. */
+/* standalone:start */
 html[data-prose-font="sans"] .kpress-prose h2,
 .chrome-prose .kpress-prose h2 {
   font-style: normal;
 }
+/* standalone:end */
 /* The frame: KPress's `.kpress-frame`, a non-scrolling wrapper of the scroll
    pane (server.py). Its transform makes it the containing block for KPress's
    `position: fixed` floating UI (TOC drawer, toggle, and backdrop, tooltips,
@@ -4939,6 +4961,7 @@ html[data-prose-font="sans"] .kpress-prose h2,
   initial-value: 12px;
 }
 
+/* standalone:controls */
 .tab-bar {
   display: flex;
   gap: 0;
@@ -4996,6 +5019,7 @@ a.tab-btn {
   color: var(--text);
   border-bottom-color: var(--tab-active-color);
 }
+/* standalone:end */
 
 /* Nav tab bar — same .tab-bar / .tab-btn styling as the
    preview pane, but the narrower tree pane needs a smaller
@@ -6721,6 +6745,7 @@ a.tab-btn {
 
 /* ── Content copy button ─────────────────────────────────────── */
 
+/* standalone:start */
 .content-copy-wrap {
   position: relative;
 }
@@ -6742,6 +6767,7 @@ a.tab-btn {
   opacity: 1;
   pointer-events: auto;
 }
+/* standalone:end */
 
 /* ── Content area ────────────────────────────────────────────── */
 
@@ -6794,6 +6820,7 @@ a.tab-btn {
    white, whatever the app's theme. Bridged in print too, the app's palette outranked it,
    so a document printed with the app's blue links, and in the dark theme on a dark ground
    with light code. */
+/* standalone:start */
 @media screen {
   :root .kpress,
   :root .kpress-tooltip {
@@ -6841,6 +6868,7 @@ a.tab-btn {
   --kpress-radius-lg: var(--radius-document);
   --kpress-code-radius: var(--radius-document);
 }
+/* standalone:end */
 
 /* A preview's reading column starts at the pane gutter. The cap includes the
    card's text inset and any outer gutter the caller keeps inside the column. */
@@ -6943,6 +6971,8 @@ a.tab-btn {
    custom property resolves at each CONSUMING element and KPress reads the
    measure on .kpress-doc, .kpress-doc-layout and .kpress-long-text, which do
    not share a font-size. */
+/* standalone:start */
+.kpress-page-main .kpress,
 .metabrowser-kpress-host .kpress {
   --kpress-caps-label-size: var(--label-font-size);
   --kpress-measure: var(--doc-measure);
@@ -6955,6 +6985,7 @@ a.tab-btn {
   padding-block-start: var(--embedded-document-padding-top);
 }
 
+.kpress-page-main .kpress-prose > h1:first-child,
 .metabrowser-kpress-host .kpress-prose > h1:first-child {
   margin-block-start: 0;
 }
@@ -6997,6 +7028,7 @@ a.tab-btn {
   ) {
   margin-block-start: 0.5rem;
 }
+/* standalone:end */
 /* Nested prose containers (`blockquote`, `li`, `details`) inside boxed `.chrome-prose`
    surfaces (PR/Issue comments, commits, release notes) trim outer margins on their
    first/last blocks so tables or code blocks inside them never double-stack vertical air
@@ -7094,16 +7126,185 @@ a.tab-btn {
    a wide-band fade-in animation so it matches sibling companion rails on
    Overview, Pull Requests, and Issues across resizes and nav toggles. KPress's
    narrow overlay drawer stays bordered and retains its scrollbar for definition. */
+/* standalone:start */
 @container kpress-doc (width >= 70rem) {
+  .kpress-page-main .kpress-toc,
   .metabrowser-kpress-host .kpress-toc {
     border: none;
     scrollbar-width: none;
     transition-property: none;
   }
+  .kpress-page-main .kpress-toc::-webkit-scrollbar,
   .metabrowser-kpress-host .kpress-toc::-webkit-scrollbar {
     display: none;
   }
 }
+
+/* ── Shared content & document-browser primitives ───────────────
+   Reusable structures built strictly from Metabrowser's own tokens so
+   both static documentation sites and future in-app home/guide surfaces
+   share identical geometry, borders, and active-row semantics. */
+.mb-command-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid var(--code-border);
+  border-radius: var(--radius-document);
+  background: var(--code-bg);
+  padding: 8px 12px;
+  font-size: var(--body-font-size);
+}
+.mb-command-bar code {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  overflow-wrap: anywhere;
+  -webkit-user-select: all;
+  user-select: all;
+}
+
+.mb-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.mb-card {
+  background: var(--bg);
+  border: var(--kpress-card-border, var(--panel-border));
+  border-radius: var(--radius-document);
+  box-shadow: var(--kpress-card-shadow, var(--shadow-sm));
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.mb-link-card,
+:is(.kpress .kpress-prose, :root) a.mb-link-card {
+  text-decoration: none;
+  color: inherit;
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast);
+}
+.mb-link-card:hover,
+:is(.kpress .kpress-prose, :root) a.mb-link-card:hover {
+  border-color: var(--viz-border-strong);
+  background: var(--sidebar-bg);
+  text-decoration: none;
+}
+.mb-link-card .mb-card-title {
+  color: var(--text);
+  transition: color var(--transition-fast);
+}
+.mb-link-card:hover .mb-card-title {
+  color: var(--link);
+}
+.mb-link-card:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.mb-card-title {
+  margin: 0;
+  font-size: var(--document-body-font-size);
+  font-weight: var(--weight-bold);
+  color: var(--text);
+  line-height: 1.35;
+}
+.mb-card-body {
+  margin: 0;
+  font-size: var(--document-body-font-size);
+  color: var(--text);
+  line-height: 1.55;
+}
+
+.mb-doc-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+}
+.mb-doc-sidebar {
+  width: 248px;
+  flex-shrink: 0;
+  background: var(--bg);
+  color: var(--muted);
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 2rem 0.7rem 2.5rem 1.2rem;
+  font-family: var(--font-sans);
+  font-size: var(--nav-font-size);
+  font-variant-numeric: var(--tabular-numerals);
+  line-height: 1.3;
+}
+.mb-doc-sidebar::-webkit-scrollbar {
+  display: none;
+}
+.mb-doc-nav-group {
+  margin-bottom: 1.35rem;
+}
+.mb-doc-nav-title {
+  padding: 0.2rem 0 0.3rem 0.75rem;
+  margin-bottom: 0.45rem;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--label-font-size);
+  font-weight: var(--label-font-weight);
+  text-transform: var(--label-text-transform);
+  letter-spacing: var(--label-letter-spacing);
+  line-height: 1.2;
+  color: var(--label-color);
+}
+.mb-doc-nav-item {
+  display: block;
+  padding: 0.24rem 0.5rem 0.24rem 0.75rem;
+  border-left: 2px solid transparent;
+  color: inherit;
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.007em;
+  text-decoration: none;
+  transition:
+    background var(--transition-fast),
+    color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+.mb-doc-nav-item:hover {
+  background: var(--hover-bg);
+  color: var(--text);
+  text-decoration: none;
+}
+.mb-doc-nav-item.active {
+  background: var(--highlight-bg);
+  border-left-color: var(--highlight-bar);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+.mb-doc-nav-item:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+.mb-doc-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--bg);
+}
+
+/* The CONTENTS title joins the app's single label tier (size arrives
+   via the overridden --kpress-caps-label-size): same weight, color, and
+   tracking as tabs, DIAGNOSTICS, FRONTMATTER, and table headers,
+   instead of KPress's medium-weight, tighter-tracked caps. */
+.kpress-page-main .kpress-toc-title,
+.metabrowser-kpress-host .kpress-toc-title {
+  color: var(--label-color);
+  font-weight: var(--label-font-weight);
+  letter-spacing: var(--label-letter-spacing);
+  text-transform: var(--label-text-transform);
+  font-variant-caps: normal;
+}
+/* standalone:end */
 
 /* KPress's document.css and components.css load on demand after this sheet and
    set `scrollbar-width: thin` on code blocks, tables, math, diagrams, tabs, and
@@ -7132,18 +7333,6 @@ a.tab-btn {
     scrollbar-width: auto;
     scrollbar-color: auto;
   }
-}
-
-/* The CONTENTS title joins the app's single label tier (size arrives
-   via the overridden --kpress-caps-label-size): same weight, color, and
-   tracking as tabs, DIAGNOSTICS, FRONTMATTER, and table headers,
-   instead of KPress's medium-weight, tighter-tracked caps. */
-.metabrowser-kpress-host .kpress-toc-title {
-  color: var(--label-color);
-  font-weight: var(--label-font-weight);
-  letter-spacing: var(--label-letter-spacing);
-  text-transform: var(--label-text-transform);
-  font-variant-caps: normal;
 }
 
 /* Disclosure controls use the same label system as unselected tabs. */
@@ -7765,6 +7954,7 @@ pre.metabrowser-source-lines.source-excerpt > code {
    tooltips keep <pre> blocks at --chrome-code-block-scale (0.86x of 15px =
    12.90), matching 12px Diff/Source blocks (0.92x of 14px = 12.88) within
    0.02px on commit pages (Chrome 159, 2026-12-28). */
+/* standalone:start */
 :root {
   --inline-code-scale: 0.95;
   --inline-code-font-size: calc(1em * var(--inline-code-scale));
@@ -7922,6 +8112,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   overflow-x: auto;
   padding: 0.45rem 0.5rem;
 }
+/* standalone:end */
 
 /* A KPress document carries md-body as well as the host class. Scope the
    fallback away from those documents so KPress owns the code block chrome. */

@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import Any, Final, cast
 
 from metabrowser.builtin_plugins.sqlite import reader
@@ -228,20 +228,12 @@ def _held(declared: str, kind: FieldType) -> frozenset[str]:
 
 
 class SqliteSource:
-    """One database's tables, through reader processes.
+    """One database's tables, through reader processes."""
 
-    The database is the file *handle* names, unless *opener* finds it: the fsqlite
-    plugin's store reads the snapshot its ``current`` names this way, under the store's
-    generation. An opener raises ``OSError`` for a file that is gone,
-    :class:`~metabrowser.sqlite_access.SqliteAccessError` for one a reader refused, or a
-    :class:`TableSourceError` of its own.
-    """
-
-    def __init__(self, handle: TableHandle, opener: Callable[[], Database] | None = None) -> None:
+    def __init__(self, handle: TableHandle) -> None:
         self._handle = handle
         self._subject = subject_key()
         self._database: Database | None = None
-        self._opener = opener
 
     # ── The database ──
 
@@ -250,9 +242,7 @@ class SqliteSource:
             return self._database
         handle = self._handle
         try:
-            if self._opener is not None:
-                self._database = self._opener()
-            elif handle.local_path is not None:
+            if handle.local_path is not None:
                 self._database = served_database(handle.local_path, self._subject)
             else:
                 if handle.ref.stored_size is not None and handle.ref.stored_size > BLOB_MAX_BYTES:

@@ -2,8 +2,8 @@
 
 **Status:** Built: manifest discovery from three sources, declared dependencies between
 plugins, declarative kind classification, the SDK version gate, Python data hooks, JSONL
-adapters, table sources served by the `table` plugin’s routes, and four container kinds
-(directories, patch files, SQLite databases, and fSQLite stores).
+adapters, table sources served by the `table` plugin’s routes, and three container kinds
+(directories, patch files, and SQLite databases).
 Planned: editing through plugins
 ([trusted-local editing plan](../specs/paused/plan-2026-07-16-trusted-local-file-editing.md)).
 Proposed, with no plan yet: archive containers and re-rooting the tree at a container.
@@ -307,10 +307,6 @@ The SQLite source (`builtin_plugins/sqlite/source.py`) answers through reader pr
 ([Tabular Data Browsing and Live SQLite](../specs/done/plan-2026-11-19-tabular-data-and-live-sqlite.md),
 The SQLite Source); `tests/test_sqlite_tables.py` checks it, and
 `tests/golden/cli-api-sqlite-tables.tryscript.md` pins its answers.
-The fsqlite store’s source (`builtin_plugins/fsqlite/source.py`) is that source with an
-opener: its file is the store’s marker, and the database it reads is the snapshot the
-store’s `current` names, under the store’s generation; `tests/test_fsqlite_store.py`
-checks it, and `tests/golden/cli-api-fsqlite.tryscript.md` pins its answers.
 The SoftSchema folder source (`builtin_plugins/softschema/source.py`) layers on top of
 the same `table/*` routes via an async `directory_offer` (`DirectoryRef`) and a
 normalized SQLite v4 cache opened through `LOCAL_SQLITE_POOL`
@@ -427,7 +423,6 @@ usually answered by what a directory already does.
 | Directory | Files and folders | Folder Overview | The file’s views | Built |
 | Patch or diff file | One entry per changed path | The whole change set | That path’s diff | Built |
 | SQLite database | Its tables, views, and virtual tables, at `<database>/<segment>` | An overview of its tables | That table, drawn by the table plugin | Built |
-| fSQLite store (`fsqlite.json`) | The tables of the snapshot its `current` pointer names, at `<marker>/<segment>` | An overview of its tables | That table, drawn by the table plugin | Built |
 | Commit, `/commit/<rev>` | The commit’s changed files | The commit’s diff | That file’s diff | The child route parses; the panel restores the commit, not the file |
 | Archive, such as `.zip` | The archive’s members | A listing or summary | The member’s own views | Proposed; no plan yet |
 

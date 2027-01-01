@@ -39,6 +39,28 @@ NODE_MODULES_STAMP := node_modules/.package-lock.json
 
 default: install format lint test
 
+WEBSITE_MASTERS ?= attic/gui-demo
+WEBSITE_CAPTURES ?= attic/gui-demo/website/captures
+WEBSITE_POSTERS ?= attic/gui-demo/website/posters
+WEBSITE_EDITOR = $(UV_RUN) python -m website.film --masters "$(WEBSITE_MASTERS)" --captures "$(WEBSITE_CAPTURES)"
+
+.PHONY: website website-capture website-media-check website-media website-posters
+website:
+	$(UV_RUN) python -m website.build $(if $(WEBSITE_MEDIA),--media "$(WEBSITE_MEDIA)") $(if $(WEBSITE_OUTPUT),--output "$(WEBSITE_OUTPUT)")
+
+website-capture:
+	node explorations/gui-demo/website/capture.mjs "$(SCENE)" "$(or $(PORT),--corpus)" "$(WEBSITE_CAPTURES)/$(SCENE)"
+
+website-media-check:
+	$(WEBSITE_EDITOR) --check
+
+website-media:
+	$(WEBSITE_EDITOR) --output "$(or $(WEBSITE_MEDIA),website/media)"
+	$(MAKE) website
+
+website-posters:
+	$(WEBSITE_EDITOR) --posters-only --output "$(WEBSITE_POSTERS)" $(if $(FILM),"$(FILM)")
+
 install:
 	# --locked also asserts uv.lock matches pyproject.toml and uv.toml, so a
 	# stale or locally contaminated lock fails here instead of shipping.
@@ -85,10 +107,10 @@ lint:
 
 format:
 	$(MAKE) format-markdown
-	$(UV_RUN) ruff format src tests devtools explorations
+	$(UV_RUN) ruff format src tests devtools explorations website
 	npx --no-install biome format --write \
 		apps/macos/webkit-gate src/metabrowser/static src/metabrowser/builtin_plugins tests/dom \
-		explorations \
+		explorations website \
 		biome.json package.json tsconfig.json tsconfig.legacy.json
 
 format-markdown:
@@ -410,8 +432,6 @@ GOLDEN_RECORDERS := \
 	tests/test_key_reveal_session.py \
 	tests/test_event_log_view_session.py \
 	tests/test_table_view_session.py \
-	tests/test_fsqlite_info_session.py \
-	tests/test_fsqlite_tables_session.py \
 	tests/test_sqlite_info_session.py \
 	tests/test_sqlite_tables_session.py \
 	tests/test_diff_view_file_session.py \
