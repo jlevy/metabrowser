@@ -217,6 +217,96 @@ source = "Sources/ShellCore/Setup/FontWarmup.swift"
 note = "Warms unmodified bundled fontsets in the background when online and outside Low Data Mode. Only the exit status is observed. Manual offline mode disables the command."
 
 [[command]]
+id = "updates"
+argv = ["updates", "--json", "--app-version", "{app_version}", "--app-min-cli", "{app_min_cli}"]
+source = "Sources/ShellCore/Setup/UpdateCheck.swift"
+json = [
+    "schema_version",
+    "status",
+    "remote_status",
+    "checked_at",
+    "cli.installed",
+    "cli.app_minimum",
+    "cli.latest",
+    "cli.behind_app_minimum",
+    "cli.update_available",
+    "cli.update_command",
+    "app.installed",
+    "app.cli_minimum",
+    "app.latest",
+    "app.latest_minimum_cli",
+    "app.behind_cli_minimum",
+    "app.update_available",
+    "app.download_url",
+    "app.release_url",
+    "app.website_url",
+    "recommendations[].id",
+    "recommendations[].priority",
+    "recommendations[].severity",
+    "recommendations[].title",
+    "recommendations[].summary",
+    "recommendations[].action",
+    "recommendations[].command",
+    "recommendations[].url",
+    "remote_errors[]",
+]
+shown = [
+    "cli.installed",
+    "cli.update_command",
+    "recommendations[].title",
+    "recommendations[].summary",
+    "recommendations[].action",
+    "recommendations[].command",
+    "recommendations[].url",
+]
+note = "Settings > Updates and the background startup Welcome check evaluate local CLI/app compatibility and cached remote release metadata."
+
+[[command]]
+id = "updates-refresh"
+argv = ["updates", "--json", "--refresh", "--app-version", "{app_version}", "--app-min-cli", "{app_min_cli}"]
+source = "Sources/ShellCore/Setup/UpdateCheck.swift"
+json = [
+    "schema_version",
+    "status",
+    "remote_status",
+    "checked_at",
+    "cli.installed",
+    "cli.app_minimum",
+    "cli.latest",
+    "cli.behind_app_minimum",
+    "cli.update_available",
+    "cli.update_command",
+    "app.installed",
+    "app.cli_minimum",
+    "app.latest",
+    "app.latest_minimum_cli",
+    "app.behind_cli_minimum",
+    "app.update_available",
+    "app.download_url",
+    "app.release_url",
+    "app.website_url",
+    "recommendations[].id",
+    "recommendations[].priority",
+    "recommendations[].severity",
+    "recommendations[].title",
+    "recommendations[].summary",
+    "recommendations[].action",
+    "recommendations[].command",
+    "recommendations[].url",
+    "remote_errors[]",
+]
+shown = [
+    "cli.installed",
+    "cli.update_command",
+    "recommendations[].title",
+    "recommendations[].summary",
+    "recommendations[].action",
+    "recommendations[].command",
+    "recommendations[].url",
+]
+note = "Metabrowser > Check for Updates… and Check Again bypass the 1-hour cache to refresh remote release checks."
+
+[[command]]
 id = "acquire"
 argv = ["fetch", "{url}"]
 source = "Sources/ShellCore/Folders/GitHubFailure.swift"
@@ -620,6 +710,7 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 "Sources/ShellCore/Folders/RepositoryCache.swift" = { sites = 1, runs = ["cache-sources", "cache-sources-future-format"] }
 "Sources/ShellCore/Setup/DoctorReport.swift" = { sites = 1, runs = ["doctor"] }
 "Sources/ShellCore/Setup/FontWarmup.swift" = { sites = 1, runs = ["font-pull-all"] }
+"Sources/ShellCore/Setup/UpdateCheck.swift" = { sites = 1, runs = ["updates", "updates-refresh"] }
 
 # In a file that reads one of the contract's answers, every key it names in a subscript
 # or as a coding key's raw value is one the answer's entry declares. A subscript of
@@ -633,6 +724,8 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 "Sources/ShellCore/Folders/FolderIdentity.swift" = ["identity"]
 "Sources/ShellCore/Folders/SourceLink.swift" = ["source-link", "source-status"]
 "Sources/ShellCore/Setup/DoctorReport.swift" = ["doctor"]
+"Sources/ShellCore/Setup/UpdateCheck.swift" = ["updates", "updates-refresh"]
+"Sources/ShellCore/Setup/ReleasesManifest.swift" = ["own: fetches https://metabrowser.dev/releases.json when no metab CLI is installed"]
 "Sources/ShellCore/Folders/SavedSession.swift" = ["own: the app's saved session"]
 "Sources/ShellCore/Runtime/Runtime.swift" = ["own: the runtime the app last settled on"]
 "Sources/ShellCore/Supervision/StickyPortStore.swift" = ["own: the app's persisted sticky loopback port map per root key"]
@@ -646,6 +739,7 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 "Sources/Metabrowser/FolderPage.swift" = ["own: the page a window loads, which the web view requests"]
 "Sources/Metabrowser/WebPane.swift" = ["own: a known site's pages, such as github.com's, in the web pane"]
 "Sources/ShellCore/Web/OpenFileDownloads.swift" = ["open-file-link", "raw-media-type"]
+"Sources/ShellCore/Setup/ReleasesManifest.swift" = ["own: fetches https://metabrowser.dev/releases.json when no metab CLI is installed"]
 
 [files.script]
 "Sources/Metabrowser/FolderPage.swift" = ["navigation-history", "open-event-log"]

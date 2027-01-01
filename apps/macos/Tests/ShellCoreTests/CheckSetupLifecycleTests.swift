@@ -90,7 +90,7 @@ import Testing
         let view = CheckSetupView(model: fixture.model, runtime: runtime, actions: .init(refresh: {}), openSetup: {})
         let text = try #require(view.reportText)
         #expect(text.contains(fixture.app.name))
-        #expect(text.contains("/opt/tab\u{FFFD}metab — invalid\u{FFFD}version\n/opt/metab — not found"))
+        #expect(text.contains("/opt/tab\u{FFFD}metab: invalid\u{FFFD}version\n/opt/metab: not found"))
         #expect(text.contains("Runtime notice: Rejected /opt/tab\u{FFFD}metab"))
         #expect(!text.contains("\t"))
         #expect(!text.contains("\u{202E}"))
