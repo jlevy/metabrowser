@@ -9,18 +9,22 @@ MEDIA_DIR="${WEBSITE_MEDIA:-website/media}"
 
 mkdir -p "$CACHE_DIR" "$OUT_DIR/assets"
 
-# 1. Restore previously published hashed assets before running the build.
-if [ -d "$CACHE_DIR" ]; then
-  cp -a "$CACHE_DIR"/. "$OUT_DIR/assets/" 2>/dev/null || true
+# 1. Age out obsolete assets (>30 days since last build) and empty dirs before restoring.
+find "$CACHE_DIR" -type f -mtime +30 -delete
+find "$CACHE_DIR" -mindepth 1 -type d -empty -delete
+
+# 2. Restore previously published hashed assets before running the build.
+if [ -n "$(ls -A "$CACHE_DIR")" ]; then
+  cp -a "$CACHE_DIR"/. "$OUT_DIR/assets/"
 fi
 
-# 2. Build the site while retaining previously published hashed assets alongside new ones.
-uv --config-file uv.toml run --frozen --no-sync python -m website.build \
-  --output "$OUT_DIR" \
-  --media "$MEDIA_DIR" \
-  --retain-previous
+# 3. Build the site while retaining previously published hashed assets alongside new ones.
+BUILD_ARGS=(--output "$OUT_DIR" --retain-previous)
+if [ -n "$MEDIA_DIR" ] && [ -d "$MEDIA_DIR" ]; then
+  BUILD_ARGS+=(--media "$MEDIA_DIR")
+fi
+uv --config-file uv.toml run --frozen --no-sync python -m website.build "${BUILD_ARGS[@]}"
 
-# 3. Refresh the persistent Render build cache without preserving old mtimes so freshly
-#    published assets stay alive and unreferenced assets age out after 30 days.
-cp -R "$OUT_DIR/assets"/. "$CACHE_DIR/"
-find "$CACHE_DIR" -type f -mtime +30 -delete
+# 4. Preserve mtimes when updating the persistent Render cache so freshly emitted files
+#    carry now while untouched historical assets keep their original age and expire at 30d.
+cp -a "$OUT_DIR/assets"/. "$CACHE_DIR/"

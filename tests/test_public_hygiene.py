@@ -124,6 +124,7 @@ def test_render_credentials_and_internal_ids_are_rejected() -> None:
     svc = "srv-" + "c1234567890abcdef123"
     hook = "https://api.render." + "com/deploy/srv-abc?key=secret"
     live_url = "https://my-private-svc." + "onrender.com/"
+    bare_host = "my-private-svc." + "onrender.com"
 
     assert find_hygiene_findings("render.yaml", key) == ["render.yaml:1: Render API key"]
     assert find_hygiene_findings("website/README.md", svc) == [
@@ -135,9 +136,14 @@ def test_render_credentials_and_internal_ids_are_rejected() -> None:
     assert find_hygiene_findings("website/README.md", live_url) == [
         "website/README.md:1: hardcoded Render service URL"
     ]
+    assert find_hygiene_findings("website/README.md", bare_host) == [
+        "website/README.md:1: hardcoded Render service URL"
+    ]
     # Generic documentation placeholders remain allowed.
     assert find_hygiene_findings("website/README.md", "render deploys list srv-xxx") == []
     assert find_hygiene_findings("website/README.md", "https://<service>.onrender.com") == []
+    assert find_hygiene_findings("website/README.md", "<service>-<pr-id>.onrender.com") == []
+    assert find_hygiene_findings("website/README.md", "*.onrender.com and .onrender.com") == []
 
 
 def test_public_hygiene_marker_fixtures_are_explicitly_excluded() -> None:

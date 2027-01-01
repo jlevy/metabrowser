@@ -599,3 +599,43 @@ def test_root_render_blueprint_declares_static_headers_domains_and_zero_secrets(
     assert headers[("/*", "X-Frame-Options")] == "SAMEORIGIN"
     assert "max-age=31536000" in headers[("/*", "Strict-Transport-Security")]
     assert headers[("/docs/*.md", "X-Robots-Tag")] == "noindex"
+
+
+def test_render_asset_cache_prunes_stale_assets_and_preserves_recent_ones(
+    tmp_path: Path,
+) -> None:
+    import os
+    import subprocess
+    import time
+
+    cache_home = tmp_path / "xdg-cache"
+    cache_assets = cache_home / "metabrowser-website-assets"
+    cache_assets.mkdir(parents=True)
+    stale = cache_assets / "site-00000000000000000001.css"
+    recent = cache_assets / "site-00000000000000000002.css"
+    stale.write_bytes(b"stale")
+    recent.write_bytes(b"recent")
+    old_mtime = time.time() - 32 * 86400
+    recent_mtime = time.time() - 5 * 86400
+    os.utime(stale, (old_mtime, old_mtime))
+    os.utime(recent, (recent_mtime, recent_mtime))
+
+    out = tmp_path / "dist"
+    env = {
+        **os.environ,
+        "XDG_CACHE_HOME": str(cache_home),
+        "WEBSITE_OUTPUT": str(out),
+        "WEBSITE_MEDIA": "",
+    }
+    subprocess.run(
+        ["bash", str(build.SITE / "render-asset-cache.sh")],
+        cwd=build.ROOT,
+        env=env,
+        check=True,
+    )
+    assert not stale.exists()
+    assert not (out / "assets" / stale.name).exists()
+    assert recent.is_file()
+    assert (out / "assets" / recent.name).is_file()
+    # Preserving mtime keeps untouched recent assets aging toward the 30-day window.
+    assert abs(recent.stat().st_mtime - recent_mtime) < 2.0

@@ -25,7 +25,7 @@ services:
         - website/**
         - README.md
         - docs/**
-        - images/metabrowser-icon.png
+        - images/**
         - src/metabrowser/**
         - pyproject.toml
         - uv.lock

@@ -137,7 +137,7 @@ def _download_verified(url: str, dest: Path, expected_size: int, expected_sha256
                 f"SHA-256 mismatch for {dest.name}: expected {expected_sha256}, got {actual_sha}"
             )
         tmp_path.replace(dest)
-    except Exception:
+    except BaseException:
         tmp_path.unlink(missing_ok=True)
         raise
 

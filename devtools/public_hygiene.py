@@ -80,7 +80,10 @@ BANNED_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     (
         "hardcoded Render service URL",
-        re.compile(r"https?://(?!<)[a-z0-9][a-z0-9.-]*\.onrender\.com\b", re.IGNORECASE),
+        re.compile(
+            r"(?<![A-Za-z0-9.<>*_-])[a-z0-9][a-z0-9.-]*\.onrender\.com\b",
+            re.IGNORECASE,
+        ),
     ),
     (
         "dangling legacy documentation name",
