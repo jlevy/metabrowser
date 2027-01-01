@@ -7207,15 +7207,15 @@ a.tab-btn {
 }
 .mb-card-title {
   margin: 0;
-  font-size: var(--body-font-size);
+  font-size: var(--document-body-font-size);
   font-weight: var(--weight-bold);
   color: var(--text);
   line-height: 1.35;
 }
 .mb-card-body {
   margin: 0;
-  font-size: var(--body-font-size);
-  color: var(--muted);
+  font-size: var(--document-body-font-size);
+  color: var(--text);
   line-height: 1.55;
 }
 

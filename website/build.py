@@ -170,6 +170,8 @@ def _render_home_sections(
     feature_cards: list[str] = []
     for item in features:
         body_html = _render_inline_markdown(item["body"])
+        if "<a " in body_html:
+            raise ValueError(f"Feature card body cannot contain nested links: {item['title']}")
         feature_cards.append(
             f'<a class="mb-card mb-link-card" href="{escape(item["href"])}">'
             f'<span class="mb-card-title">{escape(item["title"])}</span>'

@@ -61,6 +61,7 @@
     /** @param {boolean} open */
     const setMenuOpen = (open) => {
       settingsControl.setAttribute("aria-expanded", String(open));
+      settingsBtn.setAttribute("aria-expanded", String(open));
       settingsMenu.hidden = !open;
       if (open) {
         positionMenu();

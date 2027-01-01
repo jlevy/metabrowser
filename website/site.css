@@ -292,7 +292,7 @@ body.mb-home-body .kpress-site-footer {
 
 .mb-start-cell {
   padding: 20px 24px;
-  gap: 12px;
+  gap: 14px;
 }
 
 .mb-start-head {
@@ -305,7 +305,7 @@ body.mb-home-body .kpress-site-footer {
 
 .mb-start-title {
   margin: 0;
-  font-size: var(--body-font-size);
+  font-size: var(--document-body-font-size);
   font-weight: var(--weight-bold);
   line-height: 1.35;
   color: var(--text);
@@ -315,7 +315,13 @@ body.mb-home-body .kpress-site-footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 12px;
+  margin: auto 0;
+}
+
+.mb-start-cli .mb-command-bar {
+  margin: auto 0;
 }
 
 /* High-contrast primary CTA using Metabrowser's exact single blue accent. */
@@ -336,16 +342,16 @@ body.mb-home-body .kpress-site-footer {
 }
 
 .mb-start-meta {
-  color: var(--muted);
-  font-size: var(--nav-font-size);
+  color: var(--text);
+  font-size: var(--body-font-size);
 }
 
 .mb-start-note,
 .mac-guide {
   margin: 0;
-  color: var(--muted);
-  font-size: var(--nav-font-size);
-  line-height: 1.45;
+  color: var(--text);
+  font-size: var(--document-body-font-size);
+  line-height: 1.55;
 }
 
 .mb-start-meta a,
@@ -465,8 +471,8 @@ body.mb-home-body .kpress-site-footer {
 }
 
 .mb-showcase-foot .caption {
-  color: var(--muted);
-  font-size: var(--body-font-size);
+  color: var(--text);
+  font-size: var(--document-body-font-size);
   margin: 0;
 }
 
@@ -529,8 +535,8 @@ html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
   max-width: 64ch;
   text-align: center;
   text-wrap: balance;
-  color: var(--muted);
-  font-size: var(--body-font-size);
+  color: var(--text);
+  font-size: var(--document-body-font-size);
   line-height: 1.55;
 }
 
@@ -561,9 +567,9 @@ html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
   max-width: 62ch;
   margin: 0 auto 48px;
   text-align: center;
-  color: var(--muted);
-  font-size: var(--body-font-size);
-  line-height: 1.6;
+  color: var(--text);
+  font-size: var(--document-body-font-size);
+  line-height: 1.65;
 }
 
 .mb-home-page .mb-colophon > p {
@@ -627,5 +633,22 @@ html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
   .actions {
     margin-left: 0;
     gap: 10px;
+  }
+}
+
+@media print {
+  body.kpress-frame,
+  .mb-doc-shell,
+  .kpress-page-main,
+  .mb-doc-pane {
+    display: block;
+    height: auto;
+    overflow: visible;
+  }
+  .mb-site-header,
+  .mb-doc-sidebar,
+  .mb-doc-backdrop,
+  #settings-menu {
+    display: none;
   }
 }
