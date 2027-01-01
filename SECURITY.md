@@ -30,6 +30,8 @@ Metabrowser has no authentication or tenant isolation: anyone who can reach the 
 can read every file beneath the served root.
 It binds to `127.0.0.1` by default; bind another interface only inside a trusted private
 network, never on the public internet.
+Metabrowser is provided “as is”, without warranty of any kind; see [LICENSE](LICENSE)
+(Sections 15–16).
 
 Within that boundary, Metabrowser keeps file access beneath the served root, keeps
 browsed content from running with the application’s privilege, and serves any Git source

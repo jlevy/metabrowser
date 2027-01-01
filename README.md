@@ -161,6 +161,7 @@ See [Contributing](CONTRIBUTING.md) and [Development](docs/dev-workflow.md).
 
 AGPL-3.0-or-later; see [LICENSE](LICENSE). [NOTICE.md](NOTICE.md) lists vendored
 components and their licenses.
+Provided “as is”, without warranty of any kind.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.
