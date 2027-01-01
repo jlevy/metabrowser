@@ -3,9 +3,9 @@ type: is
 id: is-01mb5f3zghtpbhrdvdz94vtpkc
 title: Metabrowser website and quick start at metabrowser.dev
 kind: epic
-status: in_progress
+status: closed
 priority: 2
-version: 17
+version: 18
 spec_path: docs/project/specs/active/plan-2026-12-30-metabrowser-website.md
 refs:
   - kind: pr
@@ -30,9 +30,14 @@ child_order_hints:
   - is-01mb7dvc5nwxav9ckzsh3qw2p1
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-31T07:13:06.576Z
-updated_at: 2027-01-01T01:29:24.916Z
+updated_at: 2027-01-01T10:43:39.203Z
 started_at: 2026-12-31T07:13:34.425Z
+closed_at: 2027-01-01T10:43:39.203Z
+close_reason: "Verified live https://metabrowser.dev and https://www.metabrowser.dev (Google Trust Services TLS, 301 www->apex, immutable /assets/*, 206 MP4 byte ranges, noindex /docs/*.md) and linked https://metabrowser.dev in README.md via PR #1403."
+resolution: null
+duplicate_of: null
 extensions:
   linear:
     id: c26dc898-763b-4a32-9a29-5cffa03e7823
