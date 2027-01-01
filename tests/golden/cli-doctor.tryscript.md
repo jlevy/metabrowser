@@ -8,6 +8,7 @@ path:
 env:
   TERM: "dumb"
   TZ: "UTC"
+  HOME: "/tmp/metabrowser-doctor-golden-never-created/home"
   METABROWSER_PLUGINS_DIRS: ""
   METABROWSER_LOG_LEVEL: "WARNING"
   METABROWSER_OPEN_IN: "browser"

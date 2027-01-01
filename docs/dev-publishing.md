@@ -282,36 +282,71 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
      --from "metabrowser==$release_version" metabrowser --help
    ```
 
-3. Verify a fresh, project-local installation of the public Agent Skill.
-   Review and record an exact `skills` installer version under the
-   [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md).
-   Export the skill directly from the approved `RELEASE_COMMIT` before invoking the
-   installer. This keeps the source pin independent of the installer’s GitHub ref
-   handling.
-
-   Install the exact Skill installer in a fresh npm prefix.
-   Use the repository’s npm configuration and an exact UTC cutoff so the installer and
-   its dependencies clear the cool-off down to the second.
-   Run the installed binary by its path to keep this check independent of global tools
-   and cached `npx` installs.
+3. Verify a fresh, project-local installation of the bundled Agent Skill from the exact
+   published wheel in a disposable directory.
+   Export `skills/metabrowser/` from the approved `RELEASE_COMMIT` so the byte
+   comparison is independent of the working tree:
 
    ```shell
-   SKILLS_INSTALLER_VERSION='<reviewed-exact-version>'
-   release_npmrc="$PWD/.npmrc"
-   skills_cutoff="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')"
+   release_uv_toml="$PWD/uv.toml"
    skill_check_dir="$(mktemp -d)"
-   mkdir -p "$skill_check_dir/source" "$skill_check_dir/project" \
-     "$skill_check_dir/installer"
-   (
-     cd "$skill_check_dir/installer" || exit 1
-     NPM_CONFIG_BEFORE="$skills_cutoff" npm --userconfig "$release_npmrc" \
-       install "skills@$SKILLS_INSTALLER_VERSION"
-   ) || exit 1
+   mkdir -p "$skill_check_dir/source" "$skill_check_dir/home" "$skill_check_dir/project"
    git archive --format=tar --output="$skill_check_dir/skill.tar" \
      "$RELEASE_COMMIT" skills/metabrowser
    tar -xf "$skill_check_dir/skill.tar" -C "$skill_check_dir/source"
    (
      cd "$skill_check_dir/project" || exit 1
+     HOME="$skill_check_dir/home" uv --config-file "$release_uv_toml" tool run \
+       --refresh-package metabrowser \
+       --exclude-newer-package "metabrowser=$release_bound" \
+       --from "metabrowser==$release_version" \
+       metab skill install --project --json
+     cmp "$skill_check_dir/source/skills/metabrowser/SKILL.md" \
+       ".agents/skills/metabrowser/SKILL.md"
+     cmp "$skill_check_dir/source/skills/metabrowser/agents/openai.yaml" \
+       ".agents/skills/metabrowser/agents/openai.yaml"
+     HOME="$skill_check_dir/home" uv --config-file "$release_uv_toml" tool run \
+       --refresh-package metabrowser \
+       --exclude-newer-package "metabrowser=$release_bound" \
+       --from "metabrowser==$release_version" \
+       metab skill install --project --json
+     HOME="$skill_check_dir/home" uv --config-file "$release_uv_toml" tool run \
+       --refresh-package metabrowser \
+       --exclude-newer-package "metabrowser=$release_bound" \
+       --from "metabrowser==$release_version" \
+       metab skill status --json
+     HOME="$skill_check_dir/home" uv --config-file "$release_uv_toml" tool run \
+       --refresh-package metabrowser \
+       --exclude-newer-package "metabrowser=$release_bound" \
+       --from "metabrowser==$release_version" \
+       metab skill uninstall --project --json
+   )
+   ```
+
+   Confirm that the first install reports `"action": "installed"`, both `cmp` checks
+   succeed, the repeat install reports `"action": "unchanged"`, `status` reports
+   `"status": "current"`, and `uninstall` reports `"action": "uninstalled"`.
+
+   Also verify the fallback third-party `skills` installer path if you publish skill
+   updates for environments without a local `metab` executable.
+   Review and record an exact `skills` installer version under the
+   [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md), export the skill directly from
+   `RELEASE_COMMIT`, and install the exact Skill installer in a fresh npm prefix using
+   the repository’s npm configuration and an exact UTC cutoff so the installer and its
+   dependencies clear the cool-off down to the second:
+
+   ```shell
+   SKILLS_INSTALLER_VERSION='<reviewed-exact-version>'
+   release_npmrc="$PWD/.npmrc"
+   skills_cutoff="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')"
+   mkdir -p "$skill_check_dir/fallback-project" "$skill_check_dir/installer"
+   (
+     cd "$skill_check_dir/installer" || exit 1
+     NPM_CONFIG_BEFORE="$skills_cutoff" npm --userconfig "$release_npmrc" \
+       install "skills@$SKILLS_INSTALLER_VERSION"
+   ) || exit 1
+   (
+     cd "$skill_check_dir/fallback-project" || exit 1
      git init -q
      "$skill_check_dir/installer/node_modules/.bin/skills" add \
        "$skill_check_dir/source/skills/metabrowser" --skill metabrowser
@@ -328,7 +363,7 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
 
    Confirm that the installed skill retains the documented local-`metab` or
    `uvx metabrowser@latest` runner policy.
-   Record the installer version, source commit, installed path and comparison result as
+   Record the release version, source commit, installed paths, and comparison results as
    the fresh-install evidence.
 
 4. Run the installed skill’s local invocation with the published CLI. Check the version

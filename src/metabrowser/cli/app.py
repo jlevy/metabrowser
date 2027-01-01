@@ -1,6 +1,6 @@
 """The redesigned `metab` subcommand CLI application.
 
-Assembles all 18 top-level subcommands and resource groups under one unboxed, grouped,
+Assembles all 19 top-level subcommands and resource groups under one unboxed, grouped,
 `tbd`-style root command. Every subcommand is registered lazily via :class:`LazyCommandSpec`
 so `--version`, `--help`, and every single command only import the command module they
 need, avoiding Uvicorn, Starlette, and `server.py` on lightweight invocations.
@@ -32,7 +32,7 @@ from metabrowser.errors import CLIError
 COMMAND_GROUPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ("Viewing & Serving", ("open", "serve", "remote", "fetch")),
     ("Inspecting Data", ("show", "api", "walk", "diff")),
-    ("State & Extensions", ("config", "cache", "font", "recent", "plugins", "logs")),
+    ("State & Extensions", ("config", "cache", "font", "recent", "plugins", "logs", "skill")),
     ("Diagnostics & Docs", ("doctor", "check", "docs", "help")),
 )
 
@@ -106,6 +106,11 @@ LAZY_COMMANDS: Final[dict[str, LazyCommandSpec]] = {
         "metabrowser.cli.commands.logs_cmd",
         "build_logs_command",
         "Inspect or open Metabrowser's own event log.",
+    ),
+    "skill": LazyCommandSpec(
+        "metabrowser.cli.commands.skill_cmd",
+        "build_skill_command",
+        "Install, inspect, or remove the bundled agent skill.",
     ),
     "doctor": LazyCommandSpec(
         "metabrowser.cli.commands.doctor_cmd",
