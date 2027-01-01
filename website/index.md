@@ -53,8 +53,9 @@ colophon:
   - >-
     Built with 🤍 by [Josh](https://x.com/ojoshe) in San Francisco.
   - >-
-    Metabrowser is 100% agent-written, mostly with Neon, with review and earlier components by
-    Astra and Fable.
+    I’d love to hear if you find it useful or what you do with it.
+  - >-
+    Metabrowser is 100% agent-written with Neon, Astra, and Fable.
   - - Typography with [KPress](https://github.com/jlevy/kpress)
     - Codebase analysis with [fdu](https://github.com/jlevy/fdu)
     - Videos made by [vidtk](https://github.com/jlevy/vidtk)
@@ -62,8 +63,6 @@ colophon:
     - Agentic workflows and code quality from [tbd](https://github.com/jlevy/tbd)
     - Performance loops and tabular data with [SoftSchema](https://github.com/jlevy/softschema)
     - Documentation follows [Practical Prose](https://github.com/jlevy/practical-prose) guidelines
-  - >-
-    I’d love to hear if you find it useful or what you do with it.
   - >-
     Metabrowser is free to use under
     [AGPL-3.0-or-later](https://github.com/jlevy/metabrowser/blob/main/LICENSE) and is provided as

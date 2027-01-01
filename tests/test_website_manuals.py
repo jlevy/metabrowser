@@ -211,3 +211,115 @@ def test_only_public_screenshots_can_be_published(
         tree = parse_markdown(f"![Image]({target})", title="", trust_mode="sanitized")
         with pytest.raises(ValueError, match="image"):
             manuals.rewrite(tree, "docs/README.md", lambda *_: pytest.fail("published draft"))
+
+
+def test_rewrite_markdown_resolves_links_images_and_preserves_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def render_md(source: str, markdown: str, *, target_route: str | None = None) -> str:
+        return manuals.rewrite_markdown(
+            markdown,
+            source,
+            lambda *_: pytest.fail("unexpected image"),
+            target_route=target_route,
+        )
+
+    home = render_md(
+        "website/index.md",
+        "[Install](../docs/guide-installation.md#install-metab) and "
+        "[Quick Start](../README.md#quick-start)",
+    )
+    assert "[Install](docs/installation.md#install-metab)" in home
+    assert "[Quick Start](docs/quick-start.md)" in home
+
+    doc = render_md(
+        "docs/guide-installation.md",
+        """[Index](README.md?one=1&two=2#start-here)
+[Same page](#install-metab)
+[External](https://example.org/README.md)
+[Mail](mailto:docs@example.org)
+[Contributor guide](dev-workflow.md#python)
+[Source](../src/metabrowser/)
+[RefLink][idx]
+
+[idx]: README.md#manuals
+[^1]: README.md is prose, not a link definition.
+
+Inline `[Example](README.md)` stays untouched.
+
+```markdown
+[Fenced](README.md)
+```
+
+    [Indented](README.md)
+
+<div>
+[HtmlBlock](README.md)
+</div>
+""",
+    )
+    assert "[Index](index.md?one=1&two=2#start-here)" in doc
+    assert "[Same page](#install-metab)" in doc
+    assert "[External](https://example.org/README.md)" in doc
+    assert "[Mail](mailto:docs@example.org)" in doc
+    assert (
+        "[Contributor guide](https://github.com/jlevy/metabrowser/blob/main/docs/dev-workflow.md#python)"
+        in doc
+    )
+    assert "[Source](https://github.com/jlevy/metabrowser/tree/main/src/metabrowser)" in doc
+    assert "[idx]: index.md#manuals" in doc
+    assert "[^1]: README.md is prose, not a link definition." in doc
+    assert "Inline `[Example](README.md)` stays untouched." in doc
+    assert "```markdown\n[Fenced](README.md)\n```" in doc
+    assert "    [Indented](README.md)" in doc
+    assert "<div>\n[HtmlBlock](README.md)\n</div>" in doc
+
+    with pytest.raises(ValueError, match="Invalid link"):
+        render_md("docs/guide-installation.md", "[Escape](../../outside.md)")
+
+    # Screenshot rewriting and unapproved image rejection match HTML rewrite().
+    monkeypatch.setattr(manuals, "ROOT", tmp_path)
+    images = tmp_path / "images"
+    images.mkdir()
+    (images / "screenshot-commits.jpg").write_bytes(b"public")
+    private = images / "screenshot-draft.jpg"
+    private.write_bytes(b"draft")
+    (images / "screenshot-files.jpg").symlink_to(private)
+
+    rewritten_img = manuals.rewrite_markdown(
+        "![Commits](../images/screenshot-commits.jpg)",
+        "docs/README.md",
+        lambda name, data: (
+            "assets/commits-123.jpg"
+            if (name == "screenshot-commits.jpg" and data == b"public")
+            else pytest.fail("unexpected image")
+        ),
+    )
+    assert rewritten_img == "![Commits](../assets/commits-123.jpg)"
+
+    for bad_target in (
+        "../images/screenshot-draft.jpg",
+        "../images/screenshot-files.jpg",
+        "../../images/screenshot-commits.jpg",
+        "https://example.org/image.jpg",
+    ):
+        with pytest.raises(ValueError, match="Unapproved image"):
+            manuals.rewrite_markdown(
+                f"![Image]({bad_target})",
+                "docs/README.md",
+                lambda *_: pytest.fail("published draft"),
+            )
+
+
+def test_readme_intro_markdown_shares_single_source_with_html() -> None:
+    markdown = (
+        "# Metabrowser\n\n"
+        "First paragraph with [install](docs/guide-installation.md#install-metab).\n\n"
+        "Second paragraph mentioning `metab` and [concepts](docs/metabrowser-concepts.md).\n\n"
+        "## Quick Start\n\nLater paragraph.\n"
+    )
+    intro_md = manuals.readme_intro_markdown(markdown)
+    assert "[install](docs/installation.md#install-metab)" in intro_md
+    assert "[concepts](docs/concepts.md)" in intro_md
+    assert "`metab`" in intro_md
+    assert "Later paragraph" not in intro_md
