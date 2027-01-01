@@ -546,10 +546,11 @@ Rather than duplicating CLI documentation in the skill file, `SKILL.md` acts as 
 to `metab --help` and the offline manuals bundled with your installed CLI
 (`metab docs <topic>`). With the skill loaded, a coding agent can:
 
-- **Present pages in the Mac app or a browser:** open folders, files, diffs, commits,
-  and GitHub pull requests with `metab open`, serve specific URLs (headings, single PR
-  files, stack pages) with `metab serve --no-open`, and guide remote SSH tunnels with
-  `metab remote`.
+- **Present pages in the Mac app or a browser:** open local folders, local files, and
+  GitHub URLs (repositories, pull requests, issues, commits, or files and folders at a
+  ref) with `metab open`, serve addresses that `metab open` cannot name (headings, local
+  commits, single PR files, stack pages) with `metab serve --no-open`, and guide remote
+  SSH tunnels with `metab remote`.
 - **Inspect workspaces and structured data with CLI parity:** query any server route
   in-process (`metab api`), inspect rendered models (`metab show`), walk directory
   inventories (`metab walk`), compute diffs and patches (`metab diff`), and read live or

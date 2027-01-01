@@ -44,9 +44,11 @@ native app preview.
 
 With the skill installed, an agent can use Metabrowser across five workflows:
 
-- **Present pages in the Mac app or a browser:** open folders, files, diffs, commits,
-  and GitHub pull requests with `metab open`, serve specific addresses with
-  `metab serve`, or guide SSH tunnels with `metab remote`.
+- **Present pages in the Mac app or a browser:** open local folders, local files, and
+  GitHub URLs (repositories, pull requests, issues, commits, or files and folders at a
+  ref) with `metab open`, serve addresses that `metab open` cannot name (headings, local
+  commits, single PR files, stack pages) with `metab serve --no-open`, or guide SSH
+  tunnels with `metab remote`.
 - **Inspect workspace data without a browser:** query any view’s backing data in-process
   (`metab show`, `metab api`, `metab walk`, `metab diff`) and read live or finished
   agent session logs.
@@ -228,12 +230,14 @@ stack guide after this push.”
 
 The agent writes a `guided-review` block (or a `stack-review` block on the top layer of
 a native stack), pins it to the exact merge base and head commits, publishes it to the
-PR description with `gh`, and verifies every step and line range through
-`metab api '/api/plugin/github/guided-review?number=N' -C URL --json` before handing you
-the page. Instead of reading an unverified chat summary, you step through the agent’s
-rationale, open questions, and testing checklist directly alongside the real local diffs
-and rendered documents, with commit-pin checks flagging any step whose files changed
-since the guide was written.
+PR description with `gh`, and verifies the outline and every step and line range through
+`metab api '/api/plugin/github/guided-review?number=N&step=K' -C URL --json` (or
+`?stack=S&step=K` for a stack, omitting `&step=K` for step 1 plus the full outline)
+before handing you the page.
+Instead of reading an unverified chat summary, you step through the agent’s rationale,
+open questions, and testing checklist directly alongside the real local diffs and
+rendered documents, with commit-pin checks flagging any step whose files changed since
+the guide was written.
 See [Pull Request Workflows](agent-pull-request-workflows.md#write-a-guided-review) for
 the full authoring and refresh workflow.
 

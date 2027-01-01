@@ -67,9 +67,12 @@ history:
 - Editing or refreshing a guide requires no extra commit, leaves branches untouched, and
   triggers no CI run.
 - On GitHub.com, the block stays readable in plain text as a fenced YAML code block.
-- In Metabrowser, **Conversation** strips the raw block and displays a card linking to
-  **Guided Review**, while the PR’s default route (`/pull/<n>`) or the stack’s default
-  route (`/stack/<s>`) opens directly on the **Guided Review** tab (`R`).
+- In Metabrowser, **Conversation** strips readable guide blocks (an invalid block stays
+  visible in the description so its author can see what failed) and displays a card
+  linking to **Guided Review** for `guided-review`, or to the stack’s page
+  (`/stack/<s>`) for `stack-review`. The pull request’s default route (`/pull/<n>`) and
+  the stack’s default route (`/stack/<s>`) open directly on the **Guided Review** tab
+  (`R`).
 
 ## Guided Review
 
@@ -89,9 +92,11 @@ group’s note shows above its first step.
 The CLI exposes the exact same parsed guide, rendered notes, resolved references, and
 staleness details without a browser via `metab api` on
 `/api/plugin/github/guided-review` (with `?number=<n>` for a pull request or
-`?stack=<s>` for a stack, plus optional `&step=<k>`) and `metab show /stack/<s>`. See
-[Verifying and Refreshing a Guide](#verifying-and-refreshing-a-guide) for the exact
-commands.
+`?stack=<s>` for a stack, plus optional `&step=<k>`). See
+[Verifying and Refreshing a Guide](#verifying-and-refreshing-a-guide) and
+[A Stack’s Guide](#a-stacks-guide) for the exact commands.
+Separately, `metab show /stack/<s>` summarizes the stack envelope (state, members,
+comparison route, guide carrier, and default tab).
 
 ## Writing a Guide
 
