@@ -1366,7 +1366,7 @@ baseline, and wide panes open gradually up to an upper cap so content breathes a
 the navigation divider and window edge without compressing KPress’s docked-TOC band.
 The navigation column’s shared horizontal inset (`--pane-header-padding-x`) scales
 continuously on `.tree-pane > *` by the same construction, keeping `:root`’s baseline
-unchanged for main-pane consumers such as `.page-reading-column` and viewer toolbars.
+unchanged for main-pane viewer toolbars.
 All three tokens are registered `@property` lengths (`syntax: "<length>"`) so `cqi`
 resolves once on the pane’s direct children and inherits downward in resolved pixels
 through nested `inline-size` containers (`.folder-overview-host`, `.diff-markdown`,
@@ -1408,10 +1408,8 @@ at one width the reader sets in **characters**, through “Max text width” in 
 Metabrowser menu. Characters rather than a length because that is the decision a reader
 has: 45–75 is the classic range for a single column, and a browser pane is wide enough
 to sit above it. The default is `DOC_MAX_CHARS_DEFAULT` in `src/metabrowser/settings.py`
-(calibrated so the default `Public` fontset averages roughly 94 and caps near 98 wrapped
-characters across both documents and pull requests while wide document cards preserve
-KPress’s prior ~782 px silhouette), and a reader can choose a narrower or wider target
-in the same control.
+(with its measured fontset calibration recorded beside the constant), and a reader can
+choose a narrower or wider target in the same control.
 That adjustable target follows
 [WCAG 2.2 SC 1.4.8, Visual Presentation (Level AAA)](https://www.w3.org/WAI/WCAG22/Understanding/visual-presentation.html).
 
@@ -1442,11 +1440,11 @@ pane gutter) to repay `.page-card`’s exact border and inline padding under
 - **Narrow-sans fontsets (`KPress`, `Plex`, `Noto`, `Hanken`, `System`):**
   `--reading-column-measure` stays at `--doc-measure`, so boxed cards never shrink
   narrower than standalone documents.
-- **Compact card insets inside `.chrome-prose .kpress-prose`:** Blockquotes use
-  `margin-inline: 0.75rem 1rem` (reclaiming 48 px from KPress’s standalone-essay `4rem`
-  trailing pull-in) and lists use `margin-left: 1.4rem` (reclaiming 6.4 px per nesting
-  level from `1.8rem`), keeping nested prose readable inside padded cards without
-  altering standalone Markdown documents.
+- **Compact card insets inside `.chrome-prose .kpress-prose`:** Blockquotes reclaim
+  KPress’s wide standalone-essay trailing pull-in and lists use a tighter left indent
+  above the phone container breakpoint (while preserving KPress’s phone list indent in
+  narrow panes), defined beside `.chrome-prose .kpress-prose` in
+  `src/metabrowser/static/styles.css` without altering standalone Markdown documents.
 
 Markdown rebuilt from an untrusted source goes through
 `MetabrowserInertHtml.kpressProse`, which sets it in KPress’s prose element with the
