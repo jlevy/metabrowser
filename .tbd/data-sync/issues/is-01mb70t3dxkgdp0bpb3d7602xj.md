@@ -3,9 +3,9 @@ type: is
 id: is-01mb70t3dxkgdp0bpb3d7602xj
 title: Unify narrow scrollbars with smooth hover expansion and collapse
 kind: task
-status: in_progress
+status: closed
 priority: 2
-version: 4
+version: 5
 refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/1391
@@ -16,9 +16,14 @@ dependencies: []
 parent_id: is-01m7wysf407hkpj5n35r533gzc
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-31T21:41:31.708Z
-updated_at: 2027-01-01T00:58:19.406Z
+updated_at: 2027-01-01T01:41:37.655Z
 started_at: 2026-12-31T21:43:17.271Z
+closed_at: 2027-01-01T01:41:37.655Z
+close_reason: "Merged to main via PR #1391 (Stack #1392, bca77e9): unified 12 px scrollbars with 3 px <-> 8 px WAAPI hover expansion, 6 px approach zone, unobstructed .resize-handle, and subpixel view-header wrap fix."
+resolution: null
+duplicate_of: null
 ---
 Unify all scrollable surfaces onto a single 10px transparent native track (--scrollbar-width, retiring --scrollbar-width-main) with a 3px resting visible pill that smoothly expands inward to 6px via WAAPI-animated @property custom properties (--sb-v-open/--sb-h-open) when hovering anywhere in the 10px track and collapses smoothly on mouse-away, with zero layout shift (Delta clientWidth=0), direct-child style firewall, forced-colors override, reduced-motion snap, and 0 eager startup JS bytes.
 
