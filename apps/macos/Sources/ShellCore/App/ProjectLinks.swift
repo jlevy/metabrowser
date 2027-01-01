@@ -12,8 +12,11 @@ public nonisolated enum ProjectLinks {
     public static let authorName = "Joshua Levy"
     public static let author = URL(string: "https://x.com/ojoshe")!
 
+    public static let website = URL(string: "https://metabrowser.dev")!
+    public static let docs = URL(string: "https://metabrowser.dev/docs/")!
+    public static let releasesManifest = URL(string: "https://metabrowser.dev/releases.json")!
     public static var readme: URL { readmeSection("readme") }
-    public static var installationGuide: URL { readmeSection("installation") }
+    public static let installationGuide = URL(string: "https://metabrowser.dev/docs/installation.html")!
     public static let setupHelp = URL(
         string: "https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup")!
     public static let uvInstallation = URL(string: "https://docs.astral.sh/uv/getting-started/installation/")!

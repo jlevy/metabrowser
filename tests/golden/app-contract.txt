@@ -712,6 +712,83 @@ exit: 0
 --- stderr ---
 --- contract ---
 font-pull-all
+# METABROWSER_OFFLINE=1 metab updates --json --app-version 0.3.2 --app-min-cli 99.0.0
+exit: 0
+--- stdout ---
+{
+  "schema_version": 1,
+  "status": "action_required",
+  "remote_status": "offline",
+  "checked_at": null,
+  "cli": {
+    "installed": "<text>",
+    "app_minimum": "99.0.0",
+    "latest": null,
+    "behind_app_minimum": true,
+    "update_available": false,
+    "update_command": "<text>"
+  },
+  "app": {
+    "installed": "0.3.2",
+    "cli_minimum": "0.2.0",
+    "latest": null,
+    "latest_minimum_cli": null,
+    "behind_cli_minimum": false,
+    "update_available": false,
+    "download_url": null,
+    "release_url": null,
+    "website_url": "https://metabrowser.dev"
+  },
+  "recommendations": [
+    {
+      "id": "cli_minimum",
+      "priority": 2,
+      "severity": "required",
+      "title": "<text>",
+      "summary": "<text>",
+      "action": "<text>",
+      "command": "<text>",
+      "url": "<text>"
+    }
+  ],
+  "remote_errors": []
+}
+--- stderr ---
+--- contract ---
+updates/offline-behind
+# METABROWSER_OFFLINE=1 metab updates --json --refresh --app-version 0.3.2 --app-min-cli 0.1.0
+exit: 0
+--- stdout ---
+{
+  "schema_version": 1,
+  "status": "offline",
+  "remote_status": "offline",
+  "checked_at": null,
+  "cli": {
+    "installed": "<text>",
+    "app_minimum": "0.1.0",
+    "latest": null,
+    "behind_app_minimum": false,
+    "update_available": false,
+    "update_command": "<text>"
+  },
+  "app": {
+    "installed": "0.3.2",
+    "cli_minimum": "0.2.0",
+    "latest": null,
+    "latest_minimum_cli": null,
+    "behind_cli_minimum": false,
+    "update_available": false,
+    "download_url": null,
+    "release_url": null,
+    "website_url": "https://metabrowser.dev"
+  },
+  "recommendations": [],
+  "remote_errors": []
+}
+--- stderr ---
+--- contract ---
+updates-refresh/offline-clean
 # metab doctor --json
 exit: 0
 --- stdout ---

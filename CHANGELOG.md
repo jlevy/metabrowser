@@ -4,6 +4,57 @@ All notable changes to Metabrowser are documented here.
 Release sections are written at release time from Git history and project beads; see
 [Release Notes](docs/dev-publishing.md#release-notes).
 
+## 0.21.0
+
+### Features
+
+- **Network-mount NFS safety, `metab doctor` Cache filesystem check, and config
+  locking:** Added OS mount-locality detection to guard SQLite WAL access on NFS and
+  other network filesystems, a `Cache filesystem` health check in `metab doctor`, and an
+  atomic `DirLock` around `~/.config` writes (`config.yml` and recent targets).
+- **SoftSchema SQLite v4 cache and bounded Table paging:** Added normalized SQLite v4
+  persistence for SoftSchema collections with cold-scan progress reporting, bounded
+  windowed paging and viewport preservation across live refreshes in Table views, and
+  hard size, depth, and symlink boundaries on externalized Markdown reads.
+- **Responsive layout gutters, hover-expanding scrollbars, and updated header
+  controls:** Replaced stepped viewport breakpoints with continuously responsive
+  pane-width gutters, unified narrow scrollbars with smooth hover expansion and a wider
+  approach zone, tuned the Cloud Status activity meter to 8 bars / 10 s buckets (4 m
+  popover window), and placed Cloud Status beside the root name with right-aligned info,
+  refresh, and settings controls.
+- **Simplified built-in SQLite support:** Removed the specialized `fsqlite` built-in
+  plugin while keeping read-only SQLite database browsing via the `sqlite` built-in
+  plugin.
+
+### Fixes
+
+- **Typography, inline code, and Markdown table wrapping:** Fixed WebKit’s `Public` sans
+  `1ex` inflation by excluding override `unicode-range` codepoints from primary
+  `@font-face` rules, unified inline monospace and 0.90x dense tables and doc code
+  blocks, removed pill boxes around inline code in headings and tables, added systematic
+  Markdown table text wrapping with server-side `<wbr>` hints, kept custom scrollbar
+  gutters stable in WebKit across overflow transitions, aligned embedded KPress TOC
+  accent and surface states with the host nav column, aligned Pulls/Issues search inputs
+  to toolbar chip scale, and unbound SSE and health listeners cleanly on monitor stop.
+- **Third-party notices:** Added Cole Bemis’s Feather Icons MIT notice alongside
+  Lucide’s ISC notice in `NOTICE.md` and `src/metabrowser/static/plugin-sdk-views.js`.
+
+### Guidelines and Content
+
+- **Agent Skill updates:** Updated
+  [skills/metabrowser/SKILL.md](skills/metabrowser/SKILL.md) to lead with default
+  `metab open <target>` before explicit `--open-in app` or `--open-in browser`
+  overrides.
+
+### Documentation
+
+- Launched [metabrowser.dev](https://metabrowser.dev) (built directly from the same
+  Markdown manuals shipped in `metab docs`) and aligned onboarding instructions across
+  `README.md`, `docs/guide-installation.md`, and `docs/guide-working-with-agents.md`,
+  including Agent Skill capabilities, Guided Reviews, platform support (macOS, Linux,
+  Windows, and WSL for cached GitHub URLs), and prominent security warnings against
+  hosting Metabrowser on the public internet.
+
 ## 0.20.0
 
 ### Features

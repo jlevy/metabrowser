@@ -807,7 +807,7 @@ recorded on its own: the answer is on stdout, and stderr is empty.
 
 ```console
 $ metab doctor 2>/dev/null
-metab doctor: open_in browser (environment); --present looks for no app
+metab doctor: open_in browser (environment); metab open looks for no app
 metab doctor: 18 plugin(s) OK
 plugin requirements:
   agents: requires structured

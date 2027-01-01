@@ -399,7 +399,7 @@ def stated_values() -> list[Stated]:
         Stated(
             "docs/guide-installation.md",
             "the fdu CLI minimum",
-            r"running \[`fdu`\]\(https://github\.com/jlevy/fdu\) (\d+\.\d+\.\d+) or later",
+            r"\[`fdu`\]\(https://github\.com/jlevy/fdu\) (\d+\.\d+\.\d+) or later",
             (FDU_MINIMUM_LABEL,),
         ),
         Stated(
@@ -495,7 +495,8 @@ def test_cli_release_docs_keep_the_preview_runtime_guidance_conditional() -> Non
     assert "If your preview needs a newer runtime" in app_section
     assert "`.venv/bin/metab`" in app_section
     skill = (REPO_ROOT / "skills/metabrowser/SKILL.md").read_text(encoding="utf-8")
-    assert "a skill installed from a release tag matches that release" in skill
+    assert "metab skill install" in skill
+    assert "matches the installed release automatically" in skill
     assert "If you need an unreleased feature" in skill
 
 

@@ -3,14 +3,17 @@
 ## Start Here
 
 - [Quick Start](../README.md#quick-start) opens a folder.
-- [Installation](guide-installation.md) covers the CLI, Mac app, skill, and GitHub
-  setup.
+- [Installation](guide-installation.md) covers `Metabrowser.app`, the `metab` CLI, the
+  Agent Skill, updates, uninstall, and GitHub setup.
 - [UI Walkthrough](guide-ui-walkthrough.md) follows a project through Files, Commits,
   and Pulls, with screenshots.
-- [The Mac App](guide-macos-app.md) covers desktop controls and setup.
+- [The macOS App](guide-macos-app.md) covers desktop controls, settings, and updates.
 - [Working With Agents](guide-working-with-agents.md) covers installing the Agent Skill,
   asking an agent to show a file, log, or pull request, CLI data parity, and
   agent-authored guided reviews.
+- [System Design Principles](metabrowser-system-design.md) explains why Metabrowser
+  exists, where it fits alongside editors and agent apps, its local-first architecture,
+  and the principles behind its reading and review model.
 
 ## Agent Workflows
 
@@ -44,10 +47,10 @@ agents to these manuals via `metab docs`. Start with
 
 ## Product and System Design
 
+- [System Design Principles](metabrowser-system-design.md) covers motivation, where
+  Metabrowser fits, system boundaries, and core design principles.
 - [Metabrowser Concepts](metabrowser-concepts.md) explains the vocabulary of roots,
   sources, addresses, models, and views.
-- [Metabrowser System Design and Principles](metabrowser-system-design.md) explains the
-  product’s purpose and the choices behind its shared reading model.
 - [Design System](design-system.md), [Icon Catalog](design-system-icons.md),
   [Reader Messages](design-system-messages.md), and [Font Notes](font-notes/README.md)
   define the interface’s visual, typographic, and interaction rules.

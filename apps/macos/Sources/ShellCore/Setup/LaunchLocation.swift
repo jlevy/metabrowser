@@ -67,16 +67,16 @@ public nonisolated enum LaunchLocation: Equatable, Sendable {
         case .diskImage(let volume):
             return Notice(
                 title: title,
-                message: "Metabrowser is running from “\(volume)”, which is read-only, as a disk image is."
-                    + " Drag Metabrowser to the Applications folder, then quit this copy and open Metabrowser from Applications."
-                    + " A copy here cannot be updated, and stops working once the disk image is ejected.",
+                message: "Metabrowser is running from the “\(volume)” disk image."
+                    + " Drag Metabrowser to Applications, quit this copy, and open it from Applications"
+                    + " so it keeps working after the disk image is ejected and can receive targets from metab open.",
                 showsTheApp: true)
         case .translocated:
             return Notice(
                 title: title,
-                message: "macOS is running Metabrowser from a temporary, read-only copy, because it was opened where it was downloaded."
-                    + " Quit Metabrowser, drag it from there to the Applications folder in Finder, and open it from Applications."
-                    + " A copy run this way cannot be updated.",
+                message: "Metabrowser was opened from a temporary location."
+                    + " Quit Metabrowser, move it to Applications in Finder, and open it from there"
+                    + " so it can receive targets from metab open.",
                 showsTheApp: false)
         }
     }
