@@ -6,7 +6,8 @@
 # tool, must not change what a release runs, or break it.
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
-# Repository-relative path of the bundle's shared Lucide license notice.
+# Repository-relative paths of shared license and notice files shipped in the app bundle.
+app_license_files=(LICENSE NOTICE.md)
 app_glyph_license="src/metabrowser/static/source-kind-glyphs.license.txt"
 app_font_directory="apps/macos/Resources/Fonts"
 app_font_files=(SourceSans3-Regular.otf SourceSans3-Semibold.otf SourceSans3-OFL.txt)
@@ -216,9 +217,9 @@ dmg_path() {
   echo "build/$(artifact_label_of_variant "$1")-$2-$3.dmg"
 }
 
-# Changes to the native package and the shared license that ships with it.
+# Changes to the native package and the shared licenses that ship with it.
 app_build_input_status() {
-  git status --porcelain --untracked-files=all -- . "../../$app_glyph_license"
+  git status --porcelain --untracked-files=all -- . "${app_license_files[@]/#/../../}" "../../$app_glyph_license"
 }
 
 # The build's full HEAD ID with -dirty when any bundle input has uncommitted changes.
