@@ -394,8 +394,8 @@ try {
     );
     assert.equal(
       homeMetrics.introParagraphs,
-      2,
-      `${theme} homepage must render 2 single-source README intro paragraphs`,
+      4,
+      `${theme} homepage must render 4 single-source README intro paragraphs`,
     );
     assert.deepEqual(
       homeMetrics.svgChecks,

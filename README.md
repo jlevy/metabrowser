@@ -5,18 +5,20 @@
 <p align="center"><a href="https://metabrowser.dev">metabrowser.dev</a></p>
 
 Metabrowser is a fast, local browser for files, structured data, Git history, and GitHub
-pull requests, running as a native macOS app or in any web browser.
-It is *not* an editor or an agent interface: it works with any coding agent environment,
-sits alongside the tools you already use, and effectively replaces browsing files in an
-IDE or on `github.com`.
+pull requests. It runs as a native macOS app or in any web browser.
+
+It is *not* an editor or an agent interface.
+It works with any coding agent environment, sits alongside the tools you already use,
+and replaces browsing files in an IDE or on `github.com`.
 
 Start with Recent to see what just changed, Treemap to see what takes up space, Activity
-to follow Git and GitHub events, and Code to inspect language and folder metrics, while
-coding agents query the same workspace through the `metab` CLI and hand any file, diff,
+to follow Git and GitHub events, and Code to inspect language and folder metrics.
+Coding agents query the same workspace through the `metab` CLI and hand any file, diff,
 or pull request straight into your window.
-Its decoupled Python backend and simple, high-performance JavaScript frontend make it
-straightforward for you or your agents to extend for new file types, remote or custom
-filesystems, and rich text or graphical visualizations.
+
+With a decoupled Python backend and a simple, fast JavaScript frontend, you or your
+agents can extend it for new file types, remote or custom filesystems, and text or
+graphical visualizations.
 
 ## Quick Start
 
@@ -101,16 +103,16 @@ upgrade/rollback steps, or run `metab --help` / `metab docs installation` offlin
   [100,000 files or more](docs/benchmark-scale.md) locally or over
   [SSH](docs/reference-cli.md#remote-directories).
   Compare directories by file count or bytes in Treemap, and group files by age or type
-  to track live changes with Git-ignored files clearly separated.
+  to track live changes with Git-ignored files separated.
 - **Pull requests, commits, and offline review.** Scan cached pull requests, trace
   multi-branch Git history, and read 100,000-line split diffs past
   [GitHub.com’s display limits](https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits#diff-limits).
   Follow [Guided Reviews](docs/spec-guided-pull-requests.md) across single pull requests
   and multi-PR stacks, online or offline.
 - **Documents, code, and structured data.** Read rendered Markdown with wide tables,
-  LaTeX math, Mermaid diagrams, and a docked outline powered by KPress.
-  Switch smoothly across syntax-highlighted code, JSON, YAML, CSV, JSONL, SQLite, and
-  agent session logs in [built-in views](docs/reference-files.md#reading-files).
+  LaTeX math, Mermaid diagrams, and a docked outline via KPress.
+  Switch across syntax-highlighted code, JSON, YAML, CSV, JSONL, SQLite, and agent
+  session logs in [built-in views](docs/reference-files.md#reading-files).
 - **Quick Search and keyboard-first flow.** Press `T` to jump to any file or `#` to open
   a pull request from anywhere.
   Navigate trees, diffs, and history with single-key
@@ -118,9 +120,9 @@ upgrade/rollback steps, or run `metab --help` / `metab docs installation` offlin
   inline.
 - **Built for people and coding agents.** Install the
   [Agent Skill](docs/guide-installation.md#the-agent-skill) so coding agents can inspect
-  files, structured data, diffs, and logs with full CLI parity, open any page in your
-  window via `metab open`, and follow
-  [working with agents](docs/guide-working-with-agents.md) to author reviews.
+  files, structured data, diffs, and logs from the CLI, open any page in your window
+  with `metab open`, and follow [working with agents](docs/guide-working-with-agents.md)
+  to author reviews.
 - **Native macOS app, web browser, and plugins.** One local Python runtime serves both
   **Metabrowser.app** and any web browser, staying fast online and
   [graceful offline](docs/metabrowser-system-design.md#stay-fast-online-and-graceful-offline).

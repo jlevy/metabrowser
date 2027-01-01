@@ -701,7 +701,7 @@ html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
   display: inline-flex;
   align-items: center;
   vertical-align: -0.12em;
-  margin-left: 0.22em;
+  margin-left: 0.1em;
   opacity: 0.72;
   transition: opacity var(--transition-fast);
 }
