@@ -50,9 +50,12 @@ try {
   await evaluate(`(async () => {
     const icon = document.querySelector(".mb-hero-logo")?.getAttribute("src") ?? "";
     const headline = document.querySelector(".mb-hero > h1")?.textContent?.trim() ?? "";
+    const subtitle = (document.querySelector(".mb-hero > h1 + p")?.textContent ?? "")
+      .replace(/\\s+/g, " ")
+      .trim();
     const still = document.querySelector("#still img")?.getAttribute("src") ?? "";
-    if (!icon || !headline || !still) {
-      throw new Error("Missing hero logo, headline, or overview still on live site");
+    if (!icon || !headline || !subtitle || !still) {
+      throw new Error("Missing hero logo, headline, subtitle, or overview still on live site");
     }
     const style = document.createElement("style");
     style.textContent = \`
@@ -112,7 +115,8 @@ try {
         font-family: var(--font-sans);
         font-size: 20px;
         line-height: 1.4;
-        color: var(--muted);
+        color: var(--text);
+        max-width: 58ch;
         margin: 0 0 26px;
       }
       .og-frame {
@@ -143,10 +147,11 @@ try {
         <span class="og-brand-name">Metabrowser</span>
       </div>
       <h1 class="og-title"></h1>
-      <p class="og-sub">Fast local browser for files, Git history, and offline PRs.</p>
+      <p class="og-sub"></p>
       <div class="og-frame"><img src="\${still}" alt=""></div>
     \`;
     canvas.querySelector(".og-title").textContent = headline;
+    canvas.querySelector(".og-sub").textContent = subtitle;
     document.body.append(canvas);
     await Promise.all(
       [...document.images].map((img) =>

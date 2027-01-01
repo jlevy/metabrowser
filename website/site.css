@@ -15,6 +15,16 @@ body.kpress-frame {
   overflow: hidden;
 }
 
+@view-transition {
+  navigation: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @view-transition {
+    navigation: none;
+  }
+}
+
 .mb-site-header {
   flex-shrink: 0;
   background: var(--bg);
@@ -23,6 +33,7 @@ body.kpress-frame {
   color: var(--text);
   position: relative;
   z-index: 20;
+  view-transition-name: mb-site-header;
 }
 
 .mb-site-bar {
@@ -66,10 +77,10 @@ body.kpress-frame {
   line-height: 0;
 }
 
-/* The letters in the 512 px mark share a baseline at y = 339. */
+/* The letters in favicon.svg (viewBox 36 36 440 440) share a baseline at y = 339. */
 .wordmark img {
   margin-right: 7px;
-  vertical-align: calc(var(--mark) * -173 / 512);
+  vertical-align: calc(var(--mark) * -137 / 440);
 }
 
 :root :is(.mb-site-header, .mb-showcase, .mb-start) .tab-bar {
@@ -123,6 +134,7 @@ body.kpress-frame {
   min-height: 0;
   height: auto;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   position: relative;
   background: var(--bg);
   color: var(--text);
@@ -318,6 +330,10 @@ body.mb-home-body .kpress-site-footer {
   justify-content: center;
   gap: 12px;
   margin: auto 0;
+}
+
+.mb-command-bar {
+  min-height: 44px;
 }
 
 .mb-start-cli .mb-command-bar {

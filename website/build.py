@@ -3,7 +3,7 @@
 import argparse
 import json
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from html import escape, unescape
 from pathlib import Path
@@ -34,6 +34,7 @@ from metabrowser.settings import DOC_MAX_CHARS_DEFAULT
 from metabrowser.table_breaks import insert_table_cell_breaks
 from website import visuals
 from website.manuals import (
+    MANUAL_DESCRIPTIONS,
     MANUALS,
     REPO,
     quick_start,
@@ -58,7 +59,7 @@ def asset(output: Path, name: str, data: bytes) -> str:
     return relative
 
 
-def fonts(output: Path) -> str:
+def _compile_fonts(output: Path) -> tuple[str, dict[tuple[str, int | None, str], str]]:
     directory = SITE / "fonts"
     fontset = load_builtin_fontset("public")
     manifest = parse_manifest_bytes((directory / "public.yml").read_bytes(), "public")
@@ -79,13 +80,23 @@ def fonts(output: Path) -> str:
     if supplied != expected or len(manifest.faces) != len(supplied):
         raise ValueError("Incomplete or duplicate Public font faces")
 
+    face_paths: dict[tuple[str, int | None, str], str] = {}
+
     def face_url(face: ResolvedFontFace) -> str:
         data = (directory / f"{face.sha256}.woff2").read_bytes()
         if len(data) != face.size_bytes or sha256(data).hexdigest() != face.sha256:
             raise ValueError(f"Invalid font file: {face.sha256}")
-        return Path(asset(output, "public.woff2", data)).name
+        relative = asset(output, "public.woff2", data)
+        face_paths[(face.role, face.override_index, face.style)] = relative
+        return Path(relative).name
 
-    return compile_fontset_css(fontset, manifest, face_src_fn=face_url, root_selector=":root")
+    css_text = compile_fontset_css(fontset, manifest, face_src_fn=face_url, root_selector=":root")
+    return css_text, face_paths
+
+
+def fonts(output: Path) -> str:
+    css_text, _ = _compile_fonts(output)
+    return css_text
 
 
 def build(output: Path, media: Path | None = None) -> None:
@@ -109,7 +120,8 @@ def build(output: Path, media: Path | None = None) -> None:
             if (
                 file.name not in current
                 and re.fullmatch(
-                    r"[a-z][a-z0-9-]*-[a-f0-9]{20}\.(css|js|png|jpg|woff2|txt|webp|mp4)", file.name
+                    r"[a-z][a-z0-9-]*-[a-f0-9]{20}\.(css|js|png|jpg|svg|woff2|txt|webp|mp4)",
+                    file.name,
                 )
                 and file.is_file()
             ):
@@ -118,8 +130,84 @@ def build(output: Path, media: Path | None = None) -> None:
 
 OG_WIDTH = 1200
 OG_HEIGHT = 630
-OG_ALT = "Metabrowser: Effortlessly browse millions of files and thousands of PRs."
 DEFAULT_DESCRIPTION = "Fast local browser for files, Git history, and offline PRs."
+TWITTER_CREATOR = "@ojoshe"
+DARK_THEME_COLOR = "#15171e"
+EARLY_FONT_OVERRIDE_STYLE = (
+    "<style>:root{"
+    '--kpress-host-font-sans:"Public Sans (mb cache)","Arimo (mb cache, sans override)",system-ui,sans-serif;'
+    '--kpress-host-font-body:"Public Sans (mb cache)","Arimo (mb cache, sans override)",system-ui,sans-serif;'
+    '--kpress-host-font-serif:"Gelasio (mb cache)",ui-serif,Georgia,serif;'
+    '--kpress-host-font-prose:"Gelasio (mb cache)",ui-serif,Georgia,serif;'
+    "}</style>"
+)
+NOT_FOUND_BOOTSTRAP = (
+    "<style>html,body{margin:0;padding:0;}</style>\n"
+    "<script>(function(){"
+    "var r=document.documentElement,t='system';"
+    "try{var s=localStorage.getItem('kpress.theme');"
+    "if(s==='light'||s==='dark'||s==='system')t=s;}catch(e){}"
+    "var d=t==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):t;"
+    "r.dataset.kpressTheme=t;r.dataset.kpressResolvedTheme=d;r.style.colorScheme=d;"
+    "})();</script>"
+)
+SPECULATION_RULES = (
+    '<script type="speculationrules">'
+    '{"prefetch":[{"where":{"href_matches":"/*"},"eagerness":"moderate"}]}'
+    "</script>"
+)
+ICO_SIZES = (16, 32)
+FAVICON_PNG_SIZE = 32
+APPLE_TOUCH_ICON_SIZE = 180
+MANIFEST_ICON_SMALL_SIZE = 192
+MANIFEST_ICON_LARGE_SIZE = 512
+
+
+@dataclass(frozen=True)
+class _FaviconBundle:
+    svg: str
+    png_32: str
+    apple_touch: str
+
+
+def _verify_png(data: bytes, expected_size: tuple[int, int], label: str) -> None:
+    """Confirm a checked-in PNG carries a valid IHDR header at the exact pixel dimensions."""
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        raise ValueError(f"Invalid {label}: expected PNG")
+    width = int.from_bytes(data[16:20], "big")
+    height = int.from_bytes(data[20:24], "big")
+    if (width, height) != expected_size:
+        raise ValueError(
+            f"Expected {expected_size[0]}x{expected_size[1]} {label}, got {width}x{height}"
+        )
+
+
+def _verify_ico(data: bytes, expected_sizes: tuple[int, ...]) -> None:
+    """Confirm favicon.ico carries a valid multi-size ICO header and bounded image entries."""
+    if len(data) < 6 or data[:4] != b"\x00\x00\x01\x00":
+        raise ValueError("Invalid favicon.ico: expected ICO header")
+    count = int.from_bytes(data[4:6], "little")
+    if count != len(expected_sizes) or len(data) < 6 + 16 * count:
+        raise ValueError(f"Expected {len(expected_sizes)} ICO entries, got {count}")
+    found: list[int] = []
+    for index in range(count):
+        entry = data[6 + 16 * index : 6 + 16 * (index + 1)]
+        width = entry[0] or 256
+        height = entry[1] or 256
+        size_bytes = int.from_bytes(entry[8:12], "little")
+        offset = int.from_bytes(entry[12:16], "little")
+        if width != height or size_bytes == 0 or offset + size_bytes > len(data):
+            raise ValueError(f"Corrupt ICO entry {index}: {width}x{height} ({size_bytes} bytes)")
+        found.append(width)
+    if tuple(found) != expected_sizes:
+        raise ValueError(f"Expected ICO sizes {expected_sizes}, got {tuple(found)}")
+
+
+def _verify_svg(data: bytes, label: str) -> None:
+    """Confirm a checked-in SVG favicon is well-formed UTF-8 SVG with an explicit viewBox."""
+    text = data.decode("utf-8").strip()
+    if not text.startswith("<svg") or "viewBox=" not in text or not text.endswith("</svg>"):
+        raise ValueError(f"Invalid {label}: expected <svg ... viewBox=...>...</svg>")
 
 
 def _extract_description(markdown: str, *, limit: int = 180) -> str:
@@ -139,13 +227,63 @@ def _extract_description(markdown: str, *, limit: int = 180) -> str:
 def _load_og_image(output: Path) -> str:
     """Verify and publish the 1200x630 PNG social share image."""
     data = (SITE / "posters/og-image.png").read_bytes()
-    if data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
-        raise ValueError("Invalid OG social image: expected PNG")
-    width = int.from_bytes(data[16:20], "big")
-    height = int.from_bytes(data[20:24], "big")
-    if (width, height) != (OG_WIDTH, OG_HEIGHT):
-        raise ValueError(f"Expected {OG_WIDTH}x{OG_HEIGHT} OG image, got {width}x{height}")
+    _verify_png(data, (OG_WIDTH, OG_HEIGHT), "OG image")
     return asset(output, "og-image.png", data)
+
+
+def _load_favicons(output: Path, icon_512: str) -> _FaviconBundle:
+    """Verify and publish the modern favicon, touch-icon, and web-manifest bundle.
+
+    Source icons in website/icons/ are generated deterministically from the official
+    release vector master (apps/macos/AppIcon/metabrowser-icon.svg) via
+    apps/macos/AppIcon/render-svg.swift so offline and --no-dev builds stay dependency-free.
+    """
+    icons_dir = SITE / "icons"
+
+    ico_data = (icons_dir / "favicon.ico").read_bytes()
+    _verify_ico(ico_data, ICO_SIZES)
+    (output / "favicon.ico").write_bytes(ico_data)
+
+    svg_data = (icons_dir / "favicon.svg").read_bytes()
+    _verify_svg(svg_data, "favicon.svg")
+    svg_asset = asset(output, "favicon.svg", svg_data)
+
+    png_32_data = (icons_dir / "favicon-32.png").read_bytes()
+    _verify_png(png_32_data, (FAVICON_PNG_SIZE, FAVICON_PNG_SIZE), "favicon-32.png")
+    png_32_asset = asset(output, "favicon-32.png", png_32_data)
+
+    apple_data = (icons_dir / "apple-touch-icon.png").read_bytes()
+    _verify_png(apple_data, (APPLE_TOUCH_ICON_SIZE, APPLE_TOUCH_ICON_SIZE), "apple-touch-icon.png")
+    (output / "apple-touch-icon.png").write_bytes(apple_data)
+    apple_asset = asset(output, "apple-touch-icon.png", apple_data)
+
+    icon_192_data = (icons_dir / "icon-192.png").read_bytes()
+    _verify_png(icon_192_data, (MANIFEST_ICON_SMALL_SIZE, MANIFEST_ICON_SMALL_SIZE), "icon-192.png")
+    icon_192_asset = asset(output, "icon-192.png", icon_192_data)
+
+    webmanifest = {
+        "name": "Metabrowser",
+        "short_name": "Metabrowser",
+        "icons": [
+            {
+                "src": icon_192_asset,
+                "sizes": f"{MANIFEST_ICON_SMALL_SIZE}x{MANIFEST_ICON_SMALL_SIZE}",
+                "type": "image/png",
+            },
+            {
+                "src": icon_512,
+                "sizes": f"{MANIFEST_ICON_LARGE_SIZE}x{MANIFEST_ICON_LARGE_SIZE}",
+                "type": "image/png",
+            },
+        ],
+        "theme_color": "#ffffff",
+        "background_color": "#ffffff",
+        "display": "standalone",
+    }
+    (output / "site.webmanifest").write_text(
+        json.dumps(webmanifest, indent=2) + "\n", encoding="utf-8"
+    )
+    return _FaviconBundle(svg=svg_asset, png_32=png_32_asset, apple_touch=apple_asset)
 
 
 def _render_inline_markdown(markdown: str) -> str:
@@ -387,15 +525,33 @@ def render(output: Path, media: Path | None) -> None:
         HOME,
         _no_images,
     ).html
+    font_css, face_paths = _compile_fonts(output)
     styles = (
         visuals.theme(APP)
         + f"\n:root {{ --doc-max-chars: {DOC_MAX_CHARS_DEFAULT}; }}\n"
-        + fonts(output)
+        + font_css
         + (SITE / "site.css").read_text(encoding="utf-8")
     )
     css = asset(output, "site.css", styles.encode())
-    icon = asset(output, "metabrowser.png", (ROOT / "images/metabrowser-icon.png").read_bytes())
+    icon_data = (ROOT / "images/metabrowser-icon.png").read_bytes()
+    _verify_png(
+        icon_data, (MANIFEST_ICON_LARGE_SIZE, MANIFEST_ICON_LARGE_SIZE), "metabrowser-icon.png"
+    )
+    manifest_icon_512 = asset(output, "metabrowser.png", icon_data)
+    favicons = _load_favicons(output, manifest_icon_512)
+    icon = favicons.svg
+    home_headline = (
+        body.strip()
+        .splitlines()[0]
+        .removeprefix("# ")
+        .replace("**", "")
+        .replace("*", "")
+        .rstrip(".")
+    )
+    og_alt = f"Metabrowser: {home_headline}."
     og_image = _load_og_image(output)
+    if set(MANUAL_DESCRIPTIONS) != set(MANUALS.values()):
+        raise ValueError("MANUAL_DESCRIPTIONS must cover every published manual route")
     script = asset(output, "site.js", (SITE / "site.js").read_bytes())
     kpress_licenses = Path(kpress.__file__).parent / "licenses"
     kpress_notices = "\n\n".join(
@@ -460,12 +616,8 @@ def render(output: Path, media: Path | None) -> None:
             .replace("*", "")
             .rstrip(".")
         )
-        page_title = (
-            "Metabrowser: Effortlessly browse millions of files and thousands of PRs."
-            if home
-            else f"{title} | Metabrowser"
-        )
-        description = _extract_description(markdown)
+        page_title = og_alt if home else f"{title} | Metabrowser"
+        description = _extract_description(markdown) if home else MANUAL_DESCRIPTIONS[route]
         canonical = route.removesuffix("index.html")
         page_url = f"https://metabrowser.dev/{canonical}"
         og_url = f"https://metabrowser.dev/{og_image}"
@@ -475,16 +627,33 @@ def render(output: Path, media: Path | None) -> None:
             if home
             else f'<link rel="alternate" type="text/markdown" href="{escape(md_name)}">\n'
         )
+        preload_keys = (
+            (("sans", None, "normal"), ("serif", None, "normal"), ("sans", 0, "normal"))
+            if home
+            else (("sans", None, "normal"), ("sans", 0, "normal"), ("mono", None, "normal"))
+        )
+        early_head = (
+            EARLY_FONT_OVERRIDE_STYLE
+            + "\n"
+            + "\n".join(
+                f'<link rel="preload" as="font" type="font/woff2" href="{base}{face_paths[key]}" crossorigin>'
+                for key in preload_keys
+            )
+            + "\n"
+        )
         # KPress emits og:title, og:type, twitter:card, and twitter:title; emit
         # only the remaining canonical, Open Graph, and Twitter Card tags here.
         head = (
             f'<meta name="description" content="{escape(description)}">\n'
             f'<link rel="canonical" href="{page_url}">\n'
             f"{alt_md}"
-            f'<link rel="icon" type="image/png" href="{base}{icon}">\n'
-            f'<link rel="apple-touch-icon" href="{base}{icon}">\n'
+            f'<link rel="icon" href="{base}favicon.ico" sizes="32x32">\n'
+            f'<link rel="icon" type="image/png" sizes="32x32" href="{base}{favicons.png_32}">\n'
+            f'<link rel="icon" type="image/svg+xml" href="{base}{favicons.svg}">\n'
+            f'<link rel="apple-touch-icon" sizes="180x180" href="{base}{favicons.apple_touch}">\n'
+            f'<link rel="manifest" href="{base}site.webmanifest">\n'
             '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">\n'
-            '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#18191c">\n'
+            f'<meta name="theme-color" media="(prefers-color-scheme: dark)" content="{DARK_THEME_COLOR}">\n'
             '<meta property="og:site_name" content="Metabrowser">\n'
             f'<meta property="og:description" content="{escape(description)}">\n'
             f'<meta property="og:url" content="{page_url}">\n'
@@ -492,12 +661,14 @@ def render(output: Path, media: Path | None) -> None:
             '<meta property="og:image:type" content="image/png">\n'
             f'<meta property="og:image:width" content="{OG_WIDTH}">\n'
             f'<meta property="og:image:height" content="{OG_HEIGHT}">\n'
-            f'<meta property="og:image:alt" content="{escape(OG_ALT)}">\n'
+            f'<meta property="og:image:alt" content="{escape(og_alt)}">\n'
+            f'<meta name="twitter:creator" content="{TWITTER_CREATOR}">\n'
             f'<meta name="twitter:description" content="{escape(description)}">\n'
             f'<meta name="twitter:image" content="{og_url}">\n'
-            f'<meta name="twitter:image:alt" content="{escape(OG_ALT)}">\n'
+            f'<meta name="twitter:image:alt" content="{escape(og_alt)}">\n'
             f'<link rel="stylesheet" href="{base}{css}">\n'
-            f'<script defer src="{base}{script}"></script>'
+            f'<script defer src="{base}{script}"></script>\n'
+            f"{SPECULATION_RULES}"
         )
 
         hero_html = ""
@@ -557,6 +728,33 @@ def render(output: Path, media: Path | None) -> None:
         if page.diagnostics:
             raise ValueError(f"{source}: {page.diagnostics}")
         html = page.html
+        # Upstream KPress hygiene workarounds tracked in jlevy/kpress#112 (mb-hx82):
+        # 1. Declare host font overrides and font preloads before style-tokens.css so Blink
+        #    never race-downloads KPress's unused fallback Source Sans 3 / PT Serif faces.
+        # 2. Mark print.css and print-fonts.css media="print" so they never render-block.
+        # 3. Omit unused syntax.css and KPress theme.js module chain on the homepage.
+        html = re.sub(
+            r'(<link\s+rel="stylesheet"\s+href="[^"]*style-tokens\.css"[^>]*>)',
+            lambda m: f"{early_head}{m.group(1)}",
+            html,
+            count=1,
+        )
+        html = re.sub(
+            r'<link\s+rel="stylesheet"\s+href="([^"]*(?:print|print-fonts)\.css)"\s*/?>',
+            r'<link rel="stylesheet" href="\1" media="print">',
+            html,
+        )
+        if home:
+            html = re.sub(
+                r'\s*<link\s+rel="stylesheet"\s+href="[^"]*syntax\.css"\s*/?>',
+                "",
+                html,
+            )
+            html = re.sub(
+                r'\s*<script\s+type="module"\s+src="[^"]*js/theme\.js"\s*></script>',
+                "",
+                html,
+            )
         menu_html = _render_settings_menu(glyphs, include_reading_font=not home)
         if home:
             hero_block = (
@@ -586,7 +784,81 @@ def render(output: Path, media: Path | None) -> None:
     publish(HOME, "index.html", body.strip().replace("<!-- demos -->", "METABROWSER_GALLERY"))
     for path, route in MANUALS.items():
         publish(path, route, manuals[path])
-    materialize_package_assets(manifest, output / directory)
+    kpress_dir = output / directory
+    materialize_package_assets(manifest, kpress_dir)
+    # Normalize KPress materialized permissions (tracked upstream in jlevy/kpress#112).
+    kpress_dir.chmod(0o755)
+    for item in kpress_dir.rglob("*"):
+        item.chmod(0o755 if item.is_dir() else 0o644)
+
+    # Search and static-host support files: sitemap.xml, robots.txt, and 404.html.
+    urls = [
+        f"https://metabrowser.dev/{route.removesuffix('index.html')}"
+        for route in ("index.html", *MANUALS.values())
+    ]
+    sitemap_entries = "\n".join(f"  <url><loc>{escape(url)}</loc></url>" for url in urls)
+    (output / "sitemap.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        f"{sitemap_entries}\n"
+        "</urlset>\n",
+        encoding="utf-8",
+    )
+    (output / "robots.txt").write_text(
+        "User-agent: *\nAllow: /\nSitemap: https://metabrowser.dev/sitemap.xml\n",
+        encoding="utf-8",
+    )
+    not_found_nav = header.substitute(
+        github=glyphs["github"],
+        gear=glyphs["gear"],
+        icon="/" + icon,
+        home="/",
+        repo=REPO,
+        docs="/docs/",
+        header_class=" mb-home-header",
+        drawer_btn="",
+        start_state="",
+        docs_state="",
+        start_current="",
+        docs_current="",
+    )
+    not_found_menu = _render_settings_menu(glyphs, include_reading_font=False)
+    (output / "404.html").write_text(
+        "<!DOCTYPE html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '  <meta charset="utf-8">\n'
+        '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        "  <title>Page Not Found | Metabrowser</title>\n"
+        '  <meta name="robots" content="noindex">\n'
+        '  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">\n'
+        f'  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="{DARK_THEME_COLOR}">\n'
+        f"  {NOT_FOUND_BOOTSTRAP}\n"
+        '  <link rel="icon" href="/favicon.ico" sizes="32x32">\n'
+        f'  <link rel="icon" type="image/png" sizes="32x32" href="/{favicons.png_32}">\n'
+        f'  <link rel="icon" type="image/svg+xml" href="/{favicons.svg}">\n'
+        f'  <link rel="apple-touch-icon" sizes="180x180" href="/{favicons.apple_touch}">\n'
+        '  <link rel="manifest" href="/site.webmanifest">\n'
+        f'  <link rel="stylesheet" href="/{css}">\n'
+        f'  <script defer src="/{script}"></script>\n'
+        "</head>\n"
+        '<body class="kpress-frame mb-home-body">\n'
+        f"  {not_found_nav}\n"
+        '  <main class="kpress-page-main kpress-viewport mb-home-pane">\n'
+        '    <div class="mb-home-page">\n'
+        '      <section class="mb-hero">\n'
+        f'        <img class="mb-hero-logo" src="/{icon}" width="64" height="64" alt="">\n'
+        "        <h1>Page not found.</h1>\n"
+        "        <p>The page you requested does not exist on metabrowser.dev. "
+        '<a href="/">Return to the overview</a> or <a href="/docs/">browse the docs</a>.</p>\n'
+        "      </section>\n"
+        "    </div>\n"
+        "  </main>\n"
+        f"  {not_found_menu}\n"
+        "</body>\n"
+        "</html>\n",
+        encoding="utf-8",
+    )
 
 
 def video(output: Path, media: Path, key: str) -> str:

@@ -1,5 +1,6 @@
 """Offline invariants for the public site and its content-addressed files."""
 
+import json
 import re
 from hashlib import sha256
 from html.parser import HTMLParser
@@ -23,10 +24,13 @@ class Page(HTMLParser):
         self.ids: set[str] = set()
         self.urls: list[str] = []
         self.headings: list[str] = []
+        self.links: list[dict[str, str]] = []
         self.feed(html)
         self.close()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "link":
+            self.links.append({k: v or "" for k, v in attrs})
         for key, value in attrs:
             if value and key == "id":
                 self.ids.add(value)
@@ -40,13 +44,23 @@ class Page(HTMLParser):
 
 def check_pages(root: Path) -> None:
     pages = {path: Page(path.read_text(encoding="utf-8")) for path in root.rglob("*.html")}
-    assert set(pages) == {root / "index.html", *(root / rel for rel in MANUALS.values())}
+    assert set(pages) == {
+        root / "index.html",
+        root / "404.html",
+        *(root / rel for rel in MANUALS.values()),
+    }
     for path, page in pages.items():
         for value in page.urls:
             url = urlsplit(value)
             if url.scheme or url.netloc:
                 continue
-            target = (path.parent / unquote(url.path)).resolve() if url.path else path
+            if url.path.startswith("/"):
+                rel = unquote(url.path.lstrip("/"))
+                target = (
+                    root / (f"{rel}index.html" if not rel or rel.endswith("/") else rel)
+                ).resolve()
+            else:
+                target = (path.parent / unquote(url.path)).resolve() if url.path else path
             assert target.is_relative_to(root) and target.is_file(), (path, value)
             if url.fragment and target in pages:
                 assert unquote(url.fragment) in pages[target].ids, (path, value)
@@ -108,6 +122,8 @@ def test_offline_site_is_repeatable_and_self_contained(tmp_path: Path) -> None:
     assert int.from_bytes(og_data[20:24], "big") == 630
     og_public_url = f"https://metabrowser.dev/assets/{og_files[0].name}"
     for html_path in first.rglob("*.html"):
+        if html_path.name == "404.html":
+            continue
         text = html_path.read_text(encoding="utf-8")
         assert text.count('<meta name="description" content="') == 1, html_path
         assert text.count('<meta property="og:title" content="') == 1, html_path
@@ -186,6 +202,106 @@ def test_font_integrity_is_checked_before_publication(
     manifest.write_text(yaml.safe_dump(snapshot), encoding="utf-8")
     with pytest.raises(ValueError, match="font faces"):
         build.fonts(tmp_path / "output")
+
+
+def _png_size(path: Path) -> tuple[int, int]:
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR", path
+    return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+
+
+def test_favicon_and_touch_icon_bundle(tmp_path: Path) -> None:
+    output = tmp_path / "site"
+    stale_svg = output / build.asset(output, "favicon.svg", b"<svg viewBox='0 0 1 1'></svg>")
+    build.build(output)
+    assert not stale_svg.exists()
+
+    # Root /favicon.ico: valid multi-size ICO containing 16x16 and 32x32 bitmaps.
+    ico_path = output / "favicon.ico"
+    assert ico_path.is_file()
+    ico = ico_path.read_bytes()
+    assert ico[:4] == b"\x00\x00\x01\x00"
+    count = int.from_bytes(ico[4:6], "little")
+    assert count == 2
+    ico_dims: list[tuple[int, int]] = []
+    for index in range(count):
+        entry = ico[6 + 16 * index : 6 + 16 * (index + 1)]
+        width = entry[0] or 256
+        height = entry[1] or 256
+        size_bytes = int.from_bytes(entry[8:12], "little")
+        offset = int.from_bytes(entry[12:16], "little")
+        assert size_bytes > 0 and offset + size_bytes <= len(ico)
+        ico_dims.append((width, height))
+    assert ico_dims == [(16, 16), (32, 32)]
+
+    # Root /apple-touch-icon.png and hashed asset match and are exact 180x180 PNGs.
+    root_apple = output / "apple-touch-icon.png"
+    assert root_apple.is_file()
+    assert _png_size(root_apple) == (180, 180)
+    hashed_apples = list((output / "assets").glob("apple-touch-icon-*.png"))
+    assert len(hashed_apples) == 1
+    assert hashed_apples[0].read_bytes() == root_apple.read_bytes()
+
+    # Hashed SVG and 32x32 PNG favicons exist and are valid.
+    hashed_svgs = list((output / "assets").glob("favicon-*.svg"))
+    assert len(hashed_svgs) == 1
+    svg_text = hashed_svgs[0].read_text(encoding="utf-8").strip()
+    assert svg_text.startswith("<svg") and "viewBox=" in svg_text and svg_text.endswith("</svg>")
+    hashed_png32s = list((output / "assets").glob("favicon-32-*.png"))
+    assert len(hashed_png32s) == 1
+    assert _png_size(hashed_png32s[0]) == (32, 32)
+
+    # Root /site.webmanifest: valid JSON whose icons exist with exact PNG dimensions.
+    manifest_path = output / "site.webmanifest"
+    assert manifest_path.is_file()
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["name"] == "Metabrowser"
+    assert manifest["short_name"] == "Metabrowser"
+    assert manifest["theme_color"] == "#ffffff"
+    assert manifest["background_color"] == "#ffffff"
+    declared_sizes: dict[str, tuple[int, int]] = {}
+    for entry in manifest["icons"]:
+        target = (manifest_path.parent / entry["src"]).resolve()
+        assert target.is_relative_to(output) and target.is_file(), entry
+        w, h = _png_size(target)
+        assert entry["sizes"] == f"{w}x{h}"
+        assert entry["type"] == "image/png"
+        declared_sizes[entry["sizes"]] = (w, h)
+    assert set(declared_sizes) == {"192x192", "512x512"}
+
+    # Every published page (/, 404.html, and /docs/*.html) wires the full icon stack.
+    html_pages = list(output.rglob("*.html"))
+    assert len(html_pages) == 2 + len(MANUALS)
+    for html_path in html_pages:
+        page = Page(html_path.read_text(encoding="utf-8"))
+        if html_path == output / "404.html":
+            base = "/"
+        elif html_path == output / "index.html":
+            base = ""
+        else:
+            base = "../"
+        icon_links = [link for link in page.links if link.get("rel") == "icon"]
+        apple_links = [link for link in page.links if link.get("rel") == "apple-touch-icon"]
+        manifest_links = [link for link in page.links if link.get("rel") == "manifest"]
+        assert len(icon_links) == 3, html_path
+        assert {link.get("href") for link in icon_links} == {
+            f"{base}favicon.ico",
+            f"{base}assets/{hashed_png32s[0].name}",
+            f"{base}assets/{hashed_svgs[0].name}",
+        }, html_path
+        assert len(apple_links) == 1
+        assert apple_links[0].get("sizes") == "180x180"
+        assert apple_links[0].get("href") == f"{base}assets/{hashed_apples[0].name}"
+        assert len(manifest_links) == 1
+        assert manifest_links[0].get("href") == f"{base}site.webmanifest"
+        for link in [*icon_links, *apple_links, *manifest_links]:
+            href = link["href"]
+            target = (
+                (output / href.lstrip("/")).resolve()
+                if href.startswith("/")
+                else (html_path.parent / href).resolve()
+            )
+            assert target.is_relative_to(output) and target.is_file(), (html_path, href)
 
 
 def test_a_failed_retake_never_exposes_half_a_movie(tmp_path: Path) -> None:
@@ -310,3 +426,63 @@ def test_preflight_rejects_empty_frames_and_checks_tools_for_posters_only(
     )
     assert any("missing or empty frame" in err for err in full_errors)
     assert any("ffmpeg" in err for err in full_errors)
+
+
+def test_performance_seo_and_metadata_invariants(tmp_path: Path) -> None:
+    output = tmp_path / "site"
+    build.build(output)
+
+    home_html = (output / "index.html").read_text(encoding="utf-8")
+    # Inline host font overrides and font preloads must precede KPress's stylesheet link.
+    for rel in ("index.html", "docs/quick-start.html"):
+        page_html = (output / rel).read_text(encoding="utf-8")
+        override_pos = page_html.find("--kpress-host-font-body")
+        prose_pos = page_html.find("--kpress-host-font-prose")
+        preload_pos = page_html.find('rel="preload" as="font"')
+        tokens_pos = page_html.find('<link rel="stylesheet" href="')
+        assert 0 < override_pos < prose_pos < preload_pos < tokens_pos, rel
+        assert 'print.css" media="print"' in page_html, rel
+        assert 'print-fonts.css" media="print"' in page_html, rel
+    assert "syntax.css" not in home_html
+    assert "js/theme.js" not in home_html
+    assert 'content="#15171e"' in home_html
+    assert 'name="twitter:creator" content="@ojoshe"' in home_html
+    assert '<script type="speculationrules">' in home_html
+
+    # All preloaded fonts exist and materialized KPress files are world-readable (0644+).
+    for href in re.findall(r'<link rel="preload" as="font"[^>]+href="([^"]+)"', home_html):
+        assert (output / href).is_file(), href
+    for kpress_file in (output / "assets").glob("kpress-*/**/*"):
+        if kpress_file.is_file():
+            assert (kpress_file.stat().st_mode & 0o444) == 0o444, kpress_file
+
+    # sitemap.xml, robots.txt, and 404.html are present and consistent.
+    sitemap = (output / "sitemap.xml").read_text(encoding="utf-8")
+    assert "https://metabrowser.dev/" in sitemap
+    for route in MANUALS.values():
+        assert f"https://metabrowser.dev/{route.removesuffix('index.html')}" in sitemap
+    robots = (output / "robots.txt").read_text(encoding="utf-8")
+    assert "Sitemap: https://metabrowser.dev/sitemap.xml" in robots
+    not_found = (output / "404.html").read_text(encoding="utf-8")
+    assert 'name="robots" content="noindex"' in not_found
+    assert 'content="#15171e"' in not_found
+    assert "html,body{margin:0;padding:0;}" in not_found
+    assert "localStorage.getItem('kpress.theme')" in not_found
+
+    # Every page has a unique, clean meta description without trailing colons.
+    descriptions: list[str] = []
+    for rel in ("index.html", *MANUALS.values()):
+        page_html = (output / rel).read_text(encoding="utf-8")
+        match = re.search(r'<meta name="description" content="([^"]+)">', page_html)
+        assert match is not None, rel
+        desc = match.group(1)
+        assert 40 <= len(desc) <= 180 and not desc.endswith(":"), (rel, desc)
+        descriptions.append(desc)
+    assert len(descriptions) == len(set(descriptions))
+
+    # Docs screenshots declare explicit width/height and decoding="async".
+    interface_html = (output / "docs/interface.html").read_text(encoding="utf-8")
+    assert re.search(
+        r'<img[^>]+screenshot-files[^>]+width="\d+" height="\d+" decoding="async"',
+        interface_html,
+    )

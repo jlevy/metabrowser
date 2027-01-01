@@ -72,6 +72,30 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ),
     ),
 )
+# Concise, unique <meta name="description"> summaries for every published manual.
+MANUAL_DESCRIPTIONS: dict[str, str] = {
+    "docs/quick-start.html": "Install Metabrowser on macOS, Linux, or Windows and explore built-in views for files, Git history, structured data, and pull requests.",
+    "docs/index.html": "Browse every Metabrowser manual: installation, UI walkthrough, macOS app, agent workflows, CLI reference, architecture, and plugins.",
+    "docs/installation.html": "Install Metabrowser.app on Apple silicon macOS or install the metab CLI with uv, configure Git and gh, and add the Agent Skill.",
+    "docs/concepts.html": "Understand Metabrowser roots, sources, addresses, models, views, and how the browser and CLI share one representation.",
+    "docs/design.html": "Read Metabrowser’s system design, offline-first caching principles, single-surface architecture, and product trade-offs.",
+    "docs/cli.html": "Reference for every metab subcommand, flag, environment variable, remote SSH tunnel option, output format, and exit code.",
+    "docs/agent-workflows.html": "Guide coding agents to open targets in Metabrowser, inspect files and structured data, and author pull request review guides.",
+    "docs/present.html": "Open folders, files, GitHub URLs, diffs, and stack pages in Metabrowser.app or a web browser using metab open and metab serve.",
+    "docs/inspect.html": "Query directory inventories, file rollups, Git history, tables, and plugin APIs headlessly from scripts and coding agents.",
+    "docs/review-workflow.html": "Inspect pull requests, multi-PR stacks, and large diffs offline with metab, and write or refresh Guided Reviews.",
+    "docs/pull-requests.html": "Browse cached GitHub pull requests, issues, diffs past GitHub.com limits, and stacked PR comparisons offline or live.",
+    "docs/interface.html": "Visual tour of Metabrowser’s Files, Treemap, Activity, Commits, Pulls, Quick Search, and keyboard-driven reading flow.",
+    "docs/guided-review.html": "Specification for Guided Reviews and stacked PR guides: YAML block format, step resolution, staleness checks, and CLI parity.",
+    "docs/files.html": "Explore large directories, live file-age grouping, treemaps, Markdown, JSON, YAML, CSV, Parquet, SQLite, and SoftSchema views.",
+    "docs/history.html": "Navigate multi-branch Git commit history, revision comparisons, file history, and syntax-highlighted split diffs locally.",
+    "docs/sessions.html": "Browse Codex, Claude Code, and Gemini agent session logs, prompts, tool calls, and live file changes inside Metabrowser.",
+    "docs/working-with-agents.html": "Install the Metabrowser Agent Skill and collaborate with coding agents to inspect workspaces, logs, and pull requests.",
+    "docs/macos.html": "Use Metabrowser.app on macOS: native windows, CLI discovery, setup flow, custom metab paths, and diagnostics.",
+    "docs/keyboard.html": "Complete reference of Metabrowser single-key navigation, Quick Search, diff stepping, and panel keyboard shortcuts.",
+    "docs/plugin-quickstart.html": "Build a custom Metabrowser view plugin in two files with HTML, JavaScript, and optional Python data handlers.",
+    "docs/plugins.html": "Reference for the Metabrowser plugin manifest, window.metabrowser SDK, data hooks, table sources, and container boundaries.",
+}
 _SCREENSHOTS = {
     "images/screenshot-files.jpg",
     "images/screenshot-commits.jpg",
@@ -79,6 +103,51 @@ _SCREENSHOTS = {
 }
 # KPress has already escaped code examples and normalized attributes to double quotes.
 _DESTINATION = re.compile(r'(<a\b[^>]*?\shref="|<img\b[^>]*?\ssrc=")([^"]*)"')
+
+
+def _image_dimensions(data: bytes) -> tuple[int, int] | None:
+    """Read pixel width and height from PNG or JPEG headers without external dependencies."""
+    if len(data) >= 24 and data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR":
+        return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    if len(data) >= 4 and data[:2] == b"\xff\xd8":
+        index = 2
+        sof_markers = {
+            0xC0,
+            0xC1,
+            0xC2,
+            0xC3,
+            0xC5,
+            0xC6,
+            0xC7,
+            0xC9,
+            0xCA,
+            0xCB,
+            0xCD,
+            0xCE,
+            0xCF,
+        }
+        while index + 4 <= len(data):
+            if data[index] != 0xFF:
+                break
+            while index < len(data) and data[index] == 0xFF:
+                index += 1
+            if index >= len(data):
+                break
+            marker = data[index]
+            index += 1
+            if marker in (0xD8, 0xD9, 0x01) or 0xD0 <= marker <= 0xD7:
+                continue
+            if index + 2 > len(data):
+                break
+            length = int.from_bytes(data[index : index + 2], "big")
+            if length < 2:
+                break
+            if marker in sof_markers and index + 7 <= len(data):
+                height = int.from_bytes(data[index + 3 : index + 5], "big")
+                width = int.from_bytes(data[index + 5 : index + 7], "big")
+                return width, height
+            index += length
+    return None
 
 
 def render_sidebar(current_route: str) -> str:
@@ -208,7 +277,11 @@ def rewrite(
             if path not in _SCREENSHOTS or (ROOT / path).resolve() != ROOT / path:
                 raise ValueError(f"Unapproved image in {source}: {authored}")
             image = ROOT / path
-            output = posixpath.relpath(save_image(image.name, image.read_bytes()), directory)
+            data = image.read_bytes()
+            output = posixpath.relpath(save_image(image.name, data), directory)
+            dims = _image_dimensions(data)
+            attrs = f' width="{dims[0]}" height="{dims[1]}" decoding="async"' if dims else ""
+            return f'{prefix}{escape(output)}"{attrs}'
         elif url.scheme or url.netloc or not url.path:
             return match.group()
         elif path is None:
