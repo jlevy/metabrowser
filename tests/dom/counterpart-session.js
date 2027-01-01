@@ -302,8 +302,8 @@ assert.deepEqual(
   ["https://", "github.com/", "octo/", "demo/", "pull/", "104", "?w=1", "&tab=files", "#diff-1"],
 );
 assert.deepEqual(
-  [...sandbox.MetabrowserFormatters.breakableUrlParts("/Users/demo/repo/")],
-  ["/Users/", "demo/", "repo/"],
+  [...sandbox.MetabrowserFormatters.breakableUrlParts("/workspace/demo/repo/")],
+  ["/workspace/", "demo/", "repo/"],
 );
 assert.equal(
   sandbox.MetabrowserFormatters.breakableUrlHtml("https://example.com/?a=1&b=2#top"),

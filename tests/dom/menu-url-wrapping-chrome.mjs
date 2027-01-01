@@ -52,7 +52,7 @@ const CASES = {
   refUrl:
     "https://github.com/jlevy/metabrowser/tree/refs/heads/work/dropdown-url-wrapping/very-long-branch-segment-name",
   repoUrl: "https://github.com/jlevy/metabrowser-organization-repository-example/settings/branches",
-  localPath: "/Users/developer/workspace/github/metabrowser/docs/project/design-system.md",
+  localPath: "/workspace/github/metabrowser/docs/project/design-system.md",
 };
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>Menu URL wrapping</title>
