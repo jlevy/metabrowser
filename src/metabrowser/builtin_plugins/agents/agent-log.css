@@ -123,7 +123,7 @@
 .log-summary {
   display: flex;
   gap: 16px;
-  padding: 12px var(--content-padding-x);
+  padding: 12px var(--boxed-prose-padding-inline);
   background: var(--agent-log-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-document);

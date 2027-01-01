@@ -1,7 +1,6 @@
 """Core read-only Git activity sources (``commits`` and ``refs``) for ``GET /api/updates``.
 
-Every subprocess runs strictly through :func:`~metabrowser.git.process.spawn_git_at` or
-:func:`~metabrowser.git.process.run_git_at` using only commands permitted by
+Every subprocess runs through :func:`~metabrowser.git.process.run_git_at` using only commands permitted by
 ``_STORE_READ_COMMANDS`` (``log``, ``for-each-ref``, ``rev-list``, ``rev-parse``), so
 both local checkouts (including linked worktrees) and bare
 :class:`~metabrowser.git.process.RepositoryStoreTarget` mirrors work identically under
@@ -11,11 +10,11 @@ both local checkouts (including linked worktrees) and bare
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import logging
 import os
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
@@ -26,22 +25,20 @@ from metabrowser.git.log import PUBLIC_REF_NAMESPACES
 from metabrowser.git.process import (
     GIT_DISABLE_MAILMAP_ARGS,
     GIT_NO_DRIVER_ARGS,
-    GitCommandError,
     GitError,
     GitLocation,
+    GitOutputCutError,
     GitOutputTooLargeError,
-    GitTimeoutError,
     RepositoryStoreTarget,
     failure_detail,
+    read_chunk_bytes,
     run_git_at,
-    spawn_git_at,
-    terminate_git_process,
 )
 from metabrowser.git.pulse import contributor_id_for, is_bot_author
 from metabrowser.git.wire import is_full_revision
 from metabrowser.objects.common import Actor, Reference, format_utc_timestamp
 from metabrowser.settings import (
-    GIT_SUBPROCESS_TIMEOUT_S,
+    PULSE_MAX_COMMITS,
     UPDATES_COMMITS_CAP,
     UPDATES_REFS_CAP,
 )
@@ -52,21 +49,19 @@ from metabrowser.updates.registry import (
     UpdateSourceRequest,
     UpdateSourceResult,
 )
+from metabrowser.updates.subsumption import squash_pull_number
 
 log = logging.getLogger(__name__)
 
 _FIELD_SEP: Final = "\x1f"
-_STREAM_CHUNK_BYTES: Final = 64 * 1024
 _MAX_RECORD_BYTES: Final = 1024 * 1024
-_STDERR_MAX_BYTES: Final = 64 * 1024
 _MAX_UTC_EPOCH: Final[int] = 253_402_300_799
 _DEFAULT_TRUNK_NAMES: Final[tuple[str, ...]] = ("main", "master")
 
-# Single-pass streaming commit format: %H (oid), %P (parents), %at (author unix),
-# %ct (committer unix), %an (author name), %ae (author email), %s (subject last so any
-# literal \x1f inside subjects stays intact). Uses zero signature atoms.
-_UPDATES_LOG_FORMAT: Final = _FIELD_SEP.join(("%H", "%P", "%at", "%ct", "%an", "%ae", "%s"))
-_UPDATES_LOG_FIELD_COUNT: Final = 7
+# Names and subjects can both contain \x1f. Separate each field with NUL and let
+# Git's -z terminate the final field, including an empty subject.
+_UPDATES_LOG_FIELDS: Final = ("%H", "%P", "%at", "%ct", "%an", "%ae", "%s")
+_UPDATES_LOG_FORMAT: Final = "%x00".join(_UPDATES_LOG_FIELDS)
 
 # Single-pass ref snapshot format (works identically on annotated tags, lightweight tags,
 # local heads, and mirror remote-tracking refs; uses zero signature atoms).
@@ -137,57 +132,16 @@ def _in_time_bounds(ts: int, query: UpdateSourceRequest) -> bool:
     return not (query.window is not UpdatesWindow.all and ts > query.now_s)
 
 
-def _effective_commits_until_s(query: UpdateSourceRequest) -> int | None:
-    if query.commits_until_s is None:
-        return query.until_s
-    if query.until_s is None:
-        return query.commits_until_s
-    return min(query.until_s, query.commits_until_s)
-
-
-def _in_commits_bounds(ts: int, query: UpdateSourceRequest) -> bool:
-    if query.since_s is not None and ts < query.since_s:
-        return False
-    effective_until = _effective_commits_until_s(query)
-    if effective_until is not None:
-        return ts < effective_until
-    return not (query.window is not UpdatesWindow.all and ts > query.now_s)
-
-
-def _time_range_args(query: UpdateSourceRequest, *, for_commits: bool = False) -> list[str]:
+def _time_range_args(query: UpdateSourceRequest) -> list[str]:
     args: list[str] = []
     if query.since_s is not None:
-        args.append(f"--since=@{max(0, query.since_s)}")
-    effective_until = _effective_commits_until_s(query) if for_commits else query.until_s
-    if effective_until is not None:
-        # Half-open [start, end) -> Git's inclusive --until takes end - 1.
-        args.append(f"--until=@{max(0, effective_until - 1)}")
+        # --since prunes an old commit's ancestors, which may have newer clocks.
+        args.append(f"--since-as-filter=@{query.since_s}")
+    if query.until_s is not None:
+        args.append(f"--until=@{query.until_s - 1}")
     elif query.window is not UpdatesWindow.all:
-        args.append(f"--until=@{max(0, query.now_s)}")
+        args.append(f"--until=@{query.now_s}")
     return args
-
-
-async def _read_stderr(stream: asyncio.StreamReader | None) -> bytes:
-    if stream is None:
-        return b""
-    kept = bytearray()
-    while chunk := await stream.read(_STREAM_CHUNK_BYTES):
-        if len(kept) < _STDERR_MAX_BYTES:
-            kept += chunk[: _STDERR_MAX_BYTES - len(kept)]
-    return bytes(kept)
-
-
-async def _write_stdin(stream: asyncio.StreamWriter | None, payload: bytes) -> None:
-    if stream is None:
-        return
-    try:
-        stream.write(payload)
-        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
-            await stream.drain()
-    finally:
-        stream.close()
-        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
-            await stream.wait_closed()
 
 
 async def _resolve_common_git_dir(location: GitLocation) -> Path | None:
@@ -320,21 +274,21 @@ async def _default_branch_first_parent_oids(
     tip_oid: str,
     query: UpdateSourceRequest,
     cap: int,
-) -> frozenset[str]:
-    """Bounded first-parent OIDs on the default branch for ``scope=all`` squash-merge pairing."""
+) -> frozenset[str] | None:
+    """Return the default branch's first-parent OIDs, or None if the probe failed."""
     args = [
         *_mailmap_args(location),
         "rev-list",
         "--first-parent",
         f"-n{cap + 1}",
-        *_time_range_args(query, for_commits=True),
+        *_time_range_args(query),
         tip_oid,
     ]
     try:
         raw = await run_git_at(args, location)
     except GitError as exc:
         log.debug("default branch rev-list failed: %s", failure_detail(exc))
-        return frozenset()
+        return None
     return frozenset(
         line
         for line in raw.decode("ascii", errors="replace").splitlines()
@@ -342,34 +296,187 @@ async def _default_branch_first_parent_oids(
     )
 
 
-def _trace_first_parent_oids(
-    tip_oid: str,
-    commits: Sequence[tuple[str, tuple[str, ...], int, int, str, str, str]],
-) -> tuple[frozenset[str], bool]:
-    """Trace the first-parent spine from *tip_oid* through *commits* in memory.
+@dataclass(frozen=True, slots=True)
+class _Commit:
+    oid: str
+    parents: tuple[str, ...]
+    authored_at: int
+    at: int
+    name: str
+    email: str
+    title: str
 
-    Returns ``(oids, tip_found)``. When *tip_oid* is absent from *commits* (for example
-    because ``--until`` excluded the tip on a historical bucket or item lookup),
-    ``tip_found`` is ``False`` so the caller falls back to ``git rev-list --first-parent``.
-    """
-    first_parent_by_oid: dict[str, str | None] = {
-        oid: (parents[0] if parents else None) for oid, parents, *_rest in commits
-    }
-    if tip_oid not in first_parent_by_oid:
-        return frozenset(), False
+    def change(self, default_oids: frozenset[str]) -> UpdateChange:
+        return UpdateChange(
+            source_id="commits",
+            subject=Reference(type="commit", id=self.oid),
+            at=self.at,
+            kind="commit",
+            title=self.title,
+            href=f"/commit/{self.oid}",
+            actor=_make_git_actor(self.name, self.email),
+            detail={
+                "short_id": short_commit(self.oid),
+                "authored_at": format_utc_timestamp(self.authored_at),
+                "is_merge": len(self.parents) > 1,
+            },
+            tie_key=self.oid,
+            commit_oid=self.oid,
+            parent_ids=self.parents,
+            on_default_branch=self.oid in default_oids,
+        )
+
+    def row_key(self) -> tuple[str, str, str]:
+        stamp = format_utc_timestamp(self.at)
+        return stamp, "event", f"commit/{self.oid}/commit@{stamp}"
+
+
+@dataclass(frozen=True, slots=True)
+class CommitIndex:
+    """One sorted, pinned walk shared only by slices of this composition."""
+
+    commits: tuple[_Commit, ...]
+    default_oids: frozenset[str]
+    memoizable: bool
+    cap: int
+    token: str
+    reason: str | None
+    shallow_since: int | None
+
+    def page(self, start: int) -> CommitPage:
+        stop = start + self.cap
+        selected = self.commits[start:stop]
+        more = stop < len(self.commits)
+        limited = self.reason == "history_limit"
+        covers = None if limited else self.shallow_since
+        if more and not limited:
+            # A split second cannot promise coverage for the whole second.
+            oldest = selected[-1].at
+            if self.commits[stop].at == oldest:
+                oldest += 1
+            covers = max(covers or 0, oldest) if oldest <= _MAX_UTC_EPOCH else None
+        return CommitPage(
+            coverage=SourceCoverage(
+                id="commits",
+                state="ready",
+                covers_since=None if covers is None else format_utc_timestamp(covers),
+                reason=self.reason,
+            ),
+            changes=tuple(c.change(self.default_oids) for c in selected),
+            token=self.token,
+            memoizable=self.memoizable,
+            truncated=more or self.reason is not None,
+            upper=self.commits[start - 1].row_key() if 0 < start <= len(self.commits) else None,
+            lower=selected[-1].row_key() if more else None,
+            next_offset=stop if more else None,
+            index=self,
+            start=start,
+        )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CommitPage(UpdateSourceResult):
+    """A disjoint slice of the ordered walk and evidence for cross-slice merges."""
+
+    upper: tuple[str, str, str] | None
+    lower: tuple[str, str, str] | None
+    next_offset: int | None
+    index: CommitIndex
+    start: int
+
+    @property
+    def has_outside(self) -> bool:
+        return len(self.changes) < len(self.index.commits)
+
+    def pairing_context(self, changes: Sequence[UpdateChange]) -> list[UpdateChange]:
+        """Include only commits that could pair with a merge elsewhere in this feed."""
+        merges = [c for c in changes if c.kind == "merged"]
+        if not merges:
+            return []
+        explicit = {c.merge_commit_oid for c in merges if c.merge_commit_oid}
+        heads = {c.pull_head_oid for c in merges if c.pull_head_oid}
+        pulls = {
+            str(c.pull_number) if c.pull_number is not None else c.subject.id
+            for c in merges
+            if c.subject.type == "pull-request"
+        }
+        stop = self.start + len(self.changes)
+        return [
+            c.change(self.index.default_oids)
+            for i, c in enumerate(self.index.commits)
+            if not self.start <= i < stop
+            if c.oid in explicit
+            or (len(c.parents) >= 2 and c.parents[1] in heads)
+            or (c.oid in self.index.default_oids and squash_pull_number(c.title) in pulls)
+        ]
+
+
+def _parse_commits(raw: bytes, query: UpdateSourceRequest, byte_limit: int) -> list[_Commit]:
+    """Keep whole records in the budget regardless of where Git's pipe reads split."""
+    commits: list[_Commit] = []
+    start = 0
+    end = min(len(raw), byte_limit)
+    while start < end:
+        pos = start
+        for _ in _UPDATES_LOG_FIELDS:
+            nul = raw.find(b"\0", pos, end)
+            if nul == -1:
+                if len(raw) > byte_limit:
+                    return commits
+                raise GitError("incomplete commit record")
+            pos = nul + 1
+        if pos - start - 1 > _MAX_RECORD_BYTES:
+            raise GitOutputTooLargeError("git log commit record exceeded safety limit")
+        fields = raw[start : pos - 1].decode("utf-8", errors="replace").split("\0")
+        start = pos
+        oid, parents, authored, committed, name, email, title = fields
+        at = _parse_git_timestamp(committed)
+        if at is None or not is_full_revision(oid):
+            raise GitError("invalid commit record")
+        if _in_time_bounds(at, query):
+            authored_at = _parse_git_timestamp(authored)
+            commits.append(
+                _Commit(
+                    oid,
+                    tuple(parents.split()),
+                    at if authored_at is None else authored_at,
+                    at,
+                    name,
+                    email,
+                    title,
+                )
+            )
+    return commits
+
+
+def _trace_first_parent_oids(
+    tip_oid: str, commits: Sequence[_Commit], *, require_complete: bool
+) -> frozenset[str] | None:
+    parents = {c.oid: c.parents for c in commits}
     spine: set[str] = set()
-    cursor: str | None = tip_oid
-    while cursor is not None and cursor not in spine and cursor in first_parent_by_oid:
+    cursor = tip_oid
+    while cursor not in spine:
+        if cursor not in parents:
+            # Only squash pairing needs Git to look beyond a gap. An excluded
+            # parent can still have an in-window ancestor with a newer clock.
+            if require_complete:
+                return None
+            break
         spine.add(cursor)
-        cursor = first_parent_by_oid[cursor]
-    return frozenset(spine), True
+        if not parents[cursor]:
+            break
+        cursor = parents[cursor][0]
+    return frozenset(spine)
 
 
 class CommitsUpdateSource:
-    """Core Git commit source backed by streaming ``git log -z``."""
+    """Index a bounded, pinned Git walk and materialize one ordered slice."""
 
-    def __init__(self, *, commits_cap: int = UPDATES_COMMITS_CAP) -> None:
+    def __init__(
+        self, *, commits_cap: int = UPDATES_COMMITS_CAP, index_cap: int = PULSE_MAX_COMMITS
+    ) -> None:
         self._commits_cap = max(1, commits_cap)
+        self._index_cap = min(PULSE_MAX_COMMITS, max(1, index_cap))
 
     @property
     def id(self) -> str:
@@ -379,7 +486,9 @@ class CommitsUpdateSource:
     def kinds(self) -> frozenset[str]:
         return frozenset({"commit"})
 
-    async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+    async def read(
+        self, query: UpdateSourceRequest, *, needs_squash_pairing: bool = True
+    ) -> UpdateSourceResult:
         location = query.location
         context = query.repo_context
         if location is None or context is None:
@@ -394,9 +503,10 @@ class CommitsUpdateSource:
                 token="unborn",
             )
 
+        default_branch = query.default_branch
         default_tip = query.default_branch_tip
-        if default_tip is None and query.default_branch is None:
-            _branch_name, default_tip = await resolve_default_branch(
+        if default_tip is None and default_branch is None:
+            default_branch, default_tip = await resolve_default_branch(
                 location, served_ref=query.served_ref
             )
 
@@ -427,255 +537,115 @@ class CommitsUpdateSource:
             stdin_revisions = (walk_tip,)
             source_token = f"default:{walk_tip}"
 
-        effective_until = _effective_commits_until_s(query)
-        if effective_until is not None and (
-            effective_until <= 0 or (query.since_s is not None and query.since_s >= effective_until)
-        ):
-            return UpdateSourceResult(
-                coverage=SourceCoverage(id=self.id, state="ready"),
-                token=source_token,
-            )
-
         common_dir = await _resolve_common_git_dir(location)
         boundary = (
             await asyncio.to_thread(shallow.read_boundary, common_dir)
             if common_dir
             else frozenset()
         )
-        is_shallow = boundary is None or bool(boundary)
+        # The runner checks its hard cap before calling stop_when. Reserve the
+        # crossing read so a long walk returns a usable prefix within that cap.
+        byte_limit = location.read_policy.max_bytes - read_chunk_bytes()
+        seen = 0
 
-        default_oids_task: asyncio.Task[frozenset[str]] | None = None
-        if wants_all and default_tip is not None:
-            default_oids_task = asyncio.create_task(
-                _default_branch_first_parent_oids(
-                    location,
-                    tip_oid=default_tip,
-                    query=query,
-                    cap=self._commits_cap,
-                )
-            )
+        def past_budget(chunk: bytes) -> bool:
+            nonlocal seen
+            seen += len(chunk)
+            return seen > byte_limit
 
         try:
-            commits, truncated, oldest_kept_ts, min_boundary_ts = await self._stream_commits(
+            raw = await run_git_at(
+                [
+                    *_mailmap_args(location),
+                    "log",
+                    *GIT_NO_DRIVER_ARGS,
+                    "-z",
+                    f"-n{self._index_cap + 1}",
+                    *_time_range_args(query),
+                    f"--format={_UPDATES_LOG_FORMAT}",
+                    "--stdin",
+                ],
                 location,
-                stdin_revisions=stdin_revisions,
-                query=query,
-                boundary=boundary,
+                stdin_bytes=("\n".join(stdin_revisions) + "\n").encode("ascii"),
+                stop_when=past_budget,
             )
-            if wants_all:
-                default_oids: frozenset[str] = (
-                    await default_oids_task if default_oids_task is not None else frozenset()
-                )
-            elif default_tip is not None and walk_tip == default_tip:
-                spine_oids, tip_found = _trace_first_parent_oids(default_tip, commits)
-                if tip_found or not commits:
-                    default_oids = spine_oids
-                else:
-                    default_oids = await _default_branch_first_parent_oids(
-                        location,
-                        tip_oid=default_tip,
-                        query=query,
-                        cap=self._commits_cap,
-                    )
-            elif default_tip is not None and commits:
-                default_oids = await _default_branch_first_parent_oids(
+        except GitOutputCutError as cut:
+            raw = cut.prefix
+        commits = await asyncio.to_thread(_parse_commits, raw, query, byte_limit)
+        limited = len(raw) > byte_limit
+        del raw
+        if len(commits) > self._index_cap:
+            limited = True
+            commits.pop()
+        is_shallow = boundary is None or bool(boundary)
+        shallow_since = await _probe_shallow_since(location, boundary) if boundary else None
+
+        default_oids: frozenset[str] | None = frozenset()
+        if default_tip is not None and commits:
+            spine = await asyncio.to_thread(
+                _trace_first_parent_oids,
+                default_tip,
+                commits,
+                require_complete=needs_squash_pairing,
+            )
+            default_oids = (
+                spine
+                if spine is not None
+                else await _default_branch_first_parent_oids(
                     location,
                     tip_oid=default_tip,
                     query=query,
-                    cap=self._commits_cap,
-                )
-            else:
-                default_oids = frozenset()
-        except BaseException:
-            if default_oids_task is not None and not default_oids_task.done():
-                default_oids_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await default_oids_task
-            raise
-
-        shallow_since: int | None = min_boundary_ts
-        if is_shallow and shallow_since is None and boundary:
-            shallow_since = await _probe_shallow_since(location, boundary)
-
-        covers_since_ts: int | None = None
-        if truncated and oldest_kept_ts is not None:
-            covers_since_ts = (
-                max(shallow_since, oldest_kept_ts) if shallow_since is not None else oldest_kept_ts
-            )
-        elif is_shallow and shallow_since is not None:
-            covers_since_ts = shallow_since
-
-        changes: list[UpdateChange] = []
-        for oid, parents, authored_at, committed_at, author_name, author_email, subject in commits:
-            on_default = oid in default_oids
-            actor = _make_git_actor(author_name, author_email)
-            changes.append(
-                UpdateChange(
-                    source_id=self.id,
-                    subject=Reference(type="commit", id=oid),
-                    at=committed_at,
-                    kind="commit",
-                    title=subject,
-                    href=f"/commit/{oid}",
-                    actor=actor,
-                    clumping=False,
-                    detail={
-                        "short_id": short_commit(oid),
-                        "authored_at": format_utc_timestamp(authored_at),
-                        "is_merge": len(parents) > 1,
-                    },
-                    tie_key=oid,
-                    commit_oid=oid,
-                    parent_ids=parents,
-                    on_default_branch=on_default,
+                    cap=self._index_cap,
                 )
             )
-
-        return UpdateSourceResult(
-            coverage=SourceCoverage(
-                id=self.id,
-                state="ready",
-                covers_since=None
-                if covers_since_ts is None
-                else format_utc_timestamp(covers_since_ts),
-                reason="shallow" if (is_shallow and not truncated) else None,
-            ),
-            changes=tuple(changes),
-            truncated=truncated,
-            token=source_token,
-            oldest_kept_ts=oldest_kept_ts,
+        reason = "history_limit" if limited else "shallow" if is_shallow else None
+        return await asyncio.to_thread(
+            self._first_page,
+            commits,
+            query,
+            default_branch,
+            default_oids,
+            source_token,
+            reason,
+            shallow_since,
         )
 
-    async def _stream_commits(
+    def _first_page(
         self,
-        location: GitLocation,
-        *,
-        stdin_revisions: Sequence[str],
+        commits: list[_Commit],
         query: UpdateSourceRequest,
-        boundary: frozenset[str] | None,
-    ) -> tuple[
-        list[tuple[str, tuple[str, ...], int, int, str, str, str]],
-        bool,
-        int | None,
-        int | None,
-    ]:
-        cap = self._commits_cap
-        args = [
-            *_mailmap_args(location),
-            "log",
-            *GIT_NO_DRIVER_ARGS,
-            "-z",
-            f"-n{cap + 1}",
-            *_time_range_args(query, for_commits=True),
-            f"--format={_UPDATES_LOG_FORMAT}",
-            "--stdin",
-        ]
-        stdin_payload = ("\n".join(stdin_revisions) + "\n").encode("ascii")
-
-        kept: list[tuple[str, tuple[str, ...], int, int, str, str, str]] = []
-        truncated = False
-        oldest_kept_ts: int | None = None
-        min_boundary_ts: int | None = None
-        stopped_early = False
-
-        def on_record(raw_record: bytes) -> bool:
-            nonlocal truncated, oldest_kept_ts, min_boundary_ts
-            text = raw_record.decode("utf-8", errors="replace")
-            fields = text.split(_FIELD_SEP, _UPDATES_LOG_FIELD_COUNT - 1)
-            if len(fields) != _UPDATES_LOG_FIELD_COUNT:
-                return False
-            oid, parents_raw, authored_raw, committed_raw, author_name, author_email, subject = (
-                fields
-            )
-            if not is_full_revision(oid):
-                return False
-            committed_at = _parse_git_timestamp(committed_raw)
-            if committed_at is None:
-                return False
-            authored_at = _parse_git_timestamp(authored_raw)
-            if authored_at is None:
-                authored_at = committed_at
-
-            if (
-                boundary
-                and oid in boundary
-                and (min_boundary_ts is None or committed_at < min_boundary_ts)
-            ):
-                min_boundary_ts = committed_at
-
-            if not _in_commits_bounds(committed_at, query):
-                return False
-
-            if len(kept) >= cap:
-                truncated = True
-                return True
-
-            parents = tuple(p for p in parents_raw.split(" ") if is_full_revision(p))
-            kept.append(
-                (oid, parents, authored_at, committed_at, author_name, author_email, subject)
-            )
-            if oldest_kept_ts is None or committed_at < oldest_kept_ts:
-                oldest_kept_ts = committed_at
-            return False
-
-        proc = await spawn_git_at(args, location, pipe_stdin=True)
-        returncode = 0
-        stderr = b""
-        stderr_task = asyncio.create_task(_read_stderr(proc.stderr))
-        stdin_task = asyncio.create_task(_write_stdin(proc.stdin, stdin_payload))
-        try:
-            async with asyncio.timeout(GIT_SUBPROCESS_TIMEOUT_S):
-                assert proc.stdout is not None
-                pending = bytearray()
-                while chunk := await proc.stdout.read(_STREAM_CHUNK_BYTES):
-                    start = 0
-                    while True:
-                        nul = chunk.find(b"\x00", start)
-                        if nul == -1:
-                            tail = chunk[start:]
-                            if len(pending) + len(tail) > _MAX_RECORD_BYTES:
-                                raise GitOutputTooLargeError(
-                                    "git log commit record exceeded safety limit"
-                                )
-                            pending.extend(tail)
-                            break
-                        if pending:
-                            if len(pending) + (nul - start) > _MAX_RECORD_BYTES:
-                                raise GitOutputTooLargeError(
-                                    "git log commit record exceeded safety limit"
-                                )
-                            pending.extend(chunk[start:nul])
-                            token = bytes(pending)
-                            pending.clear()
-                        else:
-                            token = chunk[start:nul]
-                        start = nul + 1
-                        if token and on_record(token):
-                            stopped_early = True
-                            break
-                    if stopped_early:
-                        break
-                if not stopped_early and pending:
-                    if on_record(bytes(pending)):
-                        stopped_early = True
-                    pending.clear()
-                if not stopped_early:
-                    await stdin_task
-                    returncode = await proc.wait()
-                    stderr = await stderr_task
-        except TimeoutError:
-            raise GitTimeoutError("git log timed out and was terminated") from None
-        finally:
-            await terminate_git_process(proc, preserve_error=True)
-            for task in (stdin_task, stderr_task):
-                if not task.done():
-                    task.cancel()
-                with contextlib.suppress(asyncio.CancelledError, Exception):
-                    await task
-
-        if not stopped_early and returncode != 0:
-            raise GitCommandError(args, returncode, stderr.decode("utf-8", errors="replace"))
-        return kept, truncated, oldest_kept_ts, min_boundary_ts
+        default_branch: str | None,
+        default_oids: frozenset[str] | None,
+        token: str,
+        reason: str | None,
+        shallow_since: int | None,
+    ) -> CommitPage:
+        # Git traversal and clock order can disagree arbitrarily. Sort before
+        # applying the display cap or any continuation.
+        commits.sort(key=lambda c: (c.at, c.oid), reverse=True)
+        start = query.commit_offset
+        if query.item_commit_oid is not None:
+            start = next((i for i, c in enumerate(commits) if c.oid == query.item_commit_oid), 0)
+        # A failed probe leaves commits usable without squash pairing. Allow
+        # the next request to retry instead of caching that fallback.
+        spine = default_oids or frozenset()
+        if len(commits) > self._commits_cap or start or reason:
+            # A branch retarget, graft, or recovered first-parent probe can
+            # change which commits a PR absorbs without changing the walk's IDs.
+            digest = hashlib.sha256((default_branch or "").encode("utf-8"))
+            for commit in commits:
+                digest.update(b"\0+" if commit.oid in spine else b"\0-")
+                digest.update(" ".join((commit.oid, *commit.parents)).encode("ascii"))
+            token = f"{token}:{self._commits_cap}:{reason}:{digest.hexdigest()}"
+        return CommitIndex(
+            commits=tuple(commits),
+            default_oids=spine,
+            memoizable=default_oids is not None,
+            cap=self._commits_cap,
+            token=token,
+            reason=reason,
+            shallow_since=shallow_since,
+        ).page(start)
 
 
 class RefsUpdateSource:

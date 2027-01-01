@@ -143,3 +143,36 @@ release_identity_problems() {
   fi
   return 0
 }
+
+# Runs `syspolicy_check <subcommand> <target>` (`notary-submission` or `distribution`).
+# Apple Virtualization Framework macOS VMs (including GitHub Actions `macos-26`) lack an
+# initialized XProtect payload, so `syspolicy_check` fails every scan with a finding
+# whose `SyspolicyCheckShortError` is `"Internal Xprotect Error"`. Only when `CI=true`
+# and `syspolicy_check ... --json` proves that every finding in a non-empty `.output`
+# array is `"Internal Xprotect Error"`, emit a note and return 0: Apple's notary service
+# still runs full XProtect scanning on submission, and physical Macs (where `CI` is
+# unset, including `make macos-check-release`) always fail closed. Any other finding,
+# empty or malformed JSON, or non-CI failure prints the tool's output and returns
+# non-zero.
+run_syspolicy_check() {
+  local subcommand="$1" target="$2" output status=0 json
+  output="$(syspolicy_check "$subcommand" "$target" 2>&1)" || status=$?
+  if ((status == 0)); then
+    [[ -z "$output" ]] || echo "$output"
+    return 0
+  fi
+  if [[ "${CI:-}" == true ]] && command -v jq >/dev/null 2>&1; then
+    json="$(syspolicy_check "$subcommand" "$target" --json 2>/dev/null || true)"
+    if [[ -n "$json" ]] && jq -e '
+      type == "object"
+      and (.output | type) == "array"
+      and (.output | length) > 0
+      and ([.output[] | (type == "object") and (.SyspolicyCheckShortError == "Internal Xprotect Error")] | all)
+    ' >/dev/null 2>&1 <<<"$json"; then
+      note "syspolicy_check $subcommand on $(basename "$target") hit CI VM 'Internal Xprotect Error' only (no XProtect payload on virtualized runner); deferring XProtect scanning to Apple notary and physical-Mac verification"
+      return 0
+    fi
+  fi
+  [[ -z "$output" ]] || echo "$output" >&2
+  return "$status"
+}

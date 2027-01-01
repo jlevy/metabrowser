@@ -379,6 +379,31 @@ import WebKit
         await harness.closeAll()
     }
 
+    @Test func closingDuringNavigationDetachesThePage() async throws {
+        await runAppKitEventLoop()
+        ignoreSIGPIPELikeTheApp()
+        let server = try LocalHTTPServer(body: Data("<h1>Page</h1>".utf8), contentType: "text/html")
+        let origin = server.start()
+        defer { server.stop() }
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("closing-navigation"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { try? FileManager.default.removeItem(at: harness.directory) }
+        window.orderFront(nil)
+        let page = controller.page
+        page.attach(ServerEndpoint(origin: origin, entryURL: origin), authorization: .none)
+        try #require(await eventually(within: .seconds(5)) { page.navigationState.url != nil })
+        let view = page.webView
+        _ = try await view.evaluateJavaScript("history.pushState(null, '', '/view/a'); true")
+        try #require(await eventually { page.navigationState.back })
+        view.goBack()
+        window.close()
+        await harness.closeAll()
+        #expect(view.navigationDelegate == nil)
+        #expect(view.uiDelegate == nil)
+    }
+
     @Test func nativeTitleBarTracksTheCommittedPagesFontPreference() async throws {
         await runAppKitEventLoop()
         ignoreSIGPIPELikeTheApp()
@@ -453,6 +478,87 @@ import WebKit
         first.toggleTabBar(nil)
         expectAlone([first, second])
         #expect(first.isVisible && second.isVisible)
+        await harness.closeAll()
+    }
+
+    @Test func committedLabelsArriveAfterRevealAndRemainOnTheBackItem() async throws {
+        await runAppKitEventLoop()
+        ignoreSIGPIPELikeTheApp()
+        let html = Data("""
+            <div id="preview-pane"></div>
+            <script>
+            window.MetabrowserPageLabels = {
+                replay() {
+                    window.webkit.messageHandlers.metabrowserNavigation.postMessage({
+                        kind: "label", url: location.href, title: "Fix navigation"
+                    });
+                }
+            };
+            window.MetabrowserPageLabels.replay();
+            </script>
+            """.utf8)
+        let server = try LocalHTTPServer(body: html, contentType: "text/html")
+        let origin = server.start()
+        defer { server.stop() }
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("history-cover"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: harness.directory) }
+        window.orderFront(nil)
+        let page = controller.page
+        let url = origin.appending(path: "commit/abc123")
+        page.attach(ServerEndpoint(origin: origin, entryURL: url), authorization: .none)
+        let view = page.webView
+        try #require(await eventually(within: .seconds(5)) {
+            view.backForwardList.currentItem != nil && !view.isLoading
+        })
+        let item = try #require(view.backForwardList.currentItem)
+        #expect(page.historyLabel(for: item) == nil)
+        #expect(page.navigationState.url == nil)
+        _ = try await view.evaluateJavaScript("dispatchEvent(new Event('metabrowser:first-view-settled'))")
+        try #require(await eventually { page.historyLabel(for: item)?.title == "Fix navigation" })
+        #expect(page.navigationState.url == url)
+        _ = try await view.evaluateJavaScript("history.pushState(null, '', '/view/notes.md'); true")
+        try #require(await eventually { page.historyItems(.back).first === item })
+        #expect(page.historyLabel(for: item)?.title == "Fix navigation")
+        await harness.closeAll()
+    }
+
+    @Test func restoredPagesFollowTheRootAfterAPortIsReusedAndHistoryCleared() async throws {
+        await runAppKitEventLoop()
+        let harness = try Harness()
+        let directory = harness.store.url.deletingLastPathComponent()
+        let hints = StickyPortStore(directory: directory)
+        let count = StickyPortStore.stickySlotCount
+        var saved: [SavedPage] = []
+        var ports: [Int] = []
+        for index in 0...count {
+            let root = SessionRoot.folder(try harness.folder("root-\(index)"))
+            let port = hints.preferredBasePort(for: root, lane: .folders)
+            hints.onBoundPort(for: root, lane: .folders)(port)
+            ports.append(port)
+            let address = try #require(PageAddress(reference: "/view/file-\(index).md"))
+            saved.append(SavedPage(root: root.key, page: address))
+        }
+        #expect(Set(ports).count == count)
+        #expect(ports.first == ports.last)
+        try harness.store.save(SavedSession(
+            windows: [SavedWindow(pages: [saved[count]], selected: 0, frame: nil)],
+            background: Array(saved.prefix(count))))
+        hints.clear()
+        let relaunched = StickyPortStore(directory: directory, inherited: [RecentTargets.recordVariable: "0"])
+        harness.windows.restore(using: { (root: SessionRoot) in
+            let port = relaunched.preferredBasePort(for: root, lane: .folders)
+            relaunched.onBoundPort(for: root, lane: .folders)(port)
+            return harness.session(root)
+        })
+        for page in saved {
+            let session = try #require(harness.sessions[page.root])
+            #expect(session.pages.first?.currentPage == page.page)
+            #expect(session.windows.count == (page.root == saved[count].root ? 1 : 0))
+        }
+        #expect(!FileManager.default.fileExists(atPath: directory.appending(path: StickyPortStore.fileName).path))
         await harness.closeAll()
     }
 
@@ -725,6 +831,18 @@ import WebKit
             #expect(openedIndex < restoredIndex, "restored windows must stay behind the already-opened window")
         }
         await harness.closeAll()
+    }
+
+    @Test func anInitiallyUsablePathAndLeavingLowDataModeReleaseDeferredWork() {
+        let available = Recorder<Bool>()
+        let monitor = SystemReachability(onTransition: { _ in }, onRecheckFailures: {})
+        monitor.onAvailable = { available.append(true) }
+        monitor.handlePathUpdate(NetworkSnapshot(isSatisfied: true))
+        monitor.handlePathUpdate(NetworkSnapshot(isSatisfied: false))
+        monitor.handlePathUpdate(NetworkSnapshot(isSatisfied: true, isConstrained: true))
+        #expect(available.count == 1)
+        monitor.handlePathUpdate(NetworkSnapshot(isSatisfied: true))
+        #expect(available.count == 2)
     }
 
     @Test func systemReachabilityFeedsTransitionsAndDebouncedRecheck() async {

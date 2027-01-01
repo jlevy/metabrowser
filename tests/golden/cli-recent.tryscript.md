@@ -216,7 +216,6 @@ targets:
 
 ```console
 $ ls config
-recent-targets.lock
 recent-targets.yml
 ? 0
 ```

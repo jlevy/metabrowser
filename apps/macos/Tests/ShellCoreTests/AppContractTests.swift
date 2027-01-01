@@ -152,7 +152,8 @@ nonisolated enum ContractGolden {
         "cache-sources-future-format",
         "event-log/found", "event-log/empty",
         "font-pull-all",
-        "doctor/clean", "doctor/offline", "doctor/as-the-app", "acquire/in-terminal",
+        "doctor/clean", "doctor/offline", "doctor/as-the-app",
+        "acquire/in-terminal", "help/in-terminal", "open-with-destination/in-terminal",
     ]
 
     @Test func everyScenarioOfTheGoldenIsReadHere() {
@@ -513,18 +514,41 @@ nonisolated enum ContractGolden {
         let setup = RuntimeSetup(
             runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .chosen),
             tools: ToolPaths())
-        let spec = FontWarmup.spec(
+        let spec = try #require(FontWarmup.spec(
             setup: setup,
             inherited: [
                 "HOME": "\(ContractGolden.sandbox)/home",
                 "METABROWSER_CACHE_DIR": "\(ContractGolden.sandbox)/ignored-cache",
-            ])
+                "METABROWSER_OFFLINE": "0",
+            ], network: NetworkSnapshot(isSatisfied: true)))
         #expect(spec.executable == "/opt/metab")
         #expect(spec.arguments == pull.words)
         #expect(spec.environment["HOME"] == "\(ContractGolden.sandbox)/home")
         #expect(spec.environment["METABROWSER_CACHE_DIR"] == nil)
         #expect(pull.words == FontWarmup.arguments)
         #expect(pull.result.succeeded)
+    }
+
+    @Test(arguments: ["1", "yes", " ON ", "True"])
+    func offlineLaunchSkipsWarmupAndKeepsServersOffline(value: String) {
+        let setup = RuntimeSetup(
+            runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .chosen),
+            tools: ToolPaths())
+        let inherited = ["METABROWSER_OFFLINE": value, "METABROWSER_CACHE_DIR": "/untrusted"]
+        let child = ChildEnvironment.build(inherited: inherited, toolDirectories: [])
+        #expect(child["METABROWSER_OFFLINE"] == value)
+        #expect(child["METABROWSER_CACHE_DIR"] == nil)
+        #expect(FontWarmup.spec(
+            setup: setup, inherited: inherited, network: NetworkSnapshot(isSatisfied: true)) == nil)
+    }
+
+    @Test func warmupDefersUntilOnlineAndOutOfLowDataMode() {
+        let setup = RuntimeSetup(
+            runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .chosen),
+            tools: ToolPaths())
+        for network in [nil, NetworkSnapshot(isSatisfied: false), NetworkSnapshot(isSatisfied: true, isConstrained: true)] {
+            #expect(FontWarmup.spec(setup: setup, inherited: [:], network: network) == nil)
+        }
     }
 
     // MARK: - Check Setup
@@ -539,7 +563,10 @@ nonisolated enum ContractGolden {
                 runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .chosen),
                 tools: ToolPaths()),
             inherited: [:], appBundle: bundle)
-        let ids = ["plugins", "open_in", "metab", "git", "config", "cache", "fonts", "event_log", "fdu", "github"]
+        let ids = [
+            "plugins", "open_in", "metab", "git", "config", "cache", "cache_filesystem",
+            "fonts", "event_log", "fdu", "github",
+        ]
 
         let clean = try block("doctor/clean")
         #expect(clean.words == spec.arguments)
@@ -574,7 +601,9 @@ nonisolated enum ContractGolden {
         }
         #expect(!found.ok && found.hasChecks)
         #expect(found.rows.map(\.id) == ids)
-        #expect(found.rows.map(\.state) == [.ok, .ok, .warning, .ok, .ok, .problem, .warning, .ok, .ok, .warning])
+        #expect(
+            found.rows.map(\.state)
+                == [.ok, .ok, .warning, .ok, .ok, .problem, .warning, .warning, .ok, .ok, .warning])
         let fixes = Dictionary(uniqueKeysWithValues: found.rows.map { ($0.id, $0.remedy) })
         let step = DoctorReport.Remedy(text: ContractGolden.text, command: ContractGolden.text)
         #expect(fixes["metab"] == DoctorReport.Remedy(
@@ -587,13 +616,29 @@ nonisolated enum ContractGolden {
 
     // MARK: - Shown, not read
 
-    /// The app reads nothing of this: the status view shows the clone command for a person
-    /// to run.
+    /// The app reads nothing of these: the status view and CLI Setup agent instructions
+    /// show commands for a person or coding agent to run in Terminal.
     @Test func whatTheAppOnlyShowsIsNotRecorded() throws {
         let acquire = try block("acquire/in-terminal")
         #expect(acquire.stdout == [ContractGolden.shown])
         let failure = GitHubFailure(kind: .network, state: "timed_out", message: "", repository: demo)
         #expect(failure.steps.map(\.command)
             == ["metab " + (Array(acquire.words.prefix(1)) + [demo.absoluteString]).joined(separator: " ")])
+
+        let help = try block("help/in-terminal")
+        #expect(help.stdout == [ContractGolden.shown])
+        let openWithDestination = try block("open-with-destination/in-terminal")
+        #expect(openWithDestination.stdout == [ContractGolden.shown])
+        let app = AppIdentity(infoDictionary: [
+            "CFBundleName": "Metabrowser",
+            "CFBundleShortVersionString": "0.2.0",
+            AppIdentity.variantKey: "release",
+        ])
+        let instructions = SetupGuide(
+            tried: [], binDirectory: "/Volumes/Home/.local/bin", home: "/Volumes/Home"
+        ).agentInstructions(app: app)
+        #expect(instructions.contains("metab " + help.words.joined(separator: " ")))
+        #expect(instructions.contains("--open-in"))
+        #expect(openWithDestination.words.contains("--open-in"))
     }
 }

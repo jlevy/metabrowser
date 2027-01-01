@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 from collections.abc import Generator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from starlette.testclient import TestClient
 from metabrowser import home as home_module
 from metabrowser import paths_safe
 from metabrowser.commit_ids import short_commit
+from metabrowser.git import process as git_process
 from metabrowser.git import repo as git_repo
 from metabrowser.git.history import clear_kept_scopes
 from metabrowser.git.process import repository_store_target
@@ -407,11 +409,406 @@ def test_shallow_clone_reports_honest_covers_since(tmp_path: Path) -> None:
     body = res.json()
     commits_cov = next(s for s in body["sources"] if s["id"] == "commits")
     assert commits_cov["state"] == "ready"
+    assert body["truncated"] and not body["complete"]
     assert commits_cov["reason"] == "shallow"
     assert commits_cov["covers_since"] == "2024-12-28T09:00:00Z"
 
 
 # ── Pagination, 400 errors, 409 stale cursor, ETag/304, /api/updates/item ──
+
+
+def _import_history(repo: Path, history: list[tuple[str, int, str]]) -> None:
+    repo.mkdir()
+    _git(repo, "init", "-q", "--initial-branch=main")
+    stream = "".join(
+        f"commit refs/heads/{branch}\nmark :{n}\ncommitter Alice <a@example.org> {ts} +0000\n"
+        f"data {len(str(n))}\n{n}\n{edges}\n"
+        for n, (branch, ts, edges) in enumerate(history, 1)
+    )
+    env = {name: value for name, value in os.environ.items() if name not in _PINNING}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+    subprocess.run(
+        ["git", "-C", str(repo), "fast-import", "--quiet"],
+        text=True,
+        input=stream,
+        check=True,
+        capture_output=True,
+        env=env,
+    )
+
+
+def _walk_commit_pages(client: TestClient, params: dict[str, str]) -> list[str]:
+    query = {"sources": "commits", "window": "all", "now": str(NOW_S), **params}
+    output: list[str] = []
+    cursors: set[str] = set()
+    while True:
+        response = client.get("/api/updates", params=query)
+        assert response.status_code == 200, response.text
+        page = response.json()
+        output.extend(row["subject"]["id"] for row in page["rows"])
+        if page["next_after"] is None:
+            assert page["complete"] and not page["truncated"]
+            break
+        query["after"] = page["next_after"]
+        assert query["after"] not in cursors
+        cursors.add(query["after"])
+    assert len(set(output)) == len(output)
+    return output
+
+
+@pytest.mark.parametrize("tied", [True, False])
+def test_commit_history_matches_rev_list_across_the_default_cap(tmp_path: Path, tied: bool) -> None:
+    repo = tmp_path / "history"
+    times = (
+        [NOW_S - 1] + [NOW_S] * 1001
+        if tied
+        else [NOW_S, NOW_S + 5000, NOW_S + 1000] + [NOW_S + 5500 + n * 600 for n in range(999)]
+    )
+    _import_history(repo, [("main", ts, "") for ts in times])
+    paths_safe._set_root_dir(repo)
+    revisions = _git(repo, "rev-list", "--timestamp", "HEAD").splitlines()
+    expected = [line.split()[1] for line in sorted(revisions, reverse=True)]
+    ids = _walk_commit_pages(TestClient(app), {"limit": "200"})
+    assert set(ids) == set(expected)
+    assert ids == expected
+
+
+def test_skewed_merge_walk_obeys_window_and_half_open_bucket_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A date cutoff that prunes on the old tip loses the newer parent below it.
+    repo = tmp_path / "skew"
+    first = NOW_S - 86400
+    _import_history(
+        repo,
+        [
+            ("main", first - 20, ""),
+            ("main", first, ""),
+            ("side", first + 2, "from :1\n"),
+            ("side", NOW_S, ""),
+            ("main", first - 5, ""),
+            ("main", first - 1, "merge :4\n"),
+            ("other", NOW_S + 1, "from :3\n"),
+        ],
+    )
+    monkeypatch.setattr(
+        updates_routes, "core_update_sources", lambda: (CommitsUpdateSource(commits_cap=1),)
+    )
+    paths_safe._set_root_dir(repo)
+    client = TestClient(app)
+    for scope in ("default", "all"):
+        tip = "--all" if scope == "all" else "HEAD"
+        history = sorted(_git(repo, "rev-list", "--timestamp", tip).splitlines(), reverse=True)
+        for filters, start, end in (
+            ({}, 0, NOW_S + 2),
+            ({"window": "24h"}, first, NOW_S + 1),
+            ({"bucket_start": str(first), "bucket_end": str(NOW_S)}, first, NOW_S),
+        ):
+            expected = [
+                oid for line in history for ts, oid in [line.split()] if start <= int(ts) < end
+            ]
+            ids = _walk_commit_pages(client, {"scope": scope, "limit": "1", **filters})
+            assert ids == expected
+
+
+def test_commit_walk_marks_uncertain_history_partial_and_resolves_tied_items(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "history"
+    _import_history(repo, [("main", NOW_S, "")] * 8)
+    monkeypatch.setattr(
+        updates_routes,
+        "core_update_sources",
+        lambda: (CommitsUpdateSource(commits_cap=2, index_cap=5),),
+    )
+    paths_safe._set_root_dir(repo)
+    client = TestClient(app)
+    params = {"window": "all", "now": str(NOW_S)}
+    rows: list[dict[str, Any]] = []
+    for _ in range(3):
+        body = client.get("/api/updates", params=params).json()
+        assert body["sources"][0]["reason"] == "history_limit"
+        assert body["sources"][0]["covers_since"] is None
+        assert body["truncated"] and not body["complete"]
+        rows.extend(body["rows"])
+        params["after"] = body["next_after"]
+    assert params["after"] is None
+    assert len(rows) == len({r["id"] for r in rows}) == 5
+    item = client.get("/api/updates/item", params={"type": "event", "id": rows[-1]["id"]})
+    assert item.status_code == 200
+    assert item.json()["item"] == rows[-1]
+
+
+@pytest.mark.parametrize("scope", ["default", "all"])
+def test_activity_keeps_whole_commits_when_git_output_exceeds_the_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scope: str
+) -> None:
+    repo = tmp_path / "history"
+    repo.mkdir()
+    _git(repo, "init", "-q", "--initial-branch=main")
+    # Cut through the oldest subject after Git has emitted all the other fields.
+    _commit(repo, "f", "0", "ø" * 40_000)
+    actor = "Zoë\x1fLee"
+    email = "zoe@example.org"
+    titles: dict[str, str] = {}
+    for n, day in enumerate((22, 22, 20)):
+        title = f"Change {n}\x1fΩ"
+        oid = _commit(
+            repo,
+            "f",
+            str(n + 1),
+            title,
+            author_name=actor,
+            author_email=email,
+            when=f"2024-12-{day}T12:00:00Z",
+        )
+        titles[oid] = title
+    revisions = _git(repo, "rev-list", "--timestamp", "HEAD").splitlines()
+    expected = [line.split()[1] for line in sorted(revisions[:-1], reverse=True)]
+    paths_safe._set_root_dir(repo)
+    client = TestClient(app)
+    monkeypatch.setattr(
+        updates_routes, "core_update_sources", lambda: (CommitsUpdateSource(commits_cap=2),)
+    )
+    monkeypatch.setattr(
+        git_process,
+        "READ_POLICY",
+        replace(git_process.READ_POLICY, max_bytes=git_process.read_chunk_bytes() + 1024),
+    )
+    params = {
+        "sources": "commits",
+        "window": "all",
+        "scope": scope,
+        "limit": "1",
+        "now": str(NOW_S),
+    }
+    for oid in expected:
+        response = client.get("/api/updates", params=params)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["sources"] == [
+            {"id": "commits", "state": "ready", "reason": "history_limit", "covers_since": None}
+        ]
+        assert body["truncated"] and not body["complete"]
+        (row,) = body["rows"]
+        assert row["subject"]["id"] == oid
+        assert row["title"] == titles[oid]
+        assert row["actor"]["name"] == actor
+        assert row["actor"]["contributor_id"] == contributor_id_for(actor, email)
+        params["after"] = body["next_after"]
+    assert params["after"] is None
+
+
+def test_activity_byte_limit_requires_the_final_terminator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "history"
+    _import_history(repo, [("main", NOW_S - n, "") for n in range(3)])
+    paths_safe._set_root_dir(repo)
+    client = TestClient(app)
+    params = {"sources": "commits", "window": "all", "now": str(NOW_S)}
+    size = len(
+        _git(repo, "log", "-z", f"--format={updates_sources._UPDATES_LOG_FORMAT}", "HEAD").encode()
+    )
+    for budget, count in ((1, 0), (size - 1, 2), (size, 3)):
+        GIT_ANSWERS.clear()
+        monkeypatch.setattr(
+            git_process,
+            "READ_POLICY",
+            replace(git_process.READ_POLICY, max_bytes=git_process.read_chunk_bytes() + budget),
+        )
+        body = client.get("/api/updates", params=params).json()
+        assert body["sources"][0]["state"] == "ready"
+        assert len(body["rows"]) == count
+        assert body["complete"] == (count == 3)
+        assert body["truncated"] == (count < 3)
+        assert body["next_after"] is None
+
+
+def test_activity_does_not_treat_an_oversized_record_as_a_clean_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "history"
+    _import_history(repo, [("main", NOW_S, "")])
+    paths_safe._set_root_dir(repo)
+    client = TestClient(app)
+    params = {"sources": "commits", "window": "all", "now": str(NOW_S)}
+    with monkeypatch.context() as patch:
+        patch.setattr(updates_sources, "_MAX_RECORD_BYTES", 10)
+        failed = client.get("/api/updates", params=params).json()
+    assert failed["sources"][0]["state"] == "failed"
+    assert failed["truncated"] and not failed["complete"]
+    recovered = client.get("/api/updates", params=params).json()
+    assert recovered["complete"] and len(recovered["rows"]) == 1
+
+
+def test_sparse_actor_reuses_the_walk_only_within_one_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    oids = _make_sample_repo(repo)
+    paths_safe._set_root_dir(repo)
+    client = TestClient(app)
+    source = CommitsUpdateSource(commits_cap=1)
+    monkeypatch.setattr(updates_routes, "core_update_sources", lambda: (source,))
+    walks = 0
+    run = updates_sources.run_git_at
+
+    async def counted(args: list[str], *rest: Any, **kwargs: Any) -> bytes:
+        nonlocal walks
+        if "log" in args:
+            walks += 1
+        return await run(args, *rest, **kwargs)
+
+    monkeypatch.setattr(updates_sources, "run_git_at", counted)
+    params = {
+        "sources": "commits",
+        "window": "all",
+        "actor": contributor_id_for("Alice", "alice@example.com"),
+    }
+    for n in range(2):
+        GIT_ANSWERS.clear()
+        body = client.get("/api/updates", params=params).json()
+        assert [r["subject"]["id"] for r in body["rows"]] == [oids["c1"]]
+        assert body["complete"] and body["next_after"] is None
+        assert walks == n + 1
+
+
+def test_recent_commits_without_a_selected_merge_source_walk_history_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "history"
+    _import_history(repo, [("main", NOW_S - 90_000, ""), ("main", NOW_S - 10, "")])
+    paths_safe._set_root_dir(repo)
+    client = TestClient(app)
+
+    class Merges:
+        id = "pull-requests"
+        kinds = frozenset({"merged"})
+
+        async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+            return UpdateSourceResult(coverage=SourceCoverage(id=self.id, state="ready"))
+
+    register_update_source(Merges())
+    walks: list[str] = []
+    run = updates_sources.run_git_at
+
+    async def counted(args: list[str], *rest: Any, **kwargs: Any) -> bytes:
+        walks.extend(arg for arg in args if arg in ("log", "rev-list"))
+        return await run(args, *rest, **kwargs)
+
+    monkeypatch.setattr(updates_sources, "run_git_at", counted)
+    for sources in ("commits", "commits,refs"):
+        walks.clear()
+        params = {"sources": sources, "window": "24h", "now": str(NOW_S)}
+        body = client.get("/api/updates", params=params).json()
+        assert [row["title"] for row in body["rows"]] == ["2"]
+        assert body["complete"] and not body["truncated"]
+        assert walks == ["log"]
+
+
+@pytest.mark.parametrize("change", ["branch", "probe"])
+def test_commit_cursor_rejects_changed_squash_pairing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    repo = tmp_path / "history"
+    # The old root forces the fallback first-parent probe for this window.
+    _import_history(repo, [("main", NOW_S - 90_000, "")])
+    squash = _commit(repo, "f", "1", "Work (#12)", when=format_utc_timestamp(NOW_S - 20))
+    _commit(repo, "f", "2", "Tip", when=format_utc_timestamp(NOW_S - 10))
+    origin = "refs/remotes/origin"
+    for branch in ("main", "master"):
+        _git(repo, "update-ref", f"{origin}/{branch}", "HEAD")
+    _git(repo, "symbolic-ref", f"{origin}/HEAD", f"{origin}/main")
+    paths_safe._set_root_dir(repo)
+    monkeypatch.setattr(
+        updates_routes, "core_update_sources", lambda: (CommitsUpdateSource(commits_cap=1),)
+    )
+
+    class Pulls:
+        id = "pull-requests"
+        kinds = frozenset({"merged"})
+
+        async def cache_token(self, query: UpdateSourceRequest) -> str:
+            return "stable"
+
+        async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+            merged = UpdateChange(
+                source_id=self.id,
+                subject=Reference(type="pull-request", id="12"),
+                at=NOW_S,
+                kind="merged",
+                title="Work",
+                href="/pull/12",
+                pull_number=12,
+                pull_base_ref="main",
+            )
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="ready"),
+                changes=(merged,),
+                token="stable",
+            )
+
+    register_update_source(Pulls())
+    client = TestClient(app)
+    params = {"sources": "commits,pull-requests", "window": "24h", "now": str(NOW_S)}
+    run = updates_sources.run_git_at
+
+    async def unavailable(args: list[str], *rest: Any, **kwargs: Any) -> bytes:
+        if "--first-parent" in args:
+            raise git_process.GitError("transient first-parent failure")
+        return await run(args, *rest, **kwargs)
+
+    def first_page(*, paired: bool) -> str:
+        body = client.get("/api/updates", params=params).json()
+        merged, tip = body["rows"]
+        assert tip["title"] == "Tip"
+        assert [row["subject"]["id"] for row in merged.get("associated", [])] == (
+            [squash] if paired else []
+        )
+        assert body["next_after"]
+        return body["next_after"]
+
+    with monkeypatch.context() as patch:
+        if change == "probe":
+            patch.setattr(updates_sources, "run_git_at", unavailable)
+        cursor = first_page(paired=change == "branch")
+    if change == "branch":
+        _git(repo, "symbolic-ref", f"{origin}/HEAD", f"{origin}/master")
+    # A transient failure must not leave a cached page with the wrong pairing.
+    first_page(paired=change == "probe")
+    stale = client.get("/api/updates", params={**params, "after": cursor})
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "updates_stale"
+
+
+def test_commit_cursor_rejects_reordered_merge_parents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "history"
+    _import_history(
+        repo,
+        [
+            ("main", NOW_S - 3, ""),
+            ("side", NOW_S - 2, "from :1\n"),
+            ("other", NOW_S - 1, "from :1\n"),
+            ("main", NOW_S, "merge :2\nmerge :3\n"),
+        ],
+    )
+    paths_safe._set_root_dir(repo)
+    monkeypatch.setattr(
+        updates_routes, "core_update_sources", lambda: (CommitsUpdateSource(commits_cap=1),)
+    )
+    client = TestClient(app)
+    params = {"sources": "commits", "window": "all", "now": str(NOW_S)}
+    cursor = client.get("/api/updates", params=params).json()["next_after"]
+    assert cursor
+    # The indexed OIDs and the first-parent chain stay put, but the second
+    # parent now identifies a different potential merge.
+    _git(repo, "replace", "--graft", "HEAD", "HEAD^1", "HEAD^3", "HEAD^2")
+    stale = client.get("/api/updates", params={**params, "after": cursor})
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "updates_stale"
 
 
 def test_pagination_etag_stale_cursor_and_item_resolution(tmp_path: Path) -> None:
@@ -1267,8 +1664,8 @@ def test_refs_update_source_preserves_non_origin_remote_prefix(tmp_path: Path) -
     assert ref_moved[0].detail["branch"] == "upstream/dev"
 
 
-def test_commits_and_refs_sources_enforce_caps_and_clean_early_stop(tmp_path: Path) -> None:
-    """A13/A10: Injectable caps set truncated=True, honest covers_since, and reap git log cleanly."""
+def test_commits_and_refs_sources_enforce_caps_and_report_coverage(tmp_path: Path) -> None:
+    """The source caps bound emitted changes and report the coverage horizon."""
     repo = tmp_path / "repo"
     _make_sample_repo(repo)
     location = updates_routes.GitLocation.filesystem(repo)
@@ -1419,6 +1816,61 @@ def test_cacheable_update_source_enables_route_memo_and_uncacheable_source_skips
         client.get("/api/updates", params={"window": "30d", "now": str(NOW_S)}).status_code == 200
     )
     assert compose_calls == 4
+
+
+def test_activity_continuations_reuse_only_stable_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    _make_sample_repo(repo)
+    paths_safe._set_root_dir(repo)
+    monkeypatch.setattr(updates_routes.time, "time", lambda: float(NOW_S))
+    reads = 0
+    revision = "1"
+
+    class Releases:
+        id = "releases"
+        kinds = frozenset({"release"})
+
+        async def cache_token(self, query: UpdateSourceRequest) -> str:
+            return revision
+
+        async def read(self, query: UpdateSourceRequest) -> UpdateSourceResult:
+            nonlocal reads
+            reads += 1
+            return UpdateSourceResult(
+                coverage=SourceCoverage(id=self.id, state="ready"),
+                token=revision,
+                changes=tuple(
+                    UpdateChange(
+                        source_id=self.id,
+                        subject=Reference(type="release", id=str(n)),
+                        at=NOW_S - n,
+                        kind="release",
+                        title=str(n),
+                        href="/view/",
+                    )
+                    for n in range(8)
+                ),
+            )
+
+    register_update_source(Releases())
+    client = TestClient(app)
+    query = {"limit": "2", "sources": "releases"}
+    page = client.get("/api/updates", params=query).json()
+    query["now"] = str(page["anchored_now"])
+    while page["next_after"]:
+        query["after"] = page["next_after"]
+        cached = client.get("/api/updates", params=query)
+        assert cached.status_code == 200
+        page = cached.json()
+    assert reads == 1
+    assert [r["title"] for r in page["rows"]] == ["6", "7"]
+    GIT_ANSWERS.clear()
+    assert client.get("/api/updates", params=query).json() == page
+    assert reads == 2
+    revision = "2"
+    assert client.get("/api/updates", params=query).status_code == 409
 
 
 def test_requested_sources_skips_excluded_extra_source_cache_token(

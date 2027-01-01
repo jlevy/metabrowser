@@ -171,7 +171,7 @@ const RUN = `async () => {
     const hs = getComputedStyle(heading);
     const ss = getComputedStyle(section);
     const ds = getComputedStyle(disclosure);
-    const contentPadX = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--content-padding-x"));
+    const contentPadX = parseFloat(getComputedStyle(pane).getPropertyValue("--content-padding-x"));
     return {
       paneWidth: pane.clientWidth,
       paneRight: paneRect.right,

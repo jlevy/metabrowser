@@ -2,8 +2,8 @@
 
 **Status:** Built: manifest discovery from three sources, declared dependencies between
 plugins, declarative kind classification, the SDK version gate, Python data hooks, JSONL
-adapters, table sources served by the `table` plugin’s routes, and two container kinds,
-directories and patch files.
+adapters, table sources served by the `table` plugin’s routes, and four container kinds
+(directories, patch files, SQLite databases, and fSQLite stores).
 Planned: editing through plugins
 ([trusted-local editing plan](../specs/paused/plan-2026-07-16-trusted-local-file-editing.md)).
 Proposed, with no plan yet: archive containers and re-rooting the tree at a container.
@@ -311,6 +311,14 @@ The fsqlite store’s source (`builtin_plugins/fsqlite/source.py`) is that sourc
 opener: its file is the store’s marker, and the database it reads is the snapshot the
 store’s `current` names, under the store’s generation; `tests/test_fsqlite_store.py`
 checks it, and `tests/golden/cli-api-fsqlite.tryscript.md` pins its answers.
+The SoftSchema folder source (`builtin_plugins/softschema/source.py`) layers on top of
+the same `table/*` routes via an async `directory_offer` (`DirectoryRef`) and a
+normalized SQLite v4 cache opened through `LOCAL_SQLITE_POOL`
+([SQLite Architecture](arch-sqlite.md)), adding `softschema/collection` (index phase and
+progress) and `softschema/describe` (Collection Overview and single-file Record/Schema
+metadata); `tests/test_softschema_table_source.py` and
+`tests/test_softschema_sqlite_cache.py` check it, and
+`tests/golden/cli-api-softschema-collection.tryscript.md` pins its routes.
 
 **The view.** The table plugin’s `index.js` exports `mountTable(container, options)`,
 the table view, which a source plugin registers as its kind’s Table view through
@@ -333,8 +341,10 @@ so a table plugin that discovery refused would refuse all of them, and the JSON 
 view with them. A replacement table plugin that discovery refuses gives the built-in
 back, as above, so this widens what one plugin’s refusal would take down without adding
 a way for it to be refused.
-`table-model.js` holds what the view decides, pure functions of the address, the schema,
-and the rows held, and `table-view.js` draws it
+`table-model.js` holds what the view decides—pure functions of the address, the schema,
+and the bounded retained row slice (`MAX_RETAINED_ROWS`, `MAX_CURSOR_ANCHORS`, and
+`SEGMENT_REBASE_PX` keep windowed tables bounded in heap and scroll height across large
+row streams)—and `table-view.js` draws it
 ([Data Tables](../../design-system.md#data-tables)). `tests/dom/table-view-session.js`
 runs both over the routes’ recorded answers, and
 `tests/golden/cli-ui-table-view.tryscript.md` pins what it shows.
@@ -417,6 +427,7 @@ usually answered by what a directory already does.
 | Directory | Files and folders | Folder Overview | The file’s views | Built |
 | Patch or diff file | One entry per changed path | The whole change set | That path’s diff | Built |
 | SQLite database | Its tables, views, and virtual tables, at `<database>/<segment>` | An overview of its tables | That table, drawn by the table plugin | Built |
+| fSQLite store (`fsqlite.json`) | The tables of the snapshot its `current` pointer names, at `<marker>/<segment>` | An overview of its tables | That table, drawn by the table plugin | Built |
 | Commit, `/commit/<rev>` | The commit’s changed files | The commit’s diff | That file’s diff | The child route parses; the panel restores the commit, not the file |
 | Archive, such as `.zip` | The archive’s members | A listing or summary | The member’s own views | Proposed; no plan yet |
 

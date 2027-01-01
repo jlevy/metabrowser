@@ -13,6 +13,7 @@ $ node tests/dom/softschema-collection-session.js
 {
   "cold index": "Indexing the collection",
   "collection discovery": "512 paths checked",
+  "collection indexing": "128 of 577 records",
   "single-table auto-open": {
     "table": "person/v2",
     "live": "external",
@@ -716,6 +717,32 @@ $ node tests/dom/table-view-session.js
     "popstate listeners before": 1,
     "after": 0,
     "beforeprint": 0
+  },
+  "a retained file follows the address through a tree visit, Back, and a record link": {
+    "bare": {
+      "address": "",
+      "search": "",
+      "rows": 5,
+      "record": null
+    },
+    "back": {
+      "address": "q=COMMA",
+      "search": "COMMA",
+      "rows": 1,
+      "record": null
+    },
+    "record": {
+      "address": "record=%402",
+      "search": "",
+      "rows": 5,
+      "record": "Row 2"
+    },
+    "requests": [
+      "rows?limit=200&path=people.csv",
+      "rows?limit=200&path=people.csv&q=COMMA",
+      "rows?limit=200&path=people.csv",
+      "record?generation=G&key=%402&path=people.csv"
+    ]
   },
   "an address whose filter the route refuses": {
     "requests": [

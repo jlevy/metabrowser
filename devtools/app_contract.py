@@ -30,8 +30,10 @@ must agree on:
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
+import subprocess
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -42,10 +44,16 @@ REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 APP_ROOT: Final = REPO_ROOT / "apps" / "macos"
 DECLARATION: Final = APP_ROOT / "metab-contract.toml"
 GOLDEN_DIR: Final = REPO_ROOT / "tests" / "golden"
+DECLARATION_REL: Final = "apps/macos/metab-contract.toml"
 GOLDEN_NAME: Final = "app-contract.txt"
+GOLDEN_REL: Final = f"tests/golden/{GOLDEN_NAME}"
 GOLDEN: Final = GOLDEN_DIR / GOLDEN_NAME
 # What ``metab`` defines for each value the app holds a copy of, a line for each.
 COPIES_NAME: Final = "app-contract-copies.txt"
+COPIES_REL: Final = f"tests/golden/{COPIES_NAME}"
+_SEMVER_TAG_RE: Final = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
+_STRICT_V_TAG_RE: Final = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+_GIT_TIMEOUT_S: Final = 30
 
 # The section of a block that names its scenario: ``<id>`` or ``<id>/<scenario>``.
 SCENARIO_SECTION: Final = "contract"
@@ -856,3 +864,257 @@ def read_copies(text: str) -> dict[str, str]:
     """The definitions a copies golden records, by name."""
 
     return dict(line.split(" = ", 1) for line in text.splitlines() if " = " in line)
+
+
+@dataclass(frozen=True, slots=True)
+class ContractDelta:
+    """App-contract differences between a prior release tag and a candidate tree."""
+
+    since_tag: str
+    surface_changed: bool
+    golden_changed: bool
+
+
+_UNPARSEABLE_SURFACE = object()
+
+
+def declared_surface(
+    text: str | None,
+    copies: str | None = None,
+    *,
+    strict: bool = False,
+) -> object:
+    """The parts of a contract declaration that a release version must account for, with the
+    values *copies* records for each definition it names.
+
+    Returns ``None`` when *text* is ``None`` (file absent). When *strict* is ``True``
+    (candidate head), a malformed declaration raises :class:`ContractError`. When
+    *strict* is ``False`` (historical baseline tag), an unparseable declaration returns a
+    unique sentinel that never equals a valid surface or ``None``, failing closed rather
+    than equating two failures.
+
+    It is what the app sends and reads, and each behavior, copied value, and thing
+    ``metab`` reads of the app, by what ``metab`` defines for it. Two declarations with
+    the same surface differ only in what a release need not name:
+
+    - the order entries are written in, and the order of keys, values, and lines in one;
+    - a note, the test that pins an entry, or which Swift file holds a reader;
+    - the label of a copy, which is the app's name for it, and where in ``metab`` a
+      definition lives: a constant that moves to another module, or is renamed, with the
+      same value is the same contract.
+
+    What a pin file must contain is part of it: that is the text of the page or the
+    transcript that the app depends on.
+    """
+
+    if text is None:
+        return None
+    try:
+        contract = parse(text)
+    except ContractError:
+        if strict:
+            raise
+        return _UNPARSEABLE_SURFACE
+    defined = read_copies(copies or "")
+
+    def pinned(item: Pinned) -> tuple[object, ...]:
+        # A copy is known by its values alone; any other entry by its id too.
+        values = tuple(sorted(defined.get(name, "") for name in item.values))
+        return (item.kind, "" if item.kind == "copy" else item.id, values, item.holds)
+
+    return (
+        frozenset(
+            (
+                surface.id,
+                surface.argv,
+                frozenset(surface.json),
+                frozenset((key, frozenset(values)) for key, values in surface.values.items()),
+                frozenset(surface.stdout),
+                frozenset(surface.stderr),
+                surface.shown,
+                surface.app_runs,
+                frozenset(surface.shown_keys),
+                frozenset(surface.opaque),
+            )
+            for surface in contract.surfaces
+        ),
+        frozenset((line.id, line.pattern.pattern) for line in contract.lines),
+        frozenset(variable.name for variable in contract.variables),
+        tuple(sorted(map(pinned, contract.pinned), key=repr)),
+    )
+
+
+def parse_semver(version: str) -> tuple[int, int, int]:
+    """Parse ``X.Y.Z`` or ``vX.Y.Z`` into ``(major, minor, patch)``."""
+
+    match = _SEMVER_TAG_RE.fullmatch(version.strip())
+    if match is None:
+        raise ContractError(f"expected semantic version X.Y.Z, got {version!r}")
+    return int(match[1]), int(match[2]), int(match[3])
+
+
+def _run_git(root: Path, *args: str) -> str:
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=_GIT_TIMEOUT_S,
+            env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ContractError(f"git {' '.join(args)}: {error}") from error
+    if completed.returncode != 0:
+        raise ContractError(f"git {' '.join(args)} failed: {completed.stderr.strip()}")
+    return completed.stdout
+
+
+def _read_at(root: Path, revision: str | None, relative: str) -> str | None:
+    """Read *relative* at *revision* (or working tree when None), returning None only if absent.
+
+    Git execution errors, timeouts, missing blobs, and I/O failures propagate as
+    :class:`ContractError` rather than silently looking like an absent file.
+    """
+
+    if revision is None:
+        path = root / relative
+        if not path.exists():
+            return None
+        if not path.is_file():
+            raise ContractError(f"{relative} is not a regular file")
+        try:
+            return path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            raise ContractError(f"failed to read {relative}: {error}") from error
+    listed = _run_git(root, "ls-tree", "--name-only", revision, "--", relative).strip()
+    if not listed:
+        return None
+    return _run_git(root, "show", f"{revision}:{relative}")
+
+
+def previous_release_tag(root: Path, target_version: str | None = None) -> str | None:
+    """Return the highest ``vX.Y.Z`` tag strictly below *target_version* (or the latest one)."""
+
+    ceiling = parse_semver(target_version) if target_version is not None else None
+    raw_tags = _run_git(root, "tag", "--list", "v*").splitlines()
+    candidates: list[tuple[tuple[int, int, int], str]] = []
+    for tag in raw_tags:
+        match = _STRICT_V_TAG_RE.fullmatch(tag.strip())
+        if match is None:
+            continue
+        parsed = (int(match[1]), int(match[2]), int(match[3]))
+        if ceiling is None or parsed < ceiling:
+            candidates.append((parsed, tag.strip()))
+    if not candidates:
+        return None
+    candidates.sort()
+    return candidates[-1][1]
+
+
+def contract_delta(
+    root: Path,
+    *,
+    since: str,
+    head: str | None = None,
+) -> ContractDelta:
+    """Compare the macOS app contract at *head* (working tree if None) against *since*."""
+
+    if not since.strip():
+        raise ContractError("baseline revision must be non-empty")
+    _run_git(root, "rev-parse", "--verify", f"{since}^{{commit}}")
+    if head is not None:
+        _run_git(root, "rev-parse", "--verify", f"{head}^{{commit}}")
+
+    since_surface = declared_surface(
+        _read_at(root, since, DECLARATION_REL),
+        _read_at(root, since, COPIES_REL),
+        strict=False,
+    )
+    head_surface = declared_surface(
+        _read_at(root, head, DECLARATION_REL),
+        _read_at(root, head, COPIES_REL),
+        strict=True,
+    )
+    since_golden = _read_at(root, since, GOLDEN_REL)
+    head_golden = _read_at(root, head, GOLDEN_REL)
+    return ContractDelta(
+        since_tag=since,
+        surface_changed=head_surface != since_surface,
+        golden_changed=head_golden != since_golden,
+    )
+
+
+def evaluate_release(
+    root: Path,
+    target_version: str,
+    *,
+    since: str | None = None,
+    head: str | None = None,
+    allow_contract_fix: bool = False,
+) -> tuple[ContractDelta | None, list[str]]:
+    """Compute the contract delta once and return ``(delta, problems)`` for *target_version*.
+
+    A change to the declared surface (:func:`declared_surface`), including any copied
+    constant, must ship in a minor or major release (``patch == 0``). A golden-only
+    difference on a patch release fails unless *allow_contract_fix* explicitly confirms
+    it is a bug fix preserving what the app reads. Patch releases above ``0.0.Z`` fail
+    closed when no prior ``v*`` tag is available in the checkout.
+    """
+
+    major, minor, patch = parse_semver(target_version)
+    if since is not None and not since.strip():
+        raise ContractError("--since must be a non-empty git revision")
+    prev_tag = since if since is not None else previous_release_tag(root, target_version)
+    if prev_tag is None:
+        # Still parse the candidate declaration when present so corrupt TOML fails closed.
+        declared_surface(
+            _read_at(root, head, DECLARATION_REL),
+            _read_at(root, head, COPIES_REL),
+            strict=True,
+        )
+        if patch > 0 and (major > 0 or minor > 0):
+            return None, [
+                f"Cannot validate patch release {major}.{minor}.{patch}: no prior v* release tag "
+                f"found below {major}.{minor}.{patch}; fetch full tag history (fetch-depth: 0) "
+                "or pass --since."
+            ]
+        return None, []
+    delta = contract_delta(root, since=prev_tag, head=head)
+    if patch == 0:
+        return delta, []
+    next_minor = f"{major}.{minor + 1}.0"
+    if delta.surface_changed:
+        return delta, [
+            f"App contract changed since {prev_tag} ({DECLARATION_REL} or {COPIES_REL} differs). "
+            f"A change to what the macOS app depends on in metab must ship in a minor or major "
+            f"release (e.g. {next_minor}), not patch {major}.{minor}.{patch}."
+        ]
+    if delta.golden_changed and not allow_contract_fix:
+        return delta, [
+            f"{GOLDEN_REL} changed since {prev_tag} while the declared surface is unchanged. "
+            f"Confirm this is a bug fix that keeps what the macOS app reads "
+            f"(pass --allow-contract-fix), or release as {next_minor}."
+        ]
+    return delta, []
+
+
+def version_problems(
+    root: Path,
+    target_version: str,
+    *,
+    since: str | None = None,
+    head: str | None = None,
+    allow_contract_fix: bool = False,
+) -> list[str]:
+    """Validate *target_version* against macOS app-contract changes since the prior release."""
+
+    _, problems = evaluate_release(
+        root,
+        target_version,
+        since=since,
+        head=head,
+        allow_contract_fix=allow_contract_fix,
+    )
+    return problems

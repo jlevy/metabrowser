@@ -34,7 +34,7 @@ public nonisolated enum EventLogLocation {
         case open(URL)
         /// Say why there is nothing to open, in an alert: a menu item that does nothing is not
         /// an answer.
-        case tell(title: String, message: String)
+        case tell(title: String, message: String, recovery: SetupRecoveryAction? = nil)
     }
 
     /// What the menu item does for each answer `metab` can give.
@@ -49,7 +49,8 @@ public nonisolated enum EventLogLocation {
         case .unavailable(let reason):
             return .tell(
                 title: "Could not open the event log",
-                message: "\(reason)\n\nHelp > Check Setup… shows which metab the app runs.")
+                message: "\(reason)\n\nClick Open Check Setup… to inspect which metab the app runs.",
+                recovery: .openCheckSetup)
         }
     }
 

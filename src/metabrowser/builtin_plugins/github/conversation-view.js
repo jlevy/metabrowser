@@ -38,6 +38,46 @@ export const RENDERED_PART_CHARS = 2_000_000;
 export const TIMELINE_HELD_MAX_S = 3600;
 
 /**
+ * Estimate a retained JSON response without serializing another copy of a large
+ * discussion. Count strings as UTF-16, like file payloads in view-composition.js.
+ * Include nested review threads, hunks and metadata even when their tab is hidden.
+ * @param {unknown} value
+ * @returns {number}
+ */
+function retainedResponseBytes(value) {
+  if (typeof value === "string") {
+    return value.length * 2;
+  }
+  if (value === null || typeof value !== "object") {
+    return typeof value === "number" ? 8 : 0;
+  }
+  let bytes = 0;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      bytes += retainedResponseBytes(item);
+    }
+  } else {
+    for (const [key, item] of Object.entries(value)) {
+      bytes += key.length * 2 + retainedResponseBytes(item);
+    }
+  }
+  return bytes;
+}
+
+/**
+ * Updating a suspended surface can evict it. Let the controller finish accepting
+ * this response before any disposal can run.
+ * @param {((bytes: number) => void) | undefined} report
+ * @param {unknown} response
+ */
+export function reportResponseBytes(report, response) {
+  if (report) {
+    const bytes = retainedResponseBytes(response);
+    queueMicrotask(() => report(bytes));
+  }
+}
+
+/**
  * @typedef {"pull" | "issue"} ConversationKind
  * @typedef {{
  *   kind: string,

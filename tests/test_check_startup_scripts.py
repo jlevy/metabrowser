@@ -48,8 +48,8 @@ def test_the_shell_fits_the_budget(capsys: pytest.CaptureFixture[str]) -> None:
     assert check.main() == 0
     summary = capsys.readouterr().out.splitlines()
     assert summary[0].startswith("startup scripts: ")
-    assert " under the budget)" in summary[0]
-    # Shells with additional scripts are reported beside the same budget, by name.
+    assert " target; informational)" in summary[0]
+    # Shells with additional scripts are reported beside the same target, by name.
     assert summary[1].startswith("  a pull-request address adds pull-route.js: ")
     assert summary[2].startswith("  a pinned revision adds git-path.js, source-qualified.js: ")
     # The checkout also adds repository context and the source route script.
@@ -119,9 +119,9 @@ def test_the_ceilings_are_the_budget_files() -> None:
     limits = check.load_limits()
     assert limits.requests == budgets["startup_script_requests"]["maximum"]
     assert limits.transfer_kb == budgets["startup_script_transfer_kb"]["maximum"]
-    # Both are gates in the file: a ceiling demoted to a target is no longer one.
+    # Request count is a hard gate; transfer KB is an informational target (mb-p6wg).
     assert budgets["startup_script_requests"]["policy"] == "gate"
-    assert budgets["startup_script_transfer_kb"]["policy"] == "gate"
+    assert budgets["startup_script_transfer_kb"]["policy"] == "target"
 
 
 def test_a_lower_ceiling_fails_and_names_the_scripts(
@@ -130,20 +130,30 @@ def test_a_lower_ceiling_fails_and_names_the_scripts(
     scripts = check.measure(check.render_folder_shell())
     measured = check.transfer_kb(scripts)
     budgets = tmp_path / "budgets.toml"
+
+    # Crossing the informational transfer target alone is reported without failing.
+    budgets.write_text(
+        f"[metrics.startup_script_requests]\nmaximum = {len(scripts)}\n"
+        f"[metrics.startup_script_transfer_kb]\nmaximum = {measured - 1}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(check, "BUDGETS", budgets)
+    assert check.main() == 0
+    informational = capsys.readouterr()
+    assert "bytes over target; informational)" in informational.out.splitlines()[0]
+    assert informational.err == ""
+
+    # Crossing the request-count gate fails and lists scripts largest-first.
     budgets.write_text(
         f"[metrics.startup_script_requests]\nmaximum = {len(scripts) - 1}\n"
         f"[metrics.startup_script_transfer_kb]\nmaximum = {measured - 1}\n",
         encoding="utf-8",
     )
-    monkeypatch.setattr(check, "BUDGETS", budgets)
-
     assert check.main() == 1
     captured = capsys.readouterr()
     report = captured.err
-    assert f"the budget is {measured - 1} KB" in report
     assert f"the budget is {len(scripts) - 1}" in report
-    assert "bytes over)" in report
-    assert " over the budget)" in captured.out.splitlines()[0]
+    assert "bytes over target; informational)" in captured.out.splitlines()[0]
     # The largest script leads the list a reader works down.
     largest = max(scripts, key=lambda script: script.transfer_bytes)
     assert report.index(largest.url_path) == min(
@@ -198,22 +208,23 @@ def test_a_shell_tool_made_a_startup_script_is_named() -> None:
 @pytest.mark.parametrize("attribute", ["", " defer", " async"], ids=["blocking", "defer", "async"])
 def test_a_script_added_to_the_shell_is_counted_whatever_its_attributes(attribute: str) -> None:
     # git-panel.js is an on-demand script, and as a startup script it is counted against
-    # both ceilings. A deferred or async script is requested as the parser meets it, the
-    # same as a blocking one. The ceiling here is the shell's own size, so that it is the
-    # added script that crosses it: the budget file's own headroom admits this script,
-    # and test_no_on_demand_script_is_a_startup_script is what keeps it out.
+    # the request gate and transfer total. A deferred or async script is requested as the
+    # parser meets it, the same as a blocking one. The ceiling here is the shell's own
+    # count, so that the added script crosses it; test_no_on_demand_script_is_a_startup_script
+    # also keeps every on-demand bundle out of the startup set regardless of headroom.
     html = check.render_folder_shell()
     before = check.measure(html)
     after = check.measure(
         _tag_before_app(html, f'<script{attribute} src="/static/git-panel.js"></script>')
     )
-    at_the_shell = check.Limits(requests=len(after), transfer_kb=check.transfer_kb(before))
+    at_the_shell = check.Limits(requests=len(before), transfer_kb=check.transfer_kb(before))
 
     assert [script.url_path for script in after if script not in before] == ["/static/git-panel.js"]
     assert len(after) == len(before) + 1
+    assert check.transfer_kb(after) > check.transfer_kb(before)
     assert check.problems(before, at_the_shell) == []
     over = check.problems(after, at_the_shell)
-    assert len(over) == 1 and over[0].startswith("startup_script_transfer_kb:")
+    assert len(over) == 1 and over[0].startswith("startup_script_requests:")
 
 
 def test_what_the_probe_leaves_out_is_left_out() -> None:
@@ -441,18 +452,45 @@ def test_the_check_rounds_half_a_kibibyte_as_the_probe_does(total: int) -> None:
 
 
 def test_lint_check_runs_it() -> None:
-    # The budget was crossed unnoticed because only a browser capture applied it. It
-    # holds only while the gate every change passes through runs this check: this asks
-    # make what `lint-check` would run.
-    planned = subprocess.run(
-        ["make", "--dry-run", "lint-check"],
-        cwd=check.ROOT,
-        capture_output=True,
-        check=True,
-        text=True,
-        timeout=30,
+    # Both `make lint` and `make lint-check` run the shared repo-checks list from
+    # devtools.lint, which includes devtools.check_startup_scripts and
+    # tests/test_docs_discipline.py (so docs-only CI enforces durable footers and links).
+    from devtools import lint as devtools_lint
+
+    repo_cmds = devtools_lint._repo_check_commands()  # pyright: ignore[reportPrivateUsage]
+    check_cmds = devtools_lint._check_commands(repo_checks=True)  # pyright: ignore[reportPrivateUsage]
+    assert any(cmd[-2:] == ["-m", "devtools.check_startup_scripts"] for cmd in repo_cmds)
+    assert any(cmd[-2:] == ["-m", "devtools.check_startup_scripts"] for cmd in check_cmds)
+    assert any("tests/test_docs_discipline.py" in cmd for cmd in repo_cmds)
+    assert any("tests/test_docs_discipline.py" in cmd for cmd in check_cmds)
+    for target, expected in (
+        ("lint", "python -m devtools.lint --repo-checks"),
+        ("lint-check", "python -m devtools.lint --check --repo-checks"),
+    ):
+        planned = subprocess.run(
+            ["make", "--dry-run", target],
+            cwd=check.ROOT,
+            capture_output=True,
+            check=True,
+            text=True,
+            timeout=30,
+        )
+        assert any(line.rstrip().endswith(expected) for line in planned.stdout.splitlines()), target
+
+
+def test_devtools_lint_fix_mode_propagates_repo_check_failures(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`make lint` runs `_repo_check_commands()` after auto-fixes and propagates failures."""
+    from devtools import lint as devtools_lint
+
+    monkeypatch.setattr("sys.argv", ["devtools.lint", "--repo-checks"])
+    monkeypatch.setattr(devtools_lint, "find_source_naming_findings", lambda: [])
+    monkeypatch.setattr(devtools_lint, "run", lambda _cmd: 0)
+    monkeypatch.setattr(devtools_lint, "_repo_check_commands", lambda: [["fake-check"]])
+    monkeypatch.setattr(
+        devtools_lint,
+        "_run_checks_parallel",
+        lambda cmds: 1 if cmds == [["fake-check"]] else 0,
     )
-    assert any(
-        line.rstrip().endswith("python -m devtools.check_startup_scripts")
-        for line in planned.stdout.splitlines()
-    )
+    assert devtools_lint.main() == 1

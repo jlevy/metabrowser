@@ -994,11 +994,27 @@
           shell.renderNode(host, claim);
         }
       }
+      let disposed = false;
+      /** @type {PendingSurfaceRecord | null} */
+      let pendingRecord = null;
+      let rawPayloadBytes = 0;
+      /** @param {number} bytes */
+      function onRawPayloadBytes(bytes) {
+        if (disposed || bytes === rawPayloadBytes) {
+          return;
+        }
+        rawPayloadBytes = bytes;
+        // A refresh can finish after commit, including while the page is suspended.
+        const owner = surfaceStage?.committed ? surfaceStage.host : pendingRecord?.host;
+        if (owner) {
+          getStore()?.updateEntryMeta(owner, { rawPayloadBytes });
+        }
+      }
       let instance;
       try {
         instance =
           /** @type {{setTab?: (tab: string) => void, land?: (route: {tab: string, file?: string}) => void, showFile?: (path: string) => unknown, showCommit?: (sha: string) => unknown, flush?: () => void, ready?: Promise<void>, activate?: () => void, cancelPending?: () => void, suspend?: () => void, resume?: (ctx?: Record<string, unknown>) => void, trim?: () => boolean, queryChanged?: () => boolean, dispose?: () => void}} */ (
-            (await view.render(host, { kind, ...context })) ?? {}
+            (await view.render(host, { kind, ...context, onRawPayloadBytes })) ?? {}
           );
       } catch (error) {
         if (surfaceStage) {
@@ -1012,9 +1028,6 @@
         console.error(`metabrowser: ${what} could not render`, error);
         return null;
       }
-      let disposed = false;
-      /** @type {PendingSurfaceRecord | null} */
-      let pendingRecord = null;
       /** @type {Record<string, unknown> | null} */
       let wrappedHandleRef = null;
       // Only a real cancellation capability promises that disposal can wait for handoff.
@@ -1083,6 +1096,7 @@
             const prevAddress = preview?.dataset?.scrollAddress ?? "";
             window.MetabrowserSurfaceStore?.clearUnmanagedHosts?.(preview);
             const committed = liveStore.commit(surfaceStage, {
+              rawPayloadBytes,
               validator,
               lifecycle,
               previewOwner: "pull-request",
@@ -1120,6 +1134,9 @@
             }
             pendingRecord = {
               host: surfaceHost,
+              get rawPayloadBytes() {
+                return rawPayloadBytes;
+              },
               key: spec.key,
               tab: spec.tab,
               kind: spec.kind,

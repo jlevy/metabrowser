@@ -104,8 +104,8 @@ const MEASURE = `(() => {
   const card = view.querySelector(".folder-overview-panel-document .kpress-doc");
   return {
     paneX: pane.getBoundingClientRect().x,
-    // The main view's gutter at this window, which steps up in wider ones (styles.css).
-    gutter: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--content-padding-x")),
+    // The main view's pane-responsive gutter at this width (styles.css).
+    gutter: parseFloat(getComputedStyle(pane).getPropertyValue("--content-padding-x")),
     band: paneRem < 48 ? "narrow" : paneRem < 70 ? "regular" : "wide",
     tab: { name: tab.textContent.trim(), x: textX(tab) },
     labels,

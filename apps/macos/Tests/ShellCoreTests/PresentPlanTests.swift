@@ -472,8 +472,14 @@ private nonisolated enum Fixture {
         #expect(alert.detail.contains("f09"))
         #expect(alert.detail.contains("f04"))
         #expect(alert.detail.components(separatedBy: "f09").count == 2)
-        #expect(alert.detail.contains("Help > Check Setup"))
+        #expect(alert.detail.contains("Open CLI Setup…"))
+        #expect(alert.recovery == .openCLISetup)
         #expect(alert.links == .notOpened(2))
+
+        var problems = LinkProblems()
+        problems.note(LinkAlert(message: "a", detail: "b", recovery: .openCheckSetup))
+        problems.note(alert)
+        #expect(problems.take()?.recovery == .openCLISetup)
 
         let future = await RepositoryCache.lookUp(
             repository, folder: "/tmp/support", with: setup, inherited: [:],

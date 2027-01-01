@@ -8,13 +8,16 @@
 - [UI Walkthrough](guide-ui-walkthrough.md) follows a project through Files, Commits,
   and Pulls, with screenshots.
 - [The Mac App](guide-macos-app.md) covers desktop controls and setup.
-  [Working With Agents](guide-working-with-agents.md) shows how to ask for a file, log,
-  or review.
+- [Working With Agents](guide-working-with-agents.md) covers installing the Agent Skill,
+  asking an agent to show a file, log, or pull request, CLI data parity, and
+  agent-authored guided reviews.
 
 ## Agent Workflows
 
-Start with [Agent Workflows](agent-workflows.md).
-It routes to [Presenting Targets](agent-presenting-targets.md),
+The published [`metabrowser` agent skill](../skills/metabrowser/SKILL.md) routes coding
+agents to these manuals via `metab docs`. Start with
+[Agent Workflows](agent-workflows.md), which routes to
+[Presenting Targets](agent-presenting-targets.md),
 [Inspecting Data](agent-inspecting-data.md), and
 [Pull Request Workflows](agent-pull-request-workflows.md).
 
@@ -32,10 +35,12 @@ It routes to [Presenting Targets](agent-presenting-targets.md),
   logs, and supported inputs.
 - [Keyboard Shortcuts](reference-keyboard-shortcuts.md) lists navigation, view, and
   action keys.
-- [Guided Pull Requests](spec-guided-pull-requests.md),
-  [File Rollup Format](project/architecture/file-rollup-format/file-rollup-format.md),
+- [Guided Pull Requests](spec-guided-pull-requests.md) explains why and how guided
+  reviews work for single pull requests and multi-PR stacks, including description
+  storage, anchored references, UI and CLI reading, and staleness tracking.
+- [File Rollup Format](project/architecture/file-rollup-format/file-rollup-format.md)
   and [File Diff Format](project/architecture/file-diff-format/file-diff-format.md)
-  specify the formats for reviews, inventories, and changes.
+  specify the machine-readable formats for inventories and changes.
 
 ## Product and System Design
 
@@ -43,9 +48,9 @@ It routes to [Presenting Targets](agent-presenting-targets.md),
   sources, addresses, models, and views.
 - [Metabrowser System Design and Principles](metabrowser-system-design.md) explains the
   product’s purpose and the choices behind its shared reading model.
-- [Design System](design-system.md), [Icon Catalog](design-system-icons.md), and
-  [Reader Messages](design-system-messages.md) define the interface’s visual and
-  interaction rules.
+- [Design System](design-system.md), [Icon Catalog](design-system-icons.md),
+  [Reader Messages](design-system-messages.md), and [Font Notes](font-notes/README.md)
+  define the interface’s visual, typographic, and interaction rules.
 
 ## Plugin Authoring
 
@@ -77,8 +82,8 @@ prefetching, concurrency, and invalidation model; together they link to
 - The [security policy](../SECURITY.md) and
   [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md) cover trust, reporting, and
   dependencies.
-- [Changelog](../CHANGELOG.md), [roadmap](../TODO.md), and
-  [project records](project/README.md) track releases, planned work, and evidence.
+- [Changelog](../CHANGELOG.md) and [project records](project/README.md) track releases,
+  architecture, plans, and evidence.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

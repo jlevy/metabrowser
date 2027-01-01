@@ -29,7 +29,7 @@ from metabrowser.file_kinds import VIEW_REGISTRY
 from metabrowser.keymap import check_view_keys
 from metabrowser.plugin_loader.discovery import discover_plugins
 from metabrowser.plugin_loader.manifest import merge_views, view_entry
-from metabrowser.plugin_loader.static_assets import build_plugin_routes
+from metabrowser.plugin_loader.static_assets import build_plugin_routes, plugin_asset_trees
 
 _runner = CliRunner()
 _cli: Any = create_cli()
@@ -166,6 +166,28 @@ def test_code_analysis_enables_automatically_when_fdu_available(
         resp2 = client.get("/api/plugin/code-analysis/status?fresh=1")
         assert resp2.status_code == 200
         assert resp2.json()["graph_ignored_flag_supported"] is True
+
+
+@pytest.mark.parametrize("variant", ["too-old", "failed"])
+def test_incompatible_fdu_leaves_no_code_tab_routes_or_assets(
+    monkeypatch: pytest.MonkeyPatch, variant: str
+) -> None:
+    monkeypatch.setenv(
+        "PATH",
+        f"{_STATUS_GH}{os.pathsep}{_STATUS_FDU}{os.pathsep}{os.environ.get('PATH', '')}",
+    )
+    monkeypatch.setenv("FAKE_FDU_STATUS", variant)
+    forget_fdu_status()
+    result = discover_plugins()
+    assert not result.errors
+    assert "code-analysis" not in plugin_asset_trees(result.plugins)
+    assert not any(view.id == "code" for plugin in result.plugins for view in plugin.manifest.view)
+    assert not any(
+        "code-analysis" in getattr(route, "path", "")
+        for route in build_plugin_routes(result.plugins)
+    )
+    disabled = next(item for item in result.disabled if item.plugin.name == "code-analysis")
+    assert disabled.availability.doctor_state == "warning"
 
 
 def test_code_analysis_disables_with_warning_when_fdu_too_old_or_failed(

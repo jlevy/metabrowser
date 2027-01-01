@@ -52,6 +52,7 @@ from metabrowser.builtin_plugins.github import (
     pull_list_refresh,
     pull_list_route,
 )
+from metabrowser.builtin_plugins.github.activity import read_repo_activity
 from metabrowser.builtin_plugins.github.catalog_query import CatalogFilterQuery
 from metabrowser.builtin_plugins.github.contributors import (
     CommitAttributionWrite,
@@ -66,6 +67,7 @@ from metabrowser.builtin_plugins.github.gh_lists import (
     cache_unwritable,
     utc_stamp,
 )
+from metabrowser.builtin_plugins.github.issue_catalog import issue_catalog_row
 from metabrowser.builtin_plugins.github.pull_catalog import (
     catalog_blob_store,
     catalog_window,
@@ -307,6 +309,45 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 # ── The first read ────────────────────────────────────────────────────────────
+
+
+def test_offline_upgrade_from_populated_019_preserves_the_rollback_store(
+    repository: ListedRepository, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Start with the released schema and rows even when this build's writer changes."""
+
+    monkeypatch.setenv("METABROWSER_OFFLINE", "1")
+    earlier = repository.home / store_of_format(SLUG, "github-c9-1057801af4eb")
+    earlier.parent.mkdir(mode=0o700, exist_ok=True)
+    earlier.mkdir(mode=0o700)
+    catalog = earlier / "catalog.sqlite3"
+    catalog.touch(mode=0o600)
+    fixture = Path(__file__).parent / "fixtures/github-pull/provider-0.19.0.sql"
+    with contextlib.closing(sqlite3.connect(catalog)) as db:
+        db.executescript(fixture.read_text(encoding="utf-8"))
+    blob = earlier / blob_relative_path("blobs", _sha256(_payload(7)))
+    blob.parent.parent.mkdir(mode=0o700)
+    blob.parent.mkdir(mode=0o700)
+    blob.touch(mode=0o600)
+    blob.write_bytes(_payload(7))
+    before = snapshot(earlier)
+
+    first = _envelope(repository)
+    assert [row["number"] for row in first["rows"]] == [7]
+    assert first["fetched_at"] == EARLIER
+    assert (repository.home / source_pulls_catalog(SLUG)).is_file()
+    LOCAL_SQLITE_POOL.close_all()
+    _as_a_new_process()
+
+    issue = issue_catalog_row(repository.home, SLUG, 101)
+    assert issue and issue.title == "feat: add GitHub Issues browsing tab"
+    activity = read_repo_activity(repository.home, SLUG, repository.source)
+    assert activity and activity.payload
+    assert activity.payload.event_items[0].event_type == "IssueCommentEvent"
+    assert _read_payload(repository, 7) == ("ok", _payload(7))
+    assert _envelope(repository)["rows"] == first["rows"]
+    LOCAL_SQLITE_POOL.close_all()
+    assert changed(before, snapshot(earlier)) == []
 
 
 @pytest.mark.parametrize("owner", OWNERS)

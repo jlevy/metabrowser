@@ -27,7 +27,7 @@ import Testing
         let search = selection.startSearch()
         let choice = selection.startChoice()
         #expect(!selection.isSearching)  // the choice overtook the search
-        let chosen = selection.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: "0.13.0")) { tools }
+        let chosen = selection.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: "0.13.0")) { _ in tools }
         guard case .adopted(let b) = chosen else {
             Issue.record("expected the choice to be adopted, got \(chosen)")
             return
@@ -42,7 +42,7 @@ import Testing
         let selection = RuntimeSelection(settings: settings(), setup: nil)
         let search = selection.startSearch()
         let choice = selection.startChoice()
-        _ = selection.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: "0.13.0")) { tools }
+        _ = selection.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: "0.13.0")) { _ in tools }
         #expect(selection.finishSearch(search, with: found(nil)) == .superseded)
         #expect(selection.setup?.runtime.executable == "/opt/b/metab")
     }
@@ -53,24 +53,60 @@ import Testing
         let choice = selection.startChoice()
         let search = selection.startSearch()
         #expect(selection.finishSearch(search, with: found(a)) == .adopted(a))
-        let late = selection.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: "0.13.0")) { tools }
+        let late = selection.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: "0.13.0")) { _ in tools }
         #expect(late == .superseded)
         #expect(selection.setup == a)
         #expect(saved.load() == a)
+    }
+
+    @Test func choosingARuntimeAddsNewlyInstalledToolsWithoutLosingGit() {
+        let saved = settings()
+        let selection = RuntimeSelection(settings: saved, setup: a)
+        let choice = selection.startChoice()
+        let local = "/Volumes/Home/.local/bin/fdu"
+        _ = selection.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: MetabRequirement.minimum)) { retained in
+            var resolved = retained ?? ToolPaths()
+            resolved.fdu = local
+            return resolved
+        }
+        #expect(selection.launchableSetup?.tools == ToolPaths(git: tools.git, fdu: local))
+        #expect(saved.load() == selection.launchableSetup)
+    }
+
+    @Test func aChoiceRefusesFduBesideANewGitWhenThePreviousGitIsRetained() {
+        let saved = settings()
+        let selection = RuntimeSelection(settings: saved, setup: a)
+        let fdu = "/opt/homebrew/bin/fdu"
+        let executables: Set<String> = ["/usr/bin/git", "/opt/homebrew/bin/git", fdu]
+        let environment = DiscoveryEnvironment(
+            home: "/Volumes/Home", environment: [:], saved: nil, shell: nil,
+            isExecutable: { executables.contains($0) }, canonicalPath: { $0 },
+            run: { _, _ in CommandResult(status: 0, output: []) },
+            refusal: { $0 == fdu ? "another account can write this file" : nil })
+        // Fresh discovery uses Homebrew Git, so its directory is already on PATH.
+        #expect(RuntimeDiscovery.resolveTools(in: environment).fdu == fdu)
+        let choice = selection.startChoice()
+        _ = selection.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: MetabRequirement.minimum)) {
+            RuntimeDiscovery.resolveTools(in: environment, keeping: $0)
+        }
+        #expect(selection.setup?.tools.git == tools.git)
+        #expect(selection.setup?.tools.fdu == nil)
+        #expect(selection.setup?.tools.directories == ["/usr/bin"])
+        #expect(saved.load() == selection.setup)
     }
 
     @Test func aStaleRejectionIsNotReported() {
         let selection = RuntimeSelection(settings: settings(), setup: a)
         let choice = selection.startChoice()
         _ = selection.startChoice()
-        #expect(selection.finishChoice(choice, path: "/bin/ls", result: .rejected("not metab")) { tools } == .superseded)
+        #expect(selection.finishChoice(choice, path: "/bin/ls", result: .rejected("not metab")) { _ in tools } == .superseded)
     }
 
     @Test func aRejectedChoiceChangesNothing() {
         let saved = settings()
         let selection = RuntimeSelection(settings: saved, setup: a)
         let choice = selection.startChoice()
-        let outcome = selection.finishChoice(choice, path: "/bin/ls", result: .rejected("not metab")) { tools }
+        let outcome = selection.finishChoice(choice, path: "/bin/ls", result: .rejected("not metab")) { _ in tools }
         #expect(outcome == .rejected(.rejected("not metab")))
         #expect(selection.setup == a)
         #expect(saved.load() == nil)
@@ -79,7 +115,7 @@ import Testing
     @Test func aChoiceKeepsTheToolsAlreadyFound() {
         let selection = RuntimeSelection(settings: settings(), setup: a)
         let choice = selection.startChoice()
-        _ = selection.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: "0.13.0")) { ToolPaths() }
+        _ = selection.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: "0.13.0")) { $0 ?? ToolPaths() }
         #expect(selection.setup?.tools == tools)
         #expect(selection.setup?.runtime.source == .chosen)
     }

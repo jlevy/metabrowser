@@ -364,17 +364,20 @@ Their files are startup scripts, so this section holds what their comments would
 State the measurement, taken in a real browser against a real corpus, as
 [rendering large content](../../arch-large-content-rendering.md) requires for size
 limits, and record it beside the constant that makes the decision.
-`startup_script_requests` and `startup_script_transfer_kb` in
+`startup_script_requests` in
 [`performance-budgets.toml`](../../../explorations/performance-loop/performance-budgets.toml)
-bound the eager tier, and `devtools/check_startup_scripts.py` applies both on every
-`make lint-check`: it renders a folder’s shell, compresses each script as the gzip
-middleware does for a client it gzips for, and runs the shell’s scripts browserlessly
-(`tests/dom/shell-startup-requests.js`) to fail on any script one of them requests
-before `DOMContentLoaded`. When it fails, move code out of a startup script or behind
-the first usable tree; raising a ceiling needs a measurement showing the headroom is
-real. A server started for local use sends a loopback browser its scripts uncompressed,
-so `run.py record` reads the gate’s number from the scripts as the remote path sends
-them; the note beside the budget says why.
+gates the eager script count, while `startup_script_transfer_kb` reports remote gzipped
+transfer bytes as an informational trend target (`first_row_ms` gates user-visible
+first-paint latency).
+`devtools/check_startup_scripts.py` runs on every `make lint` and `make lint-check`: it
+renders a folder’s shell, computes gzipped transfer bytes as the remote path sends them,
+and runs the shell’s scripts browserlessly (`tests/dom/shell-startup-requests.js`) to
+fail on any script one of them requests before `DOMContentLoaded`.
+`tests/test_check_startup_scripts.py` also proves no on-demand bundle enters the eager
+startup set. When a hard gate fails, move code out of a startup script or behind the
+first usable tree. A server started for local use sends a loopback browser its scripts
+uncompressed, so `run.py record` reads the remote transfer figure from the scripts as
+the remote path sends them; the note beside the budget says why.
 
 | Asset | Tier | Decided at | Measurement |
 | --- | --- | --- | --- |
@@ -400,7 +403,7 @@ them; the note beside the budget says why.
 | What a link in authored text opens | On demand, on a page with a GitHub repository’s identity, beside the text that holds one: a Markdown render, a pull request’s text, a commit’s message, or a rendered diff | `repository-links` in `on_demand_script_bundles`, reached through `metabrowser.loadRepositoryLinks()` | The comment beside the bundle in `server.py` |
 | Registering a link for its card, on every page, and loading the card at the first rest ([Tooltips on Links](../../design-system.md#tooltips-on-links)) | On demand, with the SDK view helpers every view already loads; it keeps each registration, while the page keeps its root, until a pointer rests on one, and reads where an outside link goes for itself and for the card | `previewLink`, `forgetPreview`, `disposePreviews`, and `outsideAddress` in `plugin-sdk-views.js` (`sdk-views`) | The comment beside them; `server.py`’s `link-previews` bundle has the measurement |
 | The link card: the registry of in-app links, the pointer listener, the intent timer, the providers, and the renderer | On demand, at a page’s first pointer rest on a registered link, and never with the resolver, whose wait every surface’s first render shares: measured, a first rest’s card still comes up in every rest’s window, and preloading it in idle time would cost every page with a link its bytes | `link-previews` in `on_demand_script_bundles`: `link-previews.js`, as `window.MetabrowserLinkPreviews`, then `link-preview-providers.js`, which registers with it | The comment beside the bundle in `server.py` |
-| Opening a pull request’s, the list’s, or a commit’s page in place from a link | Eager only as `metabrowser.navigation.openRoute`, one line that asks the tab controller; the opener arrives with the shell tools | `openRoute` in `navigation.js` and `main-tabs.js` (`shell-tools`) | The 2026-11-26 note on `startup_script_transfer_kb` in `performance-budgets.toml` |
+| Opening a pull request’s, the list’s, or a commit’s page in place from a link | Eager only as `metabrowser.navigation.openRoute`, one line that asks the tab controller; the opener arrives with the shell tools | `openRoute` in `navigation.js` and `main-tabs.js` (`shell-tools`) | Kept in `shell-tools` so folder startup pays only the one-line stub |
 | The pin guard | Inline on a pin’s shell, before any script can fetch. On demand on the working-tree page of a checkout, with the ref selector that can make its server serve a revision, so a folder’s first paint carries none of it | `_SOURCE_PIN_GUARD_SCRIPT`; `source-ref-selector` in `on_demand_script_bundles` | The comment beside the bundle |
 | Chart.js and its plugins | On demand, at the first chart | `chart` | The comment beside it |
 | Mermaid, and KPress’s modules that draw its diagrams | On demand, at the first rendered document or `.mmd` file with a diagram; Mermaid then fetches only the chunks of the diagram types drawn | `mermaid`, `kpress-diagrams`, and `kpress-diagram-controls` (module bundles), and `drawDiagrams` in `builtin_plugins/markdown/place-rendered.js` | The comment beside the bundle in `server.py`, and `TOTAL_CAP_BYTES` in `devtools/vendor_assets.py` |

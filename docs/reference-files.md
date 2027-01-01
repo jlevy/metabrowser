@@ -7,10 +7,10 @@ A working-tree source can follow writes on disk, while a pinned Git source keeps
 the selected revision.
 [Metabrowser Concepts](metabrowser-concepts.md) defines these terms.
 
-Open a folder with `metab ROOT` in your terminal or **File > Open Folder…** in the
+Open a folder with `metab serve ROOT` in your terminal or **File > Open Folder…** in the
 [macOS app](guide-macos-app.md#opening-folders-and-files).
 Select a file in the **Files** tab to read it, or select a folder to explore what it
-contains. In a terminal, `metab FILE` opens the file directly in its folder.
+contains. In a terminal, `metab serve FILE` opens the file directly in its folder.
 
 See [Reading Files](#reading-files) for views by file type,
 [Filters and the Recent View](#filters-and-the-recent-view) to find what changed, and

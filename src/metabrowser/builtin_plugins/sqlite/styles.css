@@ -5,7 +5,7 @@
 .sqlite-info {
   display: flex;
   flex-direction: column;
-  gap: var(--content-padding-x);
+  gap: var(--content-padding-y);
   max-width: 48rem;
 }
 
@@ -45,7 +45,7 @@
 .sqlite-schema {
   display: flex;
   flex-direction: column;
-  gap: var(--content-padding-x);
+  gap: var(--content-padding-y);
   max-width: 48rem;
 }
 

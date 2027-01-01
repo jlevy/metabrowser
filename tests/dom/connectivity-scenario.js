@@ -3246,7 +3246,7 @@ async function scenarioShellOfflineResilienceInvariants() {
       loadingIndicatorTimer: null,
       LOADING_INDICATOR_DELAY_MS: 120,
       selectFileAbortController: null,
-      awaitedPreviewView: null,
+      pendingFileSelection: null,
       fileCache: appFileCache,
       fileETags: new Map(),
       fileNeedsRevalidate: appReval,

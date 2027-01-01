@@ -114,9 +114,9 @@ class UpdateSourceRequest:
     sync: bool = False
     ref_state: str | None = None
     default_branch_tip: str | None = None
-    # Half-open upper bound (``committed_at < commits_until_s``) set during multi-span
-    # Git continuation past ``UPDATES_COMMITS_CAP``.
-    commits_until_s: int | None = None
+    # Offset among commits ordered by (committed_at, oid) in the pinned walk.
+    commit_offset: int = 0
+    item_commit_oid: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,7 +131,6 @@ class UpdateSourceResult:
     actor_aliases: Mapping[str, frozenset[str]] = field(default_factory=dict)
     supersedes_kinds: frozenset[tuple[str, str]] = field(default_factory=frozenset)
     memoizable: bool | None = None
-    oldest_kept_ts: int | None = None
     pull_contexts: tuple[PullContext, ...] = ()
 
     def __post_init__(self) -> None:

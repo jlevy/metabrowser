@@ -88,6 +88,8 @@ type MetabrowserRenderContext = {
   /** A pull request's page opened by a reader's selection in the Pulls tab: what the tab read
    *  of its record, and how long the page waits before it fetches one the cache lacks. */
   reader?: MetabrowserPullReader | null;
+  /** Replace this route-backed page's retained response weight after a read or refresh. */
+  onRawPayloadBytes?: (bytes: number) => void;
   /** The Pulls tab's host, when the shell mounts the list in the tab. */
   pullsNav?: MetabrowserPullsNavHost;
   /** The Issues tab's host, when the shell mounts the list in the tab. */
@@ -490,6 +492,10 @@ type MetabrowserViewCompositionRuntime = Readonly<{
   resume(host: HTMLElement): void;
   /** Resume a retained file/folder surface and reconcile shell state around it. */
   resumeRetainedFile(options: Record<string, unknown>): boolean;
+  destinationView(
+    host: HTMLElement | null,
+    target: MetabrowserNavigationTarget | null,
+  ): string | null;
   /** Schedule optional highlight.js pass under `root` after the next browser paint. */
   scheduleHighlightCode(root?: Document | Element, perf?: MetabrowserPerf | null): void;
   /** Select one tab of a view tab bar; false when the bar lacks it. */
@@ -499,7 +505,7 @@ type MetabrowserViewCompositionRuntime = Readonly<{
   /** Register a shell hook invoked after a view tab changes on the active preview host. */
   setOnTabSelected(callback: ((host: HTMLElement, tabId: string) => void) | null): void;
   /** Show an accessible inline error when loading another text chunk fails. */
-  showTextChunkLoadError(message?: string): void;
+  showTextChunkLoadError(host: HTMLElement): void;
   /** The stage of `path` in the pane, while that file holds its first paint. */
   stagedFile(pane: HTMLElement, path: string | undefined): HTMLElement | null;
   /** Subscribe the active folder header summary strip to live `folderContext` updates. */
@@ -769,7 +775,7 @@ type MetabrowserPreviewPaneLifecycle = Readonly<{
   placeholder(claim: number): MetabrowserPreviewPlaceholder;
   reconnected(): MetabrowserPreviewSelection | null;
   settle(claim: number, outcome: "content" | "error" | "unreachable"): boolean;
-  settleUnclaimed(): MetabrowserPreviewPlaceholder;
+  settleUnclaimed(message?: string): MetabrowserPreviewPlaceholder;
   snapshot(): Readonly<{
     claim: number;
     owner: string;
@@ -7072,11 +7078,9 @@ declare global {
         needsRevalidate?: boolean;
         cached: boolean;
         etag: string | null;
-        preferredViewId?: string;
         hasFragment: boolean;
         isCurrent: () => boolean;
         onBeforeResume: () => void;
-        showTab: (tabId: string) => void;
         onAfterResume?: () => void;
       },
     ): boolean;
@@ -7216,6 +7220,7 @@ declare global {
   interface Window {
     MetabrowserPageLabels?: Readonly<{
       addressChanged(): void;
+      replay(): void;
       prepareHistoryTransition?(direction: "back" | "forward"): void;
       surfaceActivated?(host: HTMLElement | null | undefined): void;
     }>;
@@ -7374,6 +7379,32 @@ declare global {
     MetabrowserSearchPalette: MetabrowserSearchPaletteRuntime;
     MetabrowserTheme: MetabrowserThemeRuntime;
     MetabrowserNavCollapse?: MetabrowserNavCollapseRuntime;
+    MetabrowserScrollbarHover?: Readonly<{
+      ANIMATION_MS: number;
+      EASING: string;
+      HOVER_SLOP_PX: number;
+      hitTest(
+        start: EventTarget | null,
+        clientX: number,
+        clientY: number,
+        getStyle: (el: Element) => CSSStyleDeclaration,
+        slopPx?: number,
+      ): { v: HTMLElement | null; h: HTMLElement | null };
+      createController(options?: {
+        document?: Document;
+        window?: Window;
+        root?: HTMLElement;
+        getStyle?: (el: Element) => CSSStyleDeclaration;
+        prefersReducedMotion?: () => boolean;
+        durationMs?: number;
+        easing?: string;
+      }): {
+        active: { v: HTMLElement | null; h: HTMLElement | null };
+        dragging: { v: HTMLElement | null; h: HTMLElement | null };
+        clearAll(): void;
+        dispose(): void;
+      };
+    }>;
     /** static/menus.js, a shell tool; the SDK's `menus` forwards to it. */
     MetabrowserMenus?: MetabrowserMenus;
     MetabrowserRevisionAges?: MetabrowserRevisionAgesRuntime;

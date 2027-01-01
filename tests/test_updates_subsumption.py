@@ -1287,7 +1287,7 @@ def test_multi_span_pagination_invariance_and_anchored_now_clock_ticks(
             if next_after is None:
                 break
             decoded = decode_updates_cursor(next_after)
-            seen_span_boundaries.append(decoded.span_before_s)
+            seen_span_boundaries.append(decoded.commit_offset)
             # Advance wall-clock across a minute boundary before every subsequent page!
             fake_wall[0] += 75.0
             nxt = client.get(
@@ -1309,7 +1309,7 @@ def test_multi_span_pagination_invariance_and_anchored_now_clock_ticks(
     p1 = client.get("/api/updates", params={"window": "all", "limit": "50"}).json()
     span_cursor = p1["next_after"]
     assert span_cursor is not None
-    assert decode_updates_cursor(span_cursor).span_before_s is not None
+    assert decode_updates_cursor(span_cursor).commit_offset is not None
     (repo / "extra.txt").write_text("new\n", encoding="utf-8")
     _run_git("add", "extra.txt", when=format_utc_timestamp(BASE_TS - 10))
     _run_git("commit", "-qm", "Late arrival", when=format_utc_timestamp(BASE_TS - 10))
@@ -1623,7 +1623,7 @@ def test_multi_span_shallow_clone_and_empty_hop_cursor_and_boundary_pairing(
         oids.append(_run_git(origin, "rev-parse", "HEAD", when=format_utc_timestamp(ts)))
     _run_git(origin, "tag", "v1.0.0", oids[0], when=format_utc_timestamp(BASE_TS))
 
-    # Shallow clone (depth 20) to exercise A2 (coverage.reason None -> "shallow" on final span).
+    # The shallow boundary must remain visible through every span.
     shallow = tmp_path / "shallow"
     subprocess.run(
         ["git", "clone", "-q", "--depth=20", f"file://{origin}", str(shallow)],

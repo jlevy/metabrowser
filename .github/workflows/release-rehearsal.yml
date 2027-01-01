@@ -47,7 +47,6 @@ jobs:
     needs: plan
     uses: ./.github/workflows/_release-gate.yml
     with:
-      ref: ${{ needs.plan.outputs.commit_sha }}
       commit_sha: ${{ needs.plan.outputs.commit_sha }}
       mode: rehearsal
 
@@ -56,6 +55,11 @@ jobs:
     needs: [plan, gate]
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      RELEASE_COMMIT: ${{ needs.plan.outputs.commit_sha }}
+      RELEASE_VERSION: ${{ needs.gate.outputs.version }}
+      MANIFEST_SHA256: ${{ needs.gate.outputs.manifest_sha256 }}
+      BUILD_ATTEMPT: ${{ needs.gate.outputs.build_attempt }}
     steps:
       - name: Checkout candidate
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -70,7 +74,7 @@ jobs:
           path: dist
 
       - name: Verify artifact manifest digests
-        run: python3 -m devtools.release_plan verify-manifest --dist dist
+        run: python3 -m devtools.release_plan verify-manifest --mode rehearsal
 
       - name: Set up clean uv (no cache)
         uses: ./.github/actions/setup-env
@@ -88,7 +92,6 @@ jobs:
       - name: Write separate release evidence record
         run: |
           python3 -m devtools.release_plan write-evidence \
-            --manifest dist/artifact-manifest.json \
             --output release-evidence.json \
             --mode rehearsal \
             --pypi-state not-applicable \
@@ -98,7 +101,7 @@ jobs:
       - name: Upload rehearsal evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release-rehearsal-evidence
+          name: rehearsal-python-${{ needs.plan.outputs.commit_sha }}
           path: release-evidence.json
           if-no-files-found: error
           overwrite: true

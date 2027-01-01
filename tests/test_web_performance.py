@@ -284,8 +284,8 @@ def test_eager_plugin_waterfall_is_a_blocking_budget_failure() -> None:
 
     assert {issue.metric for issue in blocking_issues(issues)} == {
         "startup_script_requests",
-        "startup_script_transfer_kb",
     }
+    assert "startup_script_transfer_kb" in {issue.metric for issue in issues}
 
 
 def test_eager_shell_tools_or_missing_deferred_tools_fail() -> None:
@@ -305,8 +305,8 @@ def test_eager_shell_tools_or_missing_deferred_tools_fail() -> None:
     assert {issue.metric for issue in blocking_issues(issues)} == {
         "shell_tools_missing",
         "startup_script_requests",
-        "startup_script_transfer_kb",
     }
+    assert "startup_script_transfer_kb" in {issue.metric for issue in issues}
 
 
 def test_slow_render_blocking_stylesheet_server_work_fails() -> None:
