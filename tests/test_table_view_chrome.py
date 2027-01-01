@@ -32,7 +32,11 @@ shell's own page, and measures what no browserless DOM computes:
   in the copy payload after expanding branches in the frontmatter table;
 - the Files scan and a plugin's index status use the same type and spinner paint;
 - a real SQLite table refreshes after a WAL-only commit and after its file is replaced at
-  the same path.
+  the same path;
+- a SoftSchema collection folder renders its Collection Overview with contract tables
+  ranked ahead of ``$problems``, auto-opens a single-contract subfolder directly into the
+  grid, displays cross-table reference chips and hover cards across subfolders, and shows
+  rendered Markdown prose alongside inline per-field diagnostics in the record inspector.
 
 What the address holds, which rows and cells exist, and what a key does run browserless
 in ``tests/dom/table-view-session.js``. Without Chrome this skips (``require_chrome`` in
@@ -45,6 +49,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import socket
 import sys
 from pathlib import Path
@@ -56,14 +61,15 @@ from tests.process_group import GROUP_STOP_S, PROFILE_TEARDOWN_S, run_in_own_gro
 from tests.required_tools import require_chrome, require_node
 
 SESSION = Path(__file__).resolve().parent / "dom" / "table-view-chrome.mjs"
+SOFTSCHEMA_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "softschema-collection"
 VIEW = (
     Path(__file__).resolve().parent.parent / "src/metabrowser/builtin_plugins/table/table-view.js"
 )
-# A server start, one Chrome, and seven opens and a reload, as the event-log views'
-# session is bounded:
-# a cold Chrome start in CI has taken 28.2 s (the Overview alignment test, 2026-11-14),
-# and the server's own start is bounded at 30 s inside the session.
-SESSION_TIMEOUT_S = 90
+# A server start, one Chrome, table opens, a reload, and SoftSchema collection checks:
+# measured 38.2 s warm local (2026-12-31, macOS arm64) for the expanded table + SoftSchema
+# session; adding a cold Chrome start in CI (28.2 s, Overview alignment test, 2026-11-14)
+# and the server's 30 s startup bound reaches ~96 s under load, so 120 s keeps headroom.
+SESSION_TIMEOUT_S = 120
 LIFECYCLE_S = SESSION_TIMEOUT_S + GROUP_STOP_S + PROFILE_TEARDOWN_S
 pytestmark = pytest.mark.timeout(LIFECYCLE_S + 10)
 _METAB = Path(sys.executable).with_name("metab")
@@ -90,6 +96,7 @@ def _write_folder(root: Path) -> None:
         "Cy,10,2019-12-31,third\n",
         encoding="utf-8",
     )
+    (root / "guide.md").write_text("# Guide\n\n## Install\n", encoding="utf-8")
     # Two lines a row: a value holding a line break.
     (root / "long-text.csv").write_text(
         f'name,note\nAda,"first line\nsecond line\nthird line"\nBob,"{LONG_VALUE.strip()}"\n',
@@ -150,6 +157,7 @@ def _write_folder(root: Path) -> None:
         b"\r\n~~~yaml\r\nroles: [host, editor]\r\n~~~\r\n"
         b'\r\n```json\r\n\r\n{"roles": ["host", "editor"]}\r\n```\r\n'
     )
+    shutil.copytree(SOFTSCHEMA_FIXTURE, root / "softschema-collection")
 
 
 def _measure(tmp_path: Path, chrome_profile: Path) -> dict[str, Any]:
@@ -362,6 +370,40 @@ def _check_a_record_list_draws_its_records_and_their_trees(measured: dict[str, A
     }
 
 
+def _check_softschema_collection_in_chrome(measured: dict[str, Any]) -> None:
+    overview = measured["softschemaOverview"]
+    assert overview["tab"] == "table"
+    assert overview["sections"] == ["Tables", "Problems (1)"]
+    assert overview["tables"] == ["Note/v1", "Entity", "Task"]
+    assert "1 unbound" in overview["pills"]
+    assert "1 invalid" in overview["pills"]
+    assert "1 repaired" in overview["pills"]
+    assert overview["problems"] == ["entities/broken.md"]
+
+    auto_open = measured["softschemaAutoOpen"]
+    assert auto_open["hasOverview"] is False
+    assert auto_open["rows"] == 2
+    assert (
+        auto_open["catalogHref"] == "/view/softschema-collection/entities/verified?catalog=1#table"
+    )
+    combined_rows = " ".join(auto_open["rowText"])
+    assert "Alan Turing" in combined_rows and "Helen Vance" in combined_rows
+
+    ref_card = measured["softschemaRefCard"]
+    assert ref_card["refTable"] == "fixture.sample:Entity/v1"
+    assert ref_card["label"] == "Ada Lovelace"
+    assert any("ent-ada" in line for line in ref_card["fields"])
+    assert any("maintainer" in line for line in ref_card["fields"])
+
+    record = measured["softschemaRecord"]
+    assert record["title"] == "Diagnostic Sample"
+    assert record["markdownHeading"] == "Diagnostic Sample"
+    assert "invalid enum value" in record["markdownText"]
+    diags = record["fieldDiags"]
+    assert "Role" in diags and any("guest" in msg for msg in diags["Role"]), diags
+    assert "Tags" in diags and any("unknown-topic" in msg for msg in diags["Tags"]), diags
+
+
 def test_the_table_view_in_chrome(tmp_path: Path, chrome_profile: Path) -> None:
     measured = _measure(tmp_path, chrome_profile)
     assert measured["progressPaint"] is True
@@ -383,3 +425,4 @@ def test_the_table_view_in_chrome(tmp_path: Path, chrome_profile: Path) -> None:
     _check_print_says_which_rows_it_printed(measured)
     _check_history_survives_a_run_of_keys(measured)
     _check_a_record_list_draws_its_records_and_their_trees(measured)
+    _check_softschema_collection_in_chrome(measured)

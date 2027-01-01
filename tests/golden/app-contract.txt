@@ -514,6 +514,20 @@ exit: 0
 --- stderr ---
 --- contract ---
 acquire/in-terminal
+# metab --help
+exit: 0
+--- stdout ---
+<shown as written, not read>
+--- stderr ---
+--- contract ---
+help/in-terminal
+# metab open <ROOT>/served --open-in browser --dry-run
+exit: 0
+--- stdout ---
+<shown as written, not read>
+--- stderr ---
+--- contract ---
+open-with-destination/in-terminal
 # metab open https://github.com/Octo/Demo.git --dry-run --json
 exit: 0
 --- stdout ---
@@ -706,7 +720,7 @@ exit: 0
 --- stderr ---
 --- contract ---
 event-log/empty
-# metab font pull --all
+# metab font pull --all --builtins-only
 exit: 0
 --- stdout ---
 --- stderr ---
@@ -894,6 +908,31 @@ exit: 0
       "state": "ok",
       "summary": "<text>",
       "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "cache_filesystem",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
         {
           "name": "<text>",
           "value": "<text>"
@@ -1200,6 +1239,31 @@ exit: 0
       "state": "ok",
       "summary": "<text>",
       "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "cache_filesystem",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
         {
           "name": "<text>",
           "value": "<text>"
@@ -1526,6 +1590,14 @@ exit: 1
         "command": null,
         "url": null
       }
+    },
+    {
+      "id": "cache_filesystem",
+      "title": "<text>",
+      "state": "warning",
+      "summary": "<text>",
+      "details": [],
+      "remedy": null
     },
     {
       "id": "fonts",

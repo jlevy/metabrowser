@@ -32,6 +32,15 @@ from softschema import CompileResult, compile_model
 from softschema.validate import parse_yaml_text
 
 FONTSET_CONTRACT_ID: Final = "metabrowser.fonts:Fontset/v1"
+BUILTIN_FONTSET_IDS: Final[tuple[str, ...]] = (
+    "kpress",
+    "public",
+    "hanken",
+    "hyperlegible",
+    "noto",
+    "plex",
+    "system",
+)
 FONTSET_MAX_BYTES: Final = 64 * 1024
 MANIFEST_MAX_BYTES: Final = 256 * 1024
 FONTSET_DATA_ROOT: Final = Path(__file__).resolve().parents[1] / "data/fontsets"
@@ -296,8 +305,8 @@ class FontSizesSpec(BaseModel):
     doc_body_px: float = Field(default=15.0, ge=12.0, le=22.0)
     prose_line_height: float = Field(default=1.5, ge=1.2, le=2.0)
     mono_block_px: float = Field(default=12.0, ge=9.5, le=18.0)
-    inline_code_scale: float = Field(default=0.92, ge=0.70, le=1.20)
-    code_block_scale: float = Field(default=0.86, ge=0.70, le=1.20)
+    inline_code_scale: float = Field(default=0.95, ge=0.70, le=1.20)
+    code_block_scale: float = Field(default=0.90, ge=0.70, le=1.20)
 
 
 class FontWeightsSpec(BaseModel):

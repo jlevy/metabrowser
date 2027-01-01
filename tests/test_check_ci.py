@@ -761,8 +761,10 @@ def test_the_nightly_deep_matrix_requires_all_interpreters_and_outer_tiers(tmp_p
         verify(_repository(tmp_path / "macos", nightly=missing_macos))
     )
 
-    missing_live = NIGHTLY_TEXT.replace("run: make test-live-github", "run: true")
-    assert "nightly.yml job live-github runs no `make test-live-github`" in "\n".join(
+    missing_live = NIGHTLY_TEXT.replace(
+        "run: make test-live-github-installation", "run: make test-live-github"
+    )
+    assert "nightly.yml job live-github runs no `make test-live-github-installation`" in "\n".join(
         verify(_repository(tmp_path / "live", nightly=missing_live))
     )
 
@@ -996,4 +998,41 @@ def test_macos_app_workflow_triggers_every_webkit_layout_stylesheet(tmp_path: Pa
     assert any(
         "on.push.paths is missing 'src/metabrowser/builtin_plugins/diff/styles.css'" in e
         for e in errors
+    )
+
+
+def test_publish_plan_job_must_fetch_full_history() -> None:
+    import yaml
+
+    from devtools.check_ci import PUBLISH, check_publish
+
+    publish_text = (ROOT / PUBLISH).read_text(encoding="utf-8")
+    assert check_publish(yaml.safe_load(publish_text)) == []
+    shallow = publish_text.replace("fetch-depth: 0", "fetch-depth: 1", 1)
+    assert shallow != publish_text
+    assert check_publish(yaml.safe_load(shallow)) == [
+        "publish.yml plan job must check out with fetch-depth: 0"
+    ]
+
+
+def test_macos_app_workflow_enforces_plan_and_cache_free_dispatches() -> None:
+    import yaml
+
+    from devtools.check_ci import MACOS_APP, check_macos_app
+
+    text = (ROOT / MACOS_APP).read_text(encoding="utf-8")
+    assert check_macos_app(yaml.safe_load(text)) == []
+
+    shallow_plan = text.replace("fetch-depth: 0", "fetch-depth: 1", 1)
+    assert any(
+        "plan job must check out with fetch-depth: 0" in e
+        for e in check_macos_app(yaml.safe_load(shallow_plan))
+    )
+
+    cached_dispatch = text.replace(
+        "if: github.event_name != 'workflow_dispatch'", "if: always()", 1
+    )
+    assert any(
+        "must be skipped on workflow_dispatch" in e
+        for e in check_macos_app(yaml.safe_load(cached_dispatch))
     )

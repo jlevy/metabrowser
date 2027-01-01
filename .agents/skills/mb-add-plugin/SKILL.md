@@ -31,5 +31,5 @@ The documents are the source of truth; read them before writing code:
 - Changing the manifest schema or SDK contract means bumping `PLUGIN_SDK_VERSION` and
   every built-in manifest in the same commit.
 
-Finish with `make verify` and a changelog fragment
-([changelog.d](../../../changelog.d/README.md)).
+Finish with `make verify`. Release notes are drafted at release time from Git history
+and beads rather than per-change fragment files.

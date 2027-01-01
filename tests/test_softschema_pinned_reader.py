@@ -307,16 +307,26 @@ def test_released_pin_cannot_publish_a_collection(
                     return result
 
                 monkeypatch.setattr(CollectionSource, "tables", released_tables)
-            else:
-                name = "snapshot_json" if stage == "hash" else "summary"
-                method = getattr(CollectionScan, name)
+            elif stage == "hash":
+                from metabrowser.builtin_plugins.softschema import pinned_index
 
-                def released(self: CollectionScan) -> str | dict[str, Any]:
+                original_gen = pinned_index._compute_generation
+
+                def released_gen(snapshot: CollectionScan, **kwargs: Any) -> str:
+                    result = original_gen(snapshot, **kwargs)
+                    lease.release()
+                    return result
+
+                monkeypatch.setattr(pinned_index, "_compute_generation", released_gen)
+            else:
+                method = CollectionScan.summary
+
+                def released(self: CollectionScan) -> dict[str, Any]:
                     result = method(self)
                     lease.release()
                     return result
 
-                monkeypatch.setattr(CollectionScan, name, released)
+                monkeypatch.setattr(CollectionScan, "summary", released)
             route = "table/tables" if stage == "tables" else "softschema/collection"
             response = await client.get(f"/api/plugin/{route}", params={"path": "", "wait": "1"})
             assert response.status_code == 409, response.text
@@ -361,7 +371,9 @@ def test_index_capacity_preserves_waiting_scans(
         entered = asyncio.Event()
         finish = asyncio.Event()
 
-        async def hold(handle: DirectoryRef, root: DirectoryRef) -> CollectionVersion:
+        async def hold(
+            handle: DirectoryRef, root: DirectoryRef, **_kwargs: Any
+        ) -> CollectionVersion:
             entered.set()
             await finish.wait()
             return CollectionVersion(indexing=False)

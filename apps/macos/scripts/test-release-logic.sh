@@ -74,14 +74,14 @@ said() {
 
 export HOME="$work/home"
 mkdir -p "$HOME/Library/Keychains"
-unset SIGN_KEYCHAIN SIGN_IDENTITY APPLE_KEYCHAIN_PROFILE APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER ONLINE
+unset SIGN_KEYCHAIN SIGN_KEYCHAIN_EPHEMERAL SIGN_IDENTITY APPLE_KEYCHAIN_PROFILE APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER ONLINE
 
 # A commit stamp accounts for assets outside apps/macos when they ship in the bundle.
 test_bundle_input_provenance() {
   # A hook in a linked worktree may export a Git location. This fixture owns its own.
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
   unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE GIT_CEILING_DIRECTORIES
-  local repo="$work/provenance" commit notice
+  local repo="$work/provenance" commit notice license_file
   local floor="Sources/ShellCore/Setup/MetabVersion.swift"
   mkdir -p "$repo/apps/macos/scripts" "$repo/apps/macos/$(dirname "$floor")" \
     "$repo/$(dirname "$app_glyph_license")" ||
@@ -90,6 +90,9 @@ test_bundle_input_provenance() {
     die "could not copy the release scripts"
   cp VERSION "$repo/apps/macos/" || die "could not copy VERSION"
   cp "$floor" "$repo/apps/macos/$floor" || die "could not copy the version requirement"
+  for license_file in "${app_license_files[@]}"; do
+    printf 'committed %s\n' "$license_file" >"$repo/$license_file"
+  done
   notice="$repo/$app_glyph_license"
   printf 'committed license\n' >"$notice"
   git -C "$repo" init -q --template= || die "could not initialize the app provenance fixture"
@@ -103,6 +106,20 @@ test_bundle_input_provenance() {
   [[ "$(source_commit)" == "$commit" ]] || die "clean bundle inputs were marked dirty"
   printf 'unrelated file\n' >"$repo/README.md"
   [[ "$(source_commit)" == "$commit" ]] || die "an unrelated path was marked as a bundle input"
+
+  for license_file in "${app_license_files[@]}"; do
+    printf 'working copy %s\n' "$license_file" >"$repo/$license_file"
+    [[ "$(source_commit)" == "$commit-dirty" ]] || die "an edited $license_file left a clean stamp"
+    local license_preflight_status=0
+    VARIANT=release NOTARIZE=1 bash scripts/release.sh >"$work/preflight" 2>&1 || license_preflight_status=$?
+    ((license_preflight_status != 0)) || die "the official preflight accepted the dirty $license_file"
+    grep -qF "app bundle inputs have uncommitted changes" "$work/preflight" &&
+      grep -qF "$license_file" "$work/preflight" ||
+      die "the official preflight did not name the dirty $license_file: $(cat "$work/preflight")"
+    git checkout -- "../../$license_file" || die "could not restore $license_file"
+    [[ "$(source_commit)" == "$commit" ]] || die "restoring $license_file left a dirty stamp"
+  done
+
   printf 'working copy license\n' >"$notice"
   [[ "$(source_commit)" == "$commit-dirty" ]] || die "an edited shared notice left a clean stamp"
 
@@ -119,7 +136,7 @@ test_bundle_input_provenance() {
 
 run test_bundle_input_provenance
 if ((status == 0)); then
-  pass "the app's commit stamp and release preflight account for the bundled Lucide notice"
+  pass "the app's commit stamp and release preflight account for bundled licenses and notices"
 else
   fail "app bundle provenance: $(cat "$work/out")"
 fi
@@ -273,10 +290,15 @@ codesign() {
 }
 syspolicy_check() {
   echo "syspolicy_check $*" >>"$stub_calls"
-  [[ "${stub_presubmission:-pass}" == pass ]] || {
-    echo "App has failed one or more pre-notarization checks." >&2
-    return 1
-  }
+  if [[ "${stub_presubmission:-pass}" == pass ]]; then
+    return 0
+  fi
+  if [[ "${stub_presubmission:-}" == ci-xprotect-only && "${3:-}" == --json ]]; then
+    printf '{"output":[{"SyspolicyCheckShortError":"Internal Xprotect Error","SyspolicyCheckErrorLevel":"Fatal"}]}\n'
+    return 70
+  fi
+  echo "App has failed one or more pre-notarization checks." >&2
+  return 70
 }
 ditto() {
   echo "ditto $*" >>"$stub_calls"
@@ -314,6 +336,23 @@ if ((status != 0)) && said "fails the notary service's checks; nothing was submi
   pass "a failed pre-submission check stops before anything is submitted"
 else
   fail "a failed pre-submission check: status $status: $(cat "$work/out")"
+fi
+: >"$stub_calls"
+run env -u CI SIGN_KEYCHAIN="$work/release.keychain-db" APPLE_KEYCHAIN_PROFILE=metabrowser-notary \
+  stub_presubmission=ci-xprotect-only stub_log=accepted.json NOTARIZE=1 \
+  scripts/notarize.sh "$work/release/Metabrowser.app"
+if ((status != 0)) && said "fails the notary service's checks; nothing was submitted" &&
+  ! grep -q "notarytool submit" "$stub_calls"; then
+  pass "notarize.sh outside CI still fails closed on Internal Xprotect Error"
+else
+  fail "notarize.sh outside CI on Internal Xprotect Error: status $status: $(cat "$work/out")"
+fi
+notarize CI=true stub_presubmission=ci-xprotect-only stub_log=accepted.json NOTARIZE=1
+if ((status == 0)) && said "Internal Xprotect Error" &&
+  grep -q "notarytool submit" "$stub_calls" && grep -q "stapler staple" "$stub_calls"; then
+  pass "notarize.sh under CI=true proceeds to notarytool submit when syspolicy_check reports Internal Xprotect Error only"
+else
+  fail "notarize.sh under CI=true on Internal Xprotect Error only: status $status: $(cat "$work/out")"
 fi
 notarize stub_log=accepted-warning.json NOTARIZE=1
 if ((status == 0)) && said "notary record:" && said "notary warning:" &&
@@ -498,7 +537,7 @@ reset_case() {
   case_roots="apple-root"
   case_history=0
   : >"$test_release"
-  unset SIGN_IDENTITY ONLINE APPLE_KEYCHAIN_PROFILE APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
+  unset SIGN_KEYCHAIN SIGN_KEYCHAIN_EPHEMERAL SIGN_IDENTITY ONLINE APPLE_KEYCHAIN_PROFILE APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
 }
 
 security() {
@@ -509,12 +548,16 @@ security() {
         failed) return 50 ;;
         empty) ;;
         0) printf '    "%s"\n' "$test_login" ;;
-        *) printf '    "%s"\n    "%s"\n' "$test_login" "$test_release" ;;
+        *) printf '    "%s"\n    "%s"\n' "$test_login" "${SIGN_KEYCHAIN:-$test_release}" ;;
       esac
       ;;
-    login-keychain) printf '    "%s"\n' "$test_login" ;;
+    login-keychain)
+      # macOS 26 exits 1 with empty output when given `-d user`; require plain `login-keychain`.
+      (($# == 1)) || return 1
+      printf '    "%s"\n' "$test_login"
+      ;;
     find-identity)
-      if [[ "$keychain" == "$test_release" ]]; then
+      if [[ "$keychain" == "${SIGN_KEYCHAIN:-$test_release}" ]]; then
         # shellcheck disable=SC2086 # one word per identity
         identity_listing $case_release_identities
       elif [[ -n "$case_login_identities" ]]; then
@@ -528,7 +571,7 @@ security() {
       case "$*" in
         *"Apple Root CA"*) for cert in $case_roots; do cat "$certs/$cert.pem"; done ;;
         *"Developer ID Application"*)
-          [[ "$keychain" == "$test_release" ]] || return 44
+          [[ "$keychain" == "${SIGN_KEYCHAIN:-$test_release}" ]] || return 44
           for entry in $case_release_identities; do cat "$certs/${entry%%|*}.pem"; done
           ;;
         *"Developer ID Certification Authority"*)
@@ -797,8 +840,43 @@ export ONLINE=1
 case_status="${case_status/unlocked=0/unlocked=1}"
 case_history=1
 doctor 0 1 1 "ONLINE=1 fails when the notary service refuses" "FAIL: notarytool history failed (O2, O3)"
+
+# Ephemeral CI keychains (SIGN_KEYCHAIN_EPHEMERAL=1): must stay unlocked with no idle
+# lock timeout so slow notarization waits cannot auto-lock them mid-job, and must never
+# point at the persistent local release keychain.
+ephemeral_kc="$work/ci-ephemeral.keychain-db"
+: >"$ephemeral_kc"
+reset_case
+export SIGN_KEYCHAIN="$ephemeral_kc" SIGN_KEYCHAIN_EPHEMERAL=1 SIGN_IDENTITY="$identity_name"
+export APPLE_API_KEY="$api_key" APPLE_API_KEY_ID=KEYID APPLE_API_ISSUER=ISSUER
+case_status=$'exists=1\nunlocked=1\nlock_on_sleep=0\nuse_lock_interval=0\nlock_interval=2147483647'
+doctor 1 0 0 "an ephemeral CI keychain with no idle timeout passes release preflight" \
+  "ok: it is unlocked (ephemeral CI keychain, deleted on job exit)" \
+  "ok: it stays unlocked for this ephemeral CI job (no idle lock timeout)"
+reset_case
+export SIGN_KEYCHAIN="$ephemeral_kc" SIGN_KEYCHAIN_EPHEMERAL=1 SIGN_IDENTITY="$identity_name"
+export APPLE_API_KEY="$api_key" APPLE_API_KEY_ID=KEYID APPLE_API_ISSUER=ISSUER
+case_status=$'exists=1\nunlocked=1\nlock_on_sleep=1\nuse_lock_interval=0\nlock_interval=900'
+doctor 1 1 1 "an ephemeral CI keychain with a 900 s idle timeout fails release preflight" \
+  "FAIL: an ephemeral CI keychain must not auto-lock mid-notarization"
+reset_case
+export SIGN_KEYCHAIN="$ephemeral_kc" SIGN_KEYCHAIN_EPHEMERAL=1 SIGN_IDENTITY="$identity_name"
+export APPLE_API_KEY="$api_key" APPLE_API_KEY_ID=KEYID APPLE_API_ISSUER=ISSUER
+case_status=$'exists=1\nunlocked=0\nlock_on_sleep=0\nuse_lock_interval=0\nlock_interval=2147483647'
+doctor 1 1 1 "a locked ephemeral CI keychain fails release preflight" \
+  "FAIL: the ephemeral CI keychain is locked"
+reset_case
+export SIGN_KEYCHAIN_EPHEMERAL=1
+case_status=$'exists=1\nunlocked=1\nlock_on_sleep=0\nuse_lock_interval=0\nlock_interval=2147483647'
+doctor 0 1 1 "SIGN_KEYCHAIN_EPHEMERAL=1 refuses the persistent default release keychain" \
+  "never the persistent release keychain"
+reset_case
+export SIGN_KEYCHAIN="$ephemeral_kc" SIGN_KEYCHAIN_EPHEMERAL=bogus
+doctor 0 1 1 "an invalid SIGN_KEYCHAIN_EPHEMERAL value fails closed" \
+  "FAIL: SIGN_KEYCHAIN_EPHEMERAL must be 0 or 1"
+
 unset -f security keychain_status xcodebuild xcrun
-unset ONLINE SIGN_IDENTITY
+unset ONLINE SIGN_IDENTITY SIGN_KEYCHAIN SIGN_KEYCHAIN_EPHEMERAL
 
 # ── signature_facts and developer_id_problems ────────────────
 # `codesign -dvvv` output for a notarizable app: a Developer ID signature with the
@@ -1562,10 +1640,13 @@ fi
 test_release_commit_identity() {
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
   unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE GIT_CEILING_DIRECTORIES
-  local repo="$work/arch-repo" commit
+  local repo="$work/arch-repo" commit license_file
   mkdir -p "$repo/apps" "$repo/$(dirname "$app_glyph_license")"
   release_copy "$repo/apps/macos"
   rmdir "$repo/apps/macos/build"
+  for license_file in "${app_license_files[@]}"; do
+    printf '%s\n' "$license_file" >"$repo/$license_file"
+  done
   printf 'license\n' >"$repo/$app_glyph_license"
   printf 'apps/macos/build/\n' >"$repo/.gitignore"
   git -C "$repo" init -q --template= || die "could not initialize the fixture"
@@ -1821,10 +1902,16 @@ fi
 
 # ── CI release build mode & unnotarized alpha check opt-in ────
 run env -u MACOS_RELEASE_SIGNING_MODE bash scripts/ci-release-build.sh
-if ((status != 0)) && said "MACOS_RELEASE_SIGNING_MODE must be 'unsigned-alpha' or 'notarized'"; then
+if ((status != 0)) && said "MACOS_RELEASE_SIGNING_MODE must be 'notarized'"; then
   pass "ci-release-build.sh refuses an unset signing mode rather than guessing"
 else
   fail "ci-release-build.sh with unset mode: status $status: $(cat "$work/out")"
+fi
+run env MACOS_RELEASE_SIGNING_MODE=unsigned-alpha bash scripts/ci-release-build.sh
+if ((status != 0)) && said "MACOS_RELEASE_SIGNING_MODE must be 'notarized'"; then
+  pass "the signing job refuses ad hoc packaging"
+else
+  fail "ci-release-build.sh accepted a rehearsal mode: status $status: $(cat "$work/out")"
 fi
 run env -u MACOS_SIGN_IDENTITY -u MACOS_CERT_P12_BASE64 -u MACOS_CERT_P12_PASSWORD -u APPLE_API_KEY_P8 -u APPLE_API_KEY_ID \
   MACOS_RELEASE_SIGNING_MODE=notarized bash scripts/ci-release-build.sh
@@ -1832,6 +1919,81 @@ if ((status != 0)) && said "MACOS_RELEASE_SIGNING_MODE=notarized requires secret
   pass "ci-release-build.sh in notarized mode fails loudly when secrets are missing rather than falling back"
 else
   fail "ci-release-build.sh in notarized mode without secrets: status $status: $(cat "$work/out")"
+fi
+# ci-release-build.sh in notarized mode exports SIGN_KEYCHAIN_EPHEMERAL=1 and ONLINE=1
+# into scripts/release.sh so bad API credentials fail before compiling Swift and the
+# ephemeral keychain contract is enforced.
+app_copy "$work/ci-notarized"
+cp scripts/ci-release-build.sh "$work/ci-notarized/scripts/"
+cat >"$work/ci-notarized/scripts/ci-keychain.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "ci-keychain $*" >>"$CI_KEYCHAIN_DIR/calls"
+EOF
+cat >"$work/ci-notarized/scripts/release.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+source scripts/common.sh
+variant_settings release
+mkdir -p build
+printf 'ephemeral=%s online=%s keychain=%s api_key=%s identity=%s\n' \
+  "${SIGN_KEYCHAIN_EPHEMERAL:-}" "${ONLINE:-}" "${SIGN_KEYCHAIN:-}" "${APPLE_API_KEY:-}" "${SIGN_IDENTITY:-}" \
+  >"$CI_KEYCHAIN_DIR/release-env"
+printf 'fake dmg\n' >"build/$(basename "$dmg")"
+write_checksum "build/$(basename "$dmg")"
+EOF
+chmod +x "$work/ci-notarized/scripts/ci-keychain.sh" "$work/ci-notarized/scripts/release.sh"
+mkdir -p "$work/ci-notarized-state"
+# Give the build and draft the same tagged checkout as the workflow. Only the
+# keychain and release tools are stand-ins. The draft verifies the actual job outputs.
+test_notarized_handoff() {
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
+  unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE GIT_CEILING_DIRECTORIES
+  local repo="$work/ci-notarized" outputs="$work/ci-notarized-state/outputs" commit
+  mkdir -p "$repo/release-notes"
+  printf 'Release fixture\n' >"$repo/release-notes/$version_now.md"
+  git -C "$repo" init -q --template= || die "could not initialize the tagged fixture"
+  git -C "$repo" add . || die "could not stage the tagged fixture"
+  git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.invalid \
+    -c commit.gpgsign=false commit -qm "Fixture tagged release" || die "could not commit the tagged fixture"
+  git -C "$repo" -c tag.gpgsign=false tag "$release_tag" || die "could not tag the fixture"
+  commit="$(git -C "$repo" rev-parse HEAD)" || die "could not read the tagged commit"
+  export RELEASE_TAG="$release_tag" GITHUB_REF="refs/tags/$release_tag" GITHUB_SHA="$commit"
+  export MACOS_RELEASE_SIGNING_MODE=notarized
+  env CI_KEYCHAIN_DIR="$work/ci-notarized-state" GITHUB_OUTPUT="$outputs" \
+    MACOS_SIGN_IDENTITY="Developer ID Application: Example Developer (A1B2C3D4E5)" \
+    MACOS_CERT_P12_BASE64="dGVzdA==" \
+    MACOS_CERT_P12_PASSWORD="secret" \
+    APPLE_API_KEY_P8=$'-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----' \
+    APPLE_API_KEY_ID="KEYID12345" \
+    APPLE_API_ISSUER="00000000-0000-0000-0000-000000000000" \
+    bash "$repo/scripts/ci-release-build.sh" || return 1
+  SIGNED_MODE="$(status_value signing_mode <"$outputs")" \
+    SIGNED_IMAGE_SHA256="$(status_value image_sha256 <"$outputs")" \
+    SIGNED_SUMS_SHA256="$(status_value sums_sha256 <"$outputs")" \
+    bash "$repo/scripts/ci-release-draft.sh" verify
+}
+run test_notarized_handoff
+if ((status == 0)) &&
+  grep -qF "ephemeral=1 online=1 keychain=$work/ci-notarized-state/release.keychain-db api_key=$work/ci-notarized-state/AuthKey.p8" "$work/ci-notarized-state/release-env" &&
+  grep -qF "ci-keychain cleanup" "$work/ci-notarized-state/calls"; then
+  pass "the tagged build uses an ephemeral keychain and online preflight, cleans up, and supplies both digests to draft verification"
+else
+  fail "ci-release-build.sh notarized wiring: status $status: $(cat "$work/out") env=[$(cat "$work/ci-notarized-state/release-env" 2>/dev/null || true)]"
+fi
+# ci-keychain.sh import refuses a base64-encoded or non-PEM APPLE_API_KEY_P8 secret
+# before decoding the certificate or touching security(1).
+mkdir -p "$work/ci-bad-p8"
+: >"$work/ci-bad-p8/release.keychain-db"
+printf 'pw\n' >"$work/ci-bad-p8/keychain.password"
+run env CI_KEYCHAIN_DIR="$work/ci-bad-p8" \
+  MACOS_CERT_P12_BASE64="dGVzdA==" MACOS_CERT_P12_PASSWORD="secret" \
+  APPLE_API_KEY_P8="LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0t" \
+  bash scripts/ci-keychain.sh import
+if ((status != 0)) && said "must be the raw PEM contents"; then
+  pass "ci-keychain.sh import refuses a non-PEM (e.g., base64-encoded) APPLE_API_KEY_P8 secret"
+else
+  fail "ci-keychain.sh import with non-PEM APPLE_API_KEY_P8: status $status: $(cat "$work/out")"
 fi
 run env TAG=macos-v0.1.0 BUILT=ci ALLOW_UNNOTARIZED_ALPHA=bogus bash scripts/check-release.sh
 if ((status != 0)) && said "ALLOW_UNNOTARIZED_ALPHA must be 0 or 1"; then
@@ -1844,6 +2006,41 @@ if ((status != 0)) && said "names version 99.99.99, but apps/macos/VERSION is"; 
   pass "ci-release-check.sh refuses a tag whose version does not match apps/macos/VERSION"
 else
   fail "ci-release-check.sh with mismatched tag: status $status: $(cat "$work/out")"
+fi
+ci_check_copy="$work/ci-check-copy"
+mkdir -p "$ci_check_copy/apps/macos"
+cp -R scripts VERSION release-notes Sources "$ci_check_copy/apps/macos/"
+sed 's/isReleased = false/isReleased = true/' \
+  "$ci_check_copy/apps/macos/Sources/ShellCore/Setup/MetabVersion.swift" \
+  >"$ci_check_copy/apps/macos/Sources/ShellCore/Setup/MetabVersion.swift.tmp"
+mv "$ci_check_copy/apps/macos/Sources/ShellCore/Setup/MetabVersion.swift.tmp" \
+  "$ci_check_copy/apps/macos/Sources/ShellCore/Setup/MetabVersion.swift"
+ci_check_ver="$(tr -d '[:space:]' <"$ci_check_copy/apps/macos/VERSION")"
+git -C "$ci_check_copy" init -q -b main
+git -C "$ci_check_copy" config user.name Fixture
+git -C "$ci_check_copy" config user.email fixture@example.invalid
+git -C "$ci_check_copy" add .
+git -C "$ci_check_copy" commit -qm "release candidate"
+git -C "$ci_check_copy" tag "macos-v$ci_check_ver"
+ci_check_sha="$(git -C "$ci_check_copy" rev-parse HEAD)"
+run env RELEASE_TAG="macos-v$ci_check_ver" GITHUB_REF="refs/tags/macos-v$ci_check_ver" \
+  GITHUB_SHA="$ci_check_sha" MACOS_RELEASE_SIGNING_MODE=notarized \
+  SKIP_MAIN_ANCESTOR_CHECK=1 SKIP_EXISTING_RELEASE_CHECK=1 \
+  bash "$ci_check_copy/apps/macos/scripts/ci-release-check.sh"
+if ((status == 0)) && said "ok: release notes present at apps/macos/release-notes/$ci_check_ver.md" && said "ok: MetabRequirement.isReleased is true"; then
+  pass "ci-release-check.sh passes past version, release-notes, and metab floor checks without changelog.d"
+else
+  fail "ci-release-check.sh happy path: status $status: $(cat "$work/out")"
+fi
+rm -f "$ci_check_copy/apps/macos/release-notes/$ci_check_ver.md"
+run env RELEASE_TAG="macos-v$ci_check_ver" GITHUB_REF="refs/tags/macos-v$ci_check_ver" \
+  GITHUB_SHA="$ci_check_sha" MACOS_RELEASE_SIGNING_MODE=notarized \
+  SKIP_MAIN_ANCESTOR_CHECK=1 SKIP_EXISTING_RELEASE_CHECK=1 \
+  bash "$ci_check_copy/apps/macos/scripts/ci-release-check.sh"
+if ((status != 0)) && said "release-notes/$ci_check_ver.md is missing or empty"; then
+  pass "ci-release-check.sh refuses a missing macOS release-notes file"
+else
+  fail "ci-release-check.sh missing release notes: status $status: $(cat "$work/out")"
 fi
 if (
   gh() {
@@ -1858,6 +2055,85 @@ if (
   pass "check_publication under ALLOW_UNNOTARIZED_ALPHA=1 warns on a draft when immutable releases are off (while default stays fatal)"
 else
   fail "check_publication under ALLOW_UNNOTARIZED_ALPHA=1 did not allow an unnotarized alpha draft"
+fi
+
+# ── run_syspolicy_check CI VM XProtect-only tolerance ────────
+# On Apple Virtualization Framework CI VMs (CI=true), syspolicy_check fails with
+# "Internal Xprotect Error" because XProtect has no initialized payload. Everything else
+# — and every failure on a non-CI physical Mac — must fail closed.
+xprotect_only_json='{"output":[{"SyspolicyCheckShortError":"Internal Xprotect Error","SyspolicyCheckErrorLevel":"Fatal"}]}'
+xprotect_plus_other_json='{"output":[{"SyspolicyCheckShortError":"Internal Xprotect Error","SyspolicyCheckErrorLevel":"Fatal"},{"SyspolicyCheckShortError":"Notary Ticket Missing","SyspolicyCheckErrorLevel":"Fatal"}]}'
+empty_output_json='{"output":[]}'
+
+test_syspolicy_case() {
+  local stub_mode="$1" ci_val="$2"
+  (
+    syspolicy_check() {
+      if [[ "$stub_mode" == pass ]]; then
+        echo "App passed all pre-notarization checks."
+        return 0
+      fi
+      if [[ "${3:-}" == --json ]]; then
+        case "$stub_mode" in
+          xprotect-only) printf '%s\n' "$xprotect_only_json" ;;
+          xprotect-plus-other) printf '%s\n' "$xprotect_plus_other_json" ;;
+          empty-output) printf '%s\n' "$empty_output_json" ;;
+          malformed-json) printf '%s\n' 'not valid json {' ;;
+        esac
+        return 70
+      fi
+      echo "App has failed one or more pre-notarization checks." >&2
+      return 70
+    }
+    if [[ "$ci_val" == unset ]]; then
+      unset CI
+    else
+      export CI="$ci_val"
+    fi
+    run_syspolicy_check notary-submission "/fake/Metabrowser.app"
+  )
+}
+
+run test_syspolicy_case pass unset
+if ((status == 0)) && said "App passed all pre-notarization checks"; then
+  pass "run_syspolicy_check passes directly when syspolicy_check exits 0"
+else
+  fail "run_syspolicy_check native pass: status $status: $(cat "$work/out")"
+fi
+
+run test_syspolicy_case xprotect-only unset
+if ((status != 0)); then
+  pass "run_syspolicy_check fails closed on Internal Xprotect Error outside CI (physical Mac)"
+else
+  fail "run_syspolicy_check tolerated Internal Xprotect Error outside CI: $(cat "$work/out")"
+fi
+
+run test_syspolicy_case xprotect-only true
+if ((status == 0)) && said "Internal Xprotect Error" && said "deferring XProtect scanning"; then
+  pass "run_syspolicy_check tolerates Internal Xprotect Error alone when CI=true"
+else
+  fail "run_syspolicy_check CI XProtect-only tolerance: status $status: $(cat "$work/out")"
+fi
+
+run test_syspolicy_case xprotect-plus-other true
+if ((status != 0)); then
+  pass "run_syspolicy_check fails closed under CI=true when another finding accompanies Internal Xprotect Error"
+else
+  fail "run_syspolicy_check ignored Notary Ticket Missing alongside Internal Xprotect Error: $(cat "$work/out")"
+fi
+
+run test_syspolicy_case empty-output true
+if ((status != 0)); then
+  pass "run_syspolicy_check fails closed under CI=true when --json reports an empty output array on failure"
+else
+  fail "run_syspolicy_check tolerated empty output array on failure: $(cat "$work/out")"
+fi
+
+run test_syspolicy_case malformed-json true
+if ((status != 0)); then
+  pass "run_syspolicy_check fails closed under CI=true when --json output is malformed"
+else
+  fail "run_syspolicy_check tolerated malformed JSON: $(cat "$work/out")"
 fi
 
 if ((failures)); then

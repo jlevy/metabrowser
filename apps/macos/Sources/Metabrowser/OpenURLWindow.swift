@@ -10,22 +10,31 @@ import ShellCore
 final class OpenURLWindowController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate {
     private var panel = OpenURLPanel()
     private let field = NSTextField()
+    private let errorIcon = NSImageView()
     private let message = NSTextField.selectableWrappingLabel()
+    private let errorRow = NSStackView()
     private let spinner = NSProgressIndicator()
     private let progressLabel = NSTextField.selectableLabel()
+    private let recoveryButton = NSButton(title: SetupRecoveryAction.openCLISetup.buttonTitle, target: nil, action: nil)
     private let openButton = NSButton(title: "Open", target: nil, action: nil)
     private let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
     private let content = NSStackView()
     private let onOpen: (OpenURLPanel.Request) -> Void
     private let onDrop: (OpenURLPanel.Request) -> Void
+    private let onRecovery: (SetupRecoveryAction) -> Void
 
     /// The panel's width, in points: a pull request's URL shows whole.
     private static let width: CGFloat = 520
     private static let margin: CGFloat = 20
 
-    init(onOpen: @escaping (OpenURLPanel.Request) -> Void, onDrop: @escaping (OpenURLPanel.Request) -> Void) {
+    init(
+        onOpen: @escaping (OpenURLPanel.Request) -> Void,
+        onDrop: @escaping (OpenURLPanel.Request) -> Void,
+        onRecovery: @escaping (SetupRecoveryAction) -> Void = { _ in }
+    ) {
         self.onOpen = onOpen
         self.onDrop = onDrop
+        self.onRecovery = onRecovery
         let window = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 160),
             styleMask: [.titled, .closable], backing: .buffered, defer: true)
@@ -45,6 +54,7 @@ final class OpenURLWindowController: NSWindowController, NSWindowDelegate, NSTex
         let inner = Self.width - 2 * Self.margin
         let prompt = NSTextField.selectableWrappingLabel(
             "Open a GitHub repository, pull request, commit, file, or folder in Metabrowser’s copy.")
+        prompt.font = SettingsTypography.bodyNSFont
         prompt.preferredMaxLayoutWidth = inner
         let examples = NSTextField.selectableWrappingLabel("""
             https://github.com/jlevy/metabrowser
@@ -52,7 +62,7 @@ final class OpenURLWindowController: NSWindowController, NSWindowDelegate, NSTex
             jlevy/metabrowser
             """)
         examples.preferredMaxLayoutWidth = inner
-        examples.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+        examples.font = SettingsTypography.monospacedNSFont
         examples.textColor = .secondaryLabelColor
         examples.setAccessibilityElement(true)
         examples.setAccessibilityRole(.staticText)
@@ -63,14 +73,27 @@ final class OpenURLWindowController: NSWindowController, NSWindowDelegate, NSTex
         field.cell?.wraps = false
         field.delegate = self
         field.widthAnchor.constraint(equalToConstant: inner).isActive = true
-        message.preferredMaxLayoutWidth = inner
-        message.textColor = .systemRed
+        errorIcon.image = NSImage(systemSymbolName: "xmark.octagon.fill", accessibilityDescription: "Error")
+        errorIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 14, weight: .regular)
+        errorIcon.contentTintColor = .systemRed
+        errorIcon.setContentHuggingPriority(.required, for: .horizontal)
+        errorIcon.setContentCompressionResistancePriority(.required, for: .horizontal)
+        message.font = SettingsTypography.bodyNSFont
+        message.textColor = .labelColor
+        message.preferredMaxLayoutWidth = inner - 22
+        errorRow.orientation = .horizontal
+        errorRow.alignment = .top
+        errorRow.spacing = 8
+        errorRow.addArrangedSubview(errorIcon)
+        errorRow.addArrangedSubview(message)
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
         spinner.setAccessibilityElement(false)  // the status text describes the work
-        progressLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        progressLabel.font = SettingsTypography.bodyNSFont
         progressLabel.textColor = .secondaryLabelColor
+        recoveryButton.target = self
+        recoveryButton.action = #selector(openRecovery(_:))
         cancelButton.target = self
         cancelButton.action = #selector(cancelPanel(_:))
         cancelButton.keyEquivalent = "\u{1b}"
@@ -82,6 +105,7 @@ final class OpenURLWindowController: NSWindowController, NSWindowDelegate, NSTex
         buttons.alignment = .centerY
         buttons.addView(spinner, in: .leading)
         buttons.addView(progressLabel, in: .leading)
+        buttons.addView(recoveryButton, in: .leading)
         buttons.addView(cancelButton, in: .trailing)
         buttons.addView(openButton, in: .trailing)
         buttons.widthAnchor.constraint(equalToConstant: inner).isActive = true
@@ -89,7 +113,7 @@ final class OpenURLWindowController: NSWindowController, NSWindowDelegate, NSTex
         content.alignment = .leading
         content.spacing = 12
         content.edgeInsets = NSEdgeInsets(top: Self.margin, left: Self.margin, bottom: Self.margin, right: Self.margin)
-        for view in [prompt, field, message, examples, buttons] { content.addArrangedSubview(view) }
+        for view in [prompt, field, errorRow, examples, buttons] { content.addArrangedSubview(view) }
         content.setCustomSpacing(6, after: field)
         window.contentView = content
         window.initialFirstResponder = field
@@ -123,8 +147,8 @@ final class OpenURLWindowController: NSWindowController, NSWindowDelegate, NSTex
         return true
     }
 
-    func failed(_ reason: String, for request: OpenURLPanel.Request) {
-        panel.failed(reason, for: request)
+    func failed(_ reason: String, recovery: SetupRecoveryAction? = nil, for request: OpenURLPanel.Request) {
+        panel.failed(reason, recovery: recovery, for: request)
         render()
     }
 
@@ -140,6 +164,11 @@ final class OpenURLWindowController: NSWindowController, NSWindowDelegate, NSTex
         if let request { onOpen(request) }
     }
 
+    @objc private func openRecovery(_ sender: Any?) {
+        guard let recovery = panel.recovery else { return }
+        onRecovery(recovery)
+    }
+
     @objc private func cancelPanel(_ sender: Any?) {
         window?.close()
     }
@@ -153,7 +182,13 @@ final class OpenURLWindowController: NSWindowController, NSWindowDelegate, NSTex
         spinner.isHidden = progress == nil
         if progress != nil { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
         message.stringValue = panel.message ?? ""
-        message.isHidden = panel.message == nil
+        errorRow.isHidden = panel.message == nil
+        if let recovery = panel.recovery, progress == nil {
+            recoveryButton.title = recovery.buttonTitle
+            recoveryButton.isHidden = false
+        } else {
+            recoveryButton.isHidden = true
+        }
         fit()
     }
 

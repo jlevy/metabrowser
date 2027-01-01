@@ -126,3 +126,30 @@ $ python3 -c 'import json; d=json.load(open("export.json")); print(json.dumps({"
 }
 ? 0
 ```
+
+## Test: Automatic font warmup skips edited and custom definitions
+
+```console
+$ mkdir -p cache/fonts/installed && jq '.fontsets[] | select(.id == "public") | .fontset | .weights.sans_medium = 605' export.json > cache/fonts/installed/public.fontset.json
+? 0
+```
+
+```console
+$ jq '.id = "studio"' cache/fonts/installed/public.fontset.json > cache/fonts/installed/studio.fontset.json
+? 0
+```
+
+```console
+$ METABROWSER_OFFLINE=1 METABROWSER_CACHE_DIR=$PWD/cache metab font pull --all --builtins-only --json > warmup.json
+? 1
+```
+
+```console
+$ jq -r '.errors[] | [.id, .error] | join(" ")' warmup.json
+kpress cannot download fonts while offline (METABROWSER_OFFLINE is set)
+hanken cannot download fonts while offline (METABROWSER_OFFLINE is set)
+hyperlegible cannot download fonts while offline (METABROWSER_OFFLINE is set)
+noto cannot download fonts while offline (METABROWSER_OFFLINE is set)
+plex cannot download fonts while offline (METABROWSER_OFFLINE is set)
+? 0
+```

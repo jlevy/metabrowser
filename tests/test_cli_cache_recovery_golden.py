@@ -407,8 +407,20 @@ def test_golden_refusals_name_their_repair(tmp_path: Path, monkeypatch: pytest.M
         "A full configuration disk names the file and leaves the cached repository intact."
     )
 
-    def no_space(home: Path, relative_path: str, data: bytes, *, replace: bool = True) -> None:
-        assert home == config.parent and relative_path == config.name and not replace
+    def no_space(
+        home: Path,
+        relative_path: str,
+        data: bytes,
+        *,
+        replace: bool = True,
+        lock_temporaries: bool = True,
+    ) -> None:
+        assert (
+            home == config.parent
+            and relative_path == config.name
+            and not replace
+            and not lock_temporaries
+        )
         raise OSError(errno.ENOSPC, "fixture detail that must not reach the console")
 
     before = _snapshot(home)

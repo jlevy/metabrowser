@@ -29,6 +29,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=common.sh
 source scripts/common.sh
+# shellcheck source=gatekeeper-lib.sh
+source scripts/gatekeeper-lib.sh
 # shellcheck source=notary-lib.sh
 source scripts/notary-lib.sh
 

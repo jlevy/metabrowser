@@ -116,12 +116,18 @@ const MARK = `async (probes, waitMs, pollMs) => {
   const rootStyle = getComputedStyle(document.documentElement);
   const inlineScale = Number.parseFloat(rootStyle.getPropertyValue("--inline-code-scale"));
   const blockScale = Number.parseFloat(rootStyle.getPropertyValue("--code-block-scale"));
+  const chromeBlockScale = Number.parseFloat(
+    rootStyle.getPropertyValue("--chrome-code-block-scale"),
+  );
   const monoBlockScale = Number.parseFloat(rootStyle.getPropertyValue("--mono-block-scale"));
   if (!(inlineScale > 0 && inlineScale < 1)) {
     throw new Error("inline code's optical scale must be below one");
   }
   if (!(blockScale > 0 && blockScale < inlineScale)) {
-    throw new Error("prose code block optical scale must sit below inline code scale");
+    throw new Error("document code block optical scale must sit below inline code scale");
+  }
+  if (!(chromeBlockScale > 0 && chromeBlockScale < blockScale)) {
+    throw new Error("chrome-prose code block optical scale must sit below document code block scale");
   }
   if (!(monoBlockScale > 0 && monoBlockScale < 1)) {
     throw new Error("standalone chrome mono block scale must be below one");
@@ -146,23 +152,33 @@ const MARK = `async (probes, waitMs, pollMs) => {
     const code = scope.querySelector(selector);
     if (!code) return null;
     const style = getComputedStyle(code);
-    const { fontSize, fontFamily, fontSizeAdjust, borderTopWidth, backgroundColor } = style;
+    const {
+      fontSize,
+      fontFamily,
+      fontSizeAdjust,
+      borderTopWidth,
+      backgroundColor,
+      paddingLeft,
+      paddingTop,
+    } = style;
     const ex = xHeight(code);
-    if (role === "prose-block") {
+    if (role === "prose-block" || role === "chrome-prose-block") {
       // Both <pre> and <pre><code> measure against the enclosing prose parent of <pre>,
-      // proving exact --code-block-scale and zero 1ex compounding.
+      // proving exact --code-block-scale (documents) or --chrome-code-block-scale
+      // (.chrome-prose / tooltips) and zero 1ex compounding.
       const pre = code.tagName === "PRE" ? code : code.closest("pre");
       const enclosing = pre?.parentElement ?? code.parentElement;
       const encEx = xHeight(enclosing);
+      const target = role === "chrome-prose-block" ? chromeBlockScale : blockScale;
       return {
         fontFamily,
         fontSize: Number.parseFloat(fontSize),
         fontSizeAdjust,
         ex,
         encEx,
-        expected: encEx * blockScale,
+        expected: encEx * target,
         ratio: ex / encEx,
-        targetRatio: blockScale,
+        targetRatio: target,
       };
     }
     if (role === "chrome-block") {
@@ -200,6 +216,8 @@ const MARK = `async (probes, waitMs, pollMs) => {
       fontSizeAdjust,
       borderTopWidth,
       backgroundColor,
+      paddingLeft,
+      paddingTop,
       ex,
       encEx,
       expected: encEx * inlineScale,
@@ -209,6 +227,7 @@ const MARK = `async (probes, waitMs, pollMs) => {
   };
   const docScope = [...document.querySelectorAll(".metabrowser-markdown-document")].find(unstaged);
   let barePreFrame = null;
+  let tableWrapChecks = null;
   if (docScope) {
     const fenced = docScope.querySelector("pre.kpress-code");
     const bare = docScope.querySelector("pre:not(.kpress-code):not(.code-block)");
@@ -221,6 +240,27 @@ const MARK = `async (probes, waitMs, pollMs) => {
         borderMatches: b.borderTopColor === f.borderTopColor,
         bgMatches: b.backgroundColor === f.backgroundColor,
         paddingMatches: b.paddingLeft === f.paddingLeft && Number.parseFloat(b.paddingLeft) > 0,
+      };
+    }
+    const table = docScope.querySelector("table");
+    const th = table?.querySelector("th");
+    const td = table?.querySelector("td");
+    const docBodySize = Number.parseFloat(rootStyle.getPropertyValue("--document-body-font-size"));
+    if (table && th && td) {
+      const thStyle = getComputedStyle(th);
+      const tdStyle = getComputedStyle(td);
+      tableWrapChecks = {
+        thWordBreak: thStyle.wordBreak,
+        thOverflowWrap: thStyle.overflowWrap,
+        thHyphens: thStyle.hyphens,
+        thMinWidth: thStyle.minWidth,
+        tdWordBreak: tdStyle.wordBreak,
+        tdOverflowWrap: tdStyle.overflowWrap,
+        tdHyphens: tdStyle.hyphens,
+        tdMinWidth: tdStyle.minWidth,
+        tdFontSize: Number.parseFloat(tdStyle.fontSize),
+        expectedTableFontSize: docBodySize * 0.9,
+        tdWbrCount: table.querySelectorAll("td wbr").length,
       };
     }
   }
@@ -280,13 +320,18 @@ const MARK = `async (probes, waitMs, pollMs) => {
       mono: reference("--font-mono"),
     },
     barePreFrame,
+    tableWrapChecks,
     tooltipChecks: tooltipScope
       ? [
           ["p > code", "inline", codeStyle(tooltipScope, "p > code", "inline")],
           ["p > kbd", "inline", codeStyle(tooltipScope, "p > kbd", "inline")],
           ["p > samp", "inline", codeStyle(tooltipScope, "p > samp", "inline")],
-          ["pre", "prose-block", codeStyle(tooltipScope, "pre", "prose-block")],
-          ["pre > code", "prose-block", codeStyle(tooltipScope, "pre > code", "prose-block")],
+          ["pre", "chrome-prose-block", codeStyle(tooltipScope, "pre", "chrome-prose-block")],
+          [
+            "pre > code",
+            "chrome-prose-block",
+            codeStyle(tooltipScope, "pre > code", "chrome-prose-block"),
+          ],
         ]
       : null,
     chromeMonoChecks: chromeMonoScope
@@ -505,13 +550,13 @@ const PAGES = [
         text: "A paragraph of document prose",
         heading: "A document section",
         code: [
-          ["h1 > code", "inline"],
-          ["h2 a code", "inline"],
-          ["p em code", "inline"],
+          ["h1 > code", "inline-unboxed"],
+          ["h2 a code", "inline-unboxed"],
+          ["p em code", "inline-boxed"],
           ["p > kbd", "inline"],
           ["p > samp", "inline"],
-          ["th code", "inline"],
-          ["td code", "inline"],
+          ["th code", "inline-unboxed"],
+          ["td code", "inline-unboxed"],
           ["pre.kpress-code", "prose-block"],
           ["pre.kpress-code > code", "prose-block"],
           ["pre:not(.kpress-code):not(.code-block)", "prose-block"],
@@ -525,9 +570,9 @@ const PAGES = [
         text: "A message about the content.",
         heading: "A message section",
         code: [
-          ["h1 > code", "inline"],
-          ["pre.kpress-code > code", "prose-block"],
-          ["pre:not(.kpress-code):not(.code-block) > code", "prose-block"],
+          ["h1 > code", "inline-unboxed"],
+          ["pre.kpress-code > code", "chrome-prose-block"],
+          ["pre:not(.kpress-code):not(.code-block) > code", "chrome-prose-block"],
         ],
       },
       {
@@ -537,9 +582,9 @@ const PAGES = [
         text: "A Markdown file among",
         heading: "A section among the changes",
         code: [
-          ["h1 > code", "inline"],
-          ["h2 > code", "inline"],
-          ["p > code", "inline"],
+          ["h1 > code", "inline-unboxed"],
+          ["h2 > code", "inline-unboxed"],
+          ["p > code", "inline-boxed"],
           ["pre.kpress-code > code", "prose-block"],
         ],
       },
@@ -550,8 +595,8 @@ const PAGES = [
         text: "A plugin's Markdown view.",
         heading: "A plugin's section",
         code: [
-          ["h1 > code", "inline"],
-          ["h2 > code", "inline"],
+          ["h1 > code", "inline-unboxed"],
+          ["h2 > code", "inline-unboxed"],
           ["pre", "prose-block"],
           ["pre > code", "prose-block"],
         ],
@@ -586,8 +631,8 @@ const PAGES = [
         text: "A paragraph of README prose",
         heading: "A README section",
         code: [
-          ["h1 > code", "inline"],
-          ["p > code", "inline"],
+          ["h1 > code", "inline-unboxed"],
+          ["p > code", "inline-boxed"],
           ["pre.kpress-code > code", "prose-block"],
           ["pre:not(.kpress-code):not(.code-block) > code", "prose-block"],
         ],
@@ -604,8 +649,8 @@ const PAGES = [
         text: "A commit body paragraph",
         code: [
           ["p > code", "inline"],
-          ["pre.kpress-code", "prose-block"],
-          ["pre.kpress-code > code", "prose-block"],
+          ["pre.kpress-code", "chrome-prose-block"],
+          ["pre.kpress-code > code", "chrome-prose-block"],
         ],
       },
     ],
@@ -721,6 +766,22 @@ async function main() {
                 frame.paddingMatches,
               JSON.stringify(frame),
             );
+            const tw = read.tableWrapChecks;
+            check(
+              `${where}: rendered Markdown table enforces 0.90x size and whole-word wrapping without header hyphenation or 6rem floor`,
+              tw != null &&
+                tw.thWordBreak === "normal" &&
+                tw.thOverflowWrap === "break-word" &&
+                tw.thHyphens === "none" &&
+                tw.thMinWidth === "0px" &&
+                tw.tdWordBreak === "normal" &&
+                tw.tdOverflowWrap === "break-word" &&
+                tw.tdHyphens === "none" &&
+                tw.tdMinWidth === "0px" &&
+                Math.abs(tw.tdFontSize - tw.expectedTableFontSize) <= 0.1 &&
+                tw.tdWbrCount > 0,
+              JSON.stringify(tw),
+            );
             for (const [selector, role, entry] of read.tooltipChecks ?? []) {
               check(
                 `${where}: KPress tooltip ${selector} matches ${role} optical x-height (±1.5%) and mono face`,
@@ -833,9 +894,28 @@ async function main() {
                 `${label}: ${selector} matches ${role} optical x-height (±1.5%) and uses the mono face`,
                 withinOptical(code) && code.fontFamily === read.stacks.mono,
                 code
-                  ? `${code.ratio.toFixed(4)}x (target ${code.targetRatio}x, ex=${code.ex.toFixed(3)} vs ${code.expected.toFixed(3)}); ${code.fontFamily}`
+                  ? `${code.ratio.toFixed(4)}x (target ${code.targetRatio.toFixed(4)}x, ex=${code.ex.toFixed(3)} vs ${code.expected.toFixed(3)}); ${code.fontFamily}`
                   : "no code shown",
               );
+              if (role === "inline-unboxed") {
+                check(
+                  `${label}: ${selector} drops box border, background, and padding`,
+                  code != null &&
+                    code.borderTopWidth === "0px" &&
+                    code.backgroundColor === "rgba(0, 0, 0, 0)" &&
+                    code.paddingLeft === "0px" &&
+                    code.paddingTop === "0px",
+                  JSON.stringify(code),
+                );
+              } else if (role === "inline-boxed") {
+                check(
+                  `${label}: ${selector} keeps borderless tinted pill framing in body prose`,
+                  code != null &&
+                    code.borderTopWidth === "0px" &&
+                    code.backgroundColor !== "rgba(0, 0, 0, 0)",
+                  JSON.stringify(code),
+                );
+              }
             }
             const serif = probe.kind === DOCUMENT && prose === "serif";
             if (probe.heading !== undefined) {

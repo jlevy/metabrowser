@@ -16,7 +16,7 @@ tracks upstream connectivity (`GET /api/health`, `navigator.onLine`, and registe
 health providers). On a plain local folder with no remote providers, losing browser
 internet access keeps the status online as long as Plane A is healthy.
 
-The calm 12-bar completed-history header thumbnail (left of the sculpted 3-puff cumulus
+The calm 8-bar completed-history header thumbnail (left of the sculpted 3-puff cumulus
 status-colored Cloud icon, with no live bar or divider) and full-width 24-bar popover
 meter (configured via `ACTIVITY_BUCKET_S`: 23 gliding history bars plus 1 unboxed
 regular live bar separated by a clean gap, all at one exact integer `--meter-bar-width`)
@@ -152,7 +152,7 @@ $ node tests/dom/health-status-session.js
         "latencyMode": "latency",
         "invalidFallback": "fixed"
       },
-      "headerCount": 12,
+      "headerCount": 8,
       "wideCount": 24,
       "trailingSix": [
         {
@@ -554,20 +554,20 @@ $ node tests/dom/health-status-session.js
         "totalBytes": 4088576,
         "rateBytesInPerSec": 400000,
         "rateBytesOutPerSec": 0,
-        "bucketSeconds": 5,
+        "bucketSeconds": 10,
         "rateWindowSeconds": 10,
-        "windowSeconds": 120,
-        "windowLabel": "2m",
+        "windowSeconds": 240,
+        "windowLabel": "4m",
         "idle": false,
         "hiddenLocal": false,
         "offline": false,
-        "text": "2m: 53 API · 3 git sync · 5 local · 2 errors",
+        "text": "4m: 53 API · 3 git sync · 5 local · 2 errors",
         "rateInLabel": "↓ 391 KB/s",
         "rateOutLabel": "↑ 0 B/s",
-        "totalsLabel": "2m ↑ 4.5 KB ↓ 3.9 MB",
+        "totalsLabel": "4m ↑ 4.5 KB ↓ 3.9 MB",
         "bytesInLabel": "↓ 3.9 MB",
         "bytesOutLabel": "↑ 4.5 KB",
-        "bandwidthTip": "Live speed (10s): ↑ 0 B/s sent · ↓ 391 KB/s received — 2m total: 4.5 KB sent · 3.9 MB received"
+        "bandwidthTip": "Live speed (10s): ↑ 0 B/s sent · ↓ 391 KB/s received — 4m total: 4.5 KB sent · 3.9 MB received"
       },
       "offlineSummary": {
         "totalLocal": 4,
@@ -579,22 +579,22 @@ $ node tests/dom/health-status-session.js
         "totalBytes": 12288,
         "rateBytesInPerSec": 0,
         "rateBytesOutPerSec": 1228.8,
-        "bucketSeconds": 5,
+        "bucketSeconds": 10,
         "rateWindowSeconds": 10,
-        "windowSeconds": 120,
-        "windowLabel": "2m",
+        "windowSeconds": 240,
+        "windowLabel": "4m",
         "idle": false,
         "hiddenLocal": false,
         "offline": true,
-        "text": "Local only · 2m: 4 local",
+        "text": "Local only · 4m: 4 local",
         "rateInLabel": "↓ 0 B/s",
         "rateOutLabel": "↑ 1.2 KB/s",
-        "totalsLabel": "2m ↑ 12 KB ↓ 0 B",
+        "totalsLabel": "4m ↑ 12 KB ↓ 0 B",
         "bytesInLabel": "↓ 0 B",
         "bytesOutLabel": "↑ 12 KB",
-        "bandwidthTip": "Live speed (10s): ↑ 1.2 KB/s sent · ↓ 0 B/s received — 2m total: 12 KB sent · 0 B received"
+        "bandwidthTip": "Live speed (10s): ↑ 1.2 KB/s sent · ↓ 0 B/s received — 4m total: 12 KB sent · 0 B received"
       },
-      "liveTip": "Now (live 5s): 2 API · 1 git sync · 1 local · ↑ 4.0 KB · ↓ 64 KB",
+      "liveTip": "Now (live 10s): 2 API · 1 git sync · 1 local · ↑ 4.0 KB · ↓ 64 KB",
       "historyTip": "6s ago: 2 git sync · 1 local · ↑ 512 B · ↓ 16 KB"
     },
     {
@@ -784,7 +784,7 @@ $ node tests/dom/health-status-session.js
         "pluginLoadsBeforeOpen": 0,
         "hasStateDot": false,
         "meterBeforeIcon": true,
-        "headerHistoryCount": 12,
+        "headerHistoryCount": 8,
         "headerLiveCount": 0,
         "headerDividerCount": 0,
         "headerConveyorActiveOnLocalOnly": false,
@@ -935,16 +935,16 @@ $ node tests/dom/health-status-session.js
         "inflightInMeterRow": false,
         "inflightText": "4 active",
         "inflightTip": "1 API · 1 git sync · 2 local active",
-        "summary": "2m: 1 API · 1 git sync · 2 errors",
+        "summary": "4m: 1 API · 1 git sync · 2 errors",
         "bwOrder": [
           "network-status-bw-totals",
           "network-status-bw-up",
           "network-status-bw-down"
         ],
-        "bwDown": "↓ 461 B/s",
+        "bwDown": "↓ 410 B/s",
         "bwUp": "↑ 102 B/s",
-        "bwTotals": "2m ↑ 1.0 KB ↓ 4.5 KB",
-        "bwTip": "Live speed (10s): ↑ 102 B/s sent · ↓ 461 B/s received — 2m total: 1.0 KB sent · 4.5 KB received",
+        "bwTotals": "4m ↑ 1.0 KB ↓ 4.5 KB",
+        "bwTip": "Live speed (10s): ↑ 102 B/s sent · ↓ 410 B/s received — 4m total: 1.0 KB sent · 4.5 KB received",
         "footer": {
           "writerHidden": true,
           "logPath": "~/.local/state/metabrowser/events",
@@ -953,7 +953,7 @@ $ node tests/dom/health-status-session.js
           "hasOpenFullBtn": true
         },
         "wideDividerCount": 0,
-        "wideLiveTip": "Now (live 5s): 1 API · 1 git sync · 2 errors · ↑ 1.0 KB · ↓ 4.0 KB",
+        "wideLiveTip": "Now (live 10s): 1 API · 1 git sync · 2 errors · ↑ 1.0 KB · ↓ 4.0 KB",
         "wideLiveOrderMode": "chronological",
         "wideLiveTickMode": "discrete",
         "wideLiveOverflow": "false",
@@ -982,7 +982,7 @@ $ node tests/dom/health-status-session.js
       },
       "legendAfterEnableLocal": {
         "localPressed": "true",
-        "summary": "2m: 1 API · 1 git sync · 2 local · 2 errors",
+        "summary": "4m: 1 API · 1 git sync · 2 local · 2 errors",
         "wideLiveTickCounts": {
           "local": 1,
           "gitSync": 1,
@@ -1007,10 +1007,10 @@ $ node tests/dom/health-status-session.js
         "gitSyncPaused": "true",
         "apiTip": "Remote API calls (paused while offline)",
         "gitSyncTip": "Remote Git sync (paused while offline)",
-        "summary": "Local only · 2m: Local hidden",
+        "summary": "Local only · 4m: Local hidden",
         "bwDown": "↓ 0 B/s",
         "bwUp": "↑ 410 B/s",
-        "bwTotals": "2m ↑ 4.0 KB ↓ 0 B"
+        "bwTotals": "4m ↑ 4.0 KB ↓ 0 B"
       },
       "githubHasTotals": true,
       "githubLatencyClasses": {

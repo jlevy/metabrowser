@@ -31,6 +31,7 @@ function lift(pattern, what) {
   const warnings = [];
   const pane = {
     style: { display: "" },
+    isConnected: true,
     html: "",
     insertAdjacentHTML(position, html) {
       assert(position === "beforeend", `rows were inserted at ${position}`);
@@ -44,7 +45,7 @@ function lift(pattern, what) {
     Promise,
     console: { warn: (...args) => warnings.push(String(args[0])) },
     fileCache: new Map([["log.jsonl", { events: [{}], bytes_read: 10 }]]),
-    queryHtml: (selector) => (selector === '[data-tab-content="log"]' ? pane : null),
+    queryHtml: () => pane,
     _perf: {
       measureAsync(label, fn, meta) {
         const record = { label, events: meta.events_appended, settled: false };

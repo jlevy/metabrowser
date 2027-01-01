@@ -37,7 +37,6 @@ from metabrowser.fonts.downloader import (
     parse_google_fonts_css,
 )
 from metabrowser.fonts.registry import (
-    BUILTIN_FONTSET_IDS,
     DEFAULT_FONTSET_ID,
     FontsetEntry,
     FontsetRegistry,
@@ -50,6 +49,7 @@ from metabrowser.fonts.registry import (
 )
 from metabrowser.fonts.schema import (
     ALLOWED_FONT_HOSTS,
+    BUILTIN_FONTSET_IDS,
     FONTSET_CONTRACT_ID,
     FONTSET_MAX_BYTES,
     MANIFEST_MAX_BYTES,

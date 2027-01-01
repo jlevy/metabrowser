@@ -46,7 +46,6 @@ const SHELL_FUNCTIONS = [
   "isPreviewClaimCurrent",
   "cancelPendingFilePreviewStage",
   "renderFile",
-  "takeAwaitedPreviewView",
   "showPreviewTab",
   "selectPreviewTab",
 ];
@@ -56,7 +55,7 @@ const shellSource = [
   appDeclaration(/^var pendingFilePreviewStageCleanup = null;$/m, "pending stage cleanup"),
   appDeclaration(/^var surfaceStore = null;$/m, "surface store"),
   appDeclaration(/^var filePreviewClaim = null;$/m, "file preview claim"),
-  appDeclaration(/^var awaitedPreviewView = null;$/m, "awaited view"),
+  appDeclaration(/^var pendingFileSelection = null;$/m, "pending selection"),
   appDeclaration(/^var shellKeymap = null;$/m, "shell keymap"),
   ...SHELL_FUNCTIONS.map((name) =>
     appDeclaration(
@@ -226,7 +225,8 @@ function createShell() {
     /** Select a file as selectFile does, as far as the pane's claim. */
     claim(filePath) {
       const claim = sandbox.previewPane.claim("file", { folder: true, path: filePath });
-      vm.runInContext(`filePreviewClaim = ${claim}; awaitedPreviewView = null;`, sandbox);
+      sandbox.filePreviewClaim = claim;
+      sandbox.pendingFileSelection = { claim, path: filePath, ready: null };
       return claim;
     },
     /** Begin the render of a claimed file; resolves as renderFile does. */
@@ -241,6 +241,7 @@ function createShell() {
     /** The selection settled with content, as openedFileOutcome records it. */
     opened(claim) {
       sandbox.previewPane.settle(claim, "content");
+      sandbox.pendingFileSelection = null;
     },
     holdFirstPaint(on) {
       hold = on;

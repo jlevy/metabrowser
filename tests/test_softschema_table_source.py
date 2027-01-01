@@ -2287,3 +2287,106 @@ assert.equal(mdDisposed, 1, "table dispose() disposes recordMounts");
         check=False,
     )
     assert res.returncode == 0, f"table-view lifecycle test failed:\n{res.stderr}\n{res.stdout}"
+
+
+def test_committed_softschema_diagnostic_fixture_covers_all_shapes() -> None:
+    """Committed diagnostic fixture exercises every SoftSchema collection shape end to end."""
+    fixture_root = Path(__file__).resolve().parent / "fixtures" / "softschema-collection"
+    assert fixture_root.is_dir()
+    server._set_root_dir(fixture_root)
+    plugins = [p for p in server._LOADED_PLUGINS if p.name in ("table", "softschema")]
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        root_col = client.get(
+            "/api/plugin/softschema/collection", params={"path": "", "wait": "1"}
+        ).json()
+        assert root_col["state"] == "ready"
+        assert root_col["phase"] == "ready"
+        assert root_col["complete"] is True
+        assert root_col["files_total"] > 0
+        assert root_col["records_processed"] == root_col["files_total"]
+        table_ids = [item["id"] for item in root_col["tables"]]
+        # `$problems` ranks strictly after all contract tables, and `unbound` stays informational.
+        assert table_ids == [
+            "fixture.external:Note/v1",
+            "fixture.sample:Entity/v1",
+            "fixture.sample:Task/v1",
+            "$problems",
+        ]
+        by_id = {item["id"]: item for item in root_col["tables"]}
+        assert by_id["fixture.external:Note/v1"]["state_counts"] == {"unbound": 1}
+        assert by_id["fixture.sample:Entity/v1"]["state_counts"] == {
+            "invalid": 1,
+            "repaired": 1,
+            "valid": 3,
+        }
+        assert by_id["$problems"]["count"] == 1
+
+        # Single-contract subfolder with zero `$problems` qualifies for single-table auto-open.
+        verified = client.get(
+            "/api/plugin/softschema/collection",
+            params={"path": "entities/verified", "wait": "1"},
+        ).json()
+        assert [item["id"] for item in verified["tables"]] == ["fixture.sample:Entity/v1"]
+        assert verified["tables"][0]["count"] == 2
+        assert verified["tables"][0]["state_counts"] == {"valid": 2}
+
+        # Schema projection: non-`id` PK, `$defs`/`$ref` enum, scalar list, URI format, backrefs.
+        ent_schema = client.get(
+            "/api/plugin/table/schema",
+            params={"path": "", "table": "fixture.sample:Entity/v1", "wait": "1"},
+        ).json()
+        assert ent_schema["key"] == ["entity_id"]
+        ent_fields = {f["name"]: f for f in ent_schema["fields"]}
+        assert ent_fields["role"]["enum"] == ["maintainer", "researcher", "partner"]
+        assert ent_fields["tags"]["list"] is True
+        assert ent_fields["tags"]["enum"] == ["core", "docs", "storage", "ui"]
+        assert ent_fields["homepage"]["format"] == "uri"
+        backref_pairs = {(r["table"], tuple(r["fields"])) for r in ent_schema["referenced_by"]}
+        assert ("fixture.sample:Task/v1", ("owner_id",)) in backref_pairs
+        assert ("fixture.sample:Task/v1", ("related_ids",)) in backref_pairs
+
+        # Cross-table scalar and list references resolve on YAML + JSON Task rows.
+        task_rows = client.get(
+            "/api/plugin/table/rows",
+            params={"path": "", "table": "fixture.sample:Task/v1", "wait": "1"},
+        ).json()["rows"]
+        assert len(task_rows) == 2
+        for row in task_rows:
+            assert row["cells"]["owner_id"]["ref"]["table"] == "fixture.sample:Entity/v1"
+            assert isinstance(row["cells"]["related_ids"], list)
+            assert all(
+                item["ref"]["table"] == "fixture.sample:Entity/v1"
+                for item in row["cells"]["related_ids"]
+            )
+
+        # Markdown bodies and per-field diagnostics surface on repaired and invalid records.
+        ent_rows = client.get(
+            "/api/plugin/table/rows",
+            params={"path": "", "table": "fixture.sample:Entity/v1", "wait": "1"},
+        ).json()["rows"]
+        by_eid = {row["cells"]["entity_id"]: row["key"] for row in ent_rows}
+
+        repaired_rec = client.get(
+            "/api/plugin/table/record",
+            params={
+                "path": "",
+                "table": "fixture.sample:Entity/v1",
+                "key": by_eid["ent-grace"],
+                "wait": "1",
+            },
+        ).json()
+        assert "# Grace Hopper" in repaired_rec["body_markdown"]
+        assert "summary" in repaired_rec["field_diagnostics"]
+
+        invalid_rec = client.get(
+            "/api/plugin/table/record",
+            params={
+                "path": "",
+                "table": "fixture.sample:Entity/v1",
+                "key": by_eid["ent-broken"],
+                "wait": "1",
+            },
+        ).json()
+        assert "# Diagnostic Sample" in invalid_rec["body_markdown"]
+        assert "role" in invalid_rec["field_diagnostics"]
+        assert "tags" in invalid_rec["field_diagnostics"]

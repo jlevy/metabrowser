@@ -1035,7 +1035,7 @@ $ node tests/dom/preview-pane-state-session.js
         "owner": "none",
         "path": null,
         "phase": "idle",
-        "shows": "preview-empty: Select a file to preview."
+        "shows": "preview-empty: Could not load the commit. Reload the page to try again."
       },
       "locationWithoutSelection": {
         "claim": 1,

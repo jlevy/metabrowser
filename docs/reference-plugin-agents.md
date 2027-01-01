@@ -14,10 +14,10 @@ A home is `~/.claude`, `~/.codex`, `~/.gemini/antigravity`, or `~/.gemini`, and 
 a folder that holds any of them, such as `~`, reaches all of them:
 
 ```shell
-metab ~/.claude
-metab ~/.codex
-metab ~/.gemini
-metab ~
+metab serve ~/.claude
+metab serve ~/.codex
+metab serve ~/.gemini
+metab serve ~
 ```
 
 A folder that is, or holds, a home opens on its **Agents** page, with **Sessions**

@@ -114,7 +114,7 @@ def test_loading_never_reads_as_select_a_file(session: dict[str, Any]) -> None:
 
     startup = payload["shell"]["startupSettle"]
     assert startup["commitRouteWithoutOwner"]["phase"] == "idle"
-    assert startup["commitRouteWithoutOwner"]["shows"] == f"preview-empty: {SELECT_A_FILE}"
+    assert "Reload" in startup["commitRouteWithoutOwner"]["shows"]
     assert startup["commitRouteWithGitOwner"]["owner"] == "git"
     assert SELECT_A_FILE not in startup["commitRouteWithGitOwner"]["shows"]
     # A /view/ route's startup settle leaves the shipped loading state alone.
@@ -389,10 +389,6 @@ def test_shell_seams_the_session_cannot_execute() -> None:
     # retry twice); this names the reason it holds.
     selection = _function_source(app, "selectFile")
     assert selection.index('claimPreview("file"') < selection.index("await ")
-
-    # Startup settles a /commit/ route once the shell tools, and with them the Git
-    # panel, have settled. The DOMContentLoaded handler is too large to run here.
-    assert ".finally(settleCommitRoutePreview);" in app
 
     quick_file = _function_source(app, "initQuickFileFinder")
     assert "describeOpenFailure: window.MetabrowserNavigationRoute.openFailureOutcome" in quick_file

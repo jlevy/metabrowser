@@ -347,19 +347,49 @@ try {
   await waitFor(`document.querySelector(".tree-summary .tree-summary-tracked") !== null`);
   await measure("files");
   await measureRules("files");
-  const tallyRightAlign = await evaluate(`(() => {
-    const summaryBytes = document.querySelector(".tree-summary .tree-summary-line > :last-child");
-    const rowSize = document.querySelector("#tab-files .tree-item .tree-item-size");
-    if (!summaryBytes || !rowSize) return null;
-    return {
-      summaryRight: Math.round(summaryBytes.getBoundingClientRect().right * 100) / 100,
-      rowRight: Math.round(rowSize.getBoundingClientRect().right * 100) / 100,
-    };
-  })()`);
+  const tallyRightAlign = [];
+  for (const [label, height] of [
+    ["non-overflowing", null],
+    ["overflowing", SHORT_PANE_PX],
+  ]) {
+    await evaluate(
+      `document.querySelector(".tree-pane").style.height = ${JSON.stringify(height ? `${height}px` : "")}`,
+    );
+    const sample = await evaluate(`(() => {
+      const scroller = document.getElementById("tree-content");
+      const summaryBytes = document.querySelector(".tree-summary .tree-summary-line > :last-child");
+      const rowSize = document.querySelector("#tab-files .tree-item .tree-item-size");
+      const expectedGutter = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--scrollbar-width"));
+      if (!scroller || !summaryBytes || !rowSize) return null;
+      const scrollerStyle = getComputedStyle(scroller);
+      return {
+        overflows: scroller.scrollHeight > scroller.clientHeight,
+        gutter:
+          scroller.offsetWidth -
+          scroller.clientWidth -
+          parseFloat(scrollerStyle.borderLeftWidth) -
+          parseFloat(scrollerStyle.borderRightWidth),
+        expectedGutter,
+        summaryRight: Math.round(summaryBytes.getBoundingClientRect().right * 100) / 100,
+        rowRight: Math.round(rowSize.getBoundingClientRect().right * 100) / 100,
+      };
+    })()`);
+    tallyRightAlign.push({ label, sample });
+  }
+  await evaluate(`document.querySelector(".tree-pane").style.height = ""`);
   check(
-    "files: right-aligned tally totals align flush with tree row sizes below (mb-fgca)",
-    tallyRightAlign !== null &&
-      Math.abs(tallyRightAlign.summaryRight - tallyRightAlign.rowRight) <= 0.5,
+    "files: right-aligned tally totals align flush with tree row sizes across non-overflowing and overflowing states (mb-fgca, mb-o81f)",
+    tallyRightAlign.every(({ label, sample }) => {
+      if (!sample) {
+        return false;
+      }
+      const wantOverflow = label === "overflowing";
+      return (
+        sample.overflows === wantOverflow &&
+        Math.abs(sample.gutter - sample.expectedGutter) <= 0.5 &&
+        Math.abs(sample.summaryRight - sample.rowRight) <= 0.5
+      );
+    }),
     JSON.stringify(tallyRightAlign),
   );
   // The line as the inline first paint draws it, before its counts arrive, and as it
@@ -452,6 +482,7 @@ try {
       navPane.style.width = widthPx + "px";
       const bar = document.querySelector(".nav-tab-bar");
       const barLeft = bar.getBoundingClientRect().left;
+      const barInsetPx = parseFloat(getComputedStyle(bar).getPropertyValue("--pane-header-padding-x"));
       const tabs = [...bar.querySelectorAll(".tab-btn")];
       const first = tabs[0];
       const firstStyle = getComputedStyle(first);
@@ -465,7 +496,7 @@ try {
           parseFloat(getComputedStyle(wrappedFirst).paddingLeft) -
           barLeft
         : null;
-      return { padLeft, padRight, labelLeft, wrappedLabelLeft };
+      return { insetPx: barInsetPx, padLeft, padRight, labelLeft, wrappedLabelLeft };
     };
     const narrow = sampleNav(180);
     const defaultWidth = sampleNav(300);
@@ -527,27 +558,30 @@ try {
   })()`,
   );
   check(
-    "contextual tab density: narrow nav pane uses compact padding and keeps column inset on both rows",
+    "contextual tab density: narrow nav pane uses compact padding and keeps its scaled column inset on both rows",
     near(tabDensity.narrow.padLeft, tabDensity.compactPx) &&
       near(tabDensity.narrow.padRight, tabDensity.compactPx) &&
-      near(tabDensity.narrow.labelLeft, tabDensity.insetPx) &&
+      tabDensity.narrow.insetPx < tabDensity.defaultWidth.insetPx - 0.5 &&
+      near(tabDensity.narrow.labelLeft, tabDensity.narrow.insetPx) &&
       tabDensity.narrow.wrappedLabelLeft !== null &&
-      near(tabDensity.narrow.wrappedLabelLeft, tabDensity.insetPx),
+      near(tabDensity.narrow.wrappedLabelLeft, tabDensity.narrow.insetPx),
     JSON.stringify(tabDensity.narrow),
   );
   check(
-    "contextual tab density: default 300px nav pane scales padding between compact and full while keeping column inset",
+    "contextual tab density: default 300px nav pane scales padding between compact and full while keeping the 12px baseline column inset",
     tabDensity.defaultWidth.padLeft > tabDensity.compactPx + 0.5 &&
       tabDensity.defaultWidth.padLeft < tabDensity.fullPx - 0.5 &&
       near(tabDensity.defaultWidth.padLeft, tabDensity.defaultWidth.padRight) &&
-      near(tabDensity.defaultWidth.labelLeft, tabDensity.insetPx),
+      near(tabDensity.defaultWidth.insetPx, tabDensity.insetPx) &&
+      near(tabDensity.defaultWidth.labelLeft, tabDensity.defaultWidth.insetPx),
     JSON.stringify(tabDensity.defaultWidth),
   );
   check(
-    "contextual tab density: wide nav pane expands to full --file-tab-padding-x and keeps column inset",
+    "contextual tab density: wide nav pane expands to full --file-tab-padding-x and widens its column inset monotonically",
     near(tabDensity.wide.padLeft, tabDensity.fullPx) &&
       near(tabDensity.wide.padRight, tabDensity.fullPx) &&
-      near(tabDensity.wide.labelLeft, tabDensity.insetPx),
+      tabDensity.wide.insetPx > tabDensity.defaultWidth.insetPx + 0.5 &&
+      near(tabDensity.wide.labelLeft, tabDensity.wide.insetPx),
     JSON.stringify(tabDensity.wide),
   );
   check(
@@ -925,6 +959,7 @@ for (const [width, measured] of [
   ["default", bands],
   ["wide", wide],
 ]) {
+  const widthRef = measured.files?.lines[0] ?? reference;
   for (const [name, band] of Object.entries(measured)) {
     if (band === null || reference === undefined) {
       continue;
@@ -942,8 +977,8 @@ for (const [width, measured] of [
       }
       const ink = line.note ? notes[0].color : reference.color;
       check(`${where}: color`, line.color === ink, `${line.color} against ${ink}`);
-      if (line.textLeft !== null) {
-        check(`${where}: inset`, near(line.textLeft, reference.textLeft), `${line.textLeft}`);
+      if (line.textLeft !== null && widthRef?.textLeft !== null) {
+        check(`${where}: inset`, near(line.textLeft, widthRef.textLeft), `${line.textLeft}`);
       }
       // A count summary's number is bold, and inline in one item of the line with its
       // words: as an item of its own, the line's gap would part it from them, and it

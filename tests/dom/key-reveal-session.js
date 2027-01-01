@@ -466,6 +466,8 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
   function glideTransform() {
     return matrixAt(runningGlide());
   }
+  const narrow = Object.assign(new EventTarget(), { matches: false });
+  browserWindow.matchMedia = () => narrow;
   const navCollapse = context.MetabrowserNavCollapse.create({
     button: navToggleButton,
     container: app,
@@ -1331,6 +1333,11 @@ function createPage({ tabs = ["files"], repository = false, pin = null, address 
     location,
     mainTabs,
     navCollapse,
+    setNarrow(matches) {
+      narrow.matches = matches;
+      narrow.dispatchEvent(new Event("change"));
+      return nav();
+    },
     nav,
     slide,
     slideTo,
@@ -1934,6 +1941,24 @@ const PARTS = {
       }),
     );
 
+    const wideHidden = page.setNarrow(true);
+    page.press("\\", { code: "Backslash" });
+    await page.finishSlides();
+    const revealed = page.nav();
+    const wideAgain = page.setNarrow(false);
+    page.press("\\", { code: "Backslash" });
+    await page.finishSlides();
+    page.document.querySelector(".tree-item")?.focus();
+    const automatic = { ...page.setNarrow(true), focus: page.document.activeElement.id };
+    steps.push(
+      page.record("a narrow window hides the tree and preserves the wide window's choice", {
+        wideHidden,
+        revealed,
+        wideAgain,
+        automatic,
+        restored: page.setNarrow(false),
+      }),
+    );
     return { steps, pages: [page] };
   },
 

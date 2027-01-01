@@ -19,12 +19,19 @@ filesystem.
 
 ## The Served-Root Boundary
 
-Metabrowser is a trusted-local-client tool, not a public-facing web server.
-It has no authentication or tenant isolation: anyone who can reach the server can read
-every file beneath the served root.
-It binds to `127.0.0.1` by default.
-Serve on another interface only inside a trusted network, and never expose Metabrowser
-directly to the internet.
+> [!WARNING]
+> **Never host Metabrowser as a public-facing website.** Metabrowser is a
+> trusted-local-client tool and is not designed or considered secure for public internet
+> exposure. It is for local browsing over secure channels only: locally on your own
+> machine or via SSH (`metab remote`) to trusted filesystems.
+> Load only plugins you trust.
+
+Metabrowser has no authentication or tenant isolation: anyone who can reach the server
+can read every file beneath the served root.
+It binds to `127.0.0.1` by default; bind another interface only inside a trusted private
+network, never on the public internet.
+Metabrowser is provided “as is”, without warranty of any kind; see [LICENSE](LICENSE)
+(Sections 15–16).
 
 Within that boundary, Metabrowser keeps file access beneath the served root, keeps
 browsed content from running with the application’s privilege, and serves any Git source

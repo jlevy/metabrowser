@@ -405,6 +405,7 @@ heading with Apple’s warning triangle.
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `exclamationmark.triangle.fill` | SF Symbol | The server could not serve the folder: the heading of the app’s failure screen | `apps/macos/Sources/Metabrowser/StatusView.swift` | Its own colors, as a multicolor symbol | The heading’s `.title3` font |
+| `xmark.octagon.fill` | SF Symbol | An error in File > Open URL… beside primary-ink error prose | `apps/macos/Sources/Metabrowser/OpenURLWindow.swift` | AppKit’s `.systemRed` | 14 pt beside body-sized error text |
 
 <!-- END GENERATED ICON TABLE: status-failure-screen -->
 
@@ -415,6 +416,8 @@ individual checks. The result and each row also name the state in words.
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
+| `exclamationmark.triangle.fill` | SF Symbol | A runtime selection notice in Settings > CLI Setup beside primary-ink prose | `apps/macos/Sources/Metabrowser/CLISetupPane.swift` | SwiftUI’s `.orange` | The pane’s body font |
+| `exclamationmark.triangle.fill` | SF Symbol | Plugin discovery problems heading in Settings > Plugins beside primary-ink prose | `apps/macos/Sources/Metabrowser/PluginsPane.swift` | SwiftUI’s `.orange` | The pane’s body font |
 | `checkmark.circle.fill` | SF Symbol | A successful check or a report with no problems | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.green` | The check row’s font or the verdict’s `.headline` |
 | `exclamationmark.triangle.fill` | SF Symbol | A warning about a setup capability | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.orange` | The check row’s font |
 | `xmark.octagon.fill` | SF Symbol | A reported setup problem or unreadable report | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.red` | The check row’s font or the verdict’s `.headline` |
@@ -430,7 +433,9 @@ The title carries the meaning; the symbol only marks the tab.
 
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
-| `gearshape` | SF Symbol | Settings > Setup | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
+| `terminal` | SF Symbol | Settings > CLI Setup | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
+| `gearshape` | SF Symbol | Settings > General | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
+| `folder` | SF Symbol | Settings > Folders | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
 | `puzzlepiece.extension` | SF Symbol | Settings > Plugins | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
 | `stethoscope` | SF Symbol | Settings > Check Setup: the setup report | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
 
@@ -499,8 +504,8 @@ The title carries the meaning; the symbol only marks the tab.
 | `⏎` | Text | A line with no newline at its end, in a diff | `builtin_plugins/diff/diff-view.js` | `--muted` | The text’s |
 | `‹` | Text | Opens the hex code the binary view shows for a byte that is not printable ASCII, such as `‹FF›` | `builtin_plugins/binary/byte-format.js` | `--muted`, the code’s | `--mono-block-font-size`, the code block’s |
 | `›` | Text | Closes a byte’s hex code in the binary view | `builtin_plugins/binary/byte-format.js` | `--muted`, the code’s | `--mono-block-font-size`, the code block’s |
-| `↑` | Text | A table column sorted ascending, after its header’s label | `builtin_plugins/code_analysis/code-analysis-view.js`, `builtin_plugins/table/table-view.js` | `--link` | The header’s |
-| `↓` | Text | A table column sorted descending, after its header’s label | `builtin_plugins/code_analysis/code-analysis-view.js`, `builtin_plugins/table/table-view.js` | `--link` | The header’s |
+| `↑` | Text | A table column sorted ascending, after its header’s label | `builtin_plugins/table/table-view.js` | `--link` | The header’s |
+| `↓` | Text | A table column sorted descending, after its header’s label | `builtin_plugins/table/table-view.js` | `--link` | The header’s |
 | `↓` | Text | Received (downloaded) live transfer speed, rolling window total, and per-bucket byte volume prefix in the Cloud Status activity meter summary and bar tooltips | `static/health-status.js` | `--meter-bw-down-text`, `--muted` when zero | `--label-font-size` |
 | `↑` | Text | Sent (uploaded or served) live transfer speed, rolling window total, and per-bucket byte volume prefix in the Cloud Status activity meter summary and bar tooltips | `static/health-status.js` | `--meter-bw-up-text`, `--muted` when zero | `--label-font-size` |
 | `▾` | Text | A table column’s menu, to sort, filter, or hide it, after its header’s label | `builtin_plugins/table/table-view.js` | The header’s, `--text` on hover | The header’s |

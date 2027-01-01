@@ -25,8 +25,8 @@ Console goldens for the subcommand `metab` CLI per
 $ metab --help
 Usage: metab [OPTIONS] COMMAND [ARGS]...
 
-  Browse local files, Git history, and GitHub pull requests from your browser or
-  terminal.
+  Browse local files, Git history, and GitHub pull requests in the macOS app, a browser,
+  or the terminal.
 
 Global Options:
   --format <fmt>       Output format: text, json, yaml (default: text).
@@ -40,7 +40,7 @@ Global Options:
   -h, --help           Show this message and exit.
 
 Viewing & Serving:
-  open     Open a folder, file, or GitHub URL in the app or a browser.
+  open     Open a folder, file, or GitHub URL in the Mac app or a browser.
   serve    Serve a target on a local HTTP server until stopped.
   remote   Serve a remote directory through an SSH or GCP tunnel.
   fetch    Clone or refresh a Git/GitHub source into the cache.
@@ -66,12 +66,13 @@ Diagnostics & Docs:
   help     Display help for any command.
 
 Quick Start:
-  metab open .                                 Open the current folder
+  metab open .                                 Open in Mac app (if found) or browser
+  metab open . --open-in browser               Force browser (--open-in app for app)
   metab serve . --no-open                      Serve locally without opening a browser
   metab open https://github.com/owner/repo/pull/123
   metab show README.md                         Inspect how Metabrowser renders a file
   metab api /api/routes --json                 List all server API routes
-  metab doctor                                 Check your installation and tools
+  metab doctor                                 Check setup, tools, and app handoff
 
 Run `metab help <command>` for command options, or `metab docs` for full manuals.
 Guide: https://github.com/jlevy/metabrowser/blob/main/docs/reference-cli.md

@@ -1950,15 +1950,23 @@ async function main() {
       {},
     );
 
-    // Wait for background polling of both git-pulse (indexing -> ready) and repo-metadata (absent -> POST -> rev1).
-    await new Promise((r) => setTimeout(r, 60));
-    await turn();
+    const contributorImages = () =>
+      panelContainer.querySelector(".repo-pulse-contributors-list")?.querySelectorAll("img") ?? [];
+    const activityImages = () =>
+      recentContainer.querySelector(".repo-recent-activity-list")?.querySelectorAll("img") ?? [];
+    // The two polls finish independently. Sample the first revision once both
+    // panels have painted their avatars and the header has its metadata.
+    await waitUntil(
+      () =>
+        contributorImages().length > 0 &&
+        activityImages().length > 0 &&
+        standingEl.textContent.includes("12.4k"),
+      "initial contributor and recent activity avatars and repository standing",
+    );
 
     const standingTextBefore = standingEl.textContent;
-    const contribImgsBefore =
-      panelContainer.querySelector(".repo-pulse-contributors-list")?.querySelectorAll("img") ?? [];
-    const activityImgsBefore =
-      recentContainer.querySelector(".repo-recent-activity-list")?.querySelectorAll("img") ?? [];
+    const contribImgsBefore = contributorImages();
+    const activityImgsBefore = activityImages();
     assert.equal(contribImgsBefore.length, 1, "expected 1 contributor avatar image");
     assert.equal(activityImgsBefore.length, 1, "expected 1 recent activity avatar image");
     // Recent activity rows place the leading commit SHA before the title, rendered via titleNodes.
@@ -1984,10 +1992,8 @@ async function main() {
     // updates text while preserving exact contributor avatar <img> DOM identity!
     await Promise.all([panelHandle.refresh(), recentHandle.refresh()]);
     await turn();
-    const contribImgsAfter =
-      panelContainer.querySelector(".repo-pulse-contributors-list")?.querySelectorAll("img") ?? [];
-    const activityImgsAfter =
-      recentContainer.querySelector(".repo-recent-activity-list")?.querySelectorAll("img") ?? [];
+    const contribImgsAfter = contributorImages();
+    const activityImgsAfter = activityImages();
     const avatarPreserved =
       contribImgsAfter.length === 1 &&
       contribImgsAfter[0] === contribImgRefBefore &&

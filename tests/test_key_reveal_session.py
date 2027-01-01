@@ -413,7 +413,7 @@ def test_backslash_hides_the_navigation_pane_and_its_keys() -> None:
     the Navigation Pane").
     """
     steps = {step["step"]: step for step in run_session("nav-collapse-session.js")["steps"]}
-    shown, hidden, back, other_key, turned, menu = steps.values()
+    shown, hidden, back, other_key, turned, menu, resized = steps.values()
     commands = {
         name: [command for _key, command, _target in step["keys"]] for name, step in steps.items()
     }
@@ -460,3 +460,11 @@ def test_backslash_hides_the_navigation_pane_and_its_keys() -> None:
     # Hiding the pane closes the menu it held open.
     assert menu["menu"] == {"before": "group", "after": None}
     assert menu["nav"] == hidden_nav
+    # The narrow override is reversible whether the pane was hidden or shown.
+    assert (
+        resized["wideHidden"]
+        == resized["wideAgain"]
+        == {key: value for key, value in hidden_nav.items() if key != "focus"}
+    )
+    assert resized["revealed"] == resized["restored"] == shown_nav
+    assert resized["automatic"] == hidden_nav

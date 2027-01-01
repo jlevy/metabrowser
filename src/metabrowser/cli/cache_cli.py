@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 import typer
 
 from metabrowser.cache.identity import is_slug, is_store_key
+from metabrowser.cache.mount_locality import resolve_cache_filesystem
 from metabrowser.cli.cache_maintenance import (
     CacheMaintenanceError,
     CacheResult,
@@ -22,7 +23,7 @@ from metabrowser.cli.core.context import CommandContext
 from metabrowser.cli.core.output import OutputManager, sanitize_terminal_text
 from metabrowser.cli.walk_cli import parse_min_size
 from metabrowser.errors import CLIError
-from metabrowser.home import PrivateStorageError, StorageDirectoryError, application_cache
+from metabrowser.home import PrivateStorageError, StorageDirectoryError
 
 
 def _age_cutoff(ctx: typer.Context, value: str | None) -> str | None:
@@ -87,6 +88,20 @@ def _echo_cache_report(
     output.text(f"{p.title('Cache:')} {safe(report['cache_root'])}")
     output.text(f"{p.dim('Status:')} {report['status']}")
     output.text(f"{p.dim('Layout:')} {report['layout'] or 'none'} ({report['admission']})")
+    fs = report["filesystem"]
+    if cleanup is None or not fs["sqlite_wal_safe"] or fs["relocated_from"] is not None:
+        fs_kind = fs["fs_type"] or "unknown"
+        fs_mount = f" on {safe(fs['mount_point'])}" if fs["mount_point"] else ""
+        wal_label = (
+            "SQLite WAL safe"
+            if fs["sqlite_wal_safe"]
+            else f"SQLite WAL unsupported ({fs['classification']})"
+        )
+        output.text(f"{p.dim('Filesystem:')} {safe(fs_kind)}{fs_mount} ({wal_label})")
+        if fs["relocated_from"]:
+            output.text(f"{p.dim('Relocated from:')} {safe(fs['relocated_from'])}")
+        if fs["remedy"]:
+            output.text(f"{p.dim('Reconfigure:')} {safe(fs['remedy'])}")
     output.text(f"{p.dim('Total:')} {_metric(report['total'])}")
     output.text(f"{p.dim('Matching:')} {_metric(report['matching'])}")
     output.text(f"{p.dim('Staging:')} {_metric(report['staging'])}")
@@ -156,6 +171,7 @@ def run_cache_command(
     cleanup: CleanupResult | None = None
     result: CacheResult
     try:
+        fs_report = resolve_cache_filesystem(emit_warning=False)
         if clean:
             _validate_selection(
                 ctx,
@@ -168,7 +184,7 @@ def run_cache_command(
                 admit_legacy=admit_legacy,
             )
             cleanup = cache_cleanup(
-                application_cache(),
+                fs_report.path,
                 sources=sources,
                 stores=stores,
                 cutoff=cutoff,
@@ -177,10 +193,13 @@ def run_cache_command(
                 fonts_only=fonts_only,
                 apply=apply,
                 admit_legacy=admit_legacy,
+                filesystem=fs_report,
             )
             result = cleanup
         else:
-            result = cache_inventory(application_cache(), cutoff=cutoff, min_size=minimum)
+            result = cache_inventory(
+                fs_report.path, cutoff=cutoff, min_size=minimum, filesystem=fs_report
+            )
     except (CacheMaintenanceError, PrivateStorageError, StorageDirectoryError) as error:
         raise CLIError(str(error)) from error
     out = output if output is not None else OutputManager(CommandContext())

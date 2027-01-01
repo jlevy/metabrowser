@@ -82,17 +82,20 @@ independent of Metabrowser’s license.
   upstream commit `ea8e6bb79894cc7e85564ee9b53d86b418738d04`. Its copyright and license
   accompany the inline glyph in the distributed script.
 
-- **Lucide neutral destination icons**
-  ([ISC License](https://github.com/lucide-icons/lucide/blob/896aba0d195a4fec38ad7c4a90d00cb3389ebfea/LICENSE),
+- **Lucide icons (including Feather-derived icons)**
+  ([ISC License and MIT License](https://github.com/lucide-icons/lucide/blob/896aba0d195a4fec38ad7c4a90d00cb3389ebfea/LICENSE),
   [Lucide](https://github.com/lucide-icons/lucide)). The inline neutral issue and PR
   destination glyphs in `src/metabrowser/static/plugin-sdk-views.js` use
-  `circle-dot.svg` and `git-pull-request.svg`, and the person glyph an author with no
-  avatar shows in the same script uses `circle-user-round.svg`, and Open in Browser uses
-  `arrow-up-right.svg`, all from release 1.17.0 at upstream commit
-  `896aba0d195a4fec38ad7c4a90d00cb3389ebfea`. Their copyright and license accompany the
+  `circle-dot.svg` and `git-pull-request.svg`, the person glyph an author with no avatar
+  shows in the same script uses `circle-user-round.svg`, and menu navigation uses
+  `arrow-right.svg` and `arrow-up-right.svg`, all from release 1.17.0 at upstream commit
+  `896aba0d195a4fec38ad7c4a90d00cb3389ebfea`. Their copyright and licenses accompany the
   glyphs in the distributed script.
-  The browser and macOS app use `folder-git-2.svg`, `folder-dot.svg`, and a cloud-folder
-  mark adapted from `folder-git-2.svg` and `cloud.svg` from the same release and commit.
+  The browser icon registry and UI views also use Lucide icons derived from the Feather
+  project, including `monitor`, `moon`, `chevron-right`, `arrow-up-right`,
+  `arrow-right`, `arrow-left`, `clock`, `link`, and `x`. The browser and macOS app use
+  `folder-git-2.svg`, `folder-dot.svg`, and a cloud-folder mark adapted from
+  `folder-git-2.svg` and `cloud.svg` from the same release and commit.
   The ordinary folder’s `folder.svg` appears in the browser’s icon registry and in
   `RootMark.swift`. `source-kind-glyphs.license.txt` accompanies the glyphs in the
   distributed browser assets and macOS app resources:
@@ -111,6 +114,29 @@ independent of Metabrowser’s license.
   > CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR
   > PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
   > ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+  Portions derived from Feather Icons are licensed under the MIT License:
+
+  > The MIT License (MIT)
+  > 
+  > Copyright (c) 2013-present Cole Bemis
+  > 
+  > Permission is hereby granted, free of charge, to any person obtaining a copy of this
+  > software and associated documentation files (the “Software”), to deal in the
+  > Software without restriction, including without limitation the rights to use, copy,
+  > modify, merge, publish, distribute, sublicense, and/or sell copies of the Software,
+  > and to permit persons to whom the Software is furnished to do so, subject to the
+  > following conditions:
+  > 
+  > The above copyright notice and this permission notice shall be included in all
+  > copies or substantial portions of the Software.
+  > 
+  > THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+  > INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+  > PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+  > HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+  > CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE
+  > OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 - **Source Sans 3** 3.052R
   ([SIL Open Font License 1.1](apps/macos/Resources/Fonts/SourceSans3-OFL.txt),

@@ -82,6 +82,9 @@ copy_bundle_resource() {
 }
 
 resources="$app/Contents/Resources"
+for license_file in "${app_license_files[@]}"; do
+  copy_bundle_resource "$license_file" "$resources/${license_file##*/}"
+done
 copy_bundle_resource "$app_glyph_license" "$resources/${app_glyph_license##*/}"
 mkdir -p "$resources/Fonts"
 for font_file in "${app_font_files[@]}"; do

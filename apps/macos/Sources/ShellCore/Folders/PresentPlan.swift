@@ -135,6 +135,22 @@ public nonisolated struct PresentRefusal: Codable, Equatable, Sendable {
     }
 }
 
+/// A direct button action an error, alert, or empty state can offer to jump straight into
+/// Metabrowser > Settings… rather than telling the user in prose how to open it.
+public nonisolated enum SetupRecoveryAction: Equatable, Sendable {
+    /// Opens Settings > CLI Setup (`Open CLI Setup…`).
+    case openCLISetup
+    /// Opens Settings > Check Setup (`Open Check Setup…`).
+    case openCheckSetup
+
+    public var buttonTitle: String {
+        switch self {
+        case .openCLISetup: "Open CLI Setup…"
+        case .openCheckSetup: "Open Check Setup…"
+        }
+    }
+}
+
 /// What the app says about a link it does not open: one alert's title and text.
 public nonisolated struct LinkAlert: Equatable, Sendable {
     /// Which links an alert is about, which the alert for a burst counts (`LinkProblems`,
@@ -149,11 +165,15 @@ public nonisolated struct LinkAlert: Equatable, Sendable {
     public var message: String
     public var detail: String
     public var links: Links
+    public var recovery: SetupRecoveryAction?
 
-    public init(message: String, detail: String, links: Links = .notOpened(1)) {
+    public init(
+        message: String, detail: String, links: Links = .notOpened(1), recovery: SetupRecoveryAction? = nil
+    ) {
         self.message = message
         self.detail = detail
         self.links = links
+        self.recovery = recovery
     }
 
     /// How many links one combined alert describes; the rest are counted.
@@ -189,8 +209,9 @@ public nonisolated struct LinkAlert: Equatable, Sendable {
             : trimmed
         return LinkAlert(
             message: "Upgrade metab to open \(name)",
-            detail: "\(body) Open Help > Check Setup… to inspect your metab installation.",
-            links: .notOpened(count))
+            detail: "\(body) Click Open CLI Setup… to update metab.",
+            links: .notOpened(count),
+            recovery: .openCLISetup)
     }
 }
 
@@ -255,9 +276,11 @@ public nonisolated struct LinkProblems: Equatable, Sendable {
         detail += shown.map { "\($0.message): \($0.detail)" }
         if more > 0 { detail.append("and \(more) more.") }
         let unopened = notOpened + dropped
+        let recovery: SetupRecoveryAction? =
+            shown.contains { $0.recovery == .openCLISetup } ? .openCLISetup : shown.compactMap(\.recovery).first
         return LinkAlert(
             message: "Metabrowser could not open \(unopened) \(unopened == 1 ? "link" : "links")",
-            detail: detail.joined(separator: "\n\n"), links: .notOpened(unopened))
+            detail: detail.joined(separator: "\n\n"), links: .notOpened(unopened), recovery: recovery)
     }
 }
 
@@ -286,7 +309,8 @@ public nonisolated enum PresentAnswer: Equatable, Sendable {
             var detail = "\(shown)\n\n\(metab) \(GitHubLink.shortened(reason, to: Self.shownLineLength))."
             let tail = output.suffix(PresentDryRun.shownLines).map { GitHubLink.shortened($0, to: Self.shownLineLength) }
             if !tail.isEmpty { detail += " Its last output:\n" + tail.joined(separator: "\n") }
-            return LinkAlert(message: "metab could not resolve this link", detail: detail)
+            return LinkAlert(
+                message: "metab could not resolve this link", detail: detail, recovery: .openCheckSetup)
         }
     }
 }

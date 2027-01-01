@@ -4,9 +4,14 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Filesystem and pinned-revision collection tables shipped in #915 and #937.
-Schema-first discovery, disk-backed paging, operations, and large-data work remain
-active under `mb-zuiq`.
+**Status:** Superseded by the completed
+[Standalone Table Platform and SoftSchema Layering Overhaul](plan-2026-12-30-table-and-softschema-overhaul.md)
+(Phases 1–4) and
+[Unified SQLite Architecture, NFS Safety, and Cache Parity](plan-2026-12-30-sqlite-architecture-and-nfs-safety.md)
+(Phase 2). Initial filesystem and pinned-revision collection tables shipped in #915 and
+#937; the subsequent discovery, projection, describe API, layered views, normalized
+SQLite v4 cache, progress phases, bounded browser paging, diagnostic fixture, and Chrome
+coverage completed under the overhaul plan.
 
 The plugin (`mb-ibo7`) uses a released upstream collection API. See the
 [collection table research](../../research/research-2026-11-26-softschema-collection-tables.md).
