@@ -129,6 +129,24 @@ def test_offline_site_is_repeatable_and_self_contained(tmp_path: Path) -> None:
     assert "mb-serif-accent" not in css
     assert 'id="settings-btn"' in home_html
     assert 'id="settings-menu"' in home_html
+    for page_html in (home_html, (first / "docs/installation.html").read_text(encoding="utf-8")):
+        assert (
+            'id="settings-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="settings-menu" aria-label="Settings"'
+            in page_html
+        )
+        menu_match = re.search(
+            r'<div class="settings-menu menu" id="settings-menu"[^>]*>(.*?)</div>\s*</body>',
+            page_html,
+            flags=re.DOTALL,
+        )
+        assert menu_match is not None
+        assert 'aria-label="Settings"' in menu_match.group(0)
+        assert "menu-title-link" not in menu_match.group(1)
+        assert "Metabrowser" not in menu_match.group(1)
+        assert "<a " not in menu_match.group(1)
+        assert menu_match.group(1).startswith(
+            '<div class="menu-chooser" role="group" aria-label="Theme">'
+        )
     assert 'class="mb-card-grid"' in home_html
     assert 'id="examples"' in home_html
     published = published_macos_version()

@@ -738,10 +738,7 @@ def _render_settings_menu(glyphs: dict[str, str], *, include_reading_font: bool)
         else ""
     )
     return (
-        '<div class="settings-menu menu" id="settings-menu" role="menu" aria-label="Metabrowser" hidden>'
-        f'<a class="menu-title menu-title-link" href="{REPO}" target="_blank" rel="noopener noreferrer" '
-        'aria-label="Metabrowser on GitHub">Metabrowser<span class="menu-title-arrow" aria-hidden="true">→</span></a>'
-        '<div class="menu-separator"></div>'
+        '<div class="settings-menu menu" id="settings-menu" role="menu" aria-label="Settings" hidden>'
         '<div class="menu-chooser" role="group" aria-label="Theme">'
         f'<button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="system" aria-checked="true" aria-label="System theme" title="System theme">{glyphs["monitor"]}</button>'
         f'<button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="light" aria-checked="false" aria-label="Light theme" title="Light theme">{glyphs["sun"]}</button>'
@@ -783,7 +780,6 @@ _EXCLUDED_LINK_CLASSES = frozenset(
         "mb-cta",
         "mb-action-link",
         "mb-tour-btn",
-        "menu-title-link",
     }
 )
 _TRAILING_INLINE_ELEMENT = re.compile(r"(<(code|strong|em|b|i|kbd|span)\b[^>]*>[^<]*</\2>)$")
