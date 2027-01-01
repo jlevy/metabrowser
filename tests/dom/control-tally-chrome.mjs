@@ -60,9 +60,12 @@ const HTML = `<!doctype html>
       <a class="tab-btn active" id="pt-conv" role="tab" aria-selected="true" data-count="23">Conversation</a>
       <a class="tab-btn" id="pt-changes" role="tab" aria-selected="false" data-count="1,237">Changes</a>
       <a class="tab-btn" id="pt-checks" role="tab" aria-selected="false" data-count="5">Checks</a>
+      <a class="tab-btn" id="pt-docs" role="tab" aria-selected="false">Docs</a>
+      <a class="tab-btn" id="pt-empty" role="tab" aria-selected="false" data-count="">Empty</a>
     </div>
   </div>
   <div class="section" id="activity-chips"></div>
+  <div class="section" id="multi-chips"></div>
   <script>
     const fc = window.metabrowser.filterControls;
     const pullsHost = document.getElementById("pulls-filters");
@@ -97,15 +100,21 @@ const HTML = `<!doctype html>
       options: [
         { value: "pending", label: "Open" },
         { value: "empty", label: "Closed" },
+        { value: "hidden", label: "Hidden" },
       ],
       value: "pending",
     });
     for (const chip of pendingHost.querySelectorAll("button.chip")) {
       const tally = document.createElement("span");
-      tally.className =
-        chip.dataset.chipValue === "pending"
-          ? "control-tally tally-pending tally-pending-narrow"
-          : "control-tally";
+      if (chip.dataset.chipValue === "pending") {
+        tally.className = "control-tally tally-pending tally-pending-narrow";
+      } else if (chip.dataset.chipValue === "hidden") {
+        tally.className = "control-tally";
+        tally.textContent = " 99";
+        tally.hidden = true;
+      } else {
+        tally.className = "control-tally";
+      }
       tally.setAttribute("aria-hidden", "true");
       chip.append(tally);
     }
@@ -120,8 +129,22 @@ const HTML = `<!doctype html>
         { value: "all", label: "All", tally: "1,307", className: "folder-activity-kind-chip" },
         { value: "pulls", label: "Pulls", tally: 23, className: "folder-activity-kind-chip" },
         { value: "issues", label: "Issues", tally: 5, className: "folder-activity-kind-chip" },
+        { value: "reviews", label: "Reviews", className: "folder-activity-kind-chip" },
       ],
       value: "all",
+    });
+
+    document.getElementById("multi-chips").innerHTML = fc.groupHtml({
+      key: "log-kind",
+      select: "many",
+      layout: "wrap",
+      label: "Filter agent log by kind",
+      options: [
+        { value: "user", label: "User", tally: 23 },
+        { value: "assistant", label: "Assistant", tally: 1237 },
+        { value: "tool", label: "Tool", tally: 5 },
+      ],
+      value: ["user", "tool"],
     });
   </script>
 </body>
@@ -245,6 +268,7 @@ const MEASURE = `(() => {
 
   const pendingChip = document.querySelector('#pending-filters [data-chip-value="pending"]');
   const emptyChip = document.querySelector('#pending-filters [data-chip-value="empty"]');
+  const hiddenChip = document.querySelector('#pending-filters [data-chip-value="hidden"]');
   const pendingLabelRect = textRangeRect(
     pendingChip.firstChild,
     0,
@@ -252,6 +276,42 @@ const MEASURE = `(() => {
   );
   const pendingSpanRect = pendingChip.querySelector(".control-tally").getBoundingClientRect();
   const emptySpanRect = emptyChip.querySelector(".control-tally").getBoundingClientRect();
+  const hiddenSpanRect = hiddenChip.querySelector(".control-tally").getBoundingClientRect();
+
+  const prConvLabel = textRangeRect(
+    document.getElementById("pt-conv").firstChild,
+    0,
+    document.getElementById("pt-conv").firstChild.textContent.length,
+  );
+  const prDocsLabel = textRangeRect(
+    document.getElementById("pt-docs").firstChild,
+    0,
+    document.getElementById("pt-docs").firstChild.textContent.length,
+  );
+  const prEmptyEl = document.getElementById("pt-empty");
+  const prEmptyLabel = textRangeRect(
+    prEmptyEl.firstChild,
+    0,
+    prEmptyEl.firstChild.textContent.length,
+  );
+  const prEmptyStyle = getComputedStyle(prEmptyEl);
+  const prEmptyTrailingPx = +(
+    prEmptyEl.getBoundingClientRect().right -
+    parseFloat(prEmptyStyle.paddingRight) -
+    prEmptyLabel.right
+  ).toFixed(2);
+  const actTallied = document.querySelector('#activity-chips [data-chip-value="pulls"]');
+  const actUntallied = document.querySelector('#activity-chips [data-chip-value="reviews"]');
+  const actTalliedLabel = textRangeRect(
+    actTallied.firstChild,
+    0,
+    actTallied.firstChild.textContent.trimEnd().length,
+  );
+  const actUntalliedLabel = textRangeRect(
+    actUntallied.firstChild,
+    0,
+    actUntallied.firstChild.textContent.trimEnd().length,
+  );
 
   return {
     tokens: {
@@ -266,14 +326,30 @@ const MEASURE = `(() => {
     listTabs: [...document.querySelectorAll("#list-tabs button.tab-btn")].map(
       measureControlWithSpan,
     ),
-    prTabs: [...document.querySelectorAll("#pr-tabs a.tab-btn")].map(measureDataCountTab),
-    activityChips: [...document.querySelectorAll("#activity-chips button.chip")].map(
+    prTabs: [...document.querySelectorAll('#pr-tabs a.tab-btn[data-count]:not([data-count=""])')].map(
+      measureDataCountTab,
+    ),
+    activityChips: [
+      ...document.querySelectorAll("#activity-chips button.chip"),
+    ]
+      .filter((btn) => btn.querySelector(".control-tally"))
+      .map(measureControlWithSpan),
+    multiChips: [...document.querySelectorAll("#multi-chips button.chip")].map(
       measureControlWithSpan,
     ),
+    untalliedParity: {
+      prTabBaselineDeltaPx: +Math.abs(prConvLabel.bottom - prDocsLabel.bottom).toFixed(2),
+      prEmptyAfterContent: getComputedStyle(prEmptyEl, "::after").content,
+      prEmptyTrailingPx,
+      activityChipBaselineDeltaPx: +Math.abs(
+        actTalliedLabel.bottom - actUntalliedLabel.bottom,
+      ).toFixed(2),
+    },
     pending: {
       gapPx: +(pendingSpanRect.left - pendingLabelRect.right).toFixed(2),
       widthPx: +pendingSpanRect.width.toFixed(2),
       emptyWidthPx: +emptySpanRect.width.toFixed(2),
+      hiddenWidthPx: +hiddenSpanRect.width.toFixed(2),
     },
   };
 })()`;
@@ -334,6 +410,7 @@ try {
         { name: "listTabs", items: m.listTabs, selectedInk: m.tokens.text },
         { name: "prTabs", items: m.prTabs, selectedInk: m.tokens.text },
         { name: "activityChips", items: m.activityChips, selectedInk: m.tokens.link },
+        { name: "multiChips", items: m.multiChips, selectedInk: m.tokens.link },
       ];
 
       for (const { name, items, selectedInk } of groups) {
@@ -398,6 +475,24 @@ try {
         `${tag}: pending shimmer gap ${m.pending.gapPx}px != ${expectedGap}px`,
       );
       assert.equal(m.pending.emptyWidthPx, 0, `${tag}: empty non-pending tally collapses to 0px`);
+      assert.equal(m.pending.hiddenWidthPx, 0, `${tag}: [hidden] tally collapses to 0px`);
+      assert(
+        m.untalliedParity.prTabBaselineDeltaPx <= 0.5,
+        `${tag}: tallied PR tab baseline shifted vs untallied sibling by ${m.untalliedParity.prTabBaselineDeltaPx}px`,
+      );
+      assert.equal(
+        m.untalliedParity.prEmptyAfterContent,
+        "none",
+        `${tag}: empty data-count="" must not generate ::after pseudo-element`,
+      );
+      assert(
+        Math.abs(m.untalliedParity.prEmptyTrailingPx) <= 1.0,
+        `${tag}: empty data-count="" left ${m.untalliedParity.prEmptyTrailingPx}px trailing gap`,
+      );
+      assert(
+        m.untalliedParity.activityChipBaselineDeltaPx <= 0.5,
+        `${tag}: tallied chip baseline shifted vs untallied sibling by ${m.untalliedParity.activityChipBaselineDeltaPx}px`,
+      );
 
       passes += 1;
     }

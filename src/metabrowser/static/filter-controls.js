@@ -101,11 +101,13 @@
         const tip = opt.tip ? ` data-tip-text="${esc(opt.tip)}"` : "";
         const extra = opt.className ? ` ${esc(opt.className)}` : "";
         const tallyText =
-          opt.tally !== undefined && opt.tally !== null && String(opt.tally) !== ""
-            ? typeof opt.tally === "number"
+          typeof opt.tally === "number"
+            ? Number.isFinite(opt.tally)
               ? opt.tally.toLocaleString()
-              : String(opt.tally)
-            : "";
+              : ""
+            : opt.tally !== undefined && opt.tally !== null
+              ? String(opt.tally).trim()
+              : "";
         const tally = tallyText ? `<span class="control-tally"> ${esc(tallyText)}</span>` : "";
         return (
           `<button type="button" class="chip${extra}"` +

@@ -773,7 +773,7 @@ export function tabCountPill(count, mb) {
     return null;
   }
   return h("span", { class: "control-tally github-section-count" }, [
-    mb.formatInteger(Math.trunc(count)),
+    ` ${mb.formatInteger(Math.trunc(count))}`,
   ]);
 }
 

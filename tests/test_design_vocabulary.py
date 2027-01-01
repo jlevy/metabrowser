@@ -7967,19 +7967,22 @@ def test_control_tallies_share_one_spacing_and_ink_primitive() -> None:
     assert tally["color"] == "var(--muted)"
     assert tally["font-variant-numeric"] == "var(--tabular-numerals)"
     assert tally["letter-spacing"] == "normal"
+    assert tally["text-box"] == "var(--text-box-trim)"
     assert "min-width" not in tally and "min-inline-size" not in tally
     assert "text-align" not in tally
 
     after_merged: dict[str, str] = {}
     for selector, decls in shell_rules:
-        if selector == ".tab-btn[data-count]::after":
+        if selector == '.tab-btn[data-count]:not([data-count=""])::after':
             after_merged.update(decls)
-    assert after_merged["content"] == "attr(data-count)"
+    assert after_merged["content"] == '" " attr(data-count)'
     assert after_merged["display"] == "inline-block"
     assert after_merged["margin-inline-start"] == "var(--control-tally-gap)"
     assert after_merged["color"] == "var(--muted)"
     assert after_merged["font-variant-numeric"] == "var(--tabular-numerals)"
     assert after_merged["letter-spacing"] == "normal"
+    assert after_merged["text-box"] == "var(--text-box-trim)"
+    assert shell[".control-tally[hidden]"]["display"] == "none"
     assert shell[".control-tally:empty:not(.tally-pending)"]["display"] == "none"
 
     # No plugin stylesheet may fork control-tally spacing, width, alignment, or color.

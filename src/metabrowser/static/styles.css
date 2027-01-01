@@ -5060,16 +5060,18 @@ a.tab-btn {
    - Tabular numerals at normal tracking so uppercase `.tab-btn` letter
      spacing does not stretch multi-digit figures. */
 .control-tally,
-.tab-btn[data-count]::after {
+.tab-btn[data-count]:not([data-count=""])::after {
   display: inline-block;
   margin-inline-start: var(--control-tally-gap);
   color: var(--muted);
   font-variant-numeric: var(--tabular-numerals);
   letter-spacing: normal;
+  text-box: var(--text-box-trim);
 }
-.tab-btn[data-count]::after {
-  content: attr(data-count);
+.tab-btn[data-count]:not([data-count=""])::after {
+  content: " " attr(data-count);
 }
+.control-tally[hidden],
 .control-tally:empty:not(.tally-pending) {
   display: none;
 }
