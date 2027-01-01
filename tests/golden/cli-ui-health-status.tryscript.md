@@ -1555,11 +1555,13 @@ $ node tests/dom/health-status-session.js extras
         "causeTls": "TLS handshake failed",
         "causeTimeout": "connection timed out",
         "probeReachable": "Probe: reachable in 18 ms",
-        "probeUnreachable": "Probe: unreachable (connect_timeout)",
+        "probeUnreachable": "Probe: unreachable (connection timed out)",
         "countdownFuture": "Next check in 8s",
         "countdownDue": "Check due now",
         "staleRecoveryIsNull": true,
-        "manualRecoveryIsNull": true
+        "manualRecoveryIsNull": true,
+        "userCheckRecoveryFallsBackToOutageDetail": "Recovered 2m ago after 20s degraded (api.github.com · TLS handshake timeout)",
+        "staleEpisodeDetailNotLeaked": null
       },
       "healthyClean": {
         "hidden": true,
@@ -1577,7 +1579,16 @@ $ node tests/dom/health-status-session.js extras
         "intervalActive": true
       },
       "countdownAfterTick": "Next check in 5s",
+      "countdownReopen": {
+        "intervalCountWhileClosed": 0,
+        "countdownOnReopen": "Next check in 3s",
+        "intervalCountOnReopenFuture": 1,
+        "countdownWhenAlreadyDue": "Check due now",
+        "intervalCountWhenAlreadyDue": 0
+      },
       "checkNowInFlight": {
+        "sameButtonNode": true,
+        "focusPreserved": true,
         "disabled": true,
         "ariaBusy": "true",
         "text": "Checking...",
@@ -1595,6 +1606,12 @@ $ node tests/dom/health-status-session.js extras
         "summaryText": "Recovered 2m ago after 14s degraded (api.github.com · TLS handshake timeout)",
         "transitionCount": 2,
         "intervalCountAfterRecovery": 0
+      },
+      "disconnectedState": {
+        "badgeLabel": "No server",
+        "hostRowCount": 0,
+        "hasCheckBtn": true,
+        "intervalCount": 0
       },
       "errorsTabCheck": {
         "headings": [

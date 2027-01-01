@@ -2949,6 +2949,81 @@ async function stepDiagnosticsAndRecovery() {
         ],
         baseNowMs,
       ) === null,
+    userCheckRecoveryFallsBackToOutageDetail:
+      api.describeRecentRecovery(
+        [
+          {
+            at: "2026-11-19T22:08:00Z",
+            host: "api.github.com",
+            from_state: "online",
+            to_state: "degraded",
+            cause: "connect_timeout",
+            duration_s: null,
+            probe: null,
+            detail: "TLS handshake timeout",
+          },
+          {
+            at: "2026-11-19T22:08:20Z",
+            host: "api.github.com",
+            from_state: "degraded",
+            to_state: "online",
+            cause: null,
+            duration_s: 20,
+            probe: null,
+            detail: "user_check",
+          },
+        ],
+        baseNowMs,
+      )?.summaryText ?? "",
+    staleEpisodeDetailNotLeaked:
+      api.describeHealth({
+        serverHealth: {
+          level: "degraded",
+          mode: "mirror",
+          connectivity: {
+            state: "degraded",
+            cause: "server_error",
+            hosts: {
+              "api.github.com": {
+                state: "degraded",
+                cause: "server_error",
+              },
+            },
+            recent_transitions: [
+              {
+                at: "2026-11-19T22:01:00Z",
+                host: "api.github.com",
+                from_state: "online",
+                to_state: "degraded",
+                cause: "connect_timeout",
+                duration_s: null,
+                probe: null,
+                detail: "TLS handshake timeout",
+              },
+              {
+                at: "2026-11-19T22:02:00Z",
+                host: "api.github.com",
+                from_state: "degraded",
+                to_state: "online",
+                cause: null,
+                duration_s: 60,
+                probe: null,
+                detail: null,
+              },
+              {
+                at: "2026-11-19T22:09:00Z",
+                host: "api.github.com",
+                from_state: "online",
+                to_state: "degraded",
+                cause: "server_error",
+                duration_s: null,
+                probe: null,
+                detail: null,
+              },
+            ],
+          },
+        },
+      }).connectivity.hosts[0]?.detail ?? null,
   };
 
   // 2. Mounted diagnostics strip lifecycle: healthy clean -> degraded + Check now -> recovered.
@@ -3102,11 +3177,36 @@ async function stepDiagnosticsAndRecovery() {
   const countdownAfterTick =
     diagEl.querySelector(".network-status-diag-countdown")?.textContent ?? "";
 
-  // Click Check now -> disables button while POST /api/source/connectivity is in flight, then recovers!
+  // Close panel -> stops countdown interval; advance 2s and reopen -> refreshes immediately.
+  controller.close();
+  const intervalCountWhileClosed = intervals.size;
+  fakeNowMs += 2000;
+  controller.open("timeline");
+  await settle();
+  const countdownOnReopen =
+    diagEl.querySelector(".network-status-diag-countdown")?.textContent ?? "";
+  const intervalCountOnReopenFuture = intervals.size;
+
+  // Advance past next_probe_at while closed -> reopen updates immediately to "Check due now"
+  // and does NOT arm setIntervalFn (zero 250ms re-arm loop on already-due targets).
+  controller.close();
+  fakeNowMs += 5000;
+  controller.open("timeline");
+  await settle();
+  const countdownWhenAlreadyDue =
+    diagEl.querySelector(".network-status-diag-countdown")?.textContent ?? "";
+  const intervalCountWhenAlreadyDue = intervals.size;
+
+  // Click Check now -> preserves exact button DOM node & keyboard focus, guards double-click
+  // re-entrancy while POST /api/source/connectivity is in flight, then recovers!
   const checkBtn = controller.panel.querySelector(".network-status-check");
+  checkBtn.focus();
   checkBtn.click();
+  checkBtn.click(); // re-entrant click while busy must be ignored
   const busyBtn = controller.panel.querySelector(".network-status-check");
   const checkNowInFlight = {
+    sameButtonNode: busyBtn === checkBtn,
+    focusPreserved: doc.activeElement === checkBtn,
     disabled: busyBtn.disabled,
     ariaBusy: busyBtn.getAttribute("aria-busy"),
     text: busyBtn.textContent,
@@ -3183,6 +3283,39 @@ async function stepDiagnosticsAndRecovery() {
     summaryText: diagEl.querySelector(".network-status-recovery-summary")?.textContent ?? "",
     transitionCount: diagEl.querySelectorAll(".network-status-transition").length,
     intervalCountAfterRecovery: intervals.size,
+  };
+
+  // Disconnected ("No server") even with manual_offline=true + stale degraded host must hide
+  // stale remote host rows and still offer Check now (preserving focus & catching rejection).
+  currentPayload = {
+    ...currentPayload,
+    level: "manual_offline",
+    connectivity: {
+      state: "manual_offline",
+      cause: "connect_timeout",
+      manual_offline: true,
+      constrained: false,
+      recovery_epoch: 1,
+      hosts: {
+        "api.github.com": {
+          state: "degraded",
+          cause: "connect_timeout",
+          next_probe_at: "2026-11-19T22:15:00Z",
+          probe: null,
+        },
+      },
+      recent_transitions: [],
+    },
+  };
+  await monitor.pollNow();
+  monitor.notifyFetchError();
+  await settle();
+  const disconnectedBtn = controller.panel.querySelector(".network-status-check");
+  const disconnectedState = {
+    badgeLabel: controller.panel.querySelector(".network-status-badge-text").textContent,
+    hostRowCount: diagEl.querySelectorAll(".network-status-diag-host").length,
+    hasCheckBtn: disconnectedBtn !== null,
+    intervalCount: intervals.size,
   };
 
   controller.dispose();
@@ -3312,8 +3445,16 @@ async function stepDiagnosticsAndRecovery() {
     healthyClean,
     degradedState,
     countdownAfterTick,
+    countdownReopen: {
+      intervalCountWhileClosed,
+      countdownOnReopen,
+      intervalCountOnReopenFuture,
+      countdownWhenAlreadyDue,
+      intervalCountWhenAlreadyDue,
+    },
     checkNowInFlight,
     recoveredState,
+    disconnectedState,
     errorsTabCheck,
   };
 }

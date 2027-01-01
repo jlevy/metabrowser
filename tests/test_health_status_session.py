@@ -848,11 +848,15 @@ def test_diagnostics_strip_distinguishes_local_vs_remote_runs_check_now_and_show
         "causeTls": "TLS handshake failed",
         "causeTimeout": "connection timed out",
         "probeReachable": "Probe: reachable in 18 ms",
-        "probeUnreachable": "Probe: unreachable (connect_timeout)",
+        "probeUnreachable": "Probe: unreachable (connection timed out)",
         "countdownFuture": "Next check in 8s",
         "countdownDue": "Check due now",
         "staleRecoveryIsNull": True,
         "manualRecoveryIsNull": True,
+        "userCheckRecoveryFallsBackToOutageDetail": (
+            "Recovered 2m ago after 20s degraded (api.github.com · TLS handshake timeout)"
+        ),
+        "staleEpisodeDetailNotLeaked": None,
     }
 
     assert step["healthyClean"] == {
@@ -872,8 +876,17 @@ def test_diagnostics_strip_distinguishes_local_vs_remote_runs_check_now_and_show
     assert degraded["countdownBeforeTick"] == "Next check in 8s"
     assert degraded["intervalActive"] is True
     assert step["countdownAfterTick"] == "Next check in 5s"
+    assert step["countdownReopen"] == {
+        "intervalCountWhileClosed": 0,
+        "countdownOnReopen": "Next check in 3s",
+        "intervalCountOnReopenFuture": 1,
+        "countdownWhenAlreadyDue": "Check due now",
+        "intervalCountWhenAlreadyDue": 0,
+    }
 
     assert step["checkNowInFlight"] == {
+        "sameButtonNode": True,
+        "focusPreserved": True,
         "disabled": True,
         "ariaBusy": "true",
         "text": "Checking...",
@@ -892,6 +905,13 @@ def test_diagnostics_strip_distinguishes_local_vs_remote_runs_check_now_and_show
     )
     assert recovered["transitionCount"] == 2
     assert recovered["intervalCountAfterRecovery"] == 0
+
+    assert step["disconnectedState"] == {
+        "badgeLabel": "No server",
+        "hostRowCount": 0,
+        "hasCheckBtn": True,
+        "intervalCount": 0,
+    }
 
     errors_tab = step["errorsTabCheck"]
     assert errors_tab["headings"][0] == "Connectivity and probes · 4"

@@ -819,6 +819,37 @@ def test_errors_view_surfaces_correlated_probes_and_connectivity_transitions() -
     marks_only = event_log_views.errors(table, ("connectivity",))
     assert [e["kind"] for e in marks_only["connectivity"]] == ["connectivity", "connectivity"]
 
+    # Truncation bound keeps the newest CONNECTIVITY_EVENTS_SHOWN (20) entries newest-first.
+    many_lines = [
+        _line(
+            idx + 1,
+            "mark" if idx % 2 == 0 else "end",
+            "connectivity" if idx % 2 == 0 else "probe",
+            "connectivity.transition" if idx % 2 == 0 else "probe api.github.com:443",
+            **(
+                {"attrs": {"event": "state_changed", "state": "degraded", "host": "api.github.com"}}
+                if idx % 2 == 0
+                else {
+                    "span": idx + 100,
+                    "dur_ms": 15.0,
+                    "outcome": "ok",
+                    "attrs": {
+                        "target": "api.github.com:443",
+                        "verdict": "reachable",
+                        "connect_ms": 15.0,
+                    },
+                }
+            ),
+        )
+        for idx in range(event_log_views.CONNECTIVITY_EVENTS_SHOWN + 5)
+    ]
+    bounded = event_log_views.errors(_table(*many_lines), ())["connectivity"]
+    assert len(bounded) == event_log_views.CONNECTIVITY_EVENTS_SHOWN
+    # Entries are ordered newest-first (strictly descending start_ms).
+    start_offsets = [entry["start_ms"] for entry in bounded]
+    assert start_offsets == sorted(start_offsets, reverse=True)
+    assert start_offsets[0] > start_offsets[-1]
+
 
 # ── Bounds ──────────────────────────────────────────────────────────────────────────
 

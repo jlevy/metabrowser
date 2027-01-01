@@ -796,7 +796,7 @@
       return "Probe: reachable";
     }
     if (probe.verdict) {
-      return `Probe: unreachable (${probe.verdict})`;
+      return `Probe: unreachable (${formatConnectivityCause(probe.verdict)})`;
     }
     return "Probe: unreachable";
   }
@@ -859,9 +859,19 @@
     return Object.freeze(out);
   }
 
+  const INTERNAL_HINT_DETAILS = new Set([
+    "user_check",
+    "user_manual_online",
+    "user_manual_offline",
+    "browser_online",
+    "browser_offline",
+  ]);
+
   /**
    * Normalize per-host connectivity records, enriching each non-online host with the
-   * latest sanitized transition `detail` for that host when available.
+   * latest sanitized transition `detail` for that host only when the most recent
+   * transition matches the current state and cause (preventing stale details from
+   * leaking across separate outage episodes).
    *
    * @param {unknown} rawHosts
    * @param {ReadonlyArray<ConnectivityTransition>} transitions
@@ -873,11 +883,11 @@
     if (entries.length === 0) {
       return Object.freeze([]);
     }
-    /** @type {Map<string, string>} */
-    const latestDetailByHostState = new Map();
+    /** @type {Map<string, ConnectivityTransition>} */
+    const latestByHost = new Map();
     for (const tr of transitions) {
-      if (tr.host && tr.detail) {
-        latestDetailByHostState.set(`${tr.host}:${tr.to_state}`, tr.detail);
+      if (tr.host) {
+        latestByHost.set(tr.host, tr);
       }
     }
     /** @type {Record<string, number>} */
@@ -891,6 +901,14 @@
       const info = asRecord(rawHost);
       const state = typeof info.state === "string" && info.state ? info.state : "online";
       const cause = typeof info.cause === "string" && info.cause ? info.cause : null;
+      const latest = latestByHost.get(hostName);
+      const detail =
+        latest?.detail &&
+        !INTERNAL_HINT_DETAILS.has(latest.detail) &&
+        latest.to_state === state &&
+        (!latest.cause || !cause || latest.cause === cause)
+          ? latest.detail
+          : null;
       const failingSince =
         typeof info.failing_since === "string" && info.failing_since
           ? info.failing_since
@@ -909,7 +927,7 @@
           host: hostName,
           state,
           cause,
-          detail: latestDetailByHostState.get(`${hostName}:${state}`) ?? null,
+          detail,
           consecutiveFailures: nonNegative(info.consecutive_failures),
           failingSince,
           lastOkAt: typeof info.last_ok_at === "string" && info.last_ok_at ? info.last_ok_at : null,
@@ -966,7 +984,8 @@
       return null;
     }
     let cause = recovery.cause;
-    let detail = recovery.detail;
+    let detail =
+      recovery.detail && !INTERNAL_HINT_DETAILS.has(recovery.detail) ? recovery.detail : null;
     if (!cause && !detail) {
       for (let index = recoveryIndex - 1; index >= 0; index -= 1) {
         const prev = transitions[index];
@@ -975,7 +994,7 @@
           (prev.to_state === "degraded" || prev.to_state === "offline")
         ) {
           cause = prev.cause;
-          detail = prev.detail;
+          detail = prev.detail && !INTERNAL_HINT_DETAILS.has(prev.detail) ? prev.detail : null;
           break;
         }
       }
@@ -4049,6 +4068,8 @@
     let deferredPopoverRefresh = false;
     let deferredOverlayRefresh = false;
     let checkNowBusy = false;
+    /** @type {HTMLButtonElement | null} */
+    let activeCheckNowBtn = null;
     let recoveryDetailsOpen = false;
     let lastDiagnosticsKey = "";
     /** @type {Array<{ el: HTMLElement, nextProbeAt: string | number }>} */
@@ -4073,6 +4094,15 @@
               globalThis.clearInterval(/** @type {ReturnType<typeof setInterval>} */ (id))
           : null);
 
+    function syncCheckNowButton() {
+      if (!activeCheckNowBtn) {
+        return;
+      }
+      activeCheckNowBtn.disabled = checkNowBusy;
+      activeCheckNowBtn.setAttribute("aria-busy", String(checkNowBusy));
+      activeCheckNowBtn.textContent = checkNowBusy ? "Checking..." : "Check now";
+    }
+
     function stopCountdownTimer() {
       if (countdownInterval !== null) {
         clearIntervalFn?.(countdownInterval);
@@ -4080,6 +4110,7 @@
       }
     }
 
+    /** @returns {boolean} True while at least one countdown target is still in the future. */
     function updateCountdownLabels() {
       const nowMs = nowClock();
       let anyFuture = false;
@@ -4095,10 +4126,16 @@
       if (!anyFuture) {
         stopCountdownTimer();
       }
+      return anyFuture;
     }
 
     function syncCountdownTimer() {
-      if (disposed || panel.hidden || countdownTargets.length === 0 || !setIntervalFn) {
+      if (disposed || panel.hidden || countdownTargets.length === 0) {
+        stopCountdownTimer();
+        return;
+      }
+      const anyFuture = updateCountdownLabels();
+      if (!anyFuture || !setIntervalFn) {
         stopCountdownTimer();
         return;
       }
@@ -4144,13 +4181,15 @@
     function paintDiagnostics(snap) {
       const nowMs = nowClock();
       if (snap.level !== "online") {
-        const nonOnlineHosts = snap.connectivity.hosts.filter((entry) => entry.state !== "online");
-        const showCheckNow = !snap.manualOffline;
+        const isDisconnected = snap.level === "disconnected";
+        const nonOnlineHosts = isDisconnected
+          ? []
+          : snap.connectivity.hosts.filter((entry) => entry.state !== "online");
+        const showCheckNow = isDisconnected || !snap.manualOffline;
         const diagKey = JSON.stringify({
           mode: "active",
           level: snap.level,
           manualOffline: snap.manualOffline,
-          busy: checkNowBusy,
           hosts: nonOnlineHosts.map((h) => ({
             host: h.host,
             state: h.state,
@@ -4161,11 +4200,13 @@
           })),
         });
         if (diagKey === lastDiagnosticsKey) {
+          syncCheckNowButton();
           syncCountdownTimer();
           return;
         }
         lastDiagnosticsKey = diagKey;
         countdownTargets = [];
+        activeCheckNowBtn = null;
         diagnosticsEl.hidden = false;
         diagnosticsEl.dataset.mode = "active";
         diagnosticsEl.dataset.health = snap.level;
@@ -4221,20 +4262,23 @@
             ])
           );
           checkBtn.type = "button";
-          checkBtn.disabled = checkNowBusy;
-          checkBtn.setAttribute("aria-busy", String(checkNowBusy));
+          activeCheckNowBtn = checkBtn;
+          syncCheckNowButton();
           checkBtn.addEventListener("click", () => {
             if (checkNowBusy || disposed) {
               return;
             }
             checkNowBusy = true;
-            paintDiagnostics(monitor.snapshot());
-            void Promise.resolve(monitor.checkNow()).finally(() => {
-              checkNowBusy = false;
-              if (!disposed) {
-                paintDiagnostics(monitor.snapshot());
-              }
-            });
+            syncCheckNowButton();
+            void Promise.resolve(monitor.checkNow())
+              .catch(() => {})
+              .finally(() => {
+                checkNowBusy = false;
+                if (!disposed) {
+                  syncCheckNowButton();
+                  paintDiagnostics(monitor.snapshot());
+                }
+              });
           });
           children.push(makeEl(doc, "div", "network-status-diag-actions", [checkBtn]));
         }
@@ -4253,6 +4297,7 @@
       // Healthy online state: only show a subtle recovery summary when a recent recovery
       // occurred within RECENT_RECOVERY_WINDOW_MS; otherwise keep diagnostics completely clean.
       countdownTargets = [];
+      activeCheckNowBtn = null;
       stopCountdownTimer();
       const recovery = describeRecentRecovery(snap.connectivity.recentTransitions, nowMs);
       if (!recovery) {
@@ -5091,7 +5136,6 @@
         deferredPopoverRefresh = false;
         syncMonitorActive();
         paintDiagnostics(monitor.snapshot());
-        syncCountdownTimer();
         dismissal?.opened();
       }
       const initialTab = tab ?? monitor.snapshot().defaultTab;
