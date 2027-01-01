@@ -49,39 +49,35 @@ See [The macOS App](#the-macos-app) for download and verification steps.
 ## The macOS App
 
 **Platform:** Apple silicon (`arm64`) Macs on macOS 26 or later (no Intel Mac build).
-On macOS, starting here is the easiest way to get both **Metabrowser.app** and the
-`metab` CLI:
+Starting here is the quickest way to install both **Metabrowser.app** and the `metab`
+CLI:
 
 1. Download **`Metabrowser-<version>-arm64.dmg`** from
-   [metabrowser.dev](https://metabrowser.dev) or the latest **`macOS App v*`** entry on
-   [GitHub Releases](https://github.com/jlevy/metabrowser/releases) (Developer ID signed
-   and Apple notarized).
-2. Open the disk image, drag **Metabrowser.app** into **Applications**, and launch it.
+   [metabrowser.dev](https://metabrowser.dev) or
+   [GitHub Releases](https://github.com/jlevy/metabrowser/releases).
+2. Open the disk image, drag **Metabrowser.app** into **Applications**, and open it.
 3. Follow the welcome **CLI Setup** prompt to install `uv` and `metab`. Once finished,
-   you have both the Mac app and `metab` in your terminal (`metab open` automatically
-   opens targets in the Mac app).
+   both the Mac app and `metab` discover each other automatically (`metab open` opens
+   targets directly in the Mac app).
 
-### Verify a Download
+### Update the macOS App
 
-Before opening a downloaded disk image, you can optionally verify its SHA-256 checksum,
-immutable GitHub Release asset signature, and GitHub build provenance attestation.
-Download both `Metabrowser-<version>-arm64.dmg` and its `.sha256` file from the same
-`macos-v*` release on [GitHub Releases](https://github.com/jlevy/metabrowser/releases),
-and set `version` to that release number:
+Choose **Metabrowser > Check for Updates…** in the app (or run `metab updates` in
+Terminal) to check for newer releases.
+When a newer macOS app release is available, update it first:
 
-```shell
-version=<VERSION>   # replace with the macOS App release version
-image="Metabrowser-$version-arm64.dmg"
-shasum -a 256 -c "$image.sha256"
-gh release verify-asset "macos-v$version" "$image" --repo jlevy/metabrowser
-gh attestation verify "$image" --repo jlevy/metabrowser \
-  --signer-workflow jlevy/metabrowser/.github/workflows/macos-release.yml \
-  --source-ref "refs/tags/macos-v$version"
-```
+1. Download the latest `Metabrowser-<version>-arm64.dmg` from
+   [metabrowser.dev](https://metabrowser.dev) or
+   [GitHub Releases](https://github.com/jlevy/metabrowser/releases) (or rebuild locally
+   with `make macos-dmg`).
+2. **Quit Metabrowser (`⌘Q`) first** before replacing the app bundle.
+3. Open the disk image, drag **Metabrowser.app** to **Applications**, and choose
+   **Replace**.
+4. Reopen **Metabrowser** from **Applications**.
 
-Stop if any check fails.
-If Gatekeeper blocks a signed, notarized build, stop and check the release notes and
-download; keep quarantine intact.
+Signed upgrades preserve your settings, saved session windows, and macOS folder
+permissions. The [macOS build guide](../apps/macos/README.md) has build, test, and
+signing details.
 
 ### Choose the Runtime and Open a Folder
 
@@ -105,25 +101,27 @@ app uses. If you installed or updated `metab` while the app was running, use **S
 See [Choosing a metab](guide-macos-app.md#choosing-a-metab) for discovery and trust
 checks and [Checking the Setup](guide-macos-app.md#checking-the-setup) for the report.
 
-### Update the macOS App
+### Verify a Download
 
-Check for updates to both `Metabrowser.app` and `metab` at any time by choosing
-**Metabrowser > Check for Updates…** in the app (which opens **Settings > Updates**) or
-running `metab updates` in Terminal.
-When a newer macOS app release is available, update it first:
+Before opening a downloaded disk image, you can optionally verify its SHA-256 digest,
+immutable GitHub Release asset signature, and GitHub build provenance attestation.
+Download both `Metabrowser-<version>-arm64.dmg` and its `.sha256` file from the same
+`macos-v*` release on [GitHub Releases](https://github.com/jlevy/metabrowser/releases),
+and set `version` to that release number:
 
-1. Download the latest signed `Metabrowser-<version>-arm64.dmg` from
-   [metabrowser.dev](https://metabrowser.dev) or
-   [GitHub Releases](https://github.com/jlevy/metabrowser/releases) (or rebuild a local
-   disk image with `make macos-dmg`, signed for the Mac that built it).
-2. **Quit Metabrowser (`⌘Q`) first** before replacing the app bundle.
-3. Open the disk image, drag **Metabrowser.app** to **Applications**, and choose
-   **Replace**.
-4. Reopen **Metabrowser** from **Applications**.
+```shell
+version=<VERSION>   # replace with the macOS App release version
+image="Metabrowser-$version-arm64.dmg"
+shasum -a 256 -c "$image.sha256"
+gh release verify-asset "macos-v$version" "$image" --repo jlevy/metabrowser
+gh attestation verify "$image" --repo jlevy/metabrowser \
+  --signer-workflow jlevy/metabrowser/.github/workflows/macos-release.yml \
+  --source-ref "refs/tags/macos-v$version"
+```
 
-Signed upgrades preserve your settings, saved session windows, and macOS folder
-permissions. The [macOS build guide](../apps/macos/README.md) has the build, test, and
-signing details.
+Stop if any check fails.
+If Gatekeeper blocks a signed, notarized build, stop and check the release notes and
+download; keep quarantine intact.
 
 ### Independent Updates and Compatibility
 

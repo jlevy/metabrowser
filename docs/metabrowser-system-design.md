@@ -1,44 +1,23 @@
 # Metabrowser System Design and Principles
 
-## Motivation and Rationale
+## Motivation
+
+I’ve long been frustrated browsing files in Finder, VS Code, and similar tools,
+especially the Markdown, logs, code, and data that pile up while coding with agents.
+Markdown rendering is often absent or clunky; in a folder of 10,000 files I can’t see
+which are largest or newest; tailing a log or reading a large JSON, JSONL, or YAML file
+is hard; and a graphical view of a new file format seems to need a whole VS Code
+extension or Electron app.
+Metabrowser is the tool I wanted instead, and it is now my preferred way to read
+Markdown.
 
 Coding agents now produce files, commits, logs, and pull requests far faster than
 traditional tools let people review them.
 One task can span hundreds of files and several layers of a pull-request stack.
-Both people and agents need to see how changes fit together and trace any result back to
-the code, data, or logs behind it.
-
-An agent can start from a folder summary or stack comparison, locate a report or diff,
-and open it directly in the reviewer’s window.
-The reviewer can inspect the underlying data, switch to a live folder while work is
-underway, or pin a revision when both participants need to return to the same evidence
+Metabrowser shortens the path from an overview to the evidence: an agent can open a
+report or diff directly in the reviewer’s window, and the reviewer can inspect the
+underlying data, follow live changes, or pin a revision to return to the same evidence
 later.
-
-Shorten the path from an overview to the evidence.
-Load useful content first and preserve the reader’s place during updates.
-
-### Why a New Browser?
-
-General file managers stop at filenames and thumbnails.
-Code editors optimize for editing one buffer at a time inside an IDE chrome built around
-keybindings, language servers, and extension hosts.
-Web code hosts optimize for remote collaboration over small diffs rather than local
-speed at directory scale.
-
-Metabrowser fills the gap between them: a dedicated local browser for reading,
-inspecting, and reviewing files, structured data, logs, Git history, and GitHub pull
-requests.
-
-Joshua Levy described the original motivation this way:
-
-> I’ve long been frustrated browsing files in Finder, VS Code, and similar tools,
-> especially the Markdown, logs, code, and data that pile up while coding with agents.
-> Markdown rendering is often absent or clunky; in a folder of 10,000 files I can’t see
-> which are largest or newest; tailing a log or reading a large JSON, JSONL, or YAML
-> file is hard; and a graphical view of a new file format seems to need a whole VS Code
-> extension or Electron app.
-> Metabrowser is the tool I wanted instead, and it is now my preferred way to read
-> Markdown.
 
 ### Where Metabrowser Fits
 
