@@ -1,0 +1,7 @@
+softschema:
+  contract: fixture.external:Note/v1
+  envelope: note
+note:
+  note_id: note-1
+  title: Sibling package reminder
+  owner_id: ent-ada

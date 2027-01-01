@@ -232,7 +232,7 @@ import Testing
         _ = subject.startRecheck()
         let choice = subject.startChoice()
         #expect(!subject.needsRecheck)  // the choice settles it first
-        #expect(subject.finishChoice(choice, path: "/opt/b/metab", result: .missing) { tools } == .rejected(.missing))
+        #expect(subject.finishChoice(choice, path: "/opt/b/metab", result: .missing) { _ in tools } == .rejected(.missing))
         #expect(subject.launchableSetup == nil)
         #expect(subject.needsRecheck)
     }
@@ -250,7 +250,7 @@ import Testing
         subject.markUnverified()
         #expect(!subject.needsRecheck)
         #expect(subject.launchableSetup == nil)
-        let chosen = subject.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: "0.13.0")) { tools }
+        let chosen = subject.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: "0.13.0")) { _ in tools }
         #expect(chosen == .adopted(RuntimeSetup(
             runtime: Runtime(executable: "/opt/b/metab", version: "0.13.0", source: .chosen), tools: tools)))
         #expect(!subject.isBusy)
@@ -264,7 +264,7 @@ import Testing
         let recheck = subject.startRecheck()
         let choice = subject.startChoice()
         #expect(!subject.isRechecking)
-        _ = subject.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: "0.13.0")) { tools }
+        _ = subject.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: "0.13.0")) { _ in tools }
         #expect(subject.finishRecheck(recheck, fingerprint: nil, result: .tooOld(version: "0.12.0")) == .superseded)
         #expect(subject.setup?.runtime.executable == "/opt/b/metab")
     }

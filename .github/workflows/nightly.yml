@@ -5,7 +5,7 @@ name: Nightly deep matrix and soak
 # - 4-Python Chrome compatibility matrix (3.12, 3.14, 3.14t complementing 3.13 above);
 # - all three pinned admitted-Git releases (2.43.7, 2.50.1, and 2.56.1 for git last-modified);
 # - macOS tier (`make test-macos`) on macos-26;
-# - read-only live GitHub smoke tests (`make test-live-github`);
+# - read-only live GitHub smoke tests (`make test-live-github-installation`);
 # - resilient `make ci-report --check` with shard-skew and unweighted-module diagnostics;
 # - automated `[Nightly] CI failure` GitHub issue alert when any Nightly job fails.
 
@@ -221,10 +221,10 @@ jobs:
       - name: Install the locked environment
         run: uv --config-file uv.toml sync --frozen
 
-      - name: Run read-only live GitHub smoke tests
+      - name: Check public reads and reader isolation with the Actions installation token
         env:
           GH_TOKEN: ${{ github.token }}
-        run: make test-live-github
+        run: make test-live-github-installation
 
   time-limits:
     needs: [serial, chrome, chrome-matrix, admitted-git, macos-tier, live-github]

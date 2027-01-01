@@ -5,9 +5,9 @@ pull request. Use the same tabs in a web browser or the [Mac app](guide-macos-ap
 
 ## Open a Project
 
-From a terminal, run `metab .` in a repository or folder.
+From a terminal, run `metab serve .` in a repository or folder.
 In the Mac app, choose **File > Open Folder…**. For a repository you have yet to clone,
-open its GitHub URL with `metab` or use **File > Open URL…**. See
+open its GitHub URL with `metab open URL` or use **File > Open URL…**. See
 [Installation](guide-installation.md) if you need the CLI or GitHub access.
 
 The navigation pane starts on **Files**. **Commits** is available at a Git repository
@@ -22,9 +22,14 @@ Select the root folder.
 has one. Choose **Treemap** to compare folders by total file sizes or file count, or use
 **Filters > Modified within** to enter the Recent view and find what changed as an agent
 worked. When [`fdu`](guide-installation.md#code-analysis-setup-fdu) is installed on
-`PATH`, **Code** (`E`) adds source-line, document, and disk breakdowns alongside three
-interactive visualizations (**Terrain**, **Bow-Tie**, and **Karyotype**), excluding
-gitignored files by default and jumping straight to symbol line ranges in **Source**.
+`PATH`, **Code** (`E`) shows measured code, comment, and blank lines with analysis
+coverage. Compare languages in the table and use the bars to see where the code lives.
+**Other paths** includes files in the selected folder itself and subfolders outside the
+list. **Show ignored** includes files matched by `.gitignore`. Git metadata under `.git`
+stays out of the counts in either mode.
+Expand **Diagnostics** to inspect analysis details, and use **Refresh** to update the
+report after files change.
+If a report fails, select **Retry** in the view.
 
 Open a Markdown report and follow a link to its data or logs.
 Switch to **Source** to check the exact text.
@@ -60,10 +65,13 @@ On a GitHub repository, switch to **Pulls** and open a pull request, or open its
 directly. Use **Conversation** for the discussion, **Changes** for the diff, and
 **Checks** for GitHub’s results.
 **Docs** gives changed documents a reading view.
-When the author supplies a **Guided Review**, start there and follow its links to the
-relevant files.
+When the author or an agent supplies a **Guided Review** (`R`), the pull request opens
+directly on it: follow its ordered steps to read narrative notes paired with real diff
+excerpts, rendered documents, and links to **Changes**
+([Guided Pull Requests](spec-guided-pull-requests.md)).
 
-For a stack, choose **Stack Overview** to read the combined change.
+For a stack, choose **Stack Overview** to read the combined change (or the stack’s own
+**Guided Review**, when one is present).
 Open a member to see that pull request’s own comparison and discussion.
 The [GitHub plugin reference](reference-plugin-github.md#stack-comparisons) explains
 what the overview includes when a lower branch has advanced.

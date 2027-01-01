@@ -39,8 +39,8 @@ $ metab api '/api/plugin/softschema/collection?path=people&wait=1' -C library --
 ```
 
 ```console
-$ jq -c '{root,state,complete,paths_checked,tables}' summary.json
-{"root":"","state":"ready","complete":true,"paths_checked":5,"tables":[{"id":"example:Person/v1","label":"Person","count":1,"state_counts":{"valid":1},"schema_path":"_schemas/person.schema.json"}]}
+$ jq -c '{root,state,phase,complete,paths_checked,records_processed,files_total,tables}' summary.json
+{"root":"","state":"ready","phase":"ready","complete":true,"paths_checked":5,"records_processed":2,"files_total":2,"tables":[{"id":"example:Person/v1","label":"Person","count":1,"state_counts":{"valid":1},"schema_path":"_schemas/person.schema.json"}]}
 ? 0
 ```
 
@@ -173,8 +173,8 @@ $ metab api '/api/plugin/softschema/collection?path=g1-cGVvcGxl&wait=1' -C libra
 ```
 
 ```console
-$ jq -c '{root,state,complete,tables}' pin.json
-{"root":"","state":"ready","complete":true,"tables":[{"id":"example:Person/v1","label":"Person","count":1,"state_counts":{"valid":1},"schema_path":"g1-X3NjaGVtYXM/g1-cGVyc29uLnNjaGVtYS5qc29u"}]}
+$ jq -c '{root,state,phase,complete,records_processed,files_total,tables}' pin.json
+{"root":"","state":"ready","phase":"ready","complete":true,"records_processed":2,"files_total":2,"tables":[{"id":"example:Person/v1","label":"Person","count":1,"state_counts":{"valid":1},"schema_path":"g1-X3NjaGVtYXM/g1-cGVyc29uLnNjaGVtYS5qc29u"}]}
 ? 0
 ```
 

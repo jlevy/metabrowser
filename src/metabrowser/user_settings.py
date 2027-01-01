@@ -136,6 +136,8 @@ PRESENT_BROWSER_SETTING: Final = BooleanSetting(
     applies="Read from config.yml alone by `metab open`; no flag or env var overrides false.",
 )
 
+CONFIG_LOCK_DIR: Final = ".config.lock"
+
 ALL_SETTINGS: Final[tuple[AnySetting, ...]] = (
     INVENTORY_LIMIT,
     OPEN_IN_SETTING,
@@ -199,7 +201,7 @@ def _write_setting_override(
     *,
     directory: Path | None = None,
 ) -> Literal["default", "config"]:
-    """Read-modify-write one override under the configuration directory's owning lock."""
+    """Read-modify-write one override under the configuration directory's owning DirLock."""
     from metabrowser import __version__
     from metabrowser.cache.contracts import parse_application_config
     from metabrowser.cache.layout import (
@@ -209,12 +211,11 @@ def _write_setting_override(
         read_config_values,
         serialize_config_setting,
     )
-    from metabrowser.cache.locks import LOCKS_DIRECTORY, application_cache_lock
     from metabrowser.cache.records import ApplicationConfig
+    from metabrowser.dir_lock import DirLock, DirLockTimeoutError
     from metabrowser.home import (
         PrivateStorageError,
         configuration_directory,
-        ensure_private_directory,
         ensure_storage_root,
         write_private_file_atomic,
     )
@@ -226,8 +227,7 @@ def _write_setting_override(
         if is_default and not home.exists():
             return "default"
         ensure_storage_root(home)
-        ensure_private_directory(home, LOCKS_DIRECTORY)
-        with application_cache_lock(home):
+        with DirLock(home, CONFIG_LOCK_DIR):
             values = read_config_values(home, repair_setting=setting.name)
             if values is None:
                 if is_default:
@@ -243,8 +243,15 @@ def _write_setting_override(
             payload = serialize_config_setting(
                 home, updated, setting.name, None if is_default else selected
             )
-            write_private_file_atomic(home, CONFIG_RECORD, payload)
-    except (LayoutError, FutureLayoutFormatError, PrivateStorageError, OSError, ValueError) as exc:
+            write_private_file_atomic(home, CONFIG_RECORD, payload, lock_temporaries=False)
+    except (
+        DirLockTimeoutError,
+        LayoutError,
+        FutureLayoutFormatError,
+        PrivateStorageError,
+        OSError,
+        ValueError,
+    ) as exc:
         raise CLIError(f"Cannot update config.yml: {exc}") from exc
     return "default" if is_default else "config"
 

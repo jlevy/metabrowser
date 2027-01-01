@@ -17,7 +17,7 @@ video:
   overlays: true
   scale: 2
   hold_end: 1.5
-  webp: { fps: 7, quality: 76, compression_level: 6, width: 1200 }
+  webp: { fps: 5, quality: 68, compression_level: 6, width: 1080 }
   still: { at: 0 }
 stage:
   style: studio
@@ -53,10 +53,28 @@ warmup:
       wait: commit.shows(18)
     - key: T
       wait: palette.open
-    - type: diff-syntax-highlighting
-      wait: palette.searched(plan-2026-08-24-diff-syntax-highlighting-and-layouts.md)
+    - type: design-system.md
+      wait: palette.searched(design-system.md)
     - key: Enter
-      wait: diagram.rendered(docs/project/specs/done/plan-2026-08-24-diff-syntax-highlighting-and-layouts.md)
+      wait: preview.shows(docs/design-system.md)
+    - key: T
+      wait: palette.open
+    - type: arch-caching.md
+      wait: palette.searched(arch-caching.md)
+    - key: Enter
+      wait: diagram.rendered(docs/arch-caching.md)
+    - click: nav.tab(pulls)
+      wait: pulls.landed
+    - key: "#"
+      wait: palette.ready
+    - type: "974"
+      wait: "palette.selected(#974)"
+    - key: Enter
+      wait: pull.guide(974)
+    - click: pull.tab(Conversation)
+      wait: pull.on(Conversation)
+    - click: pull.tab(Changes)
+      wait: pull.on(Changes)
     - key: "0"
       wait: home
 steps:
@@ -76,21 +94,21 @@ steps:
       size: medium
       fade_in: 0
       fade_out: 0.9
-    hold: 2.4
+    hold: 2.3
   - chapter: Overview
     callout:
       title: Repository overview
       body: Commits, contributors, pull requests, and releases across up to millions of files.
       seconds: 2.1
-    hold: 1.9
+    hold: 1.8
   - scroll: { over: preview.pane, by: 560, duration: 0.85, move_pointer: false }
     callout:
       title: Activity, file mix, and README
       body: Recent activity, file-type totals, and the repository README in one view.
-      seconds: 2.4
-    hold: 1.1
+      seconds: 2.3
+    hold: 1.0
   - scroll: { over: preview.pane, by: 960, duration: 0.95, move_pointer: false }
-    hold: 1.4
+    hold: 1.2
   - chapter: Treemap
     click: view.tab(treemap)
     wait: treemap.ready
@@ -101,39 +119,17 @@ steps:
     hold: 0.7
   - hover: overview.cell(src/)
     wait: tooltip.shows(src)
-    hold: 1.1
-  - chapter: Pull Requests
-    click: nav.tab(pulls)
-    wait: pulls.landed
-    hold: 0
-  - click: pull.tab(Conversation)
-    wait: pull.on(Conversation)
-    callout:
-      title: Thousands of PRs and stacks
-      body: GitHub pull requests and PR stacks are cached locally and work offline.
-      seconds: 2.5
     hold: 1.0
-  - scroll: { over: nav.pane, by: 420, duration: 0.9, move_pointer: false }
-    hold: 0.9
-  - click: pull.tab(Changes)
-    wait: pull.on(Changes)
-    callout:
-      title: Large diffs, cached locally
-      body: Local caching keeps large GitHub PR diffs fast, with Split and Unified views.
-      seconds: 2.3
-    hold: 1.3
-  - scroll: { over: preview.pane, by: 480, duration: 0.85, move_pointer: false }
-    hold: 0.9
   - chapter: Commits
     click: nav.tab(git)
     wait: commits.listed
     callout:
       title: Local Git commit history
       body: Browse the full commit graph and syntax-highlighted diffs locally.
-      seconds: 2.4
-    hold: 1.1
+      seconds: 2.3
+    hold: 1.0
   - scroll: { over: nav.pane, by: 440, duration: 0.9, move_pointer: false }
-    hold: 0.8
+    hold: 0.7
   - click: commit.row(18)
     wait: commit.shows(18)
     hold: 1.0
@@ -141,57 +137,114 @@ steps:
     key: T
     wait: palette.open
     zoom: { to: palette.dialog, scale: 1.36 }
-    hold: 0.3
-  - type: diff-syntax-highlighting
-    wait: palette.searched(plan-2026-08-24-diff-syntax-highlighting-and-layouts.md)
-    hold: 0.4
-  - key: Enter
-    wait: diagram.rendered(docs/project/specs/done/plan-2026-08-24-diff-syntax-highlighting-and-layouts.md)
-    zoom: out
-    hold: 0.45
-  - chapter: Docs
-    scroll: { over: preview.pane, by: 2450, duration: 0.95, move_pointer: false }
     callout:
-      title: Full-featured Markdown
-      body: Tables, LaTeX math, Mermaid diagrams, and section outlines rendered locally.
+      title: Quick Search
+      body: Press T to jump straight to any file, doc, or pull request.
+      seconds: 2.0
+    hold: 0.35
+  - type: design-system.md
+    wait: palette.searched(design-system.md)
+    hold: 0.35
+  - key: Enter
+    wait: preview.shows(docs/design-system.md)
+    zoom: out
+    hold: 0.4
+  - chapter: Docs and Math
+    key: "\\"
+    wait: nav.hidden
+    hold: 0.35
+  - scroll: { over: preview.pane, by: 560, duration: 0.8, move_pointer: false }
+    hold: 0.35
+  - click: doc.toc(Typography)
+    wait: settled
+    hold: 0.35
+  - scroll: { over: preview.pane, by: 1620, duration: 1.0, move_pointer: false }
+    callout:
+      title: Full-featured Markdown & math
+      body: Prose, tables, section outlines, and KaTeX LaTeX math rendered locally.
       seconds: 2.4
-    hold: 1.9
+    hold: 1.8
+  - chapter: Diagrams
+    key: T
+    wait: palette.open
+    hold: 0.2
+  - type: arch-caching.md
+    wait: palette.searched(arch-caching.md)
+    hold: 0.25
+  - key: Enter
+    wait: diagram.rendered(docs/arch-caching.md)
+    hold: 0.3
+  - scroll: { over: preview.pane, by: 660, duration: 0.85, move_pointer: false }
+    callout:
+      title: Live Mermaid diagrams
+      body: Architecture flowcharts and diagrams render natively inside Markdown docs.
+      seconds: 2.2
+    hold: 1.5
+  - chapter: Pull Requests
+    key: "\\"
+    wait: nav.shown
+    hold: 0.25
+  - click: nav.tab(pulls)
+    wait: pulls.landed
+    callout:
+      title: Thousands of PRs and stacks
+      body: Browse and review cached GitHub pull requests and stacks rapidly offline.
+      seconds: 2.5
+    hold: 0.5
+  - scroll: { over: preview.pane, by: 520, duration: 0.85, move_pointer: false }
+    hold: 0.4
+  - scroll: { over: nav.pane, by: 420, duration: 0.85, move_pointer: false }
+    hold: 0.4
+  - key: "#"
+    wait: palette.ready
+    callout:
+      title: Search PRs instantly
+      body: Press # (or T) to jump straight to any pull request by number or title.
+      seconds: 2.0
+    hold: 0.3
+  - type: "974"
+    wait: "palette.selected(#974)"
+    hold: 0.35
+  - key: Enter
+    wait: pull.guide(974)
+    hold: 0.6
+  - click: pull.tab(Conversation)
+    wait: pull.on(Conversation)
+    hold: 0.7
+  - click: pull.tab(Changes)
+    wait: pull.on(Changes)
+    callout:
+      title: Large diffs, cached locally
+      body: Local caching keeps large GitHub PR diffs fast, with Split and Unified views.
+      seconds: 2.3
+    hold: 1.1
+  - scroll: { over: preview.pane, by: 480, duration: 0.85, move_pointer: false }
+    hold: 0.7
   - chapter: Shortcuts
     key: { hold: Shift, seconds: 1.6 }
     wait: key.reveal
     callout:
       title: Keyboard shortcuts
-      body: Press T for Quick Search, or hold Shift to see every keyboard shortcut.
-      seconds: 2.1
+      body: Hold Shift at any time to see every keyboard shortcut on screen.
+      seconds: 2.0
     hold: 0.4
-  - chapter: Plugins
-    callout:
-      eyebrow: EXTENSIBLE PLUGINS
-      title: Dozens of plugins for any file type
-      body: |-
-        Code, Markdown, JSON, YAML, Parquet, images, logs, and more.
-        Easily extended with your own plugins.
-      surface: backdrop
-      position: center
-      size: medium
-      fade_in: 0.85
-      fade_out: 0.85
-    hold: 2.4
   - chapter: Outro
     callout:
       image: ../../../images/metabrowser-icon.png
       image_height: 144
       wordmark: Metabrowser
+      title: Browse any directory — extensible with any coding agent
       body: |-
-        Local web app and native macOS
-        github.com/jlevy/metabrowser
+        PDFs, CSVs, Parquet, SQLite, JSON, YAML, Markdown, PRs, commits, and more.
+        CLI: uv tool install metabrowser@latest · then run metab serve .
+        Or download the native macOS app at github.com/jlevy/metabrowser
       surface: backdrop
       position: center
       size: medium
       persist: true
       fade_in: 0.85
       fade_out: 0
-    hold: 1.3
+    hold: 3.0
 ---
 # Metabrowser Hero Demo
 
@@ -199,10 +252,12 @@ steps:
 
 The main overview of Metabrowser for the README and sharing: local web app and native
 macOS app scaling to millions of files, repository overview (summary, activity, file
-mix, and rendered README), directory treemap, thousands of cached GitHub pull requests
-and PR stacks working offline with fast local diffs, local Git commit history, followed
-by Quick Search (`T`), full-featured Markdown (tables, LaTeX math, Mermaid), Hold
-`Shift` keyboard shortcuts, and extensible file plugins.
+mix, and rendered README), directory treemap, local Git commit history, Quick Search
+(`T`) to `docs/design-system.md` (with distraction-free docked outline and KaTeX LaTeX
+math) and `docs/arch-caching.md` (live Mermaid diagrams), cached GitHub pull requests
+and PR stacks working offline with fast local diffs, Hold `Shift` keyboard shortcuts,
+and a closing summary of built-in formats (PDFs, CSVs, Parquet, SQLite databases, JSON,
+YAML, images, logs) plus plugins easily extended with a coding agent.
 
 ## Regenerate
 

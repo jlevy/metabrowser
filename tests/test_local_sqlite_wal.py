@@ -437,6 +437,7 @@ def test_dirlock_owner_schema_dead_pid_reclaim_pid_reuse_and_token_guard(
         owner = json.loads((lock.path / "owner.json").read_text(encoding="utf-8"))
         assert set(owner) == {
             "host",
+            "host_id",
             "boot_id",
             "pid",
             "pid_start",
@@ -473,13 +474,18 @@ time.sleep(60)
     assert elapsed < 1.0, f"expected instant ESRCH reclaim, took {elapsed:.2f}s"
 
     # 3. Same-host PID reuse detection via mismatched pid_start.
+    from metabrowser.dir_lock import (
+        _boot_id,  # pyright: ignore[reportPrivateUsage]
+        _pid_start_time,  # pyright: ignore[reportPrivateUsage]
+    )
+
     lock_dir = parent / local_sqlite.MAINTENANCE_LOCK_NAME
     lock_dir.mkdir(mode=0o700)
     (lock_dir / "owner.json").write_text(
         json.dumps(
             {
                 "host": os.uname().nodename if hasattr(os, "uname") else "",
-                "boot_id": local_sqlite._boot_id(),  # pyright: ignore[reportPrivateUsage]
+                "boot_id": _boot_id(),
                 "pid": os.getpid(),
                 "pid_start": "0.0",
                 "token": "stale-reuse",
@@ -489,7 +495,7 @@ time.sleep(60)
         ),
         encoding="utf-8",
     )
-    if local_sqlite._pid_start_time(os.getpid()) is not None:  # pyright: ignore[reportPrivateUsage]
+    if _pid_start_time(os.getpid()) is not None:
         with DirLock(parent, stale_s=3600.0) as reclaimed:
             assert reclaimed.token != "stale-reuse"
 
@@ -660,6 +666,25 @@ def test_forked_child_detaches_from_parent_pool_without_disturbing_active_writer
 # ── SoftSchema indexer concurrency and privacy tests ────────────────────────────
 
 
+def _empty_softschema_scan(reader_identity: str = "local-v3:test:default") -> Any:
+    from softschema.collection import CollectionScan
+
+    return CollectionScan(
+        records=(),
+        schemas=(),
+        problems=(),
+        complete=True,
+        added=(),
+        changed=(),
+        removed=(),
+        _version=4,
+        _scope=(reader_identity, False, None, 50_000, 1024 * 1024, 64 * 1024 * 1024),
+        _files={},
+        _known_stamps={},
+        _bound_records=(),
+    )
+
+
 def test_softschema_indexer_uses_managed_wal_and_refuses_shared_or_symlinked_cache(
     tmp_path: Path,
 ) -> None:
@@ -669,18 +694,19 @@ def test_softschema_indexer_uses_managed_wal_and_refuses_shared_or_symlinked_cac
     db_path = home / "plugins" / "softschema" / "collection.sqlite"
 
     # Concurrent _save calls across bound worker threads succeed with zero SQLITE_BUSY and 0600 permissions.
-    payloads = [
-        (json.dumps({"records": [], "schemas": [], "index": i}), f"gen-{i:04d}") for i in range(16)
-    ]
+    scan = _empty_softschema_scan()
+    generations = [f"gen-{i:04d}" for i in range(16)]
     with cache_use_scope():
         with ThreadPoolExecutor(max_workers=4) as pool:
             futures = [
                 pool.submit(
                     bound_cache_worker(
-                        lambda r=raw, g=gen: indexer.CollectionIndex._save(db_path, r, g)  # pyright: ignore[reportPrivateUsage]
+                        lambda g=gen: indexer.CollectionIndex._save(  # pyright: ignore[reportPrivateUsage]
+                            db_path, scan, g, reader_identity="local-v3:test:default"
+                        )
                     )
                 )
-                for raw, gen in payloads
+                for gen in generations
             ]
             for future in futures:
                 future.result()
@@ -692,15 +718,18 @@ def test_softschema_indexer_uses_managed_wal_and_refuses_shared_or_symlinked_cac
     assert not Path(f"{db_path}-wal").exists()
     with contextlib.closing(sqlite3.connect(db_path)) as conn:
         assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
-        row = conn.execute("SELECT contents, generation FROM snapshot WHERE id = 1").fetchone()
-        assert row is not None and row[1].startswith("gen-")
+        assert conn.execute("PRAGMA main.user_version").fetchone() == (
+            indexer.SOFTSCHEMA_CACHE_SCHEMA_VERSION,
+        )
+        row = conn.execute("SELECT generation, complete FROM meta WHERE id = 1").fetchone()
+        assert row is not None and row[0].startswith("gen-") and row[1] == 1
 
     # Shared (0644) database is refused by _save and returns None on _load without repairing.
     db_path.chmod(0o644)
     try:
         assert indexer.CollectionIndex._load(db_path) is None  # pyright: ignore[reportPrivateUsage]
         with pytest.raises(PrivateStorageError):
-            indexer.CollectionIndex._save(db_path, "{}", "gen-shared")  # pyright: ignore[reportPrivateUsage]
+            indexer.CollectionIndex._save(db_path, scan, "gen-shared")  # pyright: ignore[reportPrivateUsage]
         assert stat.S_IMODE(db_path.stat().st_mode) == 0o644
     finally:
         db_path.chmod(0o600)
@@ -711,7 +740,7 @@ def test_softschema_indexer_uses_managed_wal_and_refuses_shared_or_symlinked_cac
     db_path.symlink_to(saved)
     assert indexer.CollectionIndex._load(db_path) is None  # pyright: ignore[reportPrivateUsage]
     with pytest.raises(PrivateStorageError):
-        indexer.CollectionIndex._save(db_path, "{}", "gen-link")  # pyright: ignore[reportPrivateUsage]
+        indexer.CollectionIndex._save(db_path, scan, "gen-link")  # pyright: ignore[reportPrivateUsage]
 
 
 # ── A database published whole, or not at all ────────────────────────────────────────────
@@ -1432,23 +1461,31 @@ def _whole_rows(database: Path) -> list[int]:
         return [n for (n,) in db.execute("SELECT n FROM made ORDER BY n")]
 
 
-# Another process that puts a database of its own at a name, and goes on using it: it
-# removes what is there, as a clear does, and writes *rows* rows, of which all but the
-# last few are written back out of its log.
+# Build and close the replacement before the reader's retry budget starts. The last
+# close checkpoints the bulk rows. On signal, clear the old files and reopen at the
+# final name so the last three rows live only in the new owner's log there.
 _ANOTHER_TAKES_THE_NAME = """
 import os, sqlite3, sys
 path, rows = sys.argv[1], int(sys.argv[2])
-for name in (path, path + "-wal", path + "-shm"):
-    if os.path.exists(name):
-        os.unlink(name)
-os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-db = sqlite3.connect(path, isolation_level=None)
+staged = path + ".staged"
+os.close(os.open(staged, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+db = sqlite3.connect(staged, isolation_level=None)
 db.execute("PRAGMA journal_mode = WAL")
+db.execute("BEGIN")
 db.execute("CREATE TABLE bodies (body TEXT)")
 db.execute("CREATE TABLE made (n INTEGER PRIMARY KEY)")
 db.executemany("INSERT INTO bodies VALUES (?)", [("y" * 900,)] * rows)
 db.executemany("INSERT INTO made VALUES (?)", [(n,) for n in range(1000, 1000 + rows - 3)])
-db.execute("PRAGMA wal_checkpoint(RESTART)")
+db.execute("COMMIT")
+db.close()
+print("ready", flush=True)
+if sys.stdin.readline().strip() != "take":
+    sys.exit()
+for name in (path, path + "-wal", path + "-shm"):
+    if os.path.exists(name):
+        os.unlink(name)
+os.rename(staged, path)
+db = sqlite3.connect(path, isolation_level=None)
 db.executemany("INSERT INTO made VALUES (?)", [(n,) for n in range(1000 + rows - 3, 1000 + rows)])
 if "rebuilding" in sys.argv:
     # As a process has the log's index while it rebuilds it: nobody else may use the log.
@@ -1907,10 +1944,10 @@ def _as_a_connection_is_first_used(
 
 
 @contextlib.contextmanager
-def _another_takes_the_name(
+def _ready_to_take_the_name(
     database: Path, rows: int, *how: str
-) -> Generator[subprocess.Popen[str]]:
-    """A process that has put a new database of *rows* rows at the name, and keeps it open."""
+) -> Generator[tuple[Callable[[], None], subprocess.Popen[str]]]:
+    """Return the signal to replace *database* and the process that keeps its replacement open."""
 
     other = subprocess.Popen(
         [sys.executable, "-c", _ANOTHER_TAKES_THE_NAME, str(database), str(rows), *how],
@@ -1920,9 +1957,16 @@ def _another_takes_the_name(
         text=True,
     )
     try:
-        assert other.stdout is not None
-        assert other.stdout.readline() == "there\n", other.communicate(timeout=10)
-        yield other
+        assert other.stdout is not None and other.stdin is not None
+        answers, asks = other.stdout, other.stdin
+        assert answers.readline() == "ready\n", other.communicate(timeout=10)
+
+        def take_name() -> None:
+            asks.write("take\n")
+            asks.flush()
+            assert answers.readline() == "there\n", other.communicate(timeout=10)
+
+        yield take_name, other
     finally:
         other.kill()
         other.communicate(timeout=10)
@@ -1961,15 +2005,11 @@ def test_a_database_replaced_as_a_connection_to_it_is_first_used_is_not_read_wit
     with contextlib.closing(sqlite3.connect(home / relative)) as db, db:
         for n in range(tables):
             db.execute(f"CREATE TABLE more_{n} (n INTEGER)")
-    with contextlib.ExitStack() as others:
-        there: list[subprocess.Popen[str]] = []
-        taken = lambda: there.append(
-            others.enter_context(_another_takes_the_name(home / relative, rows))
-        )
+    with _ready_to_take_the_name(home / relative, rows) as (take_name, owner):
         with _left(home, relative, how):
             _if_pooled(opens, home, relative)
             with monkeypatch.context() as staged:
-                began = _as_a_connection_is_first_used(staged, home / relative, taken)
+                began = _as_a_connection_is_first_used(staged, home / relative, take_name)
                 if opens == "a snapshot":
                     with pytest.raises(PrivateStorageError) as refused:
                         _OPENS[opens](home, relative, target)
@@ -1978,7 +2018,7 @@ def test_a_database_replaced_as_a_connection_to_it_is_first_used_is_not_read_wit
             assert began, "no connection was opened where this test stages one"
         written = [7] if opens in ("a write", "what a write shows its caller first") else []
         assert found == [*written, *new]
-        told, _ = there[0].communicate("look\n", timeout=20)
+        told, _ = owner.communicate("look\n", timeout=20)
         assert told.split() == ["ok", *map(str, [*written, *new])]
 
 
@@ -2043,7 +2083,8 @@ def test_a_database_removed_as_a_connection_to_it_is_first_used_is_said_to_be_go
         for suffix in {"", "-wal", "-shm"} - {still_there}:
             Path(f"{home / relative}{suffix}").unlink()
 
-    with _another_takes_the_name(home / relative, 10) as owner:
+    with _ready_to_take_the_name(home / relative, 10) as (take_name, owner):
+        take_name()
         if opens == _OF_NOBODYS:
             owner.kill()
             owner.wait(10)
@@ -2074,27 +2115,24 @@ def test_a_writer_that_could_not_open_a_replaced_database_leaves_the_new_ones_lo
     new = list(range(1000, 1000 + rows))
     monkeypatch.setattr(local_sqlite, "BUSY_TIMEOUT_MS", 50)
     look = local_sqlite._stat_path
-    with contextlib.ExitStack() as others:
-        there: list[subprocess.Popen[str]] = []
+    with _ready_to_take_the_name(home / relative, rows, "rebuilding") as (take_name, owner):
+        began = _as_a_connection_is_first_used(monkeypatch, home / relative, take_name)
 
         def killed_by_now(path: Path) -> Any:
-            while there:
-                other = there.pop()
-                assert other.stdin is not None and other.stdout is not None
-                other.stdin.write("look\n")
-                other.stdin.flush()
-                assert other.stdout.readline().split() == ["ok", *map(str, new)]
-                other.kill()
-                other.wait(10)
+            if began and owner.returncode is None:
+                assert owner.stdin is not None and owner.stdout is not None
+                owner.stdin.write("look\n")
+                owner.stdin.flush()
+                assert owner.stdout.readline().split() == ["ok", *map(str, new)]
+                owner.kill()
+                owner.wait(10)
             return look(path)
 
         monkeypatch.setattr(local_sqlite, "_stat_path", killed_by_now)
-        taken = lambda: there.append(
-            others.enter_context(_another_takes_the_name(home / relative, rows, "rebuilding"))
-        )
-        began = _as_a_connection_is_first_used(monkeypatch, home / relative, taken)
         found = _written(home, relative, target)
         assert began, "no connection was opened where this test stages one"
+        # SQLite swallows trace callback errors if the owner exits while rebuilding the index.
+        assert owner.returncode == -signal.SIGKILL
     assert found == [7, *new]
 
 
@@ -3314,7 +3352,7 @@ def test_a_softschema_index_stops_while_another_thread_still_uses_its_snapshot(
     relative = "plugins/softschema/collection.sqlite"
     answers: dict[str, Any] = {}
     with cache_use_scope():
-        indexer.CollectionIndex._save(snapshot_path, "{}", "gen-0")  # pyright: ignore[reportPrivateUsage]
+        indexer.CollectionIndex._save(snapshot_path, _empty_softschema_scan(), "gen-0")  # pyright: ignore[reportPrivateUsage]
         index = indexer.CollectionIndex(tmp_path, tmp_path)
         index._database_path = snapshot_path  # pyright: ignore[reportPrivateUsage]
         using = _held_open(

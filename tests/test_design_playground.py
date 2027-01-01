@@ -352,8 +352,12 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
                     assert ov.unicode_range == "U+0030-0039"
                     assert ov.size_adjust == "96.8%"
                     assert round_tripped.roles.mono.feature_settings == '"ss01" 1'
+                    assert round_tripped.sizes.inline_code_scale == 0.945
+                    assert round_tripped.sizes.code_block_scale == 0.885
                 elif builtin_id == "noto":
                     assert round_tripped.roles.mono.feature_settings == '"ss01" 1'
+                    assert round_tripped.sizes.inline_code_scale == 0.94
+                    assert round_tripped.sizes.code_block_scale == 0.88
                     assert round_tripped.weights.prose_regular == 380
                     assert round_tripped.sizes.prose_line_height == 1.6
                     assert round_tripped.sizes.label_caps_scale == 0.92
@@ -363,7 +367,8 @@ def test_playground_fontset_yaml_and_import_round_trip(tmp_path: Path) -> None:
                     assert round_tripped.roles.mono.size_adjust == "98.8%"
                     assert round_tripped.sizes.label_caps_scale == 0.91
                     assert round_tripped.sizes.prose_line_height == 1.58
-                    assert round_tripped.sizes.inline_code_scale == 0.92
+                    assert round_tripped.sizes.inline_code_scale == 0.96
+                    assert round_tripped.sizes.code_block_scale == 0.9
                     assert round_tripped.weights.mono_regular == 400
                     assert len(round_tripped.roles.sans.overrides) == 1
                     ov = round_tripped.roles.sans.overrides[0]

@@ -36,5 +36,5 @@ When upstream lacks something, say so and link its tracker instead of inventing 
 
 ## Before Handoff
 
-Plan with `tbd shortcut new-plan-spec`, and finish with `make verify` and a changelog
-fragment. The guide links the Lean change as its worked example.
+Plan with `tbd shortcut new-plan-spec`, and finish with `make verify`. The guide links
+the Lean change as its worked example.

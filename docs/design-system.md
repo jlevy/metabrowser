@@ -460,15 +460,42 @@ stock KPress values unchanged as the reference default, aside from optically bal
    $s_{\text{role}}^*$ departs from `100%` by more than `0.5%`, and scale
    `metrics.serif_char_advance` by $s_{\text{serif}}^*$ so document column measure
    tracks the scaled serif face.
-   For inline `<code>` (where `styles.css` locks `font-size-adjust: 0.5` onto the
-   parent’s `1ex`, canceling `@font-face` `size-adjust`), choose
-   `sizes.inline_code_scale` so inline monospace’s geometric-mean `(A, s)` height lands
-   uniformly around `0.935×` of the sans anchor — quiet enough for wider fixed-pitch
-   glyphs inside a pill border yet visually identical whether enclosed in Serif or Sans
-   prose:
+   For inline `<code>` and Document `<pre>` blocks (where `styles.css` locks
+   `font-size-adjust: 0.5` onto the parent’s `1ex`, canceling `@font-face`
+   `size-adjust`), calibrate **both** `sizes.inline_code_scale` and
+   `sizes.code_block_scale` with one uniform Step 2 geometric-mean ratio against the
+   sans anchor (reproduced by `devtools/design_playground/assets/tuner.js`):
 
-   $$\text{inline\_code\_scale} = 0.935 \cdot s_{\text{mono}}^* \cdot
-   \frac{x_{\text{mono}}}{x_{\text{sans}}}$$
+   $$\text{inline\_code\_scale} = 0.960 \cdot s_{\text{mono}}^* \cdot
+   \frac{x_{\text{mono}}}{x_{\text{sans}}}, \qquad \text{code\_block\_scale} = 0.900
+   \cdot s_{\text{mono}}^* \cdot \frac{x_{\text{mono}}}{x_{\text{sans}}}$$
+
+   - **One unified inline scale (`0.960×` geometric mean everywhere):** Every inline
+     `<code>` uses `--inline-code-scale` (`Public` `0.96`, `Hanken` `0.96`,
+     `Hyperlegible` `0.945`, `Noto` `0.94`, and `Plex` `0.96`, with `KPress`/`System` at
+     `0.95`) — quiet enough for wider fixed-pitch glyphs (`~0.60em` advance versus
+     `~0.45–0.48em` proportional) yet optically level beside running prose across all
+     curated fontsets, with no separate boxed-versus-unboxed size multiplier.
+     Body-prose and tooltip inline `<code>` keeps a soft tinted fill with no border
+     (`border: 0`); chrome inline `<code>` stays unboxed; and inline `<code>` inside
+     headings (`h1`–`h6`) and tables (`table`) drops its background, border, and padding
+     so tight-leading wrapped headings never collide and alternating-row tables stay
+     calm.
+   - **Shared `0.90×` dense-inset tier for Document tables and Document `<pre>`
+     blocks:** Dense rendered Markdown tables (`.kpress-table` and fallback
+     `.md-body table`) sit uniformly at `0.90×` of document prose
+     (`--kpress-font-size-smaller`) across normal and wide layouts, and Document `<pre>`
+     code blocks calibrate to `0.900×` geometric mean (`Public` `0.90`, `Hanken` `0.90`,
+     `Hyperlegible` `0.885`, `Noto` `0.88`, `Plex` `0.90`, `KPress`/`System` `0.90`).
+     Inside a `0.90×` table, inline `<code>` inherits its cell’s `1ex` and scales by
+     `--inline-code-scale` (`0.90 × 0.960 = 0.864×`), landing visually flush beside
+     Serif Document `<pre>` blocks (`~0.07px` on `Public`) and PR/Diff code blocks
+     (`0.86×`).
+   - **Compact `0.86×` blocks inside `.chrome-prose` and tooltips:** PR descriptions,
+     issues, commit bodies (`.chrome-prose`), and tooltips (`.kpress-tooltip`) keep
+     `<pre>` blocks at `--chrome-code-block-scale` (`0.86×`), preserving `0.01px`
+     optical continuity with the `12px` Diff lines (`0.92×` of `14px`) directly beneath
+     them.
 
 3. **Match regular optical weight after scaling.** Scaling a role by $s$ also scales its
    rendered stroke thickness by $s$:
@@ -578,6 +605,19 @@ stock KPress values unchanged as the reference default, aside from optically bal
      letter-to-punctuation GPOS kerning pairs (`T.`, `V.`, `W.`, `Y.`, `F.`, `P.`, `r,`)
      per font and disrupting dot-shape harmony (square dots in `Public Sans` versus
      round dots in `Atkinson Hyperlegible Next`).
+   - **Keep the primary family first with subtracted `unicode-range`:** Never prepend an
+     override family ahead of the primary face in `font-family`. Blink skips a prepended
+     `U+0030-0039` override when resolving `1ex` (since `x` is outside its range), but
+     WebKit (`WKWebView` and Safari) resolves `1ex`, `1cap`, and line-box metrics from
+     the **first** `@font-face` in the stack regardless of `unicode-range`. When `Arimo`
+     (`size_adjust: 105.1%`, scaled `x = 0.5553em`) sat ahead of `Public Sans`
+     (`0.517em`), every `--font-sans` monospace surface in WebKit inflated by `+7.4%`.
+     Both `src/metabrowser/fonts/css.py` and
+     `devtools/design_playground/assets/tuner.js` therefore subtract the union of
+     emitted override codepoints from each primary `@font-face`’s `unicode-range` and
+     list the primary family first, followed by its overrides, keeping `1ex`, `1cap`,
+     and line metrics identical across WebKit and Blink while routing `0`–`9` cleanly to
+     the override face.
 
 **Design System Playground parity:** Whenever a new primary or numeral-override typeface
 is added to a built-in fontset (`src/metabrowser/data/fontsets/builtin/*.fontset.yml`),
@@ -693,8 +733,8 @@ it.
 | Controls | `--ui-small-font-size` | Chips and the counts in their menus, badges, buttons, filters, menus, fold expanders, and a tree row’s leading change letter, its slot’s glyph |
 | Keycaps and their hint strips | `--kbd-font-size` | A [key](#keyboard-keys), and a strip of hints that labels keys, at the navigation column’s foot and in Quick Search, so a key and its word read as one mark |
 | Labels | `--label-font-size` | All-caps tabs, table headers, stat labels, group headings, and dialog titles, at the controls’ size: labels differ by caps treatment, not by another size |
-| Inline code | `--inline-code-font-size` | Code within a rendered heading, link, paragraph, list item, table cell, footnote, or KPress tooltip (including Markdown `<kbd>` and `<samp>`), and inline code in app chrome (notices, Event Log Details, dialogs), in the shared monospace face at `--inline-code-scale` of enclosing `1ex` (unboxed in chrome, tinted box in prose) |
-| Prose code blocks | `--code-block-font-size` | `<pre>` and `<pre><code>` blocks inside Markdown documents, READMEs, commit bodies, pull requests, issues, rendered diffs, KPress tooltips, and fallback `.md-body`, at `--code-block-scale` of enclosing `1ex`, with bare 4-space indented `<pre>` blocks framed like `.kpress-code` |
+| Inline code | `--inline-code-font-size` | Code within a rendered heading, link, paragraph, list item, table cell, footnote, or KPress tooltip (including Markdown `<kbd>` and `<samp>`), and inline code in app chrome (notices, Event Log Details, dialogs), in the shared monospace face at one unified `--inline-code-scale` of enclosing `1ex` (borderless tinted pill in body prose and tooltips, unboxed in headings, tables, and chrome) |
+| Prose code blocks | `--code-block-font-size` | `<pre>` and `<pre><code>` blocks inside Markdown documents, READMEs, rendered diffs, and fallback `.md-body` at `--code-block-scale` of enclosing `1ex` (matching dense `0.90×` Markdown tables), and inside commit bodies, pull requests, issues (`.chrome-prose`), and KPress tooltips at `--chrome-code-block-scale` (`0.86×`, locked to `12px` Diff lines), with bare 4-space indented `<pre>` blocks framed like `.kpress-code` |
 | Monospace blocks | `--mono-block-font-size` | Standalone chrome monospace blocks — Source, Diff code lines (`.diff-line`, `.diff-split-side`), review hunks, Structured Tree, Data Table `.data-literal`, Event Log rows/facts/attributes/tables, Agent Log headers/raw payloads, and Binary bytes — at nominal `--ui-small-font-size` with `--mono-block-font-size-adjust` (`--mono-block-scale` of `--body-font-size` sans `1ex`). Diff hunk headers (`.diff-hunk-header`) and gap fold detail (`.diff-fold-detail`) take `--mono-block-font-size` in unadjusted chrome sans |
 | Ref chip | `--git-ref-font-size` | One size in every context, the size a chip has in the navigation column: `--git-ref-font-scale` of `--nav-font-size`, and never of the text the chip sits in ([Branch Chips](project/architecture/arch-interface-git-history.md#branch-chips)) |
 | Micro marks | `--micro-font-size` | Marks set deliberately under the controls, never running text: a chip’s count badge, a filled mark inside the chip, and the dot between a stack’s badges, after a stack member’s place in a stack menu, in a Pulls row, and in a guide’s pull request row |
@@ -729,10 +769,21 @@ reading fonts, and rendering engines:
   `--inline-code-x-height-ratio`. The same rule covers headings, links, paragraphs,
   lists, table cells, footnotes, KPress tooltips, fallback `.md-body`, chrome notices,
   Event Log Details, and dialogs.
-  Prose inline code keeps its tinted box; chrome inline code stays unboxed.
-- **Prose-embedded monospace blocks (`--code-block-scale`):** `<pre>` blocks in KPress
-  prose, fallback `.md-body`, and KPress tooltips scale to `--code-block-scale` of their
-  enclosing prose’s `1ex`, sitting one quiet step below inline code.
+  Body-prose and tooltip inline `<code>` (paragraphs, lists, blockquotes) keeps a soft
+  tinted pill with no border (`border: 0`), while headings (`h1`–`h6`), tables
+  (`table`), and chrome stay unboxed (`background: transparent; border: 0; padding: 0`)
+  at the exact same scale so tight-leading wrapped headings never collide and
+  alternating-row tables stay calm.
+  Markdown `<kbd>` keycaps inside tables retain their keycap framing.
+- **Dense tables and prose-embedded monospace blocks (`--kpress-font-size-smaller`,
+  `--code-block-scale`, and `--chrome-code-block-scale`):** Rendered Markdown tables sit
+  uniformly at `0.90×` of document prose (`--kpress-font-size-smaller` on
+  `.kpress-table`, `0.9em` on fallback `.md-body table`), and Document `<pre>` blocks
+  scale to `--code-block-scale` (`0.900×` geometric mean across curated fontsets) so
+  both dense insets share one consistent step below body prose.
+  Inside `.chrome-prose` (PRs, issues, commit bodies) and `.kpress-tooltip`, `<pre>`
+  blocks step slightly tighter to `--chrome-code-block-scale` (`0.86×`), preserving
+  `0.01px` continuity with the `12px` Diff lines directly below.
   Nested `pre code` resets `font-family`, `font-size`, and `font-size-adjust` to
   `inherit` so `1ex` never compounds.
   Bare 4-space indented `<pre>` blocks in KPress prose receive the same surface frame as
@@ -951,15 +1002,17 @@ nothing but the values after it on the line.
 
 On a GitHub repository root, `.view-header-standing` sits directly under the heading row
 at `--view-header-standing-gap` with the repository’s visibility, stars, forks,
-watchers, and license, `.view-header-description` (`[data-repo-description]`) sits
-directly under `.view-header-standing` at the same `--view-header-standing-gap` with the
-repository’s description and any GitHub topic tags (`.view-header-topics` /
-`.view-header-topic`) beside it (wrapping cleanly on narrow panes, with `data-tip-text`
-shown only when overflowing, hidden when both are absent or quiet, and reserving
-`--ui-row-height` while `pending`), and `.view-header-homepage` (`[data-repo-homepage]`)
-sits directly below it when the repository links a homepage URL. Each item is one line
-of text at the line’s token’s height, so its baseline is its text’s whatever it holds,
-and a pending skeleton sits the line where its number will.
+watchers, and license.
+The row `.view-header-description` (`[data-repo-description]`) sits directly under
+`.view-header-standing` at the same `--view-header-standing-gap` with the repository’s
+description and any GitHub topic tags (`.view-header-topics` / `.view-header-topic`)
+beside it (wrapping cleanly on narrow panes, with `data-tip-text` shown only when
+overflowing). The description reserves `--ui-row-height` even when there is no
+description or topic to show, so an empty reply leaves the tabs in place.
+The homepage link `.view-header-homepage` (`[data-repo-homepage]`) sits directly below
+it when the repository links a homepage URL. Each item is one line of text at the line’s
+token’s height, so its baseline is its text’s whatever it holds, and a pending skeleton
+sits the line where its number will.
 At the width where the line no longer fits after the name, it wraps to the next line,
 and what is under the header moves down by the line’s height.
 That takes a name that nearly fills its row, which is rare, and wrapping keeps every
@@ -1304,19 +1357,32 @@ computed sizes are identical at two browser root sizes.
 
 ### Main View Gutter
 
-The main view’s gutter, `--content-padding-x`, and its block pad, `--content-padding-y`,
-step up with the window, so a wide window’s page has room against the navigation pane
-and the window’s edge, and a narrow window keeps its tight gutter.
-The narrow values are the `:root` rule’s in `static/styles.css`, and the window steps
-are the `@media (min-width: …)` rules right after that block, with the measurement that
-set them.
+The main view’s outer gutter (`--content-padding-x`) and block pad
+(`--content-padding-y`) scale continuously with the main frame’s own inline size via
+piecewise-linear `clamp()` ramps on `.preview-frame > *` in `static/styles.css`, rather
+than stepping discretely at viewport media queries.
+Narrow panes tighten to save space for content, mid-width panes pass through the `:root`
+baseline, and wide panes open gradually up to an upper cap so content breathes against
+the navigation divider and window edge without compressing KPress’s docked-TOC band.
+The navigation column’s shared horizontal inset (`--pane-header-padding-x`) scales
+continuously on `.tree-pane > *` by the same construction, keeping `:root`’s baseline
+unchanged for main-pane consumers such as `.page-reading-column` and viewer toolbars.
+All three tokens are registered `@property` lengths (`syntax: "<length>"`) so `cqi`
+resolves once on the pane’s direct children and inherits downward in resolved pixels
+through nested `inline-size` containers (`.folder-overview-host`, `.diff-markdown`,
+`.github-pull`, `.event-log-body`). A leaf-subtree style firewall in `static/styles.css`
+stops custom-property invalidation from walking dense token, cell, and row subtrees
+during pane-width drags, keeping resize recalculation fast.
 
-The window decides rather than the main view, which is the one place the shell sizes
-against the viewport: hiding the navigation pane changes the main view’s width, and a
-gutter keyed to it would jump at every toggle.
-Everything made from the two tokens follows, the view header’s top pad, the chevron
-centered in the gutter, and every plugin that pads by them.
-`tests/test_reading_column_chrome.py` measures the steps in headless Chrome.
+Everything derived from `--content-padding-x` and `--content-padding-y` follows
+automatically, including `--view-header-padding-top` (re-bound on `.preview-frame > *`),
+every `.content-body` plugin host, and `static/nav-collapse.js`, which glides content
+smoothly across both `--content-padding-x` and `--reading-inset` changes when hiding or
+showing the navigation pane.
+The collapse chevron (`.nav-collapse-toggle`) stays centered in narrow/medium gutters
+and anchors beside the divider in wide gutters via `clamp()`.
+`tests/test_reading_column_chrome.py` and `tests/test_nav_metadata_chrome.py` measure
+both ramps in headless Chrome.
 
 Every view host mounted with `.content-body` inherits this outer gutter and
 `--reading-inset` directly from `.content-body`—plugins never replace horizontal padding
@@ -1417,6 +1483,62 @@ inset; see
 It keeps the table of contents the same file has opened on its own: in the wide band the
 rail sits to the right of the card’s edge, and below it the overlay’s toggle keeps its
 trailing gutter; see [Embedded Document Navigation](#embedded-document-navigation).
+
+### Table Text Wrapping
+
+Rendered Markdown tables (trusted KPress documents, Folder Overview READMEs, GitHub PR
+and issue prose, fallback `.md-body` tables, and rendered Markdown diffs) follow a
+five-part wrapping hierarchy so narrow and multi-column technical tables preserve
+readable whole words while wrapping structured identifiers cleanly:
+
+1. **Honest whole-word `min-content` sizing:** `src/metabrowser/static/styles.css` sets
+   `word-break: normal; overflow-wrap: break-word; hyphens: none` on rendered Markdown
+   tables and their `th`/`td` cells, overriding KPress’s `word-break: break-word`,
+   KPress’s `th { hyphens: auto }`, and `.diff-markdown`’s inherited
+   `overflow-wrap: anywhere`. Both `word-break: break-word` and
+   `overflow-wrap: anywhere` collapse CSS `table-layout: auto` column `min-content`
+   widths to a single character, causing column allocation to chop ordinary English
+   words mid-word even when sibling columns have room to give; `hyphens: auto` on `th`
+   similarly collapses header `min-content` to one syllable and hyphenates ALL-CAPS
+   labels. Under `word-break: normal; overflow-wrap: break-word`, plain words negotiate
+   honest whole-word column widths, while genuinely unbreakable tokens (such as
+   40-character commit SHAs) still wrap inside the cell instead of overflowing into
+   neighboring columns.
+2. **Drop the artificial cell floor (`min-width: 0`):** Overrides KPress’s `6rem` cell
+   minimum on `th` and `td` so narrow status, version, scale, or count columns take only
+   the space they need instead of starving wider prose columns.
+3. **Keep numeric cells unbroken (`white-space: nowrap`):** Pure numeric columns marked
+   by KPress (`td[data-kpress-numeric="true"]`) never split across lines, keeping signed
+   values, percentages, and currency figures intact.
+4. **Server-side `<wbr>` opportunities on technical delimiters
+   (`src/metabrowser/table_breaks.py`):** Under `word-break: normal`, neither Blink nor
+   WebKit treats `/`, `_`, `.`, `:`, `?`, `&`, `=`, or long `camelCase` transitions as
+   natural wrap points (only ASCII `-` wraps natively).
+   `insert_table_cell_breaks` (wired through `kpress_adapter.render_kpress_view` and
+   `diff/markdown_projection` block emission, with `"wbr"` admitted as a void tag in
+   `src/metabrowser/inert_html.py` and `src/metabrowser/static/inert-html.js`) inserts
+   zero-width `<wbr>` elements strictly inside `<th>`/`<td>` text nodes on structured
+   technical delimiters while leaving plain words, tokens shorter than
+   `MIN_BREAKABLE_TOKEN_LEN`, `camelCase` segments shorter than `MIN_CAMEL_SEGMENT_LEN`,
+   decimal numbers, short trailing file extensions (`MAX_PRESERVED_EXTENSION_LEN`),
+   short URL TLDs before `/`, tiny fragments (`MIN_SIDE_CHARS` and
+   `MIN_SLASH_SIDE_CHARS`), `<pre>` blocks, math/diagram subtrees, and raw
+   `<style>`/`<script>` elements untouched.
+   Because `<wbr>` is an empty void element, `textContent`, clipboard copy,
+   find-in-page, and screen readers observe the exact original text.
+5. **Horizontal scroll for genuinely wide tables:** Tables whose honest whole-word
+   columns still exceed the available reading width scroll cleanly inside
+   `.kpress-table-wrap` rather than crushing prose columns into unreadable slivers.
+   App chrome tables (`.data-grid`, `.structured-node-grid`, `.file-type-summary`,
+   `.event-log-table`) use `table-layout: fixed` and are unaffected.
+
+`tests/test_table_breaks.py` verifies every delimiter rule, skip subtree, entity
+round-trip, and inert-HTML/rendered-diff integration, and
+`tests/test_prose_faces_chrome.py` verifies the live CSS wrapping properties and `<wbr>`
+delivery in headless Chrome.
+See
+[Design Rule Measurements](../explorations/performance-loop/design-rule-measurements.md#table-text-wrapping)
+for the Blink and macOS `WKWebView` measurements behind these rules.
 
 ### Boxed Prose
 
@@ -1568,16 +1690,21 @@ both modes and a toggle never has to chase rendered elements.
 The default fragment manifest omits KPress’s standalone theme resolver; the host loads
 the entry points the manifest declares without maintaining a second exclusion list.
 KPress’s symmetric theme selectors keep its palette and `color-scheme` aligned, while
-the bridge maps the public `--kpress-doc-*` color tokens to Metabrowser’s semantic
-surface, text, border, muted, and link tokens, and KPress’s corner tokens to the app’s
-square corners. It keys on every KPress fragment in the page, not on
-`.metabrowser-kpress-host`: a rendered Markdown diff mounts its `article.kpress` in the
-diff plugin’s host, so a bridge on the document host left it in KPress’s own palette.
+the screen-only bridge maps the public `--kpress-doc-*` color tokens to Metabrowser’s
+semantic surface, text, border, muted, link, accent, hover, and selection tokens
+(`--kpress-doc-accent: var(--link)`, `--kpress-doc-surface-hover: var(--hover-bg)`, and
+`--kpress-doc-surface-selected: var(--highlight-bg)`), and KPress’s corner tokens to the
+app’s square corners, so embedded TOC selection/hover and document control focus states
+match the navigation column in both themes while print keeps KPress’s print palette.
+It keys on every KPress fragment in the page, not on `.metabrowser-kpress-host`: a
+rendered Markdown diff mounts its `article.kpress` in the diff plugin’s host, so a
+bridge on the document host left it in KPress’s own palette.
 Tooltips, which KPress portals to the body, have always had a rule of their own,
 `:root .kpress-tooltip`.
 `test_the_app_owns_the_palette_and_corners_of_every_kpress_fragment` holds the scope,
-and `tests/test_diff_markdown_fold_chrome.py` measures a rendered diff’s quote and code
-against a document’s in both themes.
+`tests/test_overview_readme_toc_chrome.py` verifies TOC active/hover color parity with
+the navigation column in both themes, and `tests/test_diff_markdown_fold_chrome.py`
+measures a rendered diff’s quote and code against a document’s in both themes.
 
 ### Embedded Document Navigation
 
@@ -1934,11 +2061,13 @@ the control does, not from where the answer comes from:
   sentence; a [text action](#control-families) in a line of chrome among links, as a
   pull request’s Retry or Fetch ends its status line; and an
   [icon button](#every-icon-only-control-is-the-same-control) in the navigation’s
-  header, where the navigation’s Refresh stands immediately to the left of the **Cloud
-  Status** control (`#nav-network-btn`) at the right edge of the header (while the
-  Metabrowser menu’s gear stands beside Info on the left), as a circular arrow named
-  Refresh. The server writes it into the page, glyph and all, so nothing in the header
-  appears or moves after the first paint.
+  header, where the right-aligned icon trio places Info (`#root-details`), Refresh
+  (`#nav-refresh`), and the Metabrowser menu gear (`#settings-control`) in that order at
+  the right edge of the header (while the **Cloud Status** meter and cloud
+  `#nav-network-btn` sit immediately to the right of the root name), with Refresh drawn
+  as a circular arrow named Refresh.
+  The server writes it into the page, glyph and all, so nothing in the header appears or
+  moves after the first paint.
   While a refresh is running, the button stays in place with `aria-disabled` and a
   spinner in the glyph’s slot.
   A quick press shows the spinner briefly, including when the data was already fresh.
@@ -2846,11 +2975,11 @@ navigation’s text size and spacing, keeps pull request counts, freshness, and 
 place, announces state changes politely, and restores focus cleanly when its action
 retires. Content advisories keep the bordered notice beside the affected text or object.
 
-**Cloud Status control and popover.** The shell header groups the root Home link, Info
-(`#root-details`), and the Metabrowser menu gear (`#settings-control`) tightly on the
-left, and right-aligns `#nav-refresh` immediately left of `#nav-network-btn`
-(`static/health-status.js`, loaded on demand in `shell-tools`) at the right edge of the
-narrow navigation column.
+**Cloud Status control and popover.** The shell header places `#nav-network-btn`
+(`static/health-status.js`, loaded on demand in `shell-tools`) immediately to the right
+of the root Home link, and right-aligns Info (`#root-details`), Refresh
+(`#nav-refresh`), and the Metabrowser menu gear (`#settings-control`) in that order at
+the right edge of the navigation column.
 Inside `#nav-network-btn`, a calm MenuMeters-style completed-history thumbnail
 (`HEADER_BAR_COUNT` stacked micro-bars with no live slot or pulsing chrome, fading each
 newly completed bar in whole at rollover, `static/health-status.js`) sits immediately to
@@ -4481,6 +4610,11 @@ character it types.
 On UK and German keyboards, the key in that position types `#`, which
 opens Quick Search for pull requests in a GitHub repository.
 
+Below 560 px, the navigation pane closes so the preview has the full width.
+The chevron and Backslash still open it.
+Widening the window restores the previous split and whether the pane was open.
+The change on resize takes effect immediately.
+
 The chevron is the shared disclosure chevron in an icon button
 ([Every Icon-Only Control Is the Same Control](#every-icon-only-control-is-the-same-control)),
 muted at rest with the hover surface, pointing left at the pane it hides.
@@ -4496,8 +4630,10 @@ measures the strip’s row from the first paint and gives `--nav-shortcut-row-to
 `--nav-shortcut-row-height` to the chevron and the divider alone; set on their shared
 container, each change restyled the whole open document.
 The stylesheet places the chevron from them, the gutter’s `--content-padding-x`, and
-Up’s size, `--view-header-up-size`. It has no plate of its own, so the page’s edge and
-the pane’s shadow show through it; only the hover surface fills it.
+Up’s size, `--view-header-up-size`, centering it in narrow and medium gutters and
+clamping it near the divider once the gutter widens further.
+It has no plate of its own, so the page’s edge and the pane’s shadow show through it;
+only the hover surface fills it.
 Holding Shift badges it with Backslash, over its inline end, as every icon button’s
 badge sits.
 
@@ -4529,8 +4665,9 @@ gutter and the frame’s whole width.
 Only in the wide band, a main view wide enough for KPress to dock a document’s table of
 contents (`@container kpress-doc` in `markdown.css`): narrower, the card is nearly all
 the pane holds, and with the pane shown every column starts at the gutter, as before.
-The column glides to its place with the frame’s slide, from where it was drawn, rather
-than jumping when the layout changes, and moves at once under reduced motion.
+The column glides to its place with the frame’s slide across both `--content-padding-x`
+and `--reading-inset` changes, from where it was drawn, rather than jumping when the
+layout changes, and moves at once under reduced motion.
 
 A view opts in by stating its column’s width as `--reading-unit` on the main view’s
 children; the shell turns it into `--reading-inset` (`static/styles.css`), which the
@@ -5013,23 +5150,33 @@ on short pages. Multi-column body/rail grids live on an inner band with
 
 Every scrollable surface in the app—the navigation column, preview panes, menus,
 popovers, dialogs, tables, diff panes, source and code blocks, and KPress embedded
-inserts—shares one slim geometry owned by `static/styles.css` through the
-`--scrollbar-width`, `--scrollbar-width-main`, `--scrollbar-thumb-border-width`,
+inserts—shares one unified geometry owned by `static/styles.css` through the
+`--scrollbar-width`, `--scrollbar-thumb-rest-width`, `--scrollbar-thumb-border-width`,
 `--scrollbar-thumb-radius`, `--scrollbar-thumb`, `--scrollbar-thumb-hover`, and
-`--scrollbar-thumb-border` tokens.
-The navigation column, menus, dialogs, and embedded inserts use `--scrollbar-width`; the
-main content pane (`.preview-pane`) steps up via `.preview-pane::-webkit-scrollbar` to
-`--scrollbar-width-main` so long documents, pull requests, and diffs stay comfortable to
-scrub without widening nested scrollers inside the pane.
+`--scrollbar-thumb-border` tokens, paired with `static/scrollbar-hover.js` (loaded in
+the deferred `shell-tools` bundle with zero eager startup bytes).
 
-- **Transparent tracks, inset pill thumb.** Tracks and corners stay transparent while
-  the thumb paints `background-color` clipped to `content-box` inside a
-  `--scrollbar-thumb-border-width` transparent border (`--scrollbar-thumb-border`). The
-  thumb keeps the full track as its pointer hit target while reading narrower than the
-  track and blending into whatever surface sits underneath (`--bg`, `--sidebar-bg`,
-  `--code-bg`, menus, or plugin surfaces) without per-container background overrides.
-  Hover rules update `background-color` rather than the `background` shorthand so
-  `background-clip: content-box` is never reset.
+- **Transparent fixed track, hover-expanding inset pill thumb.** Every scroller reserves
+  the same `--scrollbar-width` transparent native track so hovering or leaving never
+  shifts layout (`ΔclientWidth = 0`). At rest, the visible pill thumb reads at
+  `--scrollbar-thumb-rest-width` (`3 px`) hugging the outer edge inside a transparent
+  `content-box`-clipped border while keeping the full `--scrollbar-width` track as its
+  native pointer hit target.
+  When the pointer enters any overflowing scroller’s track or its inward approach zone
+  (`HOVER_SLOP_PX` in `static/scrollbar-hover.js`), `static/scrollbar-hover.js` animates
+  the registered `@property` `--sb-v-open` or `--sb-h-open` (`0 → 1`) via WAAPI
+  `Element.animate()`, smoothly expanding the pill inward to
+  `--scrollbar-width - 2 * --scrollbar-thumb-border-width` (`8 px`, with exact
+  semicircular caps at 1× and 2× DPR) and collapsing smoothly back on mouse-away.
+  `.resize-handle` keeps its pointer hit box on the divider and into the main frame’s
+  left gutter rather than overlapping `.tree-content`’s thumb.
+  A direct-child firewall (`[data-sb-v] > * { --sb-v-open: 0; }`) stops inheritance at
+  depth 1 so nested scrollers stay isolated and style recalc stays sub-millisecond on
+  large diff trees. Dragging a thumb (only locked on `pointerdown` inside the native
+  track itself) keeps the bar expanded until pointer release even if the cursor drifts
+  past the viewport edge; `prefers-reduced-motion: reduce` snaps immediately; and
+  `:root:not([data-sb-js]) *::-webkit-scrollbar-thumb:hover` provides a pre-load
+  fallback before `shell-tools` arrives.
 - **Engine gating and KPress parity.** In Chromium and WebKit, any non-`auto`
   `scrollbar-width` disables `::-webkit-scrollbar` and falls back to the engine’s wider
   classic thin bar. `static/styles.css` therefore gates standard `scrollbar-width: thin`
@@ -5040,21 +5187,31 @@ scrub without widening nested scrollers inside the pane.
   everywhere KPress renders.
 - **Stable gutters and intentional hides.** Primary panes (`.tree-content`,
   `.preview-pane`, and `.network-status-body`) reserve their gutter with
-  `scrollbar-gutter: stable` ([Regions Keep Their Boxes](#regions-keep-their-boxes)).
-  Surfaces whose scrollbars are intentionally hidden—the wide-band docked KPress table
-  of contents ([Embedded Document Navigation](#embedded-document-navigation)) and the
-  horizontal network-status tab strip—pair `scrollbar-width: none` with
+  `scrollbar-gutter: stable` ([Regions Keep Their Boxes](#regions-keep-their-boxes)) and
+  pair it with `overflow-y: scroll` inside `@supports selector(::-webkit-scrollbar)` so
+  WebKit and Chromium always reserve the custom `::-webkit-scrollbar` width whether
+  overflowing or not while transparent tracks paint nothing when idle; Firefox retains
+  `overflow-y: auto; scrollbar-gutter: stable;`. Surfaces whose scrollbars are
+  intentionally hidden—the wide-band docked KPress table of contents
+  ([Embedded Document Navigation](#embedded-document-navigation)) and the horizontal
+  network-status tab strip—pair `scrollbar-width: none` with
   `::-webkit-scrollbar { display: none; }` so both engine paths keep them hidden while
   the narrow overlay table-of-contents drawer retains its slim visible bar.
 - **Forced colors.** Under `@media (forced-colors: active)`, `--scrollbar-thumb`,
   `--scrollbar-thumb-hover`, and `--scrollbar-thumb-border` map to system colors
-  (`ButtonText`, `Highlight`, and `Canvas`) so thumbs stay high-contrast without
+  (`ButtonText`, `Highlight`, and `Canvas`) with explicit `background-color` rules
+  (avoiding `color-mix()` over system keywords) so thumbs stay high-contrast without
   expanding past their inset.
 
-`tests/test_scrollbars_chrome.py` verifies the rendered scrollbar gutters, hidden
-exceptions, KPress overrides, and forced-colors tokens against production stylesheets in
-headless Chrome; `tests/test_reserved_chrome.py` and
-`tests/test_kpress_print_contract.py` pin the stable-gutter and docked-TOC rules.
+`tests/test_scrollbars_chrome.py` verifies the unified scrollbar gutters, hover
+expansion and collapse with zero layout shift, nested isolation, reduced motion, hidden
+exceptions, KPress overrides, and forced-colors tokens against production stylesheets
+and `static/scrollbar-hover.js` in headless Chrome;
+`tests/test_scrollbar_hover_session.py` exercises the exact production state machine
+browserlessly; `apps/macos/Tests/ShellCoreTests/HeaderLayoutWebKitTests.swift` verifies
+stable WebKit gutters and Files nav right-edge alignment across overflow transitions;
+and `tests/test_reserved_chrome.py` and `tests/test_kpress_print_contract.py` pin the
+stable-gutter and docked-TOC rules.
 
 ## Overlays, Menus, and Dialogs
 
@@ -7022,8 +7179,27 @@ adds rules specific to macOS chrome and native views:
   About’s connected CLI line and credit lines match AppKit’s standard About version-line
   font (`NSFont.labelFontSize`) and ink (`NSColor.controlTextColor`) so both version
   lines share one type size and color.
-  Settings panes use the two plain-text sizes in `SettingsTypography`, keep one vertical
-  scroller per pane, and leave window sizing to AppKit.
+  Settings panes and native input panels (`OpenURLWindowController`,
+  `CLISetupPromptWindowController`) use one legible proportional size
+  (`SettingsTypography.body` / `NSFont.systemFontSize`, distinguishing hierarchy with
+  bold headings and primary vs.
+  secondary ink rather than smaller proportional prose) paired with a smaller monospaced
+  size (`SettingsTypography.monospaced` / `NSFont.smallSystemFontSize`) for copyable
+  commands, agent instructions, URL examples, paths, and raw diagnostic reports.
+  Settings panes keep one vertical scroller per pane and leave window sizing to AppKit.
+- **Error and warning presentation:** Keep native error and warning chrome minimal and
+  calm. Put the semantic color on a compact SF Symbol icon (`xmark.octagon.fill` tinted
+  red for errors; `exclamationmark.triangle.fill` tinted amber for warnings) and render
+  all error and warning prose in primary or secondary label ink (`NSColor.labelColor` /
+  `.primary`, `.secondary`). Never paint whole error or warning paragraphs in bright red
+  or orange.
+- **Direct recovery actions over manual instructions:** Never tell a user in prose how
+  to open a menu or find Settings when the app can act automatically or place a direct
+  action button beside the message (`SetupRecoveryAction`: **Open CLI Setup…**, **CLI
+  Setup…**, **Open Check Setup…**). Every error, alert, or empty state that requires
+  configuring or checking `metab` (`OpenURLWindowController`, `PluginsView`,
+  `FoldersSettingsView`, `CheckSetupView`, `StatusView`, and runtime/cache/event-log
+  alerts) provides a direct button that opens the exact Settings tab needed.
 
 ## Review Checklist
 

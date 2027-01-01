@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
 import plistlib
 import re
@@ -45,12 +46,15 @@ from metabrowser.cli import clone_report
 from metabrowser.cli.clone_report import LOG_INTERVAL_S, CloneReport, saying_while_waiting
 from metabrowser.cli.doctor import LAUNCH_STORAGE_OVERRIDES, STORAGE_OVERRIDES
 from metabrowser.cli.present import (
+    MINIMUM_MACOS_APP_VERSION,
     MINIMUM_METAB_KEY,
     OPENS_URLS_KEY,
     Presentable,
+    meets_release,
     resolve_target,
 )
 from metabrowser.commit_ids import SHORT_COMMIT_CHARS
+from metabrowser.connectivity import OFFLINE_ENV
 from metabrowser.git.process import GIT_ACQUISITION_TIMEOUT_S
 from metabrowser.git.progress import GitProgress
 from metabrowser.home import METABROWSER_CACHE_DIR_ENV
@@ -272,6 +276,25 @@ def test_the_app_declares_its_minimum_metab_for_the_doctor() -> None:
     assert info.get(MINIMUM_METAB_KEY) == ".".join(str(part) for part in _minimum_metab())
 
 
+def test_the_minimum_macos_app_version_does_not_exceed_this_checkouts_app() -> None:
+    """``MINIMUM_MACOS_APP_VERSION`` is a valid dotted numeric release and does not exceed
+    ``apps/macos/VERSION``, so a CLI bump cannot accidentally lock out the macOS app
+    developed in the same checkout.
+    """
+
+    assert re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", MINIMUM_MACOS_APP_VERSION), (
+        f"MINIMUM_MACOS_APP_VERSION is not a dotted numeric release: {MINIMUM_MACOS_APP_VERSION!r}"
+    )
+    app_version = (APP / "VERSION").read_text(encoding="utf-8").strip()
+    assert re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", app_version), (
+        f"apps/macos/VERSION is not a dotted numeric release: {app_version!r}"
+    )
+    assert meets_release(app_version, MINIMUM_MACOS_APP_VERSION) is True, (
+        f"MINIMUM_MACOS_APP_VERSION ({MINIMUM_MACOS_APP_VERSION}) exceeds apps/macos/VERSION "
+        f"({app_version}); bump apps/macos/VERSION or lower the CLI floor"
+    )
+
+
 def test_the_apps_servers_get_the_storage_variables_the_doctor_expects() -> None:
     """``ChildEnvironment.passedThrough`` passes none of ``STORAGE_OVERRIDES`` and every one
     of ``LAUNCH_STORAGE_OVERRIDES``.
@@ -282,7 +305,7 @@ def test_the_apps_servers_get_the_storage_variables_the_doctor_expects() -> None
     a terminal's ``export`` does not reach; the doctor the app runs sees that launch's own.
     A name moved
     between the allowlist and either set would make a warning false or miss one.
-    The allowlist's one entry that is not a literal names the recent-targets variable.
+    Resolve named entries as well so they cannot hide storage overrides.
     """
 
     source = (SHELL_CORE / "Runtime" / "ChildEnvironment.swift").read_text(encoding="utf-8")
@@ -297,10 +320,14 @@ def test_the_apps_servers_get_the_storage_variables_the_doctor_expects() -> None
         for entry in line.split(",")
         if entry.strip()
     ]
-    names = {entry.strip('"') for entry in entries if entry.startswith('"')}
-    assert {entry for entry in entries if not entry.startswith('"')} == {
-        "RecentTargets.recordVariable"
+    named = {
+        "RecentTargets.recordVariable": _swift_value(
+            "Folders/RecentTargets.swift", "recordVariable"
+        ),
+        "offlineVariable": _swift_value("Runtime/ChildEnvironment.swift", "offlineVariable"),
     }
+    names = {json.loads(named.get(entry, entry)) for entry in entries}
+    assert OFFLINE_ENV in names
     assert "HOME" in names, f"ChildEnvironment.passedThrough read as {sorted(names)}"
     assert not names & STORAGE_OVERRIDES
     assert names >= LAUNCH_STORAGE_OVERRIDES

@@ -801,7 +801,7 @@
 .metabrowser-diff-host :is(.diff-markdown, .diff-structured) {
   container-type: inline-size;
   --diff-rendered-inset: max(
-    calc(var(--content-padding-x) + var(--diff-change-gutter-width)),
+    calc(min(var(--content-padding-x), 32px) + var(--diff-change-gutter-width)),
     calc((100cqi - var(--doc-measure)) / 2)
   );
   padding-block: 4px;

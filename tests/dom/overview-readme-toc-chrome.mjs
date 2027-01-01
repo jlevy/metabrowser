@@ -574,6 +574,127 @@ async function checkProfile(label, anchorPrefix) {
 
     await open(page, "/view/README.md");
     const file = await scrollTo(page, 600);
+    // Verify embedded KPress TOC active/hover colors match the host navigation column's
+    // --highlight-bg / --highlight-bar / --hover-bg in both light and dark themes (rather
+    // than falling back to KPress's default teal --kpress-doc-accent).
+    await page.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    });
+    const prevTheme = await page.evaluate(`({
+      theme: document.documentElement.getAttribute("data-theme"),
+      kpressTheme: document.documentElement.getAttribute("data-kpress-resolved-theme"),
+    })`);
+    try {
+      const themeResults = {};
+      for (const theme of ["light", "dark"]) {
+        await page.evaluate(`(async () => {
+          document.documentElement.setAttribute("data-theme", ${JSON.stringify(theme)});
+          document.documentElement.setAttribute("data-kpress-resolved-theme", ${JSON.stringify(theme)});
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        })()`);
+        const hoverTarget = await page.evaluate(`(() => {
+          const inactive = ${SHOWN}.host.querySelector(
+            '.kpress-toc ol a:not([data-active="true"]):not(.active)',
+          );
+          if (!inactive) return null;
+          const rect = inactive.getBoundingClientRect();
+          return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+        })()`);
+        if (hoverTarget) {
+          await page.send("Input.dispatchMouseEvent", {
+            type: "mouseMoved",
+            x: hoverTarget.x,
+            y: hoverTarget.y,
+          });
+          await page.evaluate(
+            `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`,
+          );
+        }
+        const colors = await page.evaluate(`(() => {
+          for (const anim of document.getAnimations()) {
+            if (Number.isFinite(anim.effect?.getComputedTiming().endTime)) {
+              anim.finish();
+            }
+          }
+          const { host } = ${SHOWN};
+          const activeToc = host.querySelector('.kpress-toc a[data-active="true"], .kpress-toc a.active');
+          const inactiveToc = host.querySelector('.kpress-toc ol a:not([data-active="true"]):not(.active)');
+          const selectedNav = document.querySelector('.tree-pane .tree-item.selected');
+          const navHost = document.querySelector('.tree-pane');
+          const resolveColor = (prop) => {
+            const probe = document.createElement("span");
+            probe.style.backgroundColor = "var(" + prop + ")";
+            navHost.append(probe);
+            const value = getComputedStyle(probe).backgroundColor;
+            probe.remove();
+            return value;
+          };
+          return {
+            activeToc: activeToc
+              ? {
+                  bg: getComputedStyle(activeToc).backgroundColor,
+                  bar: getComputedStyle(activeToc).borderLeftColor,
+                }
+              : null,
+            hoveredToc: inactiveToc ? getComputedStyle(inactiveToc).backgroundColor : null,
+            selectedNav: selectedNav
+              ? {
+                  bg: getComputedStyle(selectedNav).backgroundColor,
+                  bar: getComputedStyle(selectedNav).borderLeftColor,
+                }
+              : null,
+            tokens: {
+              highlightBg: resolveColor("--highlight-bg"),
+              highlightBar: resolveColor("--highlight-bar"),
+              hoverBg: resolveColor("--hover-bg"),
+            },
+          };
+        })()`);
+        if (hoverTarget) {
+          await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+        }
+        themeResults[theme] = colors;
+        check(
+          `${label} wide (${theme}): active TOC fill matches nav --highlight-bg`,
+          colors.activeToc != null &&
+            colors.selectedNav != null &&
+            colors.activeToc.bg === colors.selectedNav.bg &&
+            colors.activeToc.bg === colors.tokens.highlightBg,
+          colors,
+        );
+        check(
+          `${label} wide (${theme}): active TOC left bar matches nav --highlight-bar`,
+          colors.activeToc != null &&
+            colors.selectedNav != null &&
+            colors.activeToc.bar === colors.selectedNav.bar &&
+            colors.activeToc.bar === colors.tokens.highlightBar,
+          colors,
+        );
+        check(
+          `${label} wide (${theme}): hovered TOC fill matches --hover-bg and differs from active fill`,
+          colors.hoveredToc != null &&
+            colors.activeToc != null &&
+            colors.hoveredToc === colors.tokens.hoverBg &&
+            colors.hoveredToc !== colors.activeToc.bg,
+          colors,
+        );
+      }
+      check(
+        `${label} wide: TOC selection colors switch between light and dark themes`,
+        themeResults.light.activeToc?.bar !== themeResults.dark.activeToc?.bar &&
+          themeResults.light.activeToc?.bg !== themeResults.dark.activeToc?.bg,
+        themeResults,
+      );
+    } finally {
+      await page.evaluate(`(() => {
+        const prev = ${JSON.stringify(prevTheme)};
+        if (prev.theme === null) document.documentElement.removeAttribute("data-theme");
+        else document.documentElement.setAttribute("data-theme", prev.theme);
+        if (prev.kpressTheme === null) document.documentElement.removeAttribute("data-kpress-resolved-theme");
+        else document.documentElement.setAttribute("data-kpress-resolved-theme", prev.kpressTheme);
+      })()`);
+      await page.send("Emulation.setEmulatedMedia", { features: [] });
+    }
     const overview = await open(page, "/view/");
     check(
       `${label} wide: the README's prose is the file's`,

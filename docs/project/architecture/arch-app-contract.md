@@ -123,7 +123,7 @@ writes, and each such `[[line]]` names its test.
 | `AppContractTests` | The macOS workflow, on a change under `apps/macos` or to the golden | A builder in the app writes a command line the golden does not have; a reader in the app reads a recorded answer as anything but its scenario; the golden gains or loses a scenario the suite does not follow |
 | `check_app_contract.py`, the sources | `make lint-check`, in the lint job of every pull request, whatever it changes | A Swift source names a flag, a route, or a variable of `metab`’s or the interpreter’s that the declaration lacks; a file starts a process, decodes JSON, sends a request, or scripts a page and is not listed; a listed file reads a key by subscript or coding key that its entry lacks; the declaration names something the sources no longer do; the declared probe is not `MetabRequirement.requiredFlags` and `--version` |
 | `check_app_contract.py`, the goldens | The same | A declared command or route has no block; a block’s command line is not the declared argument list; a block holds a key or a line the declaration does not, or the words of text the app only shows; a declared value or line is shown nowhere; a copied value has no line in the copies golden; a `pinned_by` names no test, or a file that lacks its `holds`; the macOS workflow’s path filter does not name the golden |
-| `check_app_contract.py`, the changelog | The same | A branch changes the declared surface, a copied value among it, or the golden, and no changelog fragment says so; a fragment calls a change to the declared surface a fix; a patch release’s section holds a change to the contract |
+| `check_app_contract.py`, release versioning | `python -m devtools.check_app_contract check-release --version X.Y.Z`, `make release-check --version X.Y.Z`, and `devtools/release_plan.py validate-tag` | A patch release (`X.Y.Z` with `Z > 0`) changes the declared surface or a copied value since the previous `v*` tag, lacks prior tag history, or (in pre-tag `check-release` / `release-check`) changes `app-contract.txt` without `--allow-contract-fix` (`validate-tag` emits a workflow warning on golden-only patch deltas) |
 
 A problem that asks for a line in the declaration prints the line.
 
@@ -157,36 +157,37 @@ What no search here finds, so review declares it:
    `make golden-update`, and read the diff of the two goldens.
 4. Read the new scenario in `AppContractTests`, through the app’s own builder and
    reader.
-5. Name the change in a changelog fragment, as [Versioning](#versioning) says, and raise
-   `MetabRequirement.minimumRelease` if the app now needs the newer `metab`
-   ([the version floor](arch-macos-app.md#the-version-floor)).
+5. Raise `MetabRequirement.minimumRelease` if the app now needs the newer `metab`
+   ([the version floor](arch-macos-app.md#the-version-floor)), and note the contract
+   change in the pull request description so release prep highlights it in
+   `CHANGELOG.md`.
 
 ## Versioning
 
 [Choosing a Version](../../dev-publishing.md#choosing-a-version) holds the rule: a
 change to what the app reads from `metab` ships in a minor or major release, and a bug
 fix that keeps what the app reads may ship in a patch.
-Two checks hold a release to it, and a tool asks any `metab`.
+Direct comparison against the previous `v*` release tag holds every release to it, and a
+tool asks any `metab`.
 
-- **A change to the contract is named.** A branch whose declared surface or golden
-  differs from its merge base with `main` adds a changelog fragment with an entry that
-  starts `- **App contract:**`. The declared surface is what the app depends on:
-  commands, routes, keys, values, lines, variables, and each behavior, copied value, and
-  thing `metab` reads of the app, by what `metab` defines for it.
+- **A patch release holds no surface change.**
+  `python -m devtools.check_app_contract check-release --version X.Y.Z` and
+  `devtools/release_plan.py validate-tag` compare the declared surface at `HEAD` against
+  the previous `v*` tag.
+  The declared surface is what the app depends on: commands, routes, keys, values,
+  lines, variables, and each behavior, copied value, and thing `metab` reads of the app,
+  by what `metab` defines for it.
   It is compared by those values, and not by a note, the test that pins an entry, the
   order entries are written in, the app’s label for a copy, or the module a definition
   lives in: a constant that moves with its value is the same contract.
   A copied value that changes, such as the number of ports a walk tries, is a different
-  surface, so it is named and cannot ship as a patch.
-  When only the golden differs, `metab` answers the same surface differently; if the old
-  answer was a bug, the entry may start `- **App contract fix:**`, which is the fix that
-  keeps what the app reads.
-  A reworded message is neither, and changes no golden.
-  The author knows which it is, and the release reads it later.
-- **A patch release holds no change.** A section of `CHANGELOG.md` headed `X.Y.Z` with
-  `Z` above zero may hold `App contract fix` entries and no `App contract` entry.
-  The pull request that prepares a release adds that heading, so choosing a patch
-  version for a release that changes the contract fails its `make lint-check`.
+  surface, so a patch release (`Z > 0`) fails closed and must ship as `X.(Y+1).0` or a
+  major release.
+- **A golden-only delta on a patch is flagged.** When `declared_surface` is unchanged
+  since the previous `v*` tag and only `tests/golden/app-contract.txt` changed,
+  `check-release` fails unless `--allow-contract-fix` confirms the change is a bug fix
+  that preserves what the app reads.
+  A reworded message changes neither.
 - **Any `metab` can be asked.**
   `python -m devtools.check_app_contract accepts /path/to/metab` probes each command the
   app runs (`--version` for root probes, `--help` for subcommands).

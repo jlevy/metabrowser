@@ -95,7 +95,7 @@ def _cache_clean(
     fonts_only: bool = typer.Option(
         False,
         "--fonts",
-        help="Select only the local font cache (`fonts/`).",
+        help="Select downloaded font binaries and keep editable fontsets.",
     ),
     apply: bool = typer.Option(
         False,

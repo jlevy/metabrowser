@@ -31,8 +31,8 @@ import SwiftUI
         discover(setup)
     }
 
-    /// Refresh: discovers the plugins again, as a new server would now.
-    func refresh() {
+    /// Refresh always uses the setup the latest runtime search accepted.
+    func refresh(_ setup: RuntimeSetup?) {
         discover(setup)
     }
 
@@ -62,18 +62,20 @@ import SwiftUI
 struct PluginsView: View {
     let runtime: RuntimeModel
     let model: PluginListModel
+    let refresh: () -> Void
     let openBuiltinPlugins: (URL) -> Void
+    var openSetup: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let setup = runtime.setup {
-                Text("The plugins a new server discovers with metab \(setup.runtime.version).")
-                    .font(SettingsTypography.small).foregroundStyle(.secondary)
+                Text("Plugins for metab \(setup.runtime.version). \(RuntimeModel.refreshAdvice)")
+                    .font(SettingsTypography.body).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let directory = builtinPluginsDirectory {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text("Plugins folder").font(SettingsTypography.small).foregroundStyle(.secondary)
-                        PathText(path: PathText.displayPath(directory), font: SettingsTypography.smallNSFont)
+                        Text("Plugins folder").font(SettingsTypography.body).foregroundStyle(.secondary)
+                        PathText(path: PathText.displayPath(directory), font: SettingsTypography.bodyNSFont)
                     }
                 }
                 ScrollView(.vertical) { list }
@@ -82,19 +84,20 @@ struct PluginsView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
                 HStack {
-                    Button("Refresh") { model.refresh() }.disabled(model.isDiscovering)
+                    Button("Refresh", action: refresh).disabled(runtime.isSearching || model.isDiscovering)
                     Button("Open Built-in Plugins Folder") {
                         if let directory = builtinPluginsDirectory { openBuiltinPlugins(directory) }
                     }
                     .disabled(builtinPluginsDirectory == nil)
                     if case .inventory(let inventory) = model.answer {
-                        Text(Self.count(inventory)).font(SettingsTypography.small).foregroundStyle(.secondary)
+                        Text(Self.count(inventory)).font(SettingsTypography.body).foregroundStyle(.secondary)
                     }
                 }
             } else {
-                Text("No metab is selected, so no plugins are listed. Settings > Setup finds or chooses one.")
+                Text("No metab is selected, so no plugins are listed.")
                     .font(SettingsTypography.body).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                NativePushButton(title: "Open CLI Setup", action: openSetup)
             }
         }
         .textSelection(.enabled)
@@ -130,9 +133,14 @@ struct PluginsView: View {
                     }
                     if !inventory.errors.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Discovery problems").bold()
+                            Label {
+                                Text("Discovery problems").bold()
+                            } icon: {
+                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                            }
                             ForEach(Array(inventory.errors.enumerated()), id: \.offset) { _, error in
-                                Text(error).foregroundStyle(.orange)
+                                Text(error)
+                                    .font(SettingsTypography.body)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -169,7 +177,7 @@ private struct PluginRow: View {
                     .foregroundStyle(plugin.isEnabled ? .primary : .secondary)
                 if !plugin.isEnabled {
                     Text("Disabled")
-                        .font(SettingsTypography.small)
+                        .font(SettingsTypography.body)
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1)
@@ -179,23 +187,23 @@ private struct PluginRow: View {
                 }
             }
             Text("\(plugin.name) · \(plugin.version) · \(plugin.source)")
-                .font(SettingsTypography.small).foregroundStyle(.secondary)
+                .font(SettingsTypography.body).foregroundStyle(.secondary)
             if let requires = plugin.requires, !requires.isEmpty {
                 Text("Requires \(requires.joined(separator: ", "))")
-                    .font(SettingsTypography.small).foregroundStyle(.secondary)
+                    .font(SettingsTypography.body).foregroundStyle(.secondary)
             }
             if !plugin.isEnabled, let summary = plugin.availabilitySummary, !summary.isEmpty {
                 Text(summary)
-                    .font(SettingsTypography.small).foregroundStyle(.secondary)
+                    .font(SettingsTypography.body).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !plugin.isEnabled, let remedy = plugin.remedy {
                 Text(remedy.text)
-                    .font(SettingsTypography.small)
+                    .font(SettingsTypography.body)
                     .fixedSize(horizontal: false, vertical: true)
                 if let command = remedy.command {
                     HStack(alignment: .top) {
-                        Text(command).font(SettingsTypography.smallMonospaced)
+                        Text(command).font(SettingsTypography.monospaced)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer()
                         Button("Copy Fix") { CheckSetupView.copy(command) }

@@ -2,16 +2,11 @@ from __future__ import annotations
 
 import re
 
-import pytest
-
-from devtools.changelog import FRAGMENTS, NATIVE_FRAGMENTS
 from devtools.public_hygiene import (
-    COMMON_DOC_FOOTER,
     ROOT,
     _git_ignored,
     _text_files,
     _walk_candidate_files,
-    find_documentation_findings,
     find_hygiene_findings,
 )
 from tests.required_tools import needs_git
@@ -145,36 +140,6 @@ def test_generated_tbd_content_is_not_scanned() -> None:
     assert all(not path.is_relative_to(tbd_workspaces) for path in text_files)
     assert all(not path.is_relative_to(vendor) for path in text_files)
     assert all(not path.is_relative_to(vendor) for path in _walk_candidate_files())
-
-
-def test_project_markdown_requires_common_document_footer() -> None:
-    project_doc = ROOT / "docs" / "example.md"
-
-    assert find_documentation_findings(project_doc, "# Example\n") == [
-        "docs/example.md: missing common-doc-guidelines footer"
-    ]
-    assert find_documentation_findings(project_doc, COMMON_DOC_FOOTER) == []
-    assert find_documentation_findings(ROOT / "src" / "example.py", "") == []
-
-
-def test_generated_skills_and_rendering_fixtures_are_footer_exempt() -> None:
-    generated_skill = ROOT / ".agents" / "skills" / "tbd" / "SKILL.md"
-    rendering_fixture = ROOT / "tests" / "manual-fixtures" / "overview.md"
-
-    assert find_documentation_findings(generated_skill, "") == []
-    assert find_documentation_findings(rendering_fixture, "") == []
-
-
-@pytest.mark.parametrize("queue", [FRAGMENTS, NATIVE_FRAGMENTS])
-def test_changelog_fragments_are_footer_exempt_but_their_readme_is_not(queue: str) -> None:
-    """The release document carries the footer for a fragment's bullets."""
-
-    fragments = ROOT / queue
-
-    assert find_documentation_findings(fragments / "mb-abcd.md", "- A change.\n") == []
-    assert find_documentation_findings(fragments / "README.md", "# Fragments\n") == [
-        f"{queue}/README.md: missing common-doc-guidelines footer"
-    ]
 
 
 @needs_git

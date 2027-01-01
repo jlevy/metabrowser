@@ -300,10 +300,9 @@ try {
     deviceScaleFactor: 1,
     mobile: false,
   });
-  await waitFor(`window.innerWidth === 375`);
-  await togglePane();
+  // Narrow windows hide the tree automatically. The key below must reopen it.
   await waitFor(
-    `document.querySelector(".container").hasAttribute("data-nav-collapsed") && document.querySelector(".github-pull-guide-step:not(.github-pull-guide-incoming) .github-pull-guide-row").getBoundingClientRect().width > 250`,
+    `window.innerWidth === 375 && document.querySelector(".container").hasAttribute("data-nav-collapsed") && document.querySelector(".github-pull-guide-step:not(.github-pull-guide-incoming) .github-pull-guide-row").getBoundingClientRect().width > 250`,
   );
   measure("a phone's width", await evaluate(ROWS));
   check("at a phone's width nothing runs past the page", await evaluate(PAGE_FITS));

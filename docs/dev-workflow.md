@@ -106,11 +106,12 @@ The quality, test, audit, and build targets depend on a file-backed environment 
 Python or npm lockfile changes or `node_modules` is absent, and Make keeps the stages
 ordered under parallel jobs.
 Run `make install` to force a fresh install unconditionally.
-`make lint` applies the ordinary auto-fixes and then runs the repository’s own checks
-(public hygiene, file-type colors, tooltips, supply chain, CI workflow coverage,
-artifact contracts, parity, the macOS app’s contract, goldens, and changelog fragments);
-`make lint-check` runs the same checks without changing files, plus the startup-script
-budget and a Flowmark check.
+`make lint` applies auto-fixes, runs the shared concurrent repository invariant suite
+(`devtools.lint --repo-checks`: parity, doc discipline, public hygiene, startup-script
+checks, plugin deps, tooltips, goldens, artifact contracts, icon catalog, macOS app
+contract, file-type colors, CI workflow coverage, and supply chain), and formats
+Markdown with Flowmark; `make lint-check` runs the exact same checks read-only with a
+Flowmark `--check`.
 
 ### Keeping an Active Preview Current
 
@@ -266,7 +267,7 @@ Set the same preparation for both builds in a code comparison.
 Use `--cache-seed DIR` for cases that need previously fetched data, such as a cached PR
 record. Each server gets its own copy of that cache before its startup clock starts.
 Use a snapshot from an isolated preparation run and keep it fixed across the series.
-CLI `--api` golden transcripts provide the semantic contract.
+CLI `metab api` golden transcripts provide the semantic contract.
 Their timings do not include this HTTP path.
 Use the browser transition scenario for paint and visual continuity.
 
@@ -624,7 +625,7 @@ that identity changes, and do not add a second reader for the previous one.
 **Plugins are upgraded, not accommodated.** `PLUGIN_SDK_VERSION` in
 `plugin_loader/manifest.py` is the contract the host provides; a manifest declaring
 anything else is refused at load with a message naming the required version, and
-`metab --doctor` reports it.
+`metab doctor` reports it.
 A manifest that omits `sdk_version` resolves to `_IMPLICIT_PLUGIN_SDK_VERSION`, the
 original SDK, a pinned meaning backed by known installed plugins and never the moving
 host version. An external plugin updates and declares the new version; the host ships no
@@ -812,8 +813,7 @@ Three conventions apply to every document:
 - **Describe the present.** Write what is, not what it replaced; Git holds the history.
   Planned work is labeled as planned and links its plan.
 - **No tracker IDs in user guides.** Bead IDs and branch names change state without the
-  document changing, so they belong in specs, records, `TODO.md`, and architecture
-  status lines.
+  document changing, so they belong in specs, records, and architecture status lines.
 
 ### Agent Skills
 
@@ -849,7 +849,8 @@ Name the file for the reader’s job.
 [Metabrowser System Design](metabrowser-system-design.md) owns product-wide rationale.
 [Metabrowser Technical Architecture](metabrowser-architecture.md) owns the
 implementation map. Dated plans use `plan-YYYY-MM-DD-*.md`; the
-[project index](project/README.md) lists plans, research, and reviews.
+[project index](project/README.md) indexes architecture documents, current QA
+checklists, and the directories for plans, research, and reviews.
 
 Released agent skills link to [`installation.md`](installation.md),
 [`command-line.md`](command-line.md),
@@ -879,8 +880,10 @@ Architecture documents are reference material, so their layout is a convention, 
 ### Public Hygiene
 
 `devtools/public_hygiene.py` rejects references to private trees, personal absolute
-paths, and other non-public residue, and checks the footer; `make lint-check` runs it on
-every change. Run it directly only when changing repository visibility:
+paths, and other non-public residue; `make lint-check` runs it on every change, while
+`tests/test_docs_discipline.py` enforces the shared `common-doc-guidelines.md` footer on
+durable guides and architecture documents.
+Run public hygiene directly when changing repository visibility:
 
 ```shell
 uv --config-file uv.toml run --frozen python -m devtools.public_hygiene
@@ -964,8 +967,8 @@ The Lefthook pre-push gate (`devtools/pre_push.py`) inspects the union of pushed
 changes and uncommitted working-tree changes, so another session’s dirty file can
 escalate or block a push, and a tree that verifies green can still push a commit that
 fails CI. For non-`main` branches, documentation-only changes run a fast docs gate
-(Flowmark, codespell, public hygiene, changelog checks, conditional architecture, demo,
-and supply-chain checks, and the documentation pytest modules), while code changes run
+(Flowmark, codespell, public hygiene, conditional architecture, demo, and supply-chain
+checks, and the documentation pytest modules), while code changes run
 `make lint-check test-parallel test-serial test-goldens` (leaving the serial Chrome tier
 to CI’s sharded Chrome jobs and explicit `make verify` or `make test-chrome`). Pushes to
 `main`, non-branch refs, and ambiguous diffs fail closed to `make lint-check test`.
@@ -990,10 +993,12 @@ Experiment and campaign files follow the
 ## Pull Requests
 
 [Git](../AGENTS.md#git) in `AGENTS.md` lists the handoff steps and the rule against
-stopping on red CI. Start from current `main` on a focused branch, add the failing test
-before a regression fix where practical, keep implementation, documentation, and
-public-hygiene changes together when they describe one contract, and review the wheel
-contents as well as the diff for unintended files or private residue.
+stopping on red CI. Start from current `main` on a focused branch, size each pull
+request as a complete review unit (use formal `gh stack` stacks only when dependent
+layers each have their own acceptance boundary), add the failing test before a
+regression fix where practical, keep implementation, documentation, and public-hygiene
+changes together when they describe one contract, and review the wheel contents as well
+as the diff for unintended files or private residue.
 
 **Recovering failing, cancelled, or conflicting CI.** When a pull request or stack you
 own has a failing check, a cancelled run, or a conflict against `main`:
@@ -1007,14 +1012,10 @@ own has a failing check, a cancelled run, or a conflict against `main`:
   `gh stack sync` or `gh stack rebase --upstack` so every upper layer picks up the fix,
   push, and watch `ci-ok` to green across every layer.
 
-**Changelog entries are fragments.** Put user-visible changes in the
-[CLI queue](../changelog.d/README.md) or
-[native app queue](../apps/macos/changelog.d/README.md) according to the build that
-ships them. Separate files avoid merge conflicts between pull requests.
-Each release assembles its own entries.
-`make lint-check` validates both queues and checks the CLI Unreleased section against
-`origin/main`. [Release Notes](dev-publishing.md#release-notes) describes both
-histories.
+**Release notes are written at release time.** Do not edit `CHANGELOG.md` on feature or
+fix pull requests. Release notes for both build products are drafted once during release
+preparation from Git history, shipped diffs, and referenced beads; see
+[Release Notes](dev-publishing.md#release-notes).
 
 **A reference pull request can read as merged.** GitHub marks a pull request merged, and
 deletes its branch, as soon as its head commit is reachable from `main`. A reference

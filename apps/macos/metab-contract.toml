@@ -13,8 +13,8 @@
 #   app's Swift sources and with the golden, in both directions.
 #
 # A change to what this file declares, to the golden, or to a value the app copies is a
-# change to the contract, which ships in a minor or major release of `metab` and is named
-# in the changelog (the architecture document's "Versioning").
+# change to the contract, which ships in a minor or major release of `metab` (verified
+# against the previous release tag; see the architecture document's "Versioning").
 # `python -m devtools.check_app_contract report` prints the inventory.
 
 # ── Commands ────────────────────────────────────────────────────────────────────────────
@@ -212,9 +212,9 @@ note = "Settings > Check Setup, which Help > Check Setup… opens: one row of th
 
 [[command]]
 id = "font-pull-all"
-argv = ["font", "pull", "--all"]
+argv = ["font", "pull", "--all", "--builtins-only"]
 source = "Sources/ShellCore/Setup/FontWarmup.swift"
-note = "Warms the local font cache asynchronously once a runtime is adopted so Clean and Noto render offline from local blobs. Only the exit status is observed; offline or older-runtime failures are silent."
+note = "Warms unmodified bundled fontsets in the background when online and outside Low Data Mode. Only the exit status is observed. Manual offline mode disables the command."
 
 [[command]]
 id = "acquire"
@@ -222,6 +222,22 @@ argv = ["fetch", "{url}"]
 source = "Sources/ShellCore/Folders/GitHubFailure.swift"
 app_runs = false
 because = "The app never runs it: it is the command the status view tells a person to try in Terminal when a clone failed on the network."
+output = "shown"
+
+[[command]]
+id = "help"
+argv = ["--help"]
+source = "Sources/ShellCore/Setup/SetupGuide.swift"
+app_runs = false
+because = "The app never runs it: Settings > CLI Setup's agent instructions tell a coding agent to run `metab --help` for full CLI usage."
+output = "shown"
+
+[[command]]
+id = "open-with-destination"
+argv = ["open", "{target}", "--open-in", "browser", "--dry-run"]
+source = "Sources/ShellCore/Setup/SetupGuide.swift"
+app_runs = false
+because = "The app never runs it: Settings > CLI Setup's agent instructions tell a coding agent that `metab open` accepts `--open-in auto|app|browser` to target the native app or a browser."
 output = "shown"
 
 # ── Routes ──────────────────────────────────────────────────────────────────────────────
@@ -360,6 +376,13 @@ source = "Sources/ShellCore/Runtime/ChildEnvironment.swift"
 golden = "cli-api-event-log.tryscript.md"
 metab = "src/metabrowser/home.py"
 note = "Not set by the app: passed through from the app's own environment, with XDG_STATE_HOME, so a server it starts writes its event log (metabrowser.event_log) where a terminal's would."
+
+[[env]]
+name = "METABROWSER_OFFLINE"
+source = "Sources/ShellCore/Runtime/ChildEnvironment.swift"
+metab = "src/metabrowser/connectivity.py"
+golden = "cli-api-connectivity.tryscript.md"
+note = "An app launched in manual offline mode passes the setting to every child and skips automatic font downloads."
 
 [[env]]
 name = "METABROWSER_EVENT_LOG"

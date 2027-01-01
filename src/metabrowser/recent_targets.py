@@ -64,9 +64,10 @@ read and written only through :mod:`metabrowser.home`'s owner-only helpers.
 - *A folder that is gone* stays listed. Nothing here looks at a listed path: on macOS a
   look can raise a privacy prompt, and on a dead network volume it can hang. A shell
   forgets the entry when the user tries to open it.
-- *Two writers at once* each hold an exclusive ``flock`` on the lock file across their
-  read, change, and atomic rename, so neither loses the other's entry. A reader takes
-  no lock: a rename shows it the old file or the new.
+- *Two writers at once* each hold an exclusive :class:`~metabrowser.dir_lock.DirLock`
+  across their read, change, and lock-free atomic rename, so neither loses the other's
+  entry and ``~/.config/metabrowser/`` works cleanly even on NFS ``$HOME`` with zero
+  ``flock`` calls. A reader takes no lock: a rename shows it the old file or the new.
 
 **Who records.** The list holds what a person opened, so a serve records its root only
 when someone opened it to read (:func:`serve_records`): when :data:`RECORD_ENV` is ``1``,
@@ -88,12 +89,10 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
-import errno
 import logging
 import os
 import re
 import sys
-import time
 import unicodedata
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
@@ -103,6 +102,7 @@ from typing import Any, Final, Literal, TextIO, cast
 
 import yaml
 
+from metabrowser.dir_lock import DirLock, DirLockTimeoutError
 from metabrowser.home import (
     PrivateFileTooLargeError,
     PrivateStorageError,
@@ -110,15 +110,9 @@ from metabrowser.home import (
     StorageDirectoryError,
     configuration_directory,
     ensure_storage_root,
-    open_private_file,
     read_private_file_bounded,
     write_private_file_atomic,
 )
-
-try:
-    import fcntl
-except ImportError:  # Windows: the owner-only helpers refuse first, as unverifiable.
-    fcntl = None
 
 log = logging.getLogger(__name__)
 
@@ -136,7 +130,7 @@ RECORD_ENV: Final = "METABROWSER_RECORD_RECENT"
 _OFF: Final = frozenset({"0", "false", "no", "off"})
 _ON: Final = frozenset({"1", "true", "yes", "on"})
 STORE_FILE: Final = "recent-targets.yml"
-LOCK_FILE: Final = "recent-targets.lock"
+LOCK_DIR: Final = ".recent-targets.lock"
 # The format this release writes: ``mf`` for a Metabrowser format, then its number, so
 # the string says what it is wherever it turns up. A new field on an entry keeps the
 # string, since every reader keeps a field it does not know (`RecentTarget.extra`); a new
@@ -185,12 +179,7 @@ MAX_STORE_BYTES: Final = 512 * 1024
 # recorded once at the same moment held the lock a median 11 ms (p95 152 ms, slowest
 # 503 ms), and the longest any of them waited, over 10 such bursts, was 1.3 s.
 LOCK_WAIT_S: Final = 2.0
-_LOCK_RETRY_FIRST_S: Final = 0.005
-_LOCK_RETRY_MAX_S: Final = 0.1
-# A file system with no ``flock``, as some network mounts are.
-_UNSUPPORTED_LOCK_ERRNOS: Final = frozenset(
-    {errno.ENOLCK, errno.EOPNOTSUPP, errno.ENOTSUP, errno.EINVAL, errno.ENOSYS}
-)
+LOCK_ORPHAN_GRACE_S: Final = 0.5
 
 type TargetMode = Literal["folder", "mirror"]
 MODES: Final[tuple[TargetMode, ...]] = ("folder", "mirror")
@@ -577,41 +566,27 @@ def _serialize(targets: list[RecentTarget]) -> bytes:
 
 @contextlib.contextmanager
 def _writing(home: Path) -> Generator[None]:
-    """Hold the list's writer lock, waiting at most :data:`LOCK_WAIT_S` for another's.
+    """Hold the list's writer ``DirLock``, waiting at most :data:`LOCK_WAIT_S` for another's.
 
-    The lock file is opened read-only, which is enough for ``flock`` and lets a lock
-    file that became shared be tightened rather than refused. Closing the descriptor
-    releases the lock, and so does the kernel when a holder dies.
+    Uses atomic ``mkdir`` + ``owner.json`` (:class:`~metabrowser.dir_lock.DirLock`)
+    instead of ``flock`` so ``~/.config/metabrowser/`` works safely when ``$HOME`` is on
+    NFS. Dead holders on the same host are reclaimed immediately via ``ESRCH`` /
+    ``pid_start``; cross-host holders expire via heartbeat.
     """
 
-    if fcntl is None:
-        raise RecentTargetsError("this platform has no file locks for the recent targets list")
-    fd = open_private_file(home, LOCK_FILE, os.O_RDONLY | os.O_CREAT)
     try:
-        deadline = time.monotonic() + LOCK_WAIT_S
-        delay = _LOCK_RETRY_FIRST_S
-        while True:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError as error:
-                if time.monotonic() >= deadline:
-                    raise RecentTargetsError(
-                        "another Metabrowser process has held the recent targets list "
-                        f"for {LOCK_WAIT_S:g} seconds"
-                    ) from error
-                time.sleep(delay)
-                delay = min(delay * 2, _LOCK_RETRY_MAX_S)
-            except OSError as error:
-                if error.errno in _UNSUPPORTED_LOCK_ERRNOS:
-                    raise RecentTargetsError(
-                        "the configuration directory's file system has no file locks, "
-                        "which the recent targets list needs"
-                    ) from error
-                raise
-        yield
-    finally:
-        os.close(fd)
+        with DirLock(
+            home,
+            LOCK_DIR,
+            timeout_s=LOCK_WAIT_S,
+            orphan_grace_s=LOCK_ORPHAN_GRACE_S,
+        ):
+            yield
+    except DirLockTimeoutError as error:
+        raise RecentTargetsError(
+            "another Metabrowser process has held the recent targets list "
+            f"for {LOCK_WAIT_S:g} seconds"
+        ) from error
 
 
 type _Change = Callable[[tuple[RecentTarget, ...]], tuple[RecentTarget, ...] | None]
@@ -640,7 +615,9 @@ def _change(directory: Path | None, change: _Change) -> tuple[RecentTarget, ...]
             if after is None and damaged:
                 after = ()  # nothing to change, but the damaged file is still replaced
             if after is not None:
-                write_private_file_atomic(home, STORE_FILE, _serialize(list(after)))
+                write_private_file_atomic(
+                    home, STORE_FILE, _serialize(list(after)), lock_temporaries=False
+                )
             return before
     except PrivateStorageError as error:
         raise RecentTargetsError(str(error)) from error
@@ -798,7 +775,7 @@ def record_quietly(
 __all__ = [
     "FORMAT",
     "FORMAT_HISTORY",
-    "LOCK_FILE",
+    "LOCK_DIR",
     "LOCK_WAIT_S",
     "MAX_RECENT_TARGETS",
     "MAX_ROOT_BYTES",

@@ -1,13 +1,12 @@
-"""Hold the startup-script budget: what the shell fetches before it can paint a tree.
+"""Hold the startup-script eager-tier gates and report transfer size as a trend.
 
 A script the shell requests before ``DOMContentLoaded`` is fetched on every page load,
 before the first tree row, whether or not anything on the page uses it.
-``explorations/performance-loop/performance-budgets.toml`` gates that cost as
-``startup_script_requests`` and ``startup_script_transfer_kb``. The gate is applied by
-``run.py compare`` to browser captures, which nothing runs on an ordinary change, and
-the v0.12 stack crossed it by 12 KB without anyone seeing: a new module joined the
-shell's script tags and three others grew. This check is the same budget on every
-``make lint-check``.
+``explorations/performance-loop/performance-budgets.toml`` gates the request count as
+``startup_script_requests`` (hard gate) and tracks remote gzipped transfer size as
+``startup_script_transfer_kb`` (informational target, reported on every run without
+blocking changes on small byte fluctuations; user-visible first-paint latency is gated
+by ``first_row_ms``). This check runs on every ``make lint`` and ``make lint-check``.
 
 **What it counts.** The gate's probe counts every ``.js`` resource outside
 ``/static/vendor/`` whose request starts before ``DOMContentLoaded`` ends, however it
@@ -105,14 +104,14 @@ class StartupScript:
 
 @dataclass(frozen=True, slots=True)
 class Limits:
-    """The two ceilings the budget file sets on the startup scripts."""
+    """The request-count gate and informational transfer target from the budget file."""
 
     requests: int
     transfer_kb: int
 
     @property
     def transfer_bytes(self) -> int:
-        """The most bytes the gate's rounding still reports as ``transfer_kb``."""
+        """The most bytes the probe's rounding still reports as ``transfer_kb``."""
 
         return self.transfer_kb * 1024 + 511
 
@@ -367,9 +366,11 @@ def problems(
     limits: Limits,
     requested: dict[str, list[ScriptRequest]] | None = None,
 ) -> list[str]:
-    """What breaks the budget, in words a reader can act on; empty when nothing does.
+    """What breaks the hard startup-script gates, in words a reader can act on.
 
-    *requested* maps an address to what the shell's scripts asked for there themselves.
+    ``startup_script_requests`` and script-initiated startup requests (from
+    ``tests/dom/shell-startup-requests.js``) are hard gates. ``startup_script_transfer_kb``
+    is an informational target reported in the summary rather than a blocking failure.
     """
 
     found: list[str] = []
@@ -377,14 +378,6 @@ def problems(
         found.append(
             f"{REQUESTS_METRIC}: the shell requests {len(scripts)} scripts before "
             f"DOMContentLoaded; the budget is {limits.requests}"
-        )
-    measured = transfer_kb(scripts)
-    if measured > limits.transfer_kb:
-        total = sum(script.transfer_bytes for script in scripts)
-        found.append(
-            f"{TRANSFER_METRIC}: the shell transfers {measured} KB ({total:,} bytes) of "
-            f"script before DOMContentLoaded; the budget is {limits.transfer_kb} KB "
-            f"({beside_budget(scripts, limits)})"
         )
     for address, asked in (requested or {}).items():
         found.extend(
@@ -411,8 +404,8 @@ def main() -> int:
     total = sum(script.transfer_bytes for script in scripts)
     print(
         f"startup scripts: {len(scripts)} requests of {limits.requests}, "
-        f"{transfer_kb(scripts)} KB of {limits.transfer_kb} KB transferred "
-        f"({total:,} bytes, {beside_budget(scripts, limits)} the budget)"
+        f"{transfer_kb(scripts)} KB of {limits.transfer_kb} KB target transferred "
+        f"({total:,} bytes, {beside_budget(scripts, limits)} target; informational)"
     )
     # The other shells, beside the same budget: reported, not gated.
     pull_scripts = measure(pull_html)

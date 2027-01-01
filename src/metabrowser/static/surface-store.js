@@ -1685,9 +1685,6 @@
       if (options.mode === "304") {
         resumed.validator.revalidateFile = false;
       }
-      if (options.preferredViewId && options.preferredViewId !== resumed.activeViewId) {
-        options.showTab(options.preferredViewId);
-      }
       options.onAfterResume?.();
       return true;
     }

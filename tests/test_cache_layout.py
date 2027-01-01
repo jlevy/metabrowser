@@ -243,7 +243,7 @@ _RECENT_TARGET_ENTRY = re.compile(
         (
             "",
             re.escape(recent_targets.STORE_FILE),
-            re.escape(recent_targets.LOCK_FILE),
+            re.escape(recent_targets.LOCK_DIR),
             rf"\.{re.escape(recent_targets.STORE_FILE)}\.[0-9a-f]{{16}}\.tmp",
         )
     )
@@ -339,9 +339,8 @@ def test_local_browsing_in_process_never_calls_the_application_cache(
         ("folder", recent_targets.recorded_path(root))
     ]
     assert recent_targets.read(config).targets == recorded
-    # And it wrote nothing else there: no `config.yml`, and no temporary file left behind.
+    # And it wrote nothing else there: no `config.yml`, no lingering lock dir, and no temporary file.
     assert sorted(entry.name for entry in config.iterdir()) == [
-        recent_targets.LOCK_FILE,
         recent_targets.STORE_FILE,
     ]
 
@@ -1222,14 +1221,31 @@ def test_ensure_home_retries_cachedir_tag_file_exists_and_refuses_symlink_in_win
     write_calls = 0
 
     def race_valid_write(
-        target_home: Path, relative_path: str, data: bytes, *, replace: bool = True
+        target_home: Path,
+        relative_path: str,
+        data: bytes,
+        *,
+        replace: bool = True,
+        lock_temporaries: bool = True,
     ) -> None:
         nonlocal write_calls
         write_calls += 1
         if relative_path == home_module.CACHEDIR_TAG_PATH and not replace and write_calls == 1:
-            real_write(target_home, relative_path, CACHEDIR_TAG_CONTENT, replace=False)
+            real_write(
+                target_home,
+                relative_path,
+                CACHEDIR_TAG_CONTENT,
+                replace=False,
+                lock_temporaries=lock_temporaries,
+            )
             raise FileExistsError("created concurrently")
-        real_write(target_home, relative_path, data, replace=replace)
+        real_write(
+            target_home,
+            relative_path,
+            data,
+            replace=replace,
+            lock_temporaries=lock_temporaries,
+        )
 
     monkeypatch.setattr(home_module, "write_private_file_atomic", race_valid_write)
     assert ensure_home(race_home) == race_home / home_module.CACHE_DIRECTORY
@@ -1243,14 +1259,25 @@ def test_ensure_home_retries_cachedir_tag_file_exists_and_refuses_symlink_in_win
     sym_calls = 0
 
     def race_symlink_write(
-        target_home: Path, relative_path: str, data: bytes, *, replace: bool = True
+        target_home: Path,
+        relative_path: str,
+        data: bytes,
+        *,
+        replace: bool = True,
+        lock_temporaries: bool = True,
     ) -> None:
         nonlocal sym_calls
         sym_calls += 1
         if relative_path == home_module.CACHEDIR_TAG_PATH and not replace and sym_calls == 1:
             os.symlink(decoy, target_home / relative_path)
             raise FileExistsError("symlink planted concurrently")
-        real_write(target_home, relative_path, data, replace=replace)
+        real_write(
+            target_home,
+            relative_path,
+            data,
+            replace=replace,
+            lock_temporaries=lock_temporaries,
+        )
 
     monkeypatch.setattr(home_module, "write_private_file_atomic", race_symlink_write)
     with pytest.raises(PrivateStorageError) as exc_info:

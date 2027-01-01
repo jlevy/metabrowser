@@ -64,6 +64,7 @@ WORKFLOWS: Final = Path(".github") / "workflows"
 ACTIONS: Final = Path(".github") / "actions"
 CI: Final = WORKFLOWS / "ci.yml"
 NIGHTLY: Final = WORKFLOWS / "nightly.yml"
+PUBLISH: Final = WORKFLOWS / "publish.yml"
 RELEASE_GATE: Final = WORKFLOWS / "_release-gate.yml"
 
 TIER_TARGETS: Final = ("test-parallel", "test-serial", "test-chrome", "test-goldens")
@@ -580,7 +581,7 @@ def check_nightly(nightly: Json, ci: Json, expected: list[str] | None = None) ->
     for job_name, target in (
         ("admitted-git", "test-admitted-git"),
         ("macos-tier", "test-macos"),
-        ("live-github", "test-live-github"),
+        ("live-github", "test-live-github-installation"),
     ):
         job = found.get(job_name)
         if job is None:
@@ -744,6 +745,85 @@ def check_macos_webkit_stylesheet_triggers(root: Path) -> list[str]:
     return errors
 
 
+def check_macos_app(workflow: Json) -> list[str]:
+    """Validate ``macos-app.yml``: plan job depth, mode routing, limits, and cache-free dispatches."""
+
+    errors: list[str] = []
+    found = jobs(workflow)
+    for job_name, job in sorted(found.items()):
+        where = f"macos-app.yml job {job_name}"
+        if matrix(job) and _mapping(job.get("strategy")).get("fail-fast") is not False:
+            errors.append(f"{where} must set fail-fast: false")
+        limit = job.get("timeout-minutes")
+        if not isinstance(limit, int) or isinstance(limit, bool):
+            errors.append(f"{where} must set timeout-minutes to a number of minutes")
+        if "continue-on-error" in job or any("continue-on-error" in step for step in steps(job)):
+            errors.append(f"{where} must not set continue-on-error")
+    plan = found.get(PLAN_JOB)
+    if plan is None:
+        errors.append("macos-app.yml has no plan job")
+    else:
+        checkouts = [
+            step
+            for step in steps(plan)
+            if str(step.get("uses", "")).startswith("actions/checkout@")
+        ]
+        if not checkouts or any(
+            _mapping(step.get("with")).get("fetch-depth") != 0 for step in checkouts
+        ):
+            errors.append("macos-app.yml plan job must check out with fetch-depth: 0")
+        if not any(
+            isinstance(step.get("run"), str)
+            and str(step["run"]).strip() == "python3 -m devtools.ci_gate macos-plan"
+            for step in steps(plan)
+        ):
+            errors.append(
+                "macos-app.yml plan job must run `python3 -m devtools.ci_gate macos-plan`"
+            )
+        if _mapping(plan.get("outputs")).get("mode") != "${{ steps.decide.outputs.mode }}":
+            errors.append("macos-app.yml plan job must export mode from steps.decide.outputs.mode")
+
+    for name, expected_if in (
+        ("scripts", "needs.plan.outputs.mode == 'scripts-only'"),
+        ("app", "needs.plan.outputs.mode == 'full'"),
+    ):
+        job = found.get(name)
+        if job is None:
+            errors.append(f"macos-app.yml has no {name} job")
+            continue
+        if PLAN_JOB not in _needs(job) or job.get("if") != expected_if:
+            errors.append(f"macos-app.yml job {name} must need plan under if: {expected_if}")
+
+    app_job = found.get("app")
+    if app_job is not None:
+        for step in steps(app_job):
+            uses = str(step.get("uses", ""))
+            if uses.startswith("actions/cache/"):
+                condition = str(step.get("if") or "")
+                if "github.event_name != 'workflow_dispatch'" not in condition:
+                    errors.append(
+                        f"macos-app.yml cache step {step.get('name')!r} must be skipped on workflow_dispatch"
+                    )
+    return errors
+
+
+def check_publish(publish: Json) -> list[str]:
+    """Validate ``publish.yml``: ``plan`` checks out full history for tag validation."""
+
+    errors: list[str] = []
+    plan = jobs(publish).get(PLAN_JOB)
+    if plan is None:
+        return [f"publish.yml has no {PLAN_JOB} job"]
+    checkouts = [
+        step for step in steps(plan) if str(step.get("uses", "")).startswith("actions/checkout@")
+    ]
+    if not checkouts or any(
+        _mapping(step.get("with")).get("fetch-depth") != 0 for step in checkouts
+    ):
+        errors.append(f"publish.yml {PLAN_JOB} job must check out with fetch-depth: 0")
+    return errors
+
+
 def verify(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
     actions_dir = root / ACTIONS
@@ -757,8 +837,12 @@ def verify(root: Path = ROOT) -> list[str]:
     errors += check_ci(ci, expected)
     if (root / NIGHTLY).is_file():
         errors += check_nightly(load(root / NIGHTLY), ci, expected)
+    if (root / PUBLISH).is_file():
+        errors += check_publish(load(root / PUBLISH))
     if (root / RELEASE_GATE).is_file():
         errors += check_release_gate(load(root / RELEASE_GATE))
+    if (root / MACOS_APP).is_file():
+        errors += check_macos_app(load(root / MACOS_APP))
     errors += check_macos_webkit_stylesheet_triggers(root)
     return errors
 

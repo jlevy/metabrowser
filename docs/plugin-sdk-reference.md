@@ -45,9 +45,9 @@ metab plugins list --json          # inventory and discovery errors for scripts
 metab doctor --plugins-dir ./examples
 ```
 
-`--doctor` validates manifests, `index.js` files, installed-plugin data-hook imports,
-operator-directory JavaScript-only boundaries, view keys, and high-priority kind
-conflicts, and checks that the packaged repository-cache record schemas are intact.
+`metab doctor` validates manifests, `index.js` files, installed-plugin data-hook
+imports, operator-directory JavaScript-only boundaries, view keys, and high-priority
+kind conflicts, and checks that the packaged repository-cache record schemas are intact.
 After the verdict it reports GitHub CLI’s state, which never changes the exit status
 ([diagnostics](reference-cli.md#diagnostics-and-plugins)). All three modes take
 `--json`, write data to standard output and errors to standard error, and exit nonzero
@@ -518,11 +518,16 @@ other views: it reads the plugin’s own parse of a JSON or YAML file and refuse
   `{length, preview: false}`. A reference is `{ref: {table, key, label}}`, and a value
   naming a record that is not there is
   `{ref: {table, key: null, label, missing: true}}`, drawn as its value marked missing.
-- A record can supply a short human-readable `TableRecord.label` for its heading.
-  It still has the same stable key or row position.
+- A record can supply a short human-readable `TableRecord.label` for its heading,
+  optional `body_markdown` prose rendered lazily via `renderMarkdown`, and optional
+  per-field `field_diagnostics` notes rendered inline beside each field in the record
+  inspector. It still has the same stable key or row position.
   A back-reference count links to a `RefFilter` whose optional `via` pair selects the
-  referencing and referenced fields.
-  Match the filter to a declared `FieldRef` with `RefFilter.matches()`.
+  referencing and referenced fields, and may carry an optional human-readable
+  `BackrefCount.table_label`. Match the filter to a declared `FieldRef` with
+  `RefFilter.matches()`. A field with `TableField.list = true` carries a scalar or
+  reference list rendered as inline chips; `TableField.format` (`"url"` or `"uri"`)
+  renders safe `http:`/`https:` links.
 - A file of several tables is a navigation container whose children are its tables:
   `<file>/<table>` reaches the source with `table` set to the inner path, so a source’s
   table ids are its address segments, and its kind declares a `children` hook that lists
@@ -600,10 +605,13 @@ query, in the rows route’s own names (`cols` repeated, one field each), so a l
 reproduces it. It takes the table’s id from the schema answer’s `table`, and builds a
 reference’s address from it.
 It draws what a source answers as the route defines it: a page shorter than asked is
-read on from `next_after`, a `sort_budget` page is a notice naming the field rather than
-an empty table, and `budget`, `source_truncated`, and `truncated` are notices above the
-rows. A `source_unreadable` refusal is the source’s own words in place of the table, so
-say there why the file holds no table, as the record lists say a document is not one.
+read on from `next_after`, windowed tables keep decoded rows bounded to
+`MAX_RETAINED_ROWS` with saved cursor anchors (`MAX_CURSOR_ANCHORS`) and physical
+scroll-segment rebasing (`SEGMENT_REBASE_PX` in `builtin_plugins/table/table-model.js`),
+a `sort_budget` page is a notice naming the field rather than an empty table, and
+`budget`, `source_truncated`, and `truncated` are notices above the rows.
+A `source_unreadable` refusal is the source’s own words in place of the table, so say
+there why the file holds no table, as the record lists say a document is not one.
 A plugin whose files always open in the Table view starts the load when its own module
 is evaluated, as above, so the table plugin’s module is on its way while the shell
 prepares the pane; one that shows it only sometimes asks for it in `render`.
@@ -1587,10 +1595,46 @@ refused when it loads, with a message naming the required version, and `metab do
 reports the same problem first.
 There is no negotiation and no shim for an older surface: update the plugin against the
 release it targets and set `sdk_version` to match.
-A break is recorded in `CHANGELOG.md`, and until its release in
-[`changelog.d/`](../changelog.d/README.md);
+A break is recorded in `CHANGELOG.md` at release time;
 [Compatibility and Legacy Code](dev-workflow.md#compatibility-and-legacy-code) explains
 the policy.
+
+#### Moving from SDK 0.9 to 0.10
+
+CLI 0.19.0 provides SDK 0.9. The 0.20.0 development builds require SDK 0.10. The host
+checks the manifest before loading the plugin, even when the plugin never calls the
+changed method. A 0.9 manifest fails on a 0.10 host, and a 0.10 manifest fails on a 0.9
+host.
+
+1. Keep a working 0.19.0 environment for users who still need the old plugin.
+   In a separate environment, check the new host with `metab --version` and
+   `metab plugins show markdown --json`. The built-in plugin’s `plugin.sdk_version`
+   identifies the SDK to target.
+
+2. Find calls to `window.metabrowser.renderIndexProgress`, including calls through
+   aliases and wrappers.
+   Replace the message string in the second argument with a
+   [progress descriptor](#rendering-and-formatting).
+   For example, to show a file count as a folder scan advances, use this call.
+
+   ```javascript
+   window.metabrowser.renderIndexProgress(status, {
+     label: "Scanning the folder",
+     count: indexedFiles,
+     unit: "file",
+     verb: "scanned",
+   });
+   ```
+
+   Omit `count` and `total` until a measurement is available.
+   Keep `label` for the spinner’s accessible name.
+
+3. Set `sdk_version = "0.10"` under `[plugin]` in `manifest.toml` and update the
+   package’s Metabrowser dependency and lock together.
+   Restart the server. Use `metab plugins list --json` and `metab doctor` in the target
+   environment, adding `--plugins-dir PATH` to each command for directory-based
+   discovery. Check the plugin appears without errors, then exercise its views and data
+   hooks with the [testing checklist](#testing-checklist).
 
 ## Packaging a Python Plugin
 

@@ -8,7 +8,7 @@
 .table-catalog {
   display: flex;
   flex-direction: column;
-  gap: var(--content-padding-x);
+  gap: var(--content-padding-y);
   max-width: 48rem;
 }
 .table-catalog-heading {

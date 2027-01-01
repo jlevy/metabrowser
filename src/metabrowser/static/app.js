@@ -6427,7 +6427,8 @@ function cachePut(cache, key, value, maxSize, onEvict) {
   }
 }
 
-var textChunkLoadInFlight = false;
+/** @type {number | null} */
+var textChunkLoadClaim = null;
 /** @type {number | null} */
 var filePreviewClaim = null;
 
@@ -6475,15 +6476,17 @@ function commitTextChunkCache(path, previewClaim, cached, nextCached, requested)
   return true;
 }
 
-function showTextChunkLoadError() {
-  window.MetabrowserViewComposition?.showTextChunkLoadError?.(
-    "<strong>Could not load more content.</strong> Select Load more to try again.",
-  );
-}
-
 // The partial-content notice's Load more, registered by name with the SDK below.
 async function loadMoreCurrentText() {
-  if (textChunkLoadInFlight || !currentPath) {
+  const previewClaim = filePreviewClaim;
+  const previewRoot = activePreviewRoot(document.getElementById("preview-pane"));
+  if (
+    !currentPath ||
+    previewClaim === null ||
+    textChunkLoadClaim === previewClaim ||
+    !previewRoot ||
+    previewRoot.dataset.renderedPath !== currentPath
+  ) {
     return;
   }
   var cached = fileCache.get(currentPath);
@@ -6491,9 +6494,11 @@ async function loadMoreCurrentText() {
     return;
   }
 
-  textChunkLoadInFlight = true;
+  textChunkLoadClaim = previewClaim;
   var path = currentPath;
-  var previewClaim = filePreviewClaim;
+  const ownsPreview = () =>
+    textChunkRequestOwnsPreview(path, previewClaim, cached) &&
+    Boolean(window.MetabrowserViewComposition?.isActivePreviewHost(previewRoot));
   var offset = cached.bytes_read || 0;
   var requested = textChunkNextBytes;
   try {
@@ -6524,7 +6529,7 @@ async function loadMoreCurrentText() {
     if (!sourceAppend) {
       throw new Error("Metabrowser source append runtime is unavailable");
     }
-    if (!textChunkRequestOwnsPreview(path, previewClaim, cached)) {
+    if (!ownsPreview()) {
       return;
     }
     if (chunk.mtime_hash && cached.mtime_hash && chunk.mtime_hash !== cached.mtime_hash) {
@@ -6534,7 +6539,6 @@ async function loadMoreCurrentText() {
       return;
     }
     const nextCached = sourceAppend.nextCacheValue(cached, chunk);
-    const previewRoot = activePreviewRoot(document.getElementById("preview-pane")) ?? document;
     if (sourceAppend.appendSourceText(previewRoot, chunk.content || "", cached.content || "")) {
       // Sync the truncation banner/footer in place since the plugin render was skipped.
       sourceAppend.syncTruncationWarning(
@@ -6552,7 +6556,7 @@ async function loadMoreCurrentText() {
       // Fallback full render keeps the active tab (e.g., Markdown Source).
       var activeView = document.getElementById("preview-pane")?.dataset.activeView;
       await renderFile(nextCached, activeView || undefined, previewClaim, {
-        isCurrent: () => textChunkRequestOwnsPreview(path, previewClaim, cached),
+        isCurrent: ownsPreview,
         onCommit: () => {
           commitTextChunkCache(path, previewClaim, cached, nextCached, requested);
           window.MetabrowserSourceLineAnchors?.refresh(
@@ -6564,11 +6568,13 @@ async function loadMoreCurrentText() {
     }
   } catch (e) {
     console.warn("Failed to load text chunk", e);
-    if (textChunkRequestOwnsPreview(path, previewClaim, cached)) {
-      showTextChunkLoadError();
+    if (ownsPreview()) {
+      window.MetabrowserViewComposition?.showTextChunkLoadError(previewRoot);
     }
   } finally {
-    textChunkLoadInFlight = false;
+    if (textChunkLoadClaim === previewClaim) {
+      textChunkLoadClaim = null;
+    }
   }
 }
 
@@ -6654,6 +6660,10 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
     viewId: preferredViewId,
   });
   filePreviewClaim = previewClaim;
+  /** @type {PendingFileSelection} */
+  const opening = { path, claim: previewClaim, ready: null };
+  pendingFileSelection = opening;
+  const requestedView = () => (opening.destination ? opening.destination.viewId : preferredViewId);
   var selection = /** @type {Promise<QuickFileOpenOutcome>} */ (
     _perf.measureAsync(
       "selectFile",
@@ -6664,7 +6674,6 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
         // Chunk growth is per file: a fresh selection starts small again so
         // opening a file never inherits the last file's appetite.
         resetTextChunkGrowth();
-        awaitedPreviewView = null;
         currentPath = path;
         if (selectFileAbortController) {
           selectFileAbortController.abort();
@@ -6701,10 +6710,8 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
                 needsRevalidate,
                 cached: cachedData,
                 etag: fileETags.get(path) ?? null,
-                preferredViewId,
-                hasFragment: Boolean(
-                  navigationController.current()?.fragment || window.location.hash,
-                ),
+                preferredViewId: requestedView(),
+                target: navigationController.current(),
                 isCurrent: () => currentPath === path && isPreviewClaimCurrent(previewClaim),
                 onClearLoadingTimer: () => {
                   if (loadingIndicatorTimer) {
@@ -6714,7 +6721,6 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
                 },
                 onCanonicalizePath: (p, isFolder) =>
                   navigationController.canonicalizePath(p, isFolder),
-                showTab: (tabId) => showPreviewTab(path, tabId),
                 onAfterResume: () => cachedData && maybeOpenLiveStream(path, cachedData),
               }),
           );
@@ -6901,7 +6907,7 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
                   }
                   if (
                     preview.dataset.renderedPath === path &&
-                    (!preferredViewId || preview.dataset.activeView === preferredViewId)
+                    (!requestedView() || preview.dataset.activeView === requestedView())
                   ) {
                     preview.dataset.stale = "true";
                     finishRetainedPullPage();
@@ -6937,6 +6943,9 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
     )
   );
   var readySelection = selection.finally(() => {
+    if (pendingFileSelection === opening) {
+      pendingFileSelection = null;
+    }
     if (loadingIndicatorTimer && isPreviewClaimCurrent(previewClaim)) {
       clearTimeout(loadingIndicatorTimer);
       loadingIndicatorTimer = null;
@@ -6946,6 +6955,7 @@ async function selectFile(path, preferredViewId, refreshMounted = false) {
       resumeWarmupIfCurrent(warmup, pauseGen);
     }
   });
+  opening.ready = readySelection;
   return _perf.measureAsync("fileNavigation:selectToReady", () => readySelection, {
     path: path,
     preferred_view: preferredViewId || "",
@@ -7118,23 +7128,24 @@ async function renderFile(data, preferredViewId, claim, options = {}) {
         return false;
       }
       const path = data.path || "";
-      if (!preferredViewId && data.kind === "folder" && Array.isArray(data.views)) {
-        const currentTarget =
-          typeof navigationController !== "undefined" ? navigationController?.current() : null;
-        if (
-          currentTarget &&
-          currentTarget.path.replace(/\/$/, "") === path &&
-          currentTarget.fragment
-        ) {
-          preferredViewId =
-            window.MetabrowserSourceLineAnchors?.preferredView(currentTarget, data.views) ??
-            undefined;
-        }
-      }
       const prepared = await viewComposition.composition.prepareFileRender({
         data,
         preview,
-        preferredViewId: takeAwaitedPreviewView(path) ?? preferredViewId,
+        // Read at the point the compositor chooses the view, after its asset loads.
+        get preferredViewId() {
+          const latest =
+            pendingFileSelection?.claim === renderClaim ? pendingFileSelection.destination : null;
+          const view = latest ? latest.viewId : preferredViewId;
+          if (view || data.kind !== "folder" || !Array.isArray(data.views)) {
+            return view;
+          }
+          const target =
+            latest?.target ??
+            (typeof navigationController !== "undefined" ? navigationController?.current() : null);
+          return target?.fragment && target.path.replace(/\/$/, "") === path
+            ? (window.MetabrowserSourceLineAnchors?.preferredView(target, data.views) ?? undefined)
+            : undefined;
+        },
         refreshMounted: Boolean(options.refreshMounted),
         store: getSurfaceStore(),
         activePreviewRoot,
@@ -7351,17 +7362,15 @@ document.addEventListener("click", onHeaderNavigationClick);
 
 // ── Tab switching ───────────────────────────────────────────────
 
-// A view asked for by name while its file was loading, before it had a tab bar. The
-// render that stages the file opens in it, and the next selection forgets it.
-/** @type {{path: string, viewId: string} | null} */
-var awaitedPreviewView = null;
-
-/** @param {string} path */
-function takeAwaitedPreviewView(path) {
-  var awaited = awaitedPreviewView;
-  awaitedPreviewView = null;
-  return awaited?.path === path ? awaited.viewId : undefined;
-}
+// A later address shares the claim and its result. A destination without a
+// named view deliberately replaces an earlier choice with the file's default.
+/**
+ * @typedef {{path: string, claim: number, ready: Promise<QuickFileOpenOutcome> | null,
+ *   destination?: {viewId: string | undefined, target?: {path: string, query?: string, fragment?: string}}
+ * }} PendingFileSelection
+ */
+/** @type {PendingFileSelection | null} */
+var pendingFileSelection = null;
 
 /**
  * Select a tab of the file the preview pane shows or is staging, as a click on it does,
@@ -7370,10 +7379,11 @@ function takeAwaitedPreviewView(path) {
  *
  * @param {string} path
  * @param {string | null} tabId
+ * @param {{path: string, query?: string, fragment?: string}} [target]
  */
-function showPreviewTab(path, tabId) {
+function showPreviewTab(path, tabId, target) {
   var preview = document.getElementById("preview-pane");
-  if (!tabId || !preview) {
+  if (!preview || (!tabId && !target)) {
     return;
   }
   var activeRoot = activePreviewRoot(preview);
@@ -7382,12 +7392,18 @@ function showPreviewTab(path, tabId) {
       ? activeRoot
       : null;
   var staged = window.MetabrowserViewComposition?.stagedFile(preview, path) ?? null;
-  if (!shown && !staged) {
-    var held = previewPane.snapshot();
-    if (held.phase === "loading" && held.path === path) {
-      awaitedPreviewView = { path, viewId: tabId };
-    }
-    return;
+  var opening =
+    pendingFileSelection?.path === path && isPreviewClaimCurrent(pendingFileSelection.claim)
+      ? pendingFileSelection
+      : null;
+  if (opening) {
+    opening.destination = { viewId: tabId ?? undefined, target };
+  }
+  if (!tabId && target) {
+    tabId = window.MetabrowserViewComposition?.destinationView?.(staged ?? shown, target) ?? null;
+  }
+  if (!tabId) {
+    return opening?.ready;
   }
   // The pane's own bar first: selecting there selects in a stage of the same file.
   for (const host of [shown, staged]) {
@@ -7397,6 +7413,7 @@ function showPreviewTab(path, tabId) {
       selectPreviewTab(bar, tabId);
     }
   }
+  return opening?.ready;
 }
 
 /**
@@ -7551,7 +7568,9 @@ function appendLiveEvents(path, batch) {
       }
       // Append to the currently-rendered log tab if it's visible. Charts are
       // not extended: they show the events there were when the file loaded.
-      const logPane = queryHtml('[data-tab-content="log"]');
+      const logPane = queryHtml(
+        '.preview-surface-host[data-surface-state="active"] > [data-tab-content="log"]',
+      );
       if (logPane && logPane.style.display !== "none") {
         var startIdx = cached.events.length - batch.events.length;
         // The agents plugin's agent-log renderers, which drew this pane, export
@@ -7562,6 +7581,9 @@ function appendLiveEvents(path, batch) {
           .then((agents) => agents.loadLogRenderers())
           .then(
             (agentLog) => {
+              if (!logPane.isConnected) {
+                return;
+              }
               var tail = "";
               for (var j = 0; j < batch.events.length; j++) {
                 tail += agentLog.renderLogEvent(logPane, batch.events[j], startIdx + j);
@@ -7873,53 +7895,44 @@ function _mirrorActiveFromFsEntry(entry) {
     }
   }
   var wasActive = activeFiles.has(entry.path);
+  if (!entry.active && !wasActive) {
+    return;
+  }
   if (entry.active) {
     activeFiles.set(entry.path, { pid_alive: pidLabel });
-    const rt = window.MetabrowserSurfaceStore;
-    if (rt) {
-      const store = rt.shell();
-      const key = rt.fileSurfaceKey(entry.path);
-      const activeEntry = store.active();
-      if (activeEntry?.key === key) {
-        activeEntry.retainable = false;
-      } else {
-        store.evict(key);
-      }
+  } else {
+    activeFiles.delete(entry.path);
+  }
+  // A change of activity invalidates reuse, not the currently displayed log.
+  // Its stream can still deliver a batch after the last observed write.
+  const rt = window.MetabrowserSurfaceStore;
+  if (rt) {
+    const store = rt.shell();
+    const key = rt.fileSurfaceKey(entry.path);
+    const shown = store.active();
+    if (shown?.key === key) {
+      shown.retainable = false;
+    } else {
+      store.evict(key);
     }
-    refreshActivityBadge(entry.path);
-    // Inactive→active for the currently viewed file: switch the
-    // header badge to "Live" and open the live stream if not
-    // already running.
+  }
+  refreshActivityBadge(entry.path);
+  if (entry.active) {
     if (!wasActive && currentPath === entry.path) {
-      var badge =
-        (activePreviewRoot(document.getElementById("preview-pane")) ?? document).querySelector(
-          ".file-header-badge.badge-running",
-        ) ?? null;
+      const badge = activePreviewRoot(document.getElementById("preview-pane"))?.querySelector(
+        ".file-header-badge.badge-running",
+      );
       if (badge) {
         badge.className = "file-header-badge badge-live";
         badge.textContent = "Live";
       }
-      var cachedData = fileCache.get(currentPath);
-      if (cachedData && !currentLiveStream) {
-        maybeOpenLiveStream(currentPath, cachedData);
-      }
+      maybeOpenLiveStream(currentPath, fileCache.get(currentPath));
     }
-  } else if (wasActive) {
-    activeFiles.delete(entry.path);
-    if (window.MetabrowserSurfaceStore) {
-      window.MetabrowserSurfaceStore.shell().evict(
-        window.MetabrowserSurfaceStore.fileSurfaceKey(entry.path),
-      );
-    }
-    refreshActivityBadge(entry.path);
-    // Active→inactive for the currently viewed file: flag the file cache so
-    // the next view reflects the now-frozen content.
-    if (currentPath === entry.path) {
-      fileNeedsRevalidate.add(currentPath);
-      boundMapSize(fileNeedsRevalidate, ETAG_REVALIDATE_MAX);
-      if (!currentLiveStream) {
-        selectFile(currentPath);
-      }
+  } else if (currentPath === entry.path) {
+    fileNeedsRevalidate.add(currentPath);
+    boundMapSize(fileNeedsRevalidate, ETAG_REVALIDATE_MAX);
+    if (!currentLiveStream) {
+      selectFile(currentPath);
     }
   }
 }
@@ -9145,12 +9158,9 @@ function showNavigationLanding(prompt) {
   }
 }
 
-// The shell ships a loading preview because every route it serves selects
-// something. When startup ends with no producer having claimed the pane — a
-// /commit/ route whose Git panel could not restore it, or navigation that
-// failed to start — nothing is selected or loading, so show the prompt.
-function settleUnclaimedPreview() {
-  var html = previewPlaceholderHtml(previewPane.settleUnclaimed());
+/** @param {string} [message] */
+function settleUnclaimedPreview(message) {
+  var html = previewPlaceholderHtml(previewPane.settleUnclaimed(message));
   var preview = document.getElementById("preview-pane");
   if (html !== null && preview) {
     mountUnmanagedPreviewHost(preview, html, "landing");
@@ -9158,14 +9168,20 @@ function settleUnclaimedPreview() {
   }
 }
 
-// Only a /commit/ route and the neutral Commits entry wait on the Git panel to
-// select something; any other /view/ route is claimed by its own file
-// selection. Startup calls this once the shell tools, and with them the Git
-// panel, have settled.
-function settleCommitRoutePreview() {
-  if (window.MetabrowserNavigationRoute.parseCommit(location.pathname) || isGitHistoryLanding()) {
-    settleUnclaimedPreview();
-  }
+// A commit cancels Files navigation. Its first view belongs to Git discovery.
+function settleFirstView(navigation, tools) {
+  const commit = () => window.MetabrowserNavigationRoute.parseCommit(location.pathname);
+  const git = tools.finally(() => {
+    if (commit() || isGitHistoryLanding()) {
+      settleUnclaimedPreview("Could not load the commit. Reload the page to try again.");
+    }
+  });
+  const ready = commit() || isGitHistoryLanding() ? git : navigation;
+  ready.finally(() => {
+    firstViewSettled = true;
+    window.dispatchEvent(new Event("metabrowser:first-view-settled"));
+    scheduleTopRootFilesWarmup();
+  });
 }
 
 // The inventory stream reopening means the server answers again. A selection
@@ -9476,12 +9492,11 @@ window.addEventListener("popstate", applyPullHistoryLanding);
  *
  * @param {{path: string, query?: string, fragment?: string}} target
  * @param {ReturnType<typeof beginViewCompositionLoad>} loading
- * @param {ReadonlyArray<string | {id?: string}> | null} [offeredViews]
  * @returns {Promise<"source" | "table" | null>}
  */
-async function addressedView(target, loading, offeredViews) {
+async function addressedView(target, loading) {
   return (await loading).status === "ready"
-    ? (window.MetabrowserSourceLineAnchors?.preferredView(target, offeredViews) ?? null)
+    ? (window.MetabrowserSourceLineAnchors?.preferredView(target) ?? null)
     : null;
 }
 
@@ -9574,40 +9589,20 @@ async function applyNavigationTarget(target, context) {
     if (context.source === "user" && !target.fragment && !target.query) {
       await revealAddressedItem(route, { isCurrent: context.isCurrent, again: true });
     }
-    // A line anchor opens its Source tab; a folder fragment opens an offered folder view;
-    // a caller's `viewId` wins, as below.
-    /** @type {string[] | null} */
-    var offeredFolderViews = null;
-    if (anchorModule) {
-      var paneEl = document.getElementById("preview-pane");
-      var activeEl =
-        paneEl && typeof activePreviewRoot === "function" ? activePreviewRoot(paneEl) : null;
-      var shownFolder =
-        activeEl && (activeEl.dataset?.renderedPath ?? paneEl?.dataset?.renderedPath) === path
-          ? activeEl
-          : null;
-      if (shownFolder?.querySelector?.(".folder-header")) {
-        var tabButtons =
-          shownFolder.querySelectorAll?.(":scope > .tab-bar > .tab-btn[data-tab]") ?? [];
-        var ids = [];
-        for (const button of tabButtons) {
-          var tabId = button.getAttribute?.("data-tab");
-          if (tabId) {
-            ids.push(tabId);
-          }
-        }
-        if (ids.length) {
-          offeredFolderViews = ids;
-        }
-      }
-    }
-    var shownView = anchorModule
-      ? await addressedView(target, anchorModule, offeredFolderViews)
-      : null;
+    var shownView = anchorModule ? await addressedView(target, anchorModule) : null;
     if (!context.isCurrent()) {
       return { status: "cancelled" };
     }
-    showPreviewTab(path, context.viewId || shownView);
+    var opening = showPreviewTab(path, context.viewId || shownView, target);
+    if (opening) {
+      var settled = await opening;
+      if (!context.isCurrent()) {
+        return { status: "cancelled" };
+      }
+      if (settled.status !== "opened") {
+        return settled;
+      }
+    }
     deliverNavigationFragment(target);
     return {
       focusTarget: document.getElementById("preview-pane") || undefined,
@@ -10490,29 +10485,15 @@ document.addEventListener("DOMContentLoaded", async () => {
   // aggregates before any later recency selection repaints the panel
   // from /api/recent.
   await loadTree();
-  // The selected preview and its on-demand plugin assets share the local
-  // HTTP/1.1 connection pool with the tree. Start them after the first tree
-  // request so a folder renderer cannot delay the navigation's usable rows.
+  // Give the tree first use of the local HTTP/1.1 connection pool.
   const started = navigationController.start().catch((error) => {
     console.error("Could not initialize browser navigation", error);
     settleUnclaimedPreview();
   });
-  // For metabrowser.whenIdle and tiered T2 root-file warmup.
-  started.finally(() => {
-    firstViewSettled = true;
-    window.dispatchEvent(new Event("metabrowser:first-view-settled"));
-    scheduleTopRootFilesWarmup();
+  const tools = initDeferredShellTools().catch((error) => {
+    console.error("metabrowser shell tools: init failed", { url: location.pathname }, error);
   });
-  // These application-lifetime controls are not prerequisites for a usable
-  // tree. Start their ordered on-demand bundle only after the first tree
-  // request settles, so eleven unrelated scripts cannot delay the inline row,
-  // DOMContentLoaded, that request, inventory, or navigation. The catalog feed
-  // repairs the ordering when its stream opened before the bundle arrived.
-  initDeferredShellTools()
-    .catch((error) => {
-      console.error("metabrowser shell tools: init failed", { url: location.pathname }, error);
-    })
-    .finally(settleCommitRoutePreview);
+  settleFirstView(started, tools);
   sourceFreshness().catch((error) => {
     console.error("metabrowser source freshness: init failed", error);
   });

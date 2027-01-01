@@ -358,7 +358,7 @@ function serialize(nodes, inLink = false) {
             : ` ${name}="${escapeText(value).replaceAll('"', "&quot;")}"`,
         )
         .join("");
-      return ["br", "hr", "img", "input"].includes(node.tag)
+      return ["br", "hr", "img", "input", "wbr"].includes(node.tag)
         ? `<${node.tag}${attributes}>`
         : `<${node.tag}${attributes}>${serialize(node.children, inLink || node.tag === "a")}</${node.tag}>`;
     })

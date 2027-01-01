@@ -534,6 +534,8 @@ def test_golden_app_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
             status=1,
         ),
         run("acquire/in-terminal", {"url": mirror}),
+        run("help/in-terminal"),
+        run("open-with-destination/in-terminal", {"target": served}),
     ]
     # What a GitHub link opens: each kind the app knows, and a refusal.
     for name, link, status in (

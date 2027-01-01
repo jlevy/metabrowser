@@ -470,6 +470,18 @@ else
 fi
 
 # ── The release scripts' decisions ─────────────────────────────
+# Confirm login_keychain_path works against real macOS security(1) (macOS 26 exits 1
+# silently on `security login-keychain -d user`, so signing-lib.sh must use plain
+# `security login-keychain`).
+# shellcheck source=signing-lib.sh
+source scripts/signing-lib.sh
+real_login_kc="$(login_keychain_path || true)"
+if [[ -n "$real_login_kc" && "$real_login_kc" == *.keychain* ]]; then
+  pass "login_keychain_path resolves this Mac's login keychain ($real_login_kc)"
+else
+  fail "login_keychain_path returned '${real_login_kc:-empty}'"
+fi
+
 # The same checks Linux CI runs, on this Mac's tools.
 if scripts/test-release-logic.sh; then
   pass "the release-logic checks pass with macOS's tools"
@@ -601,10 +613,25 @@ EOF
       APPLE_API_KEY_P8=$'-----BEGIN PRIVATE KEY-----\nthrowaway\n-----END PRIVATE KEY-----' \
       scripts/ci-keychain.sh import >>"$work/out" 2>&1 &&
     security find-identity -p codesigning "$ci_dir/release.keychain-db" | grep -q "Metabrowser CI Keychain Rehearsal" &&
-    [[ "$(stat -f %Lp "$ci_dir/AuthKey.p8")" == 600 ]]; then
-    pass "ci-keychain.sh creates an ephemeral keychain, imports a throwaway identity and G2 cert, and writes mode-600 API key"
+    [[ "$(stat -f %Lp "$ci_dir/AuthKey.p8")" == 600 ]] &&
+    grep -qx 'SIGN_KEYCHAIN_EPHEMERAL=1' "$rehearsal_env" &&
+    ci_status="$(bounded "$ci_bound" "$work/keychain-status" "$ci_dir/release.keychain-db" 2>&1)" &&
+    grep -qx 'unlocked=1' <<<"$ci_status" &&
+    grep -qx 'lock_on_sleep=0' <<<"$ci_status" &&
+    grep -qx "lock_interval=$no_lock_timeout_seconds" <<<"$ci_status"; then
+    pass "ci-keychain.sh creates an ephemeral keychain with no idle auto-lock, imports a throwaway identity and G2 cert, and writes mode-600 API key"
   else
-    fail "ci-keychain.sh rehearsal failed: $(cat "$work/out")"
+    fail "ci-keychain.sh rehearsal failed (status=[${ci_status:-none}]): $(cat "$work/out")"
+  fi
+  set +e
+  SIGN_KEYCHAIN="$ci_dir/release.keychain-db" SIGN_KEYCHAIN_EPHEMERAL=1 \
+    bounded "$ci_bound" scripts/check-signing.sh >"$work/doctor-ephemeral" 2>&1
+  set -e
+  if grep -qx 'ok: it is unlocked (ephemeral CI keychain, deleted on job exit)' "$work/doctor-ephemeral" &&
+    grep -qx 'ok: it stays unlocked for this ephemeral CI job (no idle lock timeout)' "$work/doctor-ephemeral"; then
+    pass "the signing doctor accepts ci-keychain.sh's unlocked no-timeout ephemeral keychain under SIGN_KEYCHAIN_EPHEMERAL=1"
+  else
+    fail "the signing doctor on ci-keychain.sh's ephemeral keychain: $(cat "$work/doctor-ephemeral")"
   fi
   CI_KEYCHAIN_DIR="$ci_dir" scripts/ci-keychain.sh cleanup >"$work/out" 2>&1 || true
   rehearsal_after="$(security list-keychains -d user | parse_keychain_list)"
@@ -624,6 +651,50 @@ EOF
     pass "ci-keychain.sh removes identity.p12 on import failure and cleanup restores the search list"
   else
     fail "ci-keychain.sh forced-failure cleanup failed: $(cat "$work/out")"
+  fi
+
+  # Live Gatekeeper / syspolicy_check probes on the real CI macOS VM runner:
+  # 1. System app passes notary-submission (natively or via Internal Xprotect Error-only CI note).
+  # 2. System app without a stapled ticket fails distribution closed even on CI.
+  # 3. An ad hoc bundle fails notary-submission closed even if the VM also emits Internal Xprotect Error.
+  if syspolicy_calc="$(run_syspolicy_check notary-submission /System/Applications/Calculator.app 2>&1)"; then
+    pass "run_syspolicy_check notary-submission accepts Calculator.app on CI (${syspolicy_calc%%$'\n'*})"
+  else
+    fail "run_syspolicy_check notary-submission rejected Calculator.app on CI: $syspolicy_calc"
+  fi
+  if run_syspolicy_check distribution /System/Applications/Calculator.app >"$work/out" 2>&1; then
+    fail "run_syspolicy_check distribution unexpectedly accepted unstapled Calculator.app on CI: $(cat "$work/out")"
+  else
+    pass "run_syspolicy_check distribution fails closed on unstapled Calculator.app on CI"
+  fi
+  adhoc_app="$work/AdhocProbe.app"
+  mkdir -p "$adhoc_app/Contents/MacOS"
+  cat >"$adhoc_app/Contents/Info.plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>AdhocProbe</string>
+  <key>CFBundleIdentifier</key><string>io.github.jlevy.metabrowser.probe</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>0.0.1</string>
+  <key>CFBundleVersion</key><string>1</string>
+</dict>
+</plist>
+EOF
+  cp "$work/quarantine" "$adhoc_app/Contents/MacOS/AdhocProbe"
+  quietly codesign --force --sign - --options runtime "$adhoc_app"
+  probe_json="$(syspolicy_check notary-submission "$adhoc_app" --json 2>/dev/null || true)"
+  if run_syspolicy_check notary-submission "$adhoc_app" >"$work/out" 2>&1; then
+    fail "run_syspolicy_check notary-submission accepted ad hoc app on CI: json=[$probe_json] out=[$(cat "$work/out")]"
+  else
+    pass "run_syspolicy_check notary-submission fails closed on ad hoc app on CI (findings: $(jq -c '[.output[]?.SyspolicyCheckShortError]' <<<"$probe_json" 2>/dev/null || echo unreadable))"
+  fi
+  spctl_status="$(spctl --status 2>&1 || true)"
+  if spctl_calc="$(spctl --assess --type execute -vv /System/Applications/Calculator.app 2>&1)"; then
+    pass "spctl works on CI (${spctl_status}; Calculator.app: ${spctl_calc%%$'\n'*})"
+  else
+    fail "spctl rejected Calculator.app on CI (${spctl_status}): $spctl_calc"
   fi
 else
   echo "note: the keychain reader's live checks run only on a CI runner (CI=true, RUNNER_TEMP set)"

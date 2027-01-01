@@ -105,7 +105,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "byteOnlyFilteredToLocal": "local",
         "byteOnlyFilteredToRemote": "idle",
     }
-    assert step["headerCount"] == 12
+    assert step["headerCount"] == 8
     assert step["wideCount"] == 24
     trailing = step["trailingSix"]
     assert [bar["kind"] for bar in trailing] == [
@@ -128,24 +128,24 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         and trailing[3]["shares"]["api"] > 0
     )
     assert trailing[3]["bytesIn"] == 65536 and trailing[3]["bytesOut"] == 4096
-    assert step["onlineSummary"]["text"].startswith("2m:")
+    assert step["onlineSummary"]["text"].startswith("4m:")
     assert "API" in step["onlineSummary"]["text"]
     assert "git sync" in step["onlineSummary"]["text"]
     assert step["onlineSummary"]["rateWindowSeconds"] == 10
-    assert step["onlineSummary"]["bucketSeconds"] == 5
+    assert step["onlineSummary"]["bucketSeconds"] == 10
     assert step["onlineSummary"]["rateInLabel"].startswith("↓ ") and step["onlineSummary"][
         "rateInLabel"
     ].endswith("/s")
     assert step["onlineSummary"]["rateOutLabel"].startswith("↑ ") and step["onlineSummary"][
         "rateOutLabel"
     ].endswith("/s")
-    assert "2m ↑ " in step["onlineSummary"]["totalsLabel"]
+    assert "4m ↑ " in step["onlineSummary"]["totalsLabel"]
     assert step["onlineSummary"]["totalsLabel"].index("↑ ") < step["onlineSummary"][
         "totalsLabel"
     ].index("↓ ")
-    assert "2m total:" in step["onlineSummary"]["bandwidthTip"]
-    assert step["offlineSummary"]["text"].startswith("Local only · 2m:")
-    assert step["liveTip"].startswith("Now (live 5s):")
+    assert "4m total:" in step["onlineSummary"]["bandwidthTip"]
+    assert step["offlineSummary"]["text"].startswith("Local only · 4m:")
+    assert step["liveTip"].startswith("Now (live 10s):")
     assert "↑ " in step["liveTip"] and "↓ " in step["liveTip"]
     assert step["liveTip"].index("↑ ") < step["liveTip"].index("↓ ")
 
@@ -458,8 +458,8 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert before["pluginLoadsBeforeOpen"] == 0
     assert before["hasStateDot"] is False
     assert before["meterBeforeIcon"] is True
-    # Header thumbnail shows 12 completed remote-only history bars (skipping Local traffic).
-    assert before["headerHistoryCount"] == 12
+    # Header thumbnail shows 8 completed remote-only history bars (skipping Local traffic).
+    assert before["headerHistoryCount"] == 8
     assert before["headerLiveCount"] == 0
     assert before["headerDividerCount"] == 0
     assert before["headerConveyorActiveOnLocalOnly"] is False
@@ -501,7 +501,7 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOnline"]["inflightInMeterRow"] is False
     assert step["legendOnline"]["inflightText"] == "4 active"
     assert step["legendOnline"]["inflightTip"] == "1 API · 1 git sync · 2 local active"
-    assert step["legendOnline"]["summary"].startswith("2m:")
+    assert step["legendOnline"]["summary"].startswith("4m:")
     assert "local" not in step["legendOnline"]["summary"]
     assert step["legendOnline"]["bwOrder"] == [
         "network-status-bw-totals",
@@ -514,8 +514,8 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOnline"]["bwUp"].startswith("↑ ") and step["legendOnline"]["bwUp"].endswith(
         "/s"
     )
-    assert step["legendOnline"]["bwTotals"].startswith("2m ↑ ")
-    assert "2m total:" in step["legendOnline"]["bwTip"]
+    assert step["legendOnline"]["bwTotals"].startswith("4m ↑ ")
+    assert "4m total:" in step["legendOnline"]["bwTip"]
     assert step["legendOnline"]["footer"] == {
         "writerHidden": True,
         "logPath": "~/.local/state/metabrowser/events",
@@ -524,7 +524,7 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
         "hasOpenFullBtn": True,
     }
     assert step["legendOnline"]["wideDividerCount"] == 0
-    assert step["legendOnline"]["wideLiveTip"].startswith("Now (live 5s):")
+    assert step["legendOnline"]["wideLiveTip"].startswith("Now (live 10s):")
     assert step["legendOnline"]["wideLiveOrderMode"] == "chronological"
     assert step["legendOnline"]["wideLiveTickMode"] == "discrete"
     assert step["legendOnline"]["wideLiveOverflow"] == "false"
@@ -543,7 +543,7 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     ]
     assert step["legendAfterEnableLocal"] == {
         "localPressed": "true",
-        "summary": "2m: 1 API · 1 git sync · 2 local · 2 errors",
+        "summary": "4m: 1 API · 1 git sync · 2 local · 2 errors",
         "wideLiveTickCounts": {
             "local": 1,
             "gitSync": 1,
@@ -577,7 +577,7 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOffline"]["gitSyncPaused"] == "true"
     assert "paused" in step["legendOffline"]["apiTip"]
     assert "paused" in step["legendOffline"]["gitSyncTip"]
-    assert step["legendOffline"]["summary"] == "Local only · 2m: Local hidden"
+    assert step["legendOffline"]["summary"] == "Local only · 4m: Local hidden"
     assert step["liveStreaming"] == {
         "refreshedOnActivityChange": True,
         "pausedWhileScrolled": True,

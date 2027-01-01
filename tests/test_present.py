@@ -44,11 +44,14 @@ from metabrowser.cli.present import (
     ANY_APP_LOCATION_ENV,
     APP_BUNDLE_NAME,
     APP_INSTALL_LOCATIONS,
+    APP_VERSION_KEY,
     BUNDLE_ID_ENV,
     DEFAULT_BUNDLE_IDS,
     DELIVERY_EXIT_CODES,
     DEV_BUNDLE_ID,
     INFO_PLIST_MAX_BYTES,
+    MACOS_RELEASES_URL,
+    MINIMUM_MACOS_APP_VERSION,
     MINIMUM_METAB_KEY,
     OPENS_URLS_KEY,
     RELEASE_BUNDLE_ID,
@@ -136,7 +139,11 @@ def _bundle(
     return bundle
 
 
-_CURRENT_INFO: dict[str, object] = {"CFBundleName": APP_BUNDLE_NAME, OPENS_URLS_KEY: True}
+_CURRENT_INFO: dict[str, object] = {
+    "CFBundleName": APP_BUNDLE_NAME,
+    OPENS_URLS_KEY: True,
+    APP_VERSION_KEY: MINIMUM_MACOS_APP_VERSION,
+}
 
 
 @pytest.fixture
@@ -196,6 +203,79 @@ def test_an_installed_bundle_needs_the_name_and_a_true_marker(
     else:
         assert refused is not None and refused[0] == "app_not_marked"
         assert says in refused[1]
+
+
+@pytest.mark.parametrize(
+    ("version", "accepted"),
+    [
+        (MINIMUM_MACOS_APP_VERSION, True),
+        (f"{MINIMUM_MACOS_APP_VERSION}-dev", True),
+        (f"{MINIMUM_MACOS_APP_VERSION}.dev1", True),
+        ("0.2.1", True),
+        ("0.3.0", True),
+        ("1.0.0", True),
+        ("0.1.9", False),
+        ("0.1.0", False),
+        ("0.1.9-dev", False),
+        ("0.0.0", False),
+        ("", False),
+        ("not-a-version", False),
+        ("0.2..0", False),
+        ("0.2.0\n", False),
+        (None, False),
+        (2, False),
+    ],
+)
+def test_an_installed_bundle_must_meet_the_minimum_macos_app_version(
+    home: Path, version: object, accepted: bool
+) -> None:
+    info: dict[str, object] = {"CFBundleName": APP_BUNDLE_NAME, OPENS_URLS_KEY: True}
+    if version is not None:
+        info[APP_VERSION_KEY] = version
+    bundle = _installed(home, info)
+
+    refused = app_refusal(bundle, DEV_BUNDLE_ID)
+
+    if accepted:
+        assert refused is None
+    else:
+        assert refused is not None and refused[0] == "app_too_old"
+        assert str(bundle) in refused[1]
+        assert MINIMUM_MACOS_APP_VERSION in refused[1]
+        assert MACOS_RELEASES_URL in refused[1]
+        if isinstance(version, str) and version and "\n" not in version:
+            assert version in refused[1]
+
+
+def test_an_outdated_app_falls_back_under_auto_and_refuses_under_app(
+    monkeypatch: pytest.MonkeyPatch, home: Path, tmp_path: Path
+) -> None:
+    bundle = _installed(
+        home,
+        {"CFBundleName": APP_BUNDLE_NAME, OPENS_URLS_KEY: True, APP_VERSION_KEY: "0.1.0"},
+    )
+    _lookup_from(monkeypatch, {DEV_BUNDLE_ID: bundle})
+    _refuse_to_open(monkeypatch, tmp_path)
+
+    auto = decide(_FOLDER, OpenInPreference("auto", "default"), DEFAULT_BUNDLE_IDS)
+    assert (auto.delivers_to, auto.code) == ("browser", "browser_fallback")
+    assert auto.fallback is not None and auto.fallback[0] == "app_too_old"
+    assert "0.1.0" in auto.fallback[1]
+    assert MINIMUM_MACOS_APP_VERSION in auto.fallback[1]
+    assert MACOS_RELEASES_URL in auto.fallback[1]
+
+    app_only = decide(_FOLDER, OpenInPreference("app", "flag"), DEFAULT_BUNDLE_IDS)
+    assert (app_only.delivers_to, app_only.code) == ("none", "app_too_old")
+    assert app_only.finding is not None
+    delivery = send_to_app(_FOLDER, app_only.finding)
+    assert (delivery.delivered_to, delivery.code, delivery.exit_code) == (
+        "none",
+        "app_too_old",
+        PRESENT_NO_APP_EXIT_CODE,
+    )
+    assert "0.1.0" in delivery.message
+    assert MINIMUM_MACOS_APP_VERSION in delivery.message
+    assert MACOS_RELEASES_URL in delivery.message
 
 
 def _nested_binary_plist(depth: int) -> bytes:
@@ -1427,13 +1507,50 @@ def test_doctor_reports_the_app_auto_finds(monkeypatch: pytest.MonkeyPatch, home
             "code": "app_found",
             "reason": "the app takes a target",
             "minimum_metab": None,
+            "app_version": MINIMUM_MACOS_APP_VERSION,
         },
     }
     assert report.line == (
         f"metab doctor: open_in auto (default); the app: {bundle} ({DEV_BUNDLE_ID})"
     )
     assert report.problems == ()
-    assert (report.app_path, report.app_minimum_metab) == (str(bundle), None)
+    assert (report.app_path, report.app_minimum_metab, report.app_version) == (
+        str(bundle),
+        None,
+        MINIMUM_MACOS_APP_VERSION,
+    )
+
+
+def test_doctor_reports_app_too_old_with_its_version(
+    monkeypatch: pytest.MonkeyPatch, home: Path
+) -> None:
+    bundle = _installed(
+        home,
+        {
+            "CFBundleName": APP_BUNDLE_NAME,
+            OPENS_URLS_KEY: True,
+            APP_VERSION_KEY: "0.1.0",
+            MINIMUM_METAB_KEY: "0.19.0",
+        },
+    )
+    _lookup_from(monkeypatch, {DEV_BUNDLE_ID: bundle})
+    monkeypatch.delenv(BUNDLE_ID_ENV, raising=False)
+
+    report = doctor_open_in()
+
+    app = report.section["app"]
+    assert isinstance(app, dict)
+    assert app["found"] is False
+    assert app["code"] == "app_too_old"
+    assert app["bundle_path"] == str(bundle)
+    assert app["app_version"] == "0.1.0"
+    assert app["minimum_metab"] == "0.19.0"
+    assert (report.app_path, report.app_minimum_metab, report.app_version) == (
+        None,
+        "0.19.0",
+        "0.1.0",
+    )
+    assert report.problems == ()
 
 
 @pytest.mark.parametrize(

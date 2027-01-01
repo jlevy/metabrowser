@@ -1,12 +1,11 @@
 // Headless Chrome E2E matrix for connectivity, MenuMeters, and Cloud Status popover:
 //   Scenario 1: Header control geometry & ordering (left group #header-home ->
-//               #root-details -> #settings-control; right-aligned #nav-refresh ->
-//               #nav-network-btn), smooth 12-bar conveyor meter (11
-//               history bars gliding left + 1 pinned live bar) placed left of the
-//               mirrored status-colored Cloud icon, stacked OKLCH segments, pointer-only
-//               tooltip stability (mouseenter vs keyboard focus), and Light/Dark computed
-//               WCAG contrast & distinct shapes for all 5 Cloud icon states and --meter-*
-//               tokens.
+//               #nav-network-btn; right-aligned #root-details -> #nav-refresh ->
+//               #settings-control), calm 8-bar completed-history header thumbnail
+//               placed left of the status-colored Cloud icon, stacked OKLCH segments,
+//               pointer-only tooltip stability (mouseenter vs keyboard focus), and
+//               Light/Dark computed WCAG contrast & distinct shapes for all 5 Cloud
+//               icon states and --meter-* tokens.
 //   Scenario 2: Narrow sidebar clamping (210 px), body-portaled #network-status-panel,
 //               status badge + Work offline grouped on left beside pill Check now on
 //               right, meter legend + 30 s volume summary + warm-amber offline shift,
@@ -204,16 +203,21 @@ try {
   await evaluate(`(() => {
     const net = window.MetabrowserNetworkStatus;
     const snap = net.monitor.snapshot();
-    const headSlot = snap.activityClock?.headSlot ?? 500;
+    // Advance +2 slots ahead of the server's live headSlot so ingest always
+    // hard-reanchors cleanly (|driftMs| >= bucketMs / 2) regardless of the
+    // wall-clock phase at test start, starting at 1200 ms (~467 ms before the
+    // first 1 px glide step at dpr=1 on a 3 px / 10 s header tape). When
+    // monitor.start() polls afterward, |driftMs| >= 10 s reanchors back cleanly.
+    const headSlot = (snap.activityClock?.headSlot ?? 500) + 2;
     net.monitor.stop();
     net.conveyor.ingest({
       buckets: [
         [2, 1, 0, 0, 2048, 512],
         [0, 0, 0, 0, 0, 0],
       ],
-      bucketS: 5,
+      bucketS: 10,
       headSlot,
-      slotOffsetMs: 250,
+      slotOffsetMs: 1200,
       receivedAtMs: performance.now(),
     });
   })()`);
@@ -285,13 +289,13 @@ try {
     };
   })()`);
 
-  // Wait up to 2.5 s for at least one physical-pixel (1 / dpr) glide step on the compact
-  // 3 px / 5 s header tape, proving active GPU leftward glide with device-pixel snapping.
+  // Wait up to 4.5 s for at least one physical-pixel (1 / dpr) glide step on the compact
+  // 3 px / 10 s header tape, proving active GPU leftward glide with device-pixel snapping.
   const tapeGlide = await evaluate(`(async () => {
     const tape = document.querySelector("#nav-network-btn .nav-network-tape");
     const before = ${JSON.stringify(headerLayout?.tapeTransformBefore ?? "")};
     const dpr = window.devicePixelRatio || 1;
-    const deadline = Date.now() + 2600;
+    const deadline = Date.now() + 4500;
     let after = getComputedStyle(tape).transform;
     while (after === before && Date.now() < deadline) {
       await new Promise((r) => requestAnimationFrame(r));
@@ -306,13 +310,13 @@ try {
   await evaluate(`window.MetabrowserNetworkStatus.monitor.start()`);
 
   check(
-    "header: left group (#header-home -> #root-details -> #settings-control) precedes right group (#nav-refresh -> #nav-network-btn)",
+    "header: left group (#header-home -> #nav-network-btn) precedes right group (#root-details -> #nav-refresh -> #settings-control)",
     headerLayout !== null &&
       headerLayout.domOrder.home >= 0 &&
-      headerLayout.domOrder.home < headerLayout.domOrder.info &&
-      headerLayout.domOrder.info < headerLayout.domOrder.settings &&
-      headerLayout.domOrder.settings < headerLayout.domOrder.refresh &&
-      headerLayout.domOrder.refresh < headerLayout.domOrder.network &&
+      headerLayout.domOrder.home < headerLayout.domOrder.network &&
+      headerLayout.domOrder.network < headerLayout.domOrder.info &&
+      headerLayout.domOrder.info < headerLayout.domOrder.refresh &&
+      headerLayout.domOrder.refresh < headerLayout.domOrder.settings &&
       headerLayout.hasStateDot === false,
     headerLayout?.domOrder,
   );
@@ -332,40 +336,40 @@ try {
     headerLayout,
   );
   check(
-    "header: [home][i][gear] sit tightly on the left and [refresh][cloud] sit tightly on the right (<= 4 px intra-group gap, >= 8 px between groups, zero overlap)",
+    "header: [home][cloud] sit tightly on the left and [i][refresh][gear] sit tightly on the right (<= 4 px intra-group gap, >= 8 px between groups, zero overlap)",
     headerLayout !== null &&
-      headerLayout.home.right <= headerLayout.info.left + TOLERANCE_PX &&
-      headerLayout.info.left - headerLayout.home.right <= 4 + TOLERANCE_PX &&
-      headerLayout.info.right <= headerLayout.settings.left + TOLERANCE_PX &&
-      headerLayout.settings.left - headerLayout.info.right <= 4 + TOLERANCE_PX &&
-      headerLayout.settings.right + 8 - TOLERANCE_PX <= headerLayout.refresh.left &&
-      headerLayout.refresh.right <= headerLayout.network.left + TOLERANCE_PX &&
-      headerLayout.network.left - headerLayout.refresh.right <= 4 + TOLERANCE_PX &&
+      headerLayout.home.right <= headerLayout.network.left + TOLERANCE_PX &&
+      headerLayout.network.left - headerLayout.home.right <= 4 + TOLERANCE_PX &&
+      headerLayout.network.right + 8 - TOLERANCE_PX <= headerLayout.info.left &&
+      headerLayout.info.right <= headerLayout.refresh.left + TOLERANCE_PX &&
+      headerLayout.refresh.left - headerLayout.info.right <= 4 + TOLERANCE_PX &&
+      headerLayout.refresh.right <= headerLayout.settings.left + TOLERANCE_PX &&
+      headerLayout.settings.left - headerLayout.refresh.right <= 4 + TOLERANCE_PX &&
       headerLayout.network.top >= headerLayout.header.top - TOLERANCE_PX &&
       headerLayout.network.bottom <= headerLayout.header.bottom + TOLERANCE_PX &&
-      headerLayout.network.right <= headerLayout.header.right + TOLERANCE_PX,
+      headerLayout.settings.right <= headerLayout.header.right + TOLERANCE_PX,
     {
       home: headerLayout?.home,
-      info: headerLayout?.info,
-      settings: headerLayout?.settings,
-      refresh: headerLayout?.refresh,
       network: headerLayout?.network,
-      gapHomeToInfo: headerLayout
-        ? Math.round((headerLayout.info.left - headerLayout.home.right) * 10) / 10
+      info: headerLayout?.info,
+      refresh: headerLayout?.refresh,
+      settings: headerLayout?.settings,
+      gapHomeToNet: headerLayout
+        ? Math.round((headerLayout.network.left - headerLayout.home.right) * 10) / 10
         : null,
-      gapInfoToSettings: headerLayout
-        ? Math.round((headerLayout.settings.left - headerLayout.info.right) * 10) / 10
+      gapNetToInfo: headerLayout
+        ? Math.round((headerLayout.info.left - headerLayout.network.right) * 10) / 10
         : null,
-      gapSettingsToRefresh: headerLayout
-        ? Math.round((headerLayout.refresh.left - headerLayout.settings.right) * 10) / 10
+      gapInfoToRefresh: headerLayout
+        ? Math.round((headerLayout.refresh.left - headerLayout.info.right) * 10) / 10
         : null,
-      gapRefreshToNet: headerLayout
-        ? Math.round((headerLayout.network.left - headerLayout.refresh.right) * 10) / 10
+      gapRefreshToSettings: headerLayout
+        ? Math.round((headerLayout.settings.left - headerLayout.refresh.right) * 10) / 10
         : null,
     },
   );
   check(
-    "MenuMeters header thumbnail: 12 complete history bars left of Cloud icon (no live slot, no divider, zero height transitions)",
+    "MenuMeters header thumbnail: 8 complete history bars left of Cloud icon (no live slot, no divider, zero height transitions)",
     headerLayout !== null &&
       headerLayout.meter !== null &&
       headerLayout.icon !== null &&
@@ -375,7 +379,7 @@ try {
       headerLayout.hasLiveBar === false &&
       headerLayout.meter.right <= headerLayout.icon.left + TOLERANCE_PX &&
       headerLayout.viewportOverflow === "hidden" &&
-      headerLayout.historyCount === 12 &&
+      headerLayout.historyCount === 8 &&
       headerLayout.historyTransitionDuration === "0s" &&
       headerLayout.bars.every(
         (bar) =>
@@ -786,16 +790,17 @@ try {
     };
   })()`);
   check(
-    "header (180 px min sidebar): #header-root-kind stays inside #header-home with zero overlap onto #root-details",
+    "header (180 px min sidebar): #header-root-kind stays inside #header-home with zero overlap onto #nav-network-btn and right-aligned gear stays inside header",
     Math.abs(minSidebarGeometry.paneWidth - 180) <= 2 &&
       minSidebarGeometry.home.width > 0 &&
       minSidebarGeometry.kind.width > 0 &&
       minSidebarGeometry.kind.left >= minSidebarGeometry.home.left - TOLERANCE_PX &&
       minSidebarGeometry.kind.right <= minSidebarGeometry.home.right + TOLERANCE_PX &&
-      minSidebarGeometry.home.right <= minSidebarGeometry.info.left + TOLERANCE_PX &&
-      minSidebarGeometry.kind.right <= minSidebarGeometry.info.left + TOLERANCE_PX &&
+      minSidebarGeometry.home.right <= minSidebarGeometry.network.left + TOLERANCE_PX &&
+      minSidebarGeometry.kind.right <= minSidebarGeometry.network.left + TOLERANCE_PX &&
+      minSidebarGeometry.network.right <= minSidebarGeometry.info.left + TOLERANCE_PX &&
       minSidebarGeometry.home.left >= minSidebarGeometry.header.left - TOLERANCE_PX &&
-      minSidebarGeometry.network.right <= minSidebarGeometry.header.right + TOLERANCE_PX,
+      minSidebarGeometry.btn.right <= minSidebarGeometry.header.right + TOLERANCE_PX,
     minSidebarGeometry,
   );
   check(
@@ -899,14 +904,17 @@ try {
     sidebarWidth,
   );
 
-  await evaluate(`document.getElementById("nav-network-btn").click()`);
-  await waitFor(`(() => {
-    const panel = document.getElementById("network-status-panel");
-    const summary = panel?.querySelector(".network-status-event-log .event-log-summary");
-    const loading = panel?.querySelector(".network-status-event-log .loading-progress");
-    return Boolean(panel && !panel.hidden && summary && !loading);
-  })()`);
-  await frames();
+  const openCloudStatus = async () => {
+    await evaluate(`document.getElementById("nav-network-btn").click()`);
+    await waitFor(`(() => {
+      const panel = document.getElementById("network-status-panel");
+      const summary = panel?.querySelector(".network-status-event-log .event-log-summary");
+      const loading = panel?.querySelector(".network-status-event-log .loading-progress");
+      return Boolean(panel && !panel.hidden && summary && !loading);
+    })()`);
+    await frames();
+  };
+  await openCloudStatus();
 
   const popoverGeometry = await evaluate(`(() => {
     const panel = document.getElementById("network-status-panel");
@@ -1099,7 +1107,7 @@ try {
     };
   })()`);
   check(
-    "popover header: paired status + Work offline (no Check now), Timeline first, 5s bars / 2m totals left + 10s speed right (fixed width), minimal footer, nearly full height",
+    "popover header: paired status + Work offline (no Check now), Timeline first, 10s bars / 4m totals left + 10s speed right (fixed width), minimal footer, nearly full height",
     popoverHeaderVisuals.badgeHasCloud &&
       !popoverHeaderVisuals.badgeHasDot &&
       popoverHeaderVisuals.badgeRadius === "0px" &&
@@ -1138,15 +1146,15 @@ try {
       popoverHeaderVisuals.footerClean.hasOpenFullBtn &&
       popoverHeaderVisuals.legendVisible &&
       popoverHeaderVisuals.legendSwatchCount === 4 &&
-      popoverHeaderVisuals.legendSummary.startsWith("2m:") &&
+      popoverHeaderVisuals.legendSummary.startsWith("4m:") &&
       popoverHeaderVisuals.bwDown.startsWith("↓ ") &&
       popoverHeaderVisuals.bwDown.endsWith("/s") &&
       popoverHeaderVisuals.bwUp.startsWith("↑ ") &&
       popoverHeaderVisuals.bwUp.endsWith("/s") &&
-      popoverHeaderVisuals.bwTotals.startsWith("2m ↑ ") &&
+      popoverHeaderVisuals.bwTotals.startsWith("4m ↑ ") &&
       popoverHeaderVisuals.localChipMaskImage === "none" &&
       popoverHeaderVisuals.trafficChipsCheckOff &&
-      popoverHeaderVisuals.wideLiveTip.startsWith("Now (live 5s):") &&
+      popoverHeaderVisuals.wideLiveTip.startsWith("Now (live 10s):") &&
       popoverHeaderVisuals.panelHeight >= popoverHeaderVisuals.viewportHeight - 100,
     popoverHeaderVisuals,
   );
@@ -1459,7 +1467,7 @@ try {
       doc: document,
       win: window,
       button: freshBtn,
-      fetch: async () => new Response(JSON.stringify({ ok: true, status: "ok", activity: { buckets: [], bucket_s: 5, head_slot: 100, slot_offset_ms: 0 } }), { status: 200, headers: { "content-type": "application/json" } }),
+      fetch: async () => new Response(JSON.stringify({ ok: true, status: "ok", activity: { buckets: [], bucket_s: 10, window_s: 240, head_slot: 100, slot_offset_ms: 0 } }), { status: 200, headers: { "content-type": "application/json" } }),
     });
     const singletonPreserved = window.MetabrowserNetworkStatus === net;
     fresh.monitor.stop();
@@ -2260,6 +2268,25 @@ try {
   // By kind Name column & GitHub API Priority column never collapse and never overflow
   // .network-status-body; telemetry row never overflows at 320 px; short routes like
   // "GET /api/tree" fit cleanly at 540 px desktop width.
+  // Crossing into a narrow window hides navigation and can dismiss its popovers
+  // when focus moves. Open Cloud Status from an expanded pane at the new width.
+  await evaluate(`document.getElementById("nav-network-btn").click()`);
+  await waitFor(`document.getElementById("network-status-panel").hidden`);
+  const narrowWidths = [540, 460, 420, 360, 320];
+  const setWidth = (width) =>
+    send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+  await setWidth(narrowWidths[0]);
+  await waitFor(`document.getElementById("tree-pane").inert &&
+    document.querySelector(".container").hasAttribute("data-nav-collapsed")`);
+  await evaluate(`document.getElementById("nav-collapse-toggle").click()`);
+  await waitFor(`!document.getElementById("tree-pane").inert &&
+    !document.querySelector(".container").hasAttribute("data-nav-collapsed")`);
+  await openCloudStatus();
   await evaluate(`(async () => {
     const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     window.MetabrowserNetworkStatus.monitor.stop();
@@ -2270,18 +2297,12 @@ try {
       await raf();
     }
     panel.querySelector('[data-health-tab="kinds"]')?.click();
-    for (let i = 0; i < 90 && !panel.querySelector(".event-log-table tbody td"); i += 1) {
-      await raf();
-    }
   })()`);
+  await waitFor(`document.querySelector("#network-status-panel .event-log-table tbody td")
+      ?.getBoundingClientRect().width > 0`);
   const narrowAudit = [];
-  for (const vw of [540, 460, 420, 360, 320]) {
-    await send("Emulation.setDeviceMetricsOverride", {
-      width: vw,
-      height: 800,
-      deviceScaleFactor: 1,
-      mobile: false,
-    });
+  for (const vw of narrowWidths) {
+    await setWidth(vw);
     const probe = await evaluate(`(async () => {
       const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       window.dispatchEvent(new Event("resize"));
@@ -2356,12 +2377,7 @@ try {
     })()`);
     narrowAudit.push(probe);
   }
-  await send("Emulation.setDeviceMetricsOverride", {
-    width: 1280,
-    height: 800,
-    deviceScaleFactor: 1,
-    mobile: false,
-  });
+  await setWidth(1280);
   await evaluate(`(async () => {
     const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     window.dispatchEvent(new Event("resize"));
@@ -2374,6 +2390,8 @@ try {
     "narrow viewports (540..320 px): all 24 wide meter bars hold identical integer width, By kind Name >= 90 px, GitHub Priority >= 60 px, zero horizontal overflow across tables & telemetry row, and GET /api/tree fits at 540 px",
     narrowAudit.every(
       (p) =>
+        p.panelW > 0 &&
+        p.wideColW > 0 &&
         p.wideColsUniformInt &&
         p.totalsOverflow <= 1 &&
         p.nameW >= 90 &&
@@ -2595,7 +2613,7 @@ try {
       offlineVisualShift.gitSyncPaused === "true" &&
       offlineVisualShift.apiLabel === "API" &&
       offlineVisualShift.gitSyncLabel === "Git Sync" &&
-      offlineVisualShift.summary.startsWith("Local only · 2m:") &&
+      offlineVisualShift.summary.startsWith("Local only · 4m:") &&
       offlineVisualShift.offlineSwatchColor !== popoverHeaderVisuals.onlineSwatchColor &&
       offlineVisualShift.togglePressed === "true" &&
       offlineVisualShift.toggleColorRgb === offlineVisualShift.linkRgb &&
@@ -2832,8 +2850,6 @@ try {
   await evaluate(`document.querySelector('.nav-tab-bar [data-tab="git"]')?.click()`);
   await waitFor(`document.querySelectorAll("#tab-git .git-graph-row").length >= 2`);
   await evaluate(`document.querySelector('.nav-tab-bar [data-tab="files"]')?.click()`);
-  await waitFor(`document.querySelectorAll("#tab-files .tree-item").length > 0`);
-
   const readUiPreserved = `(() => ({
     filesCount: document.querySelectorAll("#tab-files .tree-item").length,
     gitCount: document.querySelectorAll("#tab-git .git-graph-row").length,
@@ -2842,6 +2858,8 @@ try {
     sseState: window.__mbSseState ?? null,
     navigatorOnLine: navigator.onLine,
   }))()`;
+  // The retained Files tree can be ready while its Markdown preview is still mounting.
+  await waitFor(`((ui) => ui.filesCount > 0 && ui.previewText)(${readUiPreserved})`);
   const baselineUi = await evaluate(readUiPreserved);
   check(
     "baseline: cached #tab-files, #tab-git, and markdown preview are populated before offline transitions",

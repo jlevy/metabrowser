@@ -916,6 +916,42 @@ try {
   );
   check("pressing U on /issue/<n> returns to /issues overview", true);
 
+  const searchTypography = await browser.evaluate(`(() => {
+    const input = document.querySelector('.github-list-search-input');
+    const rootStyle = getComputedStyle(document.documentElement);
+    const smallPx = Number.parseFloat(rootStyle.getPropertyValue('--ui-small-font-size'));
+    const bodyPx = Number.parseFloat(rootStyle.getPropertyValue('--body-font-size'));
+    const inputStyle = input ? getComputedStyle(input) : null;
+    const placeholderStyle = input ? getComputedStyle(input, '::placeholder') : null;
+    const probe = document.createElement('span');
+    probe.style.color = 'var(--muted)';
+    document.body.append(probe);
+    const mutedColor = getComputedStyle(probe).color;
+    probe.remove();
+    return {
+      smallPx,
+      bodyPx,
+      inputFontPx: inputStyle ? Number.parseFloat(inputStyle.fontSize) : null,
+      placeholderFontPx: placeholderStyle ? Number.parseFloat(placeholderStyle.fontSize) : null,
+      placeholderColor: placeholderStyle ? placeholderStyle.color : null,
+      mutedColor,
+      heightPx: input ? input.getBoundingClientRect().height : null,
+    };
+  })()`);
+  check(
+    "overview search box text and placeholder match --ui-small-font-size (<= body) with --muted placeholder",
+    searchTypography.inputFontPx !== null &&
+      near(searchTypography.inputFontPx, searchTypography.smallPx) &&
+      searchTypography.inputFontPx <= searchTypography.bodyPx &&
+      searchTypography.placeholderFontPx !== null &&
+      near(searchTypography.placeholderFontPx, searchTypography.smallPx) &&
+      searchTypography.placeholderColor === searchTypography.mutedColor &&
+      searchTypography.heightPx !== null &&
+      searchTypography.heightPx >= 27.5 &&
+      searchTypography.heightPx <= 29,
+    JSON.stringify(searchTypography),
+  );
+
   await browser.evaluate(`(() => {
     const input = document.querySelector('.github-list-search-input');
     input.value = "a";

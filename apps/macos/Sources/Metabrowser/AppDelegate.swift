@@ -17,7 +17,9 @@ nonisolated enum AppLog {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = RuntimeSettings()
     private lazy var recentFolders = RecentTargetsMenu(
-        setup: { [weak self] in self?.operations.launchableSetup() }, open: { [weak self] in self?.requestRecent($0) })
+        setup: { [weak self] in self?.operations.launchableSetup() },
+        open: { [weak self] in self?.requestRecent($0) },
+        clearPortHints: { [weak self] in self?.stickyPorts.clear() })
     /// The folder chooser each window's title opens (`FolderChooser`).
     private lazy var folderChooser = FolderChooserMenu(
         openFolders: { [weak self] in self?.folderWindows.chooserFolders(for: $0) ?? [] },
@@ -43,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Settings > Plugins, kept while the window is closed, so reopening it lists them at once.
     private let pluginList = PluginListModel()
     /// The runtime, and the folders waiting for one. `runtimeModel` only mirrors it.
-    private lazy var selection = RuntimeSelection(settings: settings, setup: settings.usable())
+    private lazy var selection = RuntimeSelection(settings: settings, setup: settings.usable(in: .live(saved: nil)))
     /// The window each waiting folder was asked to open in (`request(_:into:)`).
     private var waitingWindows = WaitingWindows<BrowserWindowController>()
     /// The recent repositories the user chose that still wait in RuntimeSelection.
@@ -59,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let fingerprint = FileFingerprint.of(path)
                     return (fingerprint, await RuntimeDiscovery.validate(path, .live(saved: nil), source: source))
                 },
-                tools: { RuntimeDiscovery.resolveTools(loginPath: nil, isExecutable: FileChecks.isExecutableFile) }))
+                tools: { RuntimeDiscovery.resolveTools(in: .live(saved: nil), keeping: $0) }))
         operations.onChange = { [weak self] in self?.presentRuntime() }
         operations.onStart = { start in
             if case .recheck(let path) = start {
@@ -77,9 +79,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// (`SessionRoot.key`: one session, and so one server, per root), plus the sessions of
     /// closed windows whose servers are still stopping.
     private let sessions = ServerFleet()
-    /// Persists a sticky loopback port per `SessionRoot.key` so reopening a folder or cached
-    /// repository keeps its origin-keyed `localStorage` and WebKit HTTP disk cache.
-    private lazy var stickyPorts = StickyPortStore(directory: appIdentity.supportDirectory())
+    /// Open at launch to prune expired and legacy entries even with no windows.
+    private let stickyPorts = StickyPortStore(
+        directory: appIdentity.supportDirectory(), inherited: ProcessInfo.processInfo.environment)
     private lazy var folderWindows = FolderWindows(
         store: SessionStore(directory: appIdentity.supportDirectory()),
         openSessions: { [weak self] in self?.sessions.openServers.compactMap { $0 as? FolderSession } ?? [] },
@@ -88,6 +90,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var restoreAfterDiscovery = false
     /// Metabrowser > Settings…, made the first time it is shown and kept.
     private var settingsWindow: SettingsWindowController?
+    /// Governs when the non-modal startup CLI setup prompt opens, defers behind
+    /// `LaunchLocationNotice`, or closes without stacking over Settings.
+    private var startupPromptPolicy = StartupPromptPolicy()
+    /// Non-modal startup prompt shown when launch discovery finds no usable `metab`.
+    private var cliSetupPromptWindow: CLISetupPromptWindowController?
     /// The last standard About panel shown, ordered out before opening a refreshed one
     /// when the connected `metab` CLI version changes (`close()` on AppKit's standard
     /// About panel crashes on the next run-loop turn).
@@ -115,7 +122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// time it comes on screen.
     private lazy var openURLWindow = OpenURLWindowController(
         onOpen: { [weak self] in self?.checkEnteredLink($0) },
-        onDrop: { [weak self] in self?.stopCheckingEnteredLink($0) })
+        onDrop: { [weak self] in self?.stopCheckingEnteredLink($0) },
+        onRecovery: { [weak self] in self?.performSetupRecovery($0) })
     /// The panel's one request, waiting for its own dry run / cache lookup or for a runtime to check it.
     private let enteredLinkCheck = OpenURLSubmissionRunner()
     private var waitingEnteredLink: OpenURLPanel.Request?
@@ -156,7 +164,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        startupPromptPolicy.launchNoticeWillShow()
         LaunchLocationNotice.showIfNeeded()
+        handleStartupPromptAction(startupPromptPolicy.launchNoticeDidClose())
         FolderPage.sweepOpenedCopies()
         if folderSessions.isEmpty {
             WebViewPrewarmer.shared.warm { FolderPage.makePrewarmedWebView() }
@@ -164,9 +174,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let setup = selection.setup {
             AppLog.app.info("using saved runtime \(setup.runtime.executable, privacy: .public)")
             openPendingFolders()
-        }
-        if let launchable = selection.launchableSetup {
-            warmFontsIfNeeded(for: launchable)
         }
         startWatching()
         startReachability()
@@ -180,6 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onRecheckFailures: { [weak self] in
                 self?.recheckFailuresAfterReconnect()
             })
+        monitor.onAvailable = { [weak self] in self?.warmFontsIfNeeded() }
         reachability = monitor
         monitor.start()
     }
@@ -638,17 +646,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if openURLWindow.setWaitingForRuntime(true, for: request) { waitingEnteredLink = request }
         } else {
             waitingEnteredLink = nil
-            openURLWindow.failed(Self.openURLRuntimeUnavailable, for: request)
+            openURLWindow.failed(Self.openURLRuntimeUnavailable, recovery: .openCLISetup, for: request)
         }
     }
 
     private static let openURLRuntimeUnavailable =
-        "Metabrowser needs a server runtime to open this URL. Find or choose metab in Settings, then try again."
+        "Metabrowser needs the metab CLI to open this URL. Click Open CLI Setup… to configure it, then try again."
 
     private func failEnteredRuntimeWait() {
         guard let request = waitingEnteredLink else { return }
         waitingEnteredLink = nil
-        openURLWindow.failed(Self.openURLRuntimeUnavailable, for: request)
+        openURLWindow.failed(Self.openURLRuntimeUnavailable, recovery: .openCLISetup, for: request)
     }
 
     /// The panel no longer awaits this submission, so it cannot open when a runtime is
@@ -816,7 +824,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             guard let alert = linkProblems.take() else { return }
             isShowingLinkModal = true
-            refuse(alert.message, alert.detail)
+            refuse(alert.message, alert.detail, recovery: alert.recovery)
             isShowingLinkModal = false
         }
         showNextLinkModal()
@@ -861,7 +869,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let session = FolderSession(
             root: root, lane: lane, basePort: basePort, restoredCached: restoredCached, link: link, setup: setup,
             gate: gate(for: lane), accepted: { [weak self] in self?.operations.launchableSetup() },
-            onBoundPort: { [weak self] port in self?.stickyPorts.recordBoundPort(port, for: root, lane: lane) })
+            onBoundPort: stickyPorts.onBoundPort(for: root, lane: lane))
         session.onWaitingForRuntime = { [weak self] in
             // A search, recheck, or choice that is running settles it, and opens Settings if it finds nothing.
             if self?.selection.isBusy == false { self?.showRuntimeSettings() }
@@ -1051,11 +1059,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             })
     }
 
-    private func refuse(_ message: String, _ detail: String) {
+    private func refuse(_ message: String, _ detail: String, recovery: SetupRecoveryAction? = nil) {
         let alert = NSAlert()
         alert.messageText = message
         alert.informativeText = detail
-        alert.runModal()
+        if let recovery {
+            alert.addButton(withTitle: recovery.buttonTitle)
+            alert.addButton(withTitle: "OK")
+            if alert.runModal() == .alertFirstButtonReturn {
+                performSetupRecovery(recovery)
+            }
+        } else {
+            alert.runModal()
+        }
+    }
+
+    private func performSetupRecovery(_ recovery: SetupRecoveryAction) {
+        switch recovery {
+        case .openCLISetup: showRuntimeSettings()
+        case .openCheckSetup: showCheckSetup(nil)
+        }
     }
 
     /// Runs `body` from the run loop rather than inside a main-actor job. A modal loop
@@ -1105,7 +1128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Runtime
 
-    /// A search the launch, Refresh in Settings > Setup, or the watch starts
+    /// A search the launch, Refresh in CLI Setup or Plugins, or the watch starts
     /// (`RuntimeOperations`). It counts as running before this returns, so a folder
     /// requested in the same run-loop turn waits for it.
     private func beginDiscovery() {
@@ -1130,6 +1153,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let request = waitingEnteredLink { checkEnteredLink(request) }
             switch finish.operation {
             case .search:
+                // Refresh also invalidates a cached inventory if the same paths
+                // now contain a newly installed or upgraded tool.
+                if pluginList.setup != nil { pluginList.refresh(found) }
                 if showPanelAfterDiscovery, sessions.openServers.isEmpty, selection.waitingFolders.isEmpty,
                    linksAreIdle, !hasPendingEnteredLink {
                     openFolder(nil)
@@ -1152,10 +1178,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             lastLoginPath = report.loginPath
             failEnteredRuntimeWait()
             await prepareGuide()
-            showRuntimeSettings()
+            // A runtime may have been adopted while `prepareGuide()` awaited `uv`.
+            guard selection.setup == nil, !isQuitting else { return }
+            let prompt = StartupSetupPrompt(tried: report.tried, home: DiscoveryEnvironment.live(saved: nil).home)
+            let action = startupPromptPolicy.discoveryNotFound(
+                prompt, isSettingsVisible: settingsWindow?.isWindowVisible == true)
+            handleStartupPromptAction(action)
         case (.recheck(let path, let result), .notFound):
             AppLog.app.error(
-                "\(path, privacy: .public) is no longer usable (\(RuntimeView.describe(result), privacy: .public)); searching again"
+                "\(path, privacy: .public) is no longer usable (\(CLISetupView.describe(result), privacy: .public)); searching again"
             )
         case (.choice(let path), .rejected(.tooOld(let version))):
             runtimeModel.notice = MetabRequirement.flagShortfall(version).map {
@@ -1163,7 +1194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } ?? "\(path) is metab \(version), and Metabrowser needs \(MetabRequirement.minimum) or later."
             if !selection.needsRecheck && !selection.needsSearch { failEnteredRuntimeWait() }
         case (.choice(let path), .rejected(let rejected)):
-            runtimeModel.notice = "\(path) is not a working metab: \(RuntimeView.describe(rejected))."
+            runtimeModel.notice = "\(path) is not a working metab: \(CLISetupView.describe(rejected))."
             if !selection.needsRecheck && !selection.needsSearch { failEnteredRuntimeWait() }
         case (.search, _):
             AppLog.app.info("a search finished after a newer choice; its result is dropped")
@@ -1182,8 +1213,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppLog.app.info(
             "using metab \(found.runtime.version, privacy: .public) at \(found.runtime.executable, privacy: .public) (\(found.runtime.source.label, privacy: .public))"
         )
-        warmFontsIfNeeded(for: found)
+        warmFontsIfNeeded()
         runtimeModel.guide = nil
+        handleStartupPromptAction(startupPromptPolicy.runtimeAdopted())
         if restoreAfterDiscovery {
             restoreAfterDiscovery = false
             restoreLastSession()
@@ -1199,12 +1231,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func warmFontsIfNeeded(for setup: RuntimeSetup) {
-        guard !isQuitting else { return }
-        guard warmedFontsForRuntime != setup.runtime else { return }
+    private func warmFontsIfNeeded() {
+        guard !isQuitting, let setup = operations.launchableSetup(),
+              warmedFontsForRuntime != setup.runtime,
+              let command = FontWarmup.spec(
+                setup: setup, inherited: ProcessInfo.processInfo.environment,
+                network: reachability?.currentSnapshot)
+        else { return }
         warmedFontsForRuntime = setup.runtime
         fontWarmupTask?.cancel()
-        let command = FontWarmup.spec(setup: setup, inherited: ProcessInfo.processInfo.environment)
         let targetRuntime = setup.runtime
         fontWarmupTask = Task.detached(priority: .utility) { [weak self] in
             let result = await CommandRunner.live(command, FontWarmup.timeout)
@@ -1242,21 +1277,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showSettings(tab: nil)
     }
 
-    /// Settings > Setup, where a missing or rejected `metab` is explained and another
+    /// Settings > CLI Setup, where a missing or rejected `metab` is explained and another
     /// found or chosen: what every start, link, and menu item that needs a runtime opens.
     func showRuntimeSettings() {
-        showSettings(tab: .setup)
+        showSettings(tab: .cliSetup)
+    }
+
+    private func handleStartupPromptAction(_ action: StartupPromptPolicy.Action) {
+        switch action {
+        case .none:
+            break
+        case .showPrompt(let prompt):
+            showCLISetupPrompt(prompt)
+        case .openOrKeepSettings:
+            showSettings(tab: .cliSetup)
+        case .closePrompt:
+            cliSetupPromptWindow?.closePrompt()
+        case .closePromptAndOpenCLISetup:
+            cliSetupPromptWindow?.closePrompt()
+            showSettings(tab: .cliSetup)
+        }
+    }
+
+    private func showCLISetupPrompt(_ prompt: StartupSetupPrompt) {
+        if cliSetupPromptWindow == nil {
+            let controller = CLISetupPromptWindowController()
+            controller.onContinue = { [weak self] in
+                guard let self else { return }
+                self.handleStartupPromptAction(self.startupPromptPolicy.userContinued())
+            }
+            controller.onDismiss = { [weak self] in
+                guard let self else { return }
+                self.handleStartupPromptAction(self.startupPromptPolicy.userDismissed())
+            }
+            cliSetupPromptWindow = controller
+        }
+        cliSetupPromptWindow?.show(prompt)
     }
 
     private func showSettings(tab: SettingsTab?) {
+        handleStartupPromptAction(startupPromptPolicy.settingsWillOpen())
         if settingsWindow == nil {
             let window = SettingsWindowController(
                 runtime: runtimeModel,
                 runtimeActions: RuntimeActions(
-                    refresh: { [weak self] in
-                        self?.beginDiscovery()
-                        if case .unavailable = self?.pluginList.answer { self?.pluginList.refresh() }
-                    },
+                    refresh: { [weak self] in self?.beginDiscovery() },
                     choose: { [weak self] in self?.chooseRuntime() }),
                 plugins: pluginList,
                 checkSetup: checkSetupModel,
@@ -1266,7 +1331,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     logsDirectory: appIdentity.logsDirectory(),
                     openBuiltinPlugins: { [weak self] in self?.openAppFile($0) },
                     openCacheFolder: { [weak self] in self?.openCacheFolder(nil) },
-                    openLogsFolder: { [weak self] in self?.openLogsFolder(nil) }))
+                    openLogsFolder: { [weak self] in self?.openLogsFolder(nil) }),
+                app: appIdentity)
             // Check Setup runs each time its pane comes on screen, unless a run is under way.
             window.onShow = { [weak self] shown in
                 if shown == .checkSetup { self?.runCheckSetup() }
@@ -1455,8 +1521,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The standard About panel, showing the native app version (with `-dev` for
     /// development builds), build number, and short commit hash on the standard version
-    /// line, the connected `metab` CLI version when a verified backend is available, plus
-    /// the author's credit and a link to the repository.
+    /// line, the connected `metab` CLI version when a verified backend is available, the
+    /// author's credit and repository link, and a concise license and no-warranty notice.
     @objc func showAbout(_ sender: Any?) {
         let prior = aboutPanel
         prior?.orderOut(nil)
@@ -1467,6 +1533,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.orderFrontStandardAboutPanel(options: options)
         aboutPanel = NSApp.windows.first { !existing.contains(ObjectIdentifier($0)) } ?? prior
     }
+
+    static let aboutLicenseNotice = "AGPL-3.0-or-later · Provided without warranty. See LICENSE."
 
     static func aboutPanelOptions(
         identity: AppIdentity,
@@ -1507,6 +1575,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .font: font,
             .link: repository,
             .paragraphStyle: centered,
+        ]))
+        credits.append(NSAttributedString(string: "\n", attributes: credit))
+        let licenseParagraph = NSMutableParagraphStyle()
+        licenseParagraph.alignment = .center
+        licenseParagraph.paragraphSpacingBefore = 6
+        credits.append(NSAttributedString(string: Self.aboutLicenseNotice, attributes: [
+            .font: font,
+            .foregroundColor: ink,
+            .paragraphStyle: licenseParagraph,
         ]))
         return [
             .applicationName: identity.name,
@@ -1564,9 +1641,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let alert = NSAlert()
         alert.messageText = "Metabrowser needs metab to open this location"
-        alert.informativeText = "Choose a working metab in Settings > Setup to browse \(url.lastPathComponent). "
+        alert.informativeText = "Click Open CLI Setup… to configure metab and browse \(url.lastPathComponent). "
             + "You can also reveal it in Finder while repairing the runtime.\n\n\(path)"
-        alert.addButton(withTitle: "Open Setup…")
+        alert.addButton(withTitle: "Open CLI Setup…")
         alert.addButton(withTitle: "Reveal in Finder")
         alert.addButton(withTitle: "Cancel")
         switch alert.runModal() {
@@ -1597,11 +1674,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 switch EventLogLocation.action(for: answer) {
                 case .open(let segment):
                     self?.request(segment, inOwnFolder: true, as: .openedForTheApp)
-                case .tell(let title, let message):
+                case .tell(let title, let message, let recovery):
                     if case .unavailable(let reason) = answer {
                         AppLog.app.error("could not ask metab where the event log is: \(reason, privacy: .public)")
                     }
-                    self?.refuse(title, message)
+                    self?.refuse(title, message, recovery: recovery)
                 }
             }
         }

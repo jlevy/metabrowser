@@ -69,10 +69,10 @@ struct StatusView: View {
                 VStack(spacing: 12) {
                     Text("Metabrowser opens \(folderName) once it has a metab it can run.")
                         .font(SettingsTypography.heading)
-                    Button("Open Settings…", action: showSettings)
+                    Button("Open CLI Setup…", action: showSettings)
                     ExternalLink(
                         "Installation and troubleshooting on GitHub",
-                        destination: ProjectLinks.installationGuide,
+                        destination: ProjectLinks.macosSetupGuide,
                         font: SettingsTypography.bodyNSFont)
                 }
                 .padding(32)
@@ -182,7 +182,7 @@ private struct FailureView: View {
                 Text(failure.summary)
                 ExternalLink(
                     "Installation and troubleshooting on GitHub",
-                    destination: ProjectLinks.installationGuide,
+                    destination: ProjectLinks.macosSetupGuide,
                     font: SettingsTypography.bodyNSFont)
                 if !failure.recentOutput.isEmpty {
                     DisclosureGroup {
@@ -202,7 +202,7 @@ private struct FailureView: View {
                 }
                 Button("Open Server Log", action: openServerLog)
                 Spacer()
-                Button("Setup…", action: showSettings)
+                Button("CLI Setup…", action: showSettings)
             }
             if let finderRecovery {
                 Text("You can reveal this diagnostic in Finder while repairing metab.")
