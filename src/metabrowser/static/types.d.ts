@@ -5550,6 +5550,67 @@ declare global {
     ): string;
   }>;
 
+  /** static/meter-primitives.js: shared MenuMeters conveyor clock, reduced-motion, and directional rate helpers. */
+  type MetabrowserMeterDirection = "up" | "down";
+  type MetabrowserConveyorClockTick = Readonly<{
+    currentSlot: number;
+    phase: number;
+    rawPhase: number;
+    bucketMs: number;
+    active: boolean;
+    reducedMotion: boolean;
+  }>;
+  type MetabrowserConveyorClock = Readonly<{
+    syncAnchor(input: {
+      headSlot?: number | null;
+      slotOffsetMs?: number | null;
+      receivedAtMs?: number;
+      bucketMs?: number | null;
+    }): Readonly<{ headSlot: number; bucketChanged: boolean }>;
+    sample(atMs?: number): MetabrowserConveyorClockTick;
+    step(atMs?: number): MetabrowserConveyorClockTick;
+    syncLoop(atMs?: number): void;
+    setBucketMs(nextBucketMs: number): boolean;
+    setHidden(nextHidden: boolean): void;
+    isRunning(): boolean;
+    dispose(): void;
+  }>;
+  type MetabrowserMeterPrimitivesRuntime = Readonly<{
+    prefersReducedMotion(win?: Window | null): boolean;
+    formatWindowDuration(seconds: number): string;
+    applyDirectionalRate(
+      el: HTMLElement,
+      options: { text?: string; zero: boolean; direction?: MetabrowserMeterDirection | null },
+    ): void;
+    snapConveyorOffsetPx(
+      phase: number,
+      pitchPx: number,
+      options?: { mode?: "integer" | "dpr"; dpr?: number },
+    ): number;
+    formatConveyorTransform(offsetPx: number): string;
+    slideTrackElement(
+      el: HTMLElement,
+      fromTransform: string,
+      options?: {
+        durationMs?: number;
+        easing?: string;
+        reducedMotion?: boolean;
+        win?: Window | null;
+      },
+    ): Animation | null;
+    createConveyorClock(deps?: {
+      now?: () => number;
+      requestAnimationFrame?: (cb: (timestamp: number) => void) => number;
+      cancelAnimationFrame?: (id: number) => void;
+      prefersReducedMotion?: () => boolean;
+      isHidden?: () => boolean;
+      bucketMs?: number;
+      driftSmoothing?: number;
+      isActive?: (currentSlot: number) => boolean;
+      onTick?: (tick: MetabrowserConveyorClockTick) => void;
+    }): MetabrowserConveyorClock;
+  }>;
+
   /** Synchronous inert-Markdown mounter returned by `renderMarkdownFragments` / `renderFragmentsBatch`. */
   type MetabrowserMarkdownFragmentBatch = Readonly<{
     has(sourceText: string): boolean;
@@ -7533,6 +7594,7 @@ declare global {
       serverMs(raw: string | null | undefined): number | null;
     }>;
     MetabrowserSourceRefSelector?: MetabrowserSourceRefSelectorRuntime;
+    MetabrowserMeterPrimitives?: MetabrowserMeterPrimitivesRuntime;
     MetabrowserInertHtml?: MetabrowserInertHtmlRuntime;
     MetabrowserRepositoryLinks?: MetabrowserRepositoryLinksRuntime;
     /** static/link-previews.js, the link card, in the `repository-links` on-demand bundle. */

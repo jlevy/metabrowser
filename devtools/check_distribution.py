@@ -135,6 +135,7 @@ WHEEL_SMOKE_SCRIPT = dedent(
         "static/document-width.js",
         "static/keyboard-help.js",
         "static/keyboard-shortcuts.js",
+        "static/meter-primitives.js",
         "static/overlay-layer.js",
         "static/plugin-sdk-views.js",
         "static/tree-keyboard-navigation.js",

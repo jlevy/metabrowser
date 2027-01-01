@@ -340,6 +340,15 @@
     return /** @type {Record<string | symbol, unknown>} */ (/** @type {unknown} */ (window));
   }
 
+  /** @returns {MetabrowserMeterPrimitivesRuntime} */
+  function meterPrimitives() {
+    const primitives = window.MetabrowserMeterPrimitives;
+    if (!primitives) {
+      throw new Error("health-status.js requires static/meter-primitives.js to load before it");
+    }
+    return primitives;
+  }
+
   /** @param {unknown} value */
   function escapeHtml(value) {
     return String(value == null ? "" : value)
@@ -1240,10 +1249,7 @@
    * @returns {string}
    */
   function formatWindowLabel(seconds) {
-    if (seconds >= 120 && seconds % 60 === 0) {
-      return `${Math.round(seconds / 60)}m`;
-    }
-    return `${Math.round(seconds)}s`;
+    return meterPrimitives().formatWindowDuration(seconds);
   }
 
   /**
@@ -1466,32 +1472,8 @@
    * @param {ActivityConveyorDeps} [deps]
    */
   function createActivityConveyor(deps = {}) {
+    const primitives = meterPrimitives();
     const nowFn = deps.now ?? defaultNowMs;
-    const rafImpl =
-      deps.requestAnimationFrame ??
-      (typeof globalThis.requestAnimationFrame === "function"
-        ? globalThis.requestAnimationFrame.bind(globalThis)
-        : null);
-    const cafImpl =
-      deps.cancelAnimationFrame ??
-      (typeof globalThis.cancelAnimationFrame === "function"
-        ? globalThis.cancelAnimationFrame.bind(globalThis)
-        : null);
-    const prefersReducedMotion =
-      deps.prefersReducedMotion ??
-      (() => {
-        try {
-          return (
-            typeof window !== "undefined" &&
-            typeof window.matchMedia === "function" &&
-            window.matchMedia("(prefers-reduced-motion: reduce)").matches === true
-          );
-        } catch {
-          return false;
-        }
-      });
-    const isHiddenFn =
-      deps.isHidden ?? (() => (typeof document !== "undefined" ? document.hidden === true : false));
     const maxSlots =
       typeof deps.maxSlots === "number" && Number.isFinite(deps.maxSlots) && deps.maxSlots >= 24
         ? Math.floor(deps.maxSlots)
@@ -1500,16 +1482,10 @@
 
     /** @type {Map<number, ScaledActivityBar>} */
     const slotMap = new Map();
-    let bucketMs =
+    const initialBucketMs =
       typeof deps.bucketMs === "number" && Number.isFinite(deps.bucketMs) && deps.bucketMs > 0
         ? deps.bucketMs
         : DEFAULT_BUCKET_MS;
-    /** @type {number | null} */
-    let anchorSlot = null;
-    let anchorOffsetMs = 0;
-    let anchorTimeMs = 0;
-    /** @type {number | null} */
-    let lastPosMs = null;
     let inFlightActive = false;
     let refreshingActive = false;
     let activeWindowCount =
@@ -1519,19 +1495,8 @@
     let includeLive = deps.includeLive !== false;
     /** @type {ReadonlyArray<TrafficFilterCategory> | null} */
     let activeCategories = Array.isArray(deps.activeCategories) ? [...deps.activeCategories] : null;
-    let hidden = isHiddenFn();
     let dataVersion = 0;
-    /** @type {number | null} */
-    let rafId = null;
     let disposed = false;
-
-    /** @param {number} atMs */
-    function estimatedPosMs(atMs) {
-      if (anchorSlot === null) {
-        return 0;
-      }
-      return anchorSlot * bucketMs + anchorOffsetMs + Math.max(0, atMs - anchorTimeMs);
-    }
 
     /** @param {number} latestSlot */
     function pruneSlots(latestSlot) {
@@ -1566,24 +1531,11 @@
     }
 
     /**
-     * @param {number} [atMs]
+     * @param {MetabrowserConveyorClockTick} tick
      * @returns {ActivityConveyorFrame}
      */
-    function sample(atMs = nowFn()) {
-      const reducedMotion = prefersReducedMotion();
-      let currentSlot = 0;
-      let rawPhase = 0;
-      if (anchorSlot !== null) {
-        const rawPos = estimatedPosMs(atMs);
-        const pos = lastPosMs === null ? rawPos : Math.max(lastPosMs, rawPos);
-        lastPosMs = pos;
-        currentSlot = Math.floor(pos / bucketMs);
-        rawPhase = Math.max(0, Math.min(0.999999, (pos - currentSlot * bucketMs) / bucketMs));
-      }
-      const active =
-        (includeLive && (inFlightActive || refreshingActive)) ||
-        hasActiveInWindow(currentSlot, activeWindowCount, includeLive);
-      const phase = !active || reducedMotion ? 0 : rawPhase;
+    function buildFrame(tick) {
+      const { currentSlot, phase, rawPhase, bucketMs, active, reducedMotion } = tick;
       const liveEntry = slotMap.get(currentSlot) ?? IDLE_BAR;
 
       /** @param {number} barCount @returns {ActivityConveyorWindow} */
@@ -1646,47 +1598,35 @@
       });
     }
 
-    function cancelLoop() {
-      if (rafId !== null) {
-        cafImpl?.(rafId);
-        rafId = null;
-      }
-    }
+    /** @type {ActivityConveyorFrame | null} */
+    let lastEmittedFrame = null;
+    const clock = primitives.createConveyorClock({
+      now: nowFn,
+      requestAnimationFrame: deps.requestAnimationFrame,
+      cancelAnimationFrame: deps.cancelAnimationFrame,
+      prefersReducedMotion: deps.prefersReducedMotion,
+      isHidden: deps.isHidden,
+      bucketMs: initialBucketMs,
+      isActive: (currentSlot) =>
+        (includeLive && (inFlightActive || refreshingActive)) ||
+        hasActiveInWindow(currentSlot, activeWindowCount, includeLive),
+      onTick(tick) {
+        lastEmittedFrame = buildFrame(tick);
+        onFrame?.(lastEmittedFrame);
+      },
+    });
 
-    /** @param {ActivityConveyorFrame} frame */
-    function shouldAnimate(frame) {
-      return !disposed && !hidden && !isHiddenFn() && !frame.reducedMotion && frame.active;
-    }
-
-    function scheduleTick() {
-      if (rafId !== null || disposed || !rafImpl) {
-        return;
-      }
-      rafId = rafImpl(() => {
-        rafId = null;
-        if (disposed) {
-          return;
-        }
-        const frame = sample(nowFn());
-        onFrame?.(frame);
-        if (shouldAnimate(frame)) {
-          scheduleTick();
-        }
-      });
+    /**
+     * @param {number} [atMs]
+     * @returns {ActivityConveyorFrame}
+     */
+    function sample(atMs = nowFn()) {
+      return buildFrame(clock.sample(atMs));
     }
 
     /** @param {number} [atMs] */
     function syncLoop(atMs = nowFn()) {
-      if (disposed) {
-        cancelLoop();
-        return;
-      }
-      const frame = sample(atMs);
-      if (shouldAnimate(frame)) {
-        scheduleTick();
-      } else {
-        cancelLoop();
-      }
+      clock.syncLoop(atMs);
     }
 
     /** @param {ActivityConveyorIngest} input */
@@ -1698,18 +1638,6 @@
         typeof input.receivedAtMs === "number" && Number.isFinite(input.receivedAtMs)
           ? input.receivedAtMs
           : nowFn();
-      let dataChanged = false;
-      if (
-        typeof input.bucketS === "number" &&
-        Number.isFinite(input.bucketS) &&
-        input.bucketS > 0
-      ) {
-        const nextBucketMs = input.bucketS * 1000;
-        if (nextBucketMs !== bucketMs) {
-          bucketMs = nextBucketMs;
-          dataChanged = true;
-        }
-      }
       const rawInFlight = input.inFlight;
       inFlightActive =
         nonNegative(rawInFlight?.api) +
@@ -1718,78 +1646,44 @@
         0;
       refreshingActive = input.refreshing === true;
 
-      const hasServerSlot = typeof input.headSlot === "number" && Number.isInteger(input.headSlot);
-      let headSlot = 0;
-
-      if (hasServerSlot) {
-        headSlot = /** @type {number} */ (input.headSlot);
-        const offset = Math.max(
-          0,
-          Math.min(
-            bucketMs - 1,
-            typeof input.slotOffsetMs === "number" && Number.isFinite(input.slotOffsetMs)
-              ? Math.floor(input.slotOffsetMs)
-              : 0,
-          ),
-        );
-        const targetPosMs = headSlot * bucketMs + offset;
-        if (anchorSlot === null) {
-          anchorSlot = headSlot;
-          anchorOffsetMs = offset;
-          anchorTimeMs = atMs;
-          lastPosMs = targetPosMs;
-        } else {
-          const currentEst = estimatedPosMs(atMs);
-          const driftMs = targetPosMs - currentEst;
-          if (Math.abs(driftMs) >= bucketMs * 0.5) {
-            anchorSlot = headSlot;
-            anchorOffsetMs = offset;
-            anchorTimeMs = atMs;
-            lastPosMs = targetPosMs;
-          } else {
-            // Smoothly converge small network latency jitter without reversing phase.
-            const adjustedPos = currentEst + driftMs * 0.35;
-            const adjustedSlot = Math.floor(adjustedPos / bucketMs);
-            anchorSlot = adjustedSlot;
-            anchorOffsetMs = adjustedPos - adjustedSlot * bucketMs;
-            anchorTimeMs = atMs;
-          }
-        }
-      } else if (anchorSlot !== null) {
-        headSlot = Math.floor(estimatedPosMs(atMs) / bucketMs);
-      } else {
-        headSlot = Math.floor(atMs / bucketMs);
-        anchorSlot = headSlot;
-        anchorOffsetMs = Math.max(0, atMs - headSlot * bucketMs);
-        anchorTimeMs = atMs;
-        lastPosMs = atMs;
+      const nextBucketMs =
+        typeof input.bucketS === "number" && Number.isFinite(input.bucketS) && input.bucketS > 0
+          ? input.bucketS * 1000
+          : null;
+      const anchor = clock.syncAnchor({
+        headSlot:
+          typeof input.headSlot === "number" && Number.isInteger(input.headSlot)
+            ? input.headSlot
+            : null,
+        slotOffsetMs: input.slotOffsetMs,
+        receivedAtMs: atMs,
+        bucketMs: nextBucketMs,
+      });
+      let dataChanged = anchor.bucketChanged;
+      if (anchor.bucketChanged) {
+        slotMap.clear();
       }
 
       const rawBuckets = Array.isArray(input.buckets) ? input.buckets : [];
       if (rawBuckets.length > 0) {
         const scaled = scaleActivityBars(rawBuckets, rawBuckets.length);
         for (let index = 0; index < scaled.length; index += 1) {
-          const slot = headSlot - (scaled.length - 1 - index);
+          const slot = anchor.headSlot - (scaled.length - 1 - index);
           const nextBar = scaled[index];
           if (!scaledBarsEqual(slotMap.get(slot), nextBar)) {
             slotMap.set(slot, nextBar);
             dataChanged = true;
           }
         }
-        pruneSlots(headSlot);
+        pruneSlots(anchor.headSlot);
       }
 
       if (dataChanged) {
         dataVersion += 1;
       }
-      const frame = sample(atMs);
-      onFrame?.(frame);
-      if (shouldAnimate(frame)) {
-        scheduleTick();
-      } else {
-        cancelLoop();
-      }
-      return frame;
+      lastEmittedFrame = null;
+      const tick = clock.step(atMs);
+      return lastEmittedFrame ?? buildFrame(tick);
     }
 
     /** @param {number} count */
@@ -1802,13 +1696,7 @@
         return;
       }
       activeWindowCount = next;
-      const frame = sample(nowFn());
-      onFrame?.(frame);
-      if (shouldAnimate(frame)) {
-        scheduleTick();
-      } else {
-        cancelLoop();
-      }
+      clock.step(nowFn());
     }
 
     /** @param {boolean} nextIncludeLive */
@@ -1821,13 +1709,7 @@
         return;
       }
       includeLive = next;
-      const frame = sample(nowFn());
-      onFrame?.(frame);
-      if (shouldAnimate(frame)) {
-        scheduleTick();
-      } else {
-        cancelLoop();
-      }
+      clock.step(nowFn());
     }
 
     /** @param {ReadonlyArray<TrafficFilterCategory> | null} nextCategories */
@@ -1846,13 +1728,7 @@
         return;
       }
       activeCategories = next;
-      const frame = sample(nowFn());
-      onFrame?.(frame);
-      if (shouldAnimate(frame)) {
-        scheduleTick();
-      } else {
-        cancelLoop();
-      }
+      clock.step(nowFn());
     }
 
     /** @param {boolean} nextHidden */
@@ -1860,16 +1736,7 @@
       if (disposed) {
         return;
       }
-      hidden = Boolean(nextHidden);
-      if (hidden) {
-        cancelLoop();
-        return;
-      }
-      const frame = sample(nowFn());
-      onFrame?.(frame);
-      if (shouldAnimate(frame)) {
-        scheduleTick();
-      }
+      clock.setHidden(nextHidden);
     }
 
     /** @param {number} [atMs] */
@@ -1877,14 +1744,9 @@
       if (disposed) {
         return sample(atMs);
       }
-      const frame = sample(atMs);
-      onFrame?.(frame);
-      if (shouldAnimate(frame)) {
-        scheduleTick();
-      } else {
-        cancelLoop();
-      }
-      return frame;
+      lastEmittedFrame = null;
+      const tick = clock.step(atMs);
+      return lastEmittedFrame ?? buildFrame(tick);
     }
 
     function dispose() {
@@ -1892,7 +1754,7 @@
         return;
       }
       disposed = true;
-      cancelLoop();
+      clock.dispose();
       slotMap.clear();
     }
 
@@ -1905,7 +1767,7 @@
       setActiveCategories,
       setHidden,
       syncLoop,
-      isRunning: () => rafId !== null,
+      isRunning: () => clock.isRunning(),
       slotCount: () => slotMap.size,
       dispose,
     });
@@ -3904,22 +3766,21 @@
         syncWideMeterBarWidth(meter);
       }
       const pitch = measureMeterPitch(meter);
-      const rawOffsetPx = frame.phase * pitch;
+      const primitives = meterPrimitives();
       // Snap horizontal conveyor glide to whole CSS pixels on the wide popover chart (so
       // 3 px bricks and 2 px gaps never resample across subpixel GPU transforms) and to
       // physical device pixels on the compact 2 px header thumbnail.
-      let offsetPx = rawOffsetPx;
-      if (meter.showLiveSlot) {
-        offsetPx = Math.round(rawOffsetPx);
-      } else {
-        const dpr =
-          typeof win.devicePixelRatio === "number" && win.devicePixelRatio > 0
-            ? win.devicePixelRatio
-            : 0;
-        offsetPx = dpr > 0 ? Math.round(rawOffsetPx * dpr) / dpr : rawOffsetPx;
-      }
-      const nextTransform =
-        offsetPx > 0 ? `translate3d(-${offsetPx.toFixed(3)}px, 0, 0)` : "translate3d(0px, 0, 0)";
+      const offsetPx = primitives.snapConveyorOffsetPx(
+        frame.phase,
+        pitch,
+        meter.showLiveSlot
+          ? { mode: "integer" }
+          : {
+              mode: "dpr",
+              dpr: typeof win.devicePixelRatio === "number" ? win.devicePixelRatio : 0,
+            },
+      );
+      const nextTransform = primitives.formatConveyorTransform(offsetPx);
       if (nextTransform !== meter.lastTransform) {
         meter.tape.style.transform = nextTransform;
         meter.lastTransform = nextTransform;
@@ -4164,10 +4025,17 @@
       legendSummaryEl.replaceChildren(...nodes);
       legendSummaryEl.dataset.tipText = model.text;
 
-      bwDownEl.textContent = model.rateInLabel;
-      bwDownEl.dataset.zero = model.rateBytesInPerSec > 0 ? "false" : "true";
-      bwUpEl.textContent = model.rateOutLabel;
-      bwUpEl.dataset.zero = model.rateBytesOutPerSec > 0 ? "false" : "true";
+      const primitives = meterPrimitives();
+      primitives.applyDirectionalRate(bwDownEl, {
+        text: model.rateInLabel,
+        zero: !(model.rateBytesInPerSec > 0),
+        direction: "down",
+      });
+      primitives.applyDirectionalRate(bwUpEl, {
+        text: model.rateOutLabel,
+        zero: !(model.rateBytesOutPerSec > 0),
+        direction: "up",
+      });
       bwTotalsLabelEl.textContent = model.windowLabel;
       bwTotalDownEl.textContent = model.bytesInLabel;
       bwTotalUpEl.textContent = model.bytesOutLabel;

@@ -2976,8 +2976,12 @@ place, announces state changes politely, and restores focus cleanly when its act
 retires. Content advisories keep the bordered notice beside the affected text or object.
 
 **Cloud Status control and popover.** The shell header places `#nav-network-btn`
-(`static/health-status.js`, loaded on demand in `shell-tools`) immediately to the right
-of the root Home link, and right-aligns Info (`#root-details`), Refresh
+(`static/health-status.js`, loaded on demand in `shell-tools` right after the shared
+MenuMeters primitives in `static/meter-primitives.js`, which plugin speedometers such as
+the Agents Token Speedometer reuse via `ensureAsset("meter-primitives")` for conveyor
+clock phase, visibility/reduced-motion pause, `1 px` `--meter-idle` baseline hairlines,
+and `--meter-bw-up-text` / `--meter-bw-down-text` directional readouts) immediately to
+the right of the root Home link, and right-aligns Info (`#root-details`), Refresh
 (`#nav-refresh`), and the Metabrowser menu gear (`#settings-control`) in that order at
 the right edge of the navigation column.
 Inside `#nav-network-btn`, a calm MenuMeters-style completed-history thumbnail

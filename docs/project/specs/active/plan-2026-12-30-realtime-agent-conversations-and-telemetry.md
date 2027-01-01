@@ -541,12 +541,12 @@ and built-in and `urollup` totals match fixture truth.
 Informed by live testing of Stack `#1341` on a real 165k-file / 2,380-session / 1.59 GB
 Antigravity home:
 
-- [ ] **WAL ledger bulk query reliability (`mb-vaxl`):** Expose `read_opcodes` on
+- [x] **WAL ledger bulk query reliability (`mb-vaxl`):** Expose `read_opcodes` on
   `PluginSqliteStore.read()`, eliminate redundant SQL `ORDER BY` temp B-trees and
   non-Codex `turn_models` joins in `ledger.py`, use one `idx_usage_facts_at` scan with a
   measured opcode budget (`BULK_READ_OPCODES`), and surface read failures as
   `history_state = "error"` instead of silently returning `0` responses.
-- [ ] **Cooperative GIL pacing & instant navigation caching (`mb-dly7`):** Shrink append
+- [x] **Cooperative GIL pacing & instant navigation caching (`mb-dly7`):** Shrink append
   slices to `512 KiB`, yield cooperatively between background slices (keeping core
   routes such as `/api/health` and `/api/tree` responsive on the shared GIL, with wider
   yields while interactive agents routes run and zero yield when `sync=1` callers wait),
@@ -554,20 +554,22 @@ Antigravity home:
   `usage_sources.py` to incremental byte-offset appends with 256-byte tail-anchor
   verification, add `suspend()` / `resume()` on `home.js`, and cache bounded per-folder
   snapshots on the client so back/forward navigation paints instantaneously.
-- [ ] **Above-the-fold progress spinners with measured counts (`mb-rib2`):** Place the
+- [x] **Above-the-fold progress spinners with measured counts (`mb-rib2`):** Place the
   `agents-progress` status row directly below the `Agents` heading, pass
   `showUnit: true` to `mb.renderIndexProgress` across `home.js`, `session.js`,
   `session-list.js`, and `usage-history.js` (`"1,200 of 2,380 sessions checked"`,
   `"155 of 160 files indexed"`), and publish historical chart snapshots on an adaptive
   time cadence instead of powers of two.
-- [ ] **Zero-flash Conversation formatting (`mb-b6xc`):** Batch/cache inert KPress HTML
-  fragments server-side for initial Conversation pages and/or stage initial visible
-  fragments off-screen before atomic reveal so sessions open formatted on frame 1
-  without raw-Markdown reflow.
-- [ ] **MenuMeters / Speedometer alignment (`mb-z5rd`):** Extract shared MenuMeters
-  conveyor, idle-hairline, directional `↑`/`↓` readout, and reduced-motion/visibility
-  primitives shared by the Cloud Status API Speedometer (`health-status.js`) and the
-  Agents Token Speedometer (`usage-meter.js`).
+- [x] **Zero-flash Conversation formatting (`mb-b6xc`):** Batch and cache inert KPress
+  HTML fragments (`renderFragmentsBatch` in `static/inert-html.js` and
+  `mb.renderMarkdownFragments`) before synchronous mounting in `conversation.js` so
+  initial and live assistant prose opens formatted on frame 1 without raw-Markdown
+  reflow.
+- [x] **MenuMeters / Speedometer alignment (`mb-z5rd`):** Extract shared MenuMeters
+  conveyor clock, reduced-motion/visibility pause, pixel-snapped glide, idle-hairline,
+  and directional `↑`/`↓` rate zero-muting primitives into on-demand
+  `static/meter-primitives.js` reused by both the Cloud Status API Speedometer
+  (`health-status.js`) and the Agents Token Speedometer (`usage-meter.js`).
 
 ### Phase 6: Desktop Chat UX Parity, Timeline, Events/Latency Rollups, and Health
 

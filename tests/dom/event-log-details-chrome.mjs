@@ -66,6 +66,7 @@ const SDK = [
   "filter-controls.js",
   "plugin-sdk.js",
   "plugin-sdk-views.js",
+  "meter-primitives.js",
   "health-status.js",
 ];
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>event log wait telemetry</title>

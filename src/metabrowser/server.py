@@ -2573,6 +2573,10 @@ async def index(
         "src": _static_asset_url("warmup-scheduler.js"),
         "provides": "MetabrowserWarmup",
     }
+    meter_primitives_asset = {
+        "src": _static_asset_url("meter-primitives.js"),
+        "provides": "MetabrowserMeterPrimitives",
+    }
     on_demand_script_bundles = {
         # Idle prefetch and plugin demand share this loader. A plugin may call
         # synchronous mb.render() while its module evaluates, before idle runs.
@@ -2614,8 +2618,11 @@ async def index(
             {"src": git_history_window_url},
             {"src": git_panel_url},
             {"src": _static_asset_url("page-labels.js")},
+            # Shared MenuMeters conveyor clock, reduced-motion, and directional rate helpers
+            # reused by Cloud Status (`health-status.js`) and plugin speedometers (`meter-primitives`).
+            meter_primitives_asset,
             # Network health status, activity meter, and live event-log popover.
-            {"src": _static_asset_url("health-status.js")},
+            {"src": _static_asset_url("health-status.js"), "provides": "MetabrowserHealthStatus"},
             # The navigation's Refresh: mounts as it evaluates, on the button the server drew.
             {"src": _static_asset_url("refresh-plan.js"), "provides": "MetabrowserRefreshPlan"},
             # Only a shell that drew the Pulls or Issues tab loads its deferred host.
@@ -2624,6 +2631,10 @@ async def index(
             # The event log's reporter, last: nothing here waits on it (`event-reports`).
             {"src": event_reports_url},
         ],
+        # Shared MenuMeters speedometer primitives (`static/meter-primitives.js`), also
+        # loaded ahead of `health-status.js` in `shell-tools`. Plugin speedometers ask for
+        # this bundle directly so they never race `shell-tools` or pay duplicate fetches.
+        "meter-primitives": [meter_primitives_asset],
         # The compositor is needed only once file navigation begins, after the
         # first tree is usable. renderFile awaits this bundle and rechecks its
         # ownership claim before preparing or mounting a view.

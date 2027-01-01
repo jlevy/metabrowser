@@ -107,27 +107,87 @@ try {
   );
   step("initial meter and charts");
 
-  // 3-arc OKLCH colors: Claude, Gemini/Antigravity, and Codex marks resolve distinct colors in both themes.
+  // 3-arc OKLCH colors + MenuMeters speedometer alignment:
+  // - Claude, Gemini/Antigravity, and Codex marks resolve distinct colors in both themes.
+  // - Shared `window.MetabrowserMeterPrimitives` loads on demand with idle 1px hairlines
+  //   (`data-idle="true"`) on empty bins and directional `--meter-bw-up-text` /
+  //   `--meter-bw-down-text` inks on active input/output readings, rulers, and feed cells.
+  check(
+    "shared MenuMeters primitives runtime loads on demand",
+    await until(
+      chrome,
+      "typeof window.MetabrowserMeterPrimitives?.createConveyorClock === 'function'",
+    ),
+  );
   for (const theme of ["light", "dark"]) {
     await chrome.evaluate(`document.documentElement.setAttribute("data-theme", "${theme}")`);
     await chrome.evaluate(
       "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))",
     );
-    const legendColors = await chrome.evaluate(`(() => {
+    const visual = await chrome.evaluate(`(() => {
       const view = ${SHOWN}.view;
-      return [...view.querySelectorAll(".agents-history-legend > span")].map((entry) => {
+      const rootStyle = getComputedStyle(document.documentElement);
+      const resolveToken = (varName) => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(" + varName + ")";
+        document.body.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      };
+      const legendColors = [...view.querySelectorAll(".agents-history-legend > span")].map((entry) => {
         const mark = entry.querySelector(".agents-model-mark");
         return { label: entry.textContent.trim(), bg: getComputedStyle(mark).backgroundColor };
       });
+      const inputReading = view.querySelector('.agents-meter-reading[data-metric="input"] strong');
+      const outputReading = view.querySelector('.agents-meter-reading[data-metric="output"] strong');
+      const inputRuler = view.querySelector('.agents-meter-ruler [data-metric="input"][data-axis="limit"]');
+      const outputRuler = view.querySelector('.agents-meter-ruler [data-metric="output"][data-axis="limit"]');
+      const feedUp = view.querySelector('.agents-meter-feed-rate[data-direction="up"][data-zero="false"]');
+      const feedDown = view.querySelector('.agents-meter-feed-rate[data-direction="down"][data-zero="false"]');
+      const idleBins = view.querySelectorAll('.agents-meter-bin[data-idle="true"], .agents-meter-half[data-idle="true"]').length;
+      const activeBins = view.querySelectorAll('.agents-meter-bin[data-idle="false"], .agents-meter-half[data-idle="false"]').length;
+      return {
+        legendColors,
+        upToken: resolveToken("--meter-bw-up-text"),
+        downToken: resolveToken("--meter-bw-down-text"),
+        mutedToken: resolveToken("--muted"),
+        inputReadingColor: inputReading ? getComputedStyle(inputReading).color : null,
+        outputReadingColor: outputReading ? getComputedStyle(outputReading).color : null,
+        inputRulerColor: inputRuler ? getComputedStyle(inputRuler).color : null,
+        outputRulerColor: outputRuler ? getComputedStyle(outputRuler).color : null,
+        feedUpColor: feedUp ? getComputedStyle(feedUp).color : null,
+        feedDownColor: feedDown ? getComputedStyle(feedDown).color : null,
+        idleBins,
+        activeBins,
+        theme: rootStyle.colorScheme,
+      };
     })()`);
-    const unique = new Set(legendColors.map((c) => c.bg));
+    const unique = new Set(visual.legendColors.map((c) => c.bg));
     check(
       `3-arc model palette paints distinct non-transparent colors in ${theme} theme`,
-      legendColors.length >= 3 && unique.size >= 3 && ![...unique].includes("rgba(0, 0, 0, 0)"),
-      legendColors,
+      visual.legendColors.length >= 3 &&
+        unique.size >= 3 &&
+        ![...unique].includes("rgba(0, 0, 0, 0)"),
+      visual.legendColors,
+    );
+    check(
+      `token speedometer shares MenuMeters directional ↑/↓ accents and idle hairlines in ${theme} theme`,
+      visual.idleBins > 0 &&
+        visual.activeBins > 0 &&
+        visual.upToken !== visual.mutedToken &&
+        visual.downToken !== visual.mutedToken &&
+        visual.upToken !== visual.downToken &&
+        visual.inputReadingColor === visual.upToken &&
+        visual.outputReadingColor === visual.downToken &&
+        visual.inputRulerColor === visual.upToken &&
+        visual.outputRulerColor === visual.downToken &&
+        visual.feedUpColor === visual.upToken &&
+        visual.feedDownColor === visual.downToken,
+      visual,
     );
   }
-  step("3-arc palette themes");
+  step("3-arc palette and MenuMeters alignment themes");
 
   // Live append appears in the recent feed without page reload.
   const appendRecord = {

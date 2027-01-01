@@ -362,6 +362,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const repoRoot = process.cwd();
+const meterPrimitivesSrc = fs.readFileSync(path.join(repoRoot, "src/metabrowser/static/meter-primitives.js"), "utf8");
 const healthSrc = fs.readFileSync(path.join(repoRoot, "src/metabrowser/static/health-status.js"), "utf8");
 
 function makeDom() {
@@ -446,6 +447,7 @@ function runCase(withNativeBridge) {
   };
   const ctx = vm.createContext({ ...win, window: win });
   ctx.window = ctx;
+  vm.runInContext(meterPrimitivesSrc, ctx);
   vm.runInContext(healthSrc, ctx);
   const ctrl = ctx.MetabrowserHealthStatus.mountNetworkStatusControl({
     doc,

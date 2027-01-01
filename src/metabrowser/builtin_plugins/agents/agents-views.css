@@ -630,6 +630,24 @@ th[aria-sort="descending"] .agents-sort::after {
   line-height: 1;
   font-weight: var(--weight-bold);
 }
+/* Share MenuMeters directional accents (`--meter-bw-up-text` for outbound/input ↑,
+   `--meter-bw-down-text` for inbound/output ↓) and mute zero/pending values cleanly
+   via `[data-zero="true"]` without disturbing 3-arc per-model bar segments. */
+.agents-meter-reading strong[data-direction="up"],
+.agents-meter-ruler > [data-direction="up"],
+.agents-meter-feed-rate[data-direction="up"] {
+  color: var(--meter-bw-up-text);
+}
+.agents-meter-reading strong[data-direction="down"],
+.agents-meter-ruler > [data-direction="down"],
+.agents-meter-feed-rate[data-direction="down"] {
+  color: var(--meter-bw-down-text);
+}
+.agents-meter-reading strong[data-zero="true"],
+.agents-meter-feed-rate[data-zero="true"] {
+  color: var(--muted);
+  font-weight: var(--weight-normal);
+}
 .agents-meter-reading span,
 .agents-meter-scale {
   min-block-size: 1lh;
@@ -714,6 +732,23 @@ th[aria-sort="descending"] .agents-sort::after {
   align-items: start;
   justify-content: center;
 }
+/* MenuMeters-style 1 px idle baseline hairlines keep every discrete clock slot legible
+   when empty, distinct from the raised neutral subpixel mark for nonzero tiny counts. */
+.agents-meter-lane[data-metric="responses"] .agents-meter-bin[data-idle="true"]::after,
+.agents-meter-half[data-idle="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  block-size: 1px;
+  background: var(--meter-idle);
+  pointer-events: none;
+}
+.agents-meter-half[data-metric="output"][data-idle="true"]::after {
+  inset-inline: var(--agents-meter-output-inset);
+  inset-block-start: 0;
+  inset-block-end: auto;
+}
 /* A separate neutral hairline marks nonzero tokens below one display pixel. */
 .agents-meter-half[data-subpixel]::after {
   content: "";
@@ -744,6 +779,27 @@ th[aria-sort="descending"] .agents-sort::after {
 }
 .agents-meter-bin[data-current] {
   background: color-mix(in oklab, var(--meter-ink) 14%, transparent);
+}
+.agents-meter-bin[data-current]::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  block-size: 2px;
+  background: var(--meter-ink);
+  opacity: 0.45;
+  transform-origin: left;
+  transform: scaleX(var(--agents-meter-slot-phase, 0));
+  pointer-events: none;
+}
+.agents-meter-token-plot > .agents-meter-bin[data-current]::before {
+  inset-block-start: calc(50% - 1px);
+  inset-block-end: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agents-meter-bin[data-current]::before {
+    display: none;
+  }
 }
 .agents-meter-fill {
   display: flex;
@@ -822,8 +878,9 @@ th[aria-sort="descending"] .agents-sort::after {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.agents-meter-feed > ol > li > :not(:first-child) {
+.agents-meter-feed-rate {
   color: var(--muted);
+  font-weight: var(--weight-medium);
   text-align: end;
 }
 .agents-meter-feed-status {
