@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import posixpath
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -48,6 +49,7 @@ from website.manuals import (
     readme_feature_cards,
     readme_intro_html,
     readme_sections,
+    relative_href,
     render_sidebar,
     rewrite,
 )
@@ -914,7 +916,9 @@ def render(output: Path, media: Path | None) -> None:
         nonlocal manifest
         home = source == HOME
         base = "" if home else "../"
-        start = "index.html" if home else "../index.html"
+        route_dir = posixpath.dirname(route)
+        start = relative_href("index.html", route_dir)
+        docs_href = relative_href(MANUALS["docs/README.md"], route_dir)
         drawer_btn = (
             ""
             if home
@@ -930,7 +934,7 @@ def render(output: Path, media: Path | None) -> None:
             icon=base + icon,
             home=start,
             repo=REPO,
-            docs=base + MANUALS["docs/README.md"],
+            docs=docs_href,
             header_class=" mb-home-header" if home else " mb-docs-header",
             drawer_btn=drawer_btn,
             start_state=" active" if home else "",

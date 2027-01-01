@@ -36,6 +36,13 @@ services:
         value: "true"
       - key: UV_PYTHON_DOWNLOADS
         value: automatic
+    routes:
+      - type: redirect
+        source: /index.html
+        destination: /
+      - type: redirect
+        source: /docs/index.html
+        destination: /docs/
     headers:
       - path: /*
         name: Cache-Control

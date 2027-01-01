@@ -56,17 +56,32 @@ def check_pages(root: Path) -> None:
         *(root / rel for rel in MANUALS.values()),
     }
     for path, page in pages.items():
+        html = path.read_text(encoding="utf-8")
+        for forbidden in (
+            'href="index.html"',
+            'href="../index.html"',
+            'href="docs/index.html"',
+            'href="../docs/index.html"',
+        ):
+            assert forbidden not in html, (path, forbidden)
         for value in page.urls:
             url = urlsplit(value)
             if url.scheme or url.netloc:
                 continue
+            assert not url.path.endswith("index.html"), (path, value)
             if url.path.startswith("/"):
                 rel = unquote(url.path.lstrip("/"))
                 target = (
                     root / (f"{rel}index.html" if not rel or rel.endswith("/") else rel)
                 ).resolve()
             else:
-                target = (path.parent / unquote(url.path)).resolve() if url.path else path
+                rel = unquote(url.path)
+                if not rel:
+                    target = path
+                elif rel.endswith("/"):
+                    target = (path.parent / rel / "index.html").resolve()
+                else:
+                    target = (path.parent / rel).resolve()
             assert target.is_relative_to(root) and target.is_file(), (path, value)
             if url.fragment and target in pages:
                 assert unquote(url.fragment) in pages[target].ids, (path, value)
@@ -627,6 +642,9 @@ def test_root_render_blueprint_declares_static_headers_domains_and_zero_secrets(
     assert headers[("/*", "X-Frame-Options")] == "SAMEORIGIN"
     assert "max-age=31536000" in headers[("/*", "Strict-Transport-Security")]
     assert headers[("/docs/*.md", "X-Robots-Tag")] == "noindex"
+    routes = service["routes"]
+    assert {"type": "redirect", "source": "/index.html", "destination": "/"} in routes
+    assert {"type": "redirect", "source": "/docs/index.html", "destination": "/docs/"} in routes
 
 
 def test_render_asset_cache_prunes_stale_assets_and_preserves_recent_ones(
@@ -838,24 +856,29 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     )
     # 4. Excluded chrome (wordmark, Overview/Docs tabs, feature demo tabs, #still, #download, #screenshot, #tour, settings menu) never receive directional arrows.
     assert re.search(
-        r'<a class="header-path wordmark" href="index\.html"><span><img[^>]+>Metabrowser</span></a>',
+        r'<a class="header-path wordmark" href="\./"><span><img[^>]+>Metabrowser</span></a>',
         home_html,
     )
-    assert (
-        '<a class="tab-btn active" href="index.html" aria-current="page">Overview</a>' in home_html
-    )
-    assert '<a class="tab-btn" href="docs/index.html">Docs</a>' in home_html
+    assert '<a class="tab-btn active" href="./" aria-current="page">Overview</a>' in home_html
+    assert '<a class="tab-btn" href="docs/">Docs</a>' in home_html
     assert not re.search(
         r'<a id="(?:download|still|screenshot|tour)"[^>]*>.*?mb-dir-arrow', home_html
     )
     # 5. Docs pages decorate external prose links with arrow-up-right and leave sidebar/TOC/MD badge clean.
     install_html = (output / "docs/installation.html").read_text(encoding="utf-8")
+    assert re.search(
+        r'<a class="header-path wordmark" href="\.\./"><span><img[^>]+>Metabrowser</span></a>',
+        install_html,
+    )
+    assert '<a class="tab-btn" href="../">Overview</a>' in install_html
+    assert '<a class="tab-btn active" href="./" aria-current="page">Docs</a>' in install_html
     sidebar_match = re.search(
         r'<aside class="mb-doc-sidebar" id="doc-sidebar"[^>]*>(.*?)</aside>',
         install_html,
         flags=re.DOTALL,
     )
     assert sidebar_match is not None and "mb-dir-arrow" not in sidebar_match.group(1)
+    assert '<a class="mb-doc-nav-item" href="./">Documentation Index</a>' in sidebar_match.group(1)
     assert re.search(
         r'<a href="https://docs\.astral\.sh/uv/[^"]*"[^>]*>.*?<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
         install_html,

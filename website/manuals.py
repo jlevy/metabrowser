@@ -152,6 +152,16 @@ def _image_dimensions(data: bytes) -> tuple[int, int] | None:
     return None
 
 
+def relative_href(target_route: str, directory: str) -> str:
+    """Express a published route relative to ``directory``, canonicalizing ``index.html`` to ``/``."""
+    href = posixpath.relpath(target_route, directory)
+    if href == "index.html":
+        return "./"
+    if href.endswith("/index.html"):
+        return href[: -len("index.html")]
+    return href
+
+
 def render_sidebar(current_route: str) -> str:
     """Render the left navigation rail for the static two-pane /docs/ browser."""
     nav_routes = [route for _, items in NAV_GROUPS for _, route in items]
@@ -162,7 +172,7 @@ def render_sidebar(current_route: str) -> str:
     for title, items in NAV_GROUPS:
         links: list[str] = []
         for label, route in items:
-            href = posixpath.relpath(route, directory)
+            href = relative_href(route, directory)
             active = route == current_route
             cls = "mb-doc-nav-item active" if active else "mb-doc-nav-item"
             current = ' aria-current="page"' if active else ""
@@ -480,8 +490,10 @@ def rewrite(
             return match.group()
         elif path is None:
             raise ValueError(f"Invalid link in {source}: {authored}")
+        elif path == "website/index.md":
+            output = relative_href("index.html", directory)
         elif path in MANUALS:
-            output = posixpath.relpath(MANUALS[path], directory)
+            output = relative_href(MANUALS[path], directory)
             if path == "README.md" and url.fragment == "quick-start":
                 # Quick Start is the page title. Keep the site navigation in view.
                 url = url._replace(fragment="")
