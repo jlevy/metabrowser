@@ -70,8 +70,8 @@
    * `key`, on a dropdown's option, is the letter that chooses its row while the menu is
    * open and has focus; the shell's keymap gives it to the shortcut registry.
    * @typedef {{value: string, label: string, tip?: string, className?: string,
-   *            count?: number | string, icon?: string, iconClass?: string,
-   *            ageClass?: string, key?: string}} ChipOption
+   *            count?: number | string, tally?: number | string, icon?: string,
+   *            iconClass?: string, ageClass?: string, key?: string}} ChipOption
    * @typedef {{key: string, select?: string, layout?: string, label: string,
    *            options: ChipOption[], value: string | string[] | null,
    *            className?: string, showCheck?: boolean}} ChipGroupSpec
@@ -100,10 +100,17 @@
             : ` aria-pressed="${on}"`;
         const tip = opt.tip ? ` data-tip-text="${esc(opt.tip)}"` : "";
         const extra = opt.className ? ` ${esc(opt.className)}` : "";
+        const tallyText =
+          opt.tally !== undefined && opt.tally !== null && String(opt.tally) !== ""
+            ? typeof opt.tally === "number"
+              ? opt.tally.toLocaleString()
+              : String(opt.tally)
+            : "";
+        const tally = tallyText ? `<span class="control-tally"> ${esc(tallyText)}</span>` : "";
         return (
           `<button type="button" class="chip${extra}"` +
           ` data-chip-key="${esc(spec.key)}" data-chip-value="${esc(opt.value)}"` +
-          `${state}${tip}>${esc(opt.label)}</button>`
+          `${state}${tip}>${esc(opt.label)}${tally}</button>`
         );
       })
       .join("");

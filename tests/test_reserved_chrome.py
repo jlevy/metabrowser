@@ -645,11 +645,22 @@ def test_the_pulls_rows_use_inline_ages_and_filter_counts_keep_their_widths() ->
     )
     assert column in css
     assert "var(--tree-icon-slot) + 6px" not in css
-    count = _rule(css, ".github-pulls-filters .count")
-    assert "min-width: 3ch;" in count
-    assert "font-variant-numeric: var(--tabular-numerals);" in count
-    # Pending, the count is as wide as it will be once it lands.
-    assert "width: 3ch;" in _rule(css, ".github-pulls-filters .count.tally-pending")
+    # Inline control tallies on Pulls/Issues filter chips use the shell's shared
+    # `.control-tally` primitive with uniform `--control-tally-gap` spacing (never
+    # fixed `min-width` + right alignment, which opens a wide gap after short counts).
+    assert ".github-pulls-filters .count" not in css
+    shell_css = _css()
+    tally_rule = _rule(shell_css, ".control-tally,\n.tab-btn[data-count]::after")
+    assert "margin-inline-start: var(--control-tally-gap);" in tally_rule
+    assert "font-variant-numeric: var(--tabular-numerals);" in tally_rule
+    assert "color: var(--muted);" in tally_rule
+    assert "min-width:" not in tally_rule
+    assert "text-align:" not in tally_rule
+    pending_rule = _rule(
+        shell_css,
+        ".control-tally.tally-pending,\n.control-tally.tally-pending.tally-pending-narrow",
+    )
+    assert "width: 2.5ch;" in pending_rule
 
 
 def test_a_pulls_rows_title_comes_first_and_runs_to_the_end() -> None:

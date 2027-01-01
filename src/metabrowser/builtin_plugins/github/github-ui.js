@@ -772,7 +772,9 @@ export function tabCountPill(count, mb) {
   if (typeof count !== "number" || !Number.isFinite(count) || count < 0) {
     return null;
   }
-  return h("span", { class: "github-section-count" }, [mb.formatInteger(Math.trunc(count))]);
+  return h("span", { class: "control-tally github-section-count" }, [
+    mb.formatInteger(Math.trunc(count)),
+  ]);
 }
 
 /**

@@ -1705,6 +1705,8 @@ type MetabrowserFilterOption = {
   /** In a dropdown, the letter that chooses this row while the menu is open and has focus. */
   key?: string;
   label: string;
+  /** Optional inline numeric tally rendered inside a `.chip` via `.control-tally`. */
+  tally?: number | string;
   /** The chip's tooltip, its `data-tip-text` (`ChipOption` in filter-controls.js). */
   tip?: string;
   title?: string;

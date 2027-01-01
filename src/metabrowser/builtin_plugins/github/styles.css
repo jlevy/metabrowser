@@ -1578,19 +1578,8 @@
 .github-pulls-row.selected {
   border-left-color: var(--highlight-bar);
 }
-/* A count that arrives, or changes, keeps its chip's width up to three digits, and so
-   does its pending pulse: at the tally's own 22 px the chips moved 4 to 8 px when the
-   counts landed. */
-.github-pulls-filters .count {
-  display: inline-block;
-  margin-inline-start: 2px;
-  min-width: 3ch;
-  font-variant-numeric: var(--tabular-numerals);
-  text-align: end;
-}
-.github-pulls-filters .count.tally-pending {
-  width: 3ch;
-}
+/* Inline filter-chip tallies use the shell's shared `.control-tally` primitive
+   (`static/styles.css`, docs/design-system.md, "Control Tallies"). */
 /* The icon has its own slot, the title wraps in the middle column, and readiness + `#N`
    anchor cleanly to the upper-right of line 1, matching Issues nav, `/pulls`, `/issues`,
    and Activity (`mb-2zu1`). */
@@ -2950,10 +2939,6 @@
 .github-pulls-page .mb-object-row--compact .github-pull-wide-changes {
   order: 1;
 }
-.github-pulls-filter-count {
-  color: var(--muted);
-  font-variant-numeric: var(--tabular-numerals);
-}
 
 /* ── Shared GitHub list toolbar (`/issues` and `/pulls`) ─────────────────────────────────── */
 
@@ -3601,19 +3586,6 @@
   margin: 0;
   color: var(--muted);
   font-size: var(--body-font-size);
-}
-
-.github-section-count {
-  margin-left: 6px;
-  color: var(--muted);
-  font-variant-numeric: var(--tabular-numerals);
-}
-
-.github-pull [role="tab"][data-count]::after {
-  content: " " attr(data-count);
-  margin-left: 4px;
-  color: var(--muted);
-  font-variant-numeric: var(--tabular-numerals);
 }
 
 .github-edited-cue {

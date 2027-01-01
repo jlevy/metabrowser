@@ -1343,9 +1343,9 @@ export function mountIssuesPanel(container, ctx, mb) {
         return [];
       }
       const tally = doc.createElement("span");
-      tally.className = "count";
+      tally.className = "control-tally";
       tally.setAttribute("aria-hidden", "true");
-      chip.append(" ", tally);
+      chip.append(tally);
       return [{ chip, value, tally }];
     });
     unbindFilters = controls.bind(filtersEl, {
@@ -1839,7 +1839,7 @@ export function mountIssuesPanel(container, ctx, mb) {
       chip.tabIndex = active ? 0 : -1;
       const count = model.filterTotals?.[value];
       if (typeof count === "number") {
-        tally.textContent = fmt(count);
+        tally.textContent = ` ${fmt(count)}`;
         tally.classList.remove("tally-pending");
       } else if (model.refreshing || model.state === "pending") {
         tally.textContent = "";

@@ -704,6 +704,11 @@
   --chrome-hover-radius: var(--radius-chrome);
   /* Space between independently bounded chips in a wrapping cluster. */
   --chip-cluster-gap: 4px;
+  /* Uniform horizontal gap between a tab or filter chip's label and its inline
+     numeric tally (docs/design-system.md, "Control Tallies"). One fixed token
+     across every `.tab-btn` and `.chip` so short and long counts share one
+     consistent gap with no reserved digit-column slack. */
+  --control-tally-gap: 6px;
   /* Inline labels and references share an outer height, including any border.
      Solid-inverse compact chips take tighter 4px inline padding. */
   --compact-chip-height: 16px;
@@ -5038,6 +5043,35 @@ a.tab-btn {
 .tab-btn.active {
   color: var(--text);
   border-bottom-color: var(--tab-active-color);
+}
+/* ── Control tallies ─────────────────────────────────────────────
+   Inline numeric counts inside `.tab-btn` and `.chip` controls
+   (docs/design-system.md, "Control Tallies").
+   - Uniform `--control-tally-gap` spacing regardless of digit count; never
+     fixed `min-width` + right alignment, which opens a wide gap after short
+     counts. `display: inline-block` starts its own line box so a leading
+     semantic space inside the tally span collapses to 0 px at layout while
+     keeping `textContent` spaced ("Open 23") for assistive technology and
+     copy/paste.
+   - Same color system across tabs and choosers: unselected label and tally
+     both read in `--muted`; selecting the control highlights the label
+     (`--text` on `.tab-btn.active`, `--link` on selected `.chip`) while the
+     tally stays `--muted`.
+   - Tabular numerals at normal tracking so uppercase `.tab-btn` letter
+     spacing does not stretch multi-digit figures. */
+.control-tally,
+.tab-btn[data-count]::after {
+  display: inline-block;
+  margin-inline-start: var(--control-tally-gap);
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+  letter-spacing: normal;
+}
+.tab-btn[data-count]::after {
+  content: attr(data-count);
+}
+.control-tally:empty:not(.tally-pending) {
+  display: none;
 }
 /* standalone:end */
 
@@ -9524,6 +9558,10 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 }
 .tally-pending.tally-pending-narrow {
   width: 22px;
+}
+.control-tally.tally-pending,
+.control-tally.tally-pending.tally-pending-narrow {
+  width: 2.5ch;
 }
 @keyframes tally-pending-pulse {
   0% {

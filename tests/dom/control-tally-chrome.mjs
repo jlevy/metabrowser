@@ -1,0 +1,415 @@
+// Live headless-Chrome invariant checks for inline control tallies inside tabs
+// (`.tab-btn`) and segmented choosers / filter chips (`.chip`) across both font sets
+// (Clean / System) and both themes (light / dark).
+//
+// docs/design-system.md, "Control Tallies":
+// - Every label-to-tally horizontal pixel gap resolves to `--control-tally-gap`
+//   uniformly across 1-digit, 2-digit, and 4-digit counts (`<= 1px` tolerance and
+//   `<= 1px` spread between shortest and longest counts).
+// - Inactive controls paint label and tally in the same `--muted` ink; active/selected
+//   controls highlight the label (`--text` on tabs, `--link` on chips) while the tally
+//   stays `--muted`.
+// - Pending tallies (`.control-tally.tally-pending`) keep a compact shimmer width at the
+//   same `--control-tally-gap` offset, and empty non-pending tallies collapse to 0 px.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { launchChrome } from "./chrome-session.mjs";
+
+const repo = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
+const kpress = process.argv[2];
+assert(
+  kpress && fs.existsSync(path.join(kpress, "css/style-tokens.css")),
+  "KPress production assets supplied",
+);
+
+const HTML = `<!doctype html>
+<html data-theme="light">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="/kpress/css/style-tokens.css">
+<link rel="stylesheet" href="/src/metabrowser/static/styles.css">
+<link rel="stylesheet" href="/src/metabrowser/builtin_plugins/github/styles.css">
+<link rel="stylesheet" href="/src/metabrowser/builtin_plugins/folder/activity.css">
+<script>window.metabrowser = {};</script>
+<script src="/src/metabrowser/static/filter-controls.js"></script>
+<style>
+  body { display: block; overflow: auto; padding: 24px; background: var(--bg); color: var(--text); font-family: var(--font-sans); }
+  .section { margin-bottom: 16px; }
+</style>
+</head>
+<body>
+  <div class="section nav-toolbar" id="nav-toolbar-pulls">
+    <div class="github-pulls-filters nav-toolbar-row" id="pulls-filters"></div>
+  </div>
+  <div class="section nav-toolbar" id="nav-toolbar-pending">
+    <div class="github-pulls-filters nav-toolbar-row" id="pending-filters"></div>
+  </div>
+  <div class="section">
+    <div class="tab-bar view-header-tabs" id="list-tabs" role="tablist">
+      <button type="button" class="tab-btn active" id="lt-open" role="tab" aria-selected="true"><span>Open</span><span class="control-tally github-pulls-filter-count"> 23</span></button>
+      <button type="button" class="tab-btn" id="lt-closed" role="tab" aria-selected="false"><span>Closed</span><span class="control-tally github-pulls-filter-count"> 1,237</span></button>
+      <button type="button" class="tab-btn" id="lt-all" role="tab" aria-selected="false"><span>All</span><span class="control-tally github-pulls-filter-count"> 1,307</span></button>
+      <button type="button" class="tab-btn" id="lt-one" role="tab" aria-selected="false"><span>Draft</span><span class="control-tally github-pulls-filter-count"> 5</span></button>
+    </div>
+  </div>
+  <div class="section github-pull">
+    <div class="tab-bar" id="pr-tabs" role="tablist">
+      <a class="tab-btn active" id="pt-conv" role="tab" aria-selected="true" data-count="23">Conversation</a>
+      <a class="tab-btn" id="pt-changes" role="tab" aria-selected="false" data-count="1,237">Changes</a>
+      <a class="tab-btn" id="pt-checks" role="tab" aria-selected="false" data-count="5">Checks</a>
+    </div>
+  </div>
+  <div class="section" id="activity-chips"></div>
+  <script>
+    const fc = window.metabrowser.filterControls;
+    const pullsHost = document.getElementById("pulls-filters");
+    pullsHost.innerHTML = fc.groupHtml({
+      key: "pulls-filter",
+      select: "one",
+      layout: "joined",
+      label: "Show",
+      options: [
+        { value: "open", label: "Open" },
+        { value: "closed", label: "Closed" },
+        { value: "all", label: "All" },
+        { value: "draft", label: "Draft" },
+      ],
+      value: "open",
+    });
+    const pullsCounts = { open: " 23", closed: " 1,237", all: " 1,307", draft: " 5" };
+    for (const chip of pullsHost.querySelectorAll("button.chip")) {
+      const tally = document.createElement("span");
+      tally.className = "control-tally";
+      tally.setAttribute("aria-hidden", "true");
+      tally.textContent = pullsCounts[chip.dataset.chipValue];
+      chip.append(tally);
+    }
+
+    const pendingHost = document.getElementById("pending-filters");
+    pendingHost.innerHTML = fc.groupHtml({
+      key: "pending-filter",
+      select: "one",
+      layout: "joined",
+      label: "Pending",
+      options: [
+        { value: "pending", label: "Open" },
+        { value: "empty", label: "Closed" },
+      ],
+      value: "pending",
+    });
+    for (const chip of pendingHost.querySelectorAll("button.chip")) {
+      const tally = document.createElement("span");
+      tally.className =
+        chip.dataset.chipValue === "pending"
+          ? "control-tally tally-pending tally-pending-narrow"
+          : "control-tally";
+      tally.setAttribute("aria-hidden", "true");
+      chip.append(tally);
+    }
+
+    document.getElementById("activity-chips").innerHTML = fc.groupHtml({
+      key: "activity-kind",
+      select: "one",
+      layout: "wrap",
+      label: "Filter activity by kind",
+      className: "folder-activity-kind-group",
+      options: [
+        { value: "all", label: "All", tally: "1,307", className: "folder-activity-kind-chip" },
+        { value: "pulls", label: "Pulls", tally: 23, className: "folder-activity-kind-chip" },
+        { value: "issues", label: "Issues", tally: 5, className: "folder-activity-kind-chip" },
+      ],
+      value: "all",
+    });
+  </script>
+</body>
+</html>`;
+
+const MIME = {
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".svg": "image/svg+xml",
+};
+
+const server = http.createServer((req, res) => {
+  const url = (req.url || "/").split("?")[0];
+  if (url === "/") {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(HTML);
+    return;
+  }
+  const file = url.startsWith("/kpress/")
+    ? path.join(kpress, url.slice("/kpress/".length))
+    : path.join(repo, url.slice(1));
+  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+    res.writeHead(404);
+    res.end();
+    return;
+  }
+  const ext = path.extname(file);
+  res.writeHead(200, { "content-type": MIME[ext] || "application/octet-stream" });
+  res.end(fs.readFileSync(file));
+});
+
+const MEASURE = `(() => {
+  function textRangeRect(node, start, end) {
+    const r = document.createRange();
+    r.setStart(node, start);
+    r.setEnd(node, end);
+    return r.getBoundingClientRect();
+  }
+  function probeColor(varName) {
+    const p = document.createElement("span");
+    p.style.color = "var(" + varName + ")";
+    document.body.append(p);
+    const c = getComputedStyle(p).color;
+    p.remove();
+    return c;
+  }
+  function probePx(varName) {
+    const p = document.createElement("span");
+    p.style.marginLeft = "var(" + varName + ")";
+    document.body.append(p);
+    const px = parseFloat(getComputedStyle(p).marginLeft);
+    p.remove();
+    return px;
+  }
+  function measureControlWithSpan(btn) {
+    const span = btn.querySelector(".control-tally");
+    let labelRect;
+    if (btn.firstChild.nodeType === Node.TEXT_NODE) {
+      const text = btn.firstChild.textContent;
+      labelRect = textRangeRect(btn.firstChild, 0, text.trimEnd().length);
+    } else {
+      labelRect = btn.firstChild.getBoundingClientRect();
+    }
+    const tallyBox = span.getBoundingClientRect();
+    const numNode = span.firstChild;
+    const raw = numNode ? numNode.textContent : "";
+    const trimmedStart = raw.length - raw.trimStart().length;
+    const numRect = numNode ? textRangeRect(numNode, trimmedStart, raw.length) : tallyBox;
+    const selected =
+      btn.classList.contains("active") ||
+      btn.getAttribute("aria-checked") === "true" ||
+      btn.getAttribute("aria-pressed") === "true";
+    return {
+      text: btn.textContent,
+      selected,
+      gapPx: +(numRect.left - labelRect.right).toFixed(2),
+      spanGapPx: +(tallyBox.left - labelRect.right).toFixed(2),
+      baselineDeltaPx: +Math.abs(numRect.bottom - labelRect.bottom).toFixed(2),
+      labelColor: getComputedStyle(btn).color,
+      tallyColor: getComputedStyle(span).color,
+      tallyWidth: +tallyBox.width.toFixed(2),
+      fontVariantNumeric: getComputedStyle(span).fontVariantNumeric,
+    };
+  }
+  function measureDataCountTab(a) {
+    const labelRect = textRangeRect(a.firstChild, 0, a.firstChild.textContent.length);
+    const tabRect = a.getBoundingClientRect();
+    const style = getComputedStyle(a);
+    const afterStyle = getComputedStyle(a, "::after");
+    // Measure exact rendered width of the count text in the same font with normal tracking.
+    const probe = document.createElement("span");
+    probe.style.cssText = [
+      "position:fixed",
+      "visibility:hidden",
+      "font-family:" + style.fontFamily,
+      "font-size:" + style.fontSize,
+      "font-weight:" + style.fontWeight,
+      "font-variant-numeric:" + afterStyle.fontVariantNumeric,
+      "letter-spacing:" + afterStyle.letterSpacing,
+      "white-space:nowrap",
+    ].join(";");
+    probe.textContent = a.getAttribute("data-count");
+    document.body.append(probe);
+    const countWidth = probe.getBoundingClientRect().width;
+    probe.remove();
+    const paddingRight = parseFloat(style.paddingRight);
+    const tallyLeft = tabRect.right - paddingRight - countWidth;
+    return {
+      text: a.textContent + " " + a.getAttribute("data-count"),
+      selected: a.classList.contains("active"),
+      gapPx: +(tallyLeft - labelRect.right).toFixed(2),
+      marginStartPx: +parseFloat(afterStyle.marginInlineStart).toFixed(2),
+      labelColor: style.color,
+      tallyColor: afterStyle.color,
+      content: afterStyle.content,
+      fontVariantNumeric: afterStyle.fontVariantNumeric,
+    };
+  }
+
+  const pendingChip = document.querySelector('#pending-filters [data-chip-value="pending"]');
+  const emptyChip = document.querySelector('#pending-filters [data-chip-value="empty"]');
+  const pendingLabelRect = textRangeRect(
+    pendingChip.firstChild,
+    0,
+    pendingChip.firstChild.textContent.trimEnd().length,
+  );
+  const pendingSpanRect = pendingChip.querySelector(".control-tally").getBoundingClientRect();
+  const emptySpanRect = emptyChip.querySelector(".control-tally").getBoundingClientRect();
+
+  return {
+    tokens: {
+      gapPx: probePx("--control-tally-gap"),
+      muted: probeColor("--muted"),
+      text: probeColor("--text"),
+      link: probeColor("--link"),
+    },
+    pullsChooser: [...document.querySelectorAll("#pulls-filters button.chip")].map(
+      measureControlWithSpan,
+    ),
+    listTabs: [...document.querySelectorAll("#list-tabs button.tab-btn")].map(
+      measureControlWithSpan,
+    ),
+    prTabs: [...document.querySelectorAll("#pr-tabs a.tab-btn")].map(measureDataCountTab),
+    activityChips: [...document.querySelectorAll("#activity-chips button.chip")].map(
+      measureControlWithSpan,
+    ),
+    pending: {
+      gapPx: +(pendingSpanRect.left - pendingLabelRect.right).toFixed(2),
+      widthPx: +pendingSpanRect.width.toFixed(2),
+      emptyWidthPx: +emptySpanRect.width.toFixed(2),
+    },
+  };
+})()`;
+
+const TOLERANCE_PX = 1.0;
+
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+let chrome;
+let passes = 0;
+let summary = null;
+try {
+  chrome = await launchChrome(process.env.CHROME_BIN, {
+    profiles: process.env.CHROME_PROFILES,
+    width: 1000,
+    height: 700,
+  });
+  await chrome.send("Page.navigate", {
+    url: `http://127.0.0.1:${server.address().port}/`,
+  });
+  await chrome.waitFor('document.readyState === "complete"');
+  await chrome.evaluate("document.fonts.ready.then(() => true)");
+
+  for (const theme of ["light", "dark"]) {
+    for (const fontset of ["kpress", "system"]) {
+      await chrome.evaluate(
+        `(() => {
+          document.documentElement.setAttribute("data-theme", ${JSON.stringify(theme)});
+          if (${JSON.stringify(fontset)} === "system") {
+            document.documentElement.setAttribute("data-app-font", "system");
+          } else {
+            document.documentElement.removeAttribute("data-app-font");
+          }
+          return document.fonts.ready.then(() => true);
+        })()`,
+      );
+      await chrome.evaluate(
+        `new Promise((resolve) => {
+          void getComputedStyle(document.body).color;
+          requestAnimationFrame(() => {
+            for (const anim of document.getAnimations()) {
+              if (anim instanceof CSSTransition) anim.finish();
+            }
+            requestAnimationFrame(() => resolve(true));
+          });
+        })`,
+      );
+      const m = await chrome.evaluate(MEASURE);
+      const tag = `${theme}/${fontset}`;
+      if (theme === "light" && fontset === "kpress") {
+        summary = m;
+      }
+
+      const expectedGap = m.tokens.gapPx;
+      assert(expectedGap > 0, `${tag}: --control-tally-gap must resolve to positive px`);
+
+      const groups = [
+        { name: "pullsChooser", items: m.pullsChooser, selectedInk: m.tokens.link },
+        { name: "listTabs", items: m.listTabs, selectedInk: m.tokens.text },
+        { name: "prTabs", items: m.prTabs, selectedInk: m.tokens.text },
+        { name: "activityChips", items: m.activityChips, selectedInk: m.tokens.link },
+      ];
+
+      for (const { name, items, selectedInk } of groups) {
+        const gaps = items.map((item) => item.gapPx);
+        const spread = Math.max(...gaps) - Math.min(...gaps);
+        assert(
+          spread <= TOLERANCE_PX,
+          `${tag} ${name}: uneven tally gaps across short/long counts (spread=${spread.toFixed(2)}px): ${JSON.stringify(items)}`,
+        );
+        for (const item of items) {
+          assert(
+            Math.abs(item.gapPx - expectedGap) <= TOLERANCE_PX,
+            `${tag} ${name} "${item.text}": gap ${item.gapPx}px != --control-tally-gap (${expectedGap}px)`,
+          );
+          assert(
+            item.fontVariantNumeric.includes("tabular-nums"),
+            `${tag} ${name} "${item.text}": lost tabular-nums (${item.fontVariantNumeric})`,
+          );
+          assert.equal(
+            item.tallyColor,
+            m.tokens.muted,
+            `${tag} ${name} "${item.text}": tally color must stay --muted`,
+          );
+          if (item.selected) {
+            assert.equal(
+              item.labelColor,
+              selectedInk,
+              `${tag} ${name} "${item.text}": selected label must highlight`,
+            );
+            assert.notEqual(
+              item.labelColor,
+              item.tallyColor,
+              `${tag} ${name} "${item.text}": selected label must differ from muted tally`,
+            );
+          } else {
+            assert.equal(
+              item.labelColor,
+              item.tallyColor,
+              `${tag} ${name} "${item.text}": unselected label and tally must share one color`,
+            );
+          }
+          if (typeof item.baselineDeltaPx === "number") {
+            assert(
+              item.baselineDeltaPx <= TOLERANCE_PX,
+              `${tag} ${name} "${item.text}": baseline shifted by ${item.baselineDeltaPx}px`,
+            );
+          }
+        }
+      }
+
+      assert.equal(
+        m.pullsChooser.map((x) => x.text).join("|"),
+        "Open 23|Closed 1,237|All 1,307|Draft 5",
+        `${tag}: pulls chooser textContent preserves semantic space`,
+      );
+      assert(
+        m.pending.widthPx > 8 && m.pending.widthPx < 30,
+        `${tag}: pending shimmer keeps compact width (got ${m.pending.widthPx}px)`,
+      );
+      assert(
+        Math.abs(m.pending.gapPx - expectedGap) <= TOLERANCE_PX,
+        `${tag}: pending shimmer gap ${m.pending.gapPx}px != ${expectedGap}px`,
+      );
+      assert.equal(m.pending.emptyWidthPx, 0, `${tag}: empty non-pending tally collapses to 0px`);
+
+      passes += 1;
+    }
+  }
+} finally {
+  if (chrome) {
+    await chrome.close();
+  }
+  server.close();
+}
+
+if (process.env.PRINT_CONTROL_TALLY_SUMMARY === "1" && summary) {
+  process.stderr.write(`${JSON.stringify(summary, null, 2)}\n`);
+}
+process.stdout.write(`control tallies in Chrome: ${passes} passes passed\n`);

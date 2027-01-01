@@ -5384,8 +5384,8 @@ export function mountPullsPanel(container, ctx, mb) {
     if (value !== "open" && value !== "closed" && value !== "all") {
       return [];
     }
-    const tally = h("span", { class: "count", "aria-hidden": "true" });
-    chip.append(" ", tally);
+    const tally = h("span", { class: "control-tally", "aria-hidden": "true" });
+    chip.append(tally);
     return [{ chip, value, tally }];
   });
   // The count and the connection are the shell's navigation metadata line (`.nav-metadata`,
@@ -7122,7 +7122,7 @@ export function mountPullsPanel(container, ctx, mb) {
         (model.connection?.state === "working" || model.connection?.refreshing === true);
       tally.classList.toggle("tally-pending", pending);
       tally.classList.toggle("tally-pending-narrow", pending);
-      const text = count === null ? (pending ? "" : "—") : mb.formatInteger(count);
+      const text = count === null ? (pending ? "" : " —") : ` ${mb.formatInteger(count)}`;
       if (tally.textContent !== text) {
         tally.textContent = text;
       }

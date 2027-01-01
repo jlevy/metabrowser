@@ -194,6 +194,30 @@ assertMissing(
   "chip-badge",
 );
 
+const tallied = fc.groupHtml({
+  key: "state",
+  select: "one",
+  layout: "joined",
+  label: "State",
+  options: [
+    { value: "open", label: "Open", tally: 23 },
+    { value: "closed", label: "Closed", tally: "1,237" },
+    { value: "all", label: "All" },
+  ],
+  value: "open",
+});
+assertContains(
+  "a chip option tally uses the shared control-tally span with a semantic leading space",
+  tallied,
+  '>Open<span class="control-tally"> 23</span></button>',
+);
+assertContains(
+  "string tallies pass through formatted inside control-tally",
+  tallied,
+  '>Closed<span class="control-tally"> 1,237</span></button>',
+);
+assertContains("options without a tally emit no control-tally span", tallied, ">All</button>");
+
 // Icon variant: every icon-only control in the app is the same
 // control, so this renders on .icon-btn rather than as a pill with a
 // glyph in it. A glyph says nothing to a screen reader, so the
