@@ -341,7 +341,10 @@ struct LiveMetabTests {
         #expect(report.hasChecks)
         #expect(
             report.rows.map(\.id)
-                == ["plugins", "open_in", "metab", "git", "config", "cache", "fonts", "event_log", "fdu", "github"])
+                == [
+                    "plugins", "open_in", "metab", "git", "config", "cache", "cache_filesystem",
+                    "fonts", "event_log", "fdu", "github",
+                ])
         #expect(!report.rows.contains { $0.state == .other("unreadable") })
     }
 

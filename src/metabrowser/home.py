@@ -880,6 +880,63 @@ def _enter_verified_directory(
     )
 
 
+@contextlib.contextmanager
+def verified_private_parent(parent: Path) -> Generator[int]:
+    """Verify *parent* as an owner-only directory and yield its pinned descriptor.
+
+    Enforces the full T11 ancestor, ownership, mode, symlink, and ACL checks without
+    mutating *parent*. Intended for :class:`~metabrowser.dir_lock.DirLock` so every lock
+    operation runs through a verified ``dir_fd`` rather than raw paths.
+    """
+
+    _require_home_argument(parent)
+    with contextlib.ExitStack() as stack:
+        fd, _path = _enter_verified_directory(stack, parent, "", "refuse")
+        yield fd
+
+
+@_without_file_names
+def open_verified_child_directory(parent_fd: int, name: str, path: Path) -> int:
+    """Open and verify existing owner-only child directory *name* inside *parent_fd*.
+
+    Refuses symlinks, non-directories, foreign owners, permissive modes, and foreign
+    ACLs immediately with :class:`PrivateStorageError` without modifying the entry.
+    """
+
+    return _open_directory_entry(parent_fd, name, path, create=False, shared="refuse")
+
+
+@_without_file_names
+def finish_created_child_directory(parent_fd: int, name: str, path: Path) -> int:
+    """Open, verify, clear inherited ACLs, and set exact ``0700`` on newly created *name*."""
+
+    location = PrivateStorageLocation.ENTRY
+    status = _stat_no_follow(parent_fd, name, location, path)
+    try:
+        _require_directory(status, location, path)
+        fd = _open_no_follow(
+            parent_fd,
+            name,
+            os.O_RDONLY | os.O_DIRECTORY,
+            location,
+            path,
+            restore_mode=PRIVATE_DIRECTORY_MODE,
+            denied=_OWNER_DENIED,
+        )
+        try:
+            opened = _require_same_object(fd, status, location, path)
+            _require_directory(opened, location, path)
+            _clear_acl(fd, location, path)
+            _set_exact_mode(fd, PRIVATE_DIRECTORY_MODE, location, path)
+        except BaseException:
+            os.close(fd)
+            raise
+    except BaseException:
+        _remove_created_directory(parent_fd, name, status)
+        raise
+    return fd
+
+
 def _require_file_flags(flags: int) -> None:
     if flags & os.O_DIRECTORY:
         raise ValueError("open_private_file opens files; use ensure_private_directory")
@@ -939,8 +996,21 @@ def _storage_directory(
 
 
 def application_cache(environ: Mapping[str, str] | None = None) -> Path:
-    """Resolve METABROWSER_CACHE_DIR, XDG_CACHE_HOME/metabrowser, or ~/.cache/metabrowser."""
-    return _storage_directory("METABROWSER_CACHE_DIR", "XDG_CACHE_HOME", ".cache", environ)
+    """Resolve METABROWSER_CACHE_DIR, XDG_CACHE_HOME/metabrowser, or ~/.cache/metabrowser.
+
+    When ``METABROWSER_CACHE_DIR`` is unset and the configured cache directory sits on a
+    detected non-local or non-WAL-safe mount, automatically relocates to a verified
+    owner-only local directory under ``$XDG_RUNTIME_DIR/metabrowser-cache``,
+    ``$TMPDIR/metabrowser-cache``, or ``/tmp/metabrowser-cache-<euid>`` and logs one
+    diagnostic warning per process.
+    """
+    raw = _storage_directory("METABROWSER_CACHE_DIR", "XDG_CACHE_HOME", ".cache", environ)
+    variables = os.environ if environ is None else environ
+    if METABROWSER_CACHE_DIR_ENV in variables:
+        return raw
+    from metabrowser.cache.mount_locality import resolve_application_cache
+
+    return resolve_application_cache(raw, environ=variables, emit_warning=True).active.path
 
 
 def configuration_directory(environ: Mapping[str, str] | None = None) -> Path:
@@ -1045,19 +1115,29 @@ def ensure_home(home: Path) -> Path:
 
 @_without_file_names
 def write_private_file_atomic(
-    home: Path, relative_path: str, data: bytes, *, replace: bool = True
+    home: Path,
+    relative_path: str,
+    data: bytes,
+    *,
+    replace: bool = True,
+    lock_temporaries: bool = True,
 ) -> None:
     """Publish *data* at *relative_path* below *home* by atomic rename.
 
-    The bytes go to an exclusive ``0600`` temporary file beside the target, which holds
-    an exclusive ``flock`` while it lives, and are flushed with ``fsync``; the file is
-    renamed into place and the directory is synced. A reader sees the old content or
-    the new, never a partial write. With *replace* false an existing target raises
-    :class:`FileExistsError`, through the platform's no-replace rename where it has one.
-    Before writing, leftovers of this target from a writer that crashed are removed:
-    their locks are free, while a live writer's is held, or is being taken under the
-    directory's shared lock. A write that fails once its temporary is held removes it
-    while still holding it. The parent directory must already exist.
+    The bytes go to an exclusive ``0600`` temporary file beside the target and are
+    flushed with ``fsync``; the file is renamed into place and the directory is synced.
+    A reader sees the old content or the new, never a partial write. With *replace*
+    false an existing target raises :class:`FileExistsError`, through the platform's
+    no-replace rename where it has one.
+
+    With *lock_temporaries* true (the default), the temporary file holds an exclusive
+    ``flock`` while it lives and stale leftovers are swept under the directory's
+    temporaries ``flock``. Callers that already serialize mutations to *relative_path*
+    under an owning :class:`~metabrowser.dir_lock.DirLock` (such as
+    ``~/.config/metabrowser/`` on potentially NFS-backed ``$HOME``) pass
+    ``lock_temporaries=False`` to publish and sweep stale leftovers with zero ``flock``
+    system calls. A write that fails once its temporary is created removes it. The
+    parent directory must already exist.
     """
 
     require_canonical_inventory_path(relative_path, "application-home path", allow_root=False)
@@ -1065,7 +1145,9 @@ def write_private_file_atomic(
     directory, _, name = relative_path.rpartition("/")
     for _ in range(_TEMPORARY_ATTEMPTS):
         temporary = f".{name}.{secrets.token_hex(8)}.tmp"
-        fd = _hold_new_temporary(home, directory, name, temporary)
+        fd = _hold_new_temporary(
+            home, directory, name, temporary, lock_temporaries=lock_temporaries
+        )
         if fd is None:
             continue
         path = home / (f"{directory}/{temporary}" if directory else temporary)
@@ -1172,16 +1254,26 @@ def _same_inode(fd: int, path: Path) -> bool:
     return (opened.st_dev, opened.st_ino) == (current.st_dev, current.st_ino)
 
 
-def _hold_new_temporary(home: Path, directory: str, name: str, temporary: str) -> int | None:
-    """Create and lock *temporary* for the target *name* in *directory*, then sweep.
+def _hold_new_temporary(
+    home: Path,
+    directory: str,
+    name: str,
+    temporary: str,
+    *,
+    lock_temporaries: bool = True,
+) -> int | None:
+    """Create *temporary* for the target *name* in *directory*, then sweep leftovers.
 
     The file is created as :func:`open_private_file` creates one, through the verified
-    directory, and its lock is taken before the directory's shared lock is released, so
-    no sweep judges it unlocked. Leftovers of *name* are then removed through the same
-    directory by :func:`_remove_stale_temporaries`. Returns the held descriptor, or
-    ``None`` if the name was taken or the file was locked or replaced by something else
-    before it was held. If anything fails once the file is held, it is removed while
-    still held, and its descriptor is closed whatever fails.
+    directory. When *lock_temporaries* is true, its ``flock`` is taken before the
+    directory's shared lock is released so no sweep judges it unlocked, and leftovers
+    are removed by :func:`_remove_stale_temporaries`. When *lock_temporaries* is false
+    (caller already holds a :class:`~metabrowser.dir_lock.DirLock` serializing writers
+    of *name*), no ``flock`` is taken and any leftover temporaries of *name* are removed
+    directly by :func:`_remove_stale_temporaries_unlocked`. Returns the held descriptor,
+    or ``None`` if the name was taken or the file was locked or replaced by something
+    else before it was held. If anything fails once the file is held, it is removed
+    while still held, and its descriptor is closed whatever fails.
     """
 
     require_canonical_inventory_path(temporary, "application-home path", allow_root=False)
@@ -1193,16 +1285,26 @@ def _hold_new_temporary(home: Path, directory: str, name: str, temporary: str) -
     ):
         path = parent / temporary
         try:
-            with _temporaries_lock(directory_fd, parent, exclusive=False):
+            if lock_temporaries:
+                with _temporaries_lock(directory_fd, parent, exclusive=False):
+                    try:
+                        fd = _open_file_entry(
+                            parent_fd, temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, path
+                        )
+                    except FileExistsError:
+                        return None
+                    held = _hold_temporary(fd, path)
+                if held:
+                    _remove_stale_temporaries(parent_fd, directory_fd, parent, name, temporary)
+            else:
                 try:
                     fd = _open_file_entry(
                         parent_fd, temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, path
                     )
                 except FileExistsError:
                     return None
-                held = _hold_temporary(fd, path)
-            if held:
-                _remove_stale_temporaries(parent_fd, directory_fd, parent, name, temporary)
+                held = True
+                _remove_stale_temporaries_unlocked(parent_fd, directory_fd, name, temporary)
         except BaseException:
             if fd is not None:
                 if held:
@@ -1213,6 +1315,51 @@ def _hold_new_temporary(home: Path, directory: str, name: str, temporary: str) -
         os.close(fd)
         return None
     return fd
+
+
+# Unlocked temporary files (published under an owning DirLock) are swept only once older
+# than this grace window, safely above DIR_LOCK_STALE_S so no transient overlap or NFS
+# clock skew can unlink an active writer's temporary file.
+_UNLOCKED_TEMPORARY_GRACE_S: Final = 60.0
+
+
+def _remove_stale_temporaries_unlocked(
+    parent_fd: int,
+    directory_fd: int,
+    name: str,
+    own: str,
+    *,
+    grace_s: float = _UNLOCKED_TEMPORARY_GRACE_S,
+) -> None:
+    """Remove leftover temporaries of *name* older than *grace_s* under an owning ``DirLock``."""
+
+    pattern = re.compile(rf"\.{re.escape(name)}{_TEMPORARY_SUFFIX_RE}")
+    others = [
+        entry
+        for entry in os.listdir(directory_fd)
+        if entry != own and pattern.fullmatch(entry) is not None
+    ]
+    cutoff = time.time() - grace_s
+    uid = os.geteuid()
+    removed = 0
+    for entry in others:
+        try:
+            status = os.stat(entry, dir_fd=parent_fd, follow_symlinks=False)
+        except OSError:
+            continue
+        if not stat.S_ISREG(status.st_mode):
+            continue
+        if status.st_uid != uid or status.st_nlink != 1:
+            continue
+        if status.st_mtime > cutoff:
+            continue
+        try:
+            os.unlink(entry, dir_fd=parent_fd)
+            removed += 1
+        except OSError:
+            pass
+    for _ in range(removed):
+        log.info("Removed a temporary file left by an interrupted write")
 
 
 def _hold_temporary(fd: int, path: Path) -> bool:

@@ -1,13 +1,15 @@
 # SQLite Architecture
 
 **Status:** Implemented for external read-only readers (`sqlite_readers.py`,
-`sqlite_access.py`, and `builtin_plugins/agents/readers.py`) and for `LOCAL_SQLITE_POOL`
+`sqlite_access.py`, and `builtin_plugins/agents/readers.py`), for `LOCAL_SQLITE_POOL`
 (`src/metabrowser/cache/local_sqlite.py`) backing both `catalog.sqlite3` and
-`plugins/softschema/<sha256>.sqlite`. Two follow-up phases remain open under
+`plugins/softschema/<sha256>.sqlite`, and for Phase 1 NFS/mount-locality safety
+(`src/metabrowser/cache/mount_locality.py`, `src/metabrowser/dir_lock.py`,
+`metab doctor` `Cache filesystem` reporting, default-cache auto-relocation, and
+`flock`-free `~/.config` writes under `mb-9jfz`). One follow-up phase remains open under
 [Unified SQLite Architecture, NFS Safety, and Cache Parity](../specs/active/plan-2026-12-30-sqlite-architecture-and-nfs-safety.md):
-OS mount-locality detection, `metab doctor` cache-filesystem reporting, NFS cache
-relocation, and `~/.config` `DirLock` (`mb-9jfz`, Phase 1), and SoftSchema SQLite
-operational parity with `pull_catalog.py` (`mb-2xxh` and `mb-jv7n`, Phase 2).
+SoftSchema SQLite operational parity with `pull_catalog.py` (`mb-2xxh` and `mb-jv7n`,
+Phase 2).
 
 Metabrowser uses SQLite in two distinct roles with different trust models, locking
 rules, and process boundaries: reading external databases that other applications own,
@@ -294,9 +296,11 @@ A database with an unowned hot rollback journal raises `UnownedLogError` on read
 ### 5. Maintenance `DirLock`, Atomic Damage Recovery, Checkpointing, and Bounded `VACUUM`
 
 Coarse maintenance never contends with hot WAL reads or writes through `flock`; instead,
-it serializes on `DirLock` (`.maintenance.lock/owner.json` created by atomic `os.mkdir`,
-configured by `MAINTENANCE_LOCK_NAME`, `DIR_LOCK_TIMEOUT_S`, `DIR_LOCK_STALE_S`,
-`DIR_LOCK_HEARTBEAT_S`, and `DIR_LOCK_ORPHAN_GRACE_S` in `cache/local_sqlite.py`):
+it serializes on `DirLock` (implemented in `src/metabrowser/dir_lock.py` and re-exported
+from `cache/local_sqlite.py`: `.maintenance.lock/owner.json` created by atomic
+`os.mkdir`, configured by `MAINTENANCE_LOCK_NAME`, `DIR_LOCK_TIMEOUT_S`,
+`DIR_LOCK_STALE_S`, `DIR_LOCK_HEARTBEAT_S`, and `DIR_LOCK_ORPHAN_GRACE_S` in
+`dir_lock.py`):
 
 - **Safe reclaim and release:** Same-host dead holders are reclaimed immediately via
   `ESRCH`, `_pid_start_time`, and `_boot_id` inspection followed by atomic rename-aside;
@@ -433,68 +437,60 @@ long as `METABROWSER_CACHE_DIR` points to a local filesystem:
 
 ### `$HOME` or `METABROWSER_CACHE_DIR` on a Network Mount
 
-**Current defense (`src/metabrowser/cache/probe.py`):** Before core cache operations use
-an application cache root, `probe_application_cache` runs once per process per
-`(st_dev, st_ino)` of `locks/` and empirically tests BSD `flock` cross-process
-exclusion, lock survival when closing an unrelated descriptor, contention between
-separate `open()` descriptions in one process, and no-replace rename semantics
-(`rename_without_replacing` and `publish_entry`). Any failed check refuses the cache
-home with `PrivateStorageViolation.UNVERIFIABLE` and advises setting
-`METABROWSER_CACHE_DIR` to a local filesystem.
-
-Two gaps remain in this probe-only defense:
-
-1. Some NFSv4 mounts pass single-host `flock` probes while still breaking SQLite WAL
-   `-shm` semantics, and `plugin_cache_directory()` (`src/metabrowser/plugin_api.py`)
-   initializes plugin caches via `open_plugin_cache()`
-   (`src/metabrowser/cache/layout.py`), which skips `probe_application_cache()`
-   completely (only `open_cache()` runs the probe)—leaving `plugins/softschema/` with
-   neither `probe.py` nor OS mount-locality enforcement before calling
-   `LOCAL_SQLITE_POOL`.
-2. User configuration writers in `~/.config/metabrowser/` depend on `flock` at two
-   layers, both of which fail or hang when `$HOME` is on NFS: their outer writer locks
-   (`recent_targets.py`’s local `flock` and `user_settings.py`’s
-   `cache/locks.py::application_cache_lock`), and the inner directory and
-   per-temporary-file `flock` calls inside
-   `src/metabrowser/home.py::write_private_file_atomic` (`_temporaries_lock`,
-   `_hold_temporary`, and `_remove_if_unlocked`, where `_hold_temporary` and
-   `_remove_if_unlocked` catch only `BlockingIOError` rather than unsupported-lock
-   errnos).
-
-**Planned enforcement (`mb-9jfz`, Phase 1 of
-[Unified SQLite Architecture, NFS Safety, and Cache Parity](../specs/active/plan-2026-12-30-sqlite-architecture-and-nfs-safety.md)):**
+Metabrowser defends against network-mounted cache and home directories at three layers
+(implemented in `mb-9jfz`, Phase 1 of
+[Unified SQLite Architecture, NFS Safety, and Cache Parity](../specs/active/plan-2026-12-30-sqlite-architecture-and-nfs-safety.md)):
 
 - **OS mount-locality detector (`src/metabrowser/cache/mount_locality.py`):** Fast,
-  read-only filesystem classification via macOS `statfs(2)` (`MNT_LOCAL` and
-  `f_fstypename`) and Linux `/proc/self/mountinfo` (last longest matching mount prefix
-  with `>=` so over-mounts shadow underlying roots), wired centrally into
-  `application_cache()`, `plugin_cache_directory()`, `LOCAL_SQLITE_POOL`, and
-  `cache/probe.py`.
-- **`metab doctor` `Cache filesystem` check and `metab cache status`:** Reports the
-  resolved cache path, mount point, filesystem type, and SQLite WAL safety verdict (in
-  text, `--json`, and `--yaml`), printing concrete reconfiguration advice
-  (`METABROWSER_CACHE_DIR`, `XDG_CACHE_HOME`, or running in an environment with local
-  cache storage) whenever the cache root is not on a local SQLite-WAL-safe drive.
-- **Auto-relocation and fail-closed degradation:** When default `~/.cache/metabrowser`
-  sits on an unsupported mount and `METABROWSER_CACHE_DIR` is unset, relocate to a
-  verified owner-only (`0700`, `O_NOFOLLOW`, matching UID, verified local) directory
-  under `$XDG_RUNTIME_DIR/metabrowser-cache` or `/tmp/metabrowser-cache-<uid>` with one
-  diagnostic note. When an explicit `METABROWSER_CACHE_DIR` targets an unsupported mount
-  (or no local writable directory exists), refuse live SQLite WAL on that mount and
-  degrade cleanly (raising `PluginCacheUnavailableError` for plugin caches and avoiding
-  WAL writes on NFS) while pointing the operator at `METABROWSER_CACHE_DIR` and
-  `metab doctor`.
-- **`~/.config/metabrowser/` `DirLock` and lock-free atomic publication:** Replace the
-  outer `flock` locks in `recent_targets.py` and `user_settings.py` (which currently
-  uses `cache/locks.py::application_cache_lock`) with `DirLock`, and remove the inner
-  temporary-file `flock` dependency in
-  `src/metabrowser/home.py::write_private_file_atomic` for `DirLock`-serialized config
-  roots (either via a `DirLock`-owned atomic file writer modeled on
-  `DirLock._write_owner_atomic` in `cache/local_sqlite.py` or a lock-free temporary-file
-  mode on `write_private_file_atomic` where the held `DirLock` serializes writers and
-  sweeps stale temporaries).
-  This keeps `~/.config/metabrowser/` safely in `$HOME` even on NFS while preserving
-  kernel `flock` for core bare Git store locks in `src/metabrowser/cache/locks.py`.
+  read-only filesystem classification via macOS `statfs(2)` (`DARWIN_MNT_LOCAL` and
+  `DARWIN_LOCAL_SQLITE_SAFE_TYPES` / `DARWIN_NETWORK_FS_TYPES` / `DARWIN_FUSE_FS_TYPES`)
+  and Linux `/proc/self/mountinfo` (fail-closed component-by-component symlink
+  resolution, literal-newline record splitting, single-pass octal unescaping, VFS
+  `mount_id`/`parent_id` mount-tree traversal on path-component boundaries so parent
+  over-mounts shadow hidden submounts, and `st_dev` cross-checking, classified against
+  `LINUX_LOCAL_SQLITE_SAFE_TYPES` and `LINUX_NETWORK_FS_TYPES`), returning a frozen
+  `CacheFilesystemReport`.
+- **Auto-relocation and fail-closed enforcement:**
+  - When `METABROWSER_CACHE_DIR` is unset and the configured cache directory sits on a
+    detected non-WAL-safe mount (`network_or_remote`, `unverified_fuse`, or another
+    detected non-allowlisted filesystem), `application_cache()`
+    (`src/metabrowser/home.py`) automatically relocates to a verified owner-only
+    (`PRIVATE_DIRECTORY_MODE`, `O_NOFOLLOW`, matching `os.geteuid()`, verified
+    `sqlite_wal_safe == True`) directory under verified `0700`
+    `$XDG_RUNTIME_DIR/metabrowser-cache`, verified `0700` `$TMPDIR/metabrowser-cache`,
+    or `/tmp/metabrowser-cache-<euid>` and logs one warning per process.
+  - When an explicit `METABROWSER_CACHE_DIR` targets an unsupported mount (or no
+    verified local relocation candidate exists), `require_sqlite_wal_safe` refuses live
+    SQLite WAL opens centrally across `open_cache()` and `open_plugin_cache()`
+    (`src/metabrowser/cache/layout.py`), `plugin_cache_directory()`
+    (`src/metabrowser/plugin_api.py`, raising `PluginCacheUnavailableError` so
+    SoftSchema runs cleanly in RAM), `LOCAL_SQLITE_POOL`
+    (`src/metabrowser/cache/local_sqlite.py`, blocking writable WAL opens and avoiding
+    Case 3 `-shm` mapping on non-local mounts), and `probe_application_cache()`
+    (`src/metabrowser/cache/probe.py`, fast-failing before creating `locks/` or spawning
+    its subprocess `flock` probe), surfacing `CACHE_FILESYSTEM_REMEDY` without exposing
+    private paths.
+- **Empirical runtime probe (`src/metabrowser/cache/probe.py`):** On mounts that pass OS
+  locality inspection, `probe_application_cache` still runs once per process per
+  `(st_dev, st_ino)` of `locks/` to verify BSD `flock` cross-process exclusion, lock
+  survival across unrelated closes, separate-descriptor contention, and no-replace
+  rename semantics.
+- **`metab doctor` `Cache filesystem` check and `metab cache list`:**
+  `cache_filesystem_check()` (`src/metabrowser/cli/doctor.py`) reports the resolved
+  cache directory, backing mount point, detected filesystem type, and SQLite WAL safety
+  verdict in text, `--json`, and `--yaml` without creating directories (`ok` on local
+  SQLite-safe storage, `warning` when auto-relocated, and `problem` on explicit or
+  un-relocatable unsupported mounts with full `METABROWSER_CACHE_DIR` / `XDG_CACHE_HOME`
+  advice). `metab cache list` (`src/metabrowser/cli/cache_cli.py`,
+  `cache_maintenance.py`) surfaces the same `filesystem` summary.
+- **`~/.config/metabrowser/` `DirLock` and lock-free atomic publication:**
+  `src/metabrowser/dir_lock.py` provides a zero-SQLite, zero-cache `DirLock` used by
+  `src/metabrowser/recent_targets.py` (`LOCK_DIR`), `src/metabrowser/user_settings.py`
+  (`CONFIG_LOCK_DIR`), and `src/metabrowser/cache/layout.py::ensure_configuration`,
+  paired with `write_private_file_atomic(..., lock_temporaries=False)` in
+  `src/metabrowser/home.py`. Configuration writes issue zero `flock` syscalls so
+  `~/.config/metabrowser/` works reliably in an NFS `$HOME`, while core bare Git store
+  locks in `src/metabrowser/cache/locks.py` retain kernel `flock`.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

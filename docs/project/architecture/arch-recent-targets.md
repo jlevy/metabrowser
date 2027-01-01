@@ -98,7 +98,8 @@ constants; this section says what they mean.
 
 - **Where.** `recent-targets.yml` in the
   [configuration directory](arch-repository-stores.md#cache-and-configuration-directories),
-  beside `config.yml`, with `recent-targets.lock` next to it.
+  beside `config.yml`, serialized by an atomic `DirLock` (`.recent-targets.lock`,
+  removed on release).
   The owner chose the configuration directory on 2026-11-18. The list is history the
   user would miss, so it does not belong in the cache, which may be deleted at any time,
   and the configuration directory is the durable place `metab` already has.
@@ -162,15 +163,19 @@ The writers are `metab` processes: every server that records
 ([Who Records](#who-records)) as it starts, and the modes below.
 The app writes nothing itself.
 
-- A writer takes an exclusive `flock` on `recent-targets.lock`, reads the list, changes
-  it, publishes it by atomic rename, and releases the lock.
-  Two servers starting at once therefore both end up in the list.
+- A writer acquires an exclusive `DirLock` (`src/metabrowser/dir_lock.py`,
+  `.recent-targets.lock`), reads the list, changes it, publishes it by lock-free atomic
+  rename (`write_private_file_atomic(..., lock_temporaries=False)`), and removes the
+  lock directory on release.
+  Two servers starting at once therefore both end up in the list, and writes succeed
+  with zero `flock` calls even on an NFS `$HOME`.
 - A reader takes no lock: a rename shows it the old file or the new.
-- The lock is tried without blocking for at most `LOCK_WAIT_S`. A record that cannot
-  take it, or that fails for any other reason, is skipped with a logged warning: the
-  list is never worth delaying or failing a server for.
-- A holder that dies releases its lock at once, as the kernel closes its descriptor, so
-  no stale lock outlives a crash.
+- The lock retries for at most `LOCK_WAIT_S`. A record that cannot take it, or that
+  fails for any other reason, is skipped with a logged warning: the list is never worth
+  delaying or failing a server for.
+- A holder that dies on the same host is reclaimed immediately via `ESRCH` / `pid_start`
+  inspection, and a stalled or cross-host holder expires after `DIR_LOCK_STALE_S`
+  without a heartbeat.
 
 ## What Records
 
