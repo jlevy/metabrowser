@@ -1723,6 +1723,7 @@ export function mountIssuePage(container, ctx, mb) {
 
   const eyebrow = detailEyebrow({ entity: "issue", mb, signal });
   const counterpartCorner = h("span", { class: "view-header-end", "data-counterpart": "" });
+  const titleActions = h("span", { class: "github-pull-title-actions" }, [counterpartCorner]);
   // One title-row wrapper for the page's lifetime so header repaints update children in place
   // without detaching `counterpartCorner` (dropping focus or closing its menu), matching `pull-page.js`.
   const titleRow = h("div", { class: "github-pull-title-row" });
@@ -2142,7 +2143,7 @@ export function mountIssuePage(container, ctx, mb) {
         statePrimary.hidden = true;
         placeChildren(statePrimary, [stateDetails]);
         placeChildren(stateRow, [meta.lead, metaStrut]);
-        placeChildren(titleRow, [heading, counterpartCorner]);
+        placeChildren(titleRow, [titleActions, heading]);
         /** @type {HTMLElement[]} */
         const parts = [titleRow, stateRow];
         if (seed !== null) {
@@ -2265,7 +2266,7 @@ export function mountIssuePage(container, ctx, mb) {
     statusLine.failed(statusRow, Boolean(model.failure && !model.failureHold));
     statusRow.hidden = !statusMsg && end.childNodes.length === 0;
 
-    placeChildren(titleRow, [heading, counterpartCorner]);
+    placeChildren(titleRow, [titleActions, heading]);
     /** @type {HTMLElement[]} */
     const headerChildren = [titleRow, stateRow, labelsRow, commentsRow];
     if (!statusRow.hidden) {

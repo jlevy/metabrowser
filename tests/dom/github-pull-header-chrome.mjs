@@ -72,14 +72,17 @@ const check = (label, ok, detail = "") => {
     failures.push(`${label}${detail ? `: ${detail}` : ""}`);
   }
 };
-// A record's title is as tall as its own lines, one or two, and the cold header's holds two
-// (mb-wcbc, github/styles.css): how much shorter a header is than the cold one for its
-// title, and whether that is nothing or the one line a one-line title gives back.
+// A record's title is as tall as its own lines (whole multiples of one title line), and the
+// cold header's holds two (mb-wcbc, mb-892r, github/styles.css): how much taller or shorter a
+// header is than the cold one for its title, verifying every row below keeps exact height.
 const titleGivesBack = (shape, cold) => {
   const title = (measured) =>
     measured.rows.find((row) => row.row === "title")?.height ?? Number.NaN;
-  const delta = Math.round((title(shape) - title(cold)) * 100) / 100;
-  return { delta, title: title(shape), ok: delta === 0 || delta === -title(cold) / 2 };
+  const line = title(cold) / 2;
+  const height = title(shape);
+  const delta = Math.round((height - title(cold)) * 100) / 100;
+  const lines = line > 0 ? Math.round(height / line) : Number.NaN;
+  return { delta, title: height, ok: lines >= 1 && Math.abs(height - lines * line) <= 0.5 };
 };
 
 // The scripts the SDK's ref helpers need, in the order tests/dom/sdk-sandbox.js loads them.
@@ -496,6 +499,7 @@ const MEASURE = `async (name, change, tab, width) => {
       }),
     );
     const titleRow = header.querySelector(".github-pull-title-row");
+    const actionsEl = titleRow.querySelector(".github-pull-title-actions");
     const column = header.querySelector(".github-pull-stacks");
     column.hidden = false;
     column.replaceChildren(...menus.map((menu) => menu.element));
@@ -514,15 +518,21 @@ const MEASURE = `async (name, change, tab, width) => {
     const numberEnd = numberRect.right;
     const numberMid = numberRect.top + numberRect.height / 2;
     const contentEnd = box(header).right - parseFloat(getComputedStyle(header).paddingRight);
-    const endSlot = titleRow.querySelector(".view-header-end");
-    const titleRowGap = parseFloat(getComputedStyle(titleRow).columnGap) || 0;
-    const expectedRight = endSlot && box(endSlot).width > 0 ? box(endSlot).left - titleRowGap : contentEnd;
+    const endSlot = actionsEl.querySelector(".view-header-end");
+    const actionsGap = parseFloat(getComputedStyle(actionsEl).columnGap) || 0;
+    const expectedRight = endSlot && box(endSlot).width > 0 ? box(endSlot).left - actionsGap : contentEnd;
     const chipEnd = () => Math.max(...menus.map((menu) => box(menu.element).right));
     const ends = { number: r(chipEnd() - numberEnd), beforeCounterpart: r(chipEnd() - expectedRight) };
     const triggerBoxes = menus.map((menu) => box(menu.element.querySelector(".github-pull-stack-trigger")));
     const iconBoxes = menus.map((menu) => box(menu.element.querySelector(".github-pull-stack-icon svg")));
     const metaRowBefore = before.rows.slice(1);
     const metaRowAfter = after.rows.slice(1);
+    const textRange = document.createRange();
+    textRange.selectNodeContents(titleEl.querySelector(".github-pull-title-text"));
+    const line1Rects = [...textRange.getClientRects()].filter(
+      (rect) => rect.width > 0.5 && (rect.top + rect.bottom) / 2 < numberRect.bottom,
+    );
+    const line1Right = line1Rects.length > 0 ? Math.max(...line1Rects.map((rect) => rect.right)) : box(titleEl).left;
     chipMoves = {
       chips: stacks.length,
       metaMoved:
@@ -532,12 +542,13 @@ const MEASURE = `async (name, change, tab, width) => {
           : { before: { parts: metaBefore, rows: metaRowBefore }, after: { parts: metaAfter, rows: metaRowAfter } },
       chipShown: Math.min(...menus.map((menu) => shown(menu.element))),
       onTitleRow:
-        column.parentElement === titleRow &&
-        column.nextElementSibling === titleRow.querySelector(".view-header-end") &&
+        actionsEl.parentElement === titleRow &&
+        column.parentElement === actionsEl &&
+        column.nextElementSibling === actionsEl.querySelector(".view-header-end") &&
         triggerBoxes.every((b) => Math.abs(b.top + b.height / 2 - numberMid) <= 2.5),
       triggerHeights: triggerBoxes.map((b) => r(b.height)),
       iconWidths: iconBoxes.map((b) => r(b.width)),
-      overlap: r(box(titleEl).right - box(column).left),
+      overlap: r(line1Right - box(column).left),
       numberOverlap: r(numberEnd - box(column).left),
       titleTextWidth: r(box(titleEl.querySelector(".github-pull-title-text")).width),
       contentEnd: r(contentEnd),
@@ -610,18 +621,33 @@ const MEASURE = `async (name, change, tab, width) => {
     const icon = box(heading.querySelector(".github-pull-state-icon"));
     const range = document.createRange();
     range.selectNodeContents(heading.querySelector(".github-pull-title-text"));
+    const rects = [...range.getClientRects()].filter((rect) => rect.width > 0.5 && rect.height > 0.5);
     const text = range.getBoundingClientRect();
     const numberRange = document.createRange();
     numberRange.selectNodeContents(heading.querySelector(".github-pull-number"));
     const number = numberRange.getBoundingClientRect();
+    const grouped = [];
+    for (const rect of rects) {
+      const prev = grouped.find((line) => Math.abs(line.top - rect.top) < Math.min(line.height, rect.height) * 0.5);
+      if (prev) {
+        prev.left = Math.min(prev.left, rect.left);
+        prev.right = Math.max(prev.right, rect.right);
+      } else {
+        grouped.push({ left: rect.left, right: rect.right, top: rect.top, height: rect.height });
+      }
+    }
+    grouped.sort((a, b) => a.top - b.top);
     const r = (v) => Math.round(v * 100) / 100;
+    const expectedGap = parseFloat(getComputedStyle(heading).paddingInlineStart) - icon.width;
     return {
       iconLeft: r(icon.left - left),
       textAfterIcon: r(text.left - icon.right),
-      gap: r(parseFloat(getComputedStyle(heading).columnGap)),
+      gap: r(expectedGap),
       numberRight: r(number.right - right),
+      numberLeft: r(number.left),
       numberOverRow: meta ? r(number.right - box(meta).right) : null,
       numberBelowText: r(number.bottom - text.bottom),
+      lineRights: grouped.map((line) => r(line.right)),
     };
   })();
   // Where each row shown starts and ends, from the header's top, and the header's one gap
@@ -1640,7 +1666,8 @@ const COUNTERPART = `async (width, theme, longTitle, maxChars) => {
     },
     afterTitle:
       stackSlot !== null &&
-      stackSlot.previousElementSibling === title &&
+      stackSlot.parentElement?.classList.contains("github-pull-title-actions") &&
+      stackSlot.parentElement.nextElementSibling === title &&
       slot.previousElementSibling === stackSlot,
     marked: slot.hasAttribute("data-counterpart"),
     hooks: {
@@ -1772,9 +1799,16 @@ const PULLS_ROWS = `async (rows, width) => {
       whole: number.scrollWidth <= Math.ceil(end.width) && near(end.right, header.right) && near(bounds(run.end).top, header.top),
       inside: near(summary.right, header.right) && time.right < bounds(change).left && nav.scrollWidth <= nav.clientWidth,
       titleAndAvatar: boxes.length > 0 && near(header.height, boxes.length * lineHeight) &&
-        boxes.every((line) => line.left >= textLeft - 0.5 && line.right <= bounds(run.end).left + 0.5) &&
+        boxes.every((line, idx) =>
+          line.left >= textLeft - 0.5 &&
+          line.right <= (idx === 0 ? bounds(run.end).left : header.right) + 0.5,
+        ) &&
         heading.contains(number) && getComputedStyle(name).visibility === "hidden" && bounds(name).width === 0 &&
         Math.abs(bounds(avatar).top + bounds(avatar).height / 2 - (summary.top + summary.height / 2)) <= 1,
+      wrappedPastNumber:
+        boxes.length < 2 ||
+        boxes.slice(1).some((line) => line.right > bounds(run.end).left) ||
+        boxes[1].right - boxes[1].left < bounds(run.end).left - textLeft,
       lastLine: near(summary.top, header.bottom) && near(bounds(avatar).left, textLeft) &&
         near(time.left, bounds(avatar).right + dateGap) && near(bounds(change).right, summary.right) &&
         near(bounds(item).height, box.height),
@@ -1789,6 +1823,107 @@ const PULLS_ROWS = `async (rows, width) => {
 // and source-ref-selector.js#paint build them, over the shell's own stylesheet: their
 // computed weights, and a stack's position's (mb-vrvs). The GitHub plugin's three surfaces
 // are read where they are drawn, in github-pulls-stacks-chrome.mjs.
+// Nav Issue rows and Issue page headers share the float wrap-around contract (`mb-892r`):
+// line 1 leaves breathing room to the left of upper-right `#N` (and View on GitHub on pages),
+// while wrapped lines 2+ flow across the full width below `#N`, keeping nav row 2 metadata
+// untouched below the title block.
+const ISSUE_WRAP = `async () => {
+  const { titleHeading } = await import("/github/github-ui.js");
+  const { issueStateIcon } = await import("/github/issue-state.js");
+  const mb = window.metabrowser;
+  const pane = document.getElementById("preview-pane");
+  const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const r = (v) => Math.round(v * 100) / 100;
+  const groupLines = (el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const rects = [...range.getClientRects()].filter((b) => b.width > 0.5 && b.height > 0.5);
+    const lines = [];
+    for (const b of rects) {
+      const prev = lines.find((l) => Math.abs(l.top - b.top) < Math.min(l.height, b.height) * 0.5);
+      if (prev) {
+        prev.left = Math.min(prev.left, b.left);
+        prev.right = Math.max(prev.right, b.right);
+      } else {
+        lines.push({ left: b.left, right: b.right, top: b.top, bottom: b.bottom, height: b.height });
+      }
+    }
+    return lines.sort((a, b) => a.top - b.top).map((l) => ({ left: r(l.left), right: r(l.right), width: r(l.right - l.left) }));
+  };
+  const longTitle = "fix(header): let wrapped issue titles flow full width below the upper-right number across nav and detail views";
+  const navResults = [];
+  for (const width of [260, 200]) {
+    const host = document.createElement("div");
+    host.style.width = width + "px";
+    const row = document.createElement("a");
+    row.className = "github-issues-row";
+    const top = document.createElement("div");
+    top.className = "github-issues-row-top";
+    const copy = document.createElement("span");
+    copy.className = "github-issues-row-copy";
+    const numEl = document.createElement("span");
+    numEl.className = "github-issue-row-number";
+    numEl.textContent = "#12345";
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "github-issues-row-title";
+    titleSpan.append(...mb.titleNodes(longTitle));
+    copy.append(numEl, " ", titleSpan);
+    top.append(issueStateIcon("open", { named: true }), copy);
+    const meta = document.createElement("div");
+    meta.className = "github-issues-row-meta";
+    meta.textContent = "jlevy 2h ago";
+    row.append(top, meta);
+    host.append(row);
+    pane.replaceChildren(host);
+    await frames();
+    const topBox = top.getBoundingClientRect();
+    const numBox = numEl.getBoundingClientRect();
+    const metaBox = meta.getBoundingClientRect();
+    navResults.push({
+      width,
+      lines: groupLines(titleSpan),
+      numLeft: r(numBox.left),
+      numRight: r(numBox.right),
+      numTop: r(numBox.top),
+      topTop: r(topBox.top),
+      topRight: r(topBox.right),
+      topBottom: r(topBox.bottom),
+      metaTop: r(metaBox.top),
+    });
+  }
+  const pageResults = [];
+  for (const width of [760, 560]) {
+    pane.style.width = width + "px";
+    const header = document.createElement("div");
+    header.className = "github-pull-header page-header page-reading-column";
+    const titleRow = document.createElement("div");
+    titleRow.className = "github-pull-title-row";
+    const cp = document.createElement("span");
+    cp.className = "view-header-end";
+    cp.setAttribute("data-counterpart", "");
+    const actions = document.createElement("span");
+    actions.className = "github-pull-title-actions";
+    actions.append(cp);
+    const { heading, titleText } = titleHeading(issueStateIcon("open", { named: false }), mb.titleNodes(longTitle), 12345);
+    titleRow.append(actions, heading);
+    header.append(titleRow);
+    pane.replaceChildren(header);
+    await frames();
+    const rowBox = titleRow.getBoundingClientRect();
+    const numBox = heading.querySelector(".github-pull-number").getBoundingClientRect();
+    pageResults.push({
+      width,
+      lines: groupLines(titleText),
+      numLeft: r(numBox.left),
+      numRight: r(numBox.right),
+      numTop: r(numBox.top),
+      rowTop: r(rowBox.top),
+      rowRight: r(rowBox.right),
+    });
+  }
+  pane.style.width = "";
+  return { navResults, pageResults };
+}`;
 const NUMBERS = `(() => {
   const h = (tag, attributes = {}, children = []) => {
     const node = document.createElement(tag);
@@ -2529,17 +2664,38 @@ async function main() {
               );
             }
             if (shape.edges !== null) {
-              const { iconLeft, textAfterIcon, gap, numberRight, numberOverRow } = shape.edges;
+              const {
+                iconLeft,
+                textAfterIcon,
+                gap,
+                numberRight,
+                numberLeft,
+                numberOverRow,
+                lineRights,
+              } = shape.edges;
               check(
                 `${where}: the title's icon starts on the header's left edge, its text just after it`,
                 Math.abs(iconLeft) <= 0.5 && Math.abs(textAfterIcon - gap) <= 1,
                 JSON.stringify(shape.edges),
               );
               check(
-                `${where}: the title's number stays right of the text and inside the header`,
-                numberRight <= 0.5 && numberOverRow !== null && numberOverRow <= 0.5,
+                `${where}: the title's number stays right of line 1 and inside the header`,
+                numberRight <= 0.5 &&
+                  numberOverRow !== null &&
+                  numberOverRow <= 0.5 &&
+                  (lineRights.length === 0 || lineRights[0] <= numberLeft + 0.5),
                 JSON.stringify(shape.edges),
               );
+              if (
+                change.longTitle &&
+                (lineRights.length >= 3 || (lineRights.length === 2 && width <= 760))
+              ) {
+                check(
+                  `${where}: wrapped PR title line 2 extends past #N into the full header width (mb-892r)`,
+                  lineRights[1] > numberLeft,
+                  JSON.stringify(shape.edges),
+                );
+              }
             }
             // Both rows use the shared envelope: the strut and the single-line lead
             // fit inside it, so a stack chip arriving changes neither row's height.
@@ -3322,6 +3478,29 @@ async function main() {
           numbers.palette === "700" && numbers.selector === "700" && numbers.position === "700",
           JSON.stringify(numbers),
         );
+        const issueWrap = await browser.evaluate(`(${ISSUE_WRAP})()`);
+        for (const row of issueWrap.navResults) {
+          check(
+            `${row.width} px, nav Issue row: line 1 leaves room for upper-right #N, line 2 extends past #N, and metadata stays below (mb-892r)`,
+            row.lines.length >= 2 &&
+              row.lines[0].right <= row.numLeft + 0.5 &&
+              row.lines[1].right > row.numLeft &&
+              Math.abs(row.numRight - row.topRight) <= 0.5 &&
+              Math.abs(row.numTop - row.topTop) <= 0.5 &&
+              row.metaTop >= row.topBottom - 0.5,
+            JSON.stringify(row),
+          );
+        }
+        for (const page of issueWrap.pageResults) {
+          check(
+            `${page.width} px, Issue page header: line 1 leaves room for upper-right #N and line 2 extends past #N into full header width (mb-892r)`,
+            page.lines.length >= 2 &&
+              page.lines[0].right <= page.numLeft + 0.5 &&
+              page.lines[1].right > page.numLeft &&
+              Math.abs(page.numTop - page.rowTop) <= 1,
+            JSON.stringify(page),
+          );
+        }
       }
       for (const width of runs("pulls") ? PULLS_WIDTHS : []) {
         const rows = await browser.evaluate(`(${PULLS_ROWS})(${JSON.stringify(PULLS)}, ${width})`);
@@ -3334,8 +3513,9 @@ async function main() {
           );
           check(
             where +
-              ": the title wraps beside the state icon and the summary holds the age and number",
+              ": the title wraps beside the state icon, flows full width under #N, and the summary holds the age and number",
             row.titleAndAvatar &&
+              row.wrappedPastNumber &&
               row.lastLine &&
               row.iconOnFirst &&
               row.whole &&

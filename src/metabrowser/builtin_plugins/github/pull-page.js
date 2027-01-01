@@ -7610,6 +7610,10 @@ export function mountPullPage(container, ctx, mb) {
   // number (github/styles.css). Each tab, and each changed file the Files tab is at, has its own
   // counterpart, so the button follows the page's address: the SDK asks once per address.
   const counterpartSlot = h("span", { class: "view-header-end", "data-counterpart": "" });
+  const titleActions = h("span", { class: "github-pull-title-actions" }, [
+    stackColumn,
+    counterpartSlot,
+  ]);
   // The title's row, one node for the page's life: a new one each paint would take the button
   // out of the page and back, closing its menu and dropping its focus.
   const titleRow = h("div", { class: "github-pull-title-row" });
@@ -7745,7 +7749,7 @@ export function mountPullPage(container, ctx, mb) {
         ...(paintReadiness(model.readiness) ? [readinessSlot] : []),
         ...labelNodes,
       ]);
-      placeChildren(titleRow, [title, stackColumn, counterpartSlot]);
+      placeChildren(titleRow, [titleActions, title]);
       children.push(titleRow, stateRow, labelsRow, branchesRow);
       for (const [name, node] of /** @type {[string, HTMLElement][]} */ ([
         ["state", stateRow],
@@ -7764,6 +7768,7 @@ export function mountPullPage(container, ctx, mb) {
       }
       const seed = coldSeed;
       placeChildren(titleRow, [
+        titleActions,
         headerPart("loading title", [model.number, seed], () =>
           seed === null
             ? h("h1", { class: "page-heading github-pull-title" }, [
@@ -7771,8 +7776,6 @@ export function mountPullPage(container, ctx, mb) {
               ])
             : pullTitle(seed.state, seed.title, model.number).heading,
         ),
-        stackColumn,
-        counterpartSlot,
       ]);
       children.push(titleRow);
       // While the record is on its way the header keeps all rows it will have, empty, at

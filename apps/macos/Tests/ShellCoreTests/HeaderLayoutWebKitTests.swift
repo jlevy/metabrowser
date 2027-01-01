@@ -111,30 +111,32 @@ import WebKit
         <div class="preview-pane" style="width:760px;">
           <header class="github-pull-header page-header page-reading-column" id="hdr-two">
             <div class="github-pull-title-row">
-              <h1 class="page-heading github-pull-title github-pull-title-with-state">
-                <span class="github-pull-state-icon" data-state="open">\(svg)</span>
-                <span class="github-pull-title-text"><span class="title-prefix">feat(setup): </span>add macOS FontWarmup, Makefile fonts-pull, docs, and changelog fragments</span>
-                <span class="github-pull-number">#1287</span>
-              </h1>
-              <div class="github-pull-stacks" id="hdr-two-stacks">
-                <details class="github-pull-stack-disclosure" open>
-                  <summary class="btn github-pull-stack-trigger" id="hdr-two-stack-trigger">
-                    <span class="github-pull-stack-icon">\(svg)</span>
-                    <span class="github-pull-stack-position">2/3</span>
-                  </summary>
-                  <div class="menu github-pull-stack-menu" id="hdr-two-stack-menu">
-                    <a class="menu-item github-pull-stack-whole" href="#stack">Stack Overview</a>
-                  </div>
-                </details>
-              </div>
-              <span class="view-header-end">
-                <span class="counterpart">
-                  <span class="chip-group counterpart-group">
-                    <a class="chip counterpart-open" href="#gh"><span class="counterpart-mark">\(svg)</span></a>
-                    <button type="button" class="chip chip-menu-trigger counterpart-more">\(svg)</button>
+              <span class="github-pull-title-actions">
+                <div class="github-pull-stacks" id="hdr-two-stacks">
+                  <details class="github-pull-stack-disclosure" open>
+                    <summary class="btn github-pull-stack-trigger" id="hdr-two-stack-trigger">
+                      <span class="github-pull-stack-icon">\(svg)</span>
+                      <span class="github-pull-stack-position">2/3</span>
+                    </summary>
+                    <div class="menu github-pull-stack-menu" id="hdr-two-stack-menu">
+                      <a class="menu-item github-pull-stack-whole" href="#stack">Stack Overview</a>
+                    </div>
+                  </details>
+                </div>
+                <span class="view-header-end">
+                  <span class="counterpart">
+                    <span class="chip-group counterpart-group">
+                      <a class="chip counterpart-open" href="#gh"><span class="counterpart-mark">\(svg)</span></a>
+                      <button type="button" class="chip chip-menu-trigger counterpart-more">\(svg)</button>
+                    </span>
                   </span>
                 </span>
               </span>
+              <h1 class="page-heading github-pull-title github-pull-title-with-state">
+                <span class="github-pull-state-icon" data-state="open">\(svg)</span>
+                <span class="github-pull-number">#1287</span>
+                <span class="github-pull-title-text"><span class="title-prefix">feat(setup): </span>add macOS FontWarmup, Makefile fonts-pull, docs, and changelog fragments across header lines</span>
+              </h1>
             </div>
             <div class="github-pull-meta page-header-line">
               <span class="github-pull-meta-lead">
@@ -163,19 +165,21 @@ import WebKit
           </header>
           <header class="github-pull-header github-pull-title-held page-header page-reading-column" id="hdr-held" style="margin-top:24px;">
             <div class="github-pull-title-row">
-              <h1 class="page-heading github-pull-title github-pull-title-with-state">
-                <span class="github-pull-state-icon" data-state="open">\(svg)</span>
-                <span class="github-pull-title-text">Short held title</span>
-                <span class="github-pull-number">#42</span>
-              </h1>
-              <div class="github-pull-stacks" hidden></div>
-              <span class="view-header-end">
-                <span class="counterpart">
-                  <span class="chip-group counterpart-group">
-                    <a class="chip counterpart-open" href="#gh"><span class="counterpart-mark">\(svg)</span></a>
+              <span class="github-pull-title-actions">
+                <div class="github-pull-stacks" hidden></div>
+                <span class="view-header-end">
+                  <span class="counterpart">
+                    <span class="chip-group counterpart-group">
+                      <a class="chip counterpart-open" href="#gh"><span class="counterpart-mark">\(svg)</span></a>
+                    </span>
                   </span>
                 </span>
               </span>
+              <h1 class="page-heading github-pull-title github-pull-title-with-state">
+                <span class="github-pull-state-icon" data-state="open">\(svg)</span>
+                <span class="github-pull-number">#42</span>
+                <span class="github-pull-title-text">Short held title</span>
+              </h1>
             </div>
           </header>
           <div style="margin-top:12px;">
@@ -198,7 +202,7 @@ import WebKit
             stackMenu: rect('#hdr-two-stack-menu'),
             stackIcon: rect('#hdr-two-stack-trigger svg'),
             counterpartGroup: rect('#hdr-two .counterpart-group'),
-            end: rect('#hdr-two .github-pull-title-row > .view-header-end'),
+            end: rect('#hdr-two .github-pull-title-actions > .view-header-end'),
             meta: rect('#hdr-two .github-pull-meta'),
             labels: rect('#hdr-two .github-pull-labels'),
             branches: rect('#hdr-two .github-pull-branches'),
@@ -210,7 +214,7 @@ import WebKit
             compactChip: rect('#lbl-compact'),
             heldRow: rect('#hdr-held .github-pull-title-row'),
             heldNum: rect('#hdr-held .github-pull-number'),
-            heldEnd: rect('#hdr-held .github-pull-title-row > .view-header-end'),
+            heldEnd: rect('#hdr-held .github-pull-title-actions > .view-header-end'),
           });
         })()
         """) as? String
