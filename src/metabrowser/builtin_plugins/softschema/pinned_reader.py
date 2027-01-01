@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import posixpath
 import threading
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from concurrent.futures import TimeoutError as FutureTimeout
 from functools import partial
 from typing import TYPE_CHECKING, Any, Final, TypedDict, Unpack
@@ -32,10 +33,21 @@ _DISCOVERY_READ_MAX_BYTES: Final = 8 * 1024 * 1024
 
 
 class _PinnedReader:
-    def __init__(self, directory: DirectoryRef, *, previous: CollectionScan | None = None) -> None:
+    def __init__(
+        self,
+        directory: DirectoryRef,
+        *,
+        previous: CollectionScan | None = None,
+        on_check: Callable[[], None] | None = None,
+        on_listed: Callable[[int, int], None] | None = None,
+        on_record: Callable[[], None] | None = None,
+    ) -> None:
         self.directory = directory
         self.loop = asyncio.get_running_loop()
         self.stopped = threading.Event()
+        self.on_check = on_check
+        self.on_listed = on_listed
+        self.on_record = on_record
         self.refs: dict[str, ContentRef] = {}
         self._prefetched: dict[str, bytes] = {}
         self._prefetched_bytes = 0
@@ -55,7 +67,7 @@ class _PinnedReader:
 
     def _check_active(self) -> None:
         self.directory.require_active()
-        if self.stopped.is_set() or not self.loop.is_running():
+        if self.stopped.is_set() or self.loop.is_closed() or not self.loop.is_running():
             raise asyncio.CancelledError
 
     async def _discover_hidden_schemas(
@@ -206,6 +218,8 @@ class _PinnedReader:
                     continue
                 if entry.file is None and entry.directory is None:
                     continue
+                if self.on_check is not None:
+                    self.on_check()
                 try:
                     logical = b"/".join(entry.parts[depth:]).decode("utf-8")
                 except UnicodeDecodeError:
@@ -233,24 +247,32 @@ class _PinnedReader:
         if not entry_limit_hit and has_hidden_dirs:
             await self._discover_hidden_schemas(files, max_entries=max_entries)
         self._check_active()
+        if self.on_listed is not None:
+            reused = sum(
+                1 for item in files if self._prior_stamps.get(item.path) == item.fingerprint
+            )
+            self.on_listed(len(files), reused)
         return CollectionListing(tuple(files), not problems, tuple(problems))
 
     def _wait[T](self, task: Coroutine[Any, Any, T]) -> T:
         try:
+            self._check_active()
             future = asyncio.run_coroutine_threadsafe(task, self.loop)
-        except RuntimeError:
+        except BaseException:
             task.close()
             raise
         try:
             while True:
                 self._check_active()
                 try:
-                    return future.result(timeout=0.25)
+                    return future.result(timeout=0.05)
                 except FutureTimeout:
                     if future.done():
                         return future.result()
         finally:
-            future.cancel()
+            if not future.done():
+                with contextlib.suppress(RuntimeError):
+                    future.cancel()
 
     def list_files(self, *, max_entries: int) -> CollectionListing:
         self._check_active()
@@ -271,6 +293,8 @@ class _PinnedReader:
 
     def read_file(self, file: CollectionFile, *, max_bytes: int) -> bytes | None:
         self._check_active()
+        if self.on_record is not None:
+            self.on_record()
         return self._wait(self._read(file, max_bytes))
 
 
@@ -284,12 +308,21 @@ async def scan_pinned_collection(
     directory: DirectoryRef,
     *,
     previous: CollectionScan | None = None,
+    on_check: Callable[[], None] | None = None,
+    on_listed: Callable[[int, int], None] | None = None,
+    on_record: Callable[[], None] | None = None,
     **limits: Unpack[_ScanLimits],
 ) -> CollectionScan:
     """Run the synchronous reader while async content reads stay on the owning loop."""
     from softschema.collection import scan_collection_reader
 
-    reader = _PinnedReader(directory, previous=previous)
+    reader = _PinnedReader(
+        directory,
+        previous=previous,
+        on_check=on_check,
+        on_listed=on_listed,
+        on_record=on_record,
+    )
     try:
         scan = await reader.loop.run_in_executor(
             COLLECTION_WORKER, partial(scan_collection_reader, reader, previous=previous, **limits)

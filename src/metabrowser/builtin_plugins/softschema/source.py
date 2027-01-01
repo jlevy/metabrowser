@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import os
+import stat
 import sys
 import threading
 from array import array
@@ -50,7 +51,12 @@ from metabrowser.plugin_api import (
 )
 
 from .indexer import INDEX_WAIT_SECONDS, CollectionVersion, index_for
-from .offer import collection_scope, offers_collection
+from .offer import (
+    POINTER_BYTES,
+    collection_scope,
+    is_valid_external_markdown_path,
+    offers_collection,
+)
 from .schema_meta import ResolvedFieldMeta, resolve_top_level_fields, schema_root_metadata
 
 if TYPE_CHECKING:
@@ -60,6 +66,10 @@ _PROBLEMS: Final = "$problems"
 _PAGE_COLUMNS: Final = 12
 _MAX_TITLE_LABEL_CHARS: Final = 40
 _BODY_MARKDOWN_MAX_BYTES: Final = 256 * 1024
+# Bounded disk read cap for externalized Markdown record bodies (`body_external = 1`).
+# Accommodates frontmatter up to `POINTER_BYTES` (64 KiB) plus full `_BODY_MARKDOWN_MAX_BYTES`
+# (256 KiB) and matches `softschema.collection`'s 1 MiB `max_file_bytes` ceiling.
+_EXTERNAL_BODY_READ_MAX_BYTES: Final = 1024 * 1024
 _JSON_CELL_MAX_NODES: Final = 10_000
 _REF_SCAN_MAX_DEPTH: Final = 4
 _REF_SCAN_MAX_NODES: Final = 256
@@ -92,6 +102,92 @@ _TIER_RANKS: Final[Mapping[str, int]] = {
 def record_key_for_path(path: str) -> str:
     """Stable opaque row key for one collection-relative record *path*."""
     return "r." + hashlib.sha256(path.encode("utf-8")).hexdigest()
+
+
+def _strip_frontmatter(text: str) -> str | None:
+    """Return the body after a complete YAML ``---`` frontmatter block, or ``None``."""
+    if not text:
+        return None
+    first_nl = text.find("\n")
+    first_end = len(text) if first_nl == -1 else first_nl
+    first_line = text[:first_end]
+    if first_line.endswith("\r"):
+        first_line = first_line[:-1]
+    if first_line.rstrip(" \t") != "---":
+        return None
+    if first_nl == -1:
+        return None
+    meta_start = first_nl + 1
+    cursor = meta_start
+    while cursor < len(text):
+        nl = text.find("\n", cursor)
+        line_end = len(text) if nl == -1 else nl
+        next_pos = len(text) if nl == -1 else nl + 1
+        line = text[cursor:line_end]
+        if line.endswith("\r"):
+            line = line[:-1]
+        if line.rstrip(" \t") == "---":
+            if not text[meta_start:cursor].strip(" \t\r\n"):
+                return None
+            return text[next_pos:]
+        cursor = next_pos
+    return None
+
+
+def _read_external_markdown_body(
+    collection_root: Path,
+    served_root: Path,
+    rel_path: str,
+    max_body_bytes: int,
+) -> str | None:
+    """Read an externalized Markdown record body safely from its authoritative file on disk.
+
+    Walks every directory segment via ``dir_fd`` with ``O_DIRECTORY | O_NOFOLLOW`` and opens
+    the final ``.md`` leaf with ``O_NOFOLLOW | O_NONBLOCK`` so neither intermediate directory
+    symlinks nor leaf symlinks can escape ``collection_root`` or ``served_root``.
+    """
+    if not is_valid_external_markdown_path(rel_path):
+        return None
+    parts = rel_path.split("/")
+    try:
+        resolved_root = collection_root.resolve(strict=True)
+        resolved_served = served_root.resolve(strict=True)
+        if not resolved_root.is_relative_to(resolved_served):
+            return None
+        dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0)
+        step_dir_flags = dir_flags | getattr(os, "O_NOFOLLOW", 0)
+        leaf_flags = (
+            os.O_RDONLY
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_CLOEXEC", 0)
+        )
+        cur_fd = os.open(resolved_root, dir_flags)
+        leaf_fd = -1
+        try:
+            for segment in parts[:-1]:
+                next_fd = os.open(segment, step_dir_flags, dir_fd=cur_fd)
+                os.close(cur_fd)
+                cur_fd = next_fd
+            leaf_fd = os.open(parts[-1], leaf_flags, dir_fd=cur_fd)
+        finally:
+            os.close(cur_fd)
+    except (OSError, ValueError):
+        return None
+    try:
+        with os.fdopen(leaf_fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return None
+            read_limit = max(_EXTERNAL_BODY_READ_MAX_BYTES, max_body_bytes + POINTER_BYTES + 4096)
+            raw = stream.read(read_limit)
+    except OSError:
+        return None
+    text = raw.decode("utf-8-sig", errors="replace")
+    body = _strip_frontmatter(text)
+    if body is None or not body.strip():
+        return None
+    return cut_utf8(body, max_body_bytes)
 
 
 def _is_nan(value: object) -> bool:
@@ -1576,12 +1672,14 @@ class CollectionSource:
         root_wire: str,
         folder_prefix: str,
         source_wire: Callable[[str], str],
+        body_reader: Callable[[str, int], str | None] | None = None,
     ) -> None:
         self.version = version
         self.identity = identity
         self.root_wire = root_wire
         self.folder_prefix = folder_prefix
         self.source_wire = source_wire
+        self.body_reader = body_reader
 
     def _projection(self) -> _Projection:
         """Build or reuse ONE collection-wide projection shared across root and all subfolders."""
@@ -1883,7 +1981,13 @@ class CollectionSource:
                 if rec is not None and rec.schema
                 else None,
                 "envelope": rec.envelope if rec is not None else None,
-                "has_body": bool(rec is not None and rec.body and rec.body.strip()),
+                "has_body": bool(
+                    rec is not None
+                    and (
+                        selected.path in version.external_body_paths
+                        or (rec.body and rec.body.strip())
+                    )
+                ),
                 "errors": [dict(e) for e in rec.errors] if rec is not None else [],
                 "repairs": [dict(r) for r in rec.repairs] if rec is not None else [],
                 "field_meta": {item["name"]: item for item in field_list},
@@ -1943,8 +2047,13 @@ class CollectionSource:
             selected, tuple(model.fields), max_chars=None, max_bytes=TABLE_RECORD_VALUE_BYTES
         )
         body_markdown: str | None = None
-        if selected.record is not None and selected.record.body and selected.record.body.strip():
-            body_markdown = cut_utf8(selected.record.body, _BODY_MARKDOWN_MAX_BYTES)
+        if selected.record is not None:
+            if selected.record.body and selected.record.body.strip():
+                body_markdown = cut_utf8(selected.record.body, _BODY_MARKDOWN_MAX_BYTES)
+            elif selected.path in self.version.external_body_paths and self.body_reader is not None:
+                loaded_body = self.body_reader(selected.path, _BODY_MARKDOWN_MAX_BYTES)
+                if loaded_body and loaded_body.strip():
+                    body_markdown = loaded_body
         key_field = model.schema().key[0] if model.schema().key else None
         return TableRecord(
             key,
@@ -2023,5 +2132,8 @@ def _open_local(
         folder_prefix=folder_prefix,
         source_wire=lambda path: identity_at_root(
             f"{scan_root_path}/{path}" if scan_root_path else path
+        ),
+        body_reader=lambda rel, max_bytes: _read_external_markdown_body(
+            scan_root, resolved_served, rel, max_bytes
         ),
     )
