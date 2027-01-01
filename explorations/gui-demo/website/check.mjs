@@ -1,0 +1,167 @@
+// node explorations/gui-demo/website/check.mjs http://127.0.0.1:PORT/
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { launchChrome } from "../../../tests/dom/chrome-session.mjs";
+
+const url = new URL(process.argv[2]);
+assert.match(url.origin, /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/);
+const app = readFileSync(
+  new URL("../../../src/metabrowser/static/styles.css", import.meta.url),
+  "utf8",
+);
+const chrome =
+  process.env.CHROME_PATH ??
+  (process.platform === "darwin"
+    ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    : "google-chrome");
+const browser = await launchChrome(chrome, { profiles: process.env.TMPDIR });
+const { send, evaluate, waitFor } = browser;
+const main = ".site-bar nav";
+const docs = `${main} a[href*="docs/"]`;
+
+// Put the same label in a real app pane. Only the Public fontset crosses the frame.
+async function reference(selector) {
+  await evaluate(`(async () => {
+    const tab = document.querySelector(${JSON.stringify(selector)});
+    tab.scrollIntoView({block: "center", behavior: "instant"});
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "position:fixed;bottom:0;left:0;border:none;z-index:9999";
+    frame.style.width = document.querySelector(".kpress-page-main").clientWidth + "px";
+    frame.style.height = tab.parentElement.getBoundingClientRect().height + "px";
+    frame.srcdoc = "<!doctype html>";
+    const ready = new Promise(resolve => { frame.onload = resolve; });
+    document.body.append(frame);
+    await ready;
+    const page = frame.contentDocument;
+    page.documentElement.dataset.theme = document.documentElement.dataset.kpressResolvedTheme;
+    const sheet = [...document.styleSheets].find(s => s.href?.includes("/site-"));
+    const fonts = [...sheet.cssRules]
+      .filter(r => r.type === CSSRule.FONT_FACE_RULE || r.style?.getPropertyValue("--font-sans").includes("Public Sans"))
+      .map(r => r.cssText).join("\\n")
+      .replaceAll('url("public-', 'url("' + new URL("public-", sheet.href));
+    page.head.append(page.createElement("style"));
+    page.head.lastChild.textContent = ${JSON.stringify(app)} + fonts;
+    page.body.innerHTML = '<div class="preview-pane"><div class="tab-bar"></div></div>';
+    const native = page.createElement(tab.localName);
+    native.className = tab.className;
+    if (tab.href) native.href = tab.href;
+    native.textContent = tab.textContent;
+    page.querySelector(".tab-bar").append(native);
+    window.pair = [tab, native];
+    for (const el of pair) {
+      el.getBoundingClientRect();
+      await el.ownerDocument.fonts.ready;
+    }
+  })()`);
+}
+
+async function compare(selector) {
+  await reference(selector);
+  const { result } = await send("Runtime.evaluate", { expression: "pair[1]" });
+  const { nodeId } = await send("DOM.requestNode", { objectId: result.objectId });
+  for (const state of ["rest", "hover", "focus"]) {
+    const values = [];
+    for (const index of [0, 1]) {
+      const node = `pair[${index}]`;
+      if (index === 1) {
+        const forcedPseudoClasses = {
+          rest: [],
+          hover: ["hover"],
+          focus: ["focus", "focus-visible"],
+        }[state];
+        await send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses });
+      } else if (state === "hover") {
+        const point = await evaluate(`(async () => {
+          const el = ${node};
+          el.scrollIntoView({block: "center", behavior: "instant"});
+          await new Promise(requestAnimationFrame);
+          const r = el.getBoundingClientRect();
+          return {x: r.x + r.width/2, y: r.y + r.height/2};
+        })()`);
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+        await waitFor(`${node}.matches(":hover")`, 2000);
+      } else if (state === "focus") {
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+        await send("Input.dispatchKeyEvent", {
+          type: "rawKeyDown",
+          key: "Tab",
+          code: "Tab",
+          windowsVirtualKeyCode: 9,
+        });
+        await evaluate(`${node}.focus({preventScroll:true})`);
+        await waitFor(`${node}.matches(":focus-visible")`);
+      }
+      values.push(
+        await evaluate(`(async () => {
+        const el = ${node};
+        const css = getComputedStyle(el);
+        await Promise.all(el.getAnimations().map(a => a.finished));
+        const keys = "height padding marginBottom textBox fontFamily fontWeight fontSize lineHeight textTransform letterSpacing textDecorationLine color borderBottomWidth borderBottomColor outlineWidth outlineColor outlineOffset transition".split(" ");
+        const range = el.ownerDocument.createRange();
+        range.selectNodeContents(el);
+        const ink = range.getBoundingClientRect();
+        return { ...Object.fromEntries(keys.map(k => [k, css[k]])),
+          labelWidth: ink.width,
+          labelTop: ink.top - el.getBoundingClientRect().top };
+      })()`),
+      );
+    }
+    assert.deepEqual(values[0], values[1], `${selector} ${state}`);
+  }
+  await evaluate("pair[1].ownerDocument.defaultView.frameElement.remove()");
+}
+
+async function inspect(theme, bars) {
+  // Chrome can replace the inspector's document IDs at the end of navigation.
+  // Bind nodes only once the destination has finished loading.
+  await waitFor(
+    `document.readyState === "complete" && document.documentElement.dataset.kpressResolvedTheme === "${theme}" && !!document.querySelector("${main} .active")`,
+    60000,
+  );
+  await evaluate("document.fonts.ready.then(() => true)");
+  for (const [selector, family] of [
+    [".kpress-prose p", "Gelasio"],
+    [".site-bar .tab-btn.active", "Public Sans"],
+  ]) {
+    const { root } = await send("DOM.getDocument", { depth: 0 });
+    const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector });
+    const { fonts } = await send("CSS.getPlatformFontsForNode", { nodeId });
+    assert.ok(
+      fonts.some((f) => f.isCustomFont && f.familyName.startsWith(family)),
+      JSON.stringify(fonts),
+    );
+  }
+  for (const bar of bars) {
+    await compare(`${bar} .tab-btn.active`);
+    await compare(`${bar} .tab-btn:not(.active)`);
+  }
+  const width = 375;
+  await send("Emulation.setDeviceMetricsOverride", {
+    width,
+    height: 812,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  const pageWidth = await evaluate("document.documentElement.scrollWidth");
+  assert.ok(pageWidth <= width, `Phone overflow ${pageWidth}px at ${width}px`);
+  await send("Emulation.clearDeviceMetricsOverride");
+}
+
+try {
+  await send("DOM.enable");
+  await send("CSS.enable");
+  for (const theme of ["light", "dark"]) {
+    await send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-color-scheme", value: theme }],
+    });
+    await send("Page.navigate", { url: url.href });
+    await waitFor("!!document.querySelector('.examples .tab-bar:not([hidden])')", 60000);
+    await inspect(theme, [main, ".tabs", ".examples"]);
+    await evaluate(`document.querySelector('${docs}').click()`);
+    await waitFor(`document.querySelector('${docs}.active')`);
+    await inspect(theme, [main]);
+    console.log(`${theme} passed`);
+  }
+} finally {
+  await browser.close();
+}

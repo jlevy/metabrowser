@@ -1,0 +1,76 @@
+schema_version: 1
+fontset_id: public
+sources_digest: 79e383aabd75e8cad76d4937257cd3449a9fe6c5d0b3e644d2fc60d40151e324
+packaged_sha256: f68455e11be7207183bd5c4b578131bf3e42915b55d3e4c1092fe8e845b41772
+pulled_at: '2026-12-29T22:28:02Z'
+faces:
+- role: sans
+  weight: 300 700
+  style: italic
+  unicode_range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD
+  sha256: 03c56a19a5ee626ef9007edcfca457e57eda0f5d4c8df0f713fbeb6e155b1b00
+  size_bytes: 28356
+  source_url: https://fonts.gstatic.com/s/publicsans/v21/ijwTs572Xtc6ZYQws9YVwnNDTJzax8s3Jik.woff2
+- role: sans
+  weight: 300 800
+  style: normal
+  unicode_range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD
+  sha256: c1b6da516e0062e9c2f341b3a51dd2d621d946da72f06c6cfe05fd9d2dd8622d
+  size_bytes: 26636
+  source_url: https://fonts.gstatic.com/s/publicsans/v21/ijwRs572Xtc6ZYQws9YVwnNGfJ7QwOk1.woff2
+- role: sans
+  override_index: 0
+  weight: 400 700
+  style: italic
+  unicode_range: U+0030-0039
+  sha256: d1bf9f75851f3ec662d263eed39a8ce905a19ceec7025ffd66ff54e0b6d78be4
+  size_bytes: 22416
+  source_url: https://fonts.gstatic.com/s/arimo/v36/P5sCzZCDf9_T_10c9CNkiL2t2dk.woff2
+- role: sans
+  override_index: 0
+  weight: 400 700
+  style: normal
+  unicode_range: U+0030-0039
+  sha256: f2dd3a54402a0ab9a8e5d28d80a520996ac5951fef0f610c54116a4947f3b3b4
+  size_bytes: 20204
+  source_url: https://fonts.gstatic.com/s/arimo/v36/P5sMzZCDf9_T_10ZxCFuj5-v.woff2
+- role: serif
+  weight: 400 700
+  style: italic
+  unicode_range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD
+  sha256: d5d62ec6e7c6c528767d11726e1634f0d1b7b086dbd81362e0f4f67256b5126a
+  size_bytes: 40196
+  source_url: https://fonts.gstatic.com/s/gelasio/v14/cIf_MaFfvUQxTTqS9CuRY0EDsohtQA.woff2
+- role: serif
+  weight: 400 700
+  style: normal
+  unicode_range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD
+  sha256: f4a2c06ef7364ed4a435e810e8ad03e9ee7bc77462348d303930fba502e5c893
+  size_bytes: 34796
+  source_url: https://fonts.gstatic.com/s/gelasio/v14/cIf9MaFfvUQxTTqS9C6hYUsEkIo.woff2
+- role: mono
+  weight: 300 800
+  style: italic
+  unicode_range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD
+  sha256: cbee7f38b73db4cb61e9dd9ec38574ffc273a9db6bb700efa18189fb4b64f27c
+  size_bytes: 38508
+  source_url: https://fonts.gstatic.com/s/googlesanscode/v22/pxisyogzv91QhV44Z_GQBHsGf5PuWEt-oWZnOk-ljWSpwaFBwLa0hlJwrSQ.woff2
+- role: mono
+  weight: 300 800
+  style: normal
+  unicode_range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD
+  sha256: 98eee6fe6dc8f6341f80caf9c7e72a5241dd78188d403a12bc6aeb23a3e8c1a3
+  size_bytes: 34948
+  source_url: https://fonts.gstatic.com/s/googlesanscode/v22/pxiSyogzv91QhV44Z_GQBHsGf5PuckJMZfIVTPZaiXEp_jF58LS-gXBy.woff2

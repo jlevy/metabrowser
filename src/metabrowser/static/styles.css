@@ -127,6 +127,9 @@
      the app legible.
    ───────────────────────────────────────────────────────────────── */
 
+/* The standalone publisher includes the marked rules. The shell keeps a
+   single stylesheet, and published pages omit the app layout. */
+/* standalone:start */
 :root {
   color-scheme: light;
 
@@ -1957,6 +1960,7 @@ pre.code-block > code,
   --badge-compressed-text: oklch(84% 0 89.9);
   --badge-live-text: var(--file-age-live);
 }
+/* standalone:end */
 
 /* Which of the two colors on the element is live. Both are written once, when
    the segment is painted, so a theme change is a selector switch rather than a
@@ -2025,6 +2029,7 @@ body.standalone-page {
    underline at rest (Markdown, Help, an event's details) keep it, and every ring is the
    context's, so a link that is not styled as a control draws no ring of its own
    (docs/design-system.md, "Links Have a Base Color"). */
+/* standalone:start */
 :where(a:any-link) {
   color: var(--link);
 }
@@ -2042,6 +2047,7 @@ body.standalone-page {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
+/* standalone:end */
 
 /* Global scrollbars — every scroll container in the app inherits one unified
    12 px transparent native track (--scrollbar-width). Chromium 121+ (Blink)
@@ -2189,6 +2195,7 @@ body.standalone-page {
    below so hovering it matches the adjacent icon buttons with zero layout
    shift. The negative inline margins return the padding and 1 px border
    to the row so the source mark stays on the column inset. */
+/* standalone:controls */
 .header-path {
   font-weight: var(--weight-bold);
   letter-spacing: 0;
@@ -2224,6 +2231,7 @@ body.standalone-page {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
+/* standalone:end */
 /* The mark before the name for the kind of root the page shows: a cloud for a mirror, a
    folder with Git's branch for a checkout, a folder with a dot for a plain folder
    (docs/design-system-icons.md, "Source Kinds"). The server writes its glyph into the
@@ -2376,6 +2384,7 @@ body.standalone-page {
    single-line buttons keep exact 26 px centered geometry while wrapped
    labels always stay enclosed inside the button border by construction
    (mb-buex). */
+/* standalone:controls */
 .btn {
   display: inline-block;
   box-sizing: border-box;
@@ -2424,6 +2433,7 @@ body.standalone-page {
   color: var(--link);
   filter: var(--viz-hover-filter);
 }
+/* standalone:end */
 /* ── Text fields — shared single- and multi-line input primitives ──
    Bordered square text entry matching the app's body type, chrome radius,
    and shared focus ring. Use-site classes size or position the field;
@@ -2806,6 +2816,7 @@ details[open] > summary.fold-expander::before {
    that floats above content takes `.icon-btn-overlay`, which is the
    one sanctioned resting surface: a bare glyph over source text is
    unreadable, so it needs an opaque plate of its own. */
+/* standalone:controls */
 .icon-btn {
   display: inline-flex;
   width: var(--icon-btn-size);
@@ -2919,6 +2930,7 @@ details[open] > summary.fold-expander::before {
 .icon-btn[hidden] {
   display: none;
 }
+/* standalone:end */
 
 /* ── Settings toggle (gear → theme + reading-font choosers) ───────
    The gear beside Info on the left of the nav header opens the body-level
@@ -4939,6 +4951,7 @@ html[data-prose-font="sans"] .kpress-prose h2,
   initial-value: 12px;
 }
 
+/* standalone:controls */
 .tab-bar {
   display: flex;
   gap: 0;
@@ -4996,6 +5009,7 @@ a.tab-btn {
   color: var(--text);
   border-bottom-color: var(--tab-active-color);
 }
+/* standalone:end */
 
 /* Nav tab bar — same .tab-bar / .tab-btn styling as the
    preview pane, but the narrower tree pane needs a smaller
@@ -6721,6 +6735,7 @@ a.tab-btn {
 
 /* ── Content copy button ─────────────────────────────────────── */
 
+/* standalone:start */
 .content-copy-wrap {
   position: relative;
 }
@@ -6742,6 +6757,7 @@ a.tab-btn {
   opacity: 1;
   pointer-events: auto;
 }
+/* standalone:end */
 
 /* ── Content area ────────────────────────────────────────────── */
 
@@ -6794,6 +6810,7 @@ a.tab-btn {
    white, whatever the app's theme. Bridged in print too, the app's palette outranked it,
    so a document printed with the app's blue links, and in the dark theme on a dark ground
    with light code. */
+/* standalone:start */
 @media screen {
   :root .kpress,
   :root .kpress-tooltip {
@@ -6841,6 +6858,7 @@ a.tab-btn {
   --kpress-radius-lg: var(--radius-document);
   --kpress-code-radius: var(--radius-document);
 }
+/* standalone:end */
 
 /* A preview's reading column starts at the pane gutter. The cap includes the
    card's text inset and any outer gutter the caller keeps inside the column. */
@@ -6943,6 +6961,8 @@ a.tab-btn {
    custom property resolves at each CONSUMING element and KPress reads the
    measure on .kpress-doc, .kpress-doc-layout and .kpress-long-text, which do
    not share a font-size. */
+/* standalone:start */
+.kpress-page-main .kpress,
 .metabrowser-kpress-host .kpress {
   --kpress-caps-label-size: var(--label-font-size);
   --kpress-measure: var(--doc-measure);
@@ -6955,6 +6975,7 @@ a.tab-btn {
   padding-block-start: var(--embedded-document-padding-top);
 }
 
+.kpress-page-main .kpress-prose > h1:first-child,
 .metabrowser-kpress-host .kpress-prose > h1:first-child {
   margin-block-start: 0;
 }
@@ -6997,6 +7018,7 @@ a.tab-btn {
   ) {
   margin-block-start: 0.5rem;
 }
+/* standalone:end */
 /* Nested prose containers (`blockquote`, `li`, `details`) inside boxed `.chrome-prose`
    surfaces (PR/Issue comments, commits, release notes) trim outer margins on their
    first/last blocks so tables or code blocks inside them never double-stack vertical air

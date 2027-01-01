@@ -1,0 +1,42 @@
+<div class="quick-start">
+  <div class="mac">
+    <a id="download" class="btn btn-primary" href="$dmg">Download for Mac</a>
+    <div>
+      <strong>Recommended for macOS $macos+ on Apple silicon.</strong><br>
+      The app guides you through <a href="docs/installation.html#the-macos-app">installing uv and the CLI</a>.
+    </div>
+  </div>
+  <div class="mac-guide" hidden>
+    Drag Metabrowser to Applications, open it and choose <strong>Continue Setup</strong>.
+    You can copy the commands or <a href="docs/macos.html#what-the-app-shows-without-a-usable-metab">ask your agent</a> to run them.
+  </div>
+  <div class="browser">
+    <strong>Use your browser on any platform.</strong>
+    Run this CLI command in your terminal.
+  </div>
+  <div class="examples">
+    <div class="tab-bar" role="group" aria-label="CLI target" hidden>$examples</div>
+    <a href="docs/installation.html#install-uv">Install uv</a>
+  </div>
+  <div class="command">
+    <code>$command <span id="target">.</span></code>
+    <button class="btn" id="copy" hidden>$copy <span aria-live="polite">Copy command</span></button>
+  </div>
+  <div class="hint" hidden>GitHub repos need Git on macOS or Linux. Press <kbd>T</kbd> and search for <code></code>.</div>
+</div>
+<div class="gallery" role="group" aria-label="Explore Metabrowser">
+  <div class="tab-bar tabs" aria-label="Feature demos">$tabs</div>
+  <div class="screen" id="screen">
+    <a id="still" href="$cover" target="_blank" rel="noopener"><img src="$cover" alt="$caption" fetchpriority="high"></a>
+  </div>
+  <div class="actions">
+    <button id="play" class="btn" hidden></button>
+    <a id="screenshot" href="$cover" target="_blank" rel="noopener">$image Screenshot</a>
+    <a id="tour" href="$tour">$tour_title $arrowRight</a>
+  </div>
+  <div class="caption" aria-live="polite">$caption</div>
+  <dialog aria-label="Full walkthrough">
+    <form method="dialog"><span>Metabrowser</span><button class="btn" autofocus>Close</button></form>
+    <video controls playsinline preload="none" aria-label="Metabrowser walkthrough"></video>
+  </dialog>
+</div>

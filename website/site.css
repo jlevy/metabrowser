@@ -1,0 +1,249 @@
+/* KPress owns the reading column. The three tab bars use the app's controls. */
+.kpress-page-main {
+  --kpress-measure: var(--doc-measure);
+  background: var(--bg);
+  color: var(--text);
+  padding: 0;
+}
+.kpress-page-main .kpress-site-header,
+.kpress-page-main:has(.kpress-toc) .kpress-site-header {
+  margin: 0;
+  padding: 0 max(3%, (100% - 1040px) / 2);
+  max-width: none;
+  border-color: var(--border);
+}
+.site-bar,
+.quick-start,
+.gallery,
+.kpress-site-footer {
+  font: var(--weight-normal) var(--nav-font-size) / 1.5 var(--font-sans);
+  color: var(--text);
+}
+.site-bar,
+.examples,
+.command,
+.mac,
+.actions,
+.gallery form,
+.kpress-site-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.site-bar {
+  flex-wrap: wrap;
+  row-gap: 0;
+  min-height: var(--pane-header-row-height);
+}
+:root .site-bar .header-path.wordmark {
+  --mark: 28px;
+  height: var(--section-bar-height);
+  font-size: calc(var(--mark) * 0.6364);
+  line-height: 1;
+  letter-spacing: 0.12em;
+  font-variant-caps: all-small-caps;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.wordmark span {
+  display: block;
+  line-height: 0;
+}
+/* The letters in the 512 px mark share a baseline at y = 339. */
+.wordmark img {
+  margin-right: 7px;
+  vertical-align: calc(var(--mark) * -173 / 512);
+}
+:root :is(.site-bar, .gallery, .quick-start) .tab-bar {
+  background: var(--bg);
+  flex-wrap: wrap;
+  row-gap: 1px;
+  padding-left: 0;
+}
+:root .site-bar .tab-bar {
+  align-self: end;
+  margin-bottom: -1px;
+}
+.site-bar svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+  vertical-align: -0.28em;
+  margin-right: 2px;
+}
+:root .kpress .kpress-prose:has(.gallery) h1 {
+  text-wrap: balance;
+}
+:root .kpress .kpress-prose:has(.gallery) h1 strong {
+  display: inline-block;
+  max-width: 100%;
+  font-weight: inherit;
+}
+.quick-start {
+  margin-block: 1rem 1.5rem;
+}
+.examples,
+.mac,
+.actions,
+.kpress-site-footer {
+  flex-wrap: wrap;
+}
+.examples {
+  margin-bottom: 6px;
+}
+.quick-start .command {
+  border: 1px solid var(--code-border);
+  background: var(--code-bg);
+  padding: 6px 10px;
+}
+.quick-start .command code {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: var(--body-font-size);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+#target {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+}
+:root .quick-start #copy {
+  white-space: nowrap;
+  min-width: 10em;
+}
+:is(.quick-start, .gallery) svg {
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+  vertical-align: -0.25em;
+}
+.quick-start .mac {
+  justify-content: start;
+  column-gap: 14px;
+}
+.quick-start .browser {
+  margin-block: 1rem 4px;
+}
+.quick-start a.btn {
+  text-decoration: none;
+}
+.hint,
+.mac-guide,
+.caption {
+  margin-top: 6px;
+  color: var(--muted);
+}
+.gallery {
+  width: min(94cqi, calc(var(--doc-measure) + 6rem));
+  margin-inline: calc((100% - min(94cqi, var(--doc-measure) + 6rem)) / 2);
+  margin-block: 0 1.5rem;
+}
+.tabs {
+  border: 1px solid var(--border);
+  position: relative;
+  z-index: 1;
+}
+.tabs a {
+  flex: 1 0 auto;
+  white-space: nowrap;
+}
+.screen {
+  display: grid;
+  aspect-ratio: 1600 / 1094;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--border);
+  border-top: 0;
+}
+.screen > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+  min-height: 0;
+}
+.gallery dialog video {
+  width: 100%;
+  display: block;
+  max-height: 81vh;
+}
+.gallery .screen img,
+.gallery .screen video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+  margin: 0;
+}
+.actions {
+  padding-top: 8px;
+  gap: 14px;
+}
+#tour {
+  margin-left: auto;
+}
+.kpress-page-main .kpress-site-footer,
+.kpress-page-main:has(.kpress-toc) .kpress-site-footer {
+  border-color: var(--border);
+  margin: 0 auto;
+  padding: 1rem 0 2rem;
+  width: min(90%, var(--doc-measure));
+}
+.kpress-page-main > .kpress-doc {
+  padding-top: var(--content-padding-y);
+}
+.kpress-site-footer a {
+  color: var(--link);
+}
+.gallery dialog {
+  padding: 0;
+  width: min(96vw, 126vh);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+.gallery dialog::backdrop {
+  background: var(--modal-scrim);
+}
+.gallery form {
+  padding: 8px 12px;
+}
+:root :is(.gallery, .quick-start) [hidden] {
+  display: none;
+}
+@container kpress-doc (width < 760px) {
+  .site-bar {
+    justify-content: center;
+  }
+  .site-bar nav {
+    width: 100%;
+    justify-content: center;
+  }
+  .tabs a {
+    flex-basis: 25%;
+  }
+  .tabs a:nth-child(n + 5) {
+    flex-basis: 33.333%;
+  }
+}
+@container kpress-doc (width < 480px) {
+  .tab-bar {
+    --tab-padding-x: var(--tab-compact-padding-x);
+  }
+  .quick-start .command code {
+    font-size: var(--ui-small-font-size);
+  }
+  .actions {
+    gap: 8px;
+  }
+  .actions svg {
+    display: none;
+  }
+  .tabs a {
+    flex: 1 0 auto;
+  }
+}
+@container kpress-doc (width < 380px) {
+  .site-bar a[href$="#get-started"].tab-btn {
+    display: none;
+  }
+}
