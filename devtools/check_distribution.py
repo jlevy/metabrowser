@@ -83,6 +83,7 @@ WHEEL_SMOKE_SCRIPT = dedent(
 
     import metabrowser
     from metabrowser.file_type_registry import load_file_type_registry
+    from metabrowser.cli.skill import read_skill_bundle
     from metabrowser.kpress_adapter import render_kpress_view
     from metabrowser.plugin_loader.discovery import discover_plugins
     from metabrowser.cache.contracts import check_packaged_schemas
@@ -171,6 +172,11 @@ WHEEL_SMOKE_SCRIPT = dedent(
     )
     missing_assets = [asset for asset in required_assets if not package.joinpath(asset).is_file()]
     _require(not missing_assets, f"installed wheel is missing assets: {missing_assets}")
+    skill_bundle = read_skill_bundle()
+    _require(
+        "SKILL.md" in skill_bundle.files and "agents/openai.yaml" in skill_bundle.files,
+        f"installed skill bundle is incomplete: {sorted(skill_bundle.files)}",
+    )
     _require(required == names, f"installed plugin set differs: expected {sorted(required)}, found {sorted(names)}")
     _require(not plugins.errors, f"installed plugin discovery failed: {plugins.errors}")
     _require("Wheel smoke" in rendered["html"], "installed KPress renderer returned unexpected HTML")

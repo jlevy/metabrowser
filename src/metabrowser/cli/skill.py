@@ -8,6 +8,7 @@ sibling-directory replacement with rollback on failure.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import posixpath
@@ -19,7 +20,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from importlib.resources import files
 from importlib.resources.abc import Traversable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final, Literal
 from urllib.parse import unquote, urlsplit
 
@@ -183,6 +184,10 @@ class UninstallResult:
         return payload
 
 
+def _default_symlink(target: str | Path, link_path: Path) -> None:
+    os.symlink(target, link_path, target_is_directory=True)
+
+
 def bundled_skill_root() -> Traversable:
     """Locate the bundled `metabrowser` skill directory in the wheel or editable checkout."""
     package = files("metabrowser")
@@ -210,12 +215,30 @@ def compute_bundle_digest(bundle_files: Mapping[str, bytes]) -> str:
     return hasher.hexdigest()
 
 
+def _validate_bundle_rel_path(rel_path: str) -> PurePosixPath:
+    """Ensure a bundle file key is a safe relative POSIX path with no traversal segments."""
+    if not rel_path or "\0" in rel_path or "\\" in rel_path or rel_path.startswith("/"):
+        raise CLIError(f"invalid relative path in skill bundle: {rel_path!r}")
+    parts = rel_path.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        raise CLIError(f"invalid relative path in skill bundle: {rel_path!r}")
+    if ":" in parts[0]:
+        raise CLIError(f"invalid relative path in skill bundle: {rel_path!r}")
+    posix = PurePosixPath(rel_path)
+    if posix.is_absolute():
+        raise CLIError(f"invalid relative path in skill bundle: {rel_path!r}")
+    return posix
+
+
 def _collect_traversable_files(
     root: Traversable,
     prefix: str,
     out: dict[str, bytes],
 ) -> None:
-    entries = sorted(root.iterdir(), key=lambda entry: entry.name)
+    try:
+        entries = sorted(root.iterdir(), key=lambda entry: entry.name)
+    except OSError as exc:
+        raise CLIError(f"could not list skill bundle directory {root}: {exc}") from exc
     for entry in entries:
         name = entry.name
         if name == ".DS_Store":
@@ -228,7 +251,10 @@ def _collect_traversable_files(
         if entry.is_dir():
             _collect_traversable_files(entry, rel, out)
         elif entry.is_file():
-            out[rel] = entry.read_bytes()
+            try:
+                out[rel] = entry.read_bytes()
+            except OSError as exc:
+                raise CLIError(f"could not read skill bundle file {rel}: {exc}") from exc
         else:
             raise CLIError(f"skill bundle contains unsupported non-regular entry: {rel}")
 
@@ -331,11 +357,22 @@ def validate_skill_tree(directory: Path) -> dict[str, bytes]:
     - `agents/openai.yaml` exists, parses as YAML, and declares `interface.display_name`
       and `interface.short_description`.
     """
-    if not directory.is_dir() or directory.is_symlink():
+    try:
+        is_symlink = directory.is_symlink()
+        is_dir = directory.is_dir()
+    except OSError as exc:
+        raise CLIError(f"could not inspect skill directory {directory}: {exc}") from exc
+    if not is_dir or is_symlink:
         raise CLIError(f"skill path is not a regular directory: {directory}")
 
+    def _on_walk_error(err: OSError) -> None:
+        where = err.filename if err.filename else str(directory)
+        raise CLIError(f"could not read skill directory {where}: {err}") from err
+
     collected: dict[str, bytes] = {}
-    for root_str, dir_names, file_names in os.walk(directory, followlinks=False):
+    for root_str, dir_names, file_names in os.walk(
+        directory, followlinks=False, onerror=_on_walk_error
+    ):
         root_path = Path(root_str)
         dir_names.sort()
         file_names.sort()
@@ -352,7 +389,10 @@ def validate_skill_tree(directory: Path) -> dict[str, bytes]:
             if not candidate.is_file():
                 raise CLIError(f"skill bundle contains non-regular file: {candidate}")
             rel = candidate.relative_to(directory).as_posix()
-            collected[rel] = candidate.read_bytes()
+            try:
+                collected[rel] = candidate.read_bytes()
+            except OSError as exc:
+                raise CLIError(f"could not read skill file {candidate}: {exc}") from exc
 
     skill_md_path = directory / SKILL_ENTRY_FILE
     if SKILL_ENTRY_FILE not in collected or not skill_md_path.is_file():
@@ -372,14 +412,22 @@ def validate_skill_tree(directory: Path) -> dict[str, bytes]:
     if not isinstance(desc_val, str) or not desc_val.strip():
         raise CLIError(f"{SKILL_ENTRY_FILE} frontmatter must include a non-empty description")
 
-    resolved_root = directory.resolve()
+    try:
+        resolved_root = directory.resolve()
+    except OSError as exc:
+        raise CLIError(f"could not resolve skill directory {directory}: {exc}") from exc
     for rel_link in _iter_relative_markdown_links(body):
         if rel_link.startswith("/"):
             raise CLIError(f"{SKILL_ENTRY_FILE} contains absolute link outside bundle: {rel_link}")
         normalized = posixpath.normpath(rel_link)
         if normalized == ".." or normalized.startswith("../"):
             raise CLIError(f"{SKILL_ENTRY_FILE} contains link escaping skill bundle: {rel_link}")
-        linked_path = (directory / normalized).resolve()
+        try:
+            linked_path = (directory / normalized).resolve()
+        except OSError as exc:
+            raise CLIError(
+                f"could not resolve link {rel_link!r} in {SKILL_ENTRY_FILE}: {exc}"
+            ) from exc
         try:
             linked_path.relative_to(resolved_root)
         except ValueError as exc:
@@ -416,14 +464,14 @@ def validate_skill_tree(directory: Path) -> dict[str, bytes]:
 
 def is_managed_skill_directory(target: Path) -> tuple[bool, str | None]:
     """Return `(True, None)` when *target* is a regular directory owned by the `metabrowser` skill."""
-    if target.is_symlink():
-        return False, "target is a symbolic link, not a managed skill directory"
-    if not target.is_dir():
-        return False, "target exists and is not a directory"
-    skill_md = target / SKILL_ENTRY_FILE
-    if skill_md.is_symlink() or not skill_md.is_file():
-        return False, f"directory does not contain a regular {SKILL_ENTRY_FILE} file"
     try:
+        if target.is_symlink():
+            return False, "target is a symbolic link, not a managed skill directory"
+        if not target.is_dir():
+            return False, "target exists and is not a directory"
+        skill_md = target / SKILL_ENTRY_FILE
+        if skill_md.is_symlink() or not skill_md.is_file():
+            return False, f"directory does not contain a regular {SKILL_ENTRY_FILE} file"
         text = skill_md.read_text(encoding="utf-8")
         meta, _ = _extract_frontmatter(text)
     except (OSError, UnicodeDecodeError, CLIError) as exc:
@@ -486,15 +534,32 @@ def resolve_claude_target(
 
 def _stage_bundle(parent: Path, bundle: SkillBundle, target_name: str) -> Path:
     """Write *bundle* into a sibling staging directory under *parent* and validate it."""
-    staging = Path(tempfile.mkdtemp(prefix=f".{target_name}.stage-", dir=parent))
+    for rel_path in sorted(bundle.files):
+        _validate_bundle_rel_path(rel_path)
+
+    try:
+        staging = Path(tempfile.mkdtemp(prefix=f".{target_name}.stage-", dir=parent))
+    except OSError as exc:
+        raise CLIError(f"could not create staging directory in {parent}: {exc}") from exc
+
     try:
         os.chmod(staging, 0o755)
+        staging_root = staging.resolve()
         for rel_path in sorted(bundle.files):
             dest = staging / rel_path
+            try:
+                dest.resolve().relative_to(staging_root)
+            except ValueError as exc:
+                raise CLIError(
+                    f"skill bundle path escapes staging directory: {rel_path!r}"
+                ) from exc
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(bundle.files[rel_path])
             os.chmod(dest, 0o644)
         validate_skill_tree(staging)
+    except OSError as exc:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise CLIError(f"could not stage skill bundle in {parent}: {exc}") from exc
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -515,7 +580,10 @@ def _publish_directory_atomically(
        validate *target*, and only then delete the rollback directory.
     4. On any error after moving *target*, restore the rollback path and remove temp paths.
     """
-    existed = target.exists() or target.is_symlink()
+    try:
+        existed = target.exists() or target.is_symlink()
+    except OSError as exc:
+        raise CLIError(f"could not inspect skill target {target}: {exc}") from exc
     if existed:
         _ensure_managed_target(target, operation="replace")
         try:
@@ -573,17 +641,51 @@ def _publish_directory_atomically(
     return "updated" if existed else "installed"
 
 
-def _is_managed_claude_symlink(claude_path: Path, primary_target: Path) -> bool:
-    if not claude_path.is_symlink():
-        return False
+def _compute_claude_link_target(primary_target: Path, claude_path: Path) -> str:
+    """Compute a relative link target from *claude_path*'s real parent to *primary_target*."""
+    resolved_primary = primary_target.resolve()
+    resolved_parent = claude_path.parent.resolve()
     try:
+        rel = os.path.relpath(resolved_primary, start=resolved_parent)
+    except ValueError:
+        return str(resolved_primary)
+    if (resolved_parent / rel).resolve() == resolved_primary:
+        return rel
+    return str(resolved_primary)
+
+
+def _is_managed_claude_symlink(claude_path: Path, primary_target: Path) -> bool:
+    try:
+        if not claude_path.is_symlink():
+            return False
         raw = os.readlink(claude_path)
+        resolved_primary = primary_target.resolve()
+        resolved_parent = claude_path.parent.resolve()
+        resolved_link = (resolved_parent / raw).resolve()
     except OSError:
         return False
-    if Path(raw) == CLAUDE_RELATIVE_LINK_TARGET:
-        return True
-    resolved_link = (claude_path.parent / raw).resolve()
-    return resolved_link == primary_target.resolve()
+    return resolved_link == resolved_primary
+
+
+def _preflight_claude_target(primary_target: Path, claude_path: Path) -> None:
+    """Verify *claude_path* ownership before modifying *primary_target*."""
+    try:
+        is_symlink = claude_path.is_symlink()
+        exists = claude_path.exists()
+    except OSError as exc:
+        raise CLIError(f"could not inspect Claude skill target {claude_path}: {exc}") from exc
+    if is_symlink:
+        if not _is_managed_claude_symlink(claude_path, primary_target):
+            try:
+                raw = os.readlink(claude_path)
+            except OSError:
+                raw = "<unreadable>"
+            raise CLIError(
+                f"refusing to replace symbolic link {claude_path}: "
+                f"points to {raw!r}, not {primary_target}"
+            )
+    elif exists:
+        _ensure_managed_target(claude_path, operation="replace")
 
 
 def _install_claude_target(
@@ -591,48 +693,73 @@ def _install_claude_target(
     primary_target: Path,
     claude_path: Path,
     *,
-    symlink_fn: Callable[[str | Path, Path], None] = os.symlink,
+    symlink_fn: Callable[[str | Path, Path], None] = _default_symlink,
 ) -> ClaudeTargetResult:
     """Create or update `.claude/skills/metabrowser` as a symlink (falling back to atomic copy)."""
-    if claude_path.is_symlink():
-        if not _is_managed_claude_symlink(claude_path, primary_target):
-            raise CLIError(
-                f"refusing to replace symbolic link {claude_path}: "
-                f"points to {os.readlink(claude_path)!r}, not {primary_target}"
-            )
-        if claude_path.exists() and claude_path.resolve() == primary_target.resolve():
-            return ClaudeTargetResult(
-                path=claude_path,
-                action="unchanged",
-                mode="symlink",
-                target=os.readlink(claude_path),
-            )
+    _preflight_claude_target(primary_target, claude_path)
+
+    try:
+        is_symlink = claude_path.is_symlink()
+        exists = claude_path.exists()
+    except OSError as exc:
+        raise CLIError(f"could not inspect Claude skill target {claude_path}: {exc}") from exc
+
+    if is_symlink:
+        try:
+            raw_existing = os.readlink(claude_path)
+            if exists and claude_path.resolve() == primary_target.resolve():
+                return ClaudeTargetResult(
+                    path=claude_path,
+                    action="unchanged",
+                    mode="symlink",
+                    target=raw_existing,
+                )
+        except OSError as exc:
+            raise CLIError(f"could not read symbolic link {claude_path}: {exc}") from exc
+
         # Broken or differently formatted link pointing at our target: replace atomically.
-        claude_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            claude_path.parent.mkdir(parents=True, exist_ok=True)
+            link_target = _compute_claude_link_target(primary_target, claude_path)
+        except OSError as exc:
+            raise CLIError(
+                f"could not prepare Claude skill directory {claude_path.parent}: {exc}"
+            ) from exc
         tmp_link = claude_path.parent / f".{claude_path.name}.link-{uuid.uuid4().hex}"
         try:
-            symlink_fn(CLAUDE_RELATIVE_LINK_TARGET, tmp_link)
-            os.replace(tmp_link, claude_path)
-            return ClaudeTargetResult(
-                path=claude_path,
-                action="updated",
-                mode="symlink",
-                target=str(CLAUDE_RELATIVE_LINK_TARGET),
-            )
+            symlink_fn(link_target, tmp_link)
         except (OSError, NotImplementedError):
             if tmp_link.is_symlink() or tmp_link.exists():
                 tmp_link.unlink(missing_ok=True)
-            claude_path.unlink(missing_ok=True)
-            action = _publish_directory_atomically(bundle, claude_path)
-            return ClaudeTargetResult(path=claude_path, action=action, mode="copy")
+            try:
+                claude_path.unlink(missing_ok=True)
+            except OSError as exc:
+                raise CLIError(f"failed to replace symbolic link {claude_path}: {exc}") from exc
+            _publish_directory_atomically(bundle, claude_path)
+            return ClaudeTargetResult(path=claude_path, action="updated", mode="copy")
+        try:
+            os.replace(tmp_link, claude_path)
+        except OSError as exc:
+            tmp_link.unlink(missing_ok=True)
+            raise CLIError(f"failed to link {claude_path}: {exc}") from exc
+        return ClaudeTargetResult(
+            path=claude_path,
+            action="updated",
+            mode="symlink",
+            target=link_target,
+        )
 
-    if claude_path.exists():
-        _ensure_managed_target(claude_path, operation="replace")
-        # Try replacing managed copy with symlink, or fall back to atomic copy update.
-        claude_path.parent.mkdir(parents=True, exist_ok=True)
+    if exists:
+        try:
+            claude_path.parent.mkdir(parents=True, exist_ok=True)
+            link_target = _compute_claude_link_target(primary_target, claude_path)
+        except OSError as exc:
+            raise CLIError(
+                f"could not prepare Claude skill directory {claude_path.parent}: {exc}"
+            ) from exc
         tmp_link = claude_path.parent / f".{claude_path.name}.link-{uuid.uuid4().hex}"
         try:
-            symlink_fn(CLAUDE_RELATIVE_LINK_TARGET, tmp_link)
+            symlink_fn(link_target, tmp_link)
         except (OSError, NotImplementedError):
             if tmp_link.is_symlink() or tmp_link.exists():
                 tmp_link.unlink(missing_ok=True)
@@ -644,7 +771,8 @@ def _install_claude_target(
             os.rename(tmp_link, claude_path)
         except OSError as exc:
             if rollback.exists() and not claude_path.exists():
-                os.rename(rollback, claude_path)
+                with contextlib.suppress(OSError):
+                    os.rename(rollback, claude_path)
             tmp_link.unlink(missing_ok=True)
             raise CLIError(f"failed to link {claude_path}: {exc}") from exc
         shutil.rmtree(rollback, ignore_errors=True)
@@ -652,25 +780,35 @@ def _install_claude_target(
             path=claude_path,
             action="updated",
             mode="symlink",
-            target=str(CLAUDE_RELATIVE_LINK_TARGET),
+            target=link_target,
         )
 
-    claude_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        claude_path.parent.mkdir(parents=True, exist_ok=True)
+        link_target = _compute_claude_link_target(primary_target, claude_path)
+    except OSError as exc:
+        raise CLIError(
+            f"could not create Claude skill parent directory {claude_path.parent}: {exc}"
+        ) from exc
     tmp_link = claude_path.parent / f".{claude_path.name}.link-{uuid.uuid4().hex}"
     try:
-        symlink_fn(CLAUDE_RELATIVE_LINK_TARGET, tmp_link)
-        os.rename(tmp_link, claude_path)
-        return ClaudeTargetResult(
-            path=claude_path,
-            action="installed",
-            mode="symlink",
-            target=str(CLAUDE_RELATIVE_LINK_TARGET),
-        )
+        symlink_fn(link_target, tmp_link)
     except (OSError, NotImplementedError):
         if tmp_link.is_symlink() or tmp_link.exists():
             tmp_link.unlink(missing_ok=True)
         action = _publish_directory_atomically(bundle, claude_path)
         return ClaudeTargetResult(path=claude_path, action=action, mode="copy")
+    try:
+        os.rename(tmp_link, claude_path)
+    except OSError as exc:
+        tmp_link.unlink(missing_ok=True)
+        raise CLIError(f"failed to link {claude_path}: {exc}") from exc
+    return ClaudeTargetResult(
+        path=claude_path,
+        action="installed",
+        mode="symlink",
+        target=link_target,
+    )
 
 
 def install_skill(
@@ -683,7 +821,7 @@ def install_skill(
     cwd: Path | None = None,
     bundle: SkillBundle | None = None,
     rename_fn: Callable[[Path, Path], None] = os.rename,
-    symlink_fn: Callable[[str | Path, Path], None] = os.symlink,
+    symlink_fn: Callable[[str | Path, Path], None] = _default_symlink,
 ) -> InstallResult:
     """Install or update the bundled `metabrowser` agent skill atomically."""
     scope, target = resolve_install_target(
@@ -695,6 +833,10 @@ def install_skill(
     )
     claude_path = resolve_claude_target(scope, home=home, cwd=cwd) if claude else None
     active_bundle = read_skill_bundle() if bundle is None else bundle
+
+    # Preflight the companion Claude target before mutating the primary skill directory.
+    if claude_path is not None:
+        _preflight_claude_target(target, claude_path)
 
     action = _publish_directory_atomically(active_bundle, target, rename_fn=rename_fn)
     claude_result: ClaudeTargetResult | None = None
@@ -718,6 +860,20 @@ def install_skill(
     )
 
 
+def _same_resolved_path(first: Path, second: Path) -> bool:
+    try:
+        return first.resolve() == second.resolve()
+    except OSError:
+        return first == second
+
+
+def _path_present(path: Path) -> bool:
+    try:
+        return path.exists() or path.is_symlink()
+    except OSError:
+        return True
+
+
 def _inspect_location(
     scope: LocationScope,
     path: Path,
@@ -725,7 +881,17 @@ def _inspect_location(
     bundled_digest: str,
     expected_symlink_target: Path | None = None,
 ) -> SkillLocationReport:
-    is_symlink = path.is_symlink()
+    try:
+        is_symlink = path.is_symlink()
+        exists = path.exists()
+    except OSError as exc:
+        return SkillLocationReport(
+            scope=scope,
+            path=path,
+            status="unmanaged",
+            detail=f"could not inspect skill location: {exc}",
+        )
+
     raw_link: str | None = None
     if is_symlink:
         try:
@@ -733,7 +899,7 @@ def _inspect_location(
         except OSError:
             raw_link = None
 
-    if not path.exists() and not is_symlink:
+    if not exists and not is_symlink:
         return SkillLocationReport(
             scope=scope,
             path=path,
@@ -741,9 +907,16 @@ def _inspect_location(
         )
 
     if is_symlink:
-        if expected_symlink_target is not None and not _is_managed_claude_symlink(
-            path, expected_symlink_target
-        ):
+        if expected_symlink_target is None:
+            return SkillLocationReport(
+                scope=scope,
+                path=path,
+                status="unmanaged",
+                is_symlink=True,
+                symlink_target=raw_link,
+                detail="target is a symbolic link, not a managed skill directory",
+            )
+        if not _is_managed_claude_symlink(path, expected_symlink_target):
             return SkillLocationReport(
                 scope=scope,
                 path=path,
@@ -752,7 +925,7 @@ def _inspect_location(
                 symlink_target=raw_link,
                 detail="symbolic link points outside the managed .agents/skills/metabrowser path",
             )
-        if not path.exists():
+        if not exists:
             return SkillLocationReport(
                 scope=scope,
                 path=path,
@@ -761,7 +934,17 @@ def _inspect_location(
                 symlink_target=raw_link,
                 detail="symbolic link target does not exist",
             )
-        target_dir = path.resolve()
+        try:
+            target_dir = path.resolve()
+        except OSError as exc:
+            return SkillLocationReport(
+                scope=scope,
+                path=path,
+                status="unmanaged",
+                is_symlink=True,
+                symlink_target=raw_link,
+                detail=f"could not resolve symbolic link: {exc}",
+            )
         managed, reason = is_managed_skill_directory(target_dir)
         if not managed:
             return SkillLocationReport(
@@ -837,11 +1020,16 @@ def skill_status(
     claude_global_path = resolved_home / CLAUDE_SKILLS_REL
     claude_project_path = resolved_cwd / CLAUDE_SKILLS_REL
 
+    same_primary = _same_resolved_path(global_path, project_path)
+
     locations: list[SkillLocationReport] = [
         _inspect_location("global", global_path, bundled_digest=active_bundle.digest),
-        _inspect_location("project", project_path, bundled_digest=active_bundle.digest),
     ]
-    if claude_global_path.exists() or claude_global_path.is_symlink():
+    if not same_primary:
+        locations.append(
+            _inspect_location("project", project_path, bundled_digest=active_bundle.digest)
+        )
+    if _path_present(claude_global_path):
         locations.append(
             _inspect_location(
                 "claude_global",
@@ -850,7 +1038,11 @@ def skill_status(
                 expected_symlink_target=global_path,
             )
         )
-    if claude_project_path.exists() or claude_project_path.is_symlink():
+    if (
+        not same_primary
+        and not _same_resolved_path(claude_global_path, claude_project_path)
+        and _path_present(claude_project_path)
+    ):
         locations.append(
             _inspect_location(
                 "claude_project",
@@ -889,20 +1081,31 @@ def uninstall_skill(
     claude_path = resolve_claude_target(scope, home=home, cwd=cwd) if claude else None
 
     # Validate ownership of all targets before removing anything.
-    target_present = target.exists() or target.is_symlink()
+    try:
+        target_present = target.exists() or target.is_symlink()
+    except OSError as exc:
+        raise CLIError(f"could not inspect skill target {target}: {exc}") from exc
     if target_present:
         _ensure_managed_target(target, operation="uninstall")
 
     claude_present = False
     claude_is_link = False
     if claude_path is not None:
-        claude_present = claude_path.exists() or claude_path.is_symlink()
+        try:
+            claude_present = claude_path.exists() or claude_path.is_symlink()
+            is_link = claude_path.is_symlink()
+        except OSError as exc:
+            raise CLIError(f"could not inspect Claude skill target {claude_path}: {exc}") from exc
         if claude_present:
-            if claude_path.is_symlink():
+            if is_link:
                 if not _is_managed_claude_symlink(claude_path, target):
+                    try:
+                        raw = os.readlink(claude_path)
+                    except OSError:
+                        raw = "<unreadable>"
                     raise CLIError(
                         f"refusing to uninstall symbolic link {claude_path}: "
-                        f"points to {os.readlink(claude_path)!r}, not {target}"
+                        f"points to {raw!r}, not {target}"
                     )
                 claude_is_link = True
             else:
@@ -911,16 +1114,22 @@ def uninstall_skill(
     claude_result: ClaudeTargetResult | None = None
     if claude_path is not None:
         if claude_present:
-            if claude_is_link:
-                claude_path.unlink()
-            else:
-                shutil.rmtree(claude_path)
+            try:
+                if claude_is_link:
+                    claude_path.unlink()
+                else:
+                    shutil.rmtree(claude_path)
+            except OSError as exc:
+                raise CLIError(f"failed to remove Claude skill at {claude_path}: {exc}") from exc
             claude_result = ClaudeTargetResult(path=claude_path, action="uninstalled")
         else:
             claude_result = ClaudeTargetResult(path=claude_path, action="not_installed")
 
     if target_present:
-        shutil.rmtree(target)
+        try:
+            shutil.rmtree(target)
+        except OSError as exc:
+            raise CLIError(f"failed to remove skill at {target}: {exc}") from exc
         action: UninstallAction = "uninstalled"
     else:
         action = "not_installed"

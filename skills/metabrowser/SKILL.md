@@ -36,11 +36,13 @@ Use `metab help <command>` for arguments and options.
 ## Install and Update This Skill
 
 The `metab` CLI bundles this skill inside its package so the skill stays aligned with
-the installed release:
+the installed release.
+Use `--global` for all repositories (`~/.agents/skills/metabrowser`) or `--project` for
+one repository (`./.agents/skills/metabrowser`):
 
 ```shell
-metab skill install --global    # install or update for all repositories (~/.agents/skills/metabrowser)
-metab skill install --project   # install or update for one repository (./.agents/skills/metabrowser)
+metab skill install --global
+metab skill install --project
 ```
 
 Pass `--claude` to also maintain a `.claude/skills/metabrowser` link alongside

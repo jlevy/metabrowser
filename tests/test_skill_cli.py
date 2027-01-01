@@ -356,14 +356,18 @@ def test_ownership_safety_refuses_foreign_directories_and_symlinks(tmp_path: Pat
     foreign_claude = cwd / ".claude" / "skills" / "metabrowser"
     foreign_claude.parent.mkdir(parents=True)
     os.symlink(real_other, foreign_claude)
-    # Remove foreign project dir so primary install succeeds; --claude must refuse foreign link.
+    # Remove foreign project dir and test that --claude preflight refuses before modifying primary.
     (other_skill / SKILL_ENTRY_FILE).unlink()
     other_skill.rmdir()
     with pytest.raises(CLIError, match="refusing to replace symbolic link"):
         install_skill(is_project=True, claude=True, home=home, cwd=cwd)
+    assert not (cwd / ".agents" / "skills" / "metabrowser").exists()
+
+    # Now install primary without --claude; uninstall --claude must refuse the foreign link
+    # and leave the primary dir intact because ownership checks run up front.
+    install_skill(is_project=True, home=home, cwd=cwd)
     with pytest.raises(CLIError, match="refusing to uninstall symbolic link"):
         uninstall_skill(is_project=True, claude=True, home=home, cwd=cwd)
-    # Primary dir must still be intact because uninstall checks all ownership up front.
     assert (cwd / ".agents" / "skills" / "metabrowser" / SKILL_ENTRY_FILE).is_file()
 
 
@@ -527,3 +531,284 @@ def test_doctor_skill_check_omits_when_absent_and_warns_when_outdated(
     assert stale_project.state == "warning"
     assert stale_project.remedy is not None
     assert stale_project.remedy.command == "metab skill install --project"
+
+    # Both global and project outdated -> reports both scopes and mentions --project too.
+    (home / ".agents" / "skills" / "metabrowser" / SKILL_ENTRY_FILE).write_text(
+        "---\nname: metabrowser\ndescription: Old global again\n---\n# Old\n",
+        encoding="utf-8",
+    )
+    stale_both = skill_check()
+    assert stale_both is not None
+    assert stale_both.state == "warning"
+    assert "global and project" in stale_both.summary
+    assert stale_both.remedy is not None
+    assert stale_both.remedy.command == "metab skill install --global"
+    assert "metab skill install --project" in stale_both.remedy.text
+
+
+# ── Review invariants: symlinks, deduplication, preflight, traversal, OSError ──
+
+
+def test_primary_scope_symlink_is_unmanaged_and_not_recommended_by_doctor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    cwd = tmp_path / "repo"
+    source = tmp_path / "external-skill"
+    home.mkdir()
+    cwd.mkdir()
+    source.mkdir()
+    (source / SKILL_ENTRY_FILE).write_text(
+        "---\nname: metabrowser\ndescription: External symlinked copy\n---\n# External\n",
+        encoding="utf-8",
+    )
+    (source / "agents").mkdir()
+    (source / OPENAI_AGENT_FILE).write_text(
+        'interface:\n  display_name: "Metabrowser"\n  short_description: "External"\n',
+        encoding="utf-8",
+    )
+
+    global_link = home / ".agents" / "skills" / "metabrowser"
+    global_link.parent.mkdir(parents=True)
+    os.symlink(source, global_link)
+
+    report = skill_status(home=home, cwd=cwd)
+    global_loc = next(loc for loc in report.locations if loc.scope == "global")
+    assert global_loc.status == "unmanaged"
+    assert global_loc.is_symlink is True
+    assert global_loc.symlink_target == str(source)
+    assert global_loc.detail == "target is a symbolic link, not a managed skill directory"
+
+    # Doctor must not recommend `metab skill install` for a symlink `install` refuses.
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(cwd)
+    assert skill_check() is None
+
+
+def test_status_and_doctor_deduplicate_when_cwd_equals_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    install_skill(is_global=True, claude=True, home=home, cwd=home)
+
+    report = skill_status(home=home, cwd=home)
+    scopes = [loc.scope for loc in report.locations]
+    assert scopes == ["global", "claude_global"]
+
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(home)
+    check = skill_check()
+    assert check is not None
+    assert check.state == "ok"
+    assert "global" in check.summary
+    assert "project" not in check.summary
+
+    # Outdated copy when cwd == home reports only global, not "global and project".
+    (home / ".agents" / "skills" / "metabrowser" / SKILL_ENTRY_FILE).write_text(
+        "---\nname: metabrowser\ndescription: Stale\n---\n# Old\n",
+        encoding="utf-8",
+    )
+    stale = skill_check()
+    assert stale is not None
+    assert stale.state == "warning"
+    assert "project" not in stale.summary
+    assert stale.remedy is not None
+    assert stale.remedy.command == "metab skill install --global"
+
+
+def test_install_claude_preflight_refusal_leaves_primary_untouched(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    cwd = tmp_path / "repo"
+    elsewhere = tmp_path / "elsewhere"
+    home.mkdir()
+    cwd.mkdir()
+    elsewhere.mkdir()
+
+    # Case 1: foreign symlink at .claude/skills/metabrowser while primary does not exist yet.
+    foreign_link = cwd / ".claude" / "skills" / "metabrowser"
+    foreign_link.parent.mkdir(parents=True)
+    os.symlink(elsewhere, foreign_link)
+
+    with pytest.raises(CLIError, match="refusing to replace symbolic link"):
+        install_skill(is_project=True, claude=True, home=home, cwd=cwd)
+    assert not (cwd / ".agents" / "skills" / "metabrowser").exists()
+
+    # Case 2: foreign non-metabrowser directory at .claude/skills/metabrowser while primary exists.
+    foreign_link.unlink()
+    v1 = _sample_bundle(body="# Existing V1\n")
+    v2 = _sample_bundle(body="# New V2\n")
+    install_skill(is_project=True, home=home, cwd=cwd, bundle=v1)
+    foreign_dir = cwd / ".claude" / "skills" / "metabrowser"
+    foreign_dir.mkdir(parents=True)
+    (foreign_dir / "custom.txt").write_text("keep me\n", encoding="utf-8")
+
+    with pytest.raises(CLIError, match="refusing to replace"):
+        install_skill(is_project=True, claude=True, home=home, cwd=cwd, bundle=v2)
+    # Primary stayed at v1 because preflight ran before publishing.
+    primary = cwd / ".agents" / "skills" / "metabrowser"
+    assert compute_bundle_digest(validate_skill_tree(primary)) == v1.digest
+
+
+def test_stage_bundle_rejects_path_traversal_and_absolute_keys(tmp_path: Path) -> None:
+    from metabrowser.cli.skill import _stage_bundle
+
+    base = _sample_bundle()
+    for bad_key in (
+        "../escape.txt",
+        "references/../../escape.txt",
+        "/abs/escape.txt",
+        "\\win\\path.txt",
+        "a\\b.txt",
+        "",
+        "./SKILL.md",
+        "references//file.md",
+        "C:drive.txt",
+    ):
+        bad_files = {**base.files, bad_key: b"bad"}
+        bad_bundle = SkillBundle(
+            name="metabrowser",
+            version="0.99.0",
+            files=bad_files,
+            digest=compute_bundle_digest(bad_files),
+        )
+        with pytest.raises(CLIError, match="invalid relative path"):
+            _stage_bundle(tmp_path, bad_bundle, "metabrowser")
+    # Nothing leaked into tmp_path.
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_symlinked_claude_dotfiles_dir_resolves_and_passes_target_is_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    cwd = tmp_path / "repo"
+    dotfiles_claude = tmp_path / "dotfiles" / "claude"
+    home.mkdir()
+    cwd.mkdir()
+    dotfiles_claude.mkdir(parents=True)
+    os.symlink(dotfiles_claude, home / ".claude")
+
+    seen_kwargs: list[dict[str, object]] = []
+    real_symlink = os.symlink
+
+    def spy_symlink(src: str | Path, dst: Path, **kwargs: object) -> None:
+        seen_kwargs.append(dict(kwargs))
+        real_symlink(src, dst, target_is_directory=bool(kwargs.get("target_is_directory", False)))
+
+    monkeypatch.setattr("metabrowser.cli.skill.os.symlink", spy_symlink)
+
+    res = install_skill(is_global=True, claude=True, home=home, cwd=cwd)
+    assert res.claude is not None
+    assert res.claude.mode == "symlink"
+    assert res.claude.action == "installed"
+    assert seen_kwargs == [{"target_is_directory": True}]
+
+    claude_link = home / ".claude" / "skills" / "metabrowser"
+    assert claude_link.is_symlink()
+    assert claude_link.resolve() == res.path.resolve()
+
+    # Status recognizes the symlink as current and managed, and uninstall cleans it safely.
+    st = skill_status(home=home, cwd=cwd)
+    by_scope = {loc.scope: loc for loc in st.locations}
+    assert by_scope["claude_global"].status == "current"
+
+    removed = uninstall_skill(is_global=True, claude=True, home=home, cwd=cwd)
+    assert removed.claude is not None and removed.claude.action == "uninstalled"
+    assert not claude_link.is_symlink()
+
+
+def test_broken_claude_symlink_copy_fallback_reports_updated(tmp_path: Path) -> None:
+    from metabrowser.cli.skill import _install_claude_target
+
+    cwd = tmp_path / "repo"
+    cwd.mkdir()
+    primary_target = cwd / ".agents" / "skills" / "metabrowser"
+    claude_link = cwd / ".claude" / "skills" / "metabrowser"
+    claude_link.parent.mkdir(parents=True)
+    os.symlink(CLAUDE_RELATIVE_LINK_TARGET, claude_link)
+    assert claude_link.is_symlink() and not claude_link.exists()
+
+    def deny_symlink(_src: str | Path, _dst: Path) -> None:
+        raise OSError("symlinks unsupported")
+
+    res = _install_claude_target(
+        _sample_bundle(),
+        primary_target,
+        claude_link,
+        symlink_fn=deny_symlink,
+    )
+    assert res.mode == "copy"
+    assert res.action == "updated"
+    assert claude_link.is_dir() and not claude_link.is_symlink()
+
+
+def test_oserror_wrapped_as_cli_error_and_safe_in_status_and_doctor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    cwd = tmp_path / "repo"
+    home.mkdir()
+    cwd.mkdir()
+
+    install_skill(is_project=True, home=home, cwd=cwd)
+    target = cwd / ".agents" / "skills" / "metabrowser"
+
+    # Simulated PermissionError during uninstall raises CLIError, not raw OSError.
+    def deny_rmtree(_path: object, *_args: object, **_kwargs: object) -> None:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr("metabrowser.cli.skill.shutil.rmtree", deny_rmtree)
+    with pytest.raises(CLIError, match="failed to remove skill"):
+        uninstall_skill(is_project=True, home=home, cwd=cwd)
+
+    # Simulated PermissionError during validate_skill_tree read_bytes raises CLIError
+    # and never crashes status or doctor.
+    real_read_bytes = Path.read_bytes
+
+    def deny_openai_read(self: Path) -> bytes:
+        if self == target / OPENAI_AGENT_FILE:
+            raise PermissionError("unreadable")
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", deny_openai_read)
+    with pytest.raises(CLIError, match="could not read skill file"):
+        validate_skill_tree(target)
+
+    st = skill_status(home=home, cwd=cwd)
+    proj = next(loc for loc in st.locations if loc.scope == "project")
+    assert proj.status == "outdated"
+    assert proj.detail is not None and "could not read skill file" in proj.detail
+
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(cwd)
+    check = skill_check()
+    assert check is not None
+    assert check.state == "warning"
+
+
+def test_relative_dir_resolves_against_cwd_and_status_sanitizes_terminal_text(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    cwd = tmp_path / "repo"
+    home.mkdir()
+    cwd.mkdir()
+
+    # Relative --dir resolves against cwd.
+    rel_res = install_skill(directory=Path("custom/skills"), home=home, cwd=cwd)
+    assert rel_res.scope == "dir"
+    assert rel_res.path == cwd / "custom" / "skills" / "metabrowser"
+    assert (rel_res.path / SKILL_ENTRY_FILE).is_file()
+
+    # Control / bidi characters in symlink targets are escaped in text output.
+    evil_target = tmp_path / "evil\x1b[31m\u202eskill"
+    evil_target.mkdir()
+    bad_link = cwd / ".agents" / "skills" / "metabrowser"
+    bad_link.parent.mkdir(parents=True)
+    os.symlink(evil_target, bad_link)
+
+    res = _invoke(["skill", "status"], env={"HOME": str(home)}, cwd=cwd)
+    assert res.exit_code == 0
+    assert "\x1b[" not in res.stdout
+    assert "\u202e" not in res.stdout

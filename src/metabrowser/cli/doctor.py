@@ -1453,7 +1453,19 @@ def skill_check() -> Check | None:
         return None
 
     primary = [loc for loc in report.locations if loc.scope in {"global", "project"}]
-    installed = [loc for loc in primary if loc.status in {"current", "outdated"}]
+    seen_paths: set[Path] = set()
+    installed = []
+    for loc in primary:
+        if loc.status not in {"current", "outdated"}:
+            continue
+        try:
+            resolved_loc = loc.path.resolve()
+        except OSError:
+            resolved_loc = loc.path
+        if resolved_loc in seen_paths:
+            continue
+        seen_paths.add(resolved_loc)
+        installed.append(loc)
     if not installed:
         return None
 

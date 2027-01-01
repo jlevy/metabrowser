@@ -9,7 +9,7 @@ from typing import Annotated, Any
 import typer
 
 from metabrowser.cli.core.options import build_resource_group, prepare_command_context
-from metabrowser.cli.core.output import OutputManager
+from metabrowser.cli.core.output import OutputManager, sanitize_terminal_text
 from metabrowser.invisible_chars import display_segment
 
 
@@ -140,10 +140,11 @@ def _skill_status(ctx: typer.Context) -> None:
             if loc.installed_digest is not None:
                 suffix = f" {p.dim(f'({loc.installed_digest[:12]})')}"
             if loc.is_symlink and loc.symlink_target is not None:
-                suffix += f" {p.dim(f'-> {loc.symlink_target}')}"
+                safe_target = sanitize_terminal_text(loc.symlink_target)
+                suffix += f" {p.dim(f'-> {safe_target}')}"
             output.text(f"  {loc.scope}: {badge}  {_shown(loc.path)}{suffix}")
             if loc.detail:
-                output.text(f"    {p.dim(loc.detail)}")
+                output.text(f"    {p.dim(sanitize_terminal_text(loc.detail))}")
 
     output.data(report.to_json(), _render_text)
 
