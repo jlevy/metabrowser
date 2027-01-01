@@ -48,7 +48,7 @@ public nonisolated struct MetabVersion: Equatable, Sendable, CustomStringConvert
 /// "Choosing a Version" in `docs/dev-publishing.md` describes the release process, and
 /// `tests/test_macos_app_pins.py` checks the declared values.
 public nonisolated enum MetabRequirement {
-    public static let minimumRelease = [0, 20, 0]
+    public static let minimumRelease = [0, 21, 0]
 
     /// The root flags a `metab` must take that its version number cannot show
     /// (`flagShortfall`), oldest first: `RuntimeDiscovery.validate` passes
