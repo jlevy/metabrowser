@@ -82,12 +82,64 @@ def test_offline_site_is_repeatable_and_self_contained(tmp_path: Path) -> None:
         if path.is_file():
             assert sha256(path.read_bytes()).hexdigest().startswith(path.stem.rsplit("-", 1)[1])
     css = next(assets.glob("*.css")).read_text(encoding="utf-8")
+    assert "--kpress-doc-accent: var(--link);" in css
+    assert "--inline-code-font-size:" in css
+    assert '[data-kpress-prose-font="sans"]' in css
     urls = re.findall(r"""url\(["']?([^)"']+)""", css)
     assert urls
     for url in urls:
         if url.startswith("data:"):
             continue
         assert (assets / url).is_file() and (assets / url).parent == assets
+    home_html = (first / "index.html").read_text(encoding="utf-8")
+    assert "mono-planetaire" not in home_html
+    assert "\u2014" not in home_html
+    assert "mb-serif-accent" not in home_html
+    assert "mb-serif-accent" not in css
+    assert 'id="settings-btn"' in home_html
+    assert 'id="settings-menu"' in home_html
+    assert 'class="mb-card-grid"' in home_html
+    assert 'id="examples"' in home_html
+    og_files = list(assets.glob("og-image-*.png"))
+    assert len(og_files) == 1
+    og_data = og_files[0].read_bytes()
+    assert og_data[:8] == b"\x89PNG\r\n\x1a\n"
+    assert int.from_bytes(og_data[16:20], "big") == 1200
+    assert int.from_bytes(og_data[20:24], "big") == 630
+    og_public_url = f"https://metabrowser.dev/assets/{og_files[0].name}"
+    for html_path in first.rglob("*.html"):
+        text = html_path.read_text(encoding="utf-8")
+        assert text.count('<meta name="description" content="') == 1, html_path
+        assert text.count('<meta property="og:title" content="') == 1, html_path
+        assert text.count('<meta property="og:type" content="') == 1, html_path
+        assert text.count('<meta property="og:description" content="') == 1, html_path
+        assert text.count('<meta property="og:url" content="') == 1, html_path
+        assert text.count(f'<meta property="og:image" content="{og_public_url}">') == 1, html_path
+        assert text.count('<meta property="og:image:width" content="1200">') == 1, html_path
+        assert text.count('<meta property="og:image:height" content="630">') == 1, html_path
+        assert text.count('<meta name="twitter:card" content="summary_large_image">') == 1, (
+            html_path
+        )
+        assert text.count('<meta name="twitter:title" content="') == 1, html_path
+        assert text.count('<meta name="twitter:description" content="') == 1, html_path
+        assert text.count(f'<meta name="twitter:image" content="{og_public_url}">') == 1, html_path
+    assert '<meta property="og:type" content="website">' in home_html
+    install_html = (first / "docs/installation.html").read_text(encoding="utf-8")
+    assert '<meta property="og:type" content="article">' in install_html
+    assert '<link rel="alternate" type="text/markdown" href="installation.md">' in install_html
+    assert 'data-kpress-widget="doc-actions"' in install_html
+    assert '"print": false' in install_html
+    assert '"markdown": true' in install_html
+    assert "mono-planetaire" not in install_html
+    assert 'id="doc-sidebar"' in install_html
+    assert 'data-font-choice="serif"' in install_html
+    assert (
+        'class="mb-doc-nav-item active" href="installation.html" aria-current="page"'
+        in install_html
+    )
+    for rel in MANUALS.values():
+        md_twin = (first / rel).with_suffix(".md")
+        assert md_twin.is_file() and md_twin.read_text(encoding="utf-8").startswith("# "), md_twin
 
 
 def test_staging_a_recording_requires_the_whole_set(tmp_path: Path) -> None:

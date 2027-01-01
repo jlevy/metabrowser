@@ -1,5 +1,152 @@
 // @ts-check
 (() => {
+  const root = document.documentElement;
+  const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+
+  /** @param {string} key @param {string} value */
+  function savePref(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      // Storage can be blocked in private contexts.
+    }
+  }
+
+  /** @param {string} mode */
+  function applyTheme(mode) {
+    const valid = mode === "light" || mode === "dark" ? mode : "system";
+    const resolved = valid === "system" ? (darkQuery.matches ? "dark" : "light") : valid;
+    root.dataset.kpressTheme = valid;
+    root.dataset.kpressResolvedTheme = resolved;
+    for (const seg of document.querySelectorAll("#settings-menu [data-theme-choice]")) {
+      if (seg instanceof HTMLButtonElement) {
+        seg.setAttribute("aria-checked", String(seg.dataset.themeChoice === valid));
+      }
+    }
+  }
+
+  /** @param {string} face */
+  function applyProseFont(face) {
+    const next = face === "serif" ? "serif" : "sans";
+    root.dataset.kpressProseFont = next;
+    for (const seg of document.querySelectorAll("#settings-menu [data-font-choice]")) {
+      if (seg instanceof HTMLButtonElement) {
+        seg.setAttribute("aria-checked", String(seg.dataset.fontChoice === next));
+      }
+    }
+  }
+
+  // Metabrowser's exact gear -> #settings-menu popover (click-to-open-then-pick).
+  const settingsControl = document.getElementById("settings-control");
+  const settingsBtn = document.getElementById("settings-btn");
+  const settingsMenu = document.getElementById("settings-menu");
+  if (
+    settingsControl instanceof HTMLElement &&
+    settingsBtn instanceof HTMLButtonElement &&
+    settingsMenu instanceof HTMLElement
+  ) {
+    applyTheme(root.dataset.kpressTheme || "system");
+    if (settingsMenu.querySelector("[data-font-choice]")) {
+      applyProseFont(root.dataset.kpressProseFont || "sans");
+    }
+
+    const positionMenu = () => {
+      const rect = settingsBtn.getBoundingClientRect();
+      const width = settingsMenu.offsetWidth || 190;
+      const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+      settingsMenu.style.top = `${Math.round(rect.bottom + 4)}px`;
+      settingsMenu.style.left = `${Math.round(left)}px`;
+    };
+
+    /** @param {boolean} open */
+    const setMenuOpen = (open) => {
+      settingsControl.setAttribute("aria-expanded", String(open));
+      settingsBtn.setAttribute("aria-expanded", String(open));
+      settingsMenu.hidden = !open;
+      if (open) {
+        positionMenu();
+      }
+    };
+
+    settingsBtn.onclick = (event) => {
+      event.stopPropagation();
+      setMenuOpen(Boolean(settingsMenu.hidden));
+    };
+
+    for (const seg of settingsMenu.querySelectorAll("[data-theme-choice]")) {
+      if (seg instanceof HTMLButtonElement) {
+        seg.onclick = () => {
+          const choice = seg.dataset.themeChoice || "system";
+          savePref("kpress.theme", choice);
+          applyTheme(choice);
+        };
+      }
+    }
+
+    for (const seg of settingsMenu.querySelectorAll("[data-font-choice]")) {
+      if (seg instanceof HTMLButtonElement) {
+        seg.onclick = () => {
+          const choice = seg.dataset.fontChoice || "sans";
+          savePref("kpress.proseFont", choice);
+          applyProseFont(choice);
+        };
+      }
+    }
+
+    document.addEventListener("click", (event) => {
+      if (
+        !settingsMenu.hidden &&
+        event.target instanceof Node &&
+        !settingsMenu.contains(event.target) &&
+        !settingsControl.contains(event.target)
+      ) {
+        setMenuOpen(false);
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !settingsMenu.hidden) {
+        setMenuOpen(false);
+        settingsBtn.focus();
+      }
+    });
+    window.addEventListener("resize", () => {
+      if (!settingsMenu.hidden) {
+        positionMenu();
+      }
+    });
+    darkQuery.addEventListener("change", () => {
+      if ((root.dataset.kpressTheme || "system") === "system") {
+        applyTheme("system");
+      }
+    });
+  }
+
+  // Mobile manual-rail drawer on /docs/ pages.
+  const drawerToggle = document.getElementById("doc-drawer-toggle");
+  const drawerBackdrop = document.getElementById("doc-backdrop");
+  if (drawerToggle instanceof HTMLButtonElement && drawerBackdrop instanceof HTMLElement) {
+    /** @param {boolean} open */
+    const setDrawer = (open) => {
+      document.body.classList.toggle("mb-docs-nav-open", open);
+      drawerToggle.setAttribute("aria-expanded", String(open));
+      drawerBackdrop.hidden = !open;
+    };
+    drawerToggle.onclick = () => setDrawer(!document.body.classList.contains("mb-docs-nav-open"));
+    drawerBackdrop.onclick = () => setDrawer(false);
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && document.body.classList.contains("mb-docs-nav-open")) {
+        setDrawer(false);
+        drawerToggle.focus();
+      }
+    });
+  }
+
+  // Homepage-only interactive start strip and quiet feature showcase.
+  const screenEl = document.getElementById("screen");
+  if (!(screenEl instanceof HTMLElement)) {
+    return;
+  }
+
   /** @template {Element} T
    * @param {string} selector
    * @param {new () => T} kind
@@ -12,53 +159,45 @@
     return element;
   }
 
-  const copy = get("#copy", HTMLButtonElement);
-  const feedback = get("#copy span", HTMLElement);
-  const copyLabel = feedback.textContent;
-  const command = get(".command code", HTMLElement);
-  const examples = get(".examples div", HTMLElement);
-  const hint = get(".hint", HTMLElement);
   get("#download", HTMLAnchorElement).onclick = () => {
     get(".mac-guide", HTMLElement).hidden = false;
   };
-  examples.hidden = false;
-  copy.hidden = false;
-  let generation = 0;
-  for (const button of examples.querySelectorAll("button")) {
-    button.onclick = () => {
-      generation++;
-      feedback.textContent = copyLabel;
-      for (const other of examples.querySelectorAll("button")) {
-        other.classList.toggle("active", other === button);
-        other.setAttribute("aria-pressed", String(other === button));
+  for (const button of document.querySelectorAll("button[data-copy-command]")) {
+    if (!(button instanceof HTMLButtonElement)) {
+      continue;
+    }
+    const bar = button.closest(".mb-command-bar");
+    const code = bar?.querySelector("code");
+    const feedback = button.querySelector("span");
+    if (!(code instanceof HTMLElement) || !(feedback instanceof HTMLElement)) {
+      continue;
+    }
+    const copyLabel = feedback.textContent;
+    button.hidden = false;
+    let generation = 0;
+    button.onclick = async () => {
+      const current = ++generation;
+      try {
+        await navigator.clipboard.writeText(code.textContent ?? "");
+        if (generation === current) {
+          feedback.textContent = "Copied";
+        }
+      } catch {
+        if (generation !== current) {
+          return;
+        }
+        window.getSelection()?.selectAllChildren(code);
+        feedback.textContent = "Selected";
       }
-      get("#target", HTMLElement).textContent = button.dataset.target ?? ".";
-      get(".hint code", HTMLElement).textContent = button.dataset.search ?? "";
-      hint.hidden = !button.dataset.search;
+      setTimeout(() => {
+        if (generation === current) {
+          feedback.textContent = copyLabel;
+        }
+      }, 1500);
     };
   }
-  copy.onclick = async () => {
-    const current = ++generation;
-    try {
-      await navigator.clipboard.writeText(command.textContent ?? "");
-      if (generation === current) {
-        feedback.textContent = "Copied";
-      }
-    } catch {
-      if (generation !== current) {
-        return;
-      }
-      window.getSelection()?.selectAllChildren(command);
-      feedback.textContent = "Selected";
-    }
-    setTimeout(() => {
-      if (generation === current) {
-        feedback.textContent = copyLabel;
-      }
-    }, 1500);
-  };
 
-  const screen = get("#screen", HTMLElement);
+  const screen = screenEl;
   const still = get("#still", HTMLAnchorElement);
   const image = get("#still img", HTMLImageElement);
   const screenshot = get("#screenshot", HTMLAnchorElement);
@@ -224,17 +363,4 @@
     full.load();
     sync();
   };
-  function markLocation() {
-    for (const link of document.querySelectorAll(".site-bar nav a")) {
-      const current = link.getAttribute("href") === (location.hash || "#get-started");
-      link.classList.toggle("active", current);
-      if (current) {
-        link.setAttribute("aria-current", "location");
-      } else {
-        link.removeAttribute("aria-current");
-      }
-    }
-  }
-  window.addEventListener("hashchange", markLocation);
-  markLocation();
 })();

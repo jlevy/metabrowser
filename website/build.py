@@ -5,11 +5,12 @@ import json
 import re
 from dataclasses import replace
 from hashlib import sha256
-from html import escape
+from html import escape, unescape
 from pathlib import Path
 from string import Template
 from tempfile import TemporaryDirectory
 
+import kpress
 import yaml
 from kpress.format import (
     AssetManifest,
@@ -17,6 +18,7 @@ from kpress.format import (
     DocumentTree,
     RenderOptions,
     materialize_package_assets,
+    parse_markdown,
     render_page,
 )
 
@@ -29,8 +31,16 @@ from metabrowser.fonts.cache import packaged_yaml_digest, parse_manifest_bytes
 from metabrowser.fonts.schema import ResolvedFontFace
 from metabrowser.kpress_adapter import document_options, kpress_asset_url_prefix
 from metabrowser.settings import DOC_MAX_CHARS_DEFAULT
+from metabrowser.table_breaks import insert_table_cell_breaks
 from website import visuals
-from website.manuals import MANUALS, REPO, quick_start, readme_sections, rewrite
+from website.manuals import (
+    MANUALS,
+    REPO,
+    quick_start,
+    readme_sections,
+    render_sidebar,
+    rewrite,
+)
 
 SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
@@ -106,6 +116,201 @@ def build(output: Path, media: Path | None = None) -> None:
                 file.unlink()
 
 
+OG_WIDTH = 1200
+OG_HEIGHT = 630
+OG_ALT = "Metabrowser: Effortlessly browse millions of files and thousands of PRs."
+DEFAULT_DESCRIPTION = "Fast local browser for files, Git history, and offline PRs."
+
+
+def _extract_description(markdown: str, *, limit: int = 180) -> str:
+    """Derive a clean plain-text page description from the first real prose paragraph."""
+    html = parse_markdown(markdown, title="", trust_mode="sanitized").html
+    for match in re.finditer(r"<p>(.*?)</p>", html, flags=re.DOTALL):
+        plain = re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", "", match.group(1)))).strip()
+        if len(plain) < 20 or plain == "METABROWSER_GALLERY":
+            continue
+        if len(plain) <= limit:
+            return plain
+        cut = plain[:limit].rsplit(" ", 1)[0].rstrip(".,;:-\u2014")
+        return f"{cut}…"
+    return DEFAULT_DESCRIPTION
+
+
+def _load_og_image(output: Path) -> str:
+    """Verify and publish the 1200x630 PNG social share image."""
+    data = (SITE / "posters/og-image.png").read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        raise ValueError("Invalid OG social image: expected PNG")
+    width = int.from_bytes(data[16:20], "big")
+    height = int.from_bytes(data[20:24], "big")
+    if (width, height) != (OG_WIDTH, OG_HEIGHT):
+        raise ValueError(f"Expected {OG_WIDTH}x{OG_HEIGHT} OG image, got {width}x{height}")
+    return asset(output, "og-image.png", data)
+
+
+def _render_inline_markdown(markdown: str) -> str:
+    """Render concise card copy through KPress's sanitized Markdown parser."""
+    tree = parse_markdown(markdown.strip(), title="", trust_mode="sanitized")
+    html = tree.html.strip()
+    if html.startswith("<p>") and html.endswith("</p>") and html.count("<p>") == 1:
+        return html[3:-4]
+    return html
+
+
+def _render_story_section(heading: str, paragraphs: list[str]) -> str:
+    """Render the brief editorial story section before Selected Features."""
+    story_html = "".join(f"<p>{_render_inline_markdown(paragraph)}</p>" for paragraph in paragraphs)
+    return (
+        '<section class="mb-section mb-story" id="why" aria-labelledby="why-heading">'
+        f'<h2 id="why-heading">{escape(heading)}</h2>'
+        f'<div class="mb-story-body">{story_html}</div>'
+        "</section>"
+    )
+
+
+def _render_home_sections(
+    features: list[dict[str, str]],
+    examples: list[dict[str, str]],
+    command_prefix: str,
+    copy_svg: str,
+    manuals_highlights: list[list[str]],
+    colophon: list[str],
+) -> str:
+    """Build reusable hairline card grids for features, repo examples, and manuals."""
+    feature_cards: list[str] = []
+    for item in features:
+        body_html = _render_inline_markdown(item["body"])
+        if "<a " in body_html:
+            raise ValueError(f"Feature card body cannot contain nested links: {item['title']}")
+        feature_cards.append(
+            f'<a class="mb-card mb-link-card" href="{escape(item["href"])}">'
+            f'<span class="mb-card-title">{escape(item["title"])}</span>'
+            f'<span class="mb-card-body">{body_html}</span>'
+            "</a>"
+        )
+    example_cards: list[str] = []
+    for item in examples:
+        full_cmd = f"{command_prefix} {item['target']}"
+        search_tip = (
+            f' Press <kbd class="kbd">T</kbd> and search for <code>{escape(item["search"])}</code>.'
+            if item.get("search")
+            else ""
+        )
+        example_cards.append(
+            '<div class="mb-card mb-example-card">'
+            f'<h3 class="mb-card-title">{escape(item["name"])}</h3>'
+            f'<p class="mb-card-body">{escape(item["description"])}{search_tip}</p>'
+            '<div class="mb-command-bar">'
+            f"<code>{escape(full_cmd)}</code>"
+            f'<button type="button" class="btn mb-copy-btn" data-copy-command hidden>'
+            f'{copy_svg} <span aria-live="polite">Copy</span></button>'
+            "</div>"
+            "</div>"
+        )
+    manual_cards: list[str] = []
+    for title, href, summary in manuals_highlights:
+        manual_cards.append(
+            f'<a class="mb-card mb-link-card" href="{escape(href)}">'
+            f'<span class="mb-card-title">{escape(title)}</span>'
+            f'<span class="mb-card-body">{escape(summary)}</span>'
+            "</a>"
+        )
+    colophon_paragraphs = "".join(
+        f"<p>{_render_inline_markdown(paragraph)}</p>" for paragraph in colophon
+    )
+    return (
+        '<section class="mb-section" id="features" aria-labelledby="features-heading">'
+        '<h2 id="features-heading">Built for Speed, Scale, and Extensibility</h2>'
+        f'<div class="mb-card-grid">{"".join(feature_cards)}</div>'
+        "</section>"
+        '<section class="mb-section" id="examples" aria-labelledby="examples-heading">'
+        '<h2 id="examples-heading">Try Metabrowser on a Large Public Repository</h2>'
+        '<p class="mb-editorial-note">'
+        "Pass any public GitHub URL directly to <code>uvx</code> or <code>metab serve</code> "
+        "(requires Git). First run mirrors the repo locally; subsequent opens are instant."
+        "</p>"
+        f'<div class="mb-card-grid">{"".join(example_cards)}</div>'
+        "</section>"
+        '<section class="mb-section" id="manuals" aria-labelledby="manuals-heading">'
+        '<h2 id="manuals-heading">Read the Same Manuals Shipped with <code>metab docs</code></h2>'
+        '<p class="mb-editorial-note">'
+        "Every guide below is rendered directly from the checked-in repository Markdown: "
+        "one source for GitHub, the CLI, the Mac app, and the web."
+        "</p>"
+        f'<div class="mb-card-grid mb-manual-grid">{"".join(manual_cards)}</div>'
+        "</section>"
+        '<hr class="mb-colophon-rule">'
+        '<section class="mb-colophon" aria-label="Colophon">'
+        f"{colophon_paragraphs}"
+        "</section>"
+    )
+
+
+def _render_settings_menu(glyphs: dict[str, str], *, include_reading_font: bool) -> str:
+    """Render Metabrowser's exact body-level #settings-menu popover."""
+    reading_font = (
+        '<div class="menu-separator"></div>'
+        '<div class="menu-chooser" role="group" aria-label="Reading font">'
+        f'<button class="menu-seg" type="button" role="menuitemradio" data-font-choice="serif" aria-checked="false" aria-label="Serif reading font" title="Serif reading font">{glyphs["serif"]}</button>'
+        f'<button class="menu-seg" type="button" role="menuitemradio" data-font-choice="sans" aria-checked="true" aria-label="Sans-serif reading font" title="Sans-serif reading font">{glyphs["sans"]}</button>'
+        "</div>"
+        if include_reading_font
+        else ""
+    )
+    return (
+        '<div class="settings-menu menu" id="settings-menu" role="menu" aria-label="Metabrowser" hidden>'
+        f'<a class="menu-title menu-title-link" href="{REPO}" target="_blank" rel="noopener noreferrer" '
+        'aria-label="Metabrowser on GitHub">Metabrowser<span class="menu-title-arrow" aria-hidden="true">→</span></a>'
+        '<div class="menu-separator"></div>'
+        '<div class="menu-chooser" role="group" aria-label="Theme">'
+        f'<button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="system" aria-checked="true" aria-label="System theme" title="System theme">{glyphs["monitor"]}</button>'
+        f'<button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="light" aria-checked="false" aria-label="Light theme" title="Light theme">{glyphs["sun"]}</button>'
+        f'<button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="dark" aria-checked="false" aria-label="Dark theme" title="Dark theme">{glyphs["moon"]}</button>'
+        "</div>"
+        f"{reading_font}"
+        "</div>"
+    )
+
+
+def _wrap_home_shell(html: str, nav: str, home_page_html: str) -> str:
+    """Mount the homepage outside .kpress-prose with the exact same top-bar shell as /docs/."""
+    body_tag = '<body class="kpress-frame" data-kpress-frame>'
+    main_tag = '<main class="kpress-page-main kpress-viewport" data-kpress-viewport>'
+    if body_tag not in html or main_tag not in html:
+        raise ValueError("Unexpected KPress standalone homepage structure")
+    html = html.replace(body_tag, '<body class="kpress-frame mb-home-body" data-kpress-frame>', 1)
+    html = html.replace(
+        main_tag,
+        f'{nav}\n  <main class="kpress-page-main kpress-viewport mb-home-pane" data-kpress-viewport>',
+        1,
+    )
+    article = re.search(r'<article class="kpress\b[^>]*>[\s\S]*?</article>', html)
+    if article is None:
+        raise ValueError("Unexpected KPress standalone homepage article")
+    return (
+        html[: article.start()]
+        + f'<div class="mb-home-page">{home_page_html}</div>'
+        + html[article.end() :]
+    )
+
+
+def _wrap_doc_shell(html: str, nav: str, sidebar: str) -> str:
+    """Mount the static two-pane Metabrowser document browser around KPress's viewport."""
+    body_tag = '<body class="kpress-frame" data-kpress-frame>'
+    main_tag = '<main class="kpress-page-main kpress-viewport" data-kpress-viewport>'
+    close_body = "</body>"
+    if body_tag not in html or main_tag not in html or close_body not in html:
+        raise ValueError("Unexpected KPress standalone page structure")
+    html = html.replace(body_tag, '<body class="kpress-frame mb-docs-body" data-kpress-frame>', 1)
+    html = html.replace(
+        main_tag,
+        f'{nav}\n  <div class="mb-doc-shell">\n    {sidebar}\n'
+        '    <main class="kpress-page-main kpress-viewport mb-doc-pane" data-kpress-viewport>',
+        1,
+    )
+    return html.replace(close_body, "  </div>\n</body>", 1)
+
+
 def render(output: Path, media: Path | None) -> None:
     """A checkout has a still gallery. A filmed build requires the complete local set."""
     source = (SITE / "index.md").read_text(encoding="utf-8")
@@ -116,17 +321,8 @@ def render(output: Path, media: Path | None) -> None:
     manuals["README.md"] = "\n\n".join(sections.values()) + "\n"
     launch = quick_start(sections["Quick Start"], manuals["docs/guide-installation.md"])
 
-    examples: list[str] = []
-    if settings["examples"][0]["target"] != "." or next(iter(settings["demos"])) != "overview":
-        raise ValueError(
-            "The no-script defaults are the current folder and the repository overview"
-        )
-    for index, example in enumerate(settings["examples"]):
-        examples.append(
-            f'<button class="tab-btn{" active" if index == 0 else ""}" aria-pressed="{str(index == 0).lower()}" '
-            f'data-target="{escape(example["target"])}" '
-            f'data-search="{escape(example.get("search", ""))}">{escape(example["name"])}</button>'
-        )
+    if next(iter(settings["demos"])) != "overview":
+        raise ValueError("The no-script default demo must be the repository overview")
     tabs: list[str] = []
     posters: dict[str, str] = {}
     for key, (name, description) in settings["demos"].items():
@@ -155,18 +351,42 @@ def render(output: Path, media: Path | None) -> None:
         tour = release["base_url"] + release["assets"]["video"]["name"]
 
     glyphs = visuals.icons(APP)
+    story_section = _render_story_section(
+        settings["story"]["heading"],
+        settings["story"]["paragraphs"],
+    )
     gallery = Template((SITE / "template.html").read_text(encoding="utf-8")).substitute(
         **glyphs,
         dmg=escape(launch.dmg),
         macos=escape(launch.macos),
         command=escape(launch.command),
+        story=story_section,
         cover=posters["overview"],
         caption=escape(settings["demos"]["overview"][1]),
-        examples="".join(examples),
         tabs="".join(tabs),
         tour=escape(tour),
         tour_title="Full walkthrough" if media else "Watch the demo",
     )
+
+    def _no_images(_name: str, _data: bytes) -> str:
+        raise ValueError("Unexpected image in homepage card")
+
+    home_sections = rewrite(
+        DocumentTree(
+            title="",
+            html=_render_home_sections(
+                settings["features"],
+                settings["examples"],
+                launch.command,
+                glyphs["copy"],
+                settings["manuals_highlights"],
+                settings["colophon"],
+            ),
+            profile="document",
+        ),
+        HOME,
+        _no_images,
+    ).html
     styles = (
         visuals.theme(APP)
         + f"\n:root {{ --doc-max-chars: {DOC_MAX_CHARS_DEFAULT}; }}\n"
@@ -175,8 +395,22 @@ def render(output: Path, media: Path | None) -> None:
     )
     css = asset(output, "site.css", styles.encode())
     icon = asset(output, "metabrowser.png", (ROOT / "images/metabrowser-icon.png").read_bytes())
+    og_image = _load_og_image(output)
     script = asset(output, "site.js", (SITE / "site.js").read_bytes())
-    notices = visuals.notices(APP) + "\n" + (SITE / "fonts/OFL.txt").read_text(encoding="utf-8")
+    kpress_licenses = Path(kpress.__file__).parent / "licenses"
+    kpress_notices = "\n\n".join(
+        path.read_text(encoding="utf-8").strip()
+        for path in sorted(kpress_licenses.glob("*.txt"))
+        if path.name != "katex.txt"
+    )
+    notices = (
+        visuals.notices(APP).strip()
+        + "\n\n"
+        + (SITE / "fonts/OFL.txt").read_text(encoding="utf-8").strip()
+        + "\n\n"
+        + kpress_notices
+        + "\n"
+    )
     credits = asset(output, "credits.txt", notices.encode())
     header = Template((SITE / "header.html").read_text(encoding="utf-8"))
 
@@ -195,43 +429,94 @@ def render(output: Path, media: Path | None) -> None:
         nonlocal manifest
         home = source == HOME
         base = "" if home else "../"
-        start = "" if home else "../index.html"
+        start = "index.html" if home else "../index.html"
+        drawer_btn = (
+            ""
+            if home
+            else (
+                '<button type="button" class="icon-btn mb-drawer-toggle" id="doc-drawer-toggle" '
+                'aria-controls="doc-sidebar" aria-expanded="false" aria-label="Toggle manuals menu" '
+                f'title="Manuals">{glyphs["list"]}</button>'
+            )
+        )
         nav = header.substitute(
             github=glyphs["github"],
+            gear=glyphs["gear"],
             icon=base + icon,
             home=start,
             repo=REPO,
             docs=base + MANUALS["docs/README.md"],
+            header_class=" mb-home-header" if home else " mb-docs-header",
+            drawer_btn=drawer_btn,
             start_state=" active" if home else "",
             docs_state="" if home else " active",
-            start_current=' aria-current="location"' if home else "",
+            start_current=' aria-current="page"' if home else "",
             docs_current="" if home else ' aria-current="page"',
         )
-        canonical = route.removesuffix("index.html")
-        head = (
-            f'<link rel="canonical" href="https://metabrowser.dev/{canonical}">\n'
-            f'<link rel="icon" href="{base}{icon}">\n'
-            f'<link rel="stylesheet" href="{base}{css}">'
+        title = (
+            markdown.splitlines()[0]
+            .removeprefix("# ")
+            .replace("**", "")
+            .replace("*", "")
+            .rstrip(".")
         )
-        if home:
-            head += (
-                f'<meta property="og:image" content="https://metabrowser.dev/{posters["overview"]}">'
-                f'<script defer src="{script}"></script>'
-            )
+        page_title = (
+            "Metabrowser: Effortlessly browse millions of files and thousands of PRs."
+            if home
+            else f"{title} | Metabrowser"
+        )
+        description = _extract_description(markdown)
+        canonical = route.removesuffix("index.html")
+        page_url = f"https://metabrowser.dev/{canonical}"
+        og_url = f"https://metabrowser.dev/{og_image}"
+        md_name = Path(route).with_suffix(".md").name
+        alt_md = (
+            ""
+            if home
+            else f'<link rel="alternate" type="text/markdown" href="{escape(md_name)}">\n'
+        )
+        # KPress emits og:title, og:type, twitter:card, and twitter:title; emit
+        # only the remaining canonical, Open Graph, and Twitter Card tags here.
+        head = (
+            f'<meta name="description" content="{escape(description)}">\n'
+            f'<link rel="canonical" href="{page_url}">\n'
+            f"{alt_md}"
+            f'<link rel="icon" type="image/png" href="{base}{icon}">\n'
+            f'<link rel="apple-touch-icon" href="{base}{icon}">\n'
+            '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">\n'
+            '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#18191c">\n'
+            '<meta property="og:site_name" content="Metabrowser">\n'
+            f'<meta property="og:description" content="{escape(description)}">\n'
+            f'<meta property="og:url" content="{page_url}">\n'
+            f'<meta property="og:image" content="{og_url}">\n'
+            '<meta property="og:image:type" content="image/png">\n'
+            f'<meta property="og:image:width" content="{OG_WIDTH}">\n'
+            f'<meta property="og:image:height" content="{OG_HEIGHT}">\n'
+            f'<meta property="og:image:alt" content="{escape(OG_ALT)}">\n'
+            f'<meta name="twitter:description" content="{escape(description)}">\n'
+            f'<meta name="twitter:image" content="{og_url}">\n'
+            f'<meta name="twitter:image:alt" content="{escape(OG_ALT)}">\n'
+            f'<link rel="stylesheet" href="{base}{css}">\n'
+            f'<script defer src="{base}{script}"></script>'
+        )
+
+        hero_html = ""
 
         def transform(tree: DocumentTree) -> DocumentTree:
+            nonlocal hero_html
             tree = rewrite(tree, source, save_image)
             if not home:
-                return tree
+                broken = insert_table_cell_breaks(tree.html)
+                return replace(tree, html=broken) if broken is not tree.html else tree
             slot = "<p>METABROWSER_GALLERY</p>"
             if tree.html.count(slot) != 1:
                 raise ValueError("Expected one <!-- demos --> slot")
-            return replace(tree, html=tree.html.replace(slot, gallery))
+            hero_html = tree.html.replace(slot, "").strip()
+            return replace(tree, html=hero_html)
 
-        title = markdown.splitlines()[0].removeprefix("# ").replace("**", "").rstrip(".")
         page = render_page(
             DocumentInput(
-                title=f"{title} | Metabrowser",
+                title=page_title,
                 source_path=source,
                 logical_path=route,
                 source_text=markdown,
@@ -239,28 +524,64 @@ def render(output: Path, media: Path | None) -> None:
             ),
             RenderOptions(
                 **document_options(),
-                content_card=False,
-                widgets={"settings": "off"},
+                mono_font="system",
+                prose_font="sans",
+                content_card=not home,
+                widgets=(
+                    {"settings": "off"}
+                    if home
+                    else {
+                        "settings": "off",
+                        "doc-actions": {
+                            "print": False,
+                            "markdown": True,
+                            "markdown_url": md_name,
+                        },
+                    }
+                ),
                 include_toc="off" if home else "auto",
                 asset_mode="linked",
                 asset_url_prefix=f"{base}{directory}/",
                 head_extra_html=head,
-                header_html=nav,
+                header_html="",
                 transform_tree=transform,
-                footer_html=f'<a href="{start}#get-started">Get started</a>'
+                footer_html=f'<a href="{start}">Overview</a>'
+                f'<a href="{base}docs/quick-start.html">Quick Start</a>'
                 f'<a href="{base}docs/installation.html">Installation</a>'
-                f'<a href="{base}docs/interface.html">User guide</a>'
+                f'<a href="{base}docs/interface.html">UI Walkthrough</a>'
+                f'<a href="{REPO}">GitHub</a>'
+                f'<a href="{REPO}/blob/main/LICENSE">License</a>'
                 f'<a href="{base}{credits}">Credits</a>',
             ),
         )
         if page.diagnostics:
             raise ValueError(f"{source}: {page.diagnostics}")
+        html = page.html
+        menu_html = _render_settings_menu(glyphs, include_reading_font=not home)
+        if home:
+            hero_block = (
+                '<section class="mb-hero">'
+                f'<img class="mb-hero-logo" src="{icon}" width="64" height="64" alt="">'
+                f"{hero_html}"
+                "</section>"
+            )
+            html = _wrap_home_shell(html, nav, f"{hero_block}\n{gallery}\n{home_sections}")
+        else:
+            html = html.replace(
+                '<meta property="og:type" content="website">',
+                '<meta property="og:type" content="article">',
+                1,
+            )
+            html = _wrap_doc_shell(html, nav, render_sidebar(route))
+        html = html.replace("</body>", f"  {menu_html}\n</body>", 1)
         # Different page depths address the same output files.
         local = [replace(item, public_url=None) for item in page.assets.assets]
         manifest = manifest.merged(replace(page.assets, assets=local))
         target = output / route
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(page.html, encoding="utf-8")
+        target.write_text(html, encoding="utf-8")
+        if not home:
+            target.with_suffix(".md").write_text(markdown, encoding="utf-8")
 
     publish(HOME, "index.html", body.strip().replace("<!-- demos -->", "METABROWSER_GALLERY"))
     for path, route in MANUALS.items():
