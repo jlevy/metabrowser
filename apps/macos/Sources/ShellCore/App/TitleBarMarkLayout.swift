@@ -1,7 +1,7 @@
 import CoreGraphics
 
-/// Where the app icon's mark sits in the title bar's trailing accessory, which links to
-/// the project on GitHub. AppKit places a trailing accessory flush with the window's
+/// Where the app icon's mark sits in the title bar's trailing accessory, which opens the
+/// Metabrowser project menu. AppKit places a trailing accessory flush with the window's
 /// trailing edge and as tall as the title bar (measured on macOS 26.5).
 ///
 /// The mark is 13 points tall and centered in the title bar's height, as the window
