@@ -3286,15 +3286,15 @@
    to include `--companion-rail-span` when the wide 15rem companion rail is shown, while
    full-pane tabs (Changes) leave `--reading-unit` unset so Split diffs fill the pane. */
 .github-pull:has(.github-pull-body.page-reading-column) {
-  --reading-unit: calc(var(--doc-measure) + 2 * var(--pane-header-padding-x));
+  --reading-unit: calc(var(--reading-column-measure) + 2 * var(--boxed-prose-frame-inline));
 }
 
 @container kpress-doc (width >= 70rem) {
   .github-pull:has(.github-detail-layout > .github-rail-slot:not([hidden]):not(:empty)) {
     --reading-unit: calc(
-      var(--doc-measure) +
+      var(--reading-column-measure) +
       2 *
-      var(--pane-header-padding-x) +
+      var(--boxed-prose-frame-inline) +
       var(--companion-rail-span)
     );
   }
@@ -3406,14 +3406,23 @@
   .github-pull:has(.github-detail-layout > .github-rail-slot:not([hidden]):not(:empty))
     > .github-pull-header {
     max-width: min(
-      calc(var(--doc-measure) + 2 * (var(--pane-header-padding-x) + var(--content-padding-x))),
+      calc(
+        var(--reading-column-measure) +
+        2 *
+        (var(--boxed-prose-frame-inline) + var(--content-padding-x))
+      ),
       calc(100% - var(--companion-rail-span))
     );
   }
   .github-pull:has(.github-detail-layout > .github-rail-slot:not([hidden]):not(:empty))
     > .page-reading-column:has(> .tab-bar) {
     max-width: min(
-      calc(var(--doc-measure) + 2 * var(--pane-header-padding-x) + var(--content-padding-x)),
+      calc(
+        var(--reading-column-measure) +
+        2 *
+        var(--boxed-prose-frame-inline) +
+        var(--content-padding-x)
+      ),
       calc(100% - var(--companion-rail-span) - var(--content-padding-x))
     );
   }
@@ -3421,7 +3430,12 @@
     display: grid;
     grid-template-columns:
       min(
-        calc(var(--doc-measure) + 2 * var(--pane-header-padding-x) + var(--content-padding-x)),
+        calc(
+          var(--reading-column-measure) +
+          2 *
+          var(--boxed-prose-frame-inline) +
+          var(--content-padding-x)
+        ),
         calc(100% - var(--companion-rail-span) - var(--content-padding-x))
       )
       var(--companion-rail-width);

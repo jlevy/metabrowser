@@ -468,6 +468,17 @@
     var(--doc-max-chars) *
     var(--doc-char-advance)
   );
+  /* Resolved sans measure for boxed chrome prose (.chrome-prose) under the active
+     fontset. Reading columns take the wider of --doc-measure and --chrome-prose-measure
+     so wide-sans fontsets (Public, Hyperlegible) fit a full --doc-max-chars line of sans
+     prose inside PR/Issue/Commit cards without shrinking narrow-sans fontsets (KPress)
+     below the document measure. */
+  --chrome-prose-measure: calc(
+    var(--document-body-font-size) *
+    var(--doc-max-chars) *
+    var(--sans-char-advance)
+  );
+  --reading-column-measure: max(var(--doc-measure), var(--chrome-prose-measure));
 
   /* Reading-column companion rail (docs/design-system.md, "Companion Rails"):
      aligned 15rem track placed 3rem to the right of a reading column at
@@ -861,20 +872,26 @@
      (docs/design-system.md, "Boxed Prose"). The pane inset, 12px, put a description's h2 13px
      from the border (owner, 2026-11-20). github.com pads `.comment-body` 16px, measured
      2026-11-19 in headless Chrome on a public pull request: an h2 17px inside the box's edge.
-     16px is `--content-padding-y`, the text's block padding, too. */
+     16px is `--content-padding-y`, the text's block padding, too. `--boxed-prose-frame-inline`
+     pairs that inline padding with `.page-card`'s border width so reading-column outer caps
+     repay every pixel the card frame consumes under `box-sizing: border-box`. */
+  --page-card-border-width: 1px;
   --boxed-prose-padding-inline: 16px;
+  --boxed-prose-frame-inline: calc(
+    var(--boxed-prose-padding-inline) +
+    var(--page-card-border-width)
+  );
   --preview-message-max-width: 42rem;
   --embedded-document-padding-top: 8px;
   /* The navigation column has one left inset, and everything in it
      lines up on that edge: the served path, the Files tab, the filter
      chips, the tally row, and every tree row. 12px is the `:root` baseline
      (the default 300px column's 10px row padding + 2px selection bar, and the
-     fixed inset for preview-pane readers such as `.page-reading-column` and
-     toolbars). Inside `.tree-pane`, `.tree-pane > *` scales it continuously
-     with the navigation column's inline size (8px..20px, hitting 12px at
-     300px). Controls with internal padding cancel it — see .nav-tab-bar below
-     — so their *text* lands on the inset; bordered controls like chips align
-     their border instead, since that is their visual edge. */
+     fixed inset for preview-pane toolbars). Inside `.tree-pane`, `.tree-pane > *`
+     scales it continuously with the navigation column's inline size (8px..20px,
+     hitting 12px at 300px). Controls with internal padding cancel it (see
+     .nav-tab-bar below) so their *text* lands on the inset; bordered controls like
+     chips align their border instead, since that is their visual edge. */
   --pane-header-padding-x: 12px;
   --pane-header-padding-y: 8px;
   /* The height of the top bar's rows, border included: the navigation column's path
@@ -1691,8 +1708,8 @@
      (8 px <= 200 px, staying >= `--tab-compact-padding-x` 6 px; exact 12 px at
      the default 300 px column despite its 1 px border; 20 px cap >= 500 px).
      Integer snapping eliminates subpixel LayoutUnit drift on tree/stack rows
-     and cuts resize churn. `:root` keeps 12 px so main-pane readers
-     (`.page-reading-column`, `.diff-toolbar`, HTML/PDF bars) are unaffected.
+     and cuts resize churn. `:root` keeps 12 px so main-pane toolbars
+     (`.diff-toolbar`, HTML/PDF bars) are unaffected.
    - `--content-padding-x-shown` (`inherits: false`): evaluated solely on
      `#preview-pane` while `[data-nav-collapsed]` is active so `nav-collapse.js`
      knows the exact shown gutter to glide toward on Show without duplicating
@@ -6871,14 +6888,16 @@ a.tab-btn {
 /* standalone:end */
 
 /* A preview's reading column starts at the pane gutter. The cap includes the
-   card's text inset and any outer gutter the caller keeps inside the column. */
+   card's border and text inset (`--boxed-prose-frame-inline`) plus any outer
+   gutter the caller keeps inside the column, so boxed prose reaches the full
+   `--reading-column-measure`. */
 .page-reading-column,
 .pull-request-placeholder {
   width: 100%;
   max-width: calc(
-    var(--doc-measure) +
+    var(--reading-column-measure) +
     2 *
-    (var(--pane-header-padding-x) + var(--page-reading-gutter, 0px))
+    (var(--boxed-prose-frame-inline) + var(--page-reading-gutter, 0px))
   );
   margin-inline-end: auto;
 }
@@ -7032,7 +7051,16 @@ a.tab-btn {
 /* Nested prose containers (`blockquote`, `li`, `details`) inside boxed `.chrome-prose`
    surfaces (PR/Issue comments, commits, release notes) trim outer margins on their
    first/last blocks so tables or code blocks inside them never double-stack vertical air
-   against the card's own padding (mb-tysg). */
+   against the card's own padding (mb-tysg). Compact card chrome also reclaims KPress's
+   wide `4rem` trailing blockquote pull-in (`margin-inline: 0.75rem 1rem`, +48 px) and
+   tightens list indentation (`1.4rem` vs. `1.8rem`, +6.4 px per level) without changing
+   standalone Markdown documents. */
+.chrome-prose .kpress-prose blockquote {
+  margin-inline: 0.75rem 1rem;
+}
+.chrome-prose .kpress-prose :is(ul, ol) {
+  margin-left: 1.4rem;
+}
 .chrome-prose .kpress-prose :is(blockquote, li) > :first-child {
   margin-block-start: 0;
 }
@@ -7533,7 +7561,7 @@ a.tab-btn {
    no host CSS override is needed. */
 /* Shared content frame; consumers own their padding and prose or code type. */
 .page-card {
-  border: 1px solid var(--border);
+  border: var(--page-card-border-width) solid var(--border);
   border-radius: var(--radius-chrome);
   background: var(--bg);
   color: var(--text);
