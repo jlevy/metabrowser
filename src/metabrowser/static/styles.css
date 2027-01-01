@@ -2268,7 +2268,7 @@ body.standalone-page {
    glyph-only mark within Home: its sentence is its tooltip and accessible name. It
    uses the icon size and muted ink of a folder's header glyph. Each glyph centers its
    own ink inside its viewBox (static/source-kind-glyphs.json), so it shares the
-   .app-header flex centerline with Info, Settings, Refresh, and Cloud Status with no
+   .app-header flex centerline with Info, Cloud Status, and Settings with no
    per-kind CSS translates. */
 .header-root-kind {
   flex: none;
@@ -2291,17 +2291,21 @@ body.standalone-page {
   margin-inline-start: -1px;
 }
 .app-header > .nav-network-btn {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .app-header > .nav-network-btn + .settings-toggle {
-  margin-left: -6px;
+  margin-inline-start: -6px;
 }
 .nav-refresh:not([data-refreshing]) .nav-refresh-spinner,
 .nav-refresh[data-refreshing] svg {
   display: none;
 }
-.nav-refresh[data-refreshing] {
-  opacity: 1;
+.nav-refresh[aria-disabled="true"] {
+  cursor: default;
+}
+.nav-refresh[aria-disabled="true"]:hover:not(:focus-visible) {
+  border-color: var(--border);
+  color: var(--text);
 }
 @media (prefers-reduced-motion: reduce) {
   .nav-refresh-spinner {
@@ -2359,7 +2363,7 @@ body.standalone-page {
     margin-inline-start: 2px;
   }
   .app-header > .nav-network-btn + .settings-toggle {
-    margin-left: -2px;
+    margin-inline-start: -2px;
   }
 }
 /* The button owns the hover target for the decorative glyph. */
@@ -2944,9 +2948,7 @@ details[open] > summary.fold-expander::before {
 }
 /* An icon button that cannot act now keeps its place, dimmed as a waiting chip's label is,
    and the pointer raises no surface over it, since a press does nothing. Up is `disabled` at
-   the served root. The navigation's Refresh waits while what is on screen refreshes:
-   `aria-disabled`, which leaves it its focus, its tooltip, and its number
-   (docs/design-system.md, "Refresh, Retry, and Reload Page"). */
+   the served root. */
 .icon-btn:is(:disabled, [aria-disabled="true"]) {
   opacity: var(--dimmed-content-opacity);
   cursor: default;
@@ -2973,8 +2975,9 @@ details[open] > summary.fold-expander::before {
 /* standalone:end */
 
 /* ── Settings toggle (gear → theme + reading-font choosers) ───────
-   The gear beside Info on the left of the nav header opens the body-level
-   #settings-menu holding the product name, two segmented choosers (theme,
+   The gear at the far right of the nav header (immediately right of Cloud
+   Status) opens the body-level #settings-menu holding the product name, two
+   segmented choosers (theme,
    reading font), font/diff/width/remote-images controls, and a muted version
    footer. Click-to-open-then-pick, never click-to-cycle. It sits in the
    header's flex row rather than pinned over it, so it shares the row's
@@ -11670,7 +11673,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 }
 .network-status-header-top {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;

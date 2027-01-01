@@ -2111,8 +2111,8 @@ the control does, not from where the answer comes from:
   refreshes everything the page holds that can be read again, each part through the path
   it already had: the mirror’s or origin’s fetch, the pull request or Stack Overview in
   the main pane, the Files tree with the file or folder the pane shows, the Pulls list,
-  the Commits history, which follows the revision the server serves, and the branch and
-  tag chooser’s list while it is open.
+  the Commits history, which follows the revision the server serves, and (if a branch or
+  tag chooser is open) that chooser’s list.
   A checkout’s working tree has no fetch its page waits for, so there the origin is
   fetched last, in the background, after the disk and the history are read again
   ([The Ref Selector](#the-ref-selector)). It refreshes what is on screen first, the tab
@@ -3081,19 +3081,19 @@ or changing task counts never shifts adjacent controls (hiding the redundant
 `.network-status-summary` line while healthy `"online"` and surfacing it only for
 non-online diagnostics), a unified interactive top category chooser directly above the
 bars ([Color Swatches](#color-swatches): toggleable `API`, `Git Sync`, and `Local`
-buttons — defaulting to `API` + `Git Sync` active with `Local` off, never allowing zero
+buttons, defaulting to `API` and `Git Sync` active with `Local` off, never allowing zero
 active categories, and immediately updating the popover chart, rolling counts, and every
-Event Log tab together — beside the passive `Errors` indicator, with `API` and
-`Git Sync` showing paused state while offline), a full-width 24-bar activity meter
-(`POPOVER_BAR_COUNT`, configured via `ACTIVITY_BUCKET_S`: 23 gliding completed history
-bars sorted in canonical bottom-to-top category order (`Git Sync`, `API`, `Errors`,
-`Local`, anchoring heavier/darker remote and error slices at the bottom with lighter
-gray `Local` slices on top and same-type slices adjacent) plus 1 unboxed regular live
-bar separated by a clean gap that stacks slices chronologically in arrival order as
-operations happen (`reconcileLiveBrickOrder` in `static/health-status.js`) and
-canonicalizes into the standard order as it glides whole into the history belt on
-rollover), a rolling telemetry row ordered from slower rolling `ACTIVITY_WINDOW_S` muted
-totals on the left to colored live sent (`↑`, `--meter-bw-up-text`) and received (`↓`,
+Event Log tab together, beside the passive `Errors` indicator, with `API` and `Git Sync`
+showing paused state while offline), a full-width activity meter (`POPOVER_BAR_COUNT`,
+configured via `ACTIVITY_BUCKET_S`: gliding completed history bars sorted in canonical
+bottom-to-top category order (`Git Sync`, `API`, `Errors`, `Local`, anchoring
+heavier/darker remote and error slices at the bottom with lighter gray `Local` slices on
+top and same-type slices adjacent) plus a trailing unboxed live bar separated by a clean
+gap that stacks slices chronologically in arrival order as operations happen
+(`reconcileLiveBrickOrder` in `static/health-status.js`) and canonicalizes into the
+standard order as it glides whole into the history belt on rollover), a rolling
+telemetry row ordered from slower rolling `ACTIVITY_WINDOW_S` muted totals on the left
+to colored live sent (`↑`, `--meter-bw-up-text`) and received (`↓`,
 `--meter-bw-down-text`) transfer speeds over `ACTIVITY_RATE_WINDOW_S` on the right
 (consistently upload `↑` before download `↓` across rolling totals, live speeds, and bar
 tooltips) with hover details, active subsystem summaries, an embedded live event-log

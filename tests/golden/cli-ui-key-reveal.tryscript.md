@@ -83,7 +83,7 @@ $ node tests/dom/key-reveal-session.js
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -92,7 +92,7 @@ $ node tests/dom/key-reveal-session.js
       "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"]
     },
     {
-      "step": "4 opens the closed drawer and the file type filter, and focuses its checked row",
+      "step": "3 opens the closed drawer and the file type filter, and focuses its checked row",
       "reveal": "idle",
       "rootMarked": false,
       "keys": [
@@ -105,7 +105,7 @@ $ node tests/dom/key-reveal-session.js
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -114,7 +114,7 @@ $ node tests/dom/key-reveal-session.js
       "help": ["anywhere","main-tabs","view-tabs","controls","numbered","navigation","menus","quick-file","help"],
       "drawerBefore": false,
       "pressed": {
-        "key": "4",
+        "key": "3",
         "handled": true
       },
       "drawerAfter": true,
@@ -140,7 +140,7 @@ $ node tests/dom/key-reveal-session.js
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -182,7 +182,7 @@ $ node tests/dom/key-reveal-session.js
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -226,7 +226,7 @@ $ node tests/dom/key-reveal-session.js
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -240,7 +240,7 @@ $ node tests/dom/key-reveal-session.js
       ]
     },
     {
-      "step": "2 opens Group by and focuses its checked row, whose letters are live",
+      "step": "1 opens Group by and focuses its checked row, whose letters are live",
       "reveal": "idle",
       "rootMarked": false,
       "keys": [
@@ -256,7 +256,7 @@ $ node tests/dom/key-reveal-session.js
         ["A","menu.group.a","By age row"],
         ["T","menu.group.t","By file type row"]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -288,17 +288,16 @@ $ node tests/dom/key-reveal-session.js
         ["A","menu.group.a","By age row"],
         ["T","menu.group.t","By file type row"]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [
         ["0","beside, in app-header"],
-        ["1","beside, in app-header"],
         ["F","Files tab"],
-        ["2","Group by"],
+        ["1","Group by"],
         ["N","No grouping row"],
         ["A","By age row"],
         ["T","By file type row"],
-        ["3","Modified within"],
-        ["4","File type"],
+        ["2","Modified within"],
+        ["3","File type"],
         ["O","Overview tab"],
         ["M","Treemap tab"],
         ["\\","beside, in preview-frame"]
@@ -323,7 +322,7 @@ $ node tests/dom/key-reveal-session.js
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -362,7 +361,7 @@ $ node tests/dom/key-reveal-session.js
       "focus": "combobox"
     },
     {
-      "step": "2 focuses By age, the checked row, and T chooses By file type",
+      "step": "1 focuses By age, the checked row, and T chooses By file type",
       "reveal": "idle",
       "rootMarked": false,
       "keys": [
@@ -375,7 +374,7 @@ $ node tests/dom/key-reveal-session.js
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -434,7 +433,7 @@ $ node tests/dom/key-reveal-session.js
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -463,7 +462,7 @@ $ node tests/dom/key-reveal-session.js
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -491,7 +490,7 @@ $ node tests/dom/key-reveal-session.js
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -519,7 +518,7 @@ $ node tests/dom/key-reveal-session.js
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -547,7 +546,7 @@ $ node tests/dom/key-reveal-session.js
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -570,7 +569,7 @@ $ node tests/dom/key-reveal-session.js
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -593,7 +592,7 @@ $ node tests/dom/key-reveal-session.js
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -619,7 +618,7 @@ $ node tests/dom/key-reveal-session.js
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -644,7 +643,7 @@ $ node tests/dom/key-reveal-session.js
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -673,7 +672,7 @@ $ node tests/dom/key-reveal-session.js
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -703,7 +702,7 @@ $ node tests/dom/key-reveal-session.js
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -727,7 +726,7 @@ $ node tests/dom/key-reveal-session.js
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -755,7 +754,7 @@ $ node tests/dom/key-reveal-session.js
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -796,7 +795,7 @@ $ node tests/dom/key-reveal-session.js gestures
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -819,14 +818,13 @@ $ node tests/dom/key-reveal-session.js gestures
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [
         ["0","beside, in app-header"],
-        ["1","beside, in app-header"],
         ["F","Files tab"],
-        ["2","Group by"],
-        ["3","Modified within"],
-        ["4","File type"],
+        ["1","Group by"],
+        ["2","Modified within"],
+        ["3","File type"],
         ["U","beside, in file-header view-header"],
         ["V","Document tab"],
         ["S","Source tab"],
@@ -854,14 +852,13 @@ $ node tests/dom/key-reveal-session.js gestures
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [
         ["0","beside, in app-header"],
-        ["1","beside, in app-header"],
         ["F","Files tab"],
-        ["2","Group by"],
-        ["3","Modified within"],
-        ["4","File type"],
+        ["1","Group by"],
+        ["2","Modified within"],
+        ["3","File type"],
         ["U","beside, in file-header view-header"],
         ["A","Values tab"],
         ["V","Tree tab"],
@@ -894,7 +891,7 @@ $ node tests/dom/key-reveal-session.js gestures
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -917,7 +914,7 @@ $ node tests/dom/key-reveal-session.js gestures
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -959,7 +956,7 @@ $ node tests/dom/key-reveal-session.js gestures
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -982,7 +979,7 @@ $ node tests/dom/key-reveal-session.js gestures
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1005,14 +1002,13 @@ $ node tests/dom/key-reveal-session.js gestures
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [
         ["0","beside, in app-header"],
-        ["1","beside, in app-header"],
         ["F","Files tab"],
-        ["2","Group by"],
-        ["3","Modified within"],
-        ["4","File type"],
+        ["1","Group by"],
+        ["2","Modified within"],
+        ["3","File type"],
         ["U","beside, in file-header view-header"],
         ["V","Document tab"],
         ["S","Source tab"],
@@ -1039,7 +1035,7 @@ $ node tests/dom/key-reveal-session.js gestures
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1069,7 +1065,7 @@ $ node tests/dom/key-reveal-session.js gestures
         ["End","tree.last",null],
         ["Enter or Space","tree.activate",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1100,14 +1096,13 @@ $ node tests/dom/key-reveal-session.js gestures
         ["End","tree.last",null],
         ["Enter or Space","tree.activate",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [
         ["0","beside, in app-header"],
-        ["1","beside, in app-header"],
         ["F","Files tab"],
-        ["2","Group by"],
-        ["3","Modified within"],
-        ["4","File type"],
+        ["1","Group by"],
+        ["2","Modified within"],
+        ["3","File type"],
         ["U","beside, in file-header view-header"],
         ["V","Document tab"],
         ["S","Source tab"],
@@ -1152,14 +1147,13 @@ $ node tests/dom/key-reveal-session.js gestures
         ["End","tree.last",null],
         ["Enter or Space","tree.activate",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [
         ["0","beside, in app-header"],
-        ["1","beside, in app-header"],
         ["F","Files tab"],
-        ["2","Group by"],
-        ["3","Modified within"],
-        ["4","File type"],
+        ["1","Group by"],
+        ["2","Modified within"],
+        ["3","File type"],
         ["U","beside, in file-header view-header"],
         ["V","Document tab"],
         ["S","Source tab"],
@@ -1193,7 +1187,7 @@ $ node tests/dom/key-reveal-session.js gestures
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1223,7 +1217,7 @@ $ node tests/dom/key-reveal-session.js gestures
         ["End","tree.last",null],
         ["Enter or Space","tree.activate",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1253,7 +1247,7 @@ $ node tests/dom/key-reveal-session.js gestures
         ["End","tree.last",null],
         ["Enter or Space","tree.activate",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1310,7 +1304,7 @@ $ node tests/dom/key-reveal-session.js gestures
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1357,7 +1351,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1377,13 +1371,11 @@ $ node tests/dom/key-reveal-session.js tabs
         ["F","main-tabs.files","Files tab"],
         ["H","main-tabs.git","Commits tab"],
         ["O","view-tabs.o","Overview tab"],
-        ["M","view-tabs.m","Treemap tab"],
-        ["1–9","numbered",null]
+        ["M","view-tabs.m","Treemap tab"]
       ],
-      "numbers": ["Refresh"],
+      "numbers": [],
       "badges": [
         ["0","beside, in app-header"],
-        ["1","beside, in app-header"],
         ["F","Files tab"],
         ["H","Commits tab"],
         ["O","Overview tab"],
@@ -1425,15 +1417,14 @@ $ node tests/dom/key-reveal-session.js tabs
         ["End","tree.last",null],
         ["Enter or Space","tree.activate",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [
         ["0","beside, in app-header"],
-        ["1","beside, in app-header"],
         ["F","Files tab"],
         ["H","Commits tab"],
-        ["2","Group by"],
-        ["3","Modified within"],
-        ["4","File type"],
+        ["1","Group by"],
+        ["2","Modified within"],
+        ["3","File type"],
         ["O","Overview tab"],
         ["M","Treemap tab"],
         ["\\","beside, in preview-frame"]
@@ -1472,7 +1463,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["End","tree.last",null],
         ["Enter or Space","tree.activate",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1492,10 +1483,9 @@ $ node tests/dom/key-reveal-session.js tabs
         ["F","main-tabs.files","Files tab"],
         ["H","main-tabs.git","Commits tab"],
         ["O","view-tabs.o","Overview tab"],
-        ["M","view-tabs.m","Treemap tab"],
-        ["1–9","numbered",null]
+        ["M","view-tabs.m","Treemap tab"]
       ],
-      "numbers": ["Refresh"],
+      "numbers": [],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1514,10 +1504,9 @@ $ node tests/dom/key-reveal-session.js tabs
         ["0","shell.home","squares"],
         ["\\","shell.nav-toggle","Hide navigation"],
         ["F","main-tabs.files","Files tab"],
-        ["H","main-tabs.git","Commits tab"],
-        ["1–9","numbered",null]
+        ["H","main-tabs.git","Commits tab"]
       ],
-      "numbers": ["Refresh"],
+      "numbers": [],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1542,10 +1531,9 @@ $ node tests/dom/key-reveal-session.js tabs
         ["F","main-tabs.files","Files tab"],
         ["H","main-tabs.git","Commits tab"],
         ["O","view-tabs.o","Overview tab"],
-        ["M","view-tabs.m","Treemap tab"],
-        ["1–9","numbered",null]
+        ["M","view-tabs.m","Treemap tab"]
       ],
-      "numbers": ["Refresh"],
+      "numbers": [],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1581,7 +1569,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1610,7 +1598,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["M","view-tabs.m","Treemap tab"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1636,7 +1624,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1664,10 +1652,9 @@ $ node tests/dom/key-reveal-session.js tabs
         ["H","main-tabs.git","Commits tab"],
         ["V","view-tabs.v","Preview tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","Open parent folder /"],
-        ["1–9","numbered",null]
+        ["U","header.parent","Open parent folder /"]
       ],
-      "numbers": ["Refresh"],
+      "numbers": [],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1695,10 +1682,9 @@ $ node tests/dom/key-reveal-session.js tabs
         ["H","main-tabs.git","Commits tab"],
         ["V","view-tabs.v","Preview tab"],
         ["S","view-tabs.s","Source tab"],
-        ["U","header.parent","Open parent folder /"],
-        ["1–9","numbered",null]
+        ["U","header.parent","Open parent folder /"]
       ],
-      "numbers": ["Refresh"],
+      "numbers": [],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1723,10 +1709,9 @@ $ node tests/dom/key-reveal-session.js tabs
         ["F","main-tabs.files","Files tab"],
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
-        ["U","header.parent","Open Pull requests"],
-        ["1–9","numbered",null]
+        ["U","header.parent","Open Pull requests"]
       ],
-      "numbers": ["Refresh"],
+      "numbers": [],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1757,14 +1742,12 @@ $ node tests/dom/key-reveal-session.js tabs
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
         ["U","header.parent","Open Pull requests"],
-        ["1–9","numbered",null],
         ["⌃N","pulls.stack.top",null],
         ["⌃P","pulls.stack.base",null]
       ],
-      "numbers": ["Refresh"],
+      "numbers": [],
       "badges": [
         ["0","beside, in app-header"],
-        ["1","beside, in app-header"],
         ["F","Files tab"],
         ["P","Pulls tab"],
         ["H","Commits tab"],
@@ -1790,11 +1773,10 @@ $ node tests/dom/key-reveal-session.js tabs
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
         ["U","header.parent","Open Pull requests"],
-        ["1–9","numbered",null],
         ["⌃N","pulls.stack.top",null],
         ["⌃P","pulls.stack.base",null]
       ],
-      "numbers": ["Refresh"],
+      "numbers": [],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1820,11 +1802,10 @@ $ node tests/dom/key-reveal-session.js tabs
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
         ["U","header.parent","Open Pull requests"],
-        ["1–9","numbered",null],
         ["⌃N","pulls.stack.top",null],
         ["⌃P","pulls.stack.base",null]
       ],
-      "numbers": ["Refresh"],
+      "numbers": [],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1850,11 +1831,10 @@ $ node tests/dom/key-reveal-session.js tabs
         ["P","main-tabs.pulls","Pulls tab"],
         ["H","main-tabs.git","Commits tab"],
         ["U","header.parent","Open Pull requests"],
-        ["1–9","numbered",null],
         ["⌃N","pulls.stack.top",null],
         ["⌃P","pulls.stack.base",null]
       ],
-      "numbers": ["Refresh"],
+      "numbers": [],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1870,7 +1850,7 @@ $ node tests/dom/key-reveal-session.js tabs
       }
     },
     {
-      "step": "a mirror's pin has W, Group by is 2, and its one filter is 3",
+      "step": "a mirror's pin has W, Group by is 1, and its one filter is 2",
       "reveal": "idle",
       "rootMarked": false,
       "keys": [
@@ -1887,7 +1867,7 @@ $ node tests/dom/key-reveal-session.js tabs
         ["W","source.switch-ref","Branch: topic"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","File type"],
+      "numbers": ["Group by","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -1898,7 +1878,7 @@ $ node tests/dom/key-reveal-session.js tabs
         "key": "w",
         "handled": true
       },
-      "four": false,
+      "three": false,
       "did": ["opened the branch list and focused its filter"]
     },
     {
@@ -1919,13 +1899,12 @@ $ node tests/dom/key-reveal-session.js tabs
         ["W","source.switch-ref","Branch: topic"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","File type"],
+      "numbers": ["Group by","File type"],
       "badges": [
         ["0","beside, in app-header"],
-        ["1","beside, in app-header"],
         ["F","Files tab"],
-        ["2","Group by"],
-        ["3","File type"],
+        ["1","Group by"],
+        ["2","File type"],
         ["W","Branch: topic"],
         ["O","Overview tab"],
         ["L","Pulse tab"],

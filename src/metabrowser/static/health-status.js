@@ -3213,6 +3213,7 @@
       refreshBtn.id = "nav-refresh";
     }
     refreshBtn.setAttribute("aria-label", "Refresh");
+    refreshBtn.dataset.tipText = "Refresh";
     const statusGroup = makeEl(doc, "div", "network-status-status-group", [
       badgeSlot,
       offlineToggleHost,
@@ -3376,6 +3377,13 @@
 
     panel.append(header, tabNav, body, footer);
     doc.body?.append(panel);
+    if (!isolatedInstance && typeof doc.dispatchEvent === "function") {
+      try {
+        doc.dispatchEvent(new CustomEvent("metabrowser:nav-refresh-mounted"));
+      } catch {
+        // Minimal test DOMs without CustomEvent do not need the shell-keymap hook.
+      }
+    }
 
     /** @type {PopoverTab} */
     let activeTab = "timeline";
