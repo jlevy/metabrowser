@@ -442,8 +442,8 @@
      unit, which is the advance of "0" and overstates a proportional face by
      ~23%). Serif here; the [data-prose-font="sans"] rule below swaps it. Remeasure
      if the vendored faces change:
-       PT Serif       0.4335  -> 102 chars = 44.2em
-       Source Sans 3  0.4039  -> 102 chars = 41.2em */
+       PT Serif       0.4335  -> 98 chars = 42.5em
+       Source Sans 3  0.4039  -> 98 chars = 39.6em */
   --doc-char-advance: 0.4335;
   /* The interface sans's advance, which a message reads in under either reading
      font (docs/design-system.md, "Serif Is for Documents"). */
