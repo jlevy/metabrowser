@@ -5132,23 +5132,33 @@ on short pages. Multi-column body/rail grids live on an inner band with
 
 Every scrollable surface in the app—the navigation column, preview panes, menus,
 popovers, dialogs, tables, diff panes, source and code blocks, and KPress embedded
-inserts—shares one slim geometry owned by `static/styles.css` through the
-`--scrollbar-width`, `--scrollbar-width-main`, `--scrollbar-thumb-border-width`,
+inserts—shares one unified geometry owned by `static/styles.css` through the
+`--scrollbar-width`, `--scrollbar-thumb-rest-width`, `--scrollbar-thumb-border-width`,
 `--scrollbar-thumb-radius`, `--scrollbar-thumb`, `--scrollbar-thumb-hover`, and
-`--scrollbar-thumb-border` tokens.
-The navigation column, menus, dialogs, and embedded inserts use `--scrollbar-width`; the
-main content pane (`.preview-pane`) steps up via `.preview-pane::-webkit-scrollbar` to
-`--scrollbar-width-main` so long documents, pull requests, and diffs stay comfortable to
-scrub without widening nested scrollers inside the pane.
+`--scrollbar-thumb-border` tokens, paired with `static/scrollbar-hover.js` (loaded in
+the deferred `shell-tools` bundle with zero eager startup bytes).
 
-- **Transparent tracks, inset pill thumb.** Tracks and corners stay transparent while
-  the thumb paints `background-color` clipped to `content-box` inside a
-  `--scrollbar-thumb-border-width` transparent border (`--scrollbar-thumb-border`). The
-  thumb keeps the full track as its pointer hit target while reading narrower than the
-  track and blending into whatever surface sits underneath (`--bg`, `--sidebar-bg`,
-  `--code-bg`, menus, or plugin surfaces) without per-container background overrides.
-  Hover rules update `background-color` rather than the `background` shorthand so
-  `background-clip: content-box` is never reset.
+- **Transparent fixed track, hover-expanding inset pill thumb.** Every scroller reserves
+  the same `--scrollbar-width` transparent native track so hovering or leaving never
+  shifts layout (`ΔclientWidth = 0`). At rest, the visible pill thumb reads at
+  `--scrollbar-thumb-rest-width` (`3 px`) hugging the outer edge inside a transparent
+  `content-box`-clipped border while keeping the full `--scrollbar-width` track as its
+  native pointer hit target.
+  When the pointer enters any overflowing scroller’s track or its inward approach zone
+  (`HOVER_SLOP_PX` in `static/scrollbar-hover.js`), `static/scrollbar-hover.js` animates
+  the registered `@property` `--sb-v-open` or `--sb-h-open` (`0 → 1`) via WAAPI
+  `Element.animate()`, smoothly expanding the pill inward to
+  `--scrollbar-width - 2 * --scrollbar-thumb-border-width` (`8 px`, with exact
+  semicircular caps at 1× and 2× DPR) and collapsing smoothly back on mouse-away.
+  `.resize-handle` keeps its pointer hit box on the divider and into the main frame’s
+  left gutter rather than overlapping `.tree-content`’s thumb.
+  A direct-child firewall (`[data-sb-v] > * { --sb-v-open: 0; }`) stops inheritance at
+  depth 1 so nested scrollers stay isolated and style recalc stays sub-millisecond on
+  large diff trees. Dragging a thumb (only locked on `pointerdown` inside the native
+  track itself) keeps the bar expanded until pointer release even if the cursor drifts
+  past the viewport edge; `prefers-reduced-motion: reduce` snaps immediately; and
+  `:root:not([data-sb-js]) *::-webkit-scrollbar-thumb:hover` provides a pre-load
+  fallback before `shell-tools` arrives.
 - **Engine gating and KPress parity.** In Chromium and WebKit, any non-`auto`
   `scrollbar-width` disables `::-webkit-scrollbar` and falls back to the engine’s wider
   classic thin bar. `static/styles.css` therefore gates standard `scrollbar-width: thin`
@@ -5171,15 +5181,19 @@ scrub without widening nested scrollers inside the pane.
   the narrow overlay table-of-contents drawer retains its slim visible bar.
 - **Forced colors.** Under `@media (forced-colors: active)`, `--scrollbar-thumb`,
   `--scrollbar-thumb-hover`, and `--scrollbar-thumb-border` map to system colors
-  (`ButtonText`, `Highlight`, and `Canvas`) so thumbs stay high-contrast without
+  (`ButtonText`, `Highlight`, and `Canvas`) with explicit `background-color` rules
+  (avoiding `color-mix()` over system keywords) so thumbs stay high-contrast without
   expanding past their inset.
 
-`tests/test_scrollbars_chrome.py` verifies the rendered scrollbar gutters, hidden
-exceptions, KPress overrides, and forced-colors tokens against production stylesheets in
-headless Chrome; `apps/macos/Tests/ShellCoreTests/HeaderLayoutWebKitTests.swift`
-verifies stable WebKit gutters and Files nav right-edge alignment across overflow
-transitions; and `tests/test_reserved_chrome.py` and
-`tests/test_kpress_print_contract.py` pin the stable-gutter and docked-TOC rules.
+`tests/test_scrollbars_chrome.py` verifies the unified scrollbar gutters, hover
+expansion and collapse with zero layout shift, nested isolation, reduced motion, hidden
+exceptions, KPress overrides, and forced-colors tokens against production stylesheets
+and `static/scrollbar-hover.js` in headless Chrome;
+`tests/test_scrollbar_hover_session.py` exercises the exact production state machine
+browserlessly; `apps/macos/Tests/ShellCoreTests/HeaderLayoutWebKitTests.swift` verifies
+stable WebKit gutters and Files nav right-edge alignment across overflow transitions;
+and `tests/test_reserved_chrome.py` and `tests/test_kpress_print_contract.py` pin the
+stable-gutter and docked-TOC rules.
 
 ## Overlays, Menus, and Dialogs
 

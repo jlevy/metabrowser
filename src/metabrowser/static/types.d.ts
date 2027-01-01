@@ -7354,6 +7354,32 @@ declare global {
     MetabrowserSearchPalette: MetabrowserSearchPaletteRuntime;
     MetabrowserTheme: MetabrowserThemeRuntime;
     MetabrowserNavCollapse?: MetabrowserNavCollapseRuntime;
+    MetabrowserScrollbarHover?: Readonly<{
+      ANIMATION_MS: number;
+      EASING: string;
+      HOVER_SLOP_PX: number;
+      hitTest(
+        start: EventTarget | null,
+        clientX: number,
+        clientY: number,
+        getStyle: (el: Element) => CSSStyleDeclaration,
+        slopPx?: number,
+      ): { v: HTMLElement | null; h: HTMLElement | null };
+      createController(options?: {
+        document?: Document;
+        window?: Window;
+        root?: HTMLElement;
+        getStyle?: (el: Element) => CSSStyleDeclaration;
+        prefersReducedMotion?: () => boolean;
+        durationMs?: number;
+        easing?: string;
+      }): {
+        active: { v: HTMLElement | null; h: HTMLElement | null };
+        dragging: { v: HTMLElement | null; h: HTMLElement | null };
+        clearAll(): void;
+        dispose(): void;
+      };
+    }>;
     /** static/menus.js, a shell tool; the SDK's `menus` forwards to it. */
     MetabrowserMenus?: MetabrowserMenus;
     MetabrowserRevisionAges?: MetabrowserRevisionAgesRuntime;
