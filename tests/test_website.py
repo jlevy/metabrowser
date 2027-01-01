@@ -246,3 +246,67 @@ def test_step_anchored_take_resolution_follows_shifted_timelines(tmp_path: Path)
             default_at="begin",
             label="test",
         )
+
+
+def test_parse_take_rejects_traversal_and_non_monotonic_timestamps(tmp_path: Path) -> None:
+    traversal = tmp_path / "traversal.take"
+    traversal.mkdir()
+    (traversal / "track.jsonl").write_text(
+        '{"kind":"frame","t":0.0,"file":"../escape.jpg"}\n', encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="Invalid frame record"):
+        film.parse_take(traversal)
+
+    backward = tmp_path / "backward.take"
+    backward.mkdir()
+    (backward / "track.jsonl").write_text(
+        '{"kind":"frame","t":1.0,"file":"000001.jpg"}\n'
+        '{"kind":"frame","t":0.5,"file":"000002.jpg"}\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Invalid frame record"):
+        film.parse_take(backward)
+
+
+def test_concat_manifest_escapes_spaces_and_apostrophes_and_rejects_newlines(
+    tmp_path: Path,
+) -> None:
+    spaced = tmp_path / "it's a clip.mp4"
+    manifest_text = film.concat_manifest([spaced])
+    assert "%20" not in manifest_text and "%27" not in manifest_text
+    assert r"it'\''s a clip.mp4" in manifest_text
+    with pytest.raises(ValueError, match="Newline"):
+        film.concat_manifest([tmp_path / "bad\nname.mp4"])
+
+
+def test_preflight_rejects_empty_frames_and_checks_tools_for_posters_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cap = tmp_path / "captures" / "overview"
+    cap.mkdir(parents=True)
+    (cap / "0000.png").write_bytes(b"")
+    (cap / "0001.png").write_bytes(b"png")
+    (cap / "marks.json").write_text(
+        '{"scene":"overview","fps":30,"frames":2,"marks":{"start":0,"poster":1,"end":2}}\n',
+        encoding="utf-8",
+    )
+    manifest = film.load_manifest()
+    monkeypatch.setattr(film.shutil, "which", lambda tool: tool if tool == "cwebp" else None)
+    _, errors = film.preflight(
+        manifest,
+        ["overview"],
+        masters=tmp_path / "masters",
+        captures=tmp_path / "captures",
+        posters_only=True,
+    )
+    # Posters-only mode needs only the selected poster frame (0001.png) and cwebp, not ffmpeg.
+    assert errors == []
+    _, full_errors = film.preflight(
+        manifest,
+        ["overview"],
+        masters=tmp_path / "masters",
+        captures=tmp_path / "captures",
+        posters_only=False,
+    )
+    assert any("missing or empty frame" in err for err in full_errors)
+    assert any("ffmpeg" in err for err in full_errors)

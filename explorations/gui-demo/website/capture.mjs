@@ -13,7 +13,7 @@
 // against local paths, private emails, and stale test copy.
 import { linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { launchChrome } from "../../../tests/dom/chrome-session.mjs";
 import { buildCorpus, restoreCache, startServer, stopAll } from "../corpus.mjs";
@@ -103,42 +103,24 @@ if (!shoot || !validPort || !cli.output) {
 const profilesDir = process.env.TMPDIR || os.tmpdir();
 if (cli.overwrite) {
   rmSync(cli.output, { recursive: true, force: true });
+  mkdirSync(cli.output, { recursive: true });
+} else {
+  mkdirSync(dirname(cli.output), { recursive: true });
+  mkdirSync(cli.output);
 }
-mkdirSync(cli.output, { recursive: true });
 
 let demoServer = null;
-let port = cli.port;
-if (cli.useCorpus) {
-  buildCorpus();
-  restoreCache();
-  demoServer = await startServer({ github: "cache" });
-  port = String(demoServer.port);
-}
-const base = `http://127.0.0.1:${port}`;
+let browser = null;
+let send;
+let evaluate;
+let waitFor;
+let base = "";
 
 const chrome =
   process.env.CHROME_PATH ??
   (process.platform === "darwin"
     ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
     : "google-chrome");
-
-const browser = await launchChrome(chrome, {
-  profiles: profilesDir,
-  startBoundMs: READY_MS,
-  width: WIDTH,
-  height: HEIGHT,
-  args: [
-    "--disable-background-networking",
-    "--disable-sync",
-    "--disable-component-update",
-    "--disable-extensions",
-    "--use-mock-keychain",
-    "--password-store=basic",
-    "--force-color-profile=srgb",
-  ],
-});
-
-const { send, evaluate, waitFor } = browser;
 
 // A suspended preview surface can retain identical controls in the DOM.
 const element = (selector) =>
@@ -619,6 +601,32 @@ async function grouping() {
 }
 
 try {
+  let port = cli.port;
+  if (cli.useCorpus) {
+    buildCorpus();
+    restoreCache();
+    demoServer = await startServer({ github: "cache" });
+    port = String(demoServer.port);
+  }
+  base = `http://127.0.0.1:${port}`;
+
+  browser = await launchChrome(chrome, {
+    profiles: profilesDir,
+    startBoundMs: READY_MS,
+    width: WIDTH,
+    height: HEIGHT,
+    args: [
+      "--disable-background-networking",
+      "--disable-sync",
+      "--disable-component-update",
+      "--disable-extensions",
+      "--use-mock-keychain",
+      "--password-store=basic",
+      "--force-color-profile=srgb",
+    ],
+  });
+  ({ send, evaluate, waitFor } = browser);
+
   await send("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-color-scheme", value: "light" }],
   });
@@ -652,7 +660,9 @@ try {
   );
   console.log(`${cli.scene} captured ${frame} frame(s) at ${FPS} fps in ${cli.output}`);
 } finally {
-  await browser.close();
+  if (browser) {
+    await browser.close();
+  }
   if (demoServer) {
     await stopAll();
   }

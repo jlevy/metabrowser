@@ -341,8 +341,12 @@ def parse_take(directory: Path) -> TakeTrack:
                 raise ValueError(f"Malformed JSON in {track_file}:{line_no}") from exc
             kind = event.get("kind")
             if kind == "frame":
-                times.append(float(event["t"]))
-                files.append(directory / "frames" / str(event["file"]))
+                when = float(event["t"])
+                name = str(event["file"])
+                if (times and when < times[-1]) or Path(name).name != name:
+                    raise ValueError(f"Invalid frame record in {directory}: {name}")
+                times.append(when)
+                files.append(directory / "frames" / name)
             elif kind == "chapter":
                 step_idx = int(event["step"])
                 title = str(event["title"])
@@ -587,11 +591,13 @@ def resolve_film(
                 all_frames.append(cap.directory / f"{frame_no:04d}.png")
         cut_ranges.append((range_start, len(all_frames)))
 
-    missing = [path for path in dict.fromkeys(all_frames) if not path.is_file()]
+    missing = [
+        path for path in dict.fromkeys(all_frames) if not path.is_file() or path.stat().st_size == 0
+    ]
     if missing:
         sample = ", ".join(str(p) for p in missing[:3])
         raise FileNotFoundError(
-            f"{spec.name}: {len(missing)} missing frame file(s), first: {sample}"
+            f"{spec.name}: {len(missing)} missing or empty frame file(s), first: {sample}"
         )
     suffixes = {path.suffix for path in all_frames}
     if len(suffixes) != 1 or next(iter(suffixes)) not in (".jpg", ".png"):
@@ -600,8 +606,8 @@ def resolve_film(
     poster_frame: Path | None = None
     if spec.poster is not None:
         poster_frame = _resolve_poster_frame(manifest, spec, all_frames, cut_ranges, capture_tracks)
-        if not poster_frame.is_file():
-            raise FileNotFoundError(f"{spec.name}: missing poster frame {poster_frame}")
+        if not poster_frame.is_file() or poster_frame.stat().st_size == 0:
+            raise FileNotFoundError(f"{spec.name}: missing or empty poster frame {poster_frame}")
 
     return ResolvedFilm(
         spec=spec,
@@ -742,9 +748,21 @@ def poster(frame: Path, output: Path, *, width: int = 1600, height: int = 1094) 
     )
 
 
+def concat_manifest(videos: list[Path]) -> str:
+    """Build an FFmpeg concat demuxer manifest using escaped literal paths."""
+    lines: list[str] = []
+    for video in videos:
+        text = str(video)
+        if "\n" in text or "\r" in text:
+            raise ValueError("Newline in video path")
+        escaped = str(video.resolve()).replace("'", r"'\''")
+        lines.append(f"file 'file:{escaped}'\n")
+    return "".join(lines)
+
+
 def concatenate(videos: list[Path], output: Path) -> None:
     """Stream-copy individual showcase and extra MP4s into ``walkthrough.mp4``."""
-    manifest_text = "".join(f"file '{video.as_uri()}'\n" for video in videos)
+    manifest_text = concat_manifest(videos)
     subprocess.run(
         [
             "ffmpeg",
@@ -848,6 +866,8 @@ def main() -> None:
     for name in names:
         if name not in valid_names:
             parser.error(f"Unknown film: {name} (valid: {', '.join(sorted(valid_names))})")
+        if args.posters_only and name not in manifest.films:
+            parser.error(f"No poster for {name}")
 
     resolved, errors = preflight(
         manifest,
@@ -878,19 +898,16 @@ def main() -> None:
     if not args.posters_only:
         extras.mkdir(exist_ok=True)
 
-    for name in names:
-        if args.posters_only and name not in manifest.films:
-            continue
-        if name == "walkthrough":
-            videos = [
-                (extras if scene in manifest.extras else output) / f"{scene}.mp4"
-                for scene in manifest.order
-            ]
-            with delivery(output / "walkthrough.mp4") as pending:
-                concatenate(videos, pending)
-            size = (output / "walkthrough.mp4").stat().st_size
-            print(f"walkthrough.mp4: {len(videos)} scenes, {size:,} bytes", flush=True)
-            continue
+    # Encode requested scenes first, plus any missing walkthrough components,
+    # before concatenating walkthrough.mp4 so CLI ordering never races.
+    scene_queue = [name for name in names if name != "walkthrough"]
+    if "walkthrough" in names and not args.posters_only:
+        for scene in manifest.order:
+            target = (extras if scene in manifest.extras else output) / f"{scene}.mp4"
+            if scene not in scene_queue and not target.is_file():
+                scene_queue.append(scene)
+
+    for name in scene_queue:
         item = resolved[name]
         is_extra = name in manifest.extras
         video = (extras if is_extra else output) / f"{name}.mp4"
@@ -910,6 +927,16 @@ def main() -> None:
             f"{video.name}: {len(item.frames) / manifest.fps:.2f}s, {video.stat().st_size:,} bytes",
             flush=True,
         )
+
+    if "walkthrough" in names and not args.posters_only:
+        videos = [
+            (extras if scene in manifest.extras else output) / f"{scene}.mp4"
+            for scene in manifest.order
+        ]
+        with delivery(output / "walkthrough.mp4") as pending:
+            concatenate(videos, pending)
+        size = (output / "walkthrough.mp4").stat().st_size
+        print(f"walkthrough.mp4: {len(videos)} scenes, {size:,} bytes", flush=True)
 
 
 if __name__ == "__main__":

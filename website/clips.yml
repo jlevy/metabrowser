@@ -14,7 +14,6 @@ sources:
   hero: quick-macos-frame/quick.take
   pulse: pulse-macos-frame/pulse-history.take
   review: pulls-macos-frame/pr-review.take
-  files: files-macos-frame/files-explore.take
 
 # Seven curated website showcase excerpts (keys match `website/index.md` demos).
 films:
@@ -120,7 +119,7 @@ films:
     poster: { mark: poster }
     filters:
       # Dissolve only the single-paint regrouping transitions, keeping the scroll sharp.
-      - tmix=frames=6:enable='lt(t,6)'
+      - tmix=frames=6:enable='lt(t,5.7)'
     cuts:
       - source: grouping
         start: { mark: start }
