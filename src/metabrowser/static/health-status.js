@@ -2259,7 +2259,7 @@
 
     /** @param {SseState} nextState */
     function handleSseState(nextState) {
-      if (disposed || nextState === sseState) {
+      if (disposed || !started || nextState === sseState) {
         return;
       }
       sseState = nextState;
@@ -2274,7 +2274,7 @@
 
     /** @param {ServerHealthSnapshot | HealthUpdateDelta} payload */
     function applySseHealthUpdate(payload) {
-      if (disposed || !payload || typeof payload !== "object") {
+      if (disposed || !started || !payload || typeof payload !== "object") {
         return;
       }
       const maybeDelta = /** @type {HealthUpdateDelta & ServerHealthSnapshot} */ (payload);
@@ -2311,14 +2311,20 @@
       }
 
       const onOnline = () => {
+        if (disposed || !started) {
+          return;
+        }
         emit();
-        if (started && !isHidden()) {
+        if (!isHidden()) {
           void pollNow();
         }
       };
       const onOffline = () => {
+        if (disposed || !started) {
+          return;
+        }
         emit();
-        if (started && !isHidden()) {
+        if (!isHidden()) {
           void pollNow();
         }
       };
@@ -2369,6 +2375,12 @@
       }
     }
 
+    function unbindSources() {
+      for (const teardown of teardowns.splice(0, teardowns.length)) {
+        teardown();
+      }
+    }
+
     function start() {
       if (started || disposed) {
         return;
@@ -2386,6 +2398,7 @@
       stopEpoch += 1;
       pendingPoll = false;
       cancelTimer();
+      unbindSources();
     }
 
     function dispose() {
@@ -2397,9 +2410,7 @@
       stopEpoch += 1;
       pendingPoll = false;
       cancelTimer();
-      for (const teardown of teardowns.splice(0, teardowns.length)) {
-        teardown();
-      }
+      unbindSources();
       listeners.clear();
       providers.clear();
     }

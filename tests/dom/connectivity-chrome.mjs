@@ -210,7 +210,7 @@ try {
         [2, 1, 0, 0, 2048, 512],
         [0, 0, 0, 0, 0, 0],
       ],
-      bucketS: 5,
+      bucketS: 10,
       headSlot,
       slotOffsetMs: 250,
       receivedAtMs: performance.now(),
