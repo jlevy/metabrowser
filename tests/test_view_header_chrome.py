@@ -300,18 +300,25 @@ def _check_line_placement(name: str, snapshot: dict[str, Any]) -> bool:
     else:
         anchor_right = text_right
     room = group["right"] - anchor_right - gap
-    wrapped = line["width"] > room + TOLERANCE_PX
+    wrapped = not _after_name(snapshot)
     if not wrapped:
+        assert line["width"] <= room + TOLERANCE_PX, (
+            f"{name}: unwrapped line width {line['width']:.2f} exceeds room {room:.2f}"
+        )
         assert abs(line["left"] - anchor_right - gap) <= TOLERANCE_PX, (
             f"{name}: the line is {line['left'] - anchor_right:.2f} px after the title/button, "
             f"not {gap}"
         )
-        assert _after_name(snapshot), f"{name}: the line is not on the name's last line"
     else:
+        # Inline layout wraps whenever the item's intrinsic width exceeds `room`
+        # (even by < TOLERANCE_PX), so allow wrapping across the subpixel boundary
+        # while still rejecting an unnecessary wrap when clear room remains.
+        assert line["width"] >= room - TOLERANCE_PX, (
+            f"{name}: wrapped unnecessarily with line width {line['width']:.2f} < room {room:.2f}"
+        )
         assert abs(line["left"] - group["left"]) <= TOLERANCE_PX, (
             f"{name}: a wrapped line starts at {line['left']}, not the name's {group['left']}"
         )
-        assert not _after_name(snapshot), f"{name}: the line overlaps the name's last line"
     assert group["left"] - TOLERANCE_PX <= line["left"], f"{name}: line {line} group {group}"
     assert line["right"] <= group["right"] + TOLERANCE_PX, f"{name}: line {line} group {group}"
     for item in snapshot["items"]:
