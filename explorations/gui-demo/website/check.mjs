@@ -1,0 +1,351 @@
+// node explorations/gui-demo/website/check.mjs http://127.0.0.1:PORT/
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { launchChrome } from "../../../tests/dom/chrome-session.mjs";
+
+const url = new URL(process.argv[2]);
+assert.match(url.origin, /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/);
+const app = readFileSync(
+  new URL("../../../src/metabrowser/static/styles.css", import.meta.url),
+  "utf8",
+);
+const chrome =
+  process.env.CHROME_PATH ??
+  (process.platform === "darwin"
+    ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    : "google-chrome");
+const browser = await launchChrome(chrome, { profiles: process.env.TMPDIR });
+const { send, evaluate, waitFor } = browser;
+const main = ".mb-site-header nav";
+const docs = `${main} a[href*="docs/"]`;
+
+// Put the same label in a real app pane. Only the Public fontset crosses the frame.
+async function reference(selector) {
+  await evaluate(`(async () => {
+    const tab = document.querySelector(${JSON.stringify(selector)});
+    tab.scrollIntoView({block: "center", behavior: "instant"});
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "position:fixed;bottom:0;left:0;border:none;z-index:9999";
+    frame.style.width = document.querySelector(".kpress-page-main").clientWidth + "px";
+    frame.style.height = tab.parentElement.getBoundingClientRect().height + "px";
+    frame.srcdoc = "<!doctype html>";
+    const ready = new Promise(resolve => { frame.onload = resolve; });
+    document.body.append(frame);
+    await ready;
+    const page = frame.contentDocument;
+    page.documentElement.dataset.theme = document.documentElement.dataset.kpressResolvedTheme;
+    const sheet = [...document.styleSheets].find(s => s.href?.includes("/site-"));
+    const fonts = [...sheet.cssRules]
+      .filter(r => r.type === CSSRule.FONT_FACE_RULE || r.style?.getPropertyValue("--font-sans").includes("Public Sans"))
+      .map(r => r.cssText).join("\\n")
+      .replaceAll('url("public-', 'url("' + new URL("public-", sheet.href));
+    page.head.append(page.createElement("style"));
+    page.head.lastChild.textContent = ${JSON.stringify(app)} + fonts;
+    page.body.innerHTML = '<div class="preview-pane"><div class="tab-bar"></div></div>';
+    const native = page.createElement(tab.localName);
+    native.className = tab.className;
+    if (tab.href) native.href = tab.href;
+    native.textContent = tab.textContent;
+    page.querySelector(".tab-bar").append(native);
+    window.pair = [tab, native];
+    for (const el of pair) {
+      el.getBoundingClientRect();
+      await el.ownerDocument.fonts.ready;
+    }
+  })()`);
+}
+
+async function compare(selector) {
+  await reference(selector);
+  const { result } = await send("Runtime.evaluate", { expression: "pair[1]" });
+  const { nodeId } = await send("DOM.requestNode", { objectId: result.objectId });
+  for (const state of ["rest", "hover", "focus"]) {
+    const values = [];
+    for (const index of [0, 1]) {
+      const node = `pair[${index}]`;
+      if (index === 1) {
+        const forcedPseudoClasses = {
+          rest: [],
+          hover: ["hover"],
+          focus: ["focus", "focus-visible"],
+        }[state];
+        await send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses });
+      } else if (state === "hover") {
+        const point = await evaluate(`(async () => {
+          const el = ${node};
+          el.scrollIntoView({block: "center", behavior: "instant"});
+          await new Promise(requestAnimationFrame);
+          const r = el.getBoundingClientRect();
+          return {x: r.x + r.width/2, y: r.y + r.height/2};
+        })()`);
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+        await waitFor(`${node}.matches(":hover")`, 2000);
+      } else if (state === "focus") {
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+        await send("Input.dispatchKeyEvent", {
+          type: "rawKeyDown",
+          key: "Tab",
+          code: "Tab",
+          windowsVirtualKeyCode: 9,
+        });
+        await evaluate(`${node}.focus({preventScroll:true})`);
+        await waitFor(`${node}.matches(":focus-visible")`);
+      }
+      values.push(
+        await evaluate(`(async () => {
+        const el = ${node};
+        const css = getComputedStyle(el);
+        await Promise.all(el.getAnimations().map(a => a.finished));
+        const keys = "fontFamily fontWeight fontSize textTransform letterSpacing textDecorationLine color borderBottomWidth borderBottomColor outlineWidth outlineColor outlineOffset transition".split(" ");
+        return Object.fromEntries(keys.map(k => [k, css[k]]));
+      })()`),
+      );
+    }
+    assert.deepEqual(values[0], values[1], `${selector} ${state}`);
+  }
+  await evaluate("pair[1].ownerDocument.defaultView.frameElement.remove()");
+}
+
+async function assertFont(selector, family) {
+  const { root } = await send("DOM.getDocument", { depth: 0 });
+  const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector });
+  assert.ok(nodeId, `Missing ${selector}`);
+  const { fonts } = await send("CSS.getPlatformFontsForNode", { nodeId });
+  assert.ok(
+    fonts.some((f) => f.isCustomFont && f.familyName.startsWith(family)),
+    `${selector}: expected ${family}, got ${JSON.stringify(fonts)}`,
+  );
+}
+
+async function inspect(theme, bars, fontChecks) {
+  await waitFor(
+    `document.readyState === "complete" && document.documentElement.dataset.kpressResolvedTheme === "${theme}" && !!document.querySelector("${main} .active")`,
+    60000,
+  );
+  await evaluate("document.fonts.ready.then(() => true)");
+  for (const [selector, family] of fontChecks) {
+    await assertFont(selector, family);
+  }
+  for (const bar of bars) {
+    await compare(`${bar} .tab-btn.active`);
+    await compare(`${bar} .tab-btn:not(.active)`);
+  }
+  const width = 375;
+  await send("Emulation.setDeviceMetricsOverride", {
+    width,
+    height: 812,
+    deviceScaleFactor: 1,
+    mobile: true,
+  });
+  const pageWidth = await evaluate("document.documentElement.scrollWidth");
+  assert.ok(pageWidth <= width, `Phone overflow ${pageWidth}px at ${width}px`);
+  await send("Emulation.clearDeviceMetricsOverride");
+}
+
+async function assertLinkCardHoverNoUnderline(theme) {
+  const point = await evaluate(`(async () => {
+    const card = document.querySelector(".mb-link-card");
+    if (!card) throw new Error("Missing .mb-link-card");
+    card.scrollIntoView({block: "center", behavior: "instant"});
+    await new Promise(requestAnimationFrame);
+    const r = card.getBoundingClientRect();
+    return {x: r.x + r.width / 2, y: r.y + r.height / 2};
+  })()`);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+  await waitFor('document.querySelector(".mb-link-card").matches(":hover")', 2000);
+  const styles = await evaluate(`(() => {
+    const card = document.querySelector(".mb-link-card");
+    const title = card.querySelector(".mb-card-title");
+    const body = card.querySelector(".mb-card-body");
+    return {
+      card: getComputedStyle(card).textDecorationLine,
+      title: getComputedStyle(title).textDecorationLine,
+      body: getComputedStyle(body).textDecorationLine,
+    };
+  })()`);
+  assert.deepEqual(
+    styles,
+    { card: "none", title: "none", body: "none" },
+    `${theme} hovered .mb-link-card must never underline`,
+  );
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+}
+
+try {
+  await send("DOM.enable");
+  await send("CSS.enable");
+  for (const theme of ["light", "dark"]) {
+    await send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-color-scheme", value: theme }],
+    });
+    await send("Page.navigate", { url: url.href });
+    await waitFor("!!document.querySelector('button[data-copy-command]:not([hidden])')", 60000);
+    await inspect(
+      theme,
+      [main, ".tabs"],
+      [
+        [".mb-hero > h1", "Gelasio"],
+        [".mb-hero > h1 + p", "Public Sans"],
+        [".mb-card-body", "Public Sans"],
+        [".mb-site-header .tab-btn.active", "Public Sans"],
+      ],
+    );
+    const homeMetrics = await evaluate(`(() => {
+      const siteHeaders = document.querySelectorAll("header.mb-site-header").length;
+      const kpressSiteHeaders = document.querySelectorAll(".kpress-site-header").length;
+      const frame = document.querySelector(".mb-showcase-frame").getBoundingClientRect();
+      const foot = document.querySelector(".mb-showcase-foot").getBoundingClientRect();
+      const wordmark = document.querySelector(".mb-site-header .wordmark").getBoundingClientRect();
+      const nav = document.querySelector(".mb-site-header nav").getBoundingClientRect();
+      const settings = document.getElementById("settings-btn").getBoundingClientRect();
+      return {
+        siteHeaders,
+        kpressSiteHeaders,
+        captionGap: foot.top - frame.bottom,
+        wordmarkX: wordmark.x,
+        navRight: nav.right,
+        settingsRight: settings.right,
+        viewportWidth: window.innerWidth,
+      };
+    })()`);
+    assert.equal(homeMetrics.siteHeaders, 1, `${theme} homepage must have one site header`);
+    assert.equal(
+      homeMetrics.kpressSiteHeaders,
+      0,
+      `${theme} homepage must not nest .kpress-site-header`,
+    );
+    assert.ok(
+      homeMetrics.settingsRight <= homeMetrics.viewportWidth,
+      `${theme} settings button clipped past viewport (${homeMetrics.settingsRight} > ${homeMetrics.viewportWidth})`,
+    );
+    assert.ok(
+      homeMetrics.captionGap >= 10,
+      `${theme} showcase caption must be separated from frame (gap=${homeMetrics.captionGap}px)`,
+    );
+    await assertLinkCardHoverNoUnderline(theme);
+    await evaluate(`document.querySelector('${docs}').click()`);
+    await waitFor(
+      `document.querySelector('${docs}.active') && !!document.querySelector('.mb-doc-sidebar .mb-doc-nav-item.active')`,
+    );
+    await evaluate(`document.querySelector('.mb-doc-sidebar a[href="installation.html"]').click()`);
+    await waitFor(
+      `!!document.querySelector('.mb-doc-sidebar a[href="installation.html"].active') && !!document.querySelector('.kpress-toc-title') && !!document.querySelector('.kpress-doc-actions-badge')`,
+    );
+    await evaluate("document.fonts.ready.then(() => true)");
+    await evaluate("Promise.all(document.getAnimations().map(a => a.finished))");
+    const docActions = await evaluate(`(() => {
+      const badges = [...document.querySelectorAll(".kpress-doc-actions-badge")].map((el) =>
+        el.textContent.trim(),
+      );
+      const mdLink = document.querySelector(".kpress-doc-actions-btn")?.getAttribute("href");
+      return { badges, mdLink };
+    })()`);
+    assert.deepEqual(
+      docActions,
+      { badges: ["MD"], mdLink: "installation.md" },
+      `${theme} /docs/ must show only the [MD] badge linking to the Markdown twin`,
+    );
+    const docsMetrics = await evaluate(`(() => {
+      const siteHeaders = document.querySelectorAll("header.mb-site-header").length;
+      const kpressSiteHeaders = document.querySelectorAll(".kpress-site-header").length;
+      const wordmark = document.querySelector(".mb-site-header .wordmark").getBoundingClientRect();
+      const nav = document.querySelector(".mb-site-header nav").getBoundingClientRect();
+      const sidebar = document.querySelector(".mb-doc-sidebar");
+      const paneShadow = getComputedStyle(document.querySelector(".mb-doc-pane")).boxShadow;
+      const sidebarBg = getComputedStyle(sidebar).backgroundColor;
+      const pageBg = getComputedStyle(document.body).backgroundColor;
+      const leftTitle = getComputedStyle(document.querySelector(".mb-doc-nav-title"));
+      const rightTitle = getComputedStyle(document.querySelector(".kpress-toc-title"));
+      const leftItem = getComputedStyle(document.querySelector(".mb-doc-nav-item:not(.active)"));
+      const rightItem = getComputedStyle(
+        document.querySelector(".kpress-toc-level-1 > a:not(.active)"),
+      );
+      return {
+        siteHeaders,
+        kpressSiteHeaders,
+        wordmarkX: wordmark.x,
+        navRight: nav.right,
+        paneShadow,
+        sidebarBg,
+        pageBg,
+        leftTitle: {
+          fontFamily: leftTitle.fontFamily,
+          fontSize: leftTitle.fontSize,
+          fontWeight: leftTitle.fontWeight,
+          color: leftTitle.color,
+        },
+        rightTitle: {
+          fontFamily: rightTitle.fontFamily,
+          fontSize: rightTitle.fontSize,
+          fontWeight: rightTitle.fontWeight,
+          color: rightTitle.color,
+        },
+        leftItem: {
+          fontFamily: leftItem.fontFamily,
+          fontSize: leftItem.fontSize,
+          fontWeight: leftItem.fontWeight,
+          color: leftItem.color,
+        },
+        rightItem: {
+          fontFamily: rightItem.fontFamily,
+          fontSize: rightItem.fontSize,
+          fontWeight: rightItem.fontWeight,
+          color: rightItem.color,
+        },
+      };
+    })()`);
+    assert.equal(docsMetrics.siteHeaders, 1, `${theme} docs must have one site header`);
+    assert.equal(
+      docsMetrics.kpressSiteHeaders,
+      0,
+      `${theme} docs must not nest .kpress-site-header`,
+    );
+    assert.equal(
+      docsMetrics.paneShadow,
+      "none",
+      `${theme} docs pane must not cast a drop shadow onto the left nav`,
+    );
+    assert.equal(
+      docsMetrics.sidebarBg,
+      docsMetrics.pageBg,
+      `${theme} left docs nav must share the plain page background`,
+    );
+    assert.deepEqual(
+      docsMetrics.leftTitle,
+      docsMetrics.rightTitle,
+      `${theme} left nav headings must match right TOC headings`,
+    );
+    assert.deepEqual(
+      docsMetrics.leftItem,
+      docsMetrics.rightItem,
+      `${theme} left nav links must match right TOC links`,
+    );
+    assert.ok(
+      Math.abs(docsMetrics.wordmarkX - homeMetrics.wordmarkX) < 0.5 &&
+        Math.abs(docsMetrics.navRight - homeMetrics.navRight) < 0.5,
+      `${theme} top nav shifted between home and docs: ${JSON.stringify({ homeMetrics, docsMetrics })}`,
+    );
+    await inspect(
+      theme,
+      [main],
+      [
+        [".kpress-prose p", "Public Sans"],
+        [".mb-doc-sidebar .mb-doc-nav-item.active", "Public Sans"],
+      ],
+    );
+    // Open Metabrowser's Settings menu, switch to Serif, and confirm Gelasio takes over prose.
+    await evaluate("document.getElementById('settings-btn').click()");
+    await waitFor("!document.getElementById('settings-menu').hidden");
+    await evaluate("document.querySelector('#settings-menu [data-font-choice=\"serif\"]').click()");
+    await waitFor("document.documentElement.dataset.kpressProseFont === 'serif'");
+    await evaluate("document.fonts.ready.then(() => true)");
+    await assertFont(".kpress-prose p", "Gelasio");
+    // Reset back to Sans and close menu so subsequent theme runs start cleanly.
+    await evaluate("document.querySelector('#settings-menu [data-font-choice=\"sans\"]').click()");
+    await waitFor("document.documentElement.dataset.kpressProseFont === 'sans'");
+    await evaluate("document.getElementById('settings-btn').click()");
+    console.log(`${theme} passed`);
+  }
+} finally {
+  await browser.close();
+}

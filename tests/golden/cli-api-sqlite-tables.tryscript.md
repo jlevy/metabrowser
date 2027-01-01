@@ -84,8 +84,8 @@ model: binary envelope; size=17
 
 ## Test: the tables, by group, with their estimates
 
-Tables, views, virtual tables, and internal ones (`sqlite_sequence`, a virtual table’s
-shadow tables, and an fsqlite snapshot’s reserved tables) each have a group.
+Tables, views, virtual tables, and internal ones (`sqlite_sequence` and a virtual
+table’s shadow tables) each have a group.
 An estimate is cheap: the largest rowid, or `ANALYZE`’s count, never a count.
 A table whose rows have no key is named by position, as a view’s rows are.
 
@@ -206,12 +206,10 @@ $ metab api '/api/plugin/table/tables?path=History' -C dbroot > answer-2.txt
 
 ```console
 $ grep -E '"(label|group)"' answer-2.txt
-      "label": "applied_tx",
-      "group": "internal",
-      "label": "fsqlite_meta",
-      "group": "internal",
       "label": "items",
       "group": "tables",
+      "label": "sqlite_sequence",
+      "group": "internal",
 ? 0
 ```
 
