@@ -32,8 +32,8 @@ _PINNED_MTIME: Final = 1798588800.0  # 2026-12-30T00:00:00Z
 _ENABLED_CLI_RUNNER: Final = (
     "import sys\n"
     "from metabrowser.builtin_plugins.code_analysis import fdu_status\n"
-    "from metabrowser.cli.entrypoint import main\n"
     'setattr(fdu_status, "CODE_ANALYSIS_ENABLED", True)\n'
+    "from metabrowser.cli.entrypoint import main\n"
     'sys.argv = ["metab", *sys.argv[1:]]\n'
     "sys.exit(main())\n"
 )

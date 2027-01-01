@@ -114,7 +114,7 @@ def test_code_analysis_disabled_by_default_without_spawning_fdu(
     assert avail.doctor_state == "info"
     assert avail.summary == "Disabled while in progress"
     assert avail.check_id == "fdu"
-    assert avail.check_title == "Code analysis (fdu)"
+    assert avail.check_title == "fdu (Code Analysis)"
     assert avail.remedy is None
 
     result = discover_plugins()
@@ -134,7 +134,7 @@ def test_code_analysis_disabled_by_default_without_spawning_fdu(
     doc = json.loads(doc_res.stdout)
     assert doc["ok"] is True
     fdu_chk = next(c for c in doc["checks"] if c["id"] == "fdu")
-    assert fdu_chk["title"] == "Code analysis (fdu)"
+    assert fdu_chk["title"] == "fdu (Code Analysis)"
     assert fdu_chk["state"] == "info"
     assert fdu_chk["summary"] == "Disabled while in progress"
     assert fdu_chk["remedy"] is None

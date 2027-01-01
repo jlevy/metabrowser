@@ -43,7 +43,7 @@ See [The macOS App](#the-macos-app) for download and verification steps.
 | Run `metab` | Python 3.12 or later, which uv downloads when the machine has none |
 | Read local Git history or clone public repositories | Git |
 | Open GitHub URLs or fetch pull-request data | macOS, Linux, or WSL, Git, and for private URLs or fresh metadata a signed-in GitHub CLI (`gh`), as [Git and GitHub Setup](#git-and-github-setup) describes |
-| Inspect source-line metrics in the **Code** tab | [`fdu`](https://github.com/jlevy/fdu) 0.8.0 or later on `PATH` (optional; the plugin disables itself when absent) |
+| Inspect source-line metrics in the **Code** tab | [`fdu`](https://github.com/jlevy/fdu) 0.8.0 or later on `PATH` (optional; currently in progress and disabled by default) |
 | Run the macOS app | A Mac with Apple silicon, on macOS 26 or later |
 | Build the macOS app | Xcode 26.6 or later, with Swift 6.3 or later |
 

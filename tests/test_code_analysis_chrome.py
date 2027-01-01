@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import socket
 import sys
 from pathlib import Path
@@ -23,14 +24,17 @@ pytestmark = pytest.mark.timeout(LIFECYCLE_S + 10)
 
 def _metab_with_code_analysis_enabled(directory: Path) -> Path:
     """Write a launcher that opts into the in-progress Code Analysis plugin for Chrome tests."""
+    snippet = (
+        "import sys; "
+        "from metabrowser.builtin_plugins.code_analysis import fdu_status; "
+        'setattr(fdu_status, "CODE_ANALYSIS_ENABLED", True); '
+        "from metabrowser.cli.entrypoint import main; "
+        'sys.argv = ["metab", *sys.argv[1:]]; '
+        "sys.exit(main())"
+    )
     launcher = directory / "metab-code-analysis"
     launcher.write_text(
-        f"#!{sys.executable}\n"
-        "import sys\n"
-        "from metabrowser.builtin_plugins.code_analysis import fdu_status\n"
-        "from metabrowser.cli.entrypoint import main\n"
-        'setattr(fdu_status, "CODE_ANALYSIS_ENABLED", True)\n'
-        "sys.exit(main())\n",
+        f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -c {shlex.quote(snippet)} "$@"\n',
         encoding="utf-8",
     )
     launcher.chmod(0o755)

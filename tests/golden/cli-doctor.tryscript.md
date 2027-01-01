@@ -459,7 +459,7 @@ $ metab doctor --json
     },
     {
       "id": "fdu",
-      "title": "Code analysis (fdu)",
+      "title": "fdu (Code Analysis)",
       "state": "info",
       "summary": "Disabled while in progress",
       "details": [],
@@ -879,7 +879,7 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor
     },
     {
       "id": "fdu",
-      "title": "Code analysis (fdu)",
+      "title": "fdu (Code Analysis)",
       "state": "info",
       "summary": "Disabled while in progress",
       "details": [],

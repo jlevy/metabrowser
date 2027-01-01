@@ -41,6 +41,7 @@ from metabrowser.tool_install import (
 # code-analysis stack stabilizes its views and backend contracts. Flip this constant to
 # ``True`` to re-enable plugin discovery, routes, static assets, and the folder Code tab.
 CODE_ANALYSIS_ENABLED: Final[bool] = False
+_DOCTOR_CHECK_TITLE: Final = "fdu (Code Analysis)"
 
 # First fdu release shipping `fdu.report/14` per-row metrics (`--analyze=metrics`,
 # `--type-mix`) and `fdu.graph/1` (`--extract=graph --format=jsonl`).
@@ -163,7 +164,7 @@ class FduStatus:
                 details=details,
                 remedy=None,
                 check_id="fdu",
-                check_title="fdu (Code Analysis)",
+                check_title=_DOCTOR_CHECK_TITLE,
             )
         if self.state == "fdu_missing":
             return PluginAvailability(
@@ -177,7 +178,7 @@ class FduStatus:
                 ),
                 remedy=self.remedy,
                 check_id="fdu",
-                check_title="fdu (Code Analysis)",
+                check_title=_DOCTOR_CHECK_TITLE,
             )
         details_list: list[tuple[str, str]] = [
             ("executable", _shown(self.fdu_path) if self.fdu_path else "not found on PATH"),
@@ -429,7 +430,7 @@ def plugin_availability() -> PluginAvailability:
             doctor_state="info",
             summary="Disabled while in progress",
             check_id="fdu",
-            check_title="Code analysis (fdu)",
+            check_title=_DOCTOR_CHECK_TITLE,
         )
     return fdu_status_sync().to_availability()
 

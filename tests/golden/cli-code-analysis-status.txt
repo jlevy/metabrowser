@@ -91,13 +91,6 @@ exit: 0
     "table_sources": [],
     "assets": [
       "__init__.py",
-      "__pycache__/__init__.cpython-314.pyc",
-      "__pycache__/cache.cpython-314.pyc",
-      "__pycache__/fdu_runner.cpython-314.pyc",
-      "__pycache__/fdu_status.cpython-314.pyc",
-      "__pycache__/graph_model.cpython-314.pyc",
-      "__pycache__/offer.cpython-314.pyc",
-      "__pycache__/routes.cpython-314.pyc",
       "cache.py",
       "code-analysis-model.js",
       "code-analysis-view.js",
