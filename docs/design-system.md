@@ -290,6 +290,13 @@ second line: author, optional context (including `into [branch]` on Activity PR 
 age, and `[💬 N]` comment tally, with a pull request’s change totals right-aligned
 directly below `#N` in Pulls lists or its canonical `[Layers] P/S` stack indicator
 directly below `#N` in Activity.
+Where a title wraps onto multiple lines (Pulls nav rows, Issues nav rows, stack menu
+member rows, and pull request, issue, and stack page headers), the upper-right `#N`
+identifier (and any line-1 header actions beside it) floats `inline-end` inside a
+`display: flow-root` title block rather than claiming a dedicated vertical column.
+Line 1 wraps cleanly with trailing breathing room to the left of `#N`, wrapped lines 2
+and beyond span the full width below `#N`, and the subsequent metadata row stays
+completely isolated below the `flow-root` title block.
 Stack headings keep the same age spacing after the pull count.
 
 ## Latency
@@ -1064,25 +1071,29 @@ with one kind of header, a `.page-header`: the title, then its lines, the first
 `--page-title-gap` under the title, the space a view header leaves between its title and
 the metadata line after it, and the rest one gap apart.
 Pull request, stack, and issue pages (`pull-page.js`, `stack-page.js`, and
-`issue-page.js`) wrap their heading, any stack selector buttons (`.github-pull-stacks`
-on pull requests), and `.view-header-end` together in `.github-pull-title-row`,
-anchoring the leading state icon, the upper-right `#N` (`align-self: start` on
-`.github-pull-number`), any stack button (at `--view-header-counterpart-height` with
-`--counterpart-icon-size` glyph), and the trailing View on GitHub split button
-(`align-items: start` on `.github-pull-title-row` and `.github-pull-title-with-state`)
-to line 1’s x-height centerline over equal-line-height title boxes and a title-font
-strut, matching file and folder view headers and every PR and Issue row across nav,
-overview, and Activity while avoiding CSS Grid `last baseline` (which collapses
-multi-line clamped grid tracks in WebKit).
+`issue-page.js`) wrap their heading and trailing line-1 controls (optional
+`.github-pull-stacks` buttons on pull requests plus `.view-header-end` inside
+`.github-pull-title-actions`) together in a `display: flow-root`
+`.github-pull-title-row` block.
+The leading state icon sits anchored to line 1 at the start of `.github-pull-title-row`
+while `.github-pull-title-actions` (at `--view-header-counterpart-height` with
+`--counterpart-icon-size` glyph) and `.github-pull-number` float `inline-end` on line
+1’s box (`--page-title-font-size` times `--page-title-line-height`). Line 1 of
+`.github-pull-title-text` leaves clean breathing room to the left of `#N`, and lines 2
+and beyond flow across the full header width below `#N`, stack buttons, and View on
+GitHub without leaving dead trailing whitespace or clipping long titles.
+Keeping `.github-pull-title-with-state` out of an independent grid or `-webkit-box`
+formatting context avoids both columnar width loss on wrapped titles and CSS Grid
+`last baseline` collapse in WebKit.
 Standalone commit pages (`/commit/<sha>`) and PR single-commit detail views lead their
 titles with the vertical commit icon (`gitCommitVertical`). The title is as tall as its
-own lines, one or two.
-A title that held two lines from first paint, so a one-line title left the tab bar where
-a two-line one put it, stood its empty second line between the title and its author:
-36.5 px of space to the author’s text on a pull request’s page and 34 px on a commit’s,
-where a two-line title had 6 and 4 (Chrome 152, 2026-11-18). So moving between pull
-requests, or stepping through commits, whose titles take different lines moves the tab
-bar and the content under it by a line, as their content differs.
+own lines.
+A title that held two lines from first paint, so a one-line title left the tab
+bar where a two-line one put it, stood its empty second line between the title and its
+author: 36.5 px of space to the author’s text on a pull request’s page and 34 px on a
+commit’s, where a two-line title had 6 and 4 (Chrome 152, 2026-11-18). So moving between
+pull requests, or stepping through commits, whose titles take different lines moves the
+tab bar and the content under it by a line, as their content differs.
 A pull request’s title while its record is on its way lands moving nothing
 ([The Pull Request Page](project/architecture/arch-plugin-github-interface.md#the-pull-request-page)).
 Every line under the title is a `.page-header-line` at `--body-font-size`, the Diff
@@ -1102,10 +1113,10 @@ a revision takes the line’s size
 
 Pull request, issue, and stack headers follow one five-tier information hierarchy:
 
-1. **Title:** state icon (or Layers glyph on a stack), clamped title, bold `#number`,
-   any stack selector button (on stacked pull requests, sized to
-   `--view-header-counterpart-height` with a `--counterpart-icon-size` glyph), and the
-   View on GitHub button.
+1. **Title:** state icon (or Layers glyph on a stack), wrapping title, bold `#number`
+   floated upper-right on line 1, any stack selector button (on stacked pull requests,
+   sized to `--view-header-counterpart-height` with a `--counterpart-icon-size` glyph),
+   and the View on GitHub button.
 2. **Who opened and when:** actor identity and sentence, relative ages, any progress or
    connectivity note, and a hidden `--badge-height` row strut so cold and settled rows
    keep one uniform envelope (discussion comment tallies sit on their own row directly
@@ -1126,7 +1137,7 @@ A commit shows its author, revision, age, size line, and Diff summary.
 
 | Tier | A commit’s page | A pull request’s page | An issue’s page | A stack’s page |
 | --- | --- | --- | --- | --- |
-| 1. Title | The vertical commit glyph (`gitCommitVertical`), subject, `.page-heading`, and View on GitHub | The state icon, the title, and `#N`, `.page-heading`, cut short at two lines, with any stack button and View on GitHub | The issue state icon, the title, and `#N`, `.page-heading`, cut short at two lines, with View on GitHub | The Layers glyph, “Stack Overview”, and `#N`, with View on GitHub |
+| 1. Title | The vertical commit glyph (`gitCommitVertical`), subject, `.page-heading`, and View on GitHub | The state icon, the wrapping title, and `#N`, `.page-heading`, with any stack button and View on GitHub floated upper-right on line 1 | The issue state icon, the wrapping title, and `#N`, `.page-heading`, with View on GitHub floated upper-right on line 1 | The Layers glyph, “Stack Overview”, and `#N`, with View on GitHub |
 | 2. Who and when | The [actor identity](#actor-identity); “Committed 3d ago” follows the revision | `<avatar> author wants to merge N commits · Opened 3d ago`, optional note, and row strut | `<avatar> author opened 3d ago` (plus closed or updated age), optional note, and row strut | Every member’s author (or merger), “wants to merge N commits · Last opened 3d ago · Last update 1h ago”, optional offline note, and row strut |
 | 3. Badges and labels | None | `[ Open ]`, `[ Ready to merge ]` (when open), and all GitHub labels in one wrapping row | `[ Open ]`, `[ Issue Type ]` (when set), and all GitHub labels in one wrapping row | State tally badges (`[ 1 Pull Draft ] [ 1 Pull Merged ]`) and union GitHub labels in one wrapping row |
 | 4. Branches and browsing | The revision, its copy button, and its refs | `<head> → <base>` on the left, **Browse code** on the right | None | The top member’s head → the stack’s base |

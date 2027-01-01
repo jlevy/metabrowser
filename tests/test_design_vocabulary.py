@@ -3527,12 +3527,17 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     assert "`file-header-badge github-pull-badge github-pull-${kind}`" in ui
     assert 'class: "notice github-pull-notice"' in ui
     github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
-    # The heading scales the shared glyph to its own type and wraps text in its own track.
+    # The heading scales the shared glyph to its own type, floats `#N` inline-end on line 1,
+    # and lets wrapped title lines flow across the full header width below `#N` (`mb-892r`).
     assert 'class: "page-heading github-pull-title' in ui
-    assert (
-        github[".github-pull-title-with-state"]["grid-template-columns"]
-        == "auto minmax(0, 1fr) auto"
-    ), "the number is a track of its own, after the title it is never clamped with"
+    title_row = github[".github-pull-title-row"]
+    assert title_row.get("display") == "flow-root"
+    title_with_state = github[".github-pull-title-with-state"]
+    assert title_with_state.get("display") == "block"
+    assert github[".github-pull-title-with-state > .github-pull-number"].get("float") == (
+        "inline-end"
+    )
+    assert github[".github-pull-title-actions"].get("float") == "inline-end"
     title_icon = github[".github-pull-title > .github-pull-state-icon"]
     assert (title_icon["width"], title_icon["height"]) == ("1em", "auto")
     title_glyph = github[".github-pull-title > .github-pull-state-icon svg"]
@@ -6671,10 +6676,14 @@ def test_issues_sidebar_and_list_pills_follow_design_vocabulary() -> None:
     assert issue_row.get("border-left") == "2px solid transparent"
     row_top = github_rules[".github-issues-row-top"]
     assert row_top.get("display") == "grid"
-    assert row_top.get("grid-template-columns") == "var(--tree-icon-slot) minmax(0, 1fr) auto"
+    assert row_top.get("grid-template-columns") == "var(--tree-icon-slot) minmax(0, 1fr)"
     assert row_top.get("align-items") == "start"
     row_icon = github_rules[".github-issues-row-top > .github-issue-state-icon"]
     assert row_icon.get("height") == "1lh"
+    row_copy = github_rules[".github-issues-row-copy"]
+    assert row_copy.get("display") == "flow-root"
+    row_num = github_rules[".github-issues-row-copy > .github-issue-row-number"]
+    assert row_num.get("float") == "inline-end"
 
 
 def test_companion_rails_and_vertical_rhythm_share_one_contract() -> None:

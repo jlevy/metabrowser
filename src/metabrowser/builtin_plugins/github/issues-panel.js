@@ -1407,6 +1407,7 @@ export function mountIssuesPanel(container, ctx, mb) {
    *   item: HTMLElement,
    *   link: HTMLAnchorElement,
    *   top: HTMLElement,
+   *   copy: HTMLElement,
    *   iconNode: HTMLElement | null,
    *   titleSpan: HTMLElement,
    *   meta: HTMLElement,
@@ -1484,12 +1485,15 @@ export function mountIssuesPanel(container, ctx, mb) {
 
     const top = doc.createElement("div");
     top.className = "github-issues-row-top";
+    const copy = doc.createElement("span");
+    copy.className = "github-issues-row-copy";
     const titleSpan = doc.createElement("span");
     titleSpan.className = "github-issues-row-title";
     const numEl = doc.createElement("span");
     numEl.className = "github-issue-row-number";
     numEl.textContent = `#${row.number}`;
-    top.append(titleSpan, numEl);
+    copy.append(numEl, " ", titleSpan);
+    top.append(copy);
 
     const meta = doc.createElement("div");
     meta.className = "github-issues-row-meta";
@@ -1505,6 +1509,7 @@ export function mountIssuesPanel(container, ctx, mb) {
       item,
       link,
       top,
+      copy,
       iconNode: null,
       titleSpan,
       meta,
@@ -1563,7 +1568,7 @@ export function mountIssuesPanel(container, ctx, mb) {
         rec.top.insertBefore(nextIcon, rec.iconNode);
         rec.iconNode.remove();
       } else {
-        rec.top.insertBefore(nextIcon, rec.titleSpan);
+        rec.top.insertBefore(nextIcon, rec.copy);
       }
       rec.iconNode = nextIcon;
       rec.state = state;

@@ -82,8 +82,9 @@ globalThis.DOMParser = class {
   }
 };
 
-// The order the design sets (docs/design-system.md, "One Order for a Pull Request's Fields").
-const ORDER = ["title", "place", "by", "number"];
+// The DOM order inside `.github-pull-row-copy` floats `#N` inline-end on line 1 before the
+// title and inline details so wrapped lines span the full width below (`mb-892r`).
+const ORDER = ["number", "title", "place", "by"];
 
 // What a reader meets, in order: each field the row draws, by the layout's name for it, and
 // each dot. A hidden node draws nothing; a field drawn empty still counts, as its element is
@@ -160,7 +161,11 @@ const tokens = (link, layout) => {
       row.show(line);
     }
     if (sidebar) {
-      assert.equal(row.end.parentNode, link, "the sidebar places the number in upper-right row 1");
+      assert.equal(
+        row.end.parentNode,
+        row.copy,
+        "the sidebar floats the number inside row 1's flow-root copy block",
+      );
       assert.equal(row.by.parentNode, null, "the sidebar places the author avatar on row 2");
       return {
         heading: tokens(link, layout),
@@ -201,8 +206,8 @@ const tokens = (link, layout) => {
     );
     assert.deepEqual(memberDraw, draw(MEMBER_LINE, [last]), said);
 
-    // PULLS_RUN: row 1 holds title + upper-right #N; detached row.by holds author without a dot.
-    assert.deepEqual(sidebarDraw.heading, ["title", "number"], `${name}: sidebar heading`);
+    // PULLS_RUN: row 1 floats upper-right #N before title; detached row.by holds author without a dot.
+    assert.deepEqual(sidebarDraw.heading, ["number", "title"], `${name}: sidebar heading`);
     assert.deepEqual(
       sidebarDraw.by,
       last.author === null ? [] : ["by"],
