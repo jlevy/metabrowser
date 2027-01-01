@@ -127,8 +127,8 @@ upgrade/rollback steps, or run `metab --help` / `metab docs installation` offlin
   Extend it with custom views and data handlers using the
   [Plugin Quickstart](docs/plugin-quickstart.md).
 
-See [Metabrowser System Design and Principles](docs/metabrowser-system-design.md) for
-the architecture and design rationale.
+See [Metabrowser System Design Principles](docs/metabrowser-system-design.md) for the
+architecture and design rationale.
 
 ## Built-In Views
 
@@ -171,7 +171,7 @@ files by default; adjust the
   stack walkthroughs
 - [Command Line](docs/reference-cli.md),
   [Metabrowser Concepts](docs/metabrowser-concepts.md),
-  [System Design and Principles](docs/metabrowser-system-design.md), and
+  [System Design Principles](docs/metabrowser-system-design.md), and
   [Documentation index](docs/README.md)
 - [Plugin Quickstart](docs/plugin-quickstart.md) for extending Metabrowser
 

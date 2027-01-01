@@ -908,7 +908,7 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     assert re.search(r'<a id="screenshot"[^>]*><svg aria-hidden="true" ', foot_html)
     assert re.search(r'<a id="tour"[^>]*><svg aria-hidden="true" ', tour_row_html)
 
-    # System Design and Principles is linked from Why a New Browser?, manuals highlights, and docs sidebar.
+    # System Design Principles is linked from Why a New Browser?, manuals highlights, and docs sidebar.
     why_match = re.search(
         r'<section class="mb-section mb-story" id="why"[^>]*>(.*?)</section>',
         home_html,
@@ -916,7 +916,7 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     )
     assert why_match is not None
     assert 'href="docs/design.html"' in why_match.group(1)
-    assert "System Design and Principles" in why_match.group(1)
+    assert "Metabrowser System Design Principles" in why_match.group(1)
 
     manuals_match = re.search(
         r'<section class="mb-section" id="manuals"[^>]*>(.*?)</section>',
@@ -925,10 +925,10 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     )
     assert manuals_match is not None
     assert 'href="docs/design.html"' in manuals_match.group(1)
-    assert "System Design and Principles" in manuals_match.group(1)
+    assert "System Design Principles" in manuals_match.group(1)
 
     doc_html = (output / "docs/design.html").read_text(encoding="utf-8")
-    assert "System Design and Principles" in doc_html
+    assert "Metabrowser System Design Principles" in doc_html
 
 
 def test_analytics_head_html_supports_cookieless_providers_and_defaults_empty(

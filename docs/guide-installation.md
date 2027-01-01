@@ -20,7 +20,8 @@ and `metab open` discovers an installed `Metabrowser.app` and hands targets dire
 it (or opens your web browser when the app is not installed).
 
 For coding agents, install the bundled [Agent Skill](#the-agent-skill) with
-`metab skill install --global` (or `--project`).
+`metab skill install --global` (or `--project` from a repository root; available in
+`metab` 0.22.0 or later, with a direct folder copy fallback for earlier releases).
 
 ## Release Status
 
@@ -62,8 +63,10 @@ CLI:
 
 ### Update the macOS App
 
-Choose **Metabrowser > Check for Updates…** in the app (or run `metab updates` in
-Terminal) to check for newer releases.
+Choose **Metabrowser > Check for Updates…** in the app (available starting with the
+macOS app release paired with `metab` 0.22.0) or run `metab updates` in Terminal
+(`metab` 0.22.0 or later), or check
+[GitHub Releases](https://github.com/jlevy/metabrowser/releases) directly.
 When a newer macOS app release is available, update it first:
 
 1. Download the latest `Metabrowser-<version>-arm64.dmg` from
@@ -507,21 +510,24 @@ you files, diffs, agent logs, and pull requests directly in your Metabrowser win
 (`metab open`), inspect the same workspace data from the CLI with full parity, read
 bundled offline manuals (`metab docs`), and author or refresh Guided Reviews.
 
-The skill is bundled inside the `metabrowser` package itself, so you install and update
-it directly from `metab` with zero Node.js or third-party installer dependencies:
+The skill is bundled inside the `metabrowser` package (`metab` 0.22.0 or later), so you
+install and update it directly from `metab` with zero Node.js or third-party installer
+dependencies (on earlier `metab` releases, use the direct folder copy fallback below):
 
 ```shell
 # Install globally across all repositories (~/.agents/skills/metabrowser)
 metab skill install --global
 
-# Or install for the current repository only (.agents/skills/metabrowser)
+# Or run from the repository root to install for one repository (.agents/skills/metabrowser)
 metab skill install --project
 ```
 
 Both scopes work, and re-running `metab skill install` after updating `metab` atomically
-replaces the installed skill so it stays matched to your installed CLI release.
-Pass `--claude` if your agent harness also discovers skills under
-`~/.claude/skills/metabrowser` or `.claude/skills/metabrowser`.
+replaces an unmodified managed copy so it stays matched to your installed CLI release
+(pass `--claude` if your agent harness also discovers skills under
+`~/.claude/skills/metabrowser` or `.claude/skills/metabrowser`, and always run
+`--project` commands from the repository root so install and uninstall target the same
+path).
 
 Useful skill commands:
 
@@ -529,7 +535,7 @@ Useful skill commands:
 metab skill status                # Check installed paths and whether they match this metab release
 metab skill show                  # Print the bundled SKILL.md to stdout
 metab skill uninstall --global    # Remove the global skill directory
-metab skill uninstall --project   # Remove the project-local skill directory
+metab skill uninstall --project   # Run from the repository root to remove the project skill directory
 ```
 
 `metab doctor` also checks whether any installed `metabrowser` skill copy is behind your
@@ -582,13 +588,14 @@ performs it is still installed:
    defaults delete io.github.jlevy.metabrowser
    ```
 
-3. **Remove the Agent Skill (if installed):** While `metab` is still installed, remove
-   any managed global or project skill copies (add `--claude` if you installed the
-   Claude Code companion link):
+3. **Remove the Agent Skill (if installed):** While `metab` is still installed (0.22.0
+   or later), remove any managed global or project skill copies (add `--claude` if you
+   installed the Claude Code companion link, and run `--project` from the repository
+   root):
 
    ```shell
    metab skill uninstall --global
-   # or inside a repository:
+   # or from the repository root:
    metab skill uninstall --project
    ```
 

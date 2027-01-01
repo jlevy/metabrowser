@@ -493,12 +493,12 @@ Invisible characters are shown safely.
   **Open Built-in Plugins Folder** opens its installed plugin directory in Metabrowser.
 - **Check Setup:** the [setup report](#checking-the-setup), matching **Help > Check
   Setup…**.
-- **Updates:** the same view opened by **Metabrowser > Check for Updates…**, right below
-  **Settings…** (`⌘,`) in the app menu.
-  Opening **Updates** directly uses the cached `metab updates --json` result when
-  available; choosing **Check for Updates…** or clicking **Check Again** runs a fresh
-  `metab updates --json --refresh` check against the latest releases and this app’s
-  recommended CLI minimum.
+- **Updates:** *(macOS app release paired with `metab` 0.22.0 or later)* the same view
+  opened by **Metabrowser > Check for Updates…**, right below **Settings…** (`⌘,`) in
+  the app menu. Opening **Updates** directly uses the cached `metab updates --json`
+  result when available; choosing **Check for Updates…** or clicking **Check Again**
+  runs a fresh `metab updates --json --refresh` check against the latest releases and
+  this app’s recommended CLI minimum.
   Native app updates appear first with an **Open metabrowser.dev** button and plain
   quit-and-replace steps, and CLI updates link directly to **Open CLI Setup**.
 
@@ -599,13 +599,14 @@ The app moves nothing itself.
 ## Updating and Uninstalling
 
 - **Updating `Metabrowser.app`:** Choose **Metabrowser > Check for Updates…** (or run
-  `metab updates`) to check for newer releases.
-  Download the latest signed disk image from [metabrowser.dev](https://metabrowser.dev)
-  or [GitHub Releases](https://github.com/jlevy/metabrowser/releases), **quit
-  Metabrowser (`⌘Q`) first**, drag **Metabrowser.app** to **Applications** and choose
-  **Replace**, then reopen it.
-  Signed upgrades preserve your settings, saved session, and folder permissions.
-  See [Update the macOS App](guide-installation.md#update-the-macos-app).
+  `metab updates` with `metab` 0.22.0 or later, or check
+  [GitHub Releases](https://github.com/jlevy/metabrowser/releases) directly) to check
+  for newer releases. Download the latest signed disk image from
+  [metabrowser.dev](https://metabrowser.dev) or
+  [GitHub Releases](https://github.com/jlevy/metabrowser/releases), **quit Metabrowser
+  (`⌘Q`) first**, drag **Metabrowser.app** to **Applications** and choose **Replace**,
+  then reopen it. Signed upgrades preserve your settings, saved session, and folder
+  permissions. See [Update the macOS App](guide-installation.md#update-the-macos-app).
 - **Uninstalling:** If you want to remove saved GitHub popover website data, run
   **Metabrowser > Clear Website Data…** while the app is still open, then quit
   Metabrowser (`⌘Q`), move `/Applications/Metabrowser.app` to the Trash, and follow the

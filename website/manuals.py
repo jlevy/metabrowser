@@ -63,7 +63,7 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "Design and Concepts",
         (
             ("Concepts", "docs/concepts.html"),
-            ("System Design and Principles", "docs/design.html"),
+            ("System Design Principles", "docs/design.html"),
         ),
     ),
     (

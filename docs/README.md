@@ -11,7 +11,7 @@
 - [Working With Agents](guide-working-with-agents.md) covers installing the Agent Skill,
   asking an agent to show a file, log, or pull request, CLI data parity, and
   agent-authored guided reviews.
-- [System Design and Principles](metabrowser-system-design.md) explains why Metabrowser
+- [System Design Principles](metabrowser-system-design.md) explains why Metabrowser
   exists, where it fits alongside editors and agent apps, its local-first architecture,
   and the principles behind its reading and review model.
 
@@ -47,7 +47,7 @@ agents to these manuals via `metab docs`. Start with
 
 ## Product and System Design
 
-- [System Design and Principles](metabrowser-system-design.md) covers motivation, where
+- [System Design Principles](metabrowser-system-design.md) covers motivation, where
   Metabrowser fits, system boundaries, and core design principles.
 - [Metabrowser Concepts](metabrowser-concepts.md) explains the vocabulary of roots,
   sources, addresses, models, and views.

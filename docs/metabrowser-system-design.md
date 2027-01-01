@@ -1,4 +1,4 @@
-# Metabrowser System Design and Principles
+# Metabrowser System Design Principles
 
 ## Motivation
 
