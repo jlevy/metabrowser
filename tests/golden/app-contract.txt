@@ -924,6 +924,31 @@ exit: 0
       "remedy": null
     },
     {
+      "id": "cache_filesystem",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    },
+    {
       "id": "fonts",
       "title": "<text>",
       "state": "ok",
@@ -1214,6 +1239,31 @@ exit: 0
       "state": "ok",
       "summary": "<text>",
       "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
+        {
+          "name": "<text>",
+          "value": "<text>"
+        }
+      ],
+      "remedy": null
+    },
+    {
+      "id": "cache_filesystem",
+      "title": "<text>",
+      "state": "ok",
+      "summary": "<text>",
+      "details": [
+        {
+          "name": "<text>",
+          "value": "<text>"
+        },
         {
           "name": "<text>",
           "value": "<text>"
@@ -1540,6 +1590,14 @@ exit: 1
         "command": null,
         "url": null
       }
+    },
+    {
+      "id": "cache_filesystem",
+      "title": "<text>",
+      "state": "warning",
+      "summary": "<text>",
+      "details": [],
+      "remedy": null
     },
     {
       "id": "fonts",

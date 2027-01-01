@@ -65,10 +65,13 @@ On a GitHub repository, switch to **Pulls** and open a pull request, or open its
 directly. Use **Conversation** for the discussion, **Changes** for the diff, and
 **Checks** for GitHub’s results.
 **Docs** gives changed documents a reading view.
-When the author supplies a **Guided Review**, start there and follow its links to the
-relevant files.
+When the author or an agent supplies a **Guided Review** (`R`), the pull request opens
+directly on it: follow its ordered steps to read narrative notes paired with real diff
+excerpts, rendered documents, and links to **Changes**
+([Guided Pull Requests](spec-guided-pull-requests.md)).
 
-For a stack, choose **Stack Overview** to read the combined change.
+For a stack, choose **Stack Overview** to read the combined change (or the stack’s own
+**Guided Review**, when one is present).
 Open a member to see that pull request’s own comparison and discussion.
 The [GitHub plugin reference](reference-plugin-github.md#stack-comparisons) explains
 what the overview includes when a lower branch has advanced.

@@ -26,6 +26,9 @@ changes nothing.
                created, and is apart from the configuration; an override the
                app's servers do not get, or free space below
                the reserve a first clone leaves free, is a warning
+``cache_filesystem``  The cache directory's backing mount, filesystem type, and    problem
+               SQLite WAL safety; an auto-relocated default cache is a warning,
+               and an explicit or un-relocatable non-local cache is a problem
 ``fonts``      Curated cached fontsets (``kpress``, ``public``, ``hanken``, ``hyperlegible``, ``noto``, ``plex``)   warning
                fontset YAML under ``fonts/installed/``; browsing falls back to
                system fonts when uncached or offline
@@ -628,14 +631,19 @@ def _servers_directory(
     app's own, which its servers read too.
     """
 
-    from metabrowser.home import StorageDirectoryError, application_cache, configuration_directory
+    from metabrowser.cache.mount_locality import resolve_cache_location
+    from metabrowser.home import StorageDirectoryError, configuration_directory
 
     if source == "default" or app_path is None:
         return None
     dropped = STORAGE_OVERRIDES if from_app else STORAGE_OVERRIDES | LAUNCH_STORAGE_OVERRIDES
     environ = {name: value for name, value in os.environ.items() if name not in dropped}
     try:
-        theirs = application_cache(environ) if cache else configuration_directory(environ)
+        theirs = (
+            resolve_cache_location(environ, emit_warning=False).active.path
+            if cache
+            else configuration_directory(environ)
+        )
     except StorageDirectoryError:
         return None
     return None if theirs == directory else _shown(theirs)
@@ -896,10 +904,10 @@ def cache_check(*, app_path: str | None = None) -> Check:
 
     from metabrowser.cache.compatibility import versioned_store
     from metabrowser.cache.layout import FutureLayoutFormatError, LayoutError, check_layout_format
+    from metabrowser.cache.mount_locality import resolve_cache_location
     from metabrowser.home import (
         PrivateStorageError,
         StorageDirectoryError,
-        application_cache,
         private_directory_is_writable,
         validate_private_home,
         validate_storage_separation,
@@ -908,7 +916,8 @@ def cache_check(*, app_path: str | None = None) -> Check:
     heading = "Cache"
     source = _directory_source("METABROWSER_CACHE_DIR", "XDG_CACHE_HOME")
     try:
-        directory = application_cache()
+        resolved = resolve_cache_location(emit_warning=False)
+        directory = resolved.active.path
         validate_storage_separation(directory)
     except StorageDirectoryError as exc:
         return Check(
@@ -919,7 +928,11 @@ def cache_check(*, app_path: str | None = None) -> Check:
             (("source", source),),
             _directory_remedy("METABROWSER_CACHE_DIR", source),
         )
-    details: list[tuple[str, str]] = [("directory", _shown(directory)), ("source", source)]
+    reported_source = f"auto-relocated ({source})" if resolved.relocated else source
+    details: list[tuple[str, str]] = [
+        ("directory", _shown(directory)),
+        ("source", reported_source),
+    ]
     free = volume_free_bytes(directory)
     if free is not None:
         details.append(("free space", size_text(free)))
@@ -937,7 +950,9 @@ def cache_check(*, app_path: str | None = None) -> Check:
         return _cache_space(
             _overridden(
                 Check("cache", heading, "ok", summary, tuple(details)),
-                _servers_directory(directory, source, app_path, cache=True),
+                None
+                if resolved.relocated
+                else _servers_directory(directory, source, app_path, cache=True),
             ),
             free,
         )
@@ -1035,9 +1050,107 @@ def cache_check(*, app_path: str | None = None) -> Check:
     return _cache_space(
         _overridden(
             Check("cache", heading, "ok", summary, tuple(details)),
-            _servers_directory(directory, source, app_path, cache=True),
+            None
+            if resolved.relocated
+            else _servers_directory(directory, source, app_path, cache=True),
         ),
         free,
+    )
+
+
+def cache_filesystem_check() -> Check:
+    """Backing mount, filesystem type, and SQLite WAL safety of the cache directory.
+
+    Completely read-only: never creates or modifies cache directories. Reports ``ok`` on
+    a local SQLite-WAL-safe filesystem, ``warning`` when a non-local default or
+    ``XDG_CACHE_HOME`` cache was auto-relocated to local storage (naming both original
+    and active directories with reconfiguration advice), and ``problem`` whenever the
+    active cache filesystem is unsupported or cannot be verified for SQLite WAL.
+    """
+
+    from metabrowser.cache.mount_locality import (
+        CACHE_FILESYSTEM_REMEDY,
+        RELOCATED_CACHE_REMEDY,
+        resolve_cache_location,
+    )
+    from metabrowser.home import StorageDirectoryError
+
+    heading = "Cache filesystem"
+    source = _directory_source("METABROWSER_CACHE_DIR", "XDG_CACHE_HOME")
+    try:
+        resolved = resolve_cache_location(emit_warning=False)
+    except StorageDirectoryError as exc:
+        return Check(
+            "cache_filesystem",
+            heading,
+            "warning",
+            f"the cache directory does not resolve: {exc}",
+        )
+
+    active = resolved.active
+    configured = resolved.configured
+    mount_text = _shown(active.mount_point) if active.mount_point is not None else "unknown"
+    fs_text = _shown(active.fs_type) if active.fs_type is not None else "unknown"
+
+    if active.sqlite_wal_safe and active.relocated_from is None:
+        return Check(
+            "cache_filesystem",
+            heading,
+            "ok",
+            "local filesystem supports SQLite WAL",
+            (
+                ("directory", _shown(active.resolved_path)),
+                ("mount point", mount_text),
+                ("filesystem", fs_text),
+                ("sqlite wal", f"safe ({active.classification})"),
+            ),
+        )
+
+    if active.sqlite_wal_safe and active.relocated_from is not None:
+        orig_fs = (
+            _shown(configured.fs_type)
+            if configured.fs_type is not None
+            else configured.classification
+        )
+        orig_mount = (
+            _shown(configured.mount_point) if configured.mount_point is not None else "unknown"
+        )
+        origin_label = "XDG_CACHE_HOME cache" if source == "XDG_CACHE_HOME" else "default cache"
+        return Check(
+            "cache_filesystem",
+            heading,
+            "warning",
+            f"{origin_label} on {orig_fs} auto-relocated to local storage",
+            (
+                ("original directory", _shown(active.relocated_from)),
+                ("original filesystem", f"{orig_fs} on {orig_mount}"),
+                ("active directory", _shown(active.resolved_path)),
+                ("mount point", mount_text),
+                ("filesystem", fs_text),
+                ("sqlite wal", f"safe after relocation ({active.classification})"),
+            ),
+            Remedy(active.remedy or RELOCATED_CACHE_REMEDY),
+        )
+
+    # Unsupported or unverifiable filesystem: always fail closed as problem so Doctor's
+    # exit status matches require_sqlite_wal_safe().
+    if active.fs_type is not None:
+        summary = f"cache filesystem ({fs_text}) does not support SQLite WAL"
+    else:
+        summary = "could not verify that the cache filesystem supports SQLite WAL"
+    return Check(
+        "cache_filesystem",
+        heading,
+        "problem",
+        summary,
+        (
+            ("directory", _shown(active.resolved_path)),
+            ("mount point", mount_text),
+            ("filesystem", fs_text),
+            ("sqlite wal", f"unsupported ({active.classification})"),
+            ("reason", _shown(active.reason)),
+        ),
+        Remedy(active.remedy or CACHE_FILESYSTEM_REMEDY),
     )
 
 
@@ -1057,12 +1170,13 @@ def fonts_check() -> Check:
     pull --all`` runs. Never opens a network connection.
     """
 
+    from metabrowser.cache.mount_locality import resolve_cache_location
     from metabrowser.fonts import FontsetRegistry, font_cache_root
-    from metabrowser.home import StorageDirectoryError, application_cache
+    from metabrowser.home import StorageDirectoryError
 
     heading = "Fonts"
     try:
-        cache_dir = application_cache()
+        cache_dir = resolve_cache_location(emit_warning=False).active.path
     except StorageDirectoryError as exc:
         return Check(
             "fonts",
@@ -1366,6 +1480,7 @@ def doctor_checks(
         git_check(),
         config,
         cache_check(app_path=app_path),
+        cache_filesystem_check(),
         fonts_check(),
         event_log_check(),
         *extra_checks,
@@ -1384,6 +1499,9 @@ __all__ = [
     "Check",
     "CheckState",
     "MetabInstallMethod",
+    "cache_check",
+    "cache_filesystem_check",
+    "config_check",
     "declares_this_project",
     "doctor_checks",
     "event_log_check",

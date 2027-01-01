@@ -2,12 +2,12 @@
 
 There are two ways to install Metabrowser:
 
-1. **On macOS (recommended) — [Native macOS App](#the-macos-app) + CLI:** Download
+1. **On macOS (recommended), [Native macOS App](#the-macos-app) and CLI:** Download
    `Metabrowser-0.3.1-arm64.dmg` (Apple silicon / `arm64` only; no Intel Mac build),
    drag **Metabrowser.app** to **Applications**, and open it.
    First launch walks you through installing `uv` and `metab`, giving you **both** the
    desktop app and the CLI.
-2. **On Linux, or CLI and web browser only — [Install uv](#install-uv) and
+2. **On Linux, or CLI and web browser only, [Install uv](#install-uv) and
    [Install `metab`](#install-metab):** Run `uv tool install metabrowser@latest` (or
    `uvx metabrowser@latest serve .`). On macOS you can add the native app later at any
    time.
@@ -180,8 +180,8 @@ Homebrew does neither: after `brew install uv` and `uv tool install`, run
 
 ## Install metab
 
-To install `metab` for everyday use—or update an existing uv tool install to the latest
-release—run:
+To install `metab` for everyday use, or update an existing uv tool install to the latest
+release, run:
 
 ```shell
 uv tool install metabrowser@latest
@@ -487,34 +487,85 @@ Without the extension, pull requests still open and show no stack labels.
 
 ## The Agent Skill
 
-The repository publishes a Metabrowser skill for coding agents:
+The repository ships one user-facing skill in the
+[Agent Skills](https://agentskills.io/specification) format at
+[`skills/metabrowser/`](../skills/metabrowser/). It is installed with the `skills` CLI
+rather than a `metab` subcommand:
 
 ```shell
 npx skills add jlevy/metabrowser --skill metabrowser
 ```
 
-That shorthand follows the repository’s default branch.
-For a matching version, run the installer against `./skills/metabrowser` in a checkout
-of the CLI’s release tag.
-For example, from a checkout of `v0.19.0` run
-`npx skills add ./skills/metabrowser --skill metabrowser`. Refresh the skill separately
-after upgrading the CLI. If the agent still uses `--present` or `--doctor` with 0.19.0
-or later, check which skill copy it loaded.
-The current commands are `metab open` and `metab doctor`. Automation should pin the
-installer version and a source tag, reviewed under the
+That shorthand follows the repository’s default branch (`main`). For a version matching
+a specific CLI release, run the installer against `./skills/metabrowser` in a checkout
+of that release tag:
+
+```shell
+npx skills add ./skills/metabrowser --skill metabrowser
+```
+
+Refresh the skill separately after upgrading the CLI. If an agent still tries legacy
+flat flags such as `--present` or `--doctor` with 0.19.0 or later, check which skill
+copy it loaded; the current commands are `metab open` and `metab doctor`. Automation
+should pin the installer version and a source tag, reviewed under the
 [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md) like any other dependency.
 
-The skill installs no Metabrowser: it runs a local `metab` when there is one and
-otherwise `uvx metabrowser@latest`. It carries no version pin, so it does not go stale
-between releases. Enforce the release cool-off in uv configuration instead, wherever the
-agent runs: set `exclude-newer` in the uv configuration of the agent’s environment, or
-`UV_EXCLUDE_NEWER` in that environment, as the
+### What Installing the Skill Does
+
+Running `npx skills add` prompts you to choose project-local or user-global scope and
+select which installed coding agents to configure (such as Claude Code, Codex, and other
+tools that support the Agent Skills specification).
+The installer copies two files from `skills/metabrowser/` into the selected agent’s
+skill discovery directory (for example, `.agents/skills/metabrowser/` in a project or
+`~/.agents/skills/metabrowser/` globally, plus any agent-specific links such as
+`.claude/skills/`):
+
+- `SKILL.md`: YAML frontmatter (`name`, `description`, `compatibility`) used for
+  automatic skill discovery, plus invocation and task-routing instructions.
+- `agents/openai.yaml`: display metadata (`display_name`, `short_description`, and
+  `default_prompt` using `$metabrowser`) for Codex and compatible clients.
+
+You can also install the skill without `npx` by copying `skills/metabrowser/` directly
+into your agent’s skills folder.
+
+Installing the skill does **not** install Metabrowser itself.
+At runtime, the skill prefers a local `metab` on `PATH` (faster and works offline) and
+falls back to `uvx metabrowser@latest`. It carries no pinned version so installed copies
+do not go stale between releases.
+Enforce the release cool-off in uv configuration instead, wherever the agent runs: set
+`exclude-newer` in the agent environment’s `uv.toml`, or set `UV_EXCLUDE_NEWER`, as the
 [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md) requires.
-The skill is tested against the `metab` of its own commit, so a skill installed from a
-release tag matches that release, and the skill on `main` can name a flag or route that
-no release has yet; it then needs the `metab` of a source checkout, as
-[Install metab](#install-metab) describes for the code on `main`.
-[Working with agents](guide-working-with-agents.md) describes what the skill does.
+The skill is tested against the `metab` of its own commit: a skill installed from a
+release tag matches that release, whereas the skill on `main` can name a flag or route
+that no release has yet (which then needs a source checkout’s `.venv/bin/metab`, as
+[Install metab](#install-metab) describes).
+
+### What the Skill Supports
+
+Rather than duplicating CLI documentation in the skill file, `SKILL.md` acts as a router
+to `metab --help` and the offline manuals bundled with your installed CLI
+(`metab docs <topic>`). With the skill loaded, a coding agent can:
+
+- **Present pages in the Mac app or a browser:** open local folders, local files, and
+  GitHub URLs (repositories, pull requests, issues, commits, or files and folders at a
+  ref) with `metab open`, serve addresses that `metab open` cannot name (headings, local
+  commits, single PR files, stack pages) with `metab serve --no-open`, and guide remote
+  SSH tunnels with `metab remote`.
+- **Inspect workspaces and structured data with CLI parity:** query any server route
+  in-process (`metab api`), inspect rendered models (`metab show`), walk directory
+  inventories (`metab walk`), compute diffs and patches (`metab diff`), and read live or
+  finished agent JSONL session logs.
+- **Read GitHub pull requests and native stacks:** fetch or read cached PR metadata,
+  diffs, hunks, checks, and combined stack comparisons.
+- **Author and refresh Guided Reviews:** write, publish, verify, and update
+  `guided-review` blocks for single pull requests and `stack-review` blocks for whole
+  stacks whenever opening or updating PRs.
+- **Diagnose setup, plugins, and disk usage:** run `metab doctor`, inspect plugins with
+  `metab plugins`, and audit or clean the repository cache with `metab cache`.
+
+See [Working With Agents](guide-working-with-agents.md) for usage examples and sandbox
+configuration, and [Agent Workflows](agent-workflows.md) for the routing manual the
+skill uses.
 
 ## Uninstall
 

@@ -346,10 +346,10 @@ def test_qualified_softschema_scans_survive_pin_switches_and_detached_worktree(
         release = asyncio.Event()
         original_scan = pinned_index.scan_pinned_collection
 
-        async def gated_scan(scan_root: object) -> object:
+        async def gated_scan(scan_root: object, *args: object, **kwargs: object) -> object:
             entered.set()
             await release.wait()
-            return await original_scan(scan_root)  # type: ignore[arg-type]
+            return await original_scan(scan_root, *args, **kwargs)  # type: ignore[arg-type]
 
         monkeypatch.setattr(pinned_index, "scan_pinned_collection", gated_scan)
         attach_subject(AttachedFilesystemSubject(root))
@@ -377,13 +377,13 @@ def test_qualified_softschema_scans_survive_pin_switches_and_detached_worktree(
         pin_release = asyncio.Event()
         first_call = True
 
-        async def pin_gated_scan(scan_root: object) -> object:
+        async def pin_gated_scan(scan_root: object, *args: object, **kwargs: object) -> object:
             nonlocal first_call
             if first_call:
                 first_call = False
                 pin_entered.set()
                 await pin_release.wait()
-            return await original_scan(scan_root)  # type: ignore[arg-type]
+            return await original_scan(scan_root, *args, **kwargs)  # type: ignore[arg-type]
 
         monkeypatch.setattr(pinned_index, "scan_pinned_collection", pin_gated_scan)
         async with checkout.open_tree_source(TreeSource("branch", "branch-a")) as pin_subj:
@@ -411,10 +411,10 @@ def test_qualified_softschema_scans_survive_pin_switches_and_detached_worktree(
         scope_entered = asyncio.Event()
         scope_never = asyncio.Event()
 
-        async def scope_gated_scan(scan_root: object) -> object:
+        async def scope_gated_scan(scan_root: object, *args: object, **kwargs: object) -> object:
             scope_entered.set()
             await scope_never.wait()
-            return await original_scan(scan_root)  # type: ignore[arg-type]
+            return await original_scan(scan_root, *args, **kwargs)  # type: ignore[arg-type]
 
         monkeypatch.setattr(pinned_index, "scan_pinned_collection", scope_gated_scan)
         with cache_use_scope():

@@ -536,9 +536,9 @@ function stepScaleActivityBars(api) {
     [1, 0, 2, 0, 0, 0],
     [50, 0, 0, 0, 4_000_000, 0],
   ];
-  const headerBars = api.scaleActivityBars(sample, 12);
+  const headerBars = api.scaleActivityBars(sample, 8);
   const wideBars = api.scaleActivityBars(sample, 24);
-  assert.equal(headerBars.length, 12);
+  assert.equal(headerBars.length, 8);
   assert.equal(wideBars.length, 24);
   assert.equal(headerBars[0].height, 0);
   assert.equal(headerBars[0].kind, "idle");
@@ -1259,9 +1259,9 @@ async function stepMountedControl() {
             connectivity: { state: "offline", manual_offline: true, recovery_epoch: 2 },
             subsystems: [],
             activity: {
-              bucket_s: 5,
+              bucket_s: 10,
               rate_window_s: 10,
-              window_s: 120,
+              window_s: 240,
               in_flight: { api: 0, git_sync: 0, local: 0, names: [] },
               buckets: [[0, 0, 0, 2 + healthTick, 0, 4096]],
             },
@@ -1282,9 +1282,9 @@ async function stepMountedControl() {
           connectivity: { state: "degraded", manual_offline: false, recovery_epoch: 1 },
           subsystems: [{ id: "mirror", level: "degraded", summary: "Origin fetch timed out." }],
           activity: {
-            bucket_s: 5,
+            bucket_s: 10,
             rate_window_s: 10,
-            window_s: 120,
+            window_s: 240,
             in_flight: { api: 1, git_sync: 1, local: 2, names: ["gh api", "git fetch"] },
             buckets: [
               [0, 0, 0, 1, 512, 0],
@@ -2426,9 +2426,9 @@ async function stepSseHealthUpdateAndIdle304() {
         connectivity: { state: "online", manual_offline: false, recovery_epoch: 0 },
         subsystems: [],
         activity: {
-          bucket_s: 5,
+          bucket_s: 10,
           rate_window_s: 10,
-          window_s: 120,
+          window_s: 240,
           in_flight: { api: 0, git_sync: 0, local: 0, names: [] },
           buckets: Array.from({ length: 24 }, () => [0, 0, 0, 0, 0, 0]),
         },
@@ -2504,9 +2504,9 @@ async function stepSseHealthUpdateAndIdle304() {
               { id: "watcher", level: "online", summary: "Watching folder for changes." },
             ],
             activity: {
-              bucket_s: 5,
+              bucket_s: 10,
               rate_window_s: 10,
-              window_s: 120,
+              window_s: 240,
               in_flight: { api: 0, git_sync: 0, local: 0, names: [] },
               buckets: [[0, 0, 0, 3, 256, 1024]],
             },
@@ -2539,9 +2539,9 @@ async function stepSseHealthUpdateAndIdle304() {
                   { id: "watcher", level: "online", summary: "Watching folder for changes." },
                 ],
                 activity: {
-                  bucket_s: 5,
+                  bucket_s: 10,
                   rate_window_s: 10,
-                  window_s: 120,
+                  window_s: 240,
                   in_flight: { api: 0, git_sync: 0, local: 0, names: [] },
                   buckets: [[0, 0, 1, 3, 256, 1024]],
                 },
@@ -2647,9 +2647,9 @@ async function stepFullOverlayTabRaceAndKeys() {
         connectivity: { state: "online", manual_offline: false, recovery_epoch: 0 },
         subsystems: [],
         activity: {
-          bucket_s: 5,
+          bucket_s: 10,
           rate_window_s: 10,
-          window_s: 120,
+          window_s: 240,
           buckets: [[0, 0, 0, 0, 0, 0]],
         },
         event_log: { state: "recording", summary: "Recording." },

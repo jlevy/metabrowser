@@ -848,8 +848,9 @@
      a broad container such as .tree-pane. */
   --toggle-user-select: none;
 
-  /* Content spacing: the main view's gutter and its block pad, here a narrow window's,
-     which wider windows step up (the rules after this block). */
+  /* Content spacing: baseline outer gutter and block pad for non-pane scopes
+     (:root, overlays, print). Inside `.preview-frame`, `.preview-frame > *`
+     scales both tokens continuously with the pane's inline size. */
   --content-padding-x: 24px;
   --content-padding-y: 16px;
   /* Wide data/dashboard views (Pulse, Activity, Contributors, Treemap): wider than
@@ -866,12 +867,14 @@
   --embedded-document-padding-top: 8px;
   /* The navigation column has one left inset, and everything in it
      lines up on that edge: the served path, the Files tab, the filter
-     chips, the tally row, and every tree row. 12px is the tree row's own
-     content inset (10px padding + the 2px selection bar), so the chrome
-     above aligns to the content rather than the content having to move.
-     Controls with internal padding cancel it — see .nav-tab-bar below — so
-     their *text* lands on the inset; bordered controls like chips
-     align their border instead, since that is their visual edge. */
+     chips, the tally row, and every tree row. 12px is the `:root` baseline
+     (the default 300px column's 10px row padding + 2px selection bar, and the
+     fixed inset for preview-pane readers such as `.page-reading-column` and
+     toolbars). Inside `.tree-pane`, `.tree-pane > *` scales it continuously
+     with the navigation column's inline size (8px..20px, hitting 12px at
+     300px). Controls with internal padding cancel it — see .nav-tab-bar below
+     — so their *text* lands on the inset; bordered controls like chips align
+     their border instead, since that is their visual edge. */
   --pane-header-padding-x: 12px;
   --pane-header-padding-y: 8px;
   /* The height of the top bar's rows, border included: the navigation column's path
@@ -960,12 +963,13 @@
 
   /* Selection highlight — the "current item" indicator shared by the
      file-tree nav and the embedded KPress document TOC, so both read the
-     same. Both derive from the one accent (--link, which is also mapped to
-     KPress's public --kpress-doc-link token), so the colors are provably identical:
-     --highlight-bg matches KPress's --color-bg-selected (a 10% accent tint)
-     and --highlight-bar matches its TOC indicator (--kpress-doc-link).
-     Defined once here; they track --link automatically per theme. Set
-     --highlight-bar to transparent to drop the left bar. */
+     same. Both derive from the one accent (--link): the KPress color bridge
+     below maps KPress's public --kpress-doc-link, --kpress-doc-accent,
+     --kpress-doc-surface-hover, and --kpress-doc-surface-selected tokens
+     directly to --link, --hover-bg, and --highlight-bg so active fills,
+     left indicator bars, and hover washes match pixel-for-pixel across both
+     themes. Defined once here; they track --link automatically per theme.
+     Set --highlight-bar to transparent to drop the left bar. */
   --highlight-bg: color-mix(in srgb, var(--link) 10%, transparent);
   --highlight-bar: var(--link);
   --modal-scrim: color-mix(in srgb, var(--text) 28%, transparent);
@@ -1036,19 +1040,21 @@
   --filter-active-border: oklch(73.7% 0.1 154.1);
 
   /* Scrollbar — shared geometry consumed by every scroll container in the
-     app via the global rules below. The transparent border with
-     `background-clip: content-box` creates visual inset inside the track so
-     the visible pill thumb reads narrower than the clickable track footprint
-     (7 px track − 2 × 2 px border = 3 px pill thumb by default; 10 px track
-     − 2 × 2 px border = 6 px pill thumb on the main `.preview-pane` scroller
-     via `--scrollbar-width-main`, `mb-dcbb`) and blends into any surface
-     without per-container background overrides. */
+     app via the global rules below. Every scrollable surface reserves one
+     12 px transparent native track (--scrollbar-width) whose resting pill
+     thumb (--scrollbar-thumb-rest-width, 3 px) hugs the outer edge with a
+     2 px outer border and 7 px transparent inner border. Hovering within the
+     12 px track (or its 6 px inward approach zone) smoothly animates
+     --sb-v-open / --sb-h-open from 0 to 1 (via static/scrollbar-hover.js),
+     expanding the pill inward to 8 px (2 px borders all around) and
+     collapsing smoothly back to 3 px on mouse-away with zero layout shift
+     (ΔclientWidth = 0). */
   --scrollbar-thumb: oklch(80.5% 0 89.9);
   --scrollbar-thumb-hover: oklch(72.4% 0 89.9);
   --scrollbar-thumb-border: transparent;
-  --scrollbar-width: 7px;
-  --scrollbar-width-main: 10px;
+  --scrollbar-width: 12px;
   --scrollbar-thumb-border-width: 2px;
+  --scrollbar-thumb-rest-width: 3px;
   --scrollbar-thumb-radius: var(--radius-pill);
 
   /* Skeleton cells — rendered when the inventory provider
@@ -1661,36 +1667,99 @@
   --git-ref-bg: oklch(95% 0.005 240);
 }
 
-/* The main view's gutter and block pad step up with the window, so a wide window's page is
-   not cramped against the navigation and the window's edge, and a narrow one keeps the
-   tight 24 px. Measured 2026-11-22 in Chrome 152 before these steps: the gutter was 24 px
-   at every window, 1.9% of a 1280 px window and 0.9% of a 2560 px one. Each step holds it
-   near 2% on the 8 px grid, 32 px at 1440 (2.2%), 40 at 1920 (2.1%), and 48 at 2560
-   (1.9%), and the block pad two thirds of it, rounded down to 4 px.
+/* Responsive outer gutters, registered as lengths so `cqi` resolves once on the
+   direct children of `.preview-frame` and `.tree-pane` and inherits downward in
+   resolved pixels into nested `inline-size` containers (`.folder-overview-host`,
+   `.diff-markdown`, `.github-pull`, `.event-log-body`) without re-evaluating
+   against inner container widths.
 
-   The window, not the main view, decides, so hiding or showing the navigation pane, which
-   changes the main view's width, never moves the gutter mid-toggle; the chevron
-   (`.nav-collapse-toggle`) stays centered in it. Every token made from these follows, as
-   the view header's top pad does. */
-@media (min-width: 1440px) {
-  :root {
-    --content-padding-x: 32px;
-    --content-padding-y: 20px;
-  }
+   - Main view (`.preview-frame > *`): two-slope continuous piecewise-linear ramp
+     `clamp(16px, max(2.5cqi + 3px, 8cqi - 60px), 96px)` for `--content-padding-x`
+     and `clamp(12px, calc(2cqi - 4px), 32px)` for `--content-padding-y`.
+     The knee sits at `1145.5 px` (`31.6 px`), where KPress's docked-TOC reading
+     unit (`--doc-measure` + `2 * 2.5rem` card inset + `18rem` companion rail =
+     `1075.5 px`) first fits inside `#preview-pane` without pinching prose:
+     below `1145.5 px` the gutter rises gently (`16 px <= 520 px`, `23 px` at
+     `800 px`, `32 px` at `1150 px`) so content keeps its full measure; above
+     `1145.5 px` surplus pane width opens smoothly (`44 px` at `1300 px`,
+     `69.6 px` at `1620 px`, `96 px` cap `>= 1950 px`). `--content-padding-y`
+     scales from `12 px` (`<= 800 px`) to `32 px` (`>= 1800 px`).
+     `--view-header-padding-top` is re-bound on `.preview-frame > *` so view
+     headers track the pane's block pad rather than `:root`'s 16 px fallback.
+   - Navigation column (`.tree-pane > *`): integer-snapped continuous ramp
+     `clamp(8px, round(nearest, 4cqi, 1px), 20px)` for `--pane-header-padding-x`
+     (8 px <= 200 px, staying >= `--tab-compact-padding-x` 6 px; exact 12 px at
+     the default 300 px column despite its 1 px border; 20 px cap >= 500 px).
+     Integer snapping eliminates subpixel LayoutUnit drift on tree/stack rows
+     and cuts resize churn. `:root` keeps 12 px so main-pane readers
+     (`.page-reading-column`, `.diff-toolbar`, HTML/PDF bars) are unaffected.
+   - `--content-padding-x-shown` (`inherits: false`): evaluated solely on
+     `#preview-pane` while `[data-nav-collapsed]` is active so `nav-collapse.js`
+     knows the exact shown gutter to glide toward on Show without duplicating
+     the CSS ramp in JavaScript or inheriting into the document tree. */
+@property --content-padding-x {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 24px;
 }
 
-@media (min-width: 1920px) {
-  :root {
-    --content-padding-x: 40px;
-    --content-padding-y: 24px;
-  }
+@property --content-padding-y {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 16px;
 }
 
-@media (min-width: 2560px) {
-  :root {
-    --content-padding-x: 48px;
-    --content-padding-y: 32px;
-  }
+@property --pane-header-padding-x {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 12px;
+}
+
+@property --content-padding-x-shown {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 24px;
+}
+
+.preview-frame > * {
+  --content-padding-x: clamp(16px, max(2.5cqi + 3px, 8cqi - 60px), 96px);
+  --content-padding-y: clamp(12px, calc(2cqi - 4px), 32px);
+  --view-header-padding-top: var(--content-padding-y);
+}
+
+.container[data-nav-collapsed] > .preview-frame > .preview-pane {
+  --content-padding-x-shown: clamp(
+    16px,
+    max(
+      0.025 *
+      (100cqi - var(--nav-pane-restore-width, var(--tree-pane-width))) +
+      3px,
+      0.08 *
+      (100cqi - var(--nav-pane-restore-width, var(--tree-pane-width))) -
+      60px
+    ),
+    96px
+  );
+}
+
+.tree-pane > * {
+  --pane-header-padding-x: clamp(8px, round(nearest, 4cqi, 1px), 20px);
+}
+
+/* Leaf-subtree style firewall: stop registered-length custom property invalidation
+   from propagating into dense token, cell, or row subtrees during pane-width drags.
+   Measured 2026-12-31 in Headless Chrome 159 on 28,000 syntax spans: cuts per-frame
+   RecalcStyle from 12.33 ms to 2.01 ms (6.1× faster), keeping continuous resize
+   smooth. None of these subtrees consume `--content-padding-*` internally. */
+pre.code-block > code,
+.kpress-code > code,
+.diff-hunk,
+.table-scroll,
+.tree-viewport,
+.event-log-table {
+  --content-padding-x: 24px;
+  --content-padding-y: 16px;
+  --view-header-padding-top: 16px;
 }
 
 [data-theme="dark"] {
@@ -1980,13 +2049,30 @@ body.standalone-page {
 }
 /* standalone:end */
 
-/* Global scrollbars — every scroll container in the app inherits the same
-   slim geometry. Chromium 121+ (Blink) and WebKit ignore `::-webkit-scrollbar`
-   whenever `scrollbar-width` is non-`auto` (reverting to an 11 px bar in
-   Chrome and 13 px in macOS WKWebView), so the standard properties are gated
-   to engines without `::-webkit-scrollbar` (Firefox). Transparent tracks and
-   a `content-box`-clipped transparent border let every scroll surface blend
-   into its own background by construction. */
+/* Global scrollbars — every scroll container in the app inherits one unified
+   12 px transparent native track (--scrollbar-width). Chromium 121+ (Blink)
+   and WebKit ignore `::-webkit-scrollbar` whenever `scrollbar-width` is
+   non-`auto` (reverting to an 11 px bar in Chrome and 13 px in macOS
+   WKWebView), so the standard properties are gated to engines without
+   `::-webkit-scrollbar` (Firefox).
+   At rest the visible pill reads as a very narrow 3 px strip hugging the
+   outer edge; hovering within the 12 px track (or its 6 px inward approach
+   zone) animates the registered @property --sb-v-open / --sb-h-open (0 -> 1)
+   on the scroll container via WAAPI (static/scrollbar-hover.js), smoothly
+   expanding the pill inward to 8 px without changing scrollbar track width or
+   triggering layout. The direct-child firewall stops inheritance at depth 1
+   so nested scrollers stay isolated and style recalc stays sub-millisecond on
+   large Diff DOMs. */
+@property --sb-v-open {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+@property --sb-h-open {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
 @supports not selector(::-webkit-scrollbar) {
   * {
     scrollbar-width: thin;
@@ -1998,12 +2084,11 @@ body.standalone-page {
   height: var(--scrollbar-width);
   background: transparent;
 }
-/* Main content pane keeps the previous comfortable narrow scrollbar (`--scrollbar-width-main`)
-   without overriding `--scrollbar-width`, so nested inserts inside `.preview-pane` inherit
-   the slim default (`mb-dcbb`). */
-.preview-pane::-webkit-scrollbar {
-  width: var(--scrollbar-width-main);
-  height: var(--scrollbar-width-main);
+[data-sb-v] > * {
+  --sb-v-open: 0;
+}
+[data-sb-h] > * {
+  --sb-h-open: 0;
 }
 *::-webkit-scrollbar-track {
   background: transparent;
@@ -2011,13 +2096,42 @@ body.standalone-page {
   box-shadow: none;
 }
 *::-webkit-scrollbar-thumb {
-  background-color: var(--scrollbar-thumb);
+  --sb-t: 0;
+  --sb-w-max: max(1px, calc(var(--scrollbar-width) - 2 * var(--scrollbar-thumb-border-width)));
+  --sb-w-rest: min(var(--scrollbar-thumb-rest-width), var(--sb-w-max));
+  --sb-w: calc(var(--sb-w-rest) + (var(--sb-w-max) - var(--sb-w-rest)) * var(--sb-t));
+  --sb-r: calc(var(--sb-w) / 2);
+  --sb-inset: calc(var(--scrollbar-width) - var(--scrollbar-thumb-border-width) - var(--sb-w));
+  --sb-radius-in: calc(var(--scrollbar-width) - var(--scrollbar-thumb-border-width) - var(--sb-r));
+  --sb-radius-out: calc(var(--scrollbar-thumb-border-width) + var(--sb-r));
+  background-color: color-mix(
+    in oklab,
+    var(--scrollbar-thumb),
+    var(--scrollbar-thumb-hover) calc(var(--sb-t) * 100%)
+  );
   background-clip: content-box;
-  border: var(--scrollbar-thumb-border-width) solid var(--scrollbar-thumb-border);
-  border-radius: var(--scrollbar-thumb-radius);
+  border-style: solid;
+  border-color: var(--scrollbar-thumb-border);
 }
-*::-webkit-scrollbar-thumb:hover {
-  background-color: var(--scrollbar-thumb-hover);
+*::-webkit-scrollbar-thumb:vertical {
+  --sb-t: var(--sb-v-open, 0);
+  border-width: var(--scrollbar-thumb-border-width) var(--scrollbar-thumb-border-width)
+    var(--scrollbar-thumb-border-width) var(--sb-inset);
+  border-radius:
+    var(--sb-radius-in) var(--sb-radius-out) var(--sb-radius-out) var(--sb-radius-in) /
+    var(--sb-radius-out);
+}
+*::-webkit-scrollbar-thumb:horizontal {
+  --sb-t: var(--sb-h-open, 0);
+  border-width: var(--sb-inset) var(--scrollbar-thumb-border-width)
+    var(--scrollbar-thumb-border-width) var(--scrollbar-thumb-border-width);
+  border-radius:
+    var(--sb-radius-out) / var(--sb-radius-in) var(--sb-radius-in) var(--sb-radius-out)
+    var(--sb-radius-out);
+}
+/* Pre-load fallback before deferred static/scrollbar-hover.js attaches. */
+:root:not([data-sb-js]) *::-webkit-scrollbar-thumb:hover {
+  --sb-t: 1;
 }
 *::-webkit-scrollbar-corner {
   background: transparent;
@@ -2027,6 +2141,16 @@ body.standalone-page {
     --scrollbar-thumb: ButtonText;
     --scrollbar-thumb-hover: Highlight;
     --scrollbar-thumb-border: Canvas;
+  }
+  /* Explicit background-color override: Chromium rejects color-mix() over
+     system color keywords (ButtonText / Highlight) and paints 0 pixels. */
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb);
+  }
+  *::-webkit-scrollbar-thumb:hover,
+  [data-sb-v="open"]::-webkit-scrollbar-thumb:vertical,
+  [data-sb-h="open"]::-webkit-scrollbar-thumb:horizontal {
+    background-color: var(--scrollbar-thumb-hover);
   }
 }
 
@@ -2131,19 +2255,17 @@ body.standalone-page {
   height: 100%;
 }
 /* Tight 2 px spacing (`8 px` header gap minus `6 px`) within each nav header
-   control pair — `[name] [i] [gear]` on the left and `[refresh] [cloud status]`
+   control group — `[name] [meter+cloud]` on the left and `[i] [refresh] [gear]`
    pushed right — so narrow navigation columns keep room for the root title while
    visually separating the two groups by at least the header's 8 px gap. */
-.app-header > .root-details + .settings-toggle {
-  margin-left: -6px;
-}
-.app-header > .nav-refresh {
-  margin-left: auto;
-}
 .app-header > .nav-network-btn {
+  margin-inline-start: -1px;
+}
+.app-header > .root-details {
   margin-left: auto;
 }
-.app-header > .nav-refresh + .nav-network-btn {
+.app-header > .root-details + .nav-refresh,
+.app-header > .nav-refresh + .settings-toggle {
   margin-left: -6px;
 }
 .nav-refresh:not([data-refreshing]) > .nav-refresh-spinner,
@@ -2181,11 +2303,10 @@ body.standalone-page {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The root details menu sits beside Home (2 px from its hover border box) and
-   uses the shared menu rows. */
+/* The root details menu sits at the start of the right-aligned icon trio
+   (`[i] [refresh] [gear]`) and uses the shared menu rows. */
 .root-details {
   display: flex;
-  margin-inline-start: -1px;
   flex: none;
   color: var(--text);
   font-weight: var(--weight-normal);
@@ -2195,7 +2316,7 @@ body.standalone-page {
 /* Below 205 px (down to .tree-pane's 180 px minimum), tighten header inline
    padding, inter-group gap, and Home's inline pad so #header-home keeps room
    for its 14 px source-kind mark without clipping it or overlapping
-   #root-details. At >= 205 px the standard 12 px column inset holds. */
+   #nav-network-btn. At >= 205 px the standard column inset holds. */
 @container tab-host (width < 205px) {
   .app-header {
     padding-inline: 6px;
@@ -2206,11 +2327,11 @@ body.standalone-page {
     margin-inline: calc(-3px - var(--chrome-hover-border-width));
     gap: 4px;
   }
-  .app-header > .root-details {
+  .app-header > .nav-network-btn {
     margin-inline-start: 2px;
   }
-  .app-header > .root-details + .settings-toggle,
-  .app-header > .nav-refresh + .nav-network-btn {
+  .app-header > .root-details + .nav-refresh,
+  .app-header > .nav-refresh + .settings-toggle {
     margin-left: -2px;
   }
 }
@@ -3558,7 +3679,7 @@ html.theme-anim .menu {
      and never the lead, Shift. */
   flex-wrap: nowrap;
   gap: 6px;
-  padding: 6px 12px;
+  padding: 6px var(--pane-header-padding-x);
   border-top: 1px solid var(--border);
   background: var(--sidebar-bg);
   color: var(--muted);
@@ -3649,7 +3770,7 @@ html.theme-anim .menu {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 6px 12px;
+  padding: 6px var(--pane-header-padding-x);
   border-top: 1px solid var(--kbd-badge-border);
   background: var(--key-reveal-bg);
   color: var(--text);
@@ -3689,7 +3810,7 @@ html.theme-anim .menu {
   line-height: 1.2;
 }
 #index-progress {
-  padding: 6px 12px;
+  padding: 6px var(--pane-header-padding-x);
   border-top: 1px solid var(--border);
   background: var(--sidebar-bg);
 }
@@ -4052,7 +4173,7 @@ html.theme-anim .menu {
   align-items: center;
   gap: 4px 10px;
   min-height: 30px;
-  padding: 6px 12px;
+  padding: 6px var(--pane-header-padding-x);
   border-top: 1px solid var(--border);
   background: var(--sidebar-bg);
   color: var(--muted);
@@ -4081,30 +4202,41 @@ html.theme-anim .menu {
 /* ── Resize handle ───────────────────────────────────────────── */
 
 .resize-handle {
-  width: 4px;
-  margin-left: -4px;
+  width: 2px;
+  margin-left: -2px;
   cursor: col-resize;
   background: transparent;
   flex-shrink: 0;
   position: relative;
   z-index: var(--z-resize-handle);
+}
+/* Visual hover/drag bar centered across the pane divider (4 px wide) without
+   extending the base element's pointer box over #tree-content's scrollbar thumb
+   or the bottom-row collapse chevron (`.nav-collapse-toggle`). */
+.resize-handle::before {
+  content: "";
+  position: absolute;
+  inset: 0 -1px 0 -1px;
+  background: transparent;
+  pointer-events: none;
   transition: background var(--transition-fast);
 }
-/* The handle's reach, 4 px either side of the divider, stops above the shortcut strip's
-   row: on the row the main page's side is the chevron's (`.nav-collapse-toggle`), which
-   fills the gutter there, and the reach took a press on its first 4 px for a resize
-   (Chrome 152, 2026-11-19). The divider's own 4 px are the handle's on the row too. */
+/* The handle's grab reach starts at the divider (keeping #tree-content's
+   scrollbar thumb 100% unobstructed) and extends 6 px into the main frame's
+   empty left gutter for an 8 px total col-resize target. It stops above the
+   shortcut strip's row so `.nav-collapse-toggle` keeps every pixel of its
+   24 px target (Chrome 152, 2026-11-19). */
 .resize-handle::after {
   content: "";
   position: absolute;
   top: 0;
   bottom: calc(100% - (var(--nav-shortcut-row-top, 100% - var(--nav-shortcut-row-height))));
-  left: -4px;
-  right: -4px;
+  left: 0;
+  right: -6px;
   cursor: col-resize;
 }
-.resize-handle:hover,
-.resizing .resize-handle {
+.resize-handle:hover::before,
+.resizing .resize-handle::before {
   background: var(--link);
 }
 /* ── Hiding the navigation pane ──────────────────────────────── */
@@ -4143,7 +4275,7 @@ html.theme-anim .menu {
     (var(--nav-shortcut-row-height) - var(--icon-btn-size)) /
     2
   );
-  inset-inline-start: calc((var(--content-padding-x) - var(--icon-btn-size)) / 2);
+  inset-inline-start: clamp(0px, (var(--content-padding-x) - var(--icon-btn-size)) / 2, 12px);
   z-index: var(--z-resize-handle);
 }
 /* Its Shift badge is in the frame, over the button's inline end like every `beside`
@@ -4293,15 +4425,18 @@ html[data-prose-font="sans"] .kpress-prose h2,
   box-shadow: var(--shadow-pane-left);
   transform: translateZ(0);
   /* Opaque, so a hidden navigation pane under it does not show through. It is the page's
-     ground the reader sees, so it is in the theme crossfade above. */
+     ground the reader sees, so it is in the theme crossfade above. Named `preview-frame`
+     so direct children (`#preview-pane` and `#nav-collapse-toggle`) scale
+     `--content-padding-x` and `--content-padding-y` continuously with the frame's width. */
   background: var(--bg);
+  container: preview-frame / inline-size;
 }
 .preview-pane {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   /* A classic scrollbar: a file that overflows would otherwise be narrowed by
-     --scrollbar-width-main compared with one that does not, and every line would
+     --scrollbar-width compared with one that does not, and every line would
      rewrap on the switch. */
   scrollbar-gutter: stable;
   padding: 0;
@@ -4409,7 +4544,8 @@ html[data-prose-font="sans"] .kpress-prose h2,
   /* On the names' column: the row's inset, its slot, and its gap. */
   padding: 2px var(--pane-header-padding-x) 2px
     calc(
-      10px +
+      var(--pane-header-padding-x) -
+      2px +
       var(--tree-icon-slot) +
       var(--tree-icon-gap) +
       (var(--tree-depth, 1) - 1) *
@@ -4431,15 +4567,16 @@ html[data-prose-font="sans"] .kpress-prose h2,
   align-items: center;
   min-height: var(--ui-row-height);
   /* 2px transparent bar reserved on every row (coloured only when
-     selected) so selecting never shifts the row; the 10px + 2px keeps the
-     content's left inset at the original 12px.
+     selected) so selecting never shifts the row; subtracting 2px from
+     --pane-header-padding-x keeps the content's left inset locked to the
+     navigation column inset at every pane width.
      Depth is added to the padding, never to the box: the row spans the full
      panel width at every level, so the hover and selection backgrounds and
      the accent bar are one constant shape a reader can track down the tree
      instead of a box that narrows as they go deeper. --tree-depth is
      published by the enclosing .tree-root / .tree-children group. */
   padding: 2px var(--pane-header-padding-x) 2px
-    calc(10px + (var(--tree-depth, 1) - 1) * var(--tree-indent));
+    calc(var(--pane-header-padding-x) - 2px + (var(--tree-depth, 1) - 1) * var(--tree-indent));
   border-left: 2px solid transparent;
   cursor: pointer;
   -webkit-user-select: var(--toggle-user-select);
@@ -5707,7 +5844,7 @@ a.tab-btn {
    adds .nav-error. */
 .git-panel-empty,
 .recent-empty {
-  padding: 16px 12px;
+  padding: 16px var(--pane-header-padding-x);
   color: var(--muted);
 }
 /* The lines under the tally — what the filter narrowed the tree to
@@ -5747,7 +5884,7 @@ a.tab-btn {
 .tree-section-heading {
   display: flex;
   align-items: baseline;
-  padding: 6px 12px 2px;
+  padding: 6px var(--pane-header-padding-x) 2px;
 }
 .tree-section-label {
   min-width: 0;
@@ -6682,6 +6819,9 @@ a.tab-btn {
     --kpress-doc-muted: var(--muted);
     --kpress-doc-border: var(--border);
     --kpress-doc-link: var(--link);
+    --kpress-doc-accent: var(--link);
+    --kpress-doc-surface-hover: var(--hover-bg);
+    --kpress-doc-surface-selected: var(--highlight-bg);
     --kpress-code-border: var(--code-border);
   }
 
@@ -7307,12 +7447,14 @@ pre code.hljs {
 code.hljs {
   padding: 3px 5px;
 }
-/* Code blocks own their background and inner padding. Full-file Source
-   uses the shared card inset below, inside the content-body pane gutter. */
+/* Boxed code blocks (for example inside agent logs) own their background and
+   fixed card inset. Full-file Source views below are flat on `--bg` inside
+   `.content-body`, which already owns the responsive outer gutter, so they
+   clear this inner padding instead of doubling it. */
 .code-block {
   margin: 0;
   overflow: auto;
-  padding: var(--content-padding-y) var(--content-padding-x);
+  padding: 12px var(--boxed-prose-padding-inline);
   background: var(--code-bg);
 }
 /* Specificity (0,1,2) beats late-loaded KPress `.kpress code` (0,1,1) inside
@@ -7437,6 +7579,10 @@ pre.code-block code.hljs {
 .content-body > .code-block,
 .content-body > .code-block .hljs {
   background: var(--bg);
+}
+.content-copy-wrap > .code-block,
+.content-body > .code-block {
+  padding: 0;
 }
 
 /* Source views: a gutter of line numbers beside the code, and GitHub-style line
@@ -8566,7 +8712,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 
 .recent-loading {
   height: calc(var(--ui-row-height) * 6);
-  margin: 4px 12px;
+  margin: 4px var(--pane-header-padding-x);
   border-radius: var(--radius-chrome);
   background-image: repeating-linear-gradient(
     to bottom,
@@ -8721,7 +8867,8 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 .tree-lazy-placeholder {
   display: flex;
   align-items: center;
-  padding: 2px 12px 2px calc(28px + (var(--tree-depth, 1) - 1) * var(--tree-indent));
+  padding: 2px var(--pane-header-padding-x) 2px
+    calc(var(--pane-header-padding-x) + 16px + (var(--tree-depth, 1) - 1) * var(--tree-indent));
   color: var(--muted);
   font-style: italic;
 }
@@ -8855,7 +9002,8 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   white-space: nowrap;
 }
 .tree-empty-note {
-  padding: 2px 12px 2px calc(28px + (var(--tree-depth, 1) - 1) * var(--tree-indent));
+  padding: 2px var(--pane-header-padding-x) 2px
+    calc(var(--pane-header-padding-x) + 16px + (var(--tree-depth, 1) - 1) * var(--tree-indent));
   color: var(--muted);
 }
 
@@ -8884,7 +9032,8 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   align-items: center;
   box-sizing: border-box;
   height: var(--ui-row-height);
-  padding: 2px 12px 2px calc(10px + var(--changed-file-indent, 0px));
+  padding: 2px var(--pane-header-padding-x) 2px
+    calc(var(--pane-header-padding-x) - 2px + var(--changed-file-indent, 0px));
   border-left: 2px solid transparent;
   gap: 6px;
   color: var(--text);
@@ -9320,16 +9469,16 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
     color: black;
   }
 
-  /* A transformed ancestor breaks print fragmentation. */
+  /* A transformed ancestor or size container breaks print fragmentation: WebKit does not
+     apply a document's break rules inside a size container, so a heading printed alone at
+     a page's foot. KPress's print.css releases its own viewport the same way; nothing the
+     frame or pane holds needs its container queries on paper. */
   .preview-frame {
     transform: none;
     box-shadow: none;
+    container-type: normal;
   }
 
-  /* Containment breaks it too: WebKit does not apply a document's break rules inside the
-     pane while the pane is a size container, so a heading printed alone at a page's foot.
-     KPress's print.css releases its own viewport the same way; nothing the pane holds
-     needs its container queries on paper. */
   .preview-pane {
     container-type: normal;
   }
@@ -9505,19 +9654,19 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 
 .git-history-skeleton-first {
   flex: 0 0 auto;
-  margin: 0 12px;
+  margin: 0 var(--pane-header-padding-x);
 }
 
 .git-history-skeleton-more {
   flex: 0 0 auto;
-  margin: 0 12px;
+  margin: 0 var(--pane-header-padding-x);
 }
 
 .git-graph-row {
   display: flex;
   align-items: center;
   height: var(--git-row-height, 22px);
-  padding-right: 12px;
+  padding-right: var(--pane-header-padding-x);
   border-left: 2px solid transparent;
   cursor: pointer;
   -webkit-user-select: var(--toggle-user-select);
@@ -9675,7 +9824,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 }
 
 .git-graph-more {
-  padding: 8px 12px;
+  padding: 8px var(--pane-header-padding-x);
   color: var(--muted);
 }
 
@@ -10858,7 +11007,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
     ".    meta  trail";
   column-gap: 6px;
   row-gap: 1px;
-  padding: 6px 10px;
+  padding: 6px var(--pane-header-padding-x);
 }
 .mb-object-row:hover {
   background: var(--hover-bg);
@@ -10949,10 +11098,10 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 
 .nav-network-btn {
   width: auto;
-  /* Reserve the mounted width (2 px border + 8 px padding + 35 px 12-bar header meter +
+  /* Reserve the mounted width (2 px border + 8 px padding + 23 px 8-bar header meter +
      2 px gap + sculpted status cloud icon) so lazy health-status.js mounting never shifts
      the header icons horizontally. */
-  min-width: calc(var(--icon-glyph) + 47px);
+  min-width: calc(var(--icon-glyph) + 35px);
   padding: 0 4px;
   gap: 2px;
   flex: none;
@@ -11060,7 +11209,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   box-sizing: border-box;
 }
 .nav-network-meter > .nav-network-tape-viewport {
-  width: 35px;
+  width: 23px;
   flex: none;
   padding-block: 1px;
 }
@@ -11086,7 +11235,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   transform: translate3d(0px, 0, 0);
 }
 .nav-network-meter .nav-network-tape {
-  width: 35px;
+  width: 23px;
   gap: 1px;
 }
 .network-status-meter-wide .nav-network-tape {

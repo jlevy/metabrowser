@@ -1010,6 +1010,12 @@ newer Metabrowser is left alone, and `metab recent list` says to upgrade.
 
 ## Remote Directories
 
+> [!WARNING]
+> `metab remote` is for browsing trusted filesystems over an SSH tunnel.
+> Never expose Metabrowser as a public-facing website; it is not designed or considered
+> secure for public internet exposure.
+> See the [security policy](../SECURITY.md).
+
 ```shell
 metab remote example-host /srv/shared-files
 metab remote example-host:/srv/shared-files

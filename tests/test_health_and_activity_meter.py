@@ -187,10 +187,10 @@ def test_activity_meter_active_even_when_event_log_disabled() -> None:
 
     with event_log.span("subprocess", "gh api", attrs={"host": "api.github.com"}) as sp:
         during, head_slot, offset_ms = event_log.activity_snapshot_with_clock()
-        assert during["bucket_s"] == event_log.ACTIVITY_BUCKET_S == 5
+        assert during["bucket_s"] == event_log.ACTIVITY_BUCKET_S == 10
         assert during["rate_window_s"] == event_log.ACTIVITY_RATE_WINDOW_S == 10
-        assert during["window_s"] == event_log.ACTIVITY_WINDOW_S == 120
-        assert head_slot == 40
+        assert during["window_s"] == event_log.ACTIVITY_WINDOW_S == 240
+        assert head_slot == 20
         assert offset_ms == 420
         assert during["in_flight"]["api"] == 1
         assert during["in_flight"]["git_sync"] == 0
@@ -237,15 +237,15 @@ def test_api_health_etag_304_and_no_self_observation_loop(
             first = client.get("/api/health")
             assert first.status_code == 200
             etag = first.headers["etag"]
-            assert first.headers["x-activity-slot"] == "100"
+            assert first.headers["x-activity-slot"] == "50"
             assert first.headers["x-activity-slot-offset-ms"] == "250"
             body = first.json()
             assert body["level"] == "online"
             assert body["mode"] == "folder"
             assert body["event_log"]["state"] == "recording"
-            assert body["activity"]["bucket_s"] == 5
+            assert body["activity"]["bucket_s"] == 10
             assert body["activity"]["rate_window_s"] == 10
-            assert body["activity"]["window_s"] == 120
+            assert body["activity"]["window_s"] == 240
             assert len(body["activity"]["buckets"]) == 24
             assert body["activity"]["buckets"] == [[0, 0, 0, 0, 0, 0]] * 24
 
@@ -254,16 +254,16 @@ def test_api_health_etag_304_and_no_self_observation_loop(
             now[0] = 500.75
             second = client.get("/api/health", headers={"If-None-Match": etag})
             assert second.status_code == 304
-            assert second.headers["x-activity-slot"] == "100"
+            assert second.headers["x-activity-slot"] == "50"
             assert second.headers["x-activity-slot-offset-ms"] == "750"
 
             # Opening /api/event-log/view/* also records zero activity and no request span.
             view_resp = client.get("/api/event-log/view/timeline?filter=all")
             assert view_resp.status_code == 200
-            now[0] = 505.10
+            now[0] = 510.10
             third = client.get("/api/health", headers={"If-None-Match": etag})
             assert third.status_code == 304
-            assert third.headers["x-activity-slot"] == "101"
+            assert third.headers["x-activity-slot"] == "51"
             assert third.headers["x-activity-slot-offset-ms"] == "100"
 
             # Verify neither /api/health nor /api/event-log/view/* wrote a request span.
@@ -712,7 +712,7 @@ def test_activity_meter_honors_explicit_traffic_service_and_excludes_cancelled_f
     assert after_ok["buckets"][-1] == [4, 0, 0, 0, 600, 60]
 
     # Cancelled and abandoned spans across api, git_sync, link, and local NEVER count as Red Errors.
-    now[0] = 305.0
+    now[0] = 310.0
     for outcome in ("cancelled", "abandoned"):
         with event_log.span("subprocess", "gh api", attrs={"host": "api.github.com"}) as sp:
             sp.end(outcome)
@@ -728,7 +728,7 @@ def test_activity_meter_honors_explicit_traffic_service_and_excludes_cancelled_f
     assert after_quiet["buckets"][-1] == [0, 0, 0, 2, 0, 0]
 
     # Actual failures (failed, timeout, never_completed) still surface in Red Errors.
-    now[0] = 310.0
+    now[0] = 320.0
     for outcome in ("failed", "timeout", "never_completed"):
         with event_log.span("subprocess", "gh api", attrs={"host": "api.github.com"}) as sp:
             sp.end(outcome)
@@ -1331,16 +1331,16 @@ def test_ssr_header_nav_network_button_and_shell_tools_bundle(tmp_path: Path) ->
         html = client.get("/view/").text
 
     # Exact ordering inside .app-header:
-    #   Left group:  #header-home -> #root-details -> #settings-control
-    #   Right group: #nav-refresh -> #nav-network-btn
+    #   Left group:  #header-home -> #nav-network-btn
+    #   Right group: #root-details -> #nav-refresh -> #settings-control
     idx_home = html.index('id="header-home"')
-    idx_info = html.index('id="root-details"')
-    idx_settings = html.index('id="settings-control"')
-    idx_refresh = html.index('id="nav-refresh"')
     idx_network = html.index('id="nav-network-btn"')
-    assert idx_home < idx_info < idx_settings < idx_refresh < idx_network
+    idx_info = html.index('id="root-details"')
+    idx_refresh = html.index('id="nav-refresh"')
+    idx_settings = html.index('id="settings-control"')
+    assert idx_home < idx_network < idx_info < idx_refresh < idx_settings
 
-    # Exact SSR attributes, meter on the left + sculpted CLOUD_SVG on the right, 12 meter spans
+    # Exact SSR attributes, meter on the left + sculpted CLOUD_SVG on the right, 8 meter spans
     btn_match = re.search(r'<button[^>]*id="nav-network-btn"[^>]*>.*?</button>', html, re.DOTALL)
     assert btn_match is not None
     btn_html = btn_match.group(0)
@@ -1355,7 +1355,7 @@ def test_ssr_header_nav_network_button_and_shell_tools_bundle(tmp_path: Path) ->
     assert 'class="nav-network-cloud-body"' in CLOUD_SVG
     assert 'class="nav-network-cloud-slash"' in CLOUD_SVG
     assert btn_html.index('class="nav-network-meter"') < btn_html.index('class="nav-network-icon"')
-    assert btn_html.count('<span class="nav-network-bar"></span>') == 12
+    assert btn_html.count('<span class="nav-network-bar"></span>') == 8
 
     # health-status.js is placed directly before refresh-plan.js in shell-tools (on-demand)
     bundles_match = re.search(

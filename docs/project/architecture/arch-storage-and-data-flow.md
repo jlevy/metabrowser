@@ -96,9 +96,8 @@ can read or redirect private repository content (see
 
 ```text
 ~/.config/metabrowser/
-├── config.yml                                   SoftSchema permissive YAML
-├── recent-targets.yml                           PyYAML BaseLoader (FORMAT in recent_targets.py: mf01)
-└── recent-targets.lock                          BSD flock for concurrent writers
+├── config.yml                                   SoftSchema permissive YAML (transient .config.lock DirLock)
+└── recent-targets.yml                           PyYAML BaseLoader (FORMAT in recent_targets.py: mf01; transient .recent-targets.lock DirLock)
 
 ~/.local/state/metabrowser/
 └── events/                                      EVENTS_DIRECTORY in event_log.py

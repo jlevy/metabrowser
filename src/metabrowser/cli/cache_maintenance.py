@@ -40,6 +40,11 @@ from metabrowser.cache.maintenance_tree import (
     pinned_cache,
     require_atomic_rename,
 )
+from metabrowser.cache.mount_locality import (
+    CacheFilesystemReport,
+    FilesystemClassification,
+    inspect_cache_filesystem,
+)
 from metabrowser.cache.paths import (
     FONTS,
     LAYOUT_RECORD,
@@ -156,11 +161,23 @@ class PendingResult(SizeResult):
     entries: list[TargetResult]
 
 
+class FilesystemResult(TypedDict):
+    resolved_path: str
+    mount_point: str | None
+    fs_type: str | None
+    sqlite_wal_safe: bool
+    classification: FilesystemClassification
+    reason: str
+    remedy: str | None
+    relocated_from: str | None
+
+
 class CacheResult(TypedDict):
     cache_root: str
     layout: str | None
     admission: str
     status: Status
+    filesystem: FilesystemResult
     entries: list[EntryResult]
     total: SizeResult
     matching: SizeResult
@@ -949,8 +966,27 @@ def _area_size(inventory: _Inventory, area: str) -> SizeResult:
     return _size(_sum([target]) if target else Bytes())
 
 
+def _filesystem_result(home: Path, filesystem: CacheFilesystemReport | None) -> FilesystemResult:
+    report = filesystem if filesystem is not None else inspect_cache_filesystem(home)
+    return {
+        "resolved_path": str(report.resolved_path),
+        "mount_point": report.mount_point,
+        "fs_type": report.fs_type,
+        "sqlite_wal_safe": report.sqlite_wal_safe,
+        "classification": report.classification,
+        "reason": report.reason,
+        "remedy": report.remedy,
+        "relocated_from": str(report.relocated_from) if report.relocated_from is not None else None,
+    }
+
+
 def _result(
-    home: Path, inventory: _Inventory, rows: Sequence[_Candidate], status: Status
+    home: Path,
+    inventory: _Inventory,
+    rows: Sequence[_Candidate],
+    status: Status,
+    *,
+    filesystem: CacheFilesystemReport | None = None,
 ) -> CacheResult:
     root = inventory.root
     totals_known = (
@@ -966,6 +1002,7 @@ def _result(
         "cache_root": str(home),
         "layout": root.layout.format if root.layout else None,
         "admission": root.admission,
+        "filesystem": _filesystem_result(home, filesystem),
         "entries": [item.row for item in rows],
         "total": _size(total),
         "matching": _size(_sum([item.target for item in rows])),
@@ -988,7 +1025,11 @@ def _empty() -> _Inventory:
 
 
 def cache_inventory(
-    home: Path, *, cutoff: str | None = None, min_size: int | None = None
+    home: Path,
+    *,
+    cutoff: str | None = None,
+    min_size: int | None = None,
+    filesystem: CacheFilesystemReport | None = None,
 ) -> CacheResult:
     """Inventory a cache without opening it for use or creating files."""
 
@@ -1002,7 +1043,7 @@ def cache_inventory(
                 raise
             inventory = _empty()
         rows, _ = _selected_rows(inventory, cutoff, min_size)
-        return _result(resolved, inventory, rows, "listed")
+        return _result(resolved, inventory, rows, "listed", filesystem=filesystem)
     except (StorageDirectoryError, *_REFUSALS) as error:
         raise CacheMaintenanceError(str(error)) from error
 
@@ -1082,7 +1123,12 @@ def _plan(tree: CacheTree | None, inventory: _Inventory, request: _Request) -> _
 
 
 def _cleanup_result(
-    home: Path, inventory: _Inventory, plan: _Plan, status: Status
+    home: Path,
+    inventory: _Inventory,
+    plan: _Plan,
+    status: Status,
+    *,
+    filesystem: CacheFilesystemReport | None = None,
 ) -> CleanupResult:
     kinds = {item.kind for item in plan.selected}
     consequences = [
@@ -1094,7 +1140,7 @@ def _cleanup_result(
         or (kind == _STORE and LEGACY_REPOSITORY_STORES in kinds)
     ]
     return {
-        **_result(home, inventory, plan.rows, status),
+        **_result(home, inventory, plan.rows, status, filesystem=filesystem),
         "selected": [item.result() for item in plan.selected],
         "removed": [],
         "remaining": [item.result() for item in plan.keep_published],
@@ -1176,9 +1222,15 @@ def _recheck_home(tree: CacheTree, resolved: Path) -> None:
 
 
 def _apply(
-    tree: CacheTree, resolved: Path, inventory: _Inventory, request: _Request, plan: _Plan
+    tree: CacheTree,
+    resolved: Path,
+    inventory: _Inventory,
+    request: _Request,
+    plan: _Plan,
+    *,
+    filesystem: CacheFilesystemReport | None = None,
 ) -> CleanupResult:
-    result = _cleanup_result(resolved, inventory, plan, "applied")
+    result = _cleanup_result(resolved, inventory, plan, "applied", filesystem=filesystem)
     admission = inventory.root.admission == "legacy" and request.admit_legacy
     _validate_plan(tree, inventory, request, plan)
     if not plan.selected and not admission:
@@ -1258,13 +1310,18 @@ def _apply(
 
 
 def _run_cleanup(
-    tree: CacheTree, resolved: Path, request: _Request, *, apply: bool
+    tree: CacheTree,
+    resolved: Path,
+    request: _Request,
+    *,
+    apply: bool,
+    filesystem: CacheFilesystemReport | None = None,
 ) -> CleanupResult:
     root = _root(tree)
     if not apply:
         inventory = _inventory(tree, root)
         plan = _plan(tree, inventory, request)
-        result = _cleanup_result(resolved, inventory, plan, "preview")
+        result = _cleanup_result(resolved, inventory, plan, "preview", filesystem=filesystem)
         if root.blocked:
             result["error"] = root.blocked
         else:
@@ -1277,7 +1334,9 @@ def _run_cleanup(
         raise CacheMaintenanceError(root.blocked)
     if root.admission == "empty":
         inventory = _empty()
-        return _cleanup_result(resolved, inventory, _plan(None, inventory, request), "applied")
+        return _cleanup_result(
+            resolved, inventory, _plan(None, inventory, request), "applied", filesystem=filesystem
+        )
     if root.admission == "legacy" and not request.admit_legacy and not request.fonts_only:
         raise CacheMaintenanceError(
             "Close older Metabrowser sessions and reopen a cached source with this release, "
@@ -1301,7 +1360,7 @@ def _run_cleanup(
             )
         inventory = _inventory(tree, locked_root)
         plan = _plan(tree, inventory, request)
-        return _apply(tree, resolved, inventory, request, plan)
+        return _apply(tree, resolved, inventory, request, plan, filesystem=filesystem)
 
 
 def cache_cleanup(
@@ -1315,6 +1374,7 @@ def cache_cleanup(
     fonts_only: bool = False,
     apply: bool = False,
     admit_legacy: bool = False,
+    filesystem: CacheFilesystemReport | None = None,
 ) -> CleanupResult:
     """Preview or apply an explicit offline selection under a cache-wide lease."""
 
@@ -1334,7 +1394,7 @@ def cache_cleanup(
         resolved = _validate_separation(home)
         try:
             with pinned_cache(home) as tree:
-                return _run_cleanup(tree, resolved, request, apply=apply)
+                return _run_cleanup(tree, resolved, request, apply=apply, filesystem=filesystem)
         except FileNotFoundError:
             # Missing cache homes are empty. A missing lease or selection in a live root
             # is an operational refusal and is never treated as an empty home.
@@ -1346,6 +1406,7 @@ def cache_cleanup(
                 inventory,
                 _plan(None, inventory, request),
                 "applied" if apply else "preview",
+                filesystem=filesystem,
             )
     except (StorageDirectoryError, *_REFUSALS) as error:
         raise CacheMaintenanceError(str(error)) from error

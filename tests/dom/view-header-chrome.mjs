@@ -309,11 +309,11 @@ const READ = `(() => {
   })) : [];
   const pane = document.getElementById('preview-pane');
   const token = (name) => {
-    const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    const raw = getComputedStyle(pane).getPropertyValue(name).trim();
     if (!raw.startsWith('calc(')) return raw;
     const probe = document.createElement('span');
     probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;width:' + 'var(' + name + ')';
-    document.body.append(probe);
+    pane.append(probe);
     const resolved = getComputedStyle(probe).width;
     probe.remove();
     return resolved;
@@ -503,8 +503,8 @@ const ABSENT_READ = `(() => {
     display: slot ? getComputedStyle(slot).display : null,
     children: slot ? slot.children.length : null,
     eyebrowRoom: eyebrow ? parseFloat(getComputedStyle(eyebrow).paddingInlineEnd) : null,
-    // The gutter at this window, which steps up in wider ones (styles.css).
-    gutter: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--content-padding-x')),
+    // The pane-responsive gutter at this pane width (styles.css).
+    gutter: parseFloat(getComputedStyle(document.getElementById('preview-pane')).getPropertyValue('--content-padding-x')),
   };
 })()`;
 // A commit's page: its one slot's button after the subject, the commit view that holds it

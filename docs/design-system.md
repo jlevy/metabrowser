@@ -1357,19 +1357,32 @@ computed sizes are identical at two browser root sizes.
 
 ### Main View Gutter
 
-The main view’s gutter, `--content-padding-x`, and its block pad, `--content-padding-y`,
-step up with the window, so a wide window’s page has room against the navigation pane
-and the window’s edge, and a narrow window keeps its tight gutter.
-The narrow values are the `:root` rule’s in `static/styles.css`, and the window steps
-are the `@media (min-width: …)` rules right after that block, with the measurement that
-set them.
+The main view’s outer gutter (`--content-padding-x`) and block pad
+(`--content-padding-y`) scale continuously with the main frame’s own inline size via
+piecewise-linear `clamp()` ramps on `.preview-frame > *` in `static/styles.css`, rather
+than stepping discretely at viewport media queries.
+Narrow panes tighten to save space for content, mid-width panes pass through the `:root`
+baseline, and wide panes open gradually up to an upper cap so content breathes against
+the navigation divider and window edge without compressing KPress’s docked-TOC band.
+The navigation column’s shared horizontal inset (`--pane-header-padding-x`) scales
+continuously on `.tree-pane > *` by the same construction, keeping `:root`’s baseline
+unchanged for main-pane consumers such as `.page-reading-column` and viewer toolbars.
+All three tokens are registered `@property` lengths (`syntax: "<length>"`) so `cqi`
+resolves once on the pane’s direct children and inherits downward in resolved pixels
+through nested `inline-size` containers (`.folder-overview-host`, `.diff-markdown`,
+`.github-pull`, `.event-log-body`). A leaf-subtree style firewall in `static/styles.css`
+stops custom-property invalidation from walking dense token, cell, and row subtrees
+during pane-width drags, keeping resize recalculation fast.
 
-The window decides rather than the main view, which is the one place the shell sizes
-against the viewport: hiding the navigation pane changes the main view’s width, and a
-gutter keyed to it would jump at every toggle.
-Everything made from the two tokens follows, the view header’s top pad, the chevron
-centered in the gutter, and every plugin that pads by them.
-`tests/test_reading_column_chrome.py` measures the steps in headless Chrome.
+Everything derived from `--content-padding-x` and `--content-padding-y` follows
+automatically, including `--view-header-padding-top` (re-bound on `.preview-frame > *`),
+every `.content-body` plugin host, and `static/nav-collapse.js`, which glides content
+smoothly across both `--content-padding-x` and `--reading-inset` changes when hiding or
+showing the navigation pane.
+The collapse chevron (`.nav-collapse-toggle`) stays centered in narrow/medium gutters
+and anchors beside the divider in wide gutters via `clamp()`.
+`tests/test_reading_column_chrome.py` and `tests/test_nav_metadata_chrome.py` measure
+both ramps in headless Chrome.
 
 Every view host mounted with `.content-body` inherits this outer gutter and
 `--reading-inset` directly from `.content-body`—plugins never replace horizontal padding
@@ -1677,16 +1690,21 @@ both modes and a toggle never has to chase rendered elements.
 The default fragment manifest omits KPress’s standalone theme resolver; the host loads
 the entry points the manifest declares without maintaining a second exclusion list.
 KPress’s symmetric theme selectors keep its palette and `color-scheme` aligned, while
-the bridge maps the public `--kpress-doc-*` color tokens to Metabrowser’s semantic
-surface, text, border, muted, and link tokens, and KPress’s corner tokens to the app’s
-square corners. It keys on every KPress fragment in the page, not on
-`.metabrowser-kpress-host`: a rendered Markdown diff mounts its `article.kpress` in the
-diff plugin’s host, so a bridge on the document host left it in KPress’s own palette.
+the screen-only bridge maps the public `--kpress-doc-*` color tokens to Metabrowser’s
+semantic surface, text, border, muted, link, accent, hover, and selection tokens
+(`--kpress-doc-accent: var(--link)`, `--kpress-doc-surface-hover: var(--hover-bg)`, and
+`--kpress-doc-surface-selected: var(--highlight-bg)`), and KPress’s corner tokens to the
+app’s square corners, so embedded TOC selection/hover and document control focus states
+match the navigation column in both themes while print keeps KPress’s print palette.
+It keys on every KPress fragment in the page, not on `.metabrowser-kpress-host`: a
+rendered Markdown diff mounts its `article.kpress` in the diff plugin’s host, so a
+bridge on the document host left it in KPress’s own palette.
 Tooltips, which KPress portals to the body, have always had a rule of their own,
 `:root .kpress-tooltip`.
 `test_the_app_owns_the_palette_and_corners_of_every_kpress_fragment` holds the scope,
-and `tests/test_diff_markdown_fold_chrome.py` measures a rendered diff’s quote and code
-against a document’s in both themes.
+`tests/test_overview_readme_toc_chrome.py` verifies TOC active/hover color parity with
+the navigation column in both themes, and `tests/test_diff_markdown_fold_chrome.py`
+measures a rendered diff’s quote and code against a document’s in both themes.
 
 ### Embedded Document Navigation
 
@@ -2043,11 +2061,13 @@ the control does, not from where the answer comes from:
   sentence; a [text action](#control-families) in a line of chrome among links, as a
   pull request’s Retry or Fetch ends its status line; and an
   [icon button](#every-icon-only-control-is-the-same-control) in the navigation’s
-  header, where the navigation’s Refresh stands immediately to the left of the **Cloud
-  Status** control (`#nav-network-btn`) at the right edge of the header (while the
-  Metabrowser menu’s gear stands beside Info on the left), as a circular arrow named
-  Refresh. The server writes it into the page, glyph and all, so nothing in the header
-  appears or moves after the first paint.
+  header, where the right-aligned icon trio places Info (`#root-details`), Refresh
+  (`#nav-refresh`), and the Metabrowser menu gear (`#settings-control`) in that order at
+  the right edge of the header (while the **Cloud Status** meter and cloud
+  `#nav-network-btn` sit immediately to the right of the root name), with Refresh drawn
+  as a circular arrow named Refresh.
+  The server writes it into the page, glyph and all, so nothing in the header appears or
+  moves after the first paint.
   While a refresh is running, the button stays in place with `aria-disabled` and a
   spinner in the glyph’s slot.
   A quick press shows the spinner briefly, including when the data was already fresh.
@@ -2955,11 +2975,11 @@ navigation’s text size and spacing, keeps pull request counts, freshness, and 
 place, announces state changes politely, and restores focus cleanly when its action
 retires. Content advisories keep the bordered notice beside the affected text or object.
 
-**Cloud Status control and popover.** The shell header groups the root Home link, Info
-(`#root-details`), and the Metabrowser menu gear (`#settings-control`) tightly on the
-left, and right-aligns `#nav-refresh` immediately left of `#nav-network-btn`
-(`static/health-status.js`, loaded on demand in `shell-tools`) at the right edge of the
-narrow navigation column.
+**Cloud Status control and popover.** The shell header places `#nav-network-btn`
+(`static/health-status.js`, loaded on demand in `shell-tools`) immediately to the right
+of the root Home link, and right-aligns Info (`#root-details`), Refresh
+(`#nav-refresh`), and the Metabrowser menu gear (`#settings-control`) in that order at
+the right edge of the navigation column.
 Inside `#nav-network-btn`, a calm MenuMeters-style completed-history thumbnail
 (`HEADER_BAR_COUNT` stacked micro-bars with no live slot or pulsing chrome, fading each
 newly completed bar in whole at rollover, `static/health-status.js`) sits immediately to
@@ -4610,8 +4630,10 @@ measures the strip’s row from the first paint and gives `--nav-shortcut-row-to
 `--nav-shortcut-row-height` to the chevron and the divider alone; set on their shared
 container, each change restyled the whole open document.
 The stylesheet places the chevron from them, the gutter’s `--content-padding-x`, and
-Up’s size, `--view-header-up-size`. It has no plate of its own, so the page’s edge and
-the pane’s shadow show through it; only the hover surface fills it.
+Up’s size, `--view-header-up-size`, centering it in narrow and medium gutters and
+clamping it near the divider once the gutter widens further.
+It has no plate of its own, so the page’s edge and the pane’s shadow show through it;
+only the hover surface fills it.
 Holding Shift badges it with Backslash, over its inline end, as every icon button’s
 badge sits.
 
@@ -4643,8 +4665,9 @@ gutter and the frame’s whole width.
 Only in the wide band, a main view wide enough for KPress to dock a document’s table of
 contents (`@container kpress-doc` in `markdown.css`): narrower, the card is nearly all
 the pane holds, and with the pane shown every column starts at the gutter, as before.
-The column glides to its place with the frame’s slide, from where it was drawn, rather
-than jumping when the layout changes, and moves at once under reduced motion.
+The column glides to its place with the frame’s slide across both `--content-padding-x`
+and `--reading-inset` changes, from where it was drawn, rather than jumping when the
+layout changes, and moves at once under reduced motion.
 
 A view opts in by stating its column’s width as `--reading-unit` on the main view’s
 children; the shell turns it into `--reading-inset` (`static/styles.css`), which the
@@ -5127,23 +5150,33 @@ on short pages. Multi-column body/rail grids live on an inner band with
 
 Every scrollable surface in the app—the navigation column, preview panes, menus,
 popovers, dialogs, tables, diff panes, source and code blocks, and KPress embedded
-inserts—shares one slim geometry owned by `static/styles.css` through the
-`--scrollbar-width`, `--scrollbar-width-main`, `--scrollbar-thumb-border-width`,
+inserts—shares one unified geometry owned by `static/styles.css` through the
+`--scrollbar-width`, `--scrollbar-thumb-rest-width`, `--scrollbar-thumb-border-width`,
 `--scrollbar-thumb-radius`, `--scrollbar-thumb`, `--scrollbar-thumb-hover`, and
-`--scrollbar-thumb-border` tokens.
-The navigation column, menus, dialogs, and embedded inserts use `--scrollbar-width`; the
-main content pane (`.preview-pane`) steps up via `.preview-pane::-webkit-scrollbar` to
-`--scrollbar-width-main` so long documents, pull requests, and diffs stay comfortable to
-scrub without widening nested scrollers inside the pane.
+`--scrollbar-thumb-border` tokens, paired with `static/scrollbar-hover.js` (loaded in
+the deferred `shell-tools` bundle with zero eager startup bytes).
 
-- **Transparent tracks, inset pill thumb.** Tracks and corners stay transparent while
-  the thumb paints `background-color` clipped to `content-box` inside a
-  `--scrollbar-thumb-border-width` transparent border (`--scrollbar-thumb-border`). The
-  thumb keeps the full track as its pointer hit target while reading narrower than the
-  track and blending into whatever surface sits underneath (`--bg`, `--sidebar-bg`,
-  `--code-bg`, menus, or plugin surfaces) without per-container background overrides.
-  Hover rules update `background-color` rather than the `background` shorthand so
-  `background-clip: content-box` is never reset.
+- **Transparent fixed track, hover-expanding inset pill thumb.** Every scroller reserves
+  the same `--scrollbar-width` transparent native track so hovering or leaving never
+  shifts layout (`ΔclientWidth = 0`). At rest, the visible pill thumb reads at
+  `--scrollbar-thumb-rest-width` (`3 px`) hugging the outer edge inside a transparent
+  `content-box`-clipped border while keeping the full `--scrollbar-width` track as its
+  native pointer hit target.
+  When the pointer enters any overflowing scroller’s track or its inward approach zone
+  (`HOVER_SLOP_PX` in `static/scrollbar-hover.js`), `static/scrollbar-hover.js` animates
+  the registered `@property` `--sb-v-open` or `--sb-h-open` (`0 → 1`) via WAAPI
+  `Element.animate()`, smoothly expanding the pill inward to
+  `--scrollbar-width - 2 * --scrollbar-thumb-border-width` (`8 px`, with exact
+  semicircular caps at 1× and 2× DPR) and collapsing smoothly back on mouse-away.
+  `.resize-handle` keeps its pointer hit box on the divider and into the main frame’s
+  left gutter rather than overlapping `.tree-content`’s thumb.
+  A direct-child firewall (`[data-sb-v] > * { --sb-v-open: 0; }`) stops inheritance at
+  depth 1 so nested scrollers stay isolated and style recalc stays sub-millisecond on
+  large diff trees. Dragging a thumb (only locked on `pointerdown` inside the native
+  track itself) keeps the bar expanded until pointer release even if the cursor drifts
+  past the viewport edge; `prefers-reduced-motion: reduce` snaps immediately; and
+  `:root:not([data-sb-js]) *::-webkit-scrollbar-thumb:hover` provides a pre-load
+  fallback before `shell-tools` arrives.
 - **Engine gating and KPress parity.** In Chromium and WebKit, any non-`auto`
   `scrollbar-width` disables `::-webkit-scrollbar` and falls back to the engine’s wider
   classic thin bar. `static/styles.css` therefore gates standard `scrollbar-width: thin`
@@ -5166,15 +5199,19 @@ scrub without widening nested scrollers inside the pane.
   the narrow overlay table-of-contents drawer retains its slim visible bar.
 - **Forced colors.** Under `@media (forced-colors: active)`, `--scrollbar-thumb`,
   `--scrollbar-thumb-hover`, and `--scrollbar-thumb-border` map to system colors
-  (`ButtonText`, `Highlight`, and `Canvas`) so thumbs stay high-contrast without
+  (`ButtonText`, `Highlight`, and `Canvas`) with explicit `background-color` rules
+  (avoiding `color-mix()` over system keywords) so thumbs stay high-contrast without
   expanding past their inset.
 
-`tests/test_scrollbars_chrome.py` verifies the rendered scrollbar gutters, hidden
-exceptions, KPress overrides, and forced-colors tokens against production stylesheets in
-headless Chrome; `apps/macos/Tests/ShellCoreTests/HeaderLayoutWebKitTests.swift`
-verifies stable WebKit gutters and Files nav right-edge alignment across overflow
-transitions; and `tests/test_reserved_chrome.py` and
-`tests/test_kpress_print_contract.py` pin the stable-gutter and docked-TOC rules.
+`tests/test_scrollbars_chrome.py` verifies the unified scrollbar gutters, hover
+expansion and collapse with zero layout shift, nested isolation, reduced motion, hidden
+exceptions, KPress overrides, and forced-colors tokens against production stylesheets
+and `static/scrollbar-hover.js` in headless Chrome;
+`tests/test_scrollbar_hover_session.py` exercises the exact production state machine
+browserlessly; `apps/macos/Tests/ShellCoreTests/HeaderLayoutWebKitTests.swift` verifies
+stable WebKit gutters and Files nav right-edge alignment across overflow transitions;
+and `tests/test_reserved_chrome.py` and `tests/test_kpress_print_contract.py` pin the
+stable-gutter and docked-TOC rules.
 
 ## Overlays, Menus, and Dialogs
 

@@ -2,6 +2,11 @@
 
 Use Metabrowser to inspect a source, then hand a page to the user when they need to see
 it.
+The published [Metabrowser agent skill](../skills/metabrowser/SKILL.md) routes coding
+agents here (`metab docs agent-workflows`) and to the task-specific manuals listed under
+[Route the Task](#route-the-task).
+See [Installation](guide-installation.md#the-agent-skill) to install the skill and
+[Working With Agents](guide-working-with-agents.md) for the user-facing overview.
 
 ## Choose the Invocation
 

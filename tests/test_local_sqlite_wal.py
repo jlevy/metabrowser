@@ -437,6 +437,7 @@ def test_dirlock_owner_schema_dead_pid_reclaim_pid_reuse_and_token_guard(
         owner = json.loads((lock.path / "owner.json").read_text(encoding="utf-8"))
         assert set(owner) == {
             "host",
+            "host_id",
             "boot_id",
             "pid",
             "pid_start",
@@ -473,13 +474,18 @@ time.sleep(60)
     assert elapsed < 1.0, f"expected instant ESRCH reclaim, took {elapsed:.2f}s"
 
     # 3. Same-host PID reuse detection via mismatched pid_start.
+    from metabrowser.dir_lock import (
+        _boot_id,  # pyright: ignore[reportPrivateUsage]
+        _pid_start_time,  # pyright: ignore[reportPrivateUsage]
+    )
+
     lock_dir = parent / local_sqlite.MAINTENANCE_LOCK_NAME
     lock_dir.mkdir(mode=0o700)
     (lock_dir / "owner.json").write_text(
         json.dumps(
             {
                 "host": os.uname().nodename if hasattr(os, "uname") else "",
-                "boot_id": local_sqlite._boot_id(),  # pyright: ignore[reportPrivateUsage]
+                "boot_id": _boot_id(),
                 "pid": os.getpid(),
                 "pid_start": "0.0",
                 "token": "stale-reuse",
@@ -489,7 +495,7 @@ time.sleep(60)
         ),
         encoding="utf-8",
     )
-    if local_sqlite._pid_start_time(os.getpid()) is not None:  # pyright: ignore[reportPrivateUsage]
+    if _pid_start_time(os.getpid()) is not None:
         with DirLock(parent, stale_s=3600.0) as reclaimed:
             assert reclaimed.token != "stale-reuse"
 
@@ -660,6 +666,25 @@ def test_forked_child_detaches_from_parent_pool_without_disturbing_active_writer
 # ── SoftSchema indexer concurrency and privacy tests ────────────────────────────
 
 
+def _empty_softschema_scan(reader_identity: str = "local-v3:test:default") -> Any:
+    from softschema.collection import CollectionScan
+
+    return CollectionScan(
+        records=(),
+        schemas=(),
+        problems=(),
+        complete=True,
+        added=(),
+        changed=(),
+        removed=(),
+        _version=4,
+        _scope=(reader_identity, False, None, 50_000, 1024 * 1024, 64 * 1024 * 1024),
+        _files={},
+        _known_stamps={},
+        _bound_records=(),
+    )
+
+
 def test_softschema_indexer_uses_managed_wal_and_refuses_shared_or_symlinked_cache(
     tmp_path: Path,
 ) -> None:
@@ -669,18 +694,19 @@ def test_softschema_indexer_uses_managed_wal_and_refuses_shared_or_symlinked_cac
     db_path = home / "plugins" / "softschema" / "collection.sqlite"
 
     # Concurrent _save calls across bound worker threads succeed with zero SQLITE_BUSY and 0600 permissions.
-    payloads = [
-        (json.dumps({"records": [], "schemas": [], "index": i}), f"gen-{i:04d}") for i in range(16)
-    ]
+    scan = _empty_softschema_scan()
+    generations = [f"gen-{i:04d}" for i in range(16)]
     with cache_use_scope():
         with ThreadPoolExecutor(max_workers=4) as pool:
             futures = [
                 pool.submit(
                     bound_cache_worker(
-                        lambda r=raw, g=gen: indexer.CollectionIndex._save(db_path, r, g)  # pyright: ignore[reportPrivateUsage]
+                        lambda g=gen: indexer.CollectionIndex._save(  # pyright: ignore[reportPrivateUsage]
+                            db_path, scan, g, reader_identity="local-v3:test:default"
+                        )
                     )
                 )
-                for raw, gen in payloads
+                for gen in generations
             ]
             for future in futures:
                 future.result()
@@ -692,15 +718,18 @@ def test_softschema_indexer_uses_managed_wal_and_refuses_shared_or_symlinked_cac
     assert not Path(f"{db_path}-wal").exists()
     with contextlib.closing(sqlite3.connect(db_path)) as conn:
         assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
-        row = conn.execute("SELECT contents, generation FROM snapshot WHERE id = 1").fetchone()
-        assert row is not None and row[1].startswith("gen-")
+        assert conn.execute("PRAGMA main.user_version").fetchone() == (
+            indexer.SOFTSCHEMA_CACHE_SCHEMA_VERSION,
+        )
+        row = conn.execute("SELECT generation, complete FROM meta WHERE id = 1").fetchone()
+        assert row is not None and row[0].startswith("gen-") and row[1] == 1
 
     # Shared (0644) database is refused by _save and returns None on _load without repairing.
     db_path.chmod(0o644)
     try:
         assert indexer.CollectionIndex._load(db_path) is None  # pyright: ignore[reportPrivateUsage]
         with pytest.raises(PrivateStorageError):
-            indexer.CollectionIndex._save(db_path, "{}", "gen-shared")  # pyright: ignore[reportPrivateUsage]
+            indexer.CollectionIndex._save(db_path, scan, "gen-shared")  # pyright: ignore[reportPrivateUsage]
         assert stat.S_IMODE(db_path.stat().st_mode) == 0o644
     finally:
         db_path.chmod(0o600)
@@ -711,7 +740,7 @@ def test_softschema_indexer_uses_managed_wal_and_refuses_shared_or_symlinked_cac
     db_path.symlink_to(saved)
     assert indexer.CollectionIndex._load(db_path) is None  # pyright: ignore[reportPrivateUsage]
     with pytest.raises(PrivateStorageError):
-        indexer.CollectionIndex._save(db_path, "{}", "gen-link")  # pyright: ignore[reportPrivateUsage]
+        indexer.CollectionIndex._save(db_path, scan, "gen-link")  # pyright: ignore[reportPrivateUsage]
 
 
 # ── A database published whole, or not at all ────────────────────────────────────────────
@@ -3323,7 +3352,7 @@ def test_a_softschema_index_stops_while_another_thread_still_uses_its_snapshot(
     relative = "plugins/softschema/collection.sqlite"
     answers: dict[str, Any] = {}
     with cache_use_scope():
-        indexer.CollectionIndex._save(snapshot_path, "{}", "gen-0")  # pyright: ignore[reportPrivateUsage]
+        indexer.CollectionIndex._save(snapshot_path, _empty_softschema_scan(), "gen-0")  # pyright: ignore[reportPrivateUsage]
         index = indexer.CollectionIndex(tmp_path, tmp_path)
         index._database_path = snapshot_path  # pyright: ignore[reportPrivateUsage]
         using = _held_open(

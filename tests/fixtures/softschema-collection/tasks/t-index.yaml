@@ -1,0 +1,16 @@
+softschema:
+  contract: fixture.sample:Task/v1
+  schema: ../_schemas/task.schema.json
+  envelope: task
+task:
+  task_id: task-index
+  title: Verify normalized cache rebuild
+  priority: high
+  owner_id: ent-ada
+  related_ids:
+    - ent-grace
+    - ent-alan
+  tags:
+    - storage
+    - core
+  estimate_hours: 6.5

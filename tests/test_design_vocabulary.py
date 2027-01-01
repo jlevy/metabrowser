@@ -1806,6 +1806,10 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
         ".folder-contributors-search",
     ): "a toolbar search field aligned to the filter controls beside it",
     (
+        "github/styles.css",
+        ".github-list-search-input",
+    ): "a toolbar search field aligned to the filter controls beside it",
+    (
         "folder/activity.css",
         ".folder-activity-stack-pill",
     ): "a canonical stack position indicator below #N in Activity",
@@ -4116,7 +4120,10 @@ def test_both_trees_of_changed_files_use_the_shells_rows() -> None:
 
     shell = dict(_rules_of(STATIC / "styles.css"))
     row = shell[".changed-file-row"]
-    assert row["padding"] == "2px 12px 2px calc(10px + var(--changed-file-indent, 0px))"
+    assert (
+        " ".join(row["padding"].split())
+        == "2px var(--pane-header-padding-x) 2px calc(var(--pane-header-padding-x) - 2px + var(--changed-file-indent, 0px))"
+    )
     assert row["border-left"] == "2px solid transparent"
     assert row["height"] == "var(--ui-row-height)"
     assert shell[".changed-file-row:hover"] == {"background": "var(--hover-bg)"}
@@ -5528,7 +5535,16 @@ def test_the_diff_row_tints_are_shell_tokens() -> None:
 _RADIUS_VALUE = r"(?:var\(--[\w-]*radius[\w-]*\)|0|inherit)"
 _BORDER_RADIUS = re.compile(rf"{_RADIUS_VALUE}(?:\s+{_RADIUS_VALUE})*")
 # A radius that is not a token, and why: a shape the token set cannot say.
-_RADIUS_EXCEPTIONS: dict[tuple[str, str], str] = {}
+_RADIUS_EXCEPTIONS: dict[tuple[str, str], str] = {
+    (
+        "styles.css",
+        "*::-webkit-scrollbar-thumb:vertical",
+    ): "elliptical pill cap derived from --sb-radius-in/--sb-radius-out across asymmetric transparent inset borders",
+    (
+        "styles.css",
+        "*::-webkit-scrollbar-thumb:horizontal",
+    ): "elliptical pill cap derived from --sb-radius-in/--sb-radius-out across asymmetric transparent inset borders",
+}
 
 
 def test_every_border_radius_is_a_radius_token() -> None:
