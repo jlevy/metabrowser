@@ -692,6 +692,33 @@ html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
   text-decoration: underline;
 }
 
+/* ── Directional link arrow vocabulary (arrow-right / arrow-down / arrow-up-right) ── */
+.mb-link-tail {
+  white-space: nowrap;
+}
+
+.mb-dir-arrow {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: -0.12em;
+  margin-left: 0.22em;
+  opacity: 0.72;
+  transition: opacity var(--transition-fast);
+}
+
+:root :is(.mb-site-header, .mb-home-page, .mb-doc-pane, .kpress-site-footer) .mb-dir-arrow svg {
+  width: 0.85em;
+  height: 0.85em;
+  margin-right: 0;
+  vertical-align: 0;
+  flex-shrink: 0;
+}
+
+a:hover .mb-dir-arrow,
+a:focus-visible .mb-dir-arrow {
+  opacity: 1;
+}
+
 :root :is(.mb-showcase, .mb-start, .mb-site-header) [hidden] {
   display: none;
 }

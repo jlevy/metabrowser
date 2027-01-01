@@ -802,10 +802,62 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     assert "mac-install-trigger" not in home_html
     assert "checksums" not in home_html.lower()
     assert f"Apple silicon · v{published}" in home_html
-    assert '<a href="docs/installation.html#the-macos-app">Installation guide</a>' in home_html
+    assert re.search(
+        r'<a href="docs/installation\.html#the-macos-app">Installation <span class="mb-link-tail">guide<span class="mb-dir-arrow" data-dir="right"><svg aria-hidden="true" ',
+        home_html,
+    )
+    assert re.search(
+        rf'<a href="{re.escape(build.REPO)}/releases/tag/macos-v{re.escape(published)}" target="_blank" rel="noopener">Release <span class="mb-link-tail">notes<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
+        home_html,
+    )
+
+    # Directional link arrow vocabulary across header, start strip, cards, colophon, footer, and docs.
+    # 1. Same-page downward jump (#examples) uses arrow-down.
+    assert re.search(
+        r'<a href="#examples">try a public <span class="mb-link-tail">repository<span class="mb-dir-arrow" data-dir="down"><svg aria-hidden="true" ',
+        home_html,
+    )
+    # 2. Internal cross-page links (uv, install permanently, feature cards, manual cards) use arrow-right.
+    assert re.search(
+        r'<a href="docs/installation\.html#install-uv"><span class="mb-link-tail">uv<span class="mb-dir-arrow" data-dir="right"><svg aria-hidden="true" ',
+        home_html,
+    )
+    assert re.search(
+        r'<a class="mb-card mb-link-card" href="docs/quick-start\.html"><span class="mb-card-title">Quick <span class="mb-link-tail">Start<span class="mb-dir-arrow" data-dir="right"><svg aria-hidden="true" [^>]+>.*?</svg></span></span></span><span class="mb-card-body">',
+        home_html,
+    )
+    # 3. External links (top-nav GitHub, colophon, footer GitHub/License) use arrow-up-right.
+    assert re.search(
+        rf'<a class="tab-btn" href="{re.escape(build.REPO)}"><svg aria-hidden="true" [^>]+>.*?</svg> <span class="mb-link-tail">GitHub<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
+        home_html,
+    )
+    assert re.search(
+        r'<a href="https://x\.com/ojoshe"[^>]*><span class="mb-link-tail">Josh<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
+        home_html,
+    )
+    # 4. Excluded chrome (wordmark, Overview/Docs tabs, feature demo tabs, #still, #download, #screenshot, #tour, settings menu) never receive directional arrows.
+    assert re.search(
+        r'<a class="header-path wordmark" href="index\.html"><span><img[^>]+>Metabrowser</span></a>',
+        home_html,
+    )
     assert (
-        f'<a href="{build.REPO}/releases/tag/macos-v{published}" target="_blank" rel="noopener">Release notes</a>'
-        in home_html
+        '<a class="tab-btn active" href="index.html" aria-current="page">Overview</a>' in home_html
+    )
+    assert '<a class="tab-btn" href="docs/index.html">Docs</a>' in home_html
+    assert not re.search(
+        r'<a id="(?:download|still|screenshot|tour)"[^>]*>.*?mb-dir-arrow', home_html
+    )
+    # 5. Docs pages decorate external prose links with arrow-up-right and leave sidebar/TOC/MD badge clean.
+    install_html = (output / "docs/installation.html").read_text(encoding="utf-8")
+    sidebar_match = re.search(
+        r'<aside class="mb-doc-sidebar" id="doc-sidebar"[^>]*>(.*?)</aside>',
+        install_html,
+        flags=re.DOTALL,
+    )
+    assert sidebar_match is not None and "mb-dir-arrow" not in sidebar_match.group(1)
+    assert re.search(
+        r'<a href="https://docs\.astral\.sh/uv/[^"]*"[^>]*>.*?<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
+        install_html,
     )
 
     # Walkthrough modal has a Lucide x Close button with aria-hidden="true".

@@ -92,6 +92,12 @@ _SITE_LUCIDE_GLYPHS: dict[str, str] = {
         '<path d="m7 10 5 5 5-5"/>'
         "</svg>"
     ),
+    # Lucide `arrow-right` (internal cross-page navigation)
+    "arrow_right": '<svg ${SA}><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>',
+    # Lucide `arrow-down` (same-page downward section jump)
+    "arrow_down": '<svg ${SA}><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>',
+    # Lucide `arrow-up-right` (external link off metabrowser.dev)
+    "arrow_up_right": '<svg ${SA}><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>',
 }
 
 

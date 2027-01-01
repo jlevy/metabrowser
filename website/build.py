@@ -6,9 +6,11 @@ import re
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from html import escape, unescape
+from html.parser import HTMLParser
 from pathlib import Path
 from string import Template
 from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 
 import kpress
 import yaml
@@ -453,6 +455,198 @@ def _render_settings_menu(glyphs: dict[str, str], *, include_reading_font: bool)
     )
 
 
+_VOID_HTML_TAGS = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
+    }
+)
+_EXCLUDED_LINK_CONTAINER_TAGS = frozenset({"pre", "script", "style", "svg"})
+_EXCLUDED_LINK_CONTAINER_IDS = frozenset({"doc-sidebar", "settings-menu"})
+_EXCLUDED_LINK_CONTAINER_CLASSES = frozenset({"kpress-toc", "kpress-doc-actions", "tabs"})
+_EXCLUDED_LINK_IDS = frozenset({"download", "still", "screenshot", "tour"})
+_EXCLUDED_LINK_CLASSES = frozenset(
+    {
+        "wordmark",
+        "header-anchor",
+        "kpress-heading-anchor",
+        "kpress-doc-actions-btn",
+        "mb-cta",
+        "mb-action-link",
+        "mb-tour-btn",
+        "menu-title-link",
+    }
+)
+_TRAILING_INLINE_ELEMENT = re.compile(r"(<(code|strong|em|b|i|kbd|span)\b[^>]*>[^<]*</\2>)$")
+_TRAILING_WORD = re.compile(r"([^\s<>]+)$")
+_LINK_CARD_TITLE = re.compile(r'(<span class="mb-card-title">)(.*?)(</span>)', flags=re.DOTALL)
+
+
+def _attach_directional_arrow(inner_html: str, arrow_span: str) -> str:
+    """Glue a trailing directional arrow to the final word or inline tag so it never orphans."""
+    trimmed = inner_html.rstrip()
+    trailing_ws = inner_html[len(trimmed) :]
+    inline_match = _TRAILING_INLINE_ELEMENT.search(trimmed)
+    if inline_match is not None:
+        head = trimmed[: inline_match.start()]
+        tail = inline_match.group(1)
+        return f'{head}<span class="mb-link-tail">{tail}{arrow_span}</span>{trailing_ws}'
+    word_match = _TRAILING_WORD.search(trimmed)
+    if word_match is not None:
+        head = trimmed[: word_match.start()]
+        tail = word_match.group(1)
+        return f'{head}<span class="mb-link-tail">{tail}{arrow_span}</span>{trailing_ws}'
+    return f"{trimmed}\u2060{arrow_span}{trailing_ws}"
+
+
+class _DirectionalLinkCollector(HTMLParser):
+    """Locate candidate <a> inner spans and element IDs without mutating unrelated markup."""
+
+    def __init__(self, html: str) -> None:
+        super().__init__(convert_charrefs=False)
+        self._line_offsets = [0]
+        for line in html.splitlines(keepends=True):
+            self._line_offsets.append(self._line_offsets[-1] + len(line))
+        self._stack: list[tuple[str, bool, bool]] = []
+        self._excluded_depth = 0
+        self._footer_depth = 0
+        self._open_anchor: tuple[int, dict[str, str], bool] | None = None
+        self.anchors: list[tuple[int, int, dict[str, str], bool]] = []
+        self.id_positions: dict[str, int] = {}
+        self.feed(html)
+        self.close()
+
+    def _offset(self) -> int:
+        line, col = self.getpos()
+        return self._line_offsets[line - 1] + col
+
+    def _record_id(self, attrs_dict: dict[str, str], pos: int) -> None:
+        elem_id = attrs_dict.get("id", "")
+        if elem_id and elem_id not in self.id_positions:
+            self.id_positions[elem_id] = pos
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        pos = self._offset()
+        attrs_dict = {key: value or "" for key, value in attrs}
+        self._record_id(attrs_dict, pos)
+        if tag in _VOID_HTML_TAGS:
+            return
+        classes = set(attrs_dict.get("class", "").split())
+        is_excluded = (
+            tag in _EXCLUDED_LINK_CONTAINER_TAGS
+            or attrs_dict.get("id", "") in _EXCLUDED_LINK_CONTAINER_IDS
+            or bool(classes & _EXCLUDED_LINK_CONTAINER_CLASSES)
+        )
+        is_footer = "kpress-site-footer" in classes
+        if tag == "a" and self._excluded_depth == 0 and self._open_anchor is None:
+            raw = self.get_starttag_text() or ""
+            self._open_anchor = (pos + len(raw), attrs_dict, self._footer_depth > 0)
+        self._stack.append((tag, is_excluded, is_footer))
+        if is_excluded:
+            self._excluded_depth += 1
+        if is_footer:
+            self._footer_depth += 1
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        pos = self._offset()
+        attrs_dict = {key: value or "" for key, value in attrs}
+        self._record_id(attrs_dict, pos)
+
+    def handle_endtag(self, tag: str) -> None:
+        pos = self._offset()
+        if tag == "a" and self._open_anchor is not None:
+            inner_start, attrs_dict, in_footer = self._open_anchor
+            self.anchors.append((inner_start, pos, attrs_dict, in_footer))
+            self._open_anchor = None
+        for index in range(len(self._stack) - 1, -1, -1):
+            if self._stack[index][0] == tag:
+                for _, is_excluded, is_footer in self._stack[index:]:
+                    if is_excluded:
+                        self._excluded_depth -= 1
+                    if is_footer:
+                        self._footer_depth -= 1
+                del self._stack[index:]
+                break
+
+
+def _decorate_directional_links(
+    html: str,
+    glyphs: dict[str, str],
+    *,
+    docs_external_only: bool = False,
+) -> str:
+    """Attach Lucide directional arrows to links by destination so vocabulary cannot drift."""
+    collector = _DirectionalLinkCollector(html)
+    replacements: list[tuple[int, int, str]] = []
+    for inner_start, inner_end, attrs, in_footer in collector.anchors:
+        href = attrs.get("href", "").strip()
+        if not href:
+            continue
+        classes = set(attrs.get("class", "").split())
+        if attrs.get("id", "") in _EXCLUDED_LINK_IDS or (classes & _EXCLUDED_LINK_CLASSES):
+            continue
+        inner = html[inner_start:inner_end]
+        if "mb-dir-arrow" in inner:
+            continue
+        visible_text = re.sub(r"\s+", "", unescape(re.sub(r"<[^>]+>", "", inner)))
+        if not visible_text:
+            continue
+        url = urlsplit(unescape(href))
+        if url.scheme in ("http", "https") and url.netloc.lower() not in (
+            "metabrowser.dev",
+            "www.metabrowser.dev",
+        ):
+            direction, svg = "external", glyphs["arrow_up_right"]
+        elif "tab-btn" in classes:
+            continue
+        elif not url.scheme and not url.netloc and not url.path and url.fragment:
+            if docs_external_only or collector.id_positions.get(url.fragment, -1) <= inner_end:
+                continue
+            direction, svg = "down", glyphs["arrow_down"]
+        elif not url.scheme and not url.netloc and url.path:
+            if docs_external_only and not in_footer:
+                continue
+            direction, svg = "right", glyphs["arrow_right"]
+        else:
+            continue
+        arrow_span = f'<span class="mb-dir-arrow" data-dir="{direction}">{svg}</span>'
+        if "mb-link-card" in classes:
+            new_inner, count = _LINK_CARD_TITLE.subn(
+                lambda m, span=arrow_span: (
+                    f"{m.group(1)}{_attach_directional_arrow(m.group(2), span)}{m.group(3)}"
+                ),
+                inner,
+                count=1,
+            )
+            if count == 0:
+                continue
+        else:
+            new_inner = _attach_directional_arrow(inner, arrow_span)
+        replacements.append((inner_start, inner_end, new_inner))
+    if not replacements:
+        return html
+    parts: list[str] = []
+    cursor = 0
+    for start, end, replacement in replacements:
+        parts.append(html[cursor:start])
+        parts.append(replacement)
+        cursor = end
+    parts.append(html[cursor:])
+    return "".join(parts)
+
+
 def _wrap_home_shell(html: str, nav: str, home_page_html: str) -> str:
     """Mount the homepage outside .kpress-prose with the exact same top-bar shell as /docs/."""
     body_tag = '<body class="kpress-frame" data-kpress-frame>'
@@ -827,6 +1021,7 @@ def render(output: Path, media: Path | None) -> None:
             )
             html = _wrap_doc_shell(html, nav, render_sidebar(route))
         html = html.replace("</body>", f"  {menu_html}\n</body>", 1)
+        html = _decorate_directional_links(html, glyphs, docs_external_only=not home)
         # Different page depths address the same output files.
         local = [replace(item, public_url=None) for item in page.assets.assets]
         manifest = manifest.merged(replace(page.assets, assets=local))
@@ -882,7 +1077,7 @@ def render(output: Path, media: Path | None) -> None:
         docs_current="",
     )
     not_found_menu = _render_settings_menu(glyphs, include_reading_font=False)
-    (output / "404.html").write_text(
+    not_found_html = _decorate_directional_links(
         "<!DOCTYPE html>\n"
         '<html lang="en">\n'
         "<head>\n"
@@ -916,8 +1111,9 @@ def render(output: Path, media: Path | None) -> None:
         f"  {not_found_menu}\n"
         "</body>\n"
         "</html>\n",
-        encoding="utf-8",
+        glyphs,
     )
+    (output / "404.html").write_text(not_found_html, encoding="utf-8")
 
 
 def video(output: Path, media: Path, key: str) -> str:

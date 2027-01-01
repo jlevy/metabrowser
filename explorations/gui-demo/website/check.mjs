@@ -278,6 +278,35 @@ try {
           document.querySelector("#walkthrough-dialog .mb-dialog-close svg"),
         ),
       };
+      const dirArrows = {
+        right: document.querySelectorAll('.mb-dir-arrow[data-dir="right"]').length,
+        down: document.querySelectorAll('.mb-dir-arrow[data-dir="down"]').length,
+        external: document.querySelectorAll('.mb-dir-arrow[data-dir="external"]').length,
+        navGitHub: Boolean(
+          document.querySelector(
+            '.mb-site-header nav a[href*="github.com"] .mb-dir-arrow[data-dir="external"]',
+          ),
+        ),
+        excludedClean:
+          document.querySelectorAll(
+            ".wordmark .mb-dir-arrow, .tabs .mb-dir-arrow, #download .mb-dir-arrow, #still .mb-dir-arrow, #screenshot .mb-dir-arrow, #tour .mb-dir-arrow, #settings-menu .mb-dir-arrow",
+          ).length === 0,
+        manualCardsInTitle:
+          document.querySelectorAll("#manuals .mb-link-card .mb-card-title .mb-dir-arrow").length ===
+            document.querySelectorAll("#manuals .mb-link-card").length &&
+          document.querySelectorAll("#manuals .mb-link-card .mb-card-body .mb-dir-arrow").length ===
+            0,
+      };
+      const orphanedArrowsDesktop = [...document.querySelectorAll(".mb-dir-arrow")].filter(
+        (arrow) => {
+          const tail = arrow.closest(".mb-link-tail");
+          if (!tail) return true;
+          const ar = arrow.getBoundingClientRect();
+          const tr = tail.getBoundingClientRect();
+          if (ar.width === 0 || ar.height === 0) return true;
+          return ar.left <= tr.left || tr.height > ar.height * 2.4;
+        },
+      ).length;
 
       return {
         siteHeaders,
@@ -300,6 +329,8 @@ try {
         featureCardAllDivs: [...featureCards].every((el) => el.tagName === "DIV"),
         introParagraphs,
         svgChecks,
+        dirArrows,
+        orphanedArrowsDesktop,
         loadCls,
         interactionCls,
       };
@@ -377,6 +408,42 @@ try {
         walkthroughClose: true,
       },
       `${theme} every showcase and modal control must render its Lucide SVG icon`,
+    );
+    assert.ok(
+      homeMetrics.dirArrows.right > 0 &&
+        homeMetrics.dirArrows.down > 0 &&
+        homeMetrics.dirArrows.external > 0 &&
+        homeMetrics.dirArrows.navGitHub &&
+        homeMetrics.dirArrows.excludedClean &&
+        homeMetrics.dirArrows.manualCardsInTitle,
+      `${theme} directional link arrows mismatch: ${JSON.stringify(homeMetrics.dirArrows)}`,
+    );
+    assert.equal(
+      homeMetrics.orphanedArrowsDesktop,
+      0,
+      `${theme} homepage must have zero orphaned directional arrows on desktop`,
+    );
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: 375,
+      height: 812,
+      deviceScaleFactor: 1,
+      mobile: true,
+    });
+    const orphanedArrowsPhone = await evaluate(`(() => {
+      return [...document.querySelectorAll(".mb-dir-arrow")].filter((arrow) => {
+        const tail = arrow.closest(".mb-link-tail");
+        if (!tail) return true;
+        const ar = arrow.getBoundingClientRect();
+        const tr = tail.getBoundingClientRect();
+        if (ar.width === 0 || ar.height === 0) return true;
+        return ar.left <= tr.left || tr.height > ar.height * 2.4;
+      }).length;
+    })()`);
+    await send("Emulation.clearDeviceMetricsOverride");
+    assert.equal(
+      orphanedArrowsPhone,
+      0,
+      `${theme} homepage must have zero orphaned directional arrows at 375px phone width`,
     );
     assert.ok(
       homeMetrics.loadCls < 0.001,

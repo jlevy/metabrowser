@@ -1,9 +1,26 @@
 # Metabrowser Website
 
-Edit [index.md](index.md) for the homepage headline, curated feature tabs, feature
-cards, public repository examples, and manual highlights.
+Edit [index.md](index.md) for the homepage headline, **Why a New Browser?**, curated
+feature tabs, public repository examples, manual highlights, and colophon.
 The first tab (`Overview`) is the default without JavaScript.
 Each demo key names a WebP still and a matching MP4.
+
+Shared product orientation and feature descriptions live in one place,
+[README.md](../README.md), and are parsed into the homepage by [manuals.py](manuals.py)
+so GitHub and `metabrowser.dev` never drift:
+
+- The 2 opening orientation paragraphs before `## Quick Start` render in the homepage
+  overview flow (`readme_intro_html()`).
+- The 6 bullets under `## What It’s Built For` render as the 2×3 homepage card grid
+  (`readme_feature_cards()`, plus the optional single trailing note via
+  `readme_built_for_note_html()`). Keep each bullet a single paragraph in
+  `- **Title.** Body` format with no nested lists; relative `docs/*.md` links are
+  rewritten automatically to `docs/*.html`.
+
+[build.py](build.py) also applies a deterministic directional link arrow post-processor
+(Lucide `arrow-right` for cross-page links, `arrow-down` for same-page jumps, and
+`arrow-up-right` for external links off `metabrowser.dev`) while leaving chrome, tabs,
+sidebars, and icon-led action buttons uncluttered.
 
 The homepage and `releases.json` read the published macOS app release (`version` and
 `minimum_cli`) from

@@ -5,13 +5,18 @@
 <p align="center"><a href="https://metabrowser.dev">metabrowser.dev</a></p>
 
 Metabrowser is a fast, local browser for files, structured data, Git history, and GitHub
-pull requests. It gives people and coding agents one shared view of a folder or
-repository in a native macOS app or your web browser.
+pull requests, running as a native macOS app or in any web browser.
+It is *not* an editor or an agent interface: it works with any coding agent environment,
+sits alongside the tools you already use, and effectively replaces browsing files in an
+IDE or on `github.com`.
 
 Start with Recent to see what just changed, Treemap to see what takes up space, Activity
-to follow Git and GitHub events, and Code to inspect language and folder metrics.
-Coding agents can query the same workspace through the `metab` CLI and hand any file,
-diff, or pull request straight into your window.
+to follow Git and GitHub events, and Code to inspect language and folder metrics, while
+coding agents query the same workspace through the `metab` CLI and hand any file, diff,
+or pull request straight into your window.
+Its decoupled Python backend and simple, high-performance JavaScript frontend make it
+straightforward for you or your agents to extend for new file types, remote or custom
+filesystems, and rich text or graphical visualizations.
 
 ## Quick Start
 
@@ -65,17 +70,20 @@ The optional [Agent Skill](docs/guide-installation.md#the-agent-skill) lets your
 agent open files, diffs, agent logs, and pull requests directly in Metabrowser, inspect
 the same workspace from the CLI, and author
 [Guided Reviews](docs/spec-guided-pull-requests.md).
-Install it from `metab` so it stays matched to your CLI release:
+With `metab` 0.22.0 or later, install it directly from `metab` so it stays matched to
+your CLI release:
 
 ```shell
 metab skill install --global   # available across all repositories (~/.agents/skills/metabrowser)
-metab skill install --project  # scoped to the current repository (.agents/skills/metabrowser)
+metab skill install --project  # run from the repository root (.agents/skills/metabrowser)
 ```
 
-Re-run the same command after updating `metab` to refresh the skill (manual copy from
-`skills/metabrowser/` or a pinned `npx skills` install are also supported as fallbacks;
-see the [Installation Guide](docs/guide-installation.md) for checksum verification and
-upgrade/rollback steps, or run `metab --help` / `metab docs installation` offline).
+Re-run the same command after updating `metab` to refresh the skill.
+On `metab` 0.21.0 (or as a fallback), copy `skills/metabrowser/` into
+`~/.agents/skills/metabrowser` or `.agents/skills/metabrowser` at the repository root (a
+pinned `npx skills` install is also supported).
+See the [Installation Guide](docs/guide-installation.md) for checksum verification and
+upgrade/rollback steps, or run `metab --help` / `metab docs installation` offline.
 
 <!-- vidtk:metabrowser-demo -->
 <picture><source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.png"><source srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.webp" type="image/webp"><img src="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.png" alt="Metabrowser: browse files, docs, pull requests, and commits"></picture>
