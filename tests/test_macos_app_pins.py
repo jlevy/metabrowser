@@ -296,18 +296,29 @@ def test_the_minimum_macos_app_version_does_not_exceed_this_checkouts_app() -> N
 
 
 def test_published_macos_version_is_valid_and_does_not_exceed_app_version() -> None:
-    """``apps/macos/PUBLISHED_VERSION`` drives the website's macOS download button and
-    must always name a valid published release with release notes, never ahead of
-    ``apps/macos/VERSION``.
+    """``apps/macos/PUBLISHED_RELEASE.json`` drives the website's macOS download button and
+    ``releases.json`` manifest as one promoted record, never ahead of ``apps/macos/VERSION``
+    or ``MetabRequirement.minimumRelease``.
     """
 
-    published = (APP / "PUBLISHED_VERSION").read_text(encoding="utf-8").strip()
-    assert re.fullmatch(r"\d+\.\d+\.\d+", published), (
-        f"apps/macos/PUBLISHED_VERSION is not X.Y.Z: {published!r}"
+    record = json.loads((APP / "PUBLISHED_RELEASE.json").read_text(encoding="utf-8"))
+    assert isinstance(record, dict), "apps/macos/PUBLISHED_RELEASE.json must be a JSON object"
+    published = record.get("version")
+    minimum_cli = record.get("minimum_cli")
+    assert isinstance(published, str) and re.fullmatch(r"\d+\.\d+\.\d+", published), (
+        f"apps/macos/PUBLISHED_RELEASE.json version is not X.Y.Z: {published!r}"
+    )
+    assert isinstance(minimum_cli, str) and re.fullmatch(r"\d+\.\d+\.\d+", minimum_cli), (
+        f"apps/macos/PUBLISHED_RELEASE.json minimum_cli is not X.Y.Z: {minimum_cli!r}"
     )
     app_version = (APP / "VERSION").read_text(encoding="utf-8").strip()
     assert meets_release(app_version, published) is True, (
-        f"apps/macos/PUBLISHED_VERSION ({published}) exceeds apps/macos/VERSION ({app_version})"
+        f"apps/macos/PUBLISHED_RELEASE.json ({published}) exceeds apps/macos/VERSION ({app_version})"
+    )
+    dev_minimum = ".".join(str(part) for part in _minimum_metab())
+    assert meets_release(dev_minimum, minimum_cli) is True, (
+        f"apps/macos/PUBLISHED_RELEASE.json minimum_cli ({minimum_cli}) exceeds "
+        f"MetabRequirement.minimumRelease ({dev_minimum})"
     )
     notes = APP / "release-notes" / f"{published}.md"
     assert notes.is_file(), f"missing release notes for published macOS version: {notes}"

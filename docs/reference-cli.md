@@ -116,6 +116,7 @@ To inspect or serve Metabrowser’s [own event log](#metabrowsers-own-event-log)
 | `metab logs …` | Inspect or serve Metabrowser’s [event log](#metabrowsers-own-event-log) (`list`, `path`, `open`, `serve`) |
 | `metab skill …` | Install, inspect, or remove the bundled [agent skill](#agent-skill-metab-skill) (`install`, `status`, `uninstall`, `show`) |
 | `metab doctor` | Diagnose the installation, tools, plugins, and storage |
+| `metab updates` | Check for [newer `metab` CLI and macOS app releases](#checking-for-updates-metab-updates) |
 | `metab docs [TOPIC]` | List or read bundled manuals |
 | `metab help [COMMAND...]` | Show help for `metab` or any subcommand |
 
@@ -1389,6 +1390,35 @@ external installer and stays matched to your CLI version.
   present as a separate location.
 - **Global options:** `metab skill` supports `--format text|json|yaml`, `--json`,
   `--yaml`, and `--color`, and rejects `--cache-dir` and `--config-dir`.
+
+## Checking for Updates (`metab updates`)
+
+```shell
+metab updates                    # check local app compatibility and cached latest releases
+metab updates --refresh          # bypass the local cache and query PyPI and metabrowser.dev
+metab updates --offline          # evaluate only installed versions without network requests
+metab updates --json             # print the structured update report for scripts or the macOS app
+```
+
+`metab updates` compares your installed `metab` CLI and `Metabrowser.app` versions
+against both local compatibility minimums (offline) and the latest published releases on
+PyPI and `https://metabrowser.dev/releases.json`.
+
+- **Local offline checks:** compares the installed `metab` CLI against the installed
+  macOS app’s required minimum CLI version (`--app-version` and `--app-min-cli` supply
+  explicit values, as the macOS app does from **Metabrowser > Check for Updates…** and
+  **Settings > Updates**). Local checks never fail when offline.
+- **Remote checks and caching:** queries PyPI for the latest `metabrowser` wheel and
+  `https://metabrowser.dev/releases.json` for the latest signed macOS disk image with a
+  short bounded timeout, caching remote results under `<cache-dir>/update-check.json`
+  for one hour. Pass `--refresh` to bypass the cache, or `--offline` (or set
+  `METABROWSER_OFFLINE=1`) to skip remote queries completely.
+- **Recommendation priority:** native macOS app updates appear first (highest priority,
+  linking to `https://metabrowser.dev` with quit-and-replace guidance), followed by a
+  required CLI upgrade when `metab` is behind the installed app’s minimum, followed by
+  optional newer CLI releases on PyPI.
+- **Global options:** `metab updates` supports `--format text|json|yaml`, `--json`,
+  `--yaml`, `--color`, and `--cache-dir`, and rejects `--config-dir`.
 
 ## Why the Data Commands Exist
 

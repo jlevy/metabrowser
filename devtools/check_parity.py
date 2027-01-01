@@ -64,6 +64,7 @@ _INDIRECT_MODES: dict[str, tuple[str, ...]] = {
 _MODEL_MODES: dict[str, str] = {
     "open": "cli/present.py",
     "doctor": "cli/doctor.py",
+    "updates": "cli/updates.py",
     # Operator configuration exists before any server; a request must not raise its budget.
     "config": "cli/commands/config_cmd.py",
     # Bundled agent skill management operates on local skill directories before any server.
@@ -194,6 +195,8 @@ _SUBCOMMAND_VALUE_OPTIONS = frozenset(
         "--patch",
         "--open-in",
         "--app-bundle-id",
+        "--app-version",
+        "--app-min-cli",
         "--ssh-options",
         "--zone",
         "--project",

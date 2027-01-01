@@ -77,7 +77,9 @@ uvx metabrowser@1.0.0 serve .
 """
     guide = "macOS 27 or later. Run `uvx metabrowser@1.0.0 serve .`."
     (tmp_path / "apps/macos").mkdir(parents=True)
-    (tmp_path / "apps/macos/PUBLISHED_VERSION").write_text("1.2.3\n", encoding="utf-8")
+    (tmp_path / "apps/macos/PUBLISHED_RELEASE.json").write_text(
+        '{"version": "1.2.3", "minimum_cli": "0.21.0"}\n', encoding="utf-8"
+    )
     monkeypatch.setattr(manuals, "ROOT", tmp_path)
     actions = manuals.quick_start(readme, guide)
     assert actions.dmg.endswith("download/macos-v1.2.3/Metabrowser-1.2.3-arm64.dmg")

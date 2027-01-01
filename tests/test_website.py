@@ -13,7 +13,7 @@ import yaml
 
 from metabrowser.kpress_adapter import render_kpress_view
 from website import build, fetch_media, film
-from website.manuals import MANUALS, REPO, published_macos_version
+from website.manuals import MANUALS, REPO, published_macos_release, published_macos_version
 
 
 class Page(HTMLParser):
@@ -459,13 +459,31 @@ def test_performance_seo_and_metadata_invariants(tmp_path: Path) -> None:
         if kpress_file.is_file():
             assert (kpress_file.stat().st_mode & 0o444) == 0o444, kpress_file
 
-    # sitemap.xml, robots.txt, and 404.html are present and consistent.
+    # sitemap.xml, robots.txt, releases.json, and 404.html are present and consistent.
     sitemap = (output / "sitemap.xml").read_text(encoding="utf-8")
     assert "https://metabrowser.dev/" in sitemap
     for route in MANUALS.values():
         assert f"https://metabrowser.dev/{route.removesuffix('index.html')}" in sitemap
     robots = (output / "robots.txt").read_text(encoding="utf-8")
     assert "Sitemap: https://metabrowser.dev/sitemap.xml" in robots
+    releases_path = output / "releases.json"
+    assert releases_path.is_file()
+    releases = json.loads(releases_path.read_text(encoding="utf-8"))
+    published_release = published_macos_release()
+    assert releases == {
+        "schema_version": 1,
+        "macos": {
+            "latest": published_release.version,
+            "minimum_cli": published_release.minimum_cli,
+            "download_url": (
+                f"{REPO}/releases/download/macos-v{published_release.version}/"
+                f"Metabrowser-{published_release.version}-arm64.dmg"
+            ),
+            "release_url": f"{REPO}/releases/tag/macos-v{published_release.version}",
+        },
+        "website_url": "https://metabrowser.dev",
+        "docs_url": "https://metabrowser.dev/docs/",
+    }
     not_found = (output / "404.html").read_text(encoding="utf-8")
     assert 'name="robots" content="noindex"' in not_found
     assert 'content="#15171e"' in not_found
@@ -593,7 +611,7 @@ def test_root_render_blueprint_declares_static_headers_domains_and_zero_secrets(
     assert service["runtime"] == "static"
     assert service["staticPublishPath"] == "./website/dist"
     assert service["domains"] == ["metabrowser.dev", "www.metabrowser.dev"]
-    assert "apps/macos/PUBLISHED_VERSION" in service["buildFilter"]["paths"]
+    assert "apps/macos/PUBLISHED_RELEASE.json" in service["buildFilter"]["paths"]
     env_keys = {entry["key"] for entry in service["envVars"]}
     assert env_keys == {"SKIP_INSTALL_DEPS", "UV_PYTHON_DOWNLOADS"}
     headers = {(h["path"], h["name"]): h["value"] for h in service["headers"]}
@@ -643,3 +661,34 @@ def test_render_asset_cache_prunes_stale_assets_and_preserves_recent_ones(
     assert (out / "assets" / recent.name).is_file()
     # Preserving mtime keeps untouched recent assets aging toward the 30-day window.
     assert abs(recent.stat().st_mtime - recent_mtime) < 2.0
+
+
+def test_releases_manifest_follows_promoted_record_not_dev_swift_minimum(tmp_path: Path) -> None:
+    """A development bump in MetabVersion.swift must not change published releases.json;
+    promoting apps/macos/PUBLISHED_RELEASE.json advances version and minimum_cli together.
+    """
+    macos_dir = tmp_path / "apps/macos"
+    swift_dir = macos_dir / "Sources/ShellCore/Setup"
+    swift_dir.mkdir(parents=True)
+    record_path = macos_dir / "PUBLISHED_RELEASE.json"
+    record_path.write_text('{"version": "0.3.2", "minimum_cli": "0.21.0"}\n', encoding="utf-8")
+    (swift_dir / "MetabVersion.swift").write_text(
+        "public static let minimumRelease = [0, 99, 0]\n", encoding="utf-8"
+    )
+
+    before = build.releases_manifest(tmp_path)
+    assert before["macos"] == {
+        "latest": "0.3.2",
+        "minimum_cli": "0.21.0",
+        "download_url": f"{REPO}/releases/download/macos-v0.3.2/Metabrowser-0.3.2-arm64.dmg",
+        "release_url": f"{REPO}/releases/tag/macos-v0.3.2",
+    }
+
+    record_path.write_text('{"version": "0.3.3", "minimum_cli": "0.22.0"}\n', encoding="utf-8")
+    after = build.releases_manifest(tmp_path)
+    assert after["macos"] == {
+        "latest": "0.3.3",
+        "minimum_cli": "0.22.0",
+        "download_url": f"{REPO}/releases/download/macos-v0.3.3/Metabrowser-0.3.3-arm64.dmg",
+        "release_url": f"{REPO}/releases/tag/macos-v0.3.3",
+    }

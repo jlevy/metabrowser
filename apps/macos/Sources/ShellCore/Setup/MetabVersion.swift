@@ -25,6 +25,12 @@ public nonisolated struct MetabVersion: Equatable, Sendable, CustomStringConvert
 
     public var description: String { text }
 
+    /// The dotted release numbers alone (`"0.21.0"` for `"0.21.0.dev14+bca77e9"`), for
+    /// reader-facing alerts where commit hashes and dev suffixes add noise.
+    public var releaseText: String {
+        release.map(String.init).joined(separator: ".")
+    }
+
     /// Whether the release segments are `minimum`'s or later, missing segments counting
     /// as zero. Pre-release, post-release, and development parts are not compared.
     public func hasRelease(atLeast minimum: [Int]) -> Bool {
@@ -48,7 +54,7 @@ public nonisolated struct MetabVersion: Equatable, Sendable, CustomStringConvert
 /// "Choosing a Version" in `docs/dev-publishing.md` describes the release process, and
 /// `tests/test_macos_app_pins.py` checks the declared values.
 public nonisolated enum MetabRequirement {
-    public static let minimumRelease = [0, 21, 0]
+    public static let minimumRelease = [0, 22, 0]
 
     /// The root flags a `metab` must take that its version number cannot show
     /// (`flagShortfall`), oldest first: `RuntimeDiscovery.validate` passes
@@ -66,7 +72,7 @@ public nonisolated enum MetabRequirement {
     /// it is, setup reports that the required version is pending on PyPI.
     /// Set it with the release that publishes `minimum`, and
     /// back to false whenever `minimumRelease` is raised to an unpublished release.
-    public static let isReleased = true
+    public static let isReleased = false
 
     /// A pre-release or development build of the minimum counts as the minimum. A source
     /// checkout reports the next release with `.devN`, which PEP 440 orders before that
@@ -77,15 +83,14 @@ public nonisolated enum MetabRequirement {
     }
 
     /// What a `metab` that `RuntimeDiscovery.validate` found too old lacks when its number
-    /// meets the minimum: "built before --color". Nil when its number is below the
+    /// meets the minimum: "incompatible development build". Nil when its number is below the
     /// minimum, which then says why. `validate` finds a build that meets the number too old
     /// only when it rejects one of `requiredFlags` as an unknown option
-    /// (`RuntimeDiscovery.rejectsServeFlag`), and a build without any of them was built
-    /// before the newest, so the screens that name one say that, rather than compare its
-    /// number with a minimum it meets.
+    /// (`RuntimeDiscovery.rejectsServeFlag`), so the screens that name one say that, rather
+    /// than compare its number with a minimum it meets.
     public static func flagShortfall(_ version: String) -> String? {
-        guard let parsed = MetabVersion(version), accepts(parsed), let newest = requiredFlags.last else { return nil }
-        return "built before \(newest)"
+        guard let parsed = MetabVersion(version), accepts(parsed), requiredFlags.last != nil else { return nil }
+        return "incompatible development build"
     }
 
 }

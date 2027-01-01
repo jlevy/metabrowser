@@ -25,7 +25,7 @@ import Testing
     }
 
     @Test func theMinimumIsTheSelectedAlphaRuntime() throws {
-        #expect(MetabRequirement.minimum == "0.21.0")
+        #expect(MetabRequirement.minimum == "0.22.0")
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.15.0"))))
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.15.1"))))
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.12.0.post3"))))
@@ -37,8 +37,10 @@ import Testing
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.19.1"))))
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.20.0"))))
         #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.20.1"))))
-        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.21.0"))))
-        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.21.1"))))
+        #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.21.0"))))
+        #expect(!MetabRequirement.accepts(try #require(MetabVersion("0.21.1"))))
+        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.22.0"))))
+        #expect(MetabRequirement.accepts(try #require(MetabVersion("0.22.1"))))
         #expect(MetabRequirement.accepts(try #require(MetabVersion("1"))))
     }
 
@@ -64,8 +66,9 @@ import Testing
     @Test func aTooOldBuildThatMeetsTheNumberLacksTheFlag() {
         #expect(MetabRequirement.requiredFlags == ["--color"])
         #expect(MetabRequirement.flagShortfall("\(MetabRequirement.minimum).dev1")
-            == "built before --color")
-        #expect(MetabRequirement.flagShortfall(MetabRequirement.minimum) == "built before --color")
+            == "incompatible development build")
+        #expect(MetabRequirement.flagShortfall(MetabRequirement.minimum) == "incompatible development build")
+        #expect(MetabVersion("0.21.0.dev14+bca77e9")?.releaseText == "0.21.0")
         #expect(MetabRequirement.flagShortfall("0.13.0") == nil)
         #expect(MetabRequirement.flagShortfall("0.12.1.dev38+5f0c2a1 (+38 commits, 5f0c2a1)") == nil)
         #expect(MetabRequirement.flagShortfall("0.12.0.post1.dev2") == nil)
@@ -90,8 +93,9 @@ import Testing
         #expect(await validate("metab 0.18.0") == .tooOld(version: "0.18.0"))
         #expect(await validate("metab 0.19.0") == .tooOld(version: "0.19.0"))
         #expect(await validate("metab 0.20.0") == .tooOld(version: "0.20.0"))
-        #expect(await validate("metab 0.21.0") == .valid(version: "0.21.0"))
-        #expect(await validate("metab soon") == .rejected("--version printed a version this app cannot read: soon"))
+        #expect(await validate("metab 0.21.0") == .tooOld(version: "0.21.0"))
+        #expect(await validate("metab 0.22.0") == .valid(version: "0.22.0"))
+        #expect(await validate("metab soon") == .rejected("printed an unreadable version: soon"))
     }
 
 }

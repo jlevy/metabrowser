@@ -344,4 +344,45 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
         #expect(offlineGithub.rows.map(\.state) == [.warning, .info])
         #expect(offlineGithub.attentionRows.map(\.id) == ["git"])
     }
+
+    @Test func checkSetupPreservesStructuredAppTooOldRemedyAndFixesInstallationGuideLink() throws {
+        #expect(ProjectLinks.installationGuide.absoluteString == "https://metabrowser.dev/docs/installation.html")
+        let appTooOld = try report(lines("""
+            {
+              "ok": true,
+              "problems": [],
+              "checks": [
+                {
+                  "id": "metab",
+                  "title": "metab",
+                  "state": "warning",
+                  "summary": "Metabrowser.app 0.1.0 is older than 0.2.0",
+                  "details": [],
+                  "remedy": {
+                    "text": "Download Metabrowser.app 0.2.0 or later from GitHub Releases.",
+                    "command": null,
+                    "url": "https://github.com/jlevy/metabrowser/releases"
+                  }
+                }
+              ]
+            }
+            """))
+        let metabRow = try #require(appTooOld.rows.first { $0.id == "metab" })
+        #expect(metabRow.remedy == DoctorReport.Remedy(
+            text: "Download Metabrowser.app 0.2.0 or later from GitHub Releases.",
+            url: ProjectLinks.releases))
+
+        // Only when doctor provides no remedy for a non-ok metab check does Check Setup fall back to the docs guide.
+        let noRemedy = try report(lines("""
+            {
+              "ok": true,
+              "problems": [],
+              "checks": [
+                {"id": "metab", "title": "metab", "state": "warning", "summary": "old", "details": [], "remedy": null}
+              ]
+            }
+            """))
+        let fallbackRow = try #require(noRemedy.rows.first { $0.id == "metab" })
+        #expect(fallbackRow.remedy?.url == ProjectLinks.installationGuide)
+    }
 }

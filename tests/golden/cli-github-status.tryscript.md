@@ -334,7 +334,7 @@ with no `gh`, or one not signed in, has nothing wrong with its plugins.
 
 ```console
 $ FAKE_GH_STATUS=signed-out metab doctor 2>/dev/null
-metab doctor: open_in browser (environment); --present looks for no app
+metab doctor: open_in browser (environment); metab open looks for no app
 metab doctor: 17 plugin(s) OK (1 disabled)
 plugin requirements:
   agents: requires structured
@@ -357,7 +357,7 @@ github: not_logged_in: GitHub CLI is not signed in to github.com. Run gh auth lo
 
 ```console
 $ FAKE_GH_STATUS=too-old metab doctor 2>/dev/null
-metab doctor: open_in browser (environment); --present looks for no app
+metab doctor: open_in browser (environment); metab open looks for no app
 metab doctor: 17 plugin(s) OK (1 disabled)
 plugin requirements:
   agents: requires structured
@@ -412,7 +412,7 @@ $ FAKE_GH_STATUS=offline metab doctor --json 2>/dev/null
 
 ```console
 $ PATH=/nonexistent "$(command -v metab)" doctor 2>/dev/null
-metab doctor: open_in browser (environment); --present looks for no app
+metab doctor: open_in browser (environment); metab open looks for no app
 metab doctor: 17 plugin(s) OK (1 disabled)
 plugin requirements:
   agents: requires structured

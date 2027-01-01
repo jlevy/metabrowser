@@ -62,6 +62,7 @@ State & Extensions:
 
 Diagnostics & Docs:
   doctor   Diagnose runtime, Git, gh, storage, app handoff, and plugins.
+  updates  Check for metab CLI and macOS app updates.
   check    Run the in-process navigation API smoke check without a browser.
   docs     List or read bundled manuals.
   help     Display help for any command.

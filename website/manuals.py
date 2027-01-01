@@ -1,5 +1,6 @@
 """Publish the CLI manuals from the same Markdown readers see on GitHub."""
 
+import json
 import posixpath
 import re
 from collections.abc import Callable
@@ -7,6 +8,7 @@ from dataclasses import dataclass, replace
 from html import escape, unescape
 from itertools import pairwise
 from pathlib import Path
+from typing import cast
 from urllib.parse import quote, urlsplit
 
 from kpress.format import DocumentTree
@@ -221,10 +223,36 @@ class QuickStart:
     command: str
 
 
-def published_macos_version(root: Path | None = None) -> str:
-    """Read the latest published macOS app release from ``apps/macos/PUBLISHED_VERSION``."""
+@dataclass(frozen=True)
+class PublishedMacOSRelease:
+    """The promoted downloadable macOS release and the CLI version it requires."""
+
+    version: str
+    minimum_cli: str
+
+
+PUBLISHED_RELEASE_PATH = Path("apps/macos/PUBLISHED_RELEASE.json")
+
+
+def published_macos_release(root: Path | None = None) -> PublishedMacOSRelease:
+    """Read the promoted macOS app release record from ``apps/macos/PUBLISHED_RELEASE.json``."""
     base = ROOT if root is None else root
-    return (base / "apps/macos/PUBLISHED_VERSION").read_text(encoding="utf-8").strip()
+    raw: object = json.loads((base / PUBLISHED_RELEASE_PATH).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"{PUBLISHED_RELEASE_PATH} must contain a JSON object")
+    mapping = cast(dict[str, object], raw)
+    version = mapping.get("version")
+    minimum_cli = mapping.get("minimum_cli")
+    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version.strip()):
+        raise ValueError(f"Invalid published macOS app version: {version!r}")
+    if not isinstance(minimum_cli, str) or not re.fullmatch(r"\d+\.\d+\.\d+", minimum_cli.strip()):
+        raise ValueError(f"Invalid published macOS minimum_cli: {minimum_cli!r}")
+    return PublishedMacOSRelease(version=version.strip(), minimum_cli=minimum_cli.strip())
+
+
+def published_macos_version(root: Path | None = None) -> str:
+    """Read the latest published macOS app version from ``apps/macos/PUBLISHED_RELEASE.json``."""
+    return published_macos_release(root).version
 
 
 def quick_start(

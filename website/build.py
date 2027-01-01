@@ -37,6 +37,7 @@ from website.manuals import (
     MANUAL_DESCRIPTIONS,
     MANUALS,
     REPO,
+    published_macos_release,
     quick_start,
     readme_sections,
     render_sidebar,
@@ -47,6 +48,23 @@ SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
 APP = ROOT / "src/metabrowser"
 HOME = "website/index.md"
+
+
+def releases_manifest(root: Path | None = None) -> dict[str, object]:
+    """Build the static ``releases.json`` manifest from the promoted macOS release record."""
+    release = published_macos_release(root)
+    tag = f"macos-v{release.version}"
+    return {
+        "schema_version": 1,
+        "macos": {
+            "latest": release.version,
+            "minimum_cli": release.minimum_cli,
+            "download_url": f"{REPO}/releases/download/{tag}/Metabrowser-{release.version}-arm64.dmg",
+            "release_url": f"{REPO}/releases/tag/{tag}",
+        },
+        "website_url": "https://metabrowser.dev",
+        "docs_url": "https://metabrowser.dev/docs/",
+    }
 
 
 def asset(output: Path, name: str, data: bytes) -> str:
@@ -807,6 +825,10 @@ def render(output: Path, media: Path | None) -> None:
     )
     (output / "robots.txt").write_text(
         "User-agent: *\nAllow: /\nSitemap: https://metabrowser.dev/sitemap.xml\n",
+        encoding="utf-8",
+    )
+    (output / "releases.json").write_text(
+        json.dumps(releases_manifest(ROOT), indent=2) + "\n",
         encoding="utf-8",
     )
     not_found_nav = header.substitute(

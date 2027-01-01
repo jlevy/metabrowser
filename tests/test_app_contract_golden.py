@@ -583,6 +583,20 @@ def test_golden_app_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         )
     )
     blocks.append(_font_pull_all(sandbox))
+    blocks.append(
+        run(
+            "updates/offline-behind",
+            {"app_version": "0.3.2", "app_min_cli": UNMET_MINIMUM},
+            env={"METABROWSER_OFFLINE": "1"},
+        )
+    )
+    blocks.append(
+        run(
+            "updates-refresh/offline-clean",
+            {"app_version": "0.3.2", "app_min_cli": "0.1.0"},
+            env={"METABROWSER_OFFLINE": "1"},
+        )
+    )
     blocks += _doctor(sandbox)
     assert app_contract.GOLDEN_NAME == "app-contract.txt"
     check_golden("app-contract.txt", "".join(blocks))

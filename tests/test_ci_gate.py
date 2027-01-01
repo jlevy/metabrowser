@@ -141,7 +141,7 @@ def test_docs_only_classifier(path: str, expected: bool) -> None:
 
 def test_macos_only_classifier() -> None:
     assert is_macos_only_path("apps/macos/Sources/App.swift") is True
-    assert is_macos_only_path("apps/macos/PUBLISHED_VERSION") is False
+    assert is_macos_only_path("apps/macos/PUBLISHED_RELEASE.json") is False
     assert is_macos_only_path("src/metabrowser/server.py") is False
 
 

@@ -5,13 +5,15 @@ cards, public repository examples, and manual highlights.
 The first tab (`Overview`) is the default without JavaScript.
 Each demo key names a WebP still and a matching MP4.
 
-The homepage reads the published macOS app version from
-[apps/macos/PUBLISHED_VERSION](../apps/macos/PUBLISHED_VERSION) (distinct from
-`apps/macos/VERSION`, so an app preparation PR never creates a broken download link
-before the notarized disk image is published) and reads the minimum macOS version and
+The homepage and `releases.json` read the published macOS app release (`version` and
+`minimum_cli`) from
+[apps/macos/PUBLISHED_RELEASE.json](../apps/macos/PUBLISHED_RELEASE.json) (distinct from
+`apps/macos/VERSION` and development `MetabRequirement.minimumRelease`, so an app
+preparation PR never creates a broken download link or publishes an unreleased CLI floor
+before the notarized disk image is published) and read the minimum macOS version and
 `uvx` command from [Quick Start](../README.md#quick-start) (verified against the
 [installation guide](../docs/guide-installation.md)). Updating
-`apps/macos/PUBLISHED_VERSION` on `main` after publishing a `macos-v*` release
+`apps/macos/PUBLISHED_RELEASE.json` on `main` after publishing a `macos-v*` release
 automatically triggers a Render rebuild via `render.yaml`’s `buildFilter.paths`.
 
 ## Architecture

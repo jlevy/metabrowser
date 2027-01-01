@@ -194,22 +194,9 @@ public nonisolated struct LinkAlert: Equatable, Sendable {
     public static func futureCacheFormat(
         _ name: String, found: String?, supported: String?, message: String, count: Int = 1
     ) -> LinkAlert {
-        let versions: String
-        switch (found, supported) {
-        case (let found?, let supported?):
-            versions = "Your cache uses format \(found), and this metab supports up to \(supported)."
-        case (let found?, nil):
-            versions = "Your cache uses format \(found), which is newer than this metab supports."
-        default:
-            versions = "Your cache uses a format newer than this metab supports."
-        }
-        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        let body = trimmed.isEmpty
-            ? "\(versions) Upgrade metab, then try again."
-            : trimmed
-        return LinkAlert(
-            message: "Upgrade metab to open \(name)",
-            detail: "\(body) Click Open CLI Setup… to update metab.",
+        LinkAlert(
+            message: "Update metab to open \(name)",
+            detail: "Your cache was written by a newer version of metab. Update metab in CLI Setup, then try again.",
             links: .notOpened(count),
             recovery: .openCLISetup)
     }
