@@ -80,7 +80,19 @@ flags="$(xattr -px com.apple.FinderInfo "$mounted" 2>/dev/null | tr -d ' \n' | c
 ((0x${flags:-00} & 0x04)) || die "the volume root does not show its custom icon"
 ok "contents: $name, Applications -> /Applications, and the volume icon"
 
-# A tagged release must carry the notice from that commit.
+# A tagged release must carry the license and notices from that commit.
+for license_file in "${app_license_files[@]}"; do
+  expected_license="../../$license_file"
+  if [[ -n "${EXPECTED_COMMIT:-}" ]]; then
+    expected_license="$work/${license_file##*/}"
+    git cat-file blob "$EXPECTED_COMMIT:$license_file" >"$expected_license" ||
+      die "could not read $license_file at $EXPECTED_COMMIT; check out the release commit"
+  fi
+  cmp -s "$expected_license" "$app/Contents/Resources/${license_file##*/}" ||
+    die "$name is missing ${license_file##*/}, or its contents differ"
+done
+ok "$name includes LICENSE and NOTICE.md"
+
 expected_notice="../../$app_glyph_license"
 if [[ -n "${EXPECTED_COMMIT:-}" ]]; then
   expected_notice="$work/glyph-license.txt"
