@@ -170,7 +170,11 @@ $ node tests/dom/agents-conversation-session.js
       3
     ],
     "prose": null,
-    "scalar": null
+    "scalar": null,
+    "prerenderableProse": [
+      "Assistant **bold** prose",
+      "1. Step one"
+    ]
   }
 }
 ? 0

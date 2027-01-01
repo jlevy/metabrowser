@@ -409,7 +409,7 @@ async function main() {
     };
   }
 
-  // -- structured inline JSON detection -------------------------------------------------
+  // -- structured inline JSON detection & pre-render prose selection --------------------
   {
     const plain = conv.structuredMessage('{"ok": true, "count": 2}');
     const fenced = conv.structuredMessage("```json\n[1, 2, 3]\n```");
@@ -418,11 +418,31 @@ async function main() {
     assert(plain && plain.ok === true, "parses raw JSON object");
     assert(Array.isArray(fenced) && fenced.length === 3, "parses fenced JSON array");
     assert(prose === null && scalar === null, "rejects prose and primitive scalars");
+    const picked = cs.collectPrerenderableProse(
+      [
+        makeRow("p1", "prompt", { text: "User **prompt** stays plain" }),
+        makeRow("a1", "text", { text: "Assistant **bold** prose" }),
+        makeRow("a2", "text", { text: "Assistant **bold** prose" }),
+        makeRow("a3", "text", { text: '{"ok": true}' }),
+        makeRow("a4", "text", { text: "```json\n[1, 2]\n```" }),
+        makeRow("pl1", "plan", { text: "1. Step one" }),
+        makeRow("tc1", "tool-call", { text: "ls -la" }),
+        makeRow("empty", "text", { text: "" }),
+      ],
+      (value) => conv.structuredMessage(value) !== null,
+    );
+    assert(
+      picked.length === 2 &&
+        picked[0] === "Assistant **bold** prose" &&
+        picked[1] === "1. Step one",
+      `expected unique non-structured assistant/plan prose, got ${JSON.stringify(picked)}`,
+    );
     transcript.structuredMessage = {
       plain,
       fenced,
       prose,
       scalar,
+      prerenderableProse: picked,
     };
   }
 

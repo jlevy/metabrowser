@@ -66,6 +66,54 @@ const chrome = await launchChrome(process.env.CHROME_BIN, { profiles, width: 128
 step("launched");
 try {
   await chrome.send("Page.enable");
+  // Observe the exact moment assistant prose rows first enter the DOM so we can assert
+  // zero raw-Markdown flash (FOUC) and loaded KPress stylesheets on Frame 1.
+  await chrome.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => {
+      window.__mbConvFouc = {
+        observedMarkdownOnFirstInsert: 0,
+        observedUnformattedProseOnFirstInsert: 0,
+        kpressSheetLoadedOnFirstInsert: 0,
+      };
+      const isJsonPayload = (text) => {
+        const trimmed = (text || "").trim();
+        const fence = /^(\`{3,}|~{3,})[ \\t]*json[ \\t]*\\r?\\n([\\s\\S]*?)\\r?\\n\\1$/i.exec(trimmed);
+        try {
+          const parsed = JSON.parse(fence ? fence[2] : trimmed);
+          return parsed !== null && typeof parsed === "object";
+        } catch {
+          return false;
+        }
+      };
+      const hasKpressStylesheet = () =>
+        [...document.querySelectorAll('link[rel="stylesheet"]')].some(
+          (link) => (link.href || "").includes("/kpress-static/") && Boolean(link.sheet),
+        );
+      const scanNode = (node) => {
+        if (!(node instanceof Element)) return;
+        const targets = node.matches?.(".agents-conversation-text.agents-conversation-rich-text")
+          ? [node]
+          : [...node.querySelectorAll(".agents-conversation-text.agents-conversation-rich-text")];
+        for (const el of targets) {
+          if (el.dataset.mbFoucSeen) continue;
+          el.dataset.mbFoucSeen = "1";
+          if (el.classList.contains("agents-conversation-markdown") && el.querySelector(".kpress-prose")) {
+            window.__mbConvFouc.observedMarkdownOnFirstInsert += 1;
+            if (hasKpressStylesheet()) {
+              window.__mbConvFouc.kpressSheetLoadedOnFirstInsert += 1;
+            }
+          } else if (!isJsonPayload(el.textContent || "")) {
+            window.__mbConvFouc.observedUnformattedProseOnFirstInsert += 1;
+          }
+        }
+      };
+      new MutationObserver((records) => {
+        for (const rec of records) {
+          for (const added of rec.addedNodes) scanNode(added);
+        }
+      }).observe(document, { childList: true, subtree: true });
+    })();`,
+  });
 
   // -- 1. Claude rich transcript: Markdown, inline JSON tree, Activity, 1:1 tool jump,
   //       JSON source modal + focus restore, Find bar, inline & full-pane subagents, live tail.
@@ -79,13 +127,26 @@ try {
     ),
   );
 
-  // Lazy Markdown and inline JSON Tree settle on visible messages in light & dark themes.
+  // Batched KPress prose renders synchronously on Frame 1 with zero raw-Markdown flash,
+  // while inline JSON Tree still settles cleanly on structured assistant messages.
   check(
     "assistant Markdown fragment renders into rich prose",
     await until(
       chrome,
       `${SHOWN}?.view.querySelector(".agents-conversation-markdown strong") !== null`,
     ),
+  );
+  const foucCheck = await chrome.evaluate(`(() => ({
+    ...window.__mbConvFouc,
+    kpressPosts: performance.getEntriesByType("resource").filter((e) => e.name.includes("/api/kpress/render")).length,
+  }))()`);
+  check(
+    "all 4 assistant Markdown messages mount pre-formatted on first DOM insertion via 1 batch POST with KPress CSS loaded",
+    foucCheck.observedMarkdownOnFirstInsert >= 4 &&
+      foucCheck.observedUnformattedProseOnFirstInsert === 0 &&
+      foucCheck.kpressSheetLoadedOnFirstInsert >= 4 &&
+      foucCheck.kpressPosts === 1,
+    foucCheck,
   );
   check(
     "assistant JSON message renders inline structured tree",
@@ -255,6 +316,13 @@ try {
       `${SHOWN}?.view.textContent?.includes("LiveStreamedReplyTwo") === true`,
       15000,
     ),
+  );
+  const afterLiveFouc = await chrome.evaluate("window.__mbConvFouc");
+  check(
+    "live-streamed assistant replies also mount pre-formatted with zero raw-Markdown flash",
+    afterLiveFouc.observedMarkdownOnFirstInsert >= 6 &&
+      afterLiveFouc.observedUnformattedProseOnFirstInsert === 0,
+    afterLiveFouc,
   );
   step("rich Claude + live tail");
 

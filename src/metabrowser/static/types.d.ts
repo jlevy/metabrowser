@@ -2881,6 +2881,11 @@ type MetabrowserSdk = {
     host: HTMLElement,
     options: { path: string; sourceText: string; signal?: AbortSignal },
   ): Promise<{ dispose(): void }>;
+  renderMarkdownFragments?(options: {
+    path: string;
+    fragments: ReadonlyArray<string>;
+    signal?: AbortSignal;
+  }): Promise<MetabrowserMarkdownFragmentBatch>;
   subscribePluginEvents?(
     plugin: string,
     topic: string,
@@ -5545,7 +5550,12 @@ declare global {
     ): string;
   }>;
 
-  /** What the freshness label says and offers; see static/source-freshness.js. */
+  /** Synchronous inert-Markdown mounter returned by `renderMarkdownFragments` / `renderFragmentsBatch`. */
+  type MetabrowserMarkdownFragmentBatch = Readonly<{
+    has(sourceText: string): boolean;
+    mount(host: HTMLElement, sourceText: string): { dispose(): void } | null;
+  }>;
+
   /** static/inert-html.js: untrusted Markdown reduced to an allowlist. */
   type MetabrowserInertHtmlRuntime = Readonly<{
     ALIGN_VALUES: Readonly<Record<string, readonly string[]>>;
@@ -5555,10 +5565,21 @@ declare global {
     CHECKBOX_ATTRIBUTES: ReadonlyArray<readonly [string, string]>;
     DIMENSIONS: Readonly<Record<string, readonly string[]>>;
     DROPPED_WITH_CONTENT: readonly string[];
+    FRAGMENT_BATCH_MAX_BYTES: number;
+    FRAGMENT_BATCH_MAX_ITEMS: number;
+    FRAGMENT_CACHE_MAX_BYTES: number;
+    FRAGMENT_CACHE_MAX_ENTRIES: number;
+    FRAGMENT_SINGLE_MAX_BYTES: number;
     IMAGE_FALLBACK_CLASS: string;
     IMAGE_REFERRER_POLICY: string;
     blocksRemoteImages(): boolean;
+    clearFragmentCache(): void;
     fragmentLink(href: string): string;
+    getCachedFragment(path: string, sourceText: string): string | null;
+    getCachedFragmentEntry(
+      path: string,
+      sourceText: string,
+    ): { html: string; assets: Record<string, unknown> | null } | null;
     headingSlug(text: string): string;
     allowedAttributes(
       tag: string,
@@ -5573,14 +5594,24 @@ declare global {
     isInside(href: string | null): boolean;
     keepsImage(src: string | null, base: string | null): boolean;
     linkHref(href: string | null, base: string | null): { href: string; leaves: boolean } | null;
+    mountInertMarkdown(host: HTMLElement, html: string): { dispose(): void };
     outsideLink(href: string | null, base: string | null): string | null;
     remoteImage(src: string | null, base: string | null): string | null;
+    renderFragmentsBatch(options: {
+      path: string;
+      fragments: ReadonlyArray<string>;
+      signal?: AbortSignal;
+      loadAssets?: (assets: Record<string, unknown>) => Promise<void>;
+      validateManifest?: (assets: Record<string, unknown>) => Record<string, unknown> | undefined;
+      fetchFn?: typeof fetch;
+    }): Promise<MetabrowserMarkdownFragmentBatch>;
     kpressProse(nodes: Node[], doc: Document): HTMLElement;
     sanitizeHtml(
       html: string,
       base: string | null,
       keepPathRelative?: boolean,
       options?: { allowImages?: boolean; allowHeadingIds?: boolean } | null,
+      ownerDoc?: Document,
     ): Node[];
     sanitizeNodes(
       nodes: ArrayLike<Node>,
@@ -5590,6 +5621,12 @@ declare global {
       allowImages?: boolean,
       allowHeadingIds?: boolean,
     ): Node[];
+    setCachedFragment(
+      path: string,
+      sourceText: string,
+      html: string,
+      assets?: Record<string, unknown> | null,
+    ): void;
   }>;
 
   type MetabrowserIndexProgress = {

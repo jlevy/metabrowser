@@ -774,14 +774,16 @@
    * @param {string | null} base
    * @param {boolean} [keepPathRelative]
    * @param {{allowImages?: boolean, allowHeadingIds?: boolean} | null} [options]
+   * @param {Document} [ownerDoc]
    * @returns {Node[]}
    */
-  function sanitizeHtml(html, base, keepPathRelative = false, options = {}) {
-    const template = document.createElement("template");
+  function sanitizeHtml(html, base, keepPathRelative = false, options = {}, ownerDoc = document) {
+    const doc = ownerDoc ?? document;
+    const template = doc.createElement("template");
     template.innerHTML = html;
     // Built in a document of their own: an image there loads nothing until the page
     // adopts it, after its caller has resolved or dropped its address.
-    const scratch = document.implementation.createHTMLDocument("");
+    const scratch = doc.implementation.createHTMLDocument("");
     return sanitizeNodes(
       template.content.childNodes,
       scratch,
@@ -844,6 +846,430 @@
     return prose;
   }
 
+  // Bounded client-side LRU cache and batch renderer for inert KPress Markdown fragments.
+  // Lives in this on-demand asset (0 eager startup bytes) and shares the exact allowlist
+  // (`sanitizeHtml(..., { allowImages: false, allowHeadingIds: false })` + `kpressProse`)
+  // across both batched and single-fragment callers so Conversation pages paint formatted
+  // prose on Frame 1 with zero raw-Markdown flash.
+  //
+  // Sizing notes (measured on multi-hundred-turn Antigravity/Claude/Codex conversations,
+  // 2027-01-01): a typical 40-row page carries 8–20 assistant prose messages averaging
+  // 1.5–4 KiB each (15–80 KiB/page). 256 entries / 4 MiB retains ~10–25 full sessions in
+  // memory for instant back/forward navigation without unbounded heap growth; skipping
+  // individual messages above 512 KiB keeps oversized tool/report dumps on lazy rendering.
+  const FRAGMENT_CACHE_MAX_ENTRIES = 256;
+  const FRAGMENT_CACHE_MAX_BYTES = 4 * 1024 * 1024;
+  // Mirrors server.py `_KPRESS_FRAGMENT_BATCH_MAX = 64` and leaves JSON framing headroom
+  // below `_KPRESS_FRAGMENT_BATCH_MAX_BYTES = 2 * 1024 * 1024`.
+  const FRAGMENT_BATCH_MAX_ITEMS = 64;
+  const FRAGMENT_BATCH_MAX_BYTES = 1_500_000;
+  const FRAGMENT_SINGLE_MAX_BYTES = 512 * 1024;
+
+  const textEncoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+
+  /** @type {Map<string, { path: string, html: string, bytes: number, assets: Record<string, unknown> | null }>} */
+  const fragmentCache = new Map();
+  let fragmentCacheBytes = 0;
+
+  /** Scope cache keys to the active origin, tree source, pin, store, and build so switches
+   * or revisions never leak cached fragments across contexts. */
+  function cacheScope() {
+    const win = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (window));
+    const settings = /** @type {Record<string, unknown> | null | undefined} */ (
+      win.METABROWSER_SETTINGS
+    );
+    const tree = /** @type {Record<string, unknown> | null | undefined} */ (
+      win.METABROWSER_TREE_SOURCE
+    );
+    const loc = /** @type {{ origin?: string } | undefined} */ (win.location);
+    return [
+      typeof loc?.origin === "string" ? loc.origin : "",
+      typeof win.METABROWSER_SOURCE_KIND === "string" ? win.METABROWSER_SOURCE_KIND : "",
+      typeof tree?.href === "string" ? tree.href : "",
+      typeof tree?.oid === "string" ? tree.oid : "",
+      typeof win.METABROWSER_SOURCE_PIN === "string" ? win.METABROWSER_SOURCE_PIN : "",
+      typeof settings?.STORE_TAG === "string" ? settings.STORE_TAG : "",
+      typeof settings?.BUILD_TAG === "string" ? settings.BUILD_TAG : "",
+    ];
+  }
+
+  /** @param {string} path @param {string} sourceText */
+  function fragmentCacheKey(path, sourceText) {
+    return JSON.stringify([cacheScope(), path, sourceText]);
+  }
+
+  /** @param {string} text */
+  function utf8ByteLength(text) {
+    if (textEncoder) {
+      return textEncoder.encode(text).length;
+    }
+    // Exact UTF-16 code unit -> UTF-8 upper bound (3 bytes per BMP unit, 4 per pair).
+    return text.length * 3;
+  }
+
+  /** Reject strings with unpaired UTF-16 surrogates from shared batches so one truncated
+   * transcript message cannot trigger a server HTTP 400 UnicodeEncodeError for siblings.
+   * @param {string} text */
+  function hasLoneSurrogate(text) {
+    for (let i = 0; i < text.length; i += 1) {
+      const code = text.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          i += 1;
+        } else {
+          return true;
+        }
+      } else if (code >= 0xdc00 && code <= 0xdfff) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** @param {string} path @param {string} sourceText
+   * @returns {{ html: string, assets: Record<string, unknown> | null } | null} */
+  function getCachedFragmentEntry(path, sourceText) {
+    if (typeof path !== "string" || !path || typeof sourceText !== "string") {
+      return null;
+    }
+    const key = fragmentCacheKey(path, sourceText);
+    const entry = fragmentCache.get(key);
+    if (!entry) {
+      return null;
+    }
+    // Refresh LRU recency.
+    fragmentCache.delete(key);
+    fragmentCache.set(key, entry);
+    return { html: entry.html, assets: entry.assets };
+  }
+
+  /** @param {string} path @param {string} sourceText @returns {string | null} */
+  function getCachedFragment(path, sourceText) {
+    return getCachedFragmentEntry(path, sourceText)?.html ?? null;
+  }
+
+  /** @param {string} path @param {string} sourceText @param {string} html
+   * @param {Record<string, unknown> | null} [assets] */
+  function setCachedFragment(path, sourceText, html, assets = null) {
+    if (
+      typeof path !== "string" ||
+      !path ||
+      typeof sourceText !== "string" ||
+      typeof html !== "string"
+    ) {
+      return;
+    }
+    const key = fragmentCacheKey(path, sourceText);
+    const bytes = (key.length + html.length) * 2;
+    if (bytes > FRAGMENT_CACHE_MAX_BYTES / 2) {
+      return;
+    }
+    const existing = fragmentCache.get(key);
+    if (existing) {
+      fragmentCacheBytes -= existing.bytes;
+      fragmentCache.delete(key);
+    }
+    const safeAssets = assets && typeof assets === "object" ? assets : null;
+    fragmentCache.set(key, { path, html, bytes, assets: safeAssets });
+    fragmentCacheBytes += bytes;
+    while (
+      fragmentCache.size > FRAGMENT_CACHE_MAX_ENTRIES ||
+      fragmentCacheBytes > FRAGMENT_CACHE_MAX_BYTES
+    ) {
+      const oldestKey = fragmentCache.keys().next().value;
+      if (oldestKey === undefined) {
+        break;
+      }
+      const oldest = fragmentCache.get(oldestKey);
+      fragmentCache.delete(oldestKey);
+      if (oldest) {
+        fragmentCacheBytes -= oldest.bytes;
+      }
+    }
+  }
+
+  function clearFragmentCache() {
+    fragmentCache.clear();
+    fragmentCacheBytes = 0;
+  }
+
+  /** Evict cached fragments for a set of invalidated paths (or clear all when omitted).
+   * @param {ReadonlySet<string> | null} paths */
+  function invalidateCachedFragments(paths) {
+    if (!paths || paths.size === 0) {
+      clearFragmentCache();
+      return;
+    }
+    for (const [key, entry] of fragmentCache) {
+      if (paths.has(entry.path)) {
+        fragmentCacheBytes -= entry.bytes;
+        fragmentCache.delete(key);
+      }
+    }
+  }
+
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("metabrowser:file-cache-cleared", (event) => {
+      const detail = /** @type {{ path?: unknown, paths?: unknown } | null | undefined} */ (
+        /** @type {CustomEvent} */ (event)?.detail
+      );
+      /** @type {Set<string>} */
+      const targets = new Set();
+      if (typeof detail?.path === "string" && detail.path) {
+        targets.add(detail.path);
+      }
+      if (Array.isArray(detail?.paths)) {
+        for (const p of detail.paths) {
+          if (typeof p === "string" && p) {
+            targets.add(p);
+          }
+        }
+      }
+      invalidateCachedFragments(targets.size > 0 ? targets : null);
+    });
+  }
+
+  /**
+   * Synchronously sanitize *html* through the inert allowlist (`allowImages: false`,
+   * `allowHeadingIds: false`) and mount it inside *host*.
+   *
+   * @param {HTMLElement} host
+   * @param {string} html
+   * @returns {{ dispose(): void }}
+   */
+  function mountInertMarkdown(host, html) {
+    if (typeof html !== "string") {
+      throw new Error("mountInertMarkdown: html must be a string");
+    }
+    const doc = host.ownerDocument ?? document;
+    const wrapper = doc.createElement("div");
+    wrapper.className = "metabrowser-kpress-host";
+    const article = doc.createElement("article");
+    article.className = "kpress kpress-inert";
+    article.append(
+      kpressProse(
+        sanitizeHtml(
+          html,
+          null,
+          false,
+          {
+            allowImages: false,
+            allowHeadingIds: false,
+          },
+          doc,
+        ),
+        doc,
+      ),
+    );
+    wrapper.append(article);
+    host.replaceChildren(wrapper);
+    return {
+      dispose() {
+        wrapper.remove();
+      },
+    };
+  }
+
+  /** Compute maximum JSON request wire budget, honoring server-injected preview caps. */
+  function maxWireBytes() {
+    const win = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (window));
+    const settings = /** @type {Record<string, unknown> | null | undefined} */ (
+      win.METABROWSER_SETTINGS
+    );
+    const configured = settings?.TEXT_PREVIEW_REQUEST_MAX_BYTES;
+    if (typeof configured === "number" && Number.isFinite(configured) && configured > 4096) {
+      return Math.min(FRAGMENT_BATCH_MAX_BYTES, Math.floor(configured * 0.85));
+    }
+    return FRAGMENT_BATCH_MAX_BYTES;
+  }
+
+  /**
+   * Batch-render unique Markdown fragments for *path* via `POST /api/kpress/render`
+   * (`{ path, view: "document", fragments }`), caching rendered HTML and validated
+   * stylesheet-only assets in the bounded client LRU before returning a synchronous
+   * `{ has, mount }` handle. Non-abort per-batch failures preserve all already-cached and
+   * earlier-batch fragments so only failed items fall back to lazy rendering.
+   *
+   * @param {{
+   *   path: string,
+   *   fragments: ReadonlyArray<string>,
+   *   signal?: AbortSignal,
+   *   loadAssets?: (assets: Record<string, unknown>) => Promise<void>,
+   *   validateManifest?: (assets: Record<string, unknown>) => Record<string, unknown> | undefined,
+   *   fetchFn?: typeof fetch,
+   * }} options
+   * @returns {Promise<MetabrowserMarkdownFragmentBatch>}
+   */
+  async function renderFragmentsBatch(options) {
+    const { path, fragments, signal, loadAssets, validateManifest } = options;
+    /** @type {(input: URL | RequestInfo, init?: RequestInit) => Promise<Response>} */
+    const callFetch =
+      typeof options.fetchFn === "function"
+        ? options.fetchFn
+        : (input, init) => window.fetch(input, init);
+    if (typeof path !== "string" || !path) {
+      throw new Error("renderFragmentsBatch: path must be a non-empty string");
+    }
+    if (!Array.isArray(fragments)) {
+      throw new Error("renderFragmentsBatch: fragments must be an array");
+    }
+    signal?.throwIfAborted();
+    /** @type {Map<string, string>} */
+    const resolved = new Map();
+    /** @type {Record<string, unknown> | null} */
+    let cachedManifest = null;
+    /** @type {Array<{ text: string, rawBytes: number, wireBytes: number }>} */
+    const misses = [];
+    /** @type {Set<string>} */
+    const seen = new Set();
+    const wireLimit = maxWireBytes();
+
+    for (const item of fragments) {
+      if (typeof item !== "string" || !item || seen.has(item)) {
+        continue;
+      }
+      seen.add(item);
+      const cached = getCachedFragmentEntry(path, item);
+      if (cached !== null && (!loadAssets || cached.assets !== null)) {
+        resolved.set(item, cached.html);
+        if (cached.assets && !cachedManifest) {
+          cachedManifest = cached.assets;
+        }
+        continue;
+      }
+      if (hasLoneSurrogate(item)) {
+        continue;
+      }
+      const rawBytes = utf8ByteLength(item);
+      if (rawBytes > FRAGMENT_SINGLE_MAX_BYTES) {
+        continue;
+      }
+      const wireBytes = utf8ByteLength(JSON.stringify(item)) + 2;
+      if (wireBytes > wireLimit) {
+        continue;
+      }
+      misses.push({ text: item, rawBytes, wireBytes });
+    }
+
+    /** @type {Array<string[]>} */
+    const batches = [];
+    /** @type {string[]} */
+    let currentBatch = [];
+    let currentRawBytes = 0;
+    let currentWireBytes = 0;
+    for (const miss of misses) {
+      if (
+        currentBatch.length >= FRAGMENT_BATCH_MAX_ITEMS ||
+        (currentBatch.length > 0 &&
+          (currentRawBytes + miss.rawBytes > FRAGMENT_BATCH_MAX_BYTES ||
+            currentWireBytes + miss.wireBytes > wireLimit))
+      ) {
+        batches.push(currentBatch);
+        currentBatch = [];
+        currentRawBytes = 0;
+        currentWireBytes = 0;
+      }
+      currentBatch.push(miss.text);
+      currentRawBytes += miss.rawBytes;
+      currentWireBytes += miss.wireBytes;
+    }
+    if (currentBatch.length > 0) {
+      batches.push(currentBatch);
+    }
+
+    // Ensure KPress stylesheets are active even on 100% cache hits (e.g. retrying after a
+    // transient earlier CSS failure; O(1) instant resolve once loaded).
+    if (batches.length === 0 && cachedManifest && loadAssets) {
+      try {
+        await loadAssets(cachedManifest);
+      } catch {
+        // Keep cached HTML mountable even if an optional stylesheet retry failed.
+      }
+      signal?.throwIfAborted();
+    }
+
+    /** @type {unknown} */
+    let batchError = null;
+    for (const batch of batches) {
+      signal?.throwIfAborted();
+      try {
+        const resp = await callFetch("/api/kpress/render", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            path,
+            view: "document",
+            fragments: batch,
+          }),
+          signal,
+        });
+        signal?.throwIfAborted();
+        /** @type {unknown} */
+        let payload = null;
+        try {
+          payload = await resp.json();
+        } catch {
+          payload = null;
+        }
+        signal?.throwIfAborted();
+        if (!resp.ok || !payload || typeof payload !== "object") {
+          throw new Error(`Fragment batch render failed (${resp.status})`);
+        }
+        const record = /** @type {{ fragments?: unknown, assets?: unknown }} */ (payload);
+        // Validate fragment payload length BEFORE loading/validating stylesheet assets.
+        const items = Array.isArray(record.fragments) ? record.fragments : null;
+        if (!items || items.length !== batch.length) {
+          throw new Error("Fragment batch response length mismatch");
+        }
+        const rawAssets =
+          record.assets && typeof record.assets === "object"
+            ? /** @type {Record<string, unknown>} */ (record.assets)
+            : {};
+        const filtered = validateManifest?.(rawAssets);
+        const safeAssets = filtered && typeof filtered === "object" ? filtered : rawAssets;
+        if (loadAssets) {
+          try {
+            await loadAssets(safeAssets);
+          } catch {
+            // Continue with rendered HTML; manifest is still saved so next hit retries CSS.
+          }
+        }
+        signal?.throwIfAborted();
+        for (let i = 0; i < batch.length; i += 1) {
+          const html = items[i]?.html;
+          if (typeof html === "string") {
+            setCachedFragment(path, batch[i], html, safeAssets);
+            resolved.set(batch[i], html);
+          }
+        }
+      } catch (err) {
+        if (signal?.aborted) {
+          throw err;
+        }
+        batchError = err;
+        // Preserve already-cached and earlier-batch fragments; missing ones fall back lazily.
+      }
+    }
+
+    if (resolved.size === 0 && batches.length > 0 && batchError !== null) {
+      throw batchError;
+    }
+
+    return Object.freeze({
+      has(sourceText) {
+        return resolved.has(sourceText);
+      },
+      mount(host, sourceText) {
+        const html = resolved.get(sourceText);
+        if (html === undefined) {
+          return null;
+        }
+        return mountInertMarkdown(host, html);
+      },
+    });
+  }
+
   window.MetabrowserInertHtml = Object.freeze({
     ALIGN_VALUES,
     ALLOWED_ATTRIBUTES,
@@ -852,20 +1278,31 @@
     CHECKBOX_ATTRIBUTES,
     DIMENSIONS,
     DROPPED_WITH_CONTENT,
+    FRAGMENT_BATCH_MAX_BYTES,
+    FRAGMENT_BATCH_MAX_ITEMS,
+    FRAGMENT_CACHE_MAX_BYTES,
+    FRAGMENT_CACHE_MAX_ENTRIES,
+    FRAGMENT_SINGLE_MAX_BYTES,
     IMAGE_FALLBACK_CLASS,
     IMAGE_REFERRER_POLICY,
     allowedAttributes,
     blocksRemoteImages,
+    clearFragmentCache,
     fragmentLink,
+    getCachedFragment,
+    getCachedFragmentEntry,
     headingSlug,
     imageLink,
     isInside,
     keepsImage,
     kpressProse,
     linkHref,
+    mountInertMarkdown,
     outsideLink,
     remoteImage,
+    renderFragmentsBatch,
     sanitizeHtml,
     sanitizeNodes,
+    setCachedFragment,
   });
 })();

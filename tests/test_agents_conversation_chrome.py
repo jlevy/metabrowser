@@ -111,11 +111,40 @@ def _write_rich_claude(root: Path) -> tuple[str, Path, str, str]:
         },
         {
             "type": "assistant",
-            **synthetic._env(sid, 14, cwd="/work/alpha"),  # pyright: ignore[reportPrivateUsage]
+            **synthetic._env(sid, 13.2, cwd="/work/alpha"),  # pyright: ignore[reportPrivateUsage]
             "message": {
                 "id": "msg-json-1",
                 "role": "assistant",
                 "content": [{"type": "text", "text": '{"status": "green", "checked": 4}'}],
+            },
+        },
+        {
+            "type": "assistant",
+            **synthetic._env(sid, 13.4, cwd="/work/alpha"),  # pyright: ignore[reportPrivateUsage]
+            "message": {
+                "id": "msg-md-2",
+                "role": "assistant",
+                "content": [
+                    {"type": "text", "text": "Second reply with `inline code` and *emphasis*."}
+                ],
+            },
+        },
+        {
+            "type": "assistant",
+            **synthetic._env(sid, 13.6, cwd="/work/alpha"),  # pyright: ignore[reportPrivateUsage]
+            "message": {
+                "id": "msg-md-3",
+                "role": "assistant",
+                "content": [{"type": "text", "text": "Third reply with `code`."}],
+            },
+        },
+        {
+            "type": "assistant",
+            **synthetic._env(sid, 14, cwd="/work/alpha"),  # pyright: ignore[reportPrivateUsage]
+            "message": {
+                "id": "msg-md-4-dup",
+                "role": "assistant",
+                "content": [{"type": "text", "text": "Found **bold status** cleanly."}],
             },
         },
     ]
