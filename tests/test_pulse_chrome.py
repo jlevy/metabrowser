@@ -171,7 +171,9 @@ def _build_pulse_repo(
             "yesterday_bob",
             "Bob Local",
             "bob@local.example",
-            now - timedelta(days=1, hours=2),
+            # Keep >= 48 h before burst_1 so all 5 commits span 3 distinct UTC calendar
+            # days at every hour of the day (26 h collided with burst_1..3 at 02:00-02:10Z).
+            now - timedelta(days=2, hours=2),
             "Refine indexing worker",
             "src/app.py",
             "def main() -> int:\n    return 1\n",
