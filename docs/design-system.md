@@ -3043,16 +3043,19 @@ higher scale going forward so stacks are not cut off and the meter never bounces
 and forth. The compact header thumbnail drops vertical slice gaps
 (`ACTIVITY_METER_CONFIG.headerTickGapPx` / `.nav-network-meter .nav-network-bar`) so its
 narrow micro-bars paint as pure contiguous stacked bars up to
-`HEADER_MAX_DISCRETE_TICKS`, focuses solely on remote traffic (`API`, `Git Sync`, and
-`Errors`, skipping `Local` via `filterActivityBar`), and snaps horizontal glide to
-physical device pixels (`window.devicePixelRatio`). If a bucket exceeds the compact
-header’s fixed height or the popover’s hard safety ceiling, `planActivityBarTicks` fills
-all capacity bricks proportionally across every present category via largest-remainder
-with a guaranteed minimum of one full-size brick per present category
-(`error -> api -> gitSync -> local` tie-break priority) and marks `data-overflow="true"`
-for hover tooltips and semantics without painting a thin top sliver.
-Every wide popover column shares an exact integer pixel width (`--meter-bar-width`) so
-the conveyor glides with zero horizontal width wobble.
+`HEADER_MAX_DISCRETE_TICKS`, keeps a shorter track
+(`ACTIVITY_METER_CONFIG.headerTrackHeightPx` / `.nav-network-meter`) whose bottom aligns
+with the Cloud glyph’s painted bottom and the root name’s alphabetic baseline so the
+bars sit understated beside the Cloud icon, focuses solely on remote traffic (`API`,
+`Git Sync`, and `Errors`, skipping `Local` via `filterActivityBar`), and snaps
+horizontal glide to physical device pixels (`window.devicePixelRatio`). If a bucket
+exceeds the compact header’s fixed height or the popover’s hard safety ceiling,
+`planActivityBarTicks` fills all capacity bricks proportionally across every present
+category via largest-remainder with a guaranteed minimum of one full-size brick per
+present category (`error -> api -> gitSync -> local` tie-break priority) and marks
+`data-overflow="true"` for hover tooltips and semantics without painting a thin top
+sliver. Every wide popover column shares an exact integer pixel width
+(`--meter-bar-width`) so the conveyor glides with zero horizontal width wobble.
 Hovering shows a pointer-only summary tooltip via `MetabrowserTooltip.show`. Clicking
 opens the body-portaled, dismissible, scrollable `#network-status-panel` popover at
 nearly full viewport height consistently across all tabs, pairing a square, fixed-width

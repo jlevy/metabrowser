@@ -247,6 +247,28 @@ try {
     };
     const meter = network.querySelector(".nav-network-meter");
     const icon = network.querySelector(".nav-network-icon");
+    const cloudSvg = icon?.querySelector("svg") ?? null;
+    const cloudBody = cloudSvg?.querySelector(".nav-network-cloud-body") ?? null;
+    const cloudSvgRect = cloudSvg ? cloudSvg.getBoundingClientRect() : null;
+    const cloudBBox = cloudBody ? cloudBody.getBBox() : null;
+    const cloudStrokeW = cloudBody ? parseFloat(getComputedStyle(cloudBody).strokeWidth) || 0 : 0;
+    const cloudScaleY = cloudSvgRect ? cloudSvgRect.height / 24 : 0;
+    const cloudInk =
+      cloudSvgRect && cloudBBox
+        ? {
+            top: cloudSvgRect.top + (cloudBBox.y - cloudStrokeW / 2) * cloudScaleY,
+            bottom:
+              cloudSvgRect.top + (cloudBBox.y + cloudBBox.height + cloudStrokeW / 2) * cloudScaleY,
+            height: (cloudBBox.height + cloudStrokeW) * cloudScaleY,
+          }
+        : null;
+    const homeName = home.querySelector(".header-home-name");
+    const homeNameRect = homeName ? homeName.getBoundingClientRect() : null;
+    const homeNameCs = homeName ? getComputedStyle(homeName) : null;
+    const homeNameBaseline =
+      homeNameRect && homeNameCs
+        ? homeNameRect.bottom - (parseFloat(homeNameCs.paddingBottom) || 0)
+        : null;
     const viewport = meter?.querySelector(".nav-network-tape-viewport") ?? null;
     const tape = meter?.querySelector(".nav-network-tape") ?? null;
     const divider = meter?.querySelector(".nav-network-meter-divider") ?? null;
@@ -266,12 +288,14 @@ try {
       hasStateDot: network.querySelector(".nav-network-state-dot") !== null,
       header: box(header),
       home: box(home),
+      homeNameBaseline,
       info: box(info),
       settings: box(settings),
       refresh: box(refresh),
       network: box(network),
       meter: meterBox,
       icon: icon ? box(icon) : null,
+      cloudInk,
       viewport: viewport ? box(viewport) : null,
       viewportOverflow: viewport ? getComputedStyle(viewport).overflow : "",
       hasDivider: divider !== null,
@@ -397,6 +421,27 @@ try {
       hasLiveSlot: headerLayout?.hasLiveSlot,
       historyCount: headerLayout?.historyCount,
       historyTransitionDuration: headerLayout?.historyTransitionDuration,
+    },
+  );
+  check(
+    "MenuMeters header alignment: activity bar bottom aligns with Cloud icon painted bottom and repo name baseline within 1 px, and track stays shorter than the Cloud icon box",
+    headerLayout !== null &&
+      headerLayout.meter !== null &&
+      headerLayout.icon !== null &&
+      headerLayout.cloudInk !== null &&
+      headerLayout.homeNameBaseline !== null &&
+      headerLayout.meter.height < headerLayout.icon.height - 1.0 &&
+      headerLayout.bars.every(
+        (bar) =>
+          Math.abs(bar.box.bottom - headerLayout.cloudInk.bottom) <= 1.0 &&
+          Math.abs(bar.box.bottom - headerLayout.homeNameBaseline) <= 1.0,
+      ),
+    {
+      meter: headerLayout?.meter,
+      icon: headerLayout?.icon,
+      cloudInk: headerLayout?.cloudInk,
+      homeNameBaseline: headerLayout?.homeNameBaseline,
+      barBottoms: headerLayout?.bars?.map((bar) => bar.box.bottom),
     },
   );
   check(
@@ -1655,14 +1700,14 @@ try {
     tickVerification,
   );
   check(
-    "MenuMeters contiguous bars (header thumbnail): 14 px track shows remote-only API + Git Sync + Errors (skipping Local) as pure contiguous 2.0 px slices with 0.0 px vertical gaps, caps at 7 slices, and paints zero 1 px overflow slivers",
-    Math.abs(tickVerification.headerTrackHeightPx - 14) <= TOLERANCE_PX &&
+    "MenuMeters contiguous bars (header thumbnail): 10 px track shows remote-only API + Git Sync + Errors (skipping Local) as pure contiguous 2.0 px slices with 0.0 px vertical gaps, caps at 5 slices, and paints zero 1 px overflow slivers",
+    Math.abs(tickVerification.headerTrackHeightPx - 10) <= TOLERANCE_PX &&
       tickVerification.header.bytesOnly.mode === "idle" &&
       tickVerification.header.bytesOnly.tickCount === 0 &&
       fixedBricks(tickVerification.header.req1, 1, false, 1, 2, 0) &&
       fixedBricks(tickVerification.header.req3, 2, false, 1, 2, 0) &&
       fixedBricks(tickVerification.header.req7, 5, false, 2, 2, 0) &&
-      fixedBricks(tickVerification.header.req12, 7, true, 3, 2, 0) &&
+      fixedBricks(tickVerification.header.req12, 5, true, 3, 2, 0) &&
       fixedBricks(tickVerification.header.req30, 3, false, 3, 2, 0),
     tickVerification.header,
   );

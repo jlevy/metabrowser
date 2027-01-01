@@ -206,7 +206,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "api": 2,
         "error": 0,
     }
-    # 5 requests stack as 5 contiguous 2 px slices (10 px) in the 14 px header track and
+    # 5 requests fill the 5-slice header (10 px, overflow=False) and stack as
     # 5 spaced 3 px bricks + 2 px gaps (23 px) in the popover, independent of byte volume.
     assert plans["5-req-low-bytes"]["header"] == {
         "mode": "discrete",
@@ -233,17 +233,17 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "error": 0,
     }
     assert plans["5-req-high-bytes"]["header"] == plans["5-req-low-bytes"]["header"]
-    # 12 requests saturate the 7-slice header (14 px, overflow=True) and fit 1:1 in the
+    # 12 requests saturate the 5-slice header (10 px, overflow=True) and fit 1:1 in the
     # 12-brick default popover track (58 px, overflow=False).
     assert plans["12-req-all-cats"]["header"] == {
         "mode": "discrete",
         "sliceMode": "fixed",
         "totalOps": 12,
-        "bricks": 7,
+        "bricks": 5,
         "overflow": True,
-        "heightPx": 14,
-        "local": 2,
-        "gitSync": 2,
+        "heightPx": 10,
+        "local": 1,
+        "gitSync": 1,
         "api": 2,
         "error": 1,
     }
@@ -259,17 +259,18 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "api": 4,
         "error": 2,
     }
-    # 25-req burst: largest-remainder tie-breaks gitSync over local.
+    # 25-req burst: exact proportional 3:1:1 split in the 5-slice header; largest-remainder
+    # tie-breaks gitSync over local in the 12-brick popover.
     assert plans["25-req-burst"]["header"] == {
         "mode": "discrete",
         "sliceMode": "fixed",
         "totalOps": 25,
-        "bricks": 7,
+        "bricks": 5,
         "overflow": True,
-        "heightPx": 14,
+        "heightPx": 10,
         "local": 1,
-        "gitSync": 2,
-        "api": 4,
+        "gitSync": 1,
+        "api": 3,
         "error": 0,
     }
     assert plans["25-req-burst"]["popover"] == {
@@ -290,10 +291,10 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "mode": "discrete",
         "sliceMode": "fixed",
         "totalOps": 30,
-        "bricks": 7,
+        "bricks": 5,
         "overflow": True,
-        "heightPx": 14,
-        "local": 4,
+        "heightPx": 10,
+        "local": 2,
         "gitSync": 1,
         "api": 1,
         "error": 1,
