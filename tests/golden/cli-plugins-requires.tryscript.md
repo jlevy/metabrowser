@@ -70,7 +70,7 @@ assets in static_root:
 
 ```console
 $ metab doctor --plugins-dir ok 2>/dev/null
-metab doctor: open_in browser (environment); --present looks for no app
+metab doctor: open_in browser (environment); metab open looks for no app
 metab doctor: 19 plugin(s) OK (1 disabled)
 plugin requirements:
   agents: requires structured

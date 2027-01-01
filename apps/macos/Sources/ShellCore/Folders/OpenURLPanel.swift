@@ -294,7 +294,7 @@ public nonisolated struct OpenURLPanel: Equatable, Sendable {
     public var progress: String? {
         switch phase {
         case .checking: "Checking URL…"
-        case .waitingForRuntime: "Waiting for the server runtime…"
+        case .waitingForRuntime: "Waiting for the metab CLI…"
         case .opening: "Opening repository…"
         case .editing, .closed: nil
         }

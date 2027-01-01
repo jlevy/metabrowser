@@ -16,6 +16,7 @@ enum MainMenu {
             item("About \(appName)", #selector(AppDelegate.showAbout(_:))),
             .separator(),
             item("Settings…", #selector(AppDelegate.showSettings(_:)), ","),
+            item("Check for Updates…", #selector(AppDelegate.checkForUpdates(_:))),
             item("Clear Website Data…", #selector(AppDelegate.clearWebsiteData(_:))),
             .separator(),
             item("Hide \(appName)", #selector(NSApplication.hide(_:)), "h"),

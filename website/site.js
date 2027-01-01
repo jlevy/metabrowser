@@ -159,9 +159,30 @@
     return element;
   }
 
-  get("#download", HTMLAnchorElement).onclick = () => {
-    get(".mac-guide", HTMLElement).hidden = false;
-  };
+  /** @param {HTMLDialogElement} modal */
+  function wireBackdropClose(modal) {
+    let backdropDown = false;
+    modal.addEventListener("pointerdown", (event) => {
+      backdropDown = event.target === modal;
+    });
+    modal.addEventListener("click", (event) => {
+      const startedOnBackdrop = backdropDown;
+      backdropDown = false;
+      if (!startedOnBackdrop || event.target !== modal) {
+        return;
+      }
+      const rect = modal.getBoundingClientRect();
+      const inside =
+        event.clientX >= rect.left &&
+        event.clientX <= rect.right &&
+        event.clientY >= rect.top &&
+        event.clientY <= rect.bottom;
+      if (!inside) {
+        modal.close();
+      }
+    });
+  }
+
   for (const button of document.querySelectorAll("button[data-copy-command]")) {
     if (!(button instanceof HTMLButtonElement)) {
       continue;
@@ -202,9 +223,10 @@
   const image = get("#still img", HTMLImageElement);
   const screenshot = get("#screenshot", HTMLAnchorElement);
   const play = get("#play", HTMLButtonElement);
-  const dialog = get("dialog", HTMLDialogElement);
+  const playLabel = get("#play .mb-btn-label", HTMLElement);
+  const dialog = get("#walkthrough-dialog", HTMLDialogElement);
   const tour = get("#tour", HTMLAnchorElement);
-  const full = get("dialog video", HTMLVideoElement);
+  const full = get("#walkthrough-dialog video", HTMLVideoElement);
   const list = get(".tabs", HTMLElement);
   const tabs = [...list.querySelectorAll("a")];
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -214,6 +236,15 @@
   let paused = false;
   /** @type {HTMLVideoElement | undefined} */
   let clip;
+
+  wireBackdropClose(dialog);
+
+  /** @param {boolean} playing */
+  function setPlayState(playing) {
+    play.dataset.state = playing ? "playing" : "paused";
+    play.setAttribute("aria-label", playing ? "Pause clip" : "Play clip");
+    playLabel.textContent = playing ? "Pause" : "Play";
+  }
 
   function sync() {
     const video = clip;
@@ -232,7 +263,7 @@
         return;
       }
       paused = true;
-      play.textContent = "Play";
+      setPlayState(false);
     });
   }
 
@@ -272,11 +303,11 @@
         return;
       }
       still.hidden = true;
-      play.textContent = "Pause";
+      setPlayState(true);
     };
     video.onpause = () => {
       if (clip === video) {
-        play.textContent = "Play";
+        setPlayState(false);
       }
     };
     video.onerror = () => {
@@ -289,7 +320,7 @@
       play.hidden = true;
     };
     screen.append(video);
-    play.textContent = "Play";
+    setPlayState(false);
     paused = motion.matches || Boolean(connection?.saveData);
     sync();
   }

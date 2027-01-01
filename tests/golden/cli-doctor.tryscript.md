@@ -8,6 +8,7 @@ path:
 env:
   TERM: "dumb"
   TZ: "UTC"
+  HOME: "/tmp/metabrowser-doctor-golden-never-created/home"
   METABROWSER_PLUGINS_DIRS: ""
   METABROWSER_LOG_LEVEL: "WARNING"
   METABROWSER_OPEN_IN: "browser"
@@ -66,7 +67,7 @@ A source checkout may keep its Python virtual environment on an external scratch
 
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab doctor 2>/dev/null
-metab doctor: open_in browser (environment); --present looks for no app
+metab doctor: open_in browser (environment); metab open looks for no app
 metab doctor: 19 plugin(s) OK
 plugin requirements:
   agents: requires structured
@@ -195,7 +196,7 @@ $ metab doctor --json
       "id": "open_in",
       "title": "Opening from a terminal",
       "state": "ok",
-      "summary": "open_in browser (environment); --present looks for no app",
+      "summary": "open_in browser (environment); metab open looks for no app",
       "details": [
         {
           "name": "open_in",
@@ -678,7 +679,7 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor
       "id": "open_in",
       "title": "Opening from a terminal",
       "state": "ok",
-      "summary": "open_in browser (environment); --present looks for no app",
+      "summary": "open_in browser (environment); metab open looks for no app",
       "details": [
         {
           "name": "open_in",

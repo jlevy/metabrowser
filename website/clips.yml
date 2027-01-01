@@ -1,7 +1,7 @@
 # Declarative manifest for Metabrowser website feature excerpts and walkthrough.
 #
 # Master takes (`sources`) resolve cuts via step and chapter anchors in each take's
-# `track.jsonl` — never hardcoded wall-clock seconds. Browser captures from
+# `track.jsonl`, never hardcoded wall-clock seconds. Browser captures from
 # `explorations/gui-demo/website/capture.mjs` resolve cuts and posters via semantic
 # marks recorded in each capture directory's `marks.json`.
 

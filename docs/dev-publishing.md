@@ -282,36 +282,71 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
      --from "metabrowser==$release_version" metabrowser --help
    ```
 
-3. Verify a fresh, project-local installation of the public Agent Skill.
-   Review and record an exact `skills` installer version under the
-   [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md).
-   Export the skill directly from the approved `RELEASE_COMMIT` before invoking the
-   installer. This keeps the source pin independent of the installer’s GitHub ref
-   handling.
-
-   Install the exact Skill installer in a fresh npm prefix.
-   Use the repository’s npm configuration and an exact UTC cutoff so the installer and
-   its dependencies clear the cool-off down to the second.
-   Run the installed binary by its path to keep this check independent of global tools
-   and cached `npx` installs.
+3. Verify a fresh, project-local installation of the bundled Agent Skill from the exact
+   published wheel in a disposable directory.
+   Export `skills/metabrowser/` from the approved `RELEASE_COMMIT` so the byte
+   comparison is independent of the working tree:
 
    ```shell
-   SKILLS_INSTALLER_VERSION='<reviewed-exact-version>'
-   release_npmrc="$PWD/.npmrc"
-   skills_cutoff="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')"
+   release_uv_toml="$PWD/uv.toml"
    skill_check_dir="$(mktemp -d)"
-   mkdir -p "$skill_check_dir/source" "$skill_check_dir/project" \
-     "$skill_check_dir/installer"
-   (
-     cd "$skill_check_dir/installer" || exit 1
-     NPM_CONFIG_BEFORE="$skills_cutoff" npm --userconfig "$release_npmrc" \
-       install "skills@$SKILLS_INSTALLER_VERSION"
-   ) || exit 1
+   mkdir -p "$skill_check_dir/source" "$skill_check_dir/home" "$skill_check_dir/project"
    git archive --format=tar --output="$skill_check_dir/skill.tar" \
      "$RELEASE_COMMIT" skills/metabrowser
    tar -xf "$skill_check_dir/skill.tar" -C "$skill_check_dir/source"
    (
      cd "$skill_check_dir/project" || exit 1
+     HOME="$skill_check_dir/home" uv --config-file "$release_uv_toml" tool run \
+       --refresh-package metabrowser \
+       --exclude-newer-package "metabrowser=$release_bound" \
+       --from "metabrowser==$release_version" \
+       metab skill install --project --json
+     cmp "$skill_check_dir/source/skills/metabrowser/SKILL.md" \
+       ".agents/skills/metabrowser/SKILL.md"
+     cmp "$skill_check_dir/source/skills/metabrowser/agents/openai.yaml" \
+       ".agents/skills/metabrowser/agents/openai.yaml"
+     HOME="$skill_check_dir/home" uv --config-file "$release_uv_toml" tool run \
+       --refresh-package metabrowser \
+       --exclude-newer-package "metabrowser=$release_bound" \
+       --from "metabrowser==$release_version" \
+       metab skill install --project --json
+     HOME="$skill_check_dir/home" uv --config-file "$release_uv_toml" tool run \
+       --refresh-package metabrowser \
+       --exclude-newer-package "metabrowser=$release_bound" \
+       --from "metabrowser==$release_version" \
+       metab skill status --json
+     HOME="$skill_check_dir/home" uv --config-file "$release_uv_toml" tool run \
+       --refresh-package metabrowser \
+       --exclude-newer-package "metabrowser=$release_bound" \
+       --from "metabrowser==$release_version" \
+       metab skill uninstall --project --json
+   )
+   ```
+
+   Confirm that the first install reports `"action": "installed"`, both `cmp` checks
+   succeed, the repeat install reports `"action": "unchanged"`, `status` reports
+   `"status": "current"`, and `uninstall` reports `"action": "uninstalled"`.
+
+   Also verify the fallback third-party `skills` installer path if you publish skill
+   updates for environments without a local `metab` executable.
+   Review and record an exact `skills` installer version under the
+   [supply-chain policy](../SUPPLY-CHAIN-SECURITY.md), export the skill directly from
+   `RELEASE_COMMIT`, and install the exact Skill installer in a fresh npm prefix using
+   the repository’s npm configuration and an exact UTC cutoff so the installer and its
+   dependencies clear the cool-off down to the second:
+
+   ```shell
+   SKILLS_INSTALLER_VERSION='<reviewed-exact-version>'
+   release_npmrc="$PWD/.npmrc"
+   skills_cutoff="$(node -p 'new Date(Date.now() - 14 * 86400000).toISOString()')"
+   mkdir -p "$skill_check_dir/fallback-project" "$skill_check_dir/installer"
+   (
+     cd "$skill_check_dir/installer" || exit 1
+     NPM_CONFIG_BEFORE="$skills_cutoff" npm --userconfig "$release_npmrc" \
+       install "skills@$SKILLS_INSTALLER_VERSION"
+   ) || exit 1
+   (
+     cd "$skill_check_dir/fallback-project" || exit 1
      git init -q
      "$skill_check_dir/installer/node_modules/.bin/skills" add \
        "$skill_check_dir/source/skills/metabrowser" --skill metabrowser
@@ -328,7 +363,7 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
 
    Confirm that the installed skill retains the documented local-`metab` or
    `uvx metabrowser@latest` runner policy.
-   Record the installer version, source commit, installed path and comparison result as
+   Record the release version, source commit, installed paths, and comparison results as
    the fresh-install evidence.
 
 4. Run the installed skill’s local invocation with the published CLI. Check the version
@@ -413,8 +448,30 @@ and GitHub protections under O4 and O5.
    (full local XProtect `syspolicy_check distribution`, `spctl`, stapled tickets,
    `codesign --check-notarization`, checksum, and build provenance attestation).
    Publish with `--draft=false --latest=false`, re-run `make macos-check-release` to
-   verify the immutable release attestation, confirm the CLI remains Latest, and update
-   [Installation](guide-installation.md#the-macos-app) to point to the published image.
+   verify the immutable release attestation, and confirm the CLI remains Latest.
+
+5. **Promote the published app release on `metabrowser.dev`:** Update
+   `apps/macos/PUBLISHED_RELEASE.json` (`version` and `minimum_cli`) on `main` (small
+   PR). Because `render.yaml`’s `buildFilter.paths` includes
+   `apps/macos/PUBLISHED_RELEASE.json`, Render automatically rebuilds
+   `https://metabrowser.dev` and `https://metabrowser.dev/releases.json` so the
+   **Download for Mac** button and published CLI requirement advance together with zero
+   404 window during preparation and zero manual version edits in `README.md` or prose
+   in `docs/guide-installation.md`. Verify the live homepage download link returns `302`
+   to the published DMG.
+
+## Routine Release Matrix (CLI, App, and Paired)
+
+`README.md` and `website/` never hardcode CLI or macOS app version strings: the CLI
+commands always use `metabrowser@latest`, and the website’s **Download for Mac** button
+and `releases.json` read `apps/macos/PUBLISHED_RELEASE.json`. Only the files below
+change per release type:
+
+| Release type | Pre-tag edits and release flow | Post-publish website / README step |
+| --- | --- | --- |
+| **CLI only (`vX.Y.Z`)** | Edit `CHANGELOG.md` (`## X.Y.Z`), rehearse, tag `vX.Y.Z`, and wait for PyPI + GitHub Release. | **None.** `README.md` and `metabrowser.dev` already use `metabrowser@latest`; Render auto-rebuilds only if `docs/` or `README.md` changed. |
+| **macOS app only (`macos-vA.B.C`)** | Edit `apps/macos/VERSION` and `apps/macos/release-notes/A.B.C.md` (plus `MetabVersion.swift`, `Info.plist` `MetabrowserMinimumMetab`, and the single test-pinned minimum line in `docs/guide-installation.md` if the required CLI changed), rehearse, tag, verify on a physical Mac, and publish `--draft=false --latest=false`. | Update `apps/macos/PUBLISHED_RELEASE.json` (`version: A.B.C`, `minimum_cli`) on `main` after publishing the verified DMG; Render auto-deploys `metabrowser.dev` and `releases.json`. **Zero `README.md` edits.** |
+| **Paired CLI + macOS app (most common)** | 1) Land CLI prep PR (`CHANGELOG.md`), rehearse, tag `vX.Y.Z`, and wait for PyPI + GitHub Release. 2) Qualify the app against published PyPI `X.Y.Z`, then land the app prep PR (`apps/macos/VERSION`, `MetabVersion.swift` `minimumRelease = [X, Y, Z]` + `isReleased = true`, `Info.plist`, `docs/guide-installation.md` minimum line, `apps/macos/release-notes/A.B.C.md`), rehearse, tag `macos-vA.B.C`, verify on a physical Mac, and publish `--draft=false --latest=false`. | Update `apps/macos/PUBLISHED_RELEASE.json` (`version: A.B.C`, `minimum_cli: X.Y.Z`) on `main` after publishing `macos-vA.B.C`; confirm `https://metabrowser.dev` links to `Metabrowser-A.B.C-arm64.dmg` and `https://metabrowser.dev/releases.json` reports both fields. |
 
 ## Release Notes
 
