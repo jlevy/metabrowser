@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import os
@@ -68,6 +69,9 @@ def test_offline_evaluates_local_cli_behind_app_minimum_without_network(tmp_path
         offline=True,
         cache_path=tmp_path / "update-check.json",
         fetcher=forbid_network,
+        install_method="uv_tool",
+        install_path=tmp_path,
+        yaml_parser="pure-python",
     )
 
     assert calls == []
@@ -494,3 +498,152 @@ def test_write_cache_is_atomic_and_leaves_no_temp_files(tmp_path: Path) -> None:
     assert cache_file.is_file()
     leftovers = [p.name for p in tmp_path.iterdir() if p.suffix == ".tmp"]
     assert leftovers == []
+
+
+def test_install_method_detection_selects_pipx_and_accelerated_uv_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pipx_prefix = tmp_path / "pipx-venv"
+    pipx_prefix.mkdir()
+    (pipx_prefix / "pipx_metadata.json").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setattr("metabrowser.cli.doctor.sys.prefix", str(pipx_prefix))
+
+    pipx_report = check_updates(
+        installed_cli="0.20.0",
+        app_version="0.3.2",
+        app_min_cli="0.21.0",
+        offline=True,
+        cache_path=tmp_path / "pipx-cache.json",
+        yaml_parser="pure-python",
+    )
+    assert pipx_report.cli_update_command == "pipx upgrade metabrowser"
+    assert pipx_report.recommendations[0].command == "pipx upgrade metabrowser"
+
+    uv_prefix = tmp_path / "uv-venv"
+    uv_prefix.mkdir()
+    (uv_prefix / "uv-receipt.toml").write_text("[tool]\n", encoding="utf-8")
+    monkeypatch.setattr("metabrowser.cli.doctor.sys.prefix", str(uv_prefix))
+
+    accel_report = check_updates(
+        installed_cli="0.20.0",
+        app_version="0.3.2",
+        app_min_cli="0.21.0",
+        offline=True,
+        cache_path=tmp_path / "uv-cache.json",
+        yaml_parser="c-first",
+    )
+    expected_accel = "uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'"
+    assert accel_report.cli_update_command == expected_accel
+    assert accel_report.recommendations[0].command == expected_accel
+
+
+def test_pending_unreleased_minimum_does_not_recommend_pypi_upgrade(tmp_path: Path) -> None:
+    def fetch_older_pypi(url: str, _timeout: float) -> dict[str, Any]:
+        if url == PYPI_URL:
+            return _pypi_payload("0.21.0")
+        if url == RELEASES_URL:
+            return _releases_payload(latest="0.3.2", minimum_cli="0.21.0")
+        raise AssertionError(url)
+
+    report = check_updates(
+        installed_cli="0.21.0",
+        app_version="0.3.3",
+        app_min_cli="0.22.0",
+        offline=False,
+        cache_path=tmp_path / "pending.json",
+        fetcher=fetch_older_pypi,
+        install_method="uv_tool",
+        install_path=tmp_path,
+        yaml_parser="pure-python",
+    )
+    assert report.status == "action_required"
+    assert len(report.recommendations) == 1
+    rec = report.recommendations[0]
+    assert rec.id == "cli_minimum"
+    assert rec.command is None
+    assert "not published on PyPI yet" in rec.summary
+    assert "Choose metab" in rec.action
+
+
+def test_pypi_info_version_fallback_only_when_releases_is_absent(tmp_path: Path) -> None:
+    def all_yanked_fetch(url: str, _timeout: float) -> dict[str, Any]:
+        if url == PYPI_URL:
+            return {
+                "info": {"version": "0.22.0"},
+                "releases": {
+                    "0.22.0": [{"filename": "metabrowser-0.22.0.whl", "yanked": True}],
+                },
+            }
+        if url == RELEASES_URL:
+            return _releases_payload(latest="0.3.2", minimum_cli="0.21.0")
+        raise AssertionError(url)
+
+    yanked_report = check_updates(
+        installed_cli="0.21.0",
+        app_version="0.3.2",
+        app_min_cli="0.21.0",
+        offline=False,
+        cache_path=tmp_path / "yanked.json",
+        fetcher=all_yanked_fetch,
+    )
+    assert yanked_report.latest_cli is None
+    assert yanked_report.remote_status == "partial"
+
+    def missing_releases_fetch(url: str, _timeout: float) -> dict[str, Any]:
+        if url == PYPI_URL:
+            return {"info": {"version": "0.22.0"}}
+        if url == RELEASES_URL:
+            return _releases_payload(latest="0.3.2", minimum_cli="0.21.0")
+        raise AssertionError(url)
+
+    fallback_report = check_updates(
+        installed_cli="0.21.0",
+        app_version="0.3.2",
+        app_min_cli="0.21.0",
+        offline=False,
+        cache_path=tmp_path / "missing-releases.json",
+        fetcher=missing_releases_fetch,
+    )
+    assert fallback_report.latest_cli == "0.22.0"
+    assert fallback_report.remote_status == "ok"
+
+
+@pytest.mark.parametrize(
+    "bad_manifest",
+    [
+        {"schema_version": 2, "macos": {"latest": "0.3.3", "minimum_cli": "0.21.0"}},
+        {"schema_version": 1, "macos": {"latest": "   ", "minimum_cli": "0.21.0"}},
+        "incomplete_read",
+    ],
+)
+def test_bad_remote_manifest_or_incomplete_read_preserves_local_and_pypi_results(
+    tmp_path: Path, bad_manifest: dict[str, Any] | str
+) -> None:
+    def mixed_fetch(url: str, _timeout: float) -> dict[str, Any]:
+        if url == PYPI_URL:
+            return _pypi_payload("0.22.0")
+        if url == RELEASES_URL:
+            if bad_manifest == "incomplete_read":
+                raise http.client.IncompleteRead(b'{"schema_version": 1')
+            assert isinstance(bad_manifest, dict)
+            return bad_manifest
+        raise AssertionError(url)
+
+    report = check_updates(
+        installed_cli="0.20.0",
+        app_version="0.3.2",
+        app_min_cli="0.21.0",
+        offline=False,
+        cache_path=tmp_path / "mixed.json",
+        fetcher=mixed_fetch,
+        install_method="uv_tool",
+        install_path=tmp_path,
+        yaml_parser="pure-python",
+    )
+    assert report.remote_status == "partial"
+    assert report.latest_cli == "0.22.0"
+    assert report.latest_app is None
+    assert report.cli_behind_app_minimum is True
+    assert report.status == "action_required"
+    assert [r.id for r in report.recommendations] == ["cli_minimum"]
+    assert report.recommendations[0].command == CLI_UPDATE_COMMAND

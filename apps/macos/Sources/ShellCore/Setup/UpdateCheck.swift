@@ -1,5 +1,52 @@
 import Foundation
 
+/// Local `metab` discovery state, kept separate from permission to execute the candidate.
+/// Lets Welcome, CLI Setup, and Updates agree on what was found when no runnable CLI is
+/// available (for example, `0.21.0` installed and rejected by a `0.22.0` app).
+public nonisolated enum DiscoveredCLI: Equatable, Sendable {
+    case missing
+    case runnable(version: String)
+    case tooOld(version: String, path: String, shortfall: String?)
+    case untrusted(path: String, reason: String)
+    case unusable(path: String, reason: String)
+
+    public var discoveredVersion: String? {
+        switch self {
+        case .runnable(let version), .tooOld(let version, _, _): version
+        case .missing, .untrusted, .unusable: nil
+        }
+    }
+
+    public static func classify(setup: RuntimeSetup?, tried: [CandidateOutcome]) -> DiscoveredCLI {
+        if let setup {
+            return .runnable(version: setup.runtime.version)
+        }
+        if let outdated = tried.first(where: {
+            if case .tooOld = $0.result { return true }
+            return false
+        }), case .tooOld(let version) = outdated.result {
+            let clean = MetabVersion(version)?.releaseText ?? version
+            return .tooOld(
+                version: clean,
+                path: outdated.path,
+                shortfall: MetabRequirement.flagShortfall(version))
+        }
+        if let rejected = tried.first(where: {
+            if case .rejected = $0.result { return true }
+            return false
+        }), case .rejected(let reason) = rejected.result {
+            return .unusable(path: rejected.path, reason: reason)
+        }
+        if let untrusted = tried.first(where: {
+            if case .untrusted = $0.result { return true }
+            return false
+        }), case .untrusted(let reason) = untrusted.result {
+            return .untrusted(path: untrusted.path, reason: reason)
+        }
+        return .missing
+    }
+}
+
 /// Structured result of `metab updates --json`, shared by Settings > Updates,
 /// Settings > CLI Setup, and the unified startup Welcome prompt.
 public nonisolated struct UpdateReport: Decodable, Equatable, Sendable {
@@ -192,22 +239,28 @@ public nonisolated struct UpdateReport: Decodable, Equatable, Sendable {
         recommendations.isEmpty && (remoteStatus == "ok" || remoteStatus == "cached")
     }
 
-    /// Synthesizes a local/manifest-backed report when no usable `metab` CLI is available
-    /// to run `metab updates --json`, keeping Settings > Updates useful offline and online.
+    /// Synthesizes a local/manifest-backed report when no runnable `metab` CLI is available
+    /// to run `metab updates --json`, preserving local discovery state offline and online.
     public static func localFallback(
         appVersion: String?,
-        installedCLI: String?,
+        discoveredCLI: DiscoveredCLI,
         appMinimumCLI: String = MetabRequirement.minimum,
         manifest: ReleasesManifest? = nil,
         checkedAt: String? = nil,
         isOffline: Bool = false
     ) -> UpdateReport {
+        let installedCLI = discoveredCLI.discoveredVersion
         let cliBehind: Bool
-        if let installedCLI, let parsed = MetabVersion(installedCLI) {
-            let minParts = appMinimumCLI.split(separator: ".").compactMap { Int($0) }
-            cliBehind = !minParts.isEmpty && !parsed.hasRelease(atLeast: minParts)
-        } else {
-            cliBehind = false
+        switch discoveredCLI {
+        case .runnable(let version):
+            if let parsed = MetabVersion(version) {
+                let minParts = appMinimumCLI.split(separator: ".").compactMap { Int($0) }
+                cliBehind = !minParts.isEmpty && !parsed.hasRelease(atLeast: minParts)
+            } else {
+                cliBehind = false
+            }
+        case .tooOld, .missing, .untrusted, .unusable:
+            cliBehind = true
         }
 
         let latestApp = manifest?.macos.latest
@@ -233,18 +286,58 @@ public nonisolated struct UpdateReport: Decodable, Equatable, Sendable {
                 command: nil,
                 url: manifest?.websiteURL ?? ProjectLinks.website.absoluteString))
         }
-        if cliBehind {
-            let shown = installedCLI.flatMap { MetabVersion($0)?.releaseText } ?? (installedCLI ?? "")
+
+        switch discoveredCLI {
+        case .runnable(let version):
+            if cliBehind {
+                let shown = MetabVersion(version)?.releaseText ?? version
+                recommendations.append(Recommendation(
+                    id: "cli_minimum",
+                    priority: 2,
+                    severity: "required",
+                    title: "Update metab to \(appMinimumCLI) or later",
+                    summary: "metab \(shown) is older than \(appMinimumCLI), recommended by this Metabrowser app.",
+                    action: "Update metab in your terminal or open Settings > CLI Setup.",
+                    command: SetupGuide.metabInstallCommand,
+                    url: ProjectLinks.installationGuide.absoluteString))
+            }
+        case .tooOld(let version, _, let shortfall):
+            let shown = MetabVersion(version)?.releaseText ?? version
+            let summary = shortfall != nil
+                ? "Metabrowser found an earlier development build of metab \(shown) that is not compatible with this app."
+                : "metab \(shown) is installed, which is older than \(appMinimumCLI) required by this Metabrowser app."
             recommendations.append(Recommendation(
                 id: "cli_minimum",
                 priority: 2,
                 severity: "required",
                 title: "Update metab to \(appMinimumCLI) or later",
-                summary: "metab \(shown) is older than \(appMinimumCLI), recommended by this Metabrowser app.",
+                summary: summary,
                 action: "Update metab in your terminal or open Settings > CLI Setup.",
                 command: SetupGuide.metabInstallCommand,
                 url: ProjectLinks.installationGuide.absoluteString))
-        } else if installedCLI == nil {
+        case .untrusted(let path, _):
+            let cleanPath = DoctorRun.display(path)
+            recommendations.append(Recommendation(
+                id: "cli_minimum",
+                priority: 2,
+                severity: "required",
+                title: "Confirm or install metab \(appMinimumCLI) or later",
+                summary: "Automatic discovery skipped metab at \(cleanPath) because its folder is writable by other users or groups.",
+                action: "Open Settings > CLI Setup and use Choose metab… if you trust it, or install a private copy with uv.",
+                command: SetupGuide.metabInstallCommand,
+                url: ProjectLinks.installationGuide.absoluteString))
+        case .unusable(let path, _):
+            let cleanPath = DoctorRun.display(path)
+            recommendations.append(Recommendation(
+                id: "cli_minimum",
+                priority: 2,
+                severity: "required",
+                title: "Choose or install metab \(appMinimumCLI) or later",
+                summary: "Metabrowser could not run the installed metab at \(cleanPath).",
+                action: "Open Settings > CLI Setup to update metab or choose a working copy.",
+                command: SetupGuide.metabInstallCommand,
+                url: ProjectLinks.installationGuide.absoluteString))
+        case .missing:
             recommendations.append(Recommendation(
                 id: "cli_minimum",
                 priority: 2,
@@ -300,6 +393,23 @@ public nonisolated struct UpdateReport: Decodable, Equatable, Sendable {
                 websiteURL: manifest?.websiteURL ?? ProjectLinks.website.absoluteString),
             recommendations: recommendations,
             remoteErrors: [])
+    }
+
+    public static func localFallback(
+        appVersion: String?,
+        installedCLI: String?,
+        appMinimumCLI: String = MetabRequirement.minimum,
+        manifest: ReleasesManifest? = nil,
+        checkedAt: String? = nil,
+        isOffline: Bool = false
+    ) -> UpdateReport {
+        localFallback(
+            appVersion: appVersion,
+            discoveredCLI: installedCLI.map { .runnable(version: $0) } ?? .missing,
+            appMinimumCLI: appMinimumCLI,
+            manifest: manifest,
+            checkedAt: checkedAt,
+            isOffline: isOffline)
     }
 }
 

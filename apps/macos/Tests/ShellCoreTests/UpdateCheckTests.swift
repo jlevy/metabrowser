@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import Metabrowser
 @testable import ShellCore
 
 @Suite struct UpdateCheckTests {
@@ -178,6 +179,12 @@ import Testing
         let oversized = Data(repeating: 0x20, count: ReleasesManifest.maxBytes + 1)
         #expect(ReleasesManifest.decodeValidated(oversized) == nil)
 
+        let whitespaceLatest = Data(#"{"schema_version":1,"macos":{"latest":"   ","minimum_cli":"0.21.0","download_url":"https://example.com/a.dmg","release_url":"https://example.com/r"},"website_url":"https://metabrowser.dev","docs_url":"https://metabrowser.dev/docs/"}"#.utf8)
+        #expect(ReleasesManifest.decodeValidated(whitespaceLatest) == nil)
+
+        let trailingGarbage = Data(#"{"schema_version":1,"macos":{"latest":"0.3.3 garbage","minimum_cli":"0.21.0","download_url":"https://example.com/a.dmg","release_url":"https://example.com/r"},"website_url":"https://metabrowser.dev","docs_url":"https://metabrowser.dev/docs/"}"#.utf8)
+        #expect(ReleasesManifest.decodeValidated(trailingGarbage) == nil)
+
         let valid = Data(#"{"schema_version":1,"macos":{"latest":"0.3.3","minimum_cli":"0.21.0","download_url":"https://example.com/a.dmg","release_url":"https://example.com/r"},"website_url":"https://metabrowser.dev","docs_url":"https://metabrowser.dev/docs/"}"#.utf8)
         #expect(ReleasesManifest.decodeValidated(valid)?.macos.latest == "0.3.3")
     }
@@ -211,5 +218,164 @@ import Testing
         #expect(!oldCLI.hasAppUpdate)
         #expect(oldCLI.cli.behindAppMinimum)
         #expect(oldCLI.recommendations.map(\.id) == ["cli_minimum"])
+    }
+
+    @Test func localFallbackAndStartupPromptPreserveDiscoveryStateForOldAppWithoutRunnableCLI() throws {
+        let home = "/Volumes/Home"
+        let manifest = ReleasesManifest(
+            macos: .init(
+                latest: "0.3.3",
+                minimumCLI: "0.22.0",
+                downloadURL: "https://github.com/jlevy/metabrowser/releases/download/macos-v0.3.3/Metabrowser-0.3.3-arm64.dmg",
+                releaseURL: "https://github.com/jlevy/metabrowser/releases/tag/macos-v0.3.3"),
+            websiteURL: ProjectLinks.website.absoluteString,
+            docsURL: ProjectLinks.docs.absoluteString)
+
+        // Old app + too-old CLI (0.21.0 rejected by 0.22.0 app): keeps version 0.21.0 (not "not installed").
+        let tooOldTried = [
+            CandidateOutcome(path: "\(home)/.local/bin/metab", source: .localBin, result: .tooOld(version: "0.21.0"))
+        ]
+        let tooOldDiscovered = DiscoveredCLI.classify(setup: nil, tried: tooOldTried)
+        #expect(tooOldDiscovered.discoveredVersion == "0.21.0")
+        let tooOldOnline = UpdateReport.localFallback(
+            appVersion: "0.3.2", discoveredCLI: tooOldDiscovered, appMinimumCLI: "0.22.0", manifest: manifest)
+        #expect(tooOldOnline.cli.installed == "0.21.0")
+        #expect(tooOldOnline.cli.behindAppMinimum)
+        #expect(tooOldOnline.recommendations.map(\.id) == ["app_update", "cli_minimum"])
+        #expect(tooOldOnline.recommendations[1].summary.contains("0.21.0"))
+        let tooOldPrompt = StartupSetupPrompt(tried: tooOldTried, home: home, minimum: "0.22.0")
+        let tooOldEnriched = try #require(tooOldPrompt.withAppUpdate(tooOldOnline))
+        #expect(tooOldEnriched.actionSections.map(\.id) == ["app_update", "cli_setup"])
+        #expect(tooOldEnriched.primaryTarget == .openWebsite(ProjectLinks.website))
+
+        // Old app + untrusted CLI (both online and offline).
+        let untrustedTried = [
+            CandidateOutcome(path: "/opt/homebrew/bin/metab", source: .homebrew, result: .untrusted("group-writable folder"))
+        ]
+        let untrustedDiscovered = DiscoveredCLI.classify(setup: nil, tried: untrustedTried)
+        let untrustedOnline = UpdateReport.localFallback(
+            appVersion: "0.3.2", discoveredCLI: untrustedDiscovered, appMinimumCLI: "0.22.0", manifest: manifest)
+        #expect(untrustedOnline.recommendations.map(\.id) == ["app_update", "cli_minimum"])
+        #expect(untrustedOnline.recommendations[1].title.contains("Confirm"))
+        let untrustedOffline = UpdateReport.localFallback(
+            appVersion: "0.3.2", discoveredCLI: untrustedDiscovered, appMinimumCLI: "0.22.0",
+            manifest: nil, isOffline: true)
+        #expect(untrustedOffline.remoteStatus == "offline")
+        #expect(untrustedOffline.recommendations.map(\.id) == ["cli_minimum"])
+
+        // Old app + missing CLI (online and bad/nil manifest offline).
+        let missingOnline = UpdateReport.localFallback(
+            appVersion: "0.3.2", discoveredCLI: .missing, appMinimumCLI: "0.22.0", manifest: manifest)
+        #expect(missingOnline.recommendations.map(\.id) == ["app_update", "cli_minimum"])
+        let missingPrompt = StartupSetupPrompt(tried: [], home: home, minimum: "0.22.0")
+        let missingEnriched = try #require(missingPrompt.withAppUpdate(missingOnline))
+        #expect(missingEnriched.actionSections.map(\.id) == ["app_update", "cli_setup"])
+    }
+}
+
+@Suite struct UpdatesLifecycleTests {
+    private static let sampleSetup = RuntimeSetup(
+        runtime: Runtime(executable: "/opt/metab/bin/metab", version: MetabRequirement.minimum, source: .chosen),
+        tools: ToolPaths())
+    private static let app = AppIdentity(infoDictionary: [
+        "CFBundleName": "Metabrowser",
+        "CFBundleShortVersionString": "0.3.2",
+    ])
+
+    @Test func invalidatingBeforeScheduledTaskStartsNeverSpawnsMetab() async {
+        let model = UpdatesModel()
+        var launched = 0
+        var eligible: RuntimeSetup? = Self.sampleSetup
+
+        model.check(
+            app: Self.app,
+            eligible: { eligible },
+            refresh: false,
+            inherited: [:],
+            execute: { _, _ in
+                launched += 1
+                return CommandResult(status: 0, output: ["{}"])
+            },
+            fetchManifest: { _ in nil })
+        model.invalidate()  // same main-actor turn before Task begins
+        await Task.yield()
+        await Task.yield()
+        #expect(launched == 0)
+        #expect(!model.isChecking)
+        #expect(model.report == nil)
+
+        // Losing eligibility before Task starts also prevents spawning even without explicit invalidate.
+        model.check(
+            app: Self.app,
+            eligible: { eligible },
+            refresh: true,
+            inherited: [:],
+            execute: { _, _ in
+                launched += 1
+                return CommandResult(status: 0, output: ["{}"])
+            },
+            fetchManifest: { _ in nil })
+        eligible = nil
+        #expect(await eventually { !model.isChecking })
+        #expect(launched == 0)
+        #expect(model.report == nil)
+    }
+
+    @Test func replacingRuntimeWhileCheckIsPendingDiscardsStaleResult() async throws {
+        let model = UpdatesModel()
+        var eligible: RuntimeSetup? = Self.sampleSetup
+        var pending: [CheckedContinuation<CommandResult, Never>] = []
+        var completed = 0
+
+        model.check(
+            app: Self.app,
+            eligible: { eligible },
+            refresh: false,
+            inherited: [:],
+            execute: { _, _ in
+                await withCheckedContinuation { pending.append($0) }
+            },
+            fetchManifest: { _ in nil },
+            onComplete: { _ in completed += 1 })
+
+        try #require(await eventually { pending.count == 1 })
+        var replacement = Self.sampleSetup
+        replacement.runtime.executable = "/opt/new/bin/metab"
+        eligible = replacement
+
+        let staleJSON = #"{"schema_version":1,"status":"up_to_date","remote_status":"ok","checked_at":"2027-01-01T12:00:00Z","cli":{"installed":"0.22.0","app_minimum":"0.22.0","latest":"0.22.0","behind_app_minimum":false,"update_available":false,"update_command":"uv tool install metabrowser@latest"},"app":{"installed":"0.3.2","cli_minimum":"0.2.0","latest":"0.3.2","latest_minimum_cli":"0.21.0","behind_cli_minimum":false,"update_available":false,"download_url":null,"release_url":null,"website_url":"https://metabrowser.dev"},"recommendations":[],"remote_errors":[]}"#
+        pending[0].resume(returning: CommandResult(status: 0, output: [staleJSON]))
+
+        #expect(await eventually { !model.isChecking })
+        #expect(model.report == nil, "stale result from replaced runtime must never be published")
+        #expect(model.setup == replacement)
+        #expect(completed == 0)
+    }
+
+    @Test func cancelAndDrainTaskWaitsForPendingUpdateCleanupBeforeQuit() async throws {
+        let model = UpdatesModel()
+        var started = false
+        var cleanedUp = false
+
+        model.check(
+            app: Self.app,
+            eligible: { Self.sampleSetup },
+            refresh: true,
+            inherited: [:],
+            execute: { _, _ in
+                started = true
+                defer { cleanedUp = true }
+                try? await Task.sleep(for: .seconds(30))
+                return CommandResult(status: nil, output: [], timedOut: true)
+            },
+            fetchManifest: { _ in nil })
+
+        try #require(await eventually { started })
+        // With zero open folders and no font warmup, applicationShouldTerminate drains this task.
+        let drainTask = try #require(model.cancelAndDrainTask())
+        #expect(!model.isChecking)
+        await drainTask.value
+        #expect(cleanedUp, "quit must wait for the cancelled update task to finish cleanup")
+        #expect(model.report == nil)
     }
 }

@@ -50,16 +50,28 @@ public nonisolated struct ReleasesManifest: Decodable, Equatable, Sendable {
     public static let timeout: TimeInterval = 4.0
     public static let maxBytes: Int = 2 * 1024 * 1024
 
-    /// Decodes and validates a `releases.json` payload (bounded size, schema v1, parseable version).
+    /// Decodes and validates a `releases.json` payload (bounded size, schema v1, whole-string versions).
     public static func decodeValidated(_ data: Data) -> ReleasesManifest? {
         guard data.count <= maxBytes else { return nil }
         guard let manifest = try? JSONDecoder().decode(ReleasesManifest.self, from: data) else {
             return nil
         }
-        guard manifest.schemaVersion == 1, MetabVersion(manifest.macos.latest) != nil else {
+        guard manifest.schemaVersion == 1,
+            isValidWholeVersion(manifest.macos.latest),
+            isValidWholeVersion(manifest.macos.minimumCLI)
+        else {
             return nil
         }
         return manifest
+    }
+
+    private static func isValidWholeVersion(_ raw: String) -> Bool {
+        guard !raw.isEmpty,
+            raw == raw.trimmingCharacters(in: .whitespacesAndNewlines),
+            let parsed = MetabVersion(raw),
+            parsed.text == raw
+        else { return false }
+        return true
     }
 
     public static func fetch(

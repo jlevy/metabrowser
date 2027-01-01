@@ -37,7 +37,7 @@ from website.manuals import (
     MANUAL_DESCRIPTIONS,
     MANUALS,
     REPO,
-    published_macos_version,
+    published_macos_release,
     quick_start,
     readme_sections,
     render_sidebar,
@@ -48,39 +48,18 @@ SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
 APP = ROOT / "src/metabrowser"
 HOME = "website/index.md"
-METAB_VERSION_SWIFT = Path("apps/macos/Sources/ShellCore/Setup/MetabVersion.swift")
-_MINIMUM_RELEASE_RE = re.compile(
-    r"^\s*(?:public\s+)?static\s+let\s+minimumRelease(?:\s*:\s*\[Int\])?\s*=\s*\[(\d+),\s*(\d+),\s*(\d+)\]\s*$",
-    re.MULTILINE,
-)
-
-
-def macos_minimum_cli(root: Path | None = None) -> str:
-    """Read ``MetabRequirement.minimumRelease`` from ``MetabVersion.swift`` as ``X.Y.Z``."""
-    base = ROOT if root is None else root
-    source = (base / METAB_VERSION_SWIFT).read_text(encoding="utf-8")
-    matches = _MINIMUM_RELEASE_RE.findall(source)
-    if len(matches) != 1:
-        raise ValueError(
-            f"Expected one MetabRequirement.minimumRelease in {METAB_VERSION_SWIFT}, found {len(matches)}"
-        )
-    major, minor, patch = matches[0]
-    return f"{int(major)}.{int(minor)}.{int(patch)}"
 
 
 def releases_manifest(root: Path | None = None) -> dict[str, object]:
-    """Build the static ``releases.json`` manifest from checked-in release metadata."""
-    version = published_macos_version(root)
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise ValueError(f"Invalid published macOS app version: {version!r}")
-    minimum_cli = macos_minimum_cli(root)
-    tag = f"macos-v{version}"
+    """Build the static ``releases.json`` manifest from the promoted macOS release record."""
+    release = published_macos_release(root)
+    tag = f"macos-v{release.version}"
     return {
         "schema_version": 1,
         "macos": {
-            "latest": version,
-            "minimum_cli": minimum_cli,
-            "download_url": f"{REPO}/releases/download/{tag}/Metabrowser-{version}-arm64.dmg",
+            "latest": release.version,
+            "minimum_cli": release.minimum_cli,
+            "download_url": f"{REPO}/releases/download/{tag}/Metabrowser-{release.version}-arm64.dmg",
             "release_url": f"{REPO}/releases/tag/{tag}",
         },
         "website_url": "https://metabrowser.dev",

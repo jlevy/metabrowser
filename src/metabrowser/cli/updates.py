@@ -11,6 +11,7 @@ Remote failures never crash the command or hide local compatibility results.
 from __future__ import annotations
 
 import contextlib
+import http.client
 import json
 import os
 import re
@@ -27,7 +28,12 @@ from typing import Any, Final, Literal
 
 from metabrowser import __version__
 from metabrowser.cli.core.output import OutputManager
-from metabrowser.cli.doctor import DOCTOR_APP_ENV
+from metabrowser.cli.doctor import (
+    DOCTOR_APP_ENV,
+    MetabInstallMethod,
+    metab_install,
+    metab_upgrade_command,
+)
 from metabrowser.cli.present import (
     APP_VERSION_KEY,
     DEFAULT_BUNDLE_IDS,
@@ -127,6 +133,7 @@ class UpdateReport:
     docs_url: str
     recommendations: tuple[Recommendation, ...]
     remote_errors: tuple[str, ...]
+    cli_update_command: str = CLI_UPDATE_COMMAND
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -140,7 +147,7 @@ class UpdateReport:
                 "latest": self.latest_cli,
                 "behind_app_minimum": self.cli_behind_app_minimum,
                 "update_available": self.cli_update_available,
-                "update_command": CLI_UPDATE_COMMAND,
+                "update_command": self.cli_update_command,
             },
             "app": {
                 "installed": self.installed_app,
@@ -238,10 +245,17 @@ def _is_older(installed: str | None, target: str | None) -> bool:
 
 
 def _latest_pypi_version(payload: dict[str, Any]) -> str | None:
-    """Extract the newest non-yanked stable release from a PyPI JSON payload."""
-    releases = payload.get("releases")
-    stable: list[_ParsedVersion] = []
-    if isinstance(releases, dict):
+    """Extract the newest non-yanked stable release from a PyPI JSON payload.
+
+    Uses ``info.version`` only when ``releases`` is absent (or ``None``); when ``releases``
+    is present and every release was rejected (yanked, empty, or prerelease), returns
+    ``None`` instead of reviving a rejected version from ``info.version``.
+    """
+    if "releases" in payload and payload["releases"] is not None:
+        releases = payload["releases"]
+        if not isinstance(releases, dict):
+            return None
+        stable: list[_ParsedVersion] = []
         for ver_str, files in releases.items():
             parsed = _parse_version(str(ver_str))
             if parsed is None or parsed.is_prerelease or parsed.is_devrelease:
@@ -251,8 +265,7 @@ def _latest_pypi_version(payload: dict[str, Any]) -> str | None:
             if all(isinstance(item, dict) and item.get("yanked") is True for item in files):
                 continue
             stable.append(parsed)
-    if stable:
-        return max(stable).raw
+        return max(stable).raw if stable else None
     info = payload.get("info")
     if isinstance(info, dict):
         raw = info.get("version")
@@ -263,22 +276,27 @@ def _latest_pypi_version(payload: dict[str, Any]) -> str | None:
     return None
 
 
+def _strict_version_token(value: object) -> str | None:
+    """Accept only a whole-string PEP 440 version with no surrounding whitespace."""
+    if not isinstance(value, str) or not value or value != value.strip():
+        return None
+    return value if _parse_version(value) is not None else None
+
+
 def _parse_releases_manifest(
     payload: dict[str, Any],
 ) -> tuple[str | None, str | None, str | None, str | None, str, str]:
-    """Extract macOS release fields and site URLs from ``metabrowser.dev/releases.json``."""
+    """Extract validated macOS release fields and site URLs from ``releases.json``."""
+    if payload.get("schema_version") != SCHEMA_VERSION:
+        raise ValueError("Unsupported releases.json schema version")
     macos = payload.get("macos")
     latest_app: str | None = None
     min_cli: str | None = None
     download_url: str | None = None
     release_url: str | None = None
     if isinstance(macos, dict):
-        raw_latest = macos.get("latest")
-        if isinstance(raw_latest, str) and _parse_version(raw_latest) is not None:
-            latest_app = raw_latest.strip()
-        raw_min = macos.get("minimum_cli")
-        if isinstance(raw_min, str) and _parse_version(raw_min) is not None:
-            min_cli = raw_min.strip()
+        latest_app = _strict_version_token(macos.get("latest"))
+        min_cli = _strict_version_token(macos.get("minimum_cli"))
         raw_download = macos.get("download_url")
         if isinstance(raw_download, str) and raw_download.startswith("https://"):
             download_url = raw_download
@@ -499,7 +517,14 @@ def _fetch_remote(
             pypi_ok = True
         else:
             errors.append("PyPI response did not include a readable metabrowser version.")
-    except (OSError, urllib.error.URLError, ValueError, json.JSONDecodeError) as exc:
+    except (
+        OSError,
+        TimeoutError,
+        urllib.error.URLError,
+        http.client.HTTPException,
+        ValueError,
+        json.JSONDecodeError,
+    ) as exc:
         errors.append(f"Could not check PyPI: {exc}")
 
     releases_ok = False
@@ -517,7 +542,14 @@ def _fetch_remote(
             releases_ok = True
         else:
             errors.append("releases.json did not include a readable macOS app version.")
-    except (OSError, urllib.error.URLError, ValueError, json.JSONDecodeError) as exc:
+    except (
+        OSError,
+        TimeoutError,
+        urllib.error.URLError,
+        http.client.HTTPException,
+        ValueError,
+        json.JSONDecodeError,
+    ) as exc:
         errors.append(f"Could not check metabrowser.dev/releases.json: {exc}")
 
     if pypi_ok and releases_ok:
@@ -544,6 +576,19 @@ def _fetch_remote(
     return info
 
 
+def _cli_upgrade_action(method: MetabInstallMethod, *, accelerated: bool) -> str:
+    """Reader-facing action guidance matching the selected CLI's install method."""
+    if method == "uv_tool" and accelerated:
+        return "Update this uv tool install while keeping its YAML accelerator, or open Settings > CLI Setup."
+    if method == "uv_tool":
+        return "Update this uv tool install in your terminal or open Settings > CLI Setup."
+    if method == "pipx":
+        return "Update this pipx install in your terminal or open Settings > CLI Setup."
+    if method == "checkout":
+        return "Update this source checkout in your terminal or open Settings > CLI Setup."
+    return "Install metab with uv in your terminal or open Settings > CLI Setup."
+
+
 def check_updates(
     *,
     refresh: bool = False,
@@ -556,9 +601,27 @@ def check_updates(
     timeout_s: float = REMOTE_TIMEOUT_S,
     fetcher: FetchJSON = fetch_json,
     now: Callable[[], float] = time.time,
+    install_method: MetabInstallMethod | None = None,
+    install_path: Path | None = None,
+    yaml_parser: str | None = None,
 ) -> UpdateReport:
     """Evaluate local CLI/app compatibility and optionally fetch latest published releases."""
     cli_version = __version__ if installed_cli is None else installed_cli.strip()
+
+    if install_method is None or install_path is None:
+        detected_method, detected_path = metab_install()
+        resolved_method = detected_method if install_method is None else install_method
+        resolved_install_path = detected_path if install_path is None else install_path
+    else:
+        resolved_method = install_method
+        resolved_install_path = install_path
+
+    if yaml_parser is None:
+        from softschema import yaml_parser_mode
+
+        resolved_parser = yaml_parser_mode()
+    else:
+        resolved_parser = yaml_parser
 
     if app_version is None and app_min_cli is None:
         discovered_app, discovered_min = discover_installed_app()
@@ -602,6 +665,18 @@ def check_updates(
 
     recommendations: list[Recommendation] = []
     cli_label = _release_label(cli_version)
+    remedy_target = resolved_app_min or cli_label
+    upgrade_remedy = metab_upgrade_command(
+        resolved_method,
+        resolved_install_path,
+        remedy_target,
+        parser=resolved_parser,
+    )
+    cli_update_command = upgrade_remedy.command or CLI_UPDATE_COMMAND
+    cli_action = _cli_upgrade_action(
+        resolved_method,
+        accelerated=(resolved_method == "uv_tool" and resolved_parser == "c-first"),
+    )
 
     # Priority 1 (Highest): Native macOS app update.
     if app_update_available:
@@ -645,21 +720,45 @@ def check_updates(
 
     # Priority 2: CLI behind app's recommended minimum.
     if cli_behind_app_minimum and resolved_app_min is not None:
-        recommendations.append(
-            Recommendation(
-                id="cli_minimum",
-                priority=2,
-                severity="required",
-                title=f"Update metab to {resolved_app_min} or later",
-                summary=(
-                    f"metab {cli_label} is older than {resolved_app_min}, "
-                    "recommended by this Metabrowser app."
-                ),
-                action="Update metab in your terminal or open Settings > CLI Setup.",
-                command=CLI_UPDATE_COMMAND,
-                url=INSTALLATION_GUIDE_URL,
-            )
+        minimum_unreleased = bool(
+            remote.latest_cli is not None and _is_older(remote.latest_cli, resolved_app_min)
         )
+        if minimum_unreleased and resolved_method != "checkout":
+            recommendations.append(
+                Recommendation(
+                    id="cli_minimum",
+                    priority=2,
+                    severity="required",
+                    title=f"Update metab to {resolved_app_min} or later",
+                    summary=(
+                        f"metab {cli_label} is older than {resolved_app_min}, required by this "
+                        f"Metabrowser app, and {resolved_app_min} is not published on PyPI yet "
+                        f"(latest on PyPI is {remote.latest_cli})."
+                    ),
+                    action=(
+                        "Wait for the release on PyPI, or choose a local development build in "
+                        "Settings > CLI Setup > Choose metab…."
+                    ),
+                    command=None,
+                    url=INSTALLATION_GUIDE_URL,
+                )
+            )
+        else:
+            recommendations.append(
+                Recommendation(
+                    id="cli_minimum",
+                    priority=2,
+                    severity="required",
+                    title=f"Update metab to {resolved_app_min} or later",
+                    summary=(
+                        f"metab {cli_label} is older than {resolved_app_min}, "
+                        "recommended by this Metabrowser app."
+                    ),
+                    action=cli_action,
+                    command=cli_update_command,
+                    url=INSTALLATION_GUIDE_URL,
+                )
+            )
     # Priority 3: Newer CLI published on PyPI (optional when local minimum is satisfied).
     elif cli_update_available and remote.latest_cli is not None:
         recommendations.append(
@@ -669,8 +768,8 @@ def check_updates(
                 severity="optional",
                 title=f"Update metab to {remote.latest_cli}",
                 summary=f"metab {cli_label} is installed; {remote.latest_cli} is available on PyPI.",
-                action="Update metab in your terminal or open Settings > CLI Setup.",
-                command=CLI_UPDATE_COMMAND,
+                action=cli_action,
+                command=cli_update_command,
                 url=INSTALLATION_GUIDE_URL,
             )
         )
@@ -707,6 +806,7 @@ def check_updates(
         docs_url=remote.docs_url,
         recommendations=tuple(recommendations),
         remote_errors=remote.remote_errors,
+        cli_update_command=cli_update_command,
     )
 
 

@@ -252,6 +252,7 @@ json = [
 ]
 shown = [
     "cli.installed",
+    "cli.update_command",
     "recommendations[].title",
     "recommendations[].summary",
     "recommendations[].action",
@@ -296,6 +297,7 @@ json = [
 ]
 shown = [
     "cli.installed",
+    "cli.update_command",
     "recommendations[].title",
     "recommendations[].summary",
     "recommendations[].action",

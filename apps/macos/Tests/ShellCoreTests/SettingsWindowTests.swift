@@ -1555,6 +1555,27 @@ import Testing
         #expect(fixture.updates.errorMessage == nil)
         #expect(!fixture.updates.isChecking)
 
+        // When no runnable CLI is selected because 0.21.0 was rejected as too old, Updates
+        // shows the discovered version rather than "not installed".
+        fixture.runtime.setup = nil
+        fixture.runtime.tried = [
+            CandidateOutcome(path: "/Volumes/Home/.local/bin/metab", source: .localBin, result: .tooOld(version: "0.21.0"))
+        ]
+        fixture.updates.report = UpdateReport.localFallback(
+            appVersion: "0.3.3",
+            discoveredCLI: DiscoveredCLI.classify(setup: nil, tried: fixture.runtime.tried),
+            appMinimumCLI: MetabRequirement.minimum,
+            manifest: nil,
+            isOffline: true)
+        #expect(await eventually(within: .seconds(10)) {
+            let texts = views(NSTextField.self, in: window.contentView).map(\.stringValue)
+            return texts.contains { $0.contains("metab 0.21.0 (below required \(MetabRequirement.minimum))") }
+                && texts.contains("Update required")
+                && !texts.contains("Not installed")
+        })
+        fixture.runtime.setup = Self.setup
+        fixture.runtime.tried = []
+
         fixture.updates.report = UpdateReport(
             status: "up_to_date",
             remoteStatus: "ok",

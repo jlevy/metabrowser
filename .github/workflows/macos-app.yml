@@ -20,7 +20,7 @@ on:
     paths:
       - "apps/macos/**"
       - "!apps/macos/**/*.md"
-      - "!apps/macos/PUBLISHED_VERSION"
+      - "!apps/macos/PUBLISHED_RELEASE.json"
       - "Makefile"
       - ".github/workflows/macos-app.yml"
       # The scripts that install uv and Node here, whose macOS branches no other workflow
@@ -45,7 +45,7 @@ on:
     paths:
       - "apps/macos/**"
       - "!apps/macos/**/*.md"
-      - "!apps/macos/PUBLISHED_VERSION"
+      - "!apps/macos/PUBLISHED_RELEASE.json"
       - "Makefile"
       - ".github/workflows/macos-app.yml"
       # The scripts that install uv and Node here, whose macOS branches no other workflow

@@ -264,6 +264,27 @@ def metab_upgrade_remedy(method: MetabInstallMethod, where: Path, minimum: str) 
     return Remedy(text, command=command)
 
 
+def metab_upgrade_command(
+    method: MetabInstallMethod,
+    where: Path,
+    minimum: str,
+    *,
+    parser: str | None = None,
+) -> Remedy:
+    """Select the upgrade remedy for *method*, keeping uv's YAML accelerator when active."""
+
+    if parser is None:
+        from softschema import yaml_parser_mode
+
+        parser = yaml_parser_mode()
+    if method == "uv_tool" and parser == "c-first" and _minimum_release(minimum) is not None:
+        return Remedy(
+            "Update this uv tool install while keeping its YAML accelerator:",
+            command="uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'",
+        )
+    return metab_upgrade_remedy(method, where, minimum)
+
+
 _INSTALLED_AS: Final[dict[MetabInstallMethod, str]] = {
     "uv_tool": "with uv tool, in",
     "pipx": "with pipx, in",
@@ -407,7 +428,7 @@ def metab_check(
                         "remain usable subject to the other checks",
                     )
                 )
-                remedy = metab_upgrade_remedy(method, where, app_minimum)
+                remedy = metab_upgrade_command(method, where, app_minimum, parser=parser)
             else:
                 summary = f"metab {__version__}, which the app runs"
     elif app_path is not None:
@@ -416,11 +437,6 @@ def metab_check(
         details.append(("app", "none that takes a target"))
     else:
         details.append(("app", "not looked for"))
-    if remedy is not None and valid_minimum and method == "uv_tool" and parser == "c-first":
-        remedy = Remedy(
-            "Update this uv tool install while keeping its YAML accelerator:",
-            command="uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'",
-        )
     if app_path is not None and app_version is not None:
         shown_version = _shown(app_version)
         details.append(

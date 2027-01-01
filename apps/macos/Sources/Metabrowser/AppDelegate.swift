@@ -292,14 +292,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let warmup = fontWarmupTask
         warmup?.cancel()
         fontWarmupTask = nil
+        let activeUpdate = updatesModel.cancelAndDrainTask()
         folderWindows.cancelRestore()
         folderWindows.saveForQuit()
-        guard warmup != nil || !sessions.isEmpty else { return .terminateNow }
+        guard warmup != nil || activeUpdate != nil || !sessions.isEmpty else { return .terminateNow }
         AppLog.app.info(
             "quitting: stopping \(self.sessions.openServers.count) server(s), \(self.sessions.stoppingCount) already stopping"
         )
         Task {
             await warmup?.value
+            await activeUpdate?.value
             await sessions.stopAll()
             AppLog.app.info("all servers stopped")
             NSApp.reply(toApplicationShouldTerminate: true)
@@ -1203,6 +1205,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 prompt, isSettingsVisible: settingsWindow?.isWindowVisible == true)
             welcomeStore.markWelcomed(appIdentity.version)
             handleStartupPromptAction(action)
+            beginStartupManifestOnlyCheckIfNeeded(tried: report.tried)
         case (.recheck(let path, let result), .notFound):
             AppLog.app.error(
                 "\(path, privacy: .public) is no longer usable (\(CLISetupView.describe(result), privacy: .public)); searching again"
@@ -1239,11 +1242,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         warmFontsIfNeeded()
         runtimeModel.guide = nil
         handleStartupPromptAction(startupPromptPolicy.runtimeAdopted())
-        updatesModel.invalidate()
+        updatesModel.invalidate(setup: found)
         if !hasStartedStartupUpdateCheck {
             beginStartupUpdateCheckIfNeeded(setup: found)
         } else {
-            runUpdatesCheck(refresh: false, setup: found)
+            runUpdatesCheck(refresh: false)
         }
         if restoreAfterDiscovery {
             restoreAfterDiscovery = false
@@ -1295,6 +1298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The Settings window shows what `selection` holds, and the watch follows it.
     private func presentRuntime() {
         checkSetupModel.withholdUnless(selection.launchableSetup, app: appIdentity)
+        updatesModel.withholdUnless(selection.launchableSetup)
         runtimeModel.setup = selection.setup
         runtimeModel.isSearching = selection.isSearching
         runtimeModel.isChoosing = selection.isChoosing
@@ -1368,7 +1372,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let isFirstLaunch = welcomeStore.isFirstLaunchOfVersion(appIdentity.version)
         updatesModel.check(
             app: appIdentity,
-            setup: setup,
+            eligible: { [weak self] in self?.operations.launchableSetup() },
+            discovered: { [weak self] in self?.currentDiscoveredCLI() ?? .missing },
             refresh: false,
             inherited: ProcessInfo.processInfo.environment,
             onComplete: { [weak self] report in
@@ -1385,6 +1390,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self.welcomeStore.markWelcomed(appIdentity.version)
                 }
             })
+    }
+
+    /// Runs a non-blocking manifest-only check (`releases.json`) at startup when discovery
+    /// found no runnable CLI, without delaying local CLI setup or executing any rejected CLI.
+    private func beginStartupManifestOnlyCheckIfNeeded(tried: [CandidateOutcome]) {
+        guard !hasStartedStartupUpdateCheck, !isQuitting, selection.launchableSetup == nil else {
+            return
+        }
+        hasStartedStartupUpdateCheck = true
+        let discovered = DiscoveredCLI.classify(setup: nil, tried: tried)
+        updatesModel.check(
+            app: appIdentity,
+            eligible: { [weak self] in self?.operations.launchableSetup() },
+            discovered: { [weak self] in
+                guard let self else { return discovered }
+                return DiscoveredCLI.classify(setup: self.selection.launchableSetup, tried: self.selection.tried)
+            },
+            refresh: false,
+            inherited: ProcessInfo.processInfo.environment,
+            onComplete: { [weak self] report in
+                guard let self, !self.isQuitting, let report,
+                    self.selection.launchableSetup == nil
+                else { return }
+                if self.startupPromptPolicy.isPromptVisible,
+                    let current = self.cliSetupPromptWindow?.currentPrompt,
+                    let enriched = current.withAppUpdate(report)
+                {
+                    self.cliSetupPromptWindow?.show(enriched)
+                } else {
+                    self.startupPromptPolicy.updateDeferredPrompt { $0.withAppUpdate(report) }
+                }
+            })
+    }
+
+    private func currentDiscoveredCLI() -> DiscoveredCLI {
+        DiscoveredCLI.classify(setup: operations.launchableSetup(), tried: selection.tried)
     }
 
     private func updateDifferingOpenFoldersCount() {
@@ -1456,10 +1497,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         runUpdatesCheck(refresh: true)
     }
 
-    private func runUpdatesCheck(refresh: Bool, setup: RuntimeSetup? = nil) {
+    private func runUpdatesCheck(refresh: Bool) {
         updatesModel.check(
             app: appIdentity,
-            setup: setup ?? operations.launchableSetup(),
+            eligible: { [weak self] in self?.operations.launchableSetup() },
+            discovered: { [weak self] in self?.currentDiscoveredCLI() ?? .missing },
             refresh: refresh,
             inherited: ProcessInfo.processInfo.environment)
     }

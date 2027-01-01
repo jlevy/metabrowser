@@ -726,7 +726,7 @@ exit: 0
     "latest": null,
     "behind_app_minimum": true,
     "update_available": false,
-    "update_command": "uv tool install metabrowser@latest"
+    "update_command": "<text>"
   },
   "app": {
     "installed": "0.3.2",
@@ -770,7 +770,7 @@ exit: 0
     "latest": null,
     "behind_app_minimum": false,
     "update_available": false,
-    "update_command": "uv tool install metabrowser@latest"
+    "update_command": "<text>"
   },
   "app": {
     "installed": "0.3.2",

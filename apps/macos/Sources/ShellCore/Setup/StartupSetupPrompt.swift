@@ -272,6 +272,44 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
             releasesURL: nil,
             actionSections: shownSections)
     }
+
+    /// Enriches a local CLI setup prompt with a Priority 1 native macOS app update card
+    /// when a non-blocking manifest-only check discovers a newer Metabrowser.app.
+    /// Returns `nil` when `report` has no macOS app update.
+    public func withAppUpdate(_ report: UpdateReport) -> StartupSetupPrompt? {
+        guard situation != .welcome,
+            report.hasAppUpdate,
+            let appRec = report.recommendations.first(where: \.isAppUpdate)
+        else { return nil }
+        let appTargetURL = appRec.resolvedURL ?? report.app.resolvedWebsiteURL
+        let appSection = ActionSection(
+            id: appRec.id,
+            title: DoctorRun.display(appRec.title),
+            body: "\(DoctorRun.display(appRec.summary)) \(DoctorRun.display(appRec.action))",
+            buttonTitle: "Open metabrowser.dev",
+            target: .openWebsite(appTargetURL))
+        let cliBody = detailText.map { "\(leadText) \($0)" } ?? leadText
+        let cliSection = ActionSection(
+            id: "cli_setup",
+            title: headline,
+            body: cliBody,
+            buttonTitle: primaryActionLabel,
+            target: .openCLISetup)
+        return StartupSetupPrompt(
+            situation: situation,
+            windowTitle: "Metabrowser Updates",
+            headline: "Updates are available",
+            leadText: "Update Metabrowser first, then finish setting up the metab CLI.",
+            detailText: nil,
+            primaryActionLabel: appSection.buttonTitle,
+            secondaryActionLabel: "Not Now",
+            primaryTarget: appSection.target,
+            setupGuideURL: setupGuideURL,
+            docsURL: docsURL,
+            websiteURL: websiteURL,
+            releasesURL: releasesURL,
+            actionSections: [appSection, cliSection])
+    }
 }
 
 /// Pure state machine governing when the startup CLI setup / Welcome prompt opens, defers
@@ -348,6 +386,14 @@ public nonisolated struct StartupPromptPolicy: Equatable, Sendable {
         }
         isPromptVisible = true
         return .showPrompt(prompt)
+    }
+
+    /// Enriches a deferred prompt waiting behind `LaunchLocationNotice` without changing
+    /// presentation timing.
+    public mutating func updateDeferredPrompt(_ transform: (StartupSetupPrompt) -> StartupSetupPrompt?) {
+        if let deferred = deferredPrompt, let updated = transform(deferred) {
+            deferredPrompt = updated
+        }
     }
 
     public mutating func settingsWillOpen() -> Action {

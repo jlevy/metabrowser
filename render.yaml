@@ -23,7 +23,7 @@ services:
       paths:
         - render.yaml
         - website/**
-        - apps/macos/PUBLISHED_VERSION
+        - apps/macos/PUBLISHED_RELEASE.json
         - README.md
         - docs/**
         - images/**

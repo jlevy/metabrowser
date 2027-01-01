@@ -13,7 +13,7 @@ import yaml
 
 from metabrowser.kpress_adapter import render_kpress_view
 from website import build, fetch_media, film
-from website.manuals import MANUALS, REPO, published_macos_version
+from website.manuals import MANUALS, REPO, published_macos_release, published_macos_version
 
 
 class Page(HTMLParser):
@@ -469,17 +469,17 @@ def test_performance_seo_and_metadata_invariants(tmp_path: Path) -> None:
     releases_path = output / "releases.json"
     assert releases_path.is_file()
     releases = json.loads(releases_path.read_text(encoding="utf-8"))
-    published = published_macos_version()
-    expected_min_cli = build.macos_minimum_cli()
+    published_release = published_macos_release()
     assert releases == {
         "schema_version": 1,
         "macos": {
-            "latest": published,
-            "minimum_cli": expected_min_cli,
+            "latest": published_release.version,
+            "minimum_cli": published_release.minimum_cli,
             "download_url": (
-                f"{REPO}/releases/download/macos-v{published}/Metabrowser-{published}-arm64.dmg"
+                f"{REPO}/releases/download/macos-v{published_release.version}/"
+                f"Metabrowser-{published_release.version}-arm64.dmg"
             ),
-            "release_url": f"{REPO}/releases/tag/macos-v{published}",
+            "release_url": f"{REPO}/releases/tag/macos-v{published_release.version}",
         },
         "website_url": "https://metabrowser.dev",
         "docs_url": "https://metabrowser.dev/docs/",
@@ -611,7 +611,7 @@ def test_root_render_blueprint_declares_static_headers_domains_and_zero_secrets(
     assert service["runtime"] == "static"
     assert service["staticPublishPath"] == "./website/dist"
     assert service["domains"] == ["metabrowser.dev", "www.metabrowser.dev"]
-    assert "apps/macos/PUBLISHED_VERSION" in service["buildFilter"]["paths"]
+    assert "apps/macos/PUBLISHED_RELEASE.json" in service["buildFilter"]["paths"]
     env_keys = {entry["key"] for entry in service["envVars"]}
     assert env_keys == {"SKIP_INSTALL_DEPS", "UV_PYTHON_DOWNLOADS"}
     headers = {(h["path"], h["name"]): h["value"] for h in service["headers"]}
@@ -661,3 +661,34 @@ def test_render_asset_cache_prunes_stale_assets_and_preserves_recent_ones(
     assert (out / "assets" / recent.name).is_file()
     # Preserving mtime keeps untouched recent assets aging toward the 30-day window.
     assert abs(recent.stat().st_mtime - recent_mtime) < 2.0
+
+
+def test_releases_manifest_follows_promoted_record_not_dev_swift_minimum(tmp_path: Path) -> None:
+    """A development bump in MetabVersion.swift must not change published releases.json;
+    promoting apps/macos/PUBLISHED_RELEASE.json advances version and minimum_cli together.
+    """
+    macos_dir = tmp_path / "apps/macos"
+    swift_dir = macos_dir / "Sources/ShellCore/Setup"
+    swift_dir.mkdir(parents=True)
+    record_path = macos_dir / "PUBLISHED_RELEASE.json"
+    record_path.write_text('{"version": "0.3.2", "minimum_cli": "0.21.0"}\n', encoding="utf-8")
+    (swift_dir / "MetabVersion.swift").write_text(
+        "public static let minimumRelease = [0, 99, 0]\n", encoding="utf-8"
+    )
+
+    before = build.releases_manifest(tmp_path)
+    assert before["macos"] == {
+        "latest": "0.3.2",
+        "minimum_cli": "0.21.0",
+        "download_url": f"{REPO}/releases/download/macos-v0.3.2/Metabrowser-0.3.2-arm64.dmg",
+        "release_url": f"{REPO}/releases/tag/macos-v0.3.2",
+    }
+
+    record_path.write_text('{"version": "0.3.3", "minimum_cli": "0.22.0"}\n', encoding="utf-8")
+    after = build.releases_manifest(tmp_path)
+    assert after["macos"] == {
+        "latest": "0.3.3",
+        "minimum_cli": "0.22.0",
+        "download_url": f"{REPO}/releases/download/macos-v0.3.3/Metabrowser-0.3.3-arm64.dmg",
+        "release_url": f"{REPO}/releases/tag/macos-v0.3.3",
+    }

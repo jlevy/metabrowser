@@ -3,7 +3,11 @@ import ShellCore
 import SwiftUI
 
 /// Observable state for Settings > Updates and cached update banners in Settings > CLI Setup.
+/// Shares `CheckSetupModel`'s runtime eligibility and invalidation contract: eligibility is
+/// checked synchronously on withholding, immediately before spawning `metab updates`, and
+/// again before publishing a result.
 @Observable final class UpdatesModel {
+    var setup: RuntimeSetup?
     var isChecking = false
     var report: UpdateReport?
     var errorMessage: String?
@@ -12,20 +16,40 @@ import SwiftUI
     private var task: Task<Void, Never>?
     private var generation = 0
 
+    /// Runtime withholding invalidates any pending or cached CLI-backed update report
+    /// synchronously whenever the eligible runtime changes or disappears.
+    func withholdUnless(_ eligible: RuntimeSetup?) {
+        guard setup != eligible else { return }
+        invalidate(setup: eligible)
+    }
+
     /// Cancels any in-flight check and clears stale update status (for example, when the
     /// active `metab` runtime is upgraded, switched, or lost).
-    func invalidate() {
+    func invalidate(setup: RuntimeSetup? = nil) {
         generation += 1
         task?.cancel()
         task = nil
         isChecking = false
         report = nil
         errorMessage = nil
+        self.setup = setup
+    }
+
+    /// Cancels any active update check and returns its running task so app termination can
+    /// await subprocess teardown before exiting.
+    func cancelAndDrainTask() -> Task<Void, Never>? {
+        generation += 1
+        let active = task
+        active?.cancel()
+        task = nil
+        isChecking = false
+        return active
     }
 
     func check(
         app: AppIdentity,
-        setup: RuntimeSetup?,
+        eligible: @escaping () -> RuntimeSetup?,
+        discovered: @escaping () -> DiscoveredCLI = { .missing },
         refresh: Bool,
         inherited: [String: String] = ProcessInfo.processInfo.environment,
         execute: @escaping (LaunchSpec, Duration) async -> CommandResult = CommandRunner.live,
@@ -34,15 +58,27 @@ import SwiftUI
         },
         onComplete: ((UpdateReport?) -> Void)? = nil
     ) {
+        let initialSetup = eligible()
+        if self.setup != initialSetup {
+            invalidate(setup: initialSetup)
+        }
         if isChecking && !refresh { return }
         generation += 1
         let current = generation
         task?.cancel()
+        self.setup = initialSetup
         isChecking = true
         errorMessage = nil
 
         task = Task { [weak self] in
-            guard let self else { return }
+            guard let self, !Task.isCancelled, self.generation == current else { return }
+            let before = eligible()
+            guard before == initialSetup else {
+                self.invalidate(setup: before)
+                return
+            }
+            guard !Task.isCancelled, self.generation == current else { return }
+
             let offline = ["1", "true", "yes", "on"].contains(
                 inherited[ChildEnvironment.offlineVariable]?
                     .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "")
@@ -50,14 +86,20 @@ import SwiftUI
             let resolvedReport: UpdateReport?
             var resolvedError: String?
 
-            if let setup {
+            if let activeSetup = before {
                 let spec = UpdateCheck.spec(
-                    setup: setup,
+                    setup: activeSetup,
                     appVersion: app.version,
                     appMinimumCLI: MetabRequirement.minimum,
                     refresh: refresh,
                     inherited: inherited)
                 let result = await execute(spec, UpdateCheck.timeout)
+                guard !Task.isCancelled, self.generation == current else { return }
+                let after = eligible()
+                guard after == activeSetup else {
+                    self.invalidate(setup: after)
+                    return
+                }
                 guard !Task.isCancelled, self.generation == current else { return }
                 switch UpdateCheck.answer(result) {
                 case .report(let decoded):
@@ -69,19 +111,32 @@ import SwiftUI
                     resolvedError = reason
                     let manifest = offline ? nil : await fetchManifest(inherited)
                     guard !Task.isCancelled, self.generation == current else { return }
+                    let afterFallback = eligible()
+                    guard afterFallback == activeSetup else {
+                        self.invalidate(setup: afterFallback)
+                        return
+                    }
+                    guard !Task.isCancelled, self.generation == current else { return }
                     resolvedReport = UpdateReport.localFallback(
                         appVersion: app.version,
-                        installedCLI: setup.runtime.version,
+                        discoveredCLI: .runnable(version: activeSetup.runtime.version),
                         appMinimumCLI: MetabRequirement.minimum,
                         manifest: manifest,
                         isOffline: offline)
                 }
             } else {
+                let currentDiscovered = discovered()
                 let manifest = offline ? nil : await fetchManifest(inherited)
+                guard !Task.isCancelled, self.generation == current else { return }
+                let after = eligible()
+                guard after == nil else {
+                    self.invalidate(setup: after)
+                    return
+                }
                 guard !Task.isCancelled, self.generation == current else { return }
                 resolvedReport = UpdateReport.localFallback(
                     appVersion: app.version,
-                    installedCLI: nil,
+                    discoveredCLI: currentDiscovered,
                     appMinimumCLI: MetabRequirement.minimum,
                     manifest: manifest,
                     isOffline: offline)
@@ -177,9 +232,10 @@ struct UpdatesView: View {
 
     private var statusSection: some View {
         let report = model.report
+        let discovered = DiscoveredCLI.classify(setup: runtime.setup, tried: runtime.tried)
         let appInstalled = report?.app.installed ?? app.version ?? app.aboutApplicationVersion
         let appLatest = report?.app.latest
-        let cliInstalled = report?.cli.installed ?? runtime.setup?.runtime.version
+        let cliInstalled = report?.cli.installed ?? discovered.discoveredVersion
         let cliMinimum = report?.cli.appMinimum ?? MetabRequirement.minimum
         let cliLatest = report?.cli.latest
 
@@ -199,11 +255,15 @@ struct UpdatesView: View {
                 Text("metab CLI")
                     .font(SettingsTypography.body).bold()
                 HStack(spacing: 8) {
-                    Text(cliStatusLine(installed: cliInstalled, minimum: cliMinimum, latest: cliLatest))
+                    Text(cliStatusLine(
+                        discovered: discovered,
+                        installed: cliInstalled,
+                        minimum: cliMinimum,
+                        latest: cliLatest))
                         .font(SettingsTypography.body)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    cliBadge(installed: cliInstalled, report: report)
+                    cliBadge(discovered: discovered, installed: cliInstalled, report: report)
                 }
             }
         }
@@ -219,14 +279,35 @@ struct UpdatesView: View {
         return installed
     }
 
-    private func cliStatusLine(installed: String?, minimum: String, latest: String?) -> String {
+    private func cliStatusLine(
+        discovered: DiscoveredCLI,
+        installed: String?,
+        minimum: String,
+        latest: String?
+    ) -> String {
         var parts: [String] = []
-        if let installed {
-            parts.append("metab \(installed)")
-        } else {
-            parts.append("not installed")
+        switch discovered {
+        case .tooOld(let version, _, _):
+            parts.append("metab \(version) (below required \(minimum))")
+        case .untrusted:
+            parts.append("skipped untrusted copy")
+            parts.append("app requires \(minimum)+")
+        case .unusable:
+            parts.append("installed copy could not be verified")
+            parts.append("app requires \(minimum)+")
+        case .runnable:
+            if let installed {
+                parts.append("metab \(installed)")
+            }
+            parts.append("app recommends \(minimum)+")
+        case .missing:
+            if let installed {
+                parts.append("metab \(installed)")
+            } else {
+                parts.append("not installed")
+            }
+            parts.append("app recommends \(minimum)+")
         }
-        parts.append("app recommends \(minimum)+")
         if let latest {
             parts.append("latest \(latest)")
         }
@@ -254,22 +335,43 @@ struct UpdatesView: View {
         }
     }
 
-    @ViewBuilder private func cliBadge(installed: String?, report: UpdateReport?) -> some View {
-        if installed == nil {
-            statusBadge("Not installed", symbol: "exclamationmark.triangle.fill", color: .orange)
-        } else if let report {
-            if report.cli.behindAppMinimum {
-                statusBadge("Update required", symbol: "exclamationmark.triangle.fill", color: .orange)
-            } else if report.cli.updateAvailable {
-                statusBadge("Update available", symbol: "arrow.down.circle.fill", color: .orange)
-            } else if report.remoteStatus == "ok"
-                || report.remoteStatus == "cached"
-                || (report.remoteStatus == "partial" && report.cli.latest != nil)
-            {
-                statusBadge("Up to date", symbol: "checkmark.circle.fill", color: .green)
-            } else {
-                statusBadge("Compatible", symbol: "checkmark.circle.fill", color: .green)
+    @ViewBuilder private func cliBadge(
+        discovered: DiscoveredCLI,
+        installed: String?,
+        report: UpdateReport?
+    ) -> some View {
+        switch discovered {
+        case .tooOld:
+            statusBadge("Update required", symbol: "exclamationmark.triangle.fill", color: .orange)
+        case .untrusted:
+            statusBadge("Needs confirmation", symbol: "exclamationmark.triangle.fill", color: .orange)
+        case .unusable:
+            statusBadge("Needs attention", symbol: "exclamationmark.triangle.fill", color: .orange)
+        case .missing:
+            if installed == nil {
+                statusBadge("Not installed", symbol: "exclamationmark.triangle.fill", color: .orange)
+            } else if let report {
+                runnableCLIBadge(report: report)
             }
+        case .runnable:
+            if let report {
+                runnableCLIBadge(report: report)
+            }
+        }
+    }
+
+    @ViewBuilder private func runnableCLIBadge(report: UpdateReport) -> some View {
+        if report.cli.behindAppMinimum {
+            statusBadge("Update required", symbol: "exclamationmark.triangle.fill", color: .orange)
+        } else if report.cli.updateAvailable {
+            statusBadge("Update available", symbol: "arrow.down.circle.fill", color: .orange)
+        } else if report.remoteStatus == "ok"
+            || report.remoteStatus == "cached"
+            || (report.remoteStatus == "partial" && report.cli.latest != nil)
+        {
+            statusBadge("Up to date", symbol: "checkmark.circle.fill", color: .green)
+        } else {
+            statusBadge("Compatible", symbol: "checkmark.circle.fill", color: .green)
         }
     }
 

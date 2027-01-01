@@ -35,7 +35,7 @@ $ metab updates --offline --app-version 0.3.2 --app-min-cli 99.0.0 --json
     "latest": null,
     "behind_app_minimum": true,
     "update_available": false,
-    "update_command": "uv tool install metabrowser@latest"
+    "update_command": "git pull && make install"
   },
   "app": {
     "installed": "0.3.2",
@@ -55,8 +55,8 @@ $ metab updates --offline --app-version 0.3.2 --app-min-cli 99.0.0 --json
       "severity": "required",
       "title": "Update metab to 99.0.0 or later",
       "summary": "metab [METAB_RELEASE] is older than 99.0.0, recommended by this Metabrowser app.",
-      "action": "Update metab in your terminal or open Settings > CLI Setup.",
-      "command": "uv tool install metabrowser@latest",
+      "action": "Update this source checkout in your terminal or open Settings > CLI Setup.",
+      "command": "git pull && make install",
       "url": "https://metabrowser.dev/docs/installation.html"
     }
   ],
