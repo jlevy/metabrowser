@@ -2061,11 +2061,13 @@ the control does, not from where the answer comes from:
   sentence; a [text action](#control-families) in a line of chrome among links, as a
   pull request’s Retry or Fetch ends its status line; and an
   [icon button](#every-icon-only-control-is-the-same-control) in the navigation’s
-  header, where the navigation’s Refresh stands immediately to the left of the **Cloud
-  Status** control (`#nav-network-btn`) at the right edge of the header (while the
-  Metabrowser menu’s gear stands beside Info on the left), as a circular arrow named
-  Refresh. The server writes it into the page, glyph and all, so nothing in the header
-  appears or moves after the first paint.
+  header, where the right-aligned icon trio places Info (`#root-details`), Refresh
+  (`#nav-refresh`), and the Metabrowser menu gear (`#settings-control`) in that order at
+  the right edge of the header (while the **Cloud Status** meter and cloud
+  `#nav-network-btn` sit immediately to the right of the root name), with Refresh drawn
+  as a circular arrow named Refresh.
+  The server writes it into the page, glyph and all, so nothing in the header appears or
+  moves after the first paint.
   While a refresh is running, the button stays in place with `aria-disabled` and a
   spinner in the glyph’s slot.
   A quick press shows the spinner briefly, including when the data was already fresh.
@@ -2973,11 +2975,11 @@ navigation’s text size and spacing, keeps pull request counts, freshness, and 
 place, announces state changes politely, and restores focus cleanly when its action
 retires. Content advisories keep the bordered notice beside the affected text or object.
 
-**Cloud Status control and popover.** The shell header groups the root Home link, Info
-(`#root-details`), and the Metabrowser menu gear (`#settings-control`) tightly on the
-left, and right-aligns `#nav-refresh` immediately left of `#nav-network-btn`
-(`static/health-status.js`, loaded on demand in `shell-tools`) at the right edge of the
-narrow navigation column.
+**Cloud Status control and popover.** The shell header places `#nav-network-btn`
+(`static/health-status.js`, loaded on demand in `shell-tools`) immediately to the right
+of the root Home link, and right-aligns Info (`#root-details`), Refresh
+(`#nav-refresh`), and the Metabrowser menu gear (`#settings-control`) in that order at
+the right edge of the navigation column.
 Inside `#nav-network-btn`, a calm MenuMeters-style completed-history thumbnail
 (`HEADER_BAR_COUNT` stacked micro-bars with no live slot or pulsing chrome, fading each
 newly completed bar in whole at rollover, `static/health-status.js`) sits immediately to

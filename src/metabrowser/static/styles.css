@@ -2247,19 +2247,17 @@ body.standalone-page {
   height: 100%;
 }
 /* Tight 2 px spacing (`8 px` header gap minus `6 px`) within each nav header
-   control pair — `[name] [i] [gear]` on the left and `[refresh] [cloud status]`
+   control group — `[name] [meter+cloud]` on the left and `[i] [refresh] [gear]`
    pushed right — so narrow navigation columns keep room for the root title while
    visually separating the two groups by at least the header's 8 px gap. */
-.app-header > .root-details + .settings-toggle {
-  margin-left: -6px;
-}
-.app-header > .nav-refresh {
-  margin-left: auto;
-}
 .app-header > .nav-network-btn {
+  margin-inline-start: -1px;
+}
+.app-header > .root-details {
   margin-left: auto;
 }
-.app-header > .nav-refresh + .nav-network-btn {
+.app-header > .root-details + .nav-refresh,
+.app-header > .nav-refresh + .settings-toggle {
   margin-left: -6px;
 }
 .nav-refresh:not([data-refreshing]) > .nav-refresh-spinner,
@@ -2297,11 +2295,10 @@ body.standalone-page {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The root details menu sits beside Home (2 px from its hover border box) and
-   uses the shared menu rows. */
+/* The root details menu sits at the start of the right-aligned icon trio
+   (`[i] [refresh] [gear]`) and uses the shared menu rows. */
 .root-details {
   display: flex;
-  margin-inline-start: -1px;
   flex: none;
   color: var(--text);
   font-weight: var(--weight-normal);
@@ -2311,7 +2308,7 @@ body.standalone-page {
 /* Below 205 px (down to .tree-pane's 180 px minimum), tighten header inline
    padding, inter-group gap, and Home's inline pad so #header-home keeps room
    for its 14 px source-kind mark without clipping it or overlapping
-   #root-details. At >= 205 px the standard 12 px column inset holds. */
+   #nav-network-btn. At >= 205 px the standard column inset holds. */
 @container tab-host (width < 205px) {
   .app-header {
     padding-inline: 6px;
@@ -2322,11 +2319,11 @@ body.standalone-page {
     margin-inline: calc(-3px - var(--chrome-hover-border-width));
     gap: 4px;
   }
-  .app-header > .root-details {
+  .app-header > .nav-network-btn {
     margin-inline-start: 2px;
   }
-  .app-header > .root-details + .settings-toggle,
-  .app-header > .nav-refresh + .nav-network-btn {
+  .app-header > .root-details + .nav-refresh,
+  .app-header > .nav-refresh + .settings-toggle {
     margin-left: -2px;
   }
 }
@@ -11079,10 +11076,10 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 
 .nav-network-btn {
   width: auto;
-  /* Reserve the mounted width (2 px border + 8 px padding + 35 px 12-bar header meter +
+  /* Reserve the mounted width (2 px border + 8 px padding + 23 px 8-bar header meter +
      2 px gap + sculpted status cloud icon) so lazy health-status.js mounting never shifts
      the header icons horizontally. */
-  min-width: calc(var(--icon-glyph) + 47px);
+  min-width: calc(var(--icon-glyph) + 35px);
   padding: 0 4px;
   gap: 2px;
   flex: none;
@@ -11190,7 +11187,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   box-sizing: border-box;
 }
 .nav-network-meter > .nav-network-tape-viewport {
-  width: 35px;
+  width: 23px;
   flex: none;
   padding-block: 1px;
 }
@@ -11216,7 +11213,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   transform: translate3d(0px, 0, 0);
 }
 .nav-network-meter .nav-network-tape {
-  width: 35px;
+  width: 23px;
   gap: 1px;
 }
 .network-status-meter-wide .nav-network-tape {
