@@ -471,13 +471,15 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
         {"mode": "idle", "count": 0},
     ]
 
-    # Popover header pairs fixed-width status badge + Work offline on left and active/idle badge
-    # on upper right, with the unified interactive category chooser directly above the chart.
+    # Popover header pairs fixed-width status badge + Work offline + Refresh on left and
+    # active/idle badge on upper right, with the unified interactive category chooser
+    # directly above the chart.
     assert step["headerGrouping"] == {
         "headerTopChildren": ["network-status-status-group", "network-status-inflight"],
         "statusGroupChildren": [
             "file-header-badge-slot network-status-badge-slot",
             "network-status-offline-host",
+            "btn nav-refresh network-status-refresh-btn",
         ],
     }
     assert [t["id"] for t in step["tabLabels"]] == [

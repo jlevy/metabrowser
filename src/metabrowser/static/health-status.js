@@ -21,6 +21,13 @@
   const CONNECTIVITY_ROUTE = "/api/source/connectivity";
   const GH_REQUESTS_ROUTE = "/api/plugin/github/gh-requests";
 
+  // Refresh glyph inside `#network-status-panel` (beside Work offline): Lucide `rotate-cw`
+  const REFRESH_ICON =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+    'stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/>' +
+    '<path d="M21 3v5h-5"/></svg>';
+
   // Centralized activity-meter timing and fixed-brick settings so bucket quantization,
   // live speed window, rolling totals window, and additive brick capacities stay in one
   // place. Track heights match CSS (`.nav-network-meter` 10 px track with 0 px slice gaps
@@ -3192,9 +3199,25 @@
     summaryEl.hidden = true;
 
     const offlineToggleHost = makeEl(doc, "span", "network-status-offline-host");
+    const refreshIconWrap = makeEl(doc, "span", "nav-refresh-icon");
+    refreshIconWrap.setAttribute("aria-hidden", "true");
+    refreshIconWrap.innerHTML = `${REFRESH_ICON}<span class="spinner spinner-sm nav-refresh-spinner" aria-hidden="true"></span>`;
+    const refreshBtn = /** @type {HTMLButtonElement} */ (
+      makeEl(doc, "button", "btn nav-refresh network-status-refresh-btn", [
+        refreshIconWrap,
+        makeEl(doc, "span", "nav-refresh-label", ["Refresh"]),
+      ])
+    );
+    refreshBtn.type = "button";
+    if (!isolatedInstance) {
+      refreshBtn.id = "nav-refresh";
+    }
+    refreshBtn.setAttribute("aria-label", "Refresh");
+    refreshBtn.dataset.tipText = "Refresh";
     const statusGroup = makeEl(doc, "div", "network-status-status-group", [
       badgeSlot,
       offlineToggleHost,
+      refreshBtn,
     ]);
     const inflightChip = makeEl(doc, "span", "network-status-inflight", ["Idle"]);
     inflightChip.dataset.active = "false";
@@ -3354,6 +3377,13 @@
 
     panel.append(header, tabNav, body, footer);
     doc.body?.append(panel);
+    if (!isolatedInstance && typeof doc.dispatchEvent === "function") {
+      try {
+        doc.dispatchEvent(new CustomEvent("metabrowser:nav-refresh-mounted"));
+      } catch {
+        // Minimal test DOMs without CustomEvent do not need the shell-keymap hook.
+      }
+    }
 
     /** @type {PopoverTab} */
     let activeTab = "timeline";

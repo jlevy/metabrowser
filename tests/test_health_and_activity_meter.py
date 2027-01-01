@@ -1331,14 +1331,16 @@ def test_ssr_header_nav_network_button_and_shell_tools_bundle(tmp_path: Path) ->
         html = client.get("/view/").text
 
     # Exact ordering inside .app-header:
-    #   Left group:  #header-home -> #nav-network-btn
-    #   Right group: #root-details -> #nav-refresh -> #settings-control
+    #   Left group:  #header-home -> #root-details
+    #   Right group: #nav-network-btn -> #settings-control
+    # Refresh (`#nav-refresh`) lives inside `#network-status-panel` (mounted by
+    # health-status.js immediately right of Work offline), not in `.app-header`.
     idx_home = html.index('id="header-home"')
-    idx_network = html.index('id="nav-network-btn"')
     idx_info = html.index('id="root-details"')
-    idx_refresh = html.index('id="nav-refresh"')
+    idx_network = html.index('id="nav-network-btn"')
     idx_settings = html.index('id="settings-control"')
-    assert idx_home < idx_network < idx_info < idx_refresh < idx_settings
+    assert idx_home < idx_info < idx_network < idx_settings
+    assert 'id="nav-refresh"' not in html
 
     # Exact SSR attributes, meter on the left + sculpted CLOUD_SVG on the right, 8 meter spans
     btn_match = re.search(r'<button[^>]*id="nav-network-btn"[^>]*>.*?</button>', html, re.DOTALL)

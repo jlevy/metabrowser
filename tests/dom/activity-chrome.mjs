@@ -636,7 +636,7 @@ try {
     window.__actFeedImgBefore = document.querySelector(".mb-object-item img");
   })()`);
   const updatesCallsBefore = recordedUrls.filter((u) => u.includes("/api/updates")).length;
-  await press("1");
+  await d.evaluate(`document.getElementById("nav-refresh")?.click()`);
   await reach(
     "interact",
     `(() => {

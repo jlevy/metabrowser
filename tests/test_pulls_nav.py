@@ -105,18 +105,21 @@ def _toolbars(html: str) -> dict[str, bool]:
 
 
 def _assert_refresh_drawn(html: str) -> None:
-    """The navigation's one Refresh is in the page's header under every tab, glyph and all.
+    """Refresh lives in the Cloud Status popover (`#nav-network-btn`), wired via `shell-tools`.
 
-    It is shown and offered from the first paint, so nothing in the header appears or moves
-    after it, whichever tab is in front (server.py, `nav_refresh`).
+    The header shows `#nav-network-btn` from the first paint under every tab (never an
+    inline `#nav-refresh` button in `.app-header`), and `shell-tools` bundles
+    `health-status.js` immediately ahead of `refresh-plan.js`.
     """
 
-    refresh = re.search(r'(<button [^>]*id="nav-refresh"[^>]*>)(.*?)</button>', html, re.S)
-    assert refresh is not None
-    opening = refresh.group(1)
-    assert 'aria-label="Refresh"' in opening, opening
+    assert 'id="nav-refresh"' not in html
+    network = re.search(r'(<button [^>]*id="nav-network-btn"[^>]*>)(.*?)</button>', html, re.S)
+    assert network is not None
+    opening = network.group(1)
     assert not re.search(r"hidden|visibility|aria-disabled|disabled", opening), opening
-    assert refresh.group(2).lstrip().startswith("<svg"), refresh.group(2)
+    assert "<svg" in network.group(2), network.group(2)
+    tools = _shell_tools(html)
+    assert "/static/health-status.js" in tools and "/static/refresh-plan.js" in tools
 
 
 def _shell_tools(html: str) -> list[str]:
