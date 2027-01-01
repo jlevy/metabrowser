@@ -99,7 +99,7 @@ def fonts(output: Path) -> str:
     return css_text
 
 
-def build(output: Path, media: Path | None = None) -> None:
+def build(output: Path, media: Path | None = None, *, retain_previous: bool = False) -> None:
     """Publish only complete builds. Never delete a directory supplied on the CLI."""
     output.mkdir(parents=True, exist_ok=True)
     assets = output / "assets"
@@ -114,18 +114,19 @@ def build(output: Path, media: Path | None = None) -> None:
             target = output / path
             target.parent.mkdir(parents=True, exist_ok=True)
             (staged / path).replace(target)
-        current = {file.name for file in files if file.parent == Path("assets")}
-        # Prune only names this builder produced, never arbitrary user files.
-        for file in assets.iterdir():
-            if (
-                file.name not in current
-                and re.fullmatch(
-                    r"[a-z][a-z0-9-]*-[a-f0-9]{20}\.(css|js|png|jpg|svg|woff2|txt|webp|mp4)",
-                    file.name,
-                )
-                and file.is_file()
-            ):
-                file.unlink()
+        if not retain_previous:
+            current = {file.name for file in files if file.parent == Path("assets")}
+            # Prune only names this builder produced, never arbitrary user files.
+            for file in assets.iterdir():
+                if (
+                    file.name not in current
+                    and re.fullmatch(
+                        r"[a-z][a-z0-9-]*-[a-f0-9]{20}\.(css|js|png|jpg|svg|woff2|txt|webp|mp4)",
+                        file.name,
+                    )
+                    and file.is_file()
+                ):
+                    file.unlink()
 
 
 OG_WIDTH = 1200
@@ -879,5 +880,10 @@ if __name__ == "__main__":
         default=local_media if local_media.is_dir() else None,
         help="Directory of exported clips and stills",
     )
+    parser.add_argument(
+        "--retain-previous",
+        action="store_true",
+        help="Keep previously published hashed assets alongside the new build",
+    )
     args = parser.parse_args()
-    build(args.output, args.media)
+    build(args.output, args.media, retain_previous=args.retain_previous)
