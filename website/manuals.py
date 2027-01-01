@@ -51,9 +51,9 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "Features and Formats",
         (
             ("CLI Reference", "docs/cli.html"),
-            ("Files & Live Updates", "docs/files.html"),
+            ("Files and Live Updates", "docs/files.html"),
             ("Git History", "docs/history.html"),
-            ("Pull Requests & Stacks", "docs/pull-requests.html"),
+            ("Pull Requests and Stacks", "docs/pull-requests.html"),
             ("Agent Sessions", "docs/sessions.html"),
             ("Guided Reviews", "docs/guided-review.html"),
             ("Keyboard Shortcuts", "docs/keyboard.html"),

@@ -183,12 +183,6 @@
     });
   }
 
-  const macDialog = get("#mac-install-dialog", HTMLDialogElement);
-  const downloadLink = get("#download", HTMLAnchorElement);
-  const macTrigger = get("#mac-install-trigger", HTMLButtonElement);
-  /** @type {HTMLElement | null} */
-  let macDialogOpener = null;
-  wireBackdropClose(macDialog);
   for (const button of document.querySelectorAll("button[data-copy-command]")) {
     if (!(button instanceof HTMLButtonElement)) {
       continue;
@@ -257,7 +251,7 @@
     if (!video) {
       return;
     }
-    if (paused || !visible || document.hidden || dialog.open || macDialog.open) {
+    if (paused || !visible || document.hidden || dialog.open) {
       video.pause();
       return;
     }
@@ -272,31 +266,6 @@
       setPlayState(false);
     });
   }
-
-  /** @param {HTMLElement} opener */
-  function openMacDialog(opener) {
-    macDialogOpener = opener;
-    if (!macDialog.open) {
-      macDialog.showModal();
-      sync();
-    }
-  }
-
-  downloadLink.onclick = (event) => {
-    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
-      return;
-    }
-    openMacDialog(downloadLink);
-  };
-  macTrigger.onclick = () => {
-    openMacDialog(macTrigger);
-  };
-  macDialog.onclose = () => {
-    sync();
-    const opener = macDialogOpener;
-    macDialogOpener = null;
-    opener?.focus();
-  };
 
   /** @param {HTMLAnchorElement} active */
   function select(active) {

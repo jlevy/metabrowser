@@ -235,38 +235,15 @@ try {
       const macHeightBefore = macCard.getBoundingClientRect().height;
       const cliHeightBefore = cliCard.getBoundingClientRect().height;
       const downloadLink = document.getElementById("download");
-      const macTrigger = document.getElementById("mac-install-trigger");
-      const macDialog = document.getElementById("mac-install-dialog");
       const walkthroughDialog = document.getElementById("walkthrough-dialog");
+      const hasMacDialog = Boolean(document.getElementById("mac-install-dialog"));
       // Prevent external GitHub DMG download navigation during local browser checks while
-      // still exercising the real click handler on #download.
+      // confirming clicking #download causes zero card height change or layout shift.
       const preventNav = (e) => e.preventDefault();
       downloadLink.addEventListener("click", preventNav);
-      downloadLink.dispatchEvent(
-        new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }),
-      );
-      const modifierClickSkippedDialog = !macDialog.open;
       downloadLink.click();
       downloadLink.removeEventListener("click", preventNav);
       const macHeightAfter = macCard.getBoundingClientRect().height;
-      const dialogOpenedOnDownload = Boolean(macDialog?.open);
-      const macCloseBtn = macDialog.querySelector(".mb-dialog-close");
-      const macCloseDisplay = getComputedStyle(macCloseBtn).display;
-      const firstClosed = new Promise((resolve) =>
-        macDialog.addEventListener("close", resolve, { once: true }),
-      );
-      macCloseBtn.click();
-      const dialogClosedOnButton = !macDialog.open;
-      await firstClosed;
-      const focusRestoredToDownload = document.activeElement === downloadLink;
-      macTrigger.click();
-      const dialogOpenedOnTrigger = Boolean(macDialog?.open);
-      const secondClosed = new Promise((resolve) =>
-        macDialog.addEventListener("close", resolve, { once: true }),
-      );
-      macDialog.close();
-      await secondClosed;
-      const focusRestoredToTrigger = document.activeElement === macTrigger;
 
       await new Promise((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(resolve)),
@@ -297,7 +274,6 @@ try {
         pause: Boolean(document.querySelector("#play .mb-pause-icon svg")),
         screenshot: Boolean(document.querySelector("#screenshot svg")),
         tour: Boolean(document.querySelector("#tour svg")),
-        macClose: Boolean(document.querySelector("#mac-install-dialog .mb-dialog-close svg")),
         walkthroughClose: Boolean(
           document.querySelector("#walkthrough-dialog .mb-dialog-close svg"),
         ),
@@ -316,14 +292,8 @@ try {
         macHeightBefore,
         cliHeightBefore,
         macHeightAfter,
-        modifierClickSkippedDialog,
-        dialogOpenedOnDownload,
-        dialogClosedOnButton,
-        focusRestoredToDownload,
-        dialogOpenedOnTrigger,
-        focusRestoredToTrigger,
+        hasMacDialog,
         playDisplay,
-        macCloseDisplay,
         walkthroughCloseDisplay,
         nestedAnchors,
         featureCardCount: featureCards.length,
@@ -368,42 +338,13 @@ try {
       `${theme} .mb-start-mac and .mb-start-cli must stay equal height (${homeMetrics.macHeightBefore} vs ${homeMetrics.cliHeightBefore})`,
     );
     assert.equal(
-      homeMetrics.modifierClickSkippedDialog,
-      true,
-      `${theme} Cmd-clicking Download for Mac must not hijack with #mac-install-dialog`,
-    );
-    assert.equal(
-      homeMetrics.dialogOpenedOnDownload,
-      true,
-      `${theme} clicking Download for Mac must open #mac-install-dialog`,
-    );
-    assert.equal(
-      homeMetrics.dialogClosedOnButton,
-      true,
-      `${theme} clicking Close must close #mac-install-dialog`,
-    );
-    assert.equal(
-      homeMetrics.focusRestoredToDownload,
-      true,
-      `${theme} closing #mac-install-dialog must restore focus to #download`,
-    );
-    assert.equal(
-      homeMetrics.dialogOpenedOnTrigger,
-      true,
-      `${theme} clicking Install & update steps must open #mac-install-dialog`,
-    );
-    assert.equal(
-      homeMetrics.focusRestoredToTrigger,
-      true,
-      `${theme} closing #mac-install-dialog must restore focus to #mac-install-trigger`,
+      homeMetrics.hasMacDialog,
+      false,
+      `${theme} homepage must not render a mac-install-dialog popover`,
     );
     assert.ok(
       ["flex", "inline-flex"].includes(homeMetrics.playDisplay),
       `${theme} #play must render as flex/inline-flex (got ${homeMetrics.playDisplay})`,
-    );
-    assert.ok(
-      ["flex", "inline-flex"].includes(homeMetrics.macCloseDisplay),
-      `${theme} #mac-install-dialog Close button must render as flex/inline-flex (got ${homeMetrics.macCloseDisplay})`,
     );
     assert.ok(
       ["flex", "inline-flex"].includes(homeMetrics.walkthroughCloseDisplay),
@@ -433,7 +374,6 @@ try {
         pause: true,
         screenshot: true,
         tour: true,
-        macClose: true,
         walkthroughClose: true,
       },
       `${theme} every showcase and modal control must render its Lucide SVG icon`,

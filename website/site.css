@@ -1,6 +1,6 @@
 /* Metabrowser static site layout. Consumes tokens and primitives from styles.css. */
 
-/* ── Shared chrome & header ─────────────────────────────────── */
+/* ── Shared chrome and header ───────────────────────────────── */
 :root {
   --mb-site-max-width: 1440px;
 }
@@ -126,7 +126,7 @@ body.kpress-frame {
   display: none;
 }
 
-/* ── Shared page main & footer ──────────────────────────────── */
+/* ── Shared page main and footer ────────────────────────────── */
 .kpress-page-main {
   --kpress-measure: var(--doc-measure);
   flex: 1;
@@ -388,27 +388,6 @@ body.mb-home-body .kpress-site-footer {
   text-decoration: underline;
 }
 
-.mb-link-btn {
-  appearance: none;
-  border: 0;
-  background: none;
-  padding: 0;
-  margin: 0;
-  font: inherit;
-  color: var(--link);
-  cursor: pointer;
-}
-
-.mb-link-btn:hover {
-  text-decoration: underline;
-}
-
-.mb-link-btn:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-  border-radius: 2px;
-}
-
 :root .mb-command-bar code {
   white-space: nowrap;
   overflow-x: auto;
@@ -579,7 +558,7 @@ body.mb-home-body .kpress-site-footer {
   text-decoration: none;
 }
 
-/* ── Shared native <dialog> modals (walkthrough & Mac install) ── */
+/* ── Walkthrough native <dialog> modal ──────────────────────── */
 .mb-dialog {
   padding: 0;
   border: 1px solid var(--border);
@@ -618,57 +597,6 @@ body.mb-home-body .kpress-site-footer {
   width: 100%;
   display: block;
   max-height: 81vh;
-}
-
-.mb-mac-dialog {
-  width: min(92vw, 520px);
-  max-height: 90dvh;
-  overflow-y: auto;
-}
-
-.mb-dialog-body {
-  padding: 18px 20px 20px;
-  font-size: var(--document-body-font-size);
-  line-height: 1.55;
-  color: var(--text);
-}
-
-.mb-dialog-lead {
-  margin: 0 0 14px;
-}
-
-.mb-dialog-section {
-  padding-top: 12px;
-  margin-top: 12px;
-  border-top: 1px solid var(--border);
-}
-
-.mb-dialog-section h3 {
-  margin: 0 0 4px;
-  font-size: var(--document-body-font-size);
-  font-weight: var(--weight-bold);
-  color: var(--text);
-}
-
-.mb-dialog-body .mb-dialog-section p {
-  margin: 0;
-}
-
-.mb-dialog-foot {
-  margin: 16px 0 0;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-  font-size: var(--body-font-size);
-  color: var(--muted);
-}
-
-.mb-dialog-body a {
-  color: var(--link);
-  text-decoration: none;
-}
-
-.mb-dialog-body a:hover {
-  text-decoration: underline;
 }
 
 /* ── Structured below-the-fold sections ─────────────────────── */

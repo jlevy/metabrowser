@@ -795,28 +795,17 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     ):
         assert expected_href in features_html
 
-    # Fixed-height Mac download card: no .mac-guide, v{version} in meta, <dialog id="mac-install-dialog">.
+    # Fixed-height Mac download card: no .mac-guide, no modal popover, clean links without checksums or ampersands.
     published = published_macos_version()
     assert "mac-guide" not in home_html
+    assert "mac-install-dialog" not in home_html
+    assert "mac-install-trigger" not in home_html
+    assert "checksums" not in home_html.lower()
     assert f"Apple silicon · v{published}" in home_html
+    assert '<a href="docs/installation.html#the-macos-app">Installation guide</a>' in home_html
     assert (
-        'id="mac-install-trigger" class="mb-link-btn" aria-haspopup="dialog" aria-controls="mac-install-dialog"'
+        f'<a href="{build.REPO}/releases/tag/macos-v{published}" target="_blank" rel="noopener">Release notes</a>'
         in home_html
-    )
-    mac_dialog_match = re.search(
-        r'<dialog id="mac-install-dialog"[^>]*>(.*?)</dialog>',
-        home_html,
-        flags=re.DOTALL,
-    )
-    assert mac_dialog_match is not None
-    mac_dialog_html = mac_dialog_match.group(1)
-    assert '<h2 id="mac-install-dialog-title" class="mb-dialog-title">' in mac_dialog_html
-    assert "First time" in mac_dialog_html
-    assert "Updating an existing copy" in mac_dialog_html
-    assert "⌘Q" in mac_dialog_html
-    assert re.search(
-        r'<button[^>]*class="btn mb-dialog-close"[^>]*><svg aria-hidden="true" ',
-        mac_dialog_html,
     )
 
     # Walkthrough modal has a Lucide x Close button with aria-hidden="true".

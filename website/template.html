@@ -10,9 +10,8 @@
         <a id="download" class="btn mb-cta" href="$dmg">$download <span>Download for Mac</span></a>
       </div>
       <p class="mb-start-note">
-        <button type="button" id="mac-install-trigger" class="mb-link-btn" aria-haspopup="dialog" aria-controls="mac-install-dialog">Install &amp; update steps</button>
-        · <a href="docs/installation.html#the-macos-app">Installation Guide</a>
-        · <a href="$release_url" target="_blank" rel="noopener">Release notes &amp; checksums</a>
+        <a href="docs/installation.html#the-macos-app">Installation guide</a>
+        · <a href="$release_url" target="_blank" rel="noopener">Release notes</a>
       </p>
     </div>
     <div class="mb-card mb-start-cell mb-start-cli">
@@ -30,38 +29,6 @@
       </p>
     </div>
   </div>
-  <dialog id="mac-install-dialog" class="mb-dialog mb-mac-dialog" aria-labelledby="mac-install-dialog-title">
-    <form method="dialog" class="mb-dialog-head">
-      <h2 id="mac-install-dialog-title" class="mb-dialog-title">Install or update Metabrowser for Mac</h2>
-      <button type="submit" class="btn mb-dialog-close" autofocus aria-label="Close">$x <span>Close</span></button>
-    </form>
-    <div class="mb-dialog-body">
-      <p class="mb-dialog-lead">
-        Metabrowser <strong>v$version</strong> for Apple silicon (macOS $macos+).
-        If your download did not start, <a href="$dmg">download the disk image directly</a>.
-      </p>
-      <div class="mb-dialog-section">
-        <h3>First time</h3>
-        <p>
-          Drag <strong>Metabrowser.app</strong> to <strong>Applications</strong>, open it, and
-          follow the setup prompt to install <code>uv</code> and <code>metab</code> (both the app
-          and CLI discover each other automatically).
-        </p>
-      </div>
-      <div class="mb-dialog-section">
-        <h3>Updating an existing copy</h3>
-        <p>
-          Quit Metabrowser (<kbd class="kbd">⌘Q</kbd>) first, drag the new app to
-          <strong>Applications</strong> and choose <strong>Replace</strong>, then reopen.
-        </p>
-      </div>
-      <p class="mb-dialog-foot">
-        Need checksums or troubleshooting? See the
-        <a href="docs/installation.html#the-macos-app">Installation Guide</a> or
-        <a href="$release_url" target="_blank" rel="noopener">GitHub Release notes</a>.
-      </p>
-    </div>
-  </dialog>
 </section>
 
 $intro
