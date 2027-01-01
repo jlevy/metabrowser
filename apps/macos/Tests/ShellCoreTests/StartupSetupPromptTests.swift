@@ -11,19 +11,16 @@ import Testing
             CandidateOutcome(path: "/opt/homebrew/bin/metab", source: .homebrew, result: .missing),
         ]
         for tried in [[], missingCandidates] {
-            let prompt = StartupSetupPrompt(tried: tried, home: home, minimum: "0.19.0")
+            let prompt = StartupSetupPrompt(tried: tried, home: home, minimum: "0.21.0")
             #expect(prompt.situation == .missing)
             #expect(prompt.windowTitle == "Metabrowser CLI Setup")
-            #expect(prompt.headline == "Welcome!")
-            #expect(prompt.leadText.contains("setting up Metabrowser for the first time"))
-            #expect(prompt.leadText.contains("reconfigure your CLI"))
-            #expect(prompt.leadText.contains("Metabrowser requires the metab CLI to run"))
-            #expect(prompt.leadText.contains("Continue Setup to open Settings"))
-            #expect(!prompt.leadText.contains("uv tool install"), "welcome prompt delegates instructions to Settings")
+            #expect(prompt.headline == "Set up the metab CLI")
+            #expect(prompt.leadText == "Metabrowser needs the metab CLI to browse folders and GitHub repositories. Open CLI Setup to install it.")
+            #expect(!prompt.leadText.contains("uv tool install"), "prompt delegates instructions to Settings")
             #expect(prompt.detailText == nil)
-            #expect(prompt.primaryActionLabel == "Continue Setup")
-            #expect(prompt.secondaryActionLabel == "Cancel")
-            #expect(prompt.setupGuideURL == ProjectLinks.macosSetupGuide)
+            #expect(prompt.primaryActionLabel == "Open CLI Setup")
+            #expect(prompt.secondaryActionLabel == "Not Now")
+            #expect(prompt.setupGuideURL == ProjectLinks.installationGuide)
             #expect(prompt.releasesURL == nil)
         }
     }
@@ -35,57 +32,54 @@ import Testing
             CandidateOutcome(path: "/opt/homebrew/bin/metab", source: .homebrew, result: .tooOld(version: "0.11.0")),
             CandidateOutcome(path: "/usr/local/bin/metab", source: .homebrew, result: .rejected("could not run")),
         ]
-        let prompt = StartupSetupPrompt(tried: tried, home: home, minimum: "0.19.0")
+        let prompt = StartupSetupPrompt(tried: tried, home: home, minimum: "0.21.0")
         #expect(prompt.situation == .outdated(foundVersion: "0.12.0", path: "~/bin/metab", shortfall: nil))
-        #expect(prompt.headline == "Welcome!")
-        #expect(prompt.leadText.contains("0.12.0"))
-        #expect(prompt.leadText.contains("0.19.0"))
-        #expect(prompt.leadText.contains("Continue Setup to open Settings"))
+        #expect(prompt.headline == "Update metab to 0.21.0 or later")
+        #expect(prompt.leadText == "Metabrowser found metab 0.12.0, which is older than the 0.21.0 required by this app. Open CLI Setup for the update command.")
         #expect(prompt.detailText == "Found at ~/bin/metab.")
         #expect(prompt.releasesURL == nil)
     }
 
-    @Test func outdatedSituationSurfacesFlagShortfallForPreRedesignDevBuild() throws {
+    @Test func outdatedSituationSurfacesIncompatibleDevBuildCopyWithoutFlagJargon() throws {
         let devVersion = "\(MetabRequirement.minimum).dev12"
         let expectedShortfall = try #require(MetabRequirement.flagShortfall(devVersion))
+        #expect(expectedShortfall == "incompatible development build")
         let tried = [
             CandidateOutcome(path: "\(home)/.local/bin/metab", source: .localBin, result: .tooOld(version: devVersion)),
         ]
         let prompt = StartupSetupPrompt(tried: tried, home: home)
         #expect(prompt.situation
             == .outdated(foundVersion: devVersion, path: "~/.local/bin/metab", shortfall: expectedShortfall))
-        #expect(prompt.leadText.contains(devVersion))
-        #expect(prompt.leadText.contains(expectedShortfall))
-        #expect(prompt.leadText.contains("Continue Setup to open Settings"))
+        #expect(prompt.headline == "Update metab to \(MetabRequirement.minimum) or later")
+        #expect(prompt.leadText.contains("earlier development build of metab \(MetabRequirement.minimum)"))
+        #expect(!prompt.leadText.contains("--color"))
         #expect(prompt.releasesURL == nil)
     }
 
-    @Test func untrustedCandidateProducesUnavailableWithoutAppUpdateHint() {
+    @Test func untrustedCandidateProducesUntrustedSituationWithoutAppUpdateHint() {
         let reason = "/opt/homebrew/bin is writable by its group"
         let tried = [
             CandidateOutcome(path: "\(home)/.local/bin/metab", source: .localBin, result: .missing),
             CandidateOutcome(path: "/opt/homebrew/bin/metab", source: .homebrew, result: .untrusted(reason)),
         ]
-        let prompt = StartupSetupPrompt(tried: tried, home: home, minimum: "0.19.0")
-        #expect(prompt.situation == .unavailable(
-            summary: "Automatic discovery skipped /opt/homebrew/bin/metab: \(reason).",
-            suggestAppUpdate: false))
-        #expect(prompt.headline == "Welcome!")
-        #expect(prompt.leadText.contains("Continue Setup to open Settings"))
+        let prompt = StartupSetupPrompt(tried: tried, home: home, minimum: "0.21.0")
+        #expect(prompt.situation == .untrusted(
+            summary: "Automatic discovery skipped /opt/homebrew/bin/metab: \(reason)."))
+        #expect(prompt.headline == "Confirm your metab location")
+        #expect(prompt.leadText.contains("Choose metab…"))
         #expect(prompt.detailText == "Automatic discovery skipped /opt/homebrew/bin/metab: \(reason).")
         #expect(prompt.releasesURL == nil)
     }
 
-    @Test func rejectedCandidateSuggestsAppUpdateAndLinksGitHubReleases() {
+    @Test func rejectedCandidateProducesUnavailableAndLinksGitHubReleases() {
         let untrustedFirst = [
             CandidateOutcome(path: "/opt/homebrew/bin/metab", source: .homebrew, result: .untrusted("group writable")),
             CandidateOutcome(path: "\(home)/.local/bin/metab", source: .localBin, result: .rejected("unexpected output")),
         ]
-        let prompt = StartupSetupPrompt(tried: untrustedFirst, home: home, minimum: "0.19.0")
+        let prompt = StartupSetupPrompt(tried: untrustedFirst, home: home, minimum: "0.21.0")
         #expect(prompt.situation == .unavailable(
-            summary: "~/.local/bin/metab could not be used: unexpected output.",
-            suggestAppUpdate: true))
-        #expect(prompt.headline == "Welcome!")
+            summary: "~/.local/bin/metab could not be used: unexpected output."))
+        #expect(prompt.headline == "Could not verify metab")
         #expect(prompt.leadText.contains("GitHub Releases"))
         #expect(prompt.detailText == "~/.local/bin/metab could not be used: unexpected output.")
         #expect(prompt.releasesURL == ProjectLinks.releases)

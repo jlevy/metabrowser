@@ -147,6 +147,8 @@ _PROBE_VALUES: Final = {
     "limit": "100",
     "after": "",
     "path": "README.md",
+    "app_version": "0.3.2",
+    "app_min_cli": "0.21.0",
 }
 
 

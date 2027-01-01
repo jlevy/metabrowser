@@ -2,16 +2,16 @@ import AppKit
 import ShellCore
 import SwiftUI
 
-/// Non-modal startup window shown when automatic discovery finds no usable `metab` CLI.
+/// Non-modal startup window shown when automatic discovery finds no usable `metab` CLI,
+/// on first launch of a new app version, or when prioritized update actions are needed.
 ///
-/// Explains what is missing or incompatible and directs the user to click Continue to
-/// follow the step-by-step instructions in Settings → CLI Setup, without repeating those
-/// instructions here. Never runs a modal loop, so `SetupWatch`, external link clicks, and
-/// signal-driven quit remain responsive.
+/// Never runs a modal loop, so `SetupWatch`, external link clicks, and signal-driven quit
+/// remain responsive.
 final class CLISetupPromptWindowController: NSWindowController, NSWindowDelegate {
-    static let contentWidth: CGFloat = 500
+    static let contentWidth: CGFloat = 520
 
     var onContinue: () -> Void = {}
+    var onAction: ((StartupSetupPrompt.ActionTarget) -> Void)?
     var onDismiss: () -> Void = {}
 
     private(set) var currentPrompt: StartupSetupPrompt?
@@ -21,7 +21,7 @@ final class CLISetupPromptWindowController: NSWindowController, NSWindowDelegate
 
     init() {
         let hosting = NSHostingController(
-            rootView: CLISetupPromptContainer(prompt: nil, onContinue: {}, onDismiss: {}))
+            rootView: CLISetupPromptContainer(prompt: nil, onAction: { _ in }, onDismiss: {}))
         hosting.sizingOptions = []
         self.hosting = hosting
         let window = NSWindow(contentViewController: hosting)
@@ -42,7 +42,7 @@ final class CLISetupPromptWindowController: NSWindowController, NSWindowDelegate
         currentPrompt = prompt
         hosting.rootView = CLISetupPromptContainer(
             prompt: prompt,
-            onContinue: { [weak self] in self?.handleContinue() },
+            onAction: { [weak self] target in self?.handleAction(target) },
             onDismiss: { [weak self] in self?.handleDismiss() })
         guard let window else { return }
         window.title = prompt.windowTitle
@@ -66,9 +66,21 @@ final class CLISetupPromptWindowController: NSWindowController, NSWindowDelegate
         window.close()
     }
 
-    private func handleContinue() {
+    private func handleAction(_ target: StartupSetupPrompt.ActionTarget) {
         closePrompt()
-        onContinue()
+        if let onAction {
+            onAction(target)
+            return
+        }
+        switch target {
+        case .openCLISetup:
+            onContinue()
+        case .openWebsite(let url):
+            NSWorkspace.shared.open(url)
+            onDismiss()
+        case .dismiss:
+            onDismiss()
+        }
     }
 
     private func handleDismiss() {
@@ -86,22 +98,22 @@ final class CLISetupPromptWindowController: NSWindowController, NSWindowDelegate
 
 private struct CLISetupPromptContainer: View {
     let prompt: StartupSetupPrompt?
-    let onContinue: () -> Void
+    let onAction: (StartupSetupPrompt.ActionTarget) -> Void
     let onDismiss: () -> Void
 
     var body: some View {
         if let prompt {
-            CLISetupPromptView(prompt: prompt, onContinue: onContinue, onDismiss: onDismiss)
+            CLISetupPromptView(prompt: prompt, onAction: onAction, onDismiss: onDismiss)
         } else {
             Color.clear.frame(width: CLISetupPromptWindowController.contentWidth, height: 1)
         }
     }
 }
 
-/// Content view of the non-modal startup CLI setup prompt window.
+/// Content view of the non-modal startup Welcome and CLI setup prompt window.
 struct CLISetupPromptView: View {
     let prompt: StartupSetupPrompt
-    let onContinue: () -> Void
+    let onAction: (StartupSetupPrompt.ActionTarget) -> Void
     let onDismiss: () -> Void
 
     var body: some View {
@@ -124,10 +136,47 @@ struct CLISetupPromptView: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    if !prompt.actionSections.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(prompt.actionSections) { section in
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(section.title)
+                                        .font(SettingsTypography.body).bold()
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Text(section.body)
+                                        .font(SettingsTypography.body)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    NativePushButton(title: section.buttonTitle) {
+                                        onAction(section.target)
+                                    }
+                                }
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color(nsColor: .controlBackgroundColor))
+                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .strokeBorder(Color(nsColor: .separatorColor)))
+                            }
+                        }
+                    }
                     VStack(alignment: .leading, spacing: 4) {
-                        ExternalLink(
-                            "Setup instructions on github.com/jlevy/metabrowser",
-                            destination: prompt.setupGuideURL)
+                        if let setupGuideURL = prompt.setupGuideURL {
+                            ExternalLink(
+                                "Installation guide on metabrowser.dev",
+                                destination: setupGuideURL)
+                        }
+                        if let docsURL = prompt.docsURL {
+                            ExternalLink(
+                                "Documentation on metabrowser.dev/docs",
+                                destination: docsURL)
+                        }
+                        if let websiteURL = prompt.websiteURL {
+                            ExternalLink(
+                                "metabrowser.dev",
+                                destination: websiteURL)
+                        }
                         if let releasesURL = prompt.releasesURL {
                             ExternalLink(
                                 "Metabrowser Releases on GitHub",
@@ -139,15 +188,19 @@ struct CLISetupPromptView: View {
             }
             HStack {
                 Spacer()
-                NativePushButton(
-                    title: prompt.secondaryActionLabel,
-                    keyEquivalent: "\u{1b}",
-                    action: onDismiss)
+                if let secondary = prompt.secondaryActionLabel {
+                    NativePushButton(
+                        title: secondary,
+                        keyEquivalent: "\u{1b}",
+                        action: onDismiss)
+                }
                 NativePushButton(
                     title: prompt.primaryActionLabel,
                     keyEquivalent: "\r",
-                    isProminent: true,
-                    action: onContinue)
+                    isProminent: true)
+                {
+                    onAction(prompt.primaryTarget)
+                }
             }
         }
         .padding(20)

@@ -40,3 +40,8 @@ live `.onrender.com` service hostnames, or registrar account details to Git.
 3. Verify live preview or production headers (`200`, `no-cache` on HTML, `immutable` on
    `/assets/*`, `206 Partial Content` on `/assets/*.mp4`, security headers, `301` on
    `www.metabrowser.dev`, and `/docs/*.md` + `og-image-*.png`).
+4. After publishing a new `macos-v*` release (`--draft=false --latest=false`), update
+   [apps/macos/PUBLISHED_RELEASE.json](../../../apps/macos/PUBLISHED_RELEASE.json)
+   (`version` and `minimum_cli`) on `main` so Render automatically rebuilds
+   `metabrowser.dev` and `releases.json` with the new **Download for Mac** DMG link and
+   matching CLI floor (zero edits required in `README.md`).

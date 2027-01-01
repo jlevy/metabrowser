@@ -442,7 +442,7 @@ nonisolated private let metab = "metab 0.13.0 at /opt/metab"
         let waiting = panel.setWaitingForRuntime(true, for: request)
         #expect(waiting)
         #expect(panel.phase == .waitingForRuntime(request))
-        #expect(panel.progress == "Waiting for the server runtime…")
+        #expect(panel.progress == "Waiting for the metab CLI…")
         let openedAgain = panel.open()
         #expect(openedAgain == nil)
         let resumed = panel.setWaitingForRuntime(false, for: request)

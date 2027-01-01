@@ -112,7 +112,7 @@ private func loginShellOutput(path: String) -> [String] {
         #expect(report.setup?.runtime.executable == "/opt/homebrew/bin/metab")
         // ~/.local/bin is also uv's default tool directory, so it is tried once.
         #expect(report.tried.map(\.result) == [
-            .rejected("--color never --version printed: Traceback (most recent call last):"),
+            .rejected("did not respond to version check"),
             .tooOld(version: "0.12.0"), .valid(version: MetabRequirement.minimum),
         ])
     }
@@ -561,7 +561,7 @@ private func loginShellOutput(path: String) -> [String] {
         #expect(await RuntimeDiscovery.validate("/Volumes/Home/.local/bin/metab", env) == .tooOld(version: version))
         #expect(ran.all == [RuntimeDiscovery.probeArguments, ["--version"]])
         #expect(RuntimeDiscovery.probeArguments == ["--color", "never", "--version"])
-        #expect(MetabRequirement.flagShortfall(version) == "built before --color")
+        #expect(MetabRequirement.flagShortfall(version) == "incompatible development build")
     }
 
     @Test func aDevelopmentBuildFromBeforeTheFlagIsTooOld() async {
@@ -609,44 +609,39 @@ private func loginShellOutput(path: String) -> [String] {
         let result = await validate(ran: ran, probeEnding(1 << 8, [
             "Traceback (most recent call last):", "ImportError: cannot import name 'serve' from 'metabrowser.cli'",
         ]))
-        #expect(result == .rejected(
-            "--color never --version printed: ImportError: cannot import name 'serve' from 'metabrowser.cli'"))
+        #expect(result == .rejected("did not respond to version check"))
         #expect(ran.all.map(\.arguments) == [["--color", "never", "--version"]])
     }
 
     /// D2: exit status 2 for another usage error, the flag named by another status, and a
-    /// probe ended by a signal are each refused with the probe's output, with no second run.
+    /// probe ended by a signal are each refused without a second run.
     @Test func otherProbeFailuresAreRejectedWithoutASecondRun() async {
-        let cases: [(Int32, [String], String)] = [
-            (2 << 8, ["Usage: metab [OPTIONS] [ROOT]", "Error: Got unexpected extra argument (x)"],
-             "--color never --version printed: Error: Got unexpected extra argument (x)"),
-            (1 << 8, ["RuntimeError: --color needs a pipe"],
-             "--color never --version printed: RuntimeError: --color needs a pipe"),
-            (SIGSEGV, ["Fatal Python error: Segmentation fault"],
-             "--color never --version printed: Fatal Python error: Segmentation fault"),
-            (SIGINT, clickUsageError, "--color never --version printed: \(clickUsageError.last ?? "")"),
-            (SIGKILL, [], "--color never --version printed: nothing"),
+        let cases: [(Int32, [String])] = [
+            (2 << 8, ["Usage: metab [OPTIONS] [ROOT]", "Error: Got unexpected extra argument (x)"]),
+            (1 << 8, ["RuntimeError: --color needs a pipe"]),
+            (SIGSEGV, ["Fatal Python error: Segmentation fault"]),
+            (SIGINT, clickUsageError),
+            (SIGKILL, []),
         ]
-        for (status, output, reason) in cases {
+        for (status, output) in cases {
             let ran = Recorder<LaunchSpec>()
-            #expect(await validate(ran: ran, probeEnding(status, output)) == .rejected(reason))
-            #expect(ran.count == 1, "\(reason)")
+            #expect(await validate(ran: ran, probeEnding(status, output)) == .rejected("did not respond to version check"))
+            #expect(ran.count == 1)
         }
     }
 
-    /// After a genuine rejection of the flag, a failed `--version` alone is rejected with
-    /// its own output, as before the probe.
+    /// After a genuine rejection of the flag, a failed `--version` alone is rejected cleanly.
     @Test func whenTheSecondRunFailsTheRejectionNamesIt() async {
         let broken = await validate(ran: Recorder()) { arguments in
             arguments.contains("--color")
                 ? CommandResult(status: 2 << 8, output: clickUsageError)
                 : CommandResult(status: 1 << 8, output: ["Traceback (most recent call last):", "ImportError: plain"])
         }
-        #expect(broken == .rejected("--version printed: ImportError: plain"))
+        #expect(broken == .rejected("did not respond to version check"))
         let unreadable = await validate(ran: Recorder(), Self.predatingTheFlag(["metab soon"]))
-        #expect(unreadable == .rejected("--version printed a version this app cannot read: soon"))
+        #expect(unreadable == .rejected("printed an unreadable version: soon"))
         let silent = await validate(ran: Recorder(), Self.predatingTheFlag([]))
-        #expect(silent == .rejected("--version printed: nothing"))
+        #expect(silent == .rejected("did not respond to version check"))
         let plainTimesOut = Recorder<LaunchSpec>()
         let stalled = await validate(ran: plainTimesOut) { arguments in
             arguments.contains("--color")
@@ -806,7 +801,7 @@ private func loginShellOutput(path: String) -> [String] {
             echo "\(beforeTheFlag)"
 
             """)
-        #expect(killed == .rejected("--color never --version printed: \(clickUsageError.last ?? "")"))
+        #expect(killed == .rejected("did not respond to version check"))
         #expect(killedRuns.first?.status.map(ExitStatus.init(waitStatus:)) == .signaled(SIGKILL))
         #expect(killedRuns.count == 1)
     }

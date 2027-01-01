@@ -28,7 +28,7 @@ class Topic:
 TOPICS = (
     Topic("installation", "guide-installation.md", "Install the CLI, the Mac app, or the skill"),
     Topic("concepts", "metabrowser-concepts.md", "Roots, sources, addresses, models, and views"),
-    Topic("design", "metabrowser-system-design.md", "Metabrowser system design and principles"),
+    Topic("design", "metabrowser-system-design.md", "Metabrowser system design principles"),
     Topic("cli", "reference-cli.md", "Command-line modes, configuration, and exit status"),
     Topic("agent-workflows", "agent-workflows.md", "Choose an agent workflow"),
     Topic(

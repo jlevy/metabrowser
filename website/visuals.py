@@ -25,8 +25,8 @@ def _regions(stylesheet: Path) -> str:
             raise ValueError(f"Invalid standalone region in {stylesheet.name}")
         if mode == "controls":
             # KPress prose styles all links. Controls inside the header,
-            # start strip, showcase, or example cards keep the chrome's ink, hover, and focus rules.
-            block = f":root :is(.mb-site-header, .mb-showcase, .mb-start, .mb-example-card) {{\n{block}\n}}"
+            # start strip, showcase, dialogs, or example cards keep the chrome's ink, hover, and focus rules.
+            block = f":root :is(.mb-site-header, .mb-showcase, .mb-start, .mb-dialog, .mb-example-card) {{\n{block}\n}}"
         fragments.append(block)
     return re.sub(r"/\*.*?\*/", "", "\n".join(fragments), flags=re.DOTALL)
 
@@ -57,6 +57,50 @@ def _glyphs(source: str, table: str, names: tuple[str, ...]) -> dict[str, str]:
     }
 
 
+# Lucide v1.17.0 (ISC; https://lucide.dev) glyphs used by website showcase and modal controls.
+# Each entry uses the exact ``SA`` stroke attributes extracted from ``static/icons.js``.
+_SITE_LUCIDE_GLYPHS: dict[str, str] = {
+    # Lucide `play`
+    "play": (
+        "<svg ${SA}>"
+        '<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>'
+        "</svg>"
+    ),
+    # Lucide `pause`
+    "pause": (
+        "<svg ${SA}>"
+        '<rect x="14" y="4" width="4" height="16" rx="1"/>'
+        '<rect x="6" y="4" width="4" height="16" rx="1"/>'
+        "</svg>"
+    ),
+    # Lucide `x`
+    "x": '<svg ${SA}><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+    # Lucide `film`
+    "film": (
+        "<svg ${SA}>"
+        '<rect width="18" height="18" x="3" y="3" rx="2"/>'
+        '<path d="M7 3v18"/><path d="M17 3v18"/>'
+        '<path d="M3 7.5h4"/><path d="M3 12h4"/><path d="M3 16.5h4"/>'
+        '<path d="M17 7.5h4"/><path d="M17 12h4"/><path d="M17 16.5h4"/>'
+        "</svg>"
+    ),
+    # Lucide `download`
+    "download": (
+        "<svg ${SA}>"
+        '<path d="M12 15V3"/>'
+        '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'
+        '<path d="m7 10 5 5 5-5"/>'
+        "</svg>"
+    ),
+    # Lucide `arrow-right` (internal cross-page navigation)
+    "arrow_right": '<svg ${SA}><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>',
+    # Lucide `arrow-down` (same-page downward section jump)
+    "arrow_down": '<svg ${SA}><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>',
+    # Lucide `arrow-up-right` (external link off metabrowser.dev)
+    "arrow_up_right": '<svg ${SA}><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>',
+}
+
+
 def icons(package: Path) -> dict[str, str]:
     """Read SVG literals in the registry and SDK without executing JavaScript."""
     registry = (package / "static/icons.js").read_text(encoding="utf-8")
@@ -70,6 +114,7 @@ def icons(package: Path) -> dict[str, str]:
         ("copy", "gear", "sun", "moon", "monitor", "serif", "sans", "list"),
     )
     result.update(_glyphs(sdk, "destinationGlyphs", ("github",)))
+    result.update(_SITE_LUCIDE_GLYPHS)
     css = (package / "static/styles.css").read_text(encoding="utf-8")
     mask = _one(
         r'^\.mb-image-fallback::before\s*\{[^}]*?url\("data:image/svg\+xml,([^"]+)"\)',
@@ -81,6 +126,8 @@ def icons(package: Path) -> dict[str, str]:
         svg = svg.replace("${SA}", attrs).replace("${S}", stroke)
         if "${" in svg:
             raise ValueError(f"Unexpected interpolation in {name}")
+        if "aria-hidden=" not in svg:
+            svg = svg.replace("<svg ", '<svg aria-hidden="true" ', 1)
         result[name] = svg
     return result
 
