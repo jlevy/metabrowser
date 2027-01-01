@@ -60,7 +60,7 @@ colophon:
     - Videos made by [vidtk](https://github.com/jlevy/vidtk)
     - Testing with [tryscript](https://github.com/jlevy/tryscript)
     - Agentic workflows and code quality from [tbd](https://github.com/jlevy/tbd)
-    - Tabular data support with [SoftSchema](https://github.com/jlevy/softschema)
+    - Performance loops and tabular data with [SoftSchema](https://github.com/jlevy/softschema)
     - Documentation follows [Practical Prose](https://github.com/jlevy/practical-prose) guidelines
   - >-
     I’d love to hear if you find it useful or what you do with it.
