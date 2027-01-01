@@ -1,7 +1,7 @@
 # Plan: Unified Single-Preference Text Width and Boxed-Prose Measure Parity
 
-Status: Active (2-layer stack: `stack/typography-1-measure-parity`,
-`stack/typography-2-default-98`)
+Status: Active (4-layer stack: `stack/typo-1-measure-parity`, `stack/typo-2-default-98`,
+`stack/typo-3-tally-spacing`, `stack/typo-4-activity-bars`)
 
 ## Problem Statement
 
@@ -63,7 +63,7 @@ Three independent CSS defects caused the shortfall:
 
 ## Architecture (2-Layer Stack)
 
-### Layer 1: Core CSS Measure Parity and Boxed-Prose Chrome (`stack/typography-1-measure-parity`)
+### Layer 1: Core CSS Measure Parity and Boxed-Prose Chrome (`stack/typo-1-measure-parity`)
 
 1. **Frame-thickness and measure tokens (`src/metabrowser/static/styles.css`):**
    - Declare `--page-card-border-width: 1px;` on `:root` and consume it in `.page-card`
@@ -102,7 +102,7 @@ Three independent CSS defects caused the shortfall:
      `6.4 px` per nesting level while preserving bullet clearance and two-digit ordered
      list alignment.
 
-### Layer 2: Default Calibration to 98 (`stack/typography-2-default-98`)
+### Layer 2: Default Calibration to 98 (`stack/typo-2-default-98`)
 
 1. Set `DOC_MAX_CHARS_DEFAULT = 98` in `src/metabrowser/settings.py` with the measured
    rationale recorded beside the constant.
@@ -144,10 +144,10 @@ Three independent CSS defects caused the shortfall:
 
 ## Rollout Plan
 
-1. Land Layer 1 (`stack/typography-1-measure-parity`) with full lint, formatting, unit,
-   and Chrome verification.
-2. Land Layer 2 (`stack/typography-2-default-98`) stacked cleanly on Layer 1 with
-   rebuilt static site assets and updated default pins.
+1. Land Layer 1 (`stack/typo-1-measure-parity`) with full lint, formatting, unit, and
+   Chrome verification.
+2. Land Layer 2 (`stack/typo-2-default-98`) stacked cleanly on Layer 1 with rebuilt
+   static site assets and updated default pins.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

@@ -26,12 +26,14 @@ import pytest
 
 from metabrowser import kpress_adapter
 from metabrowser.fonts import (
+    BUILTIN_FONTSET_IDS,
     FontsetManifest,
     ResolvedFontFace,
     compile_fontset_css,
     load_builtin_fontset,
 )
 from metabrowser.inert_html import harden
+from metabrowser.settings import DOC_MAX_CHARS_DEFAULT
 from tests.process_group import GROUP_STOP_S, PROFILE_TEARDOWN_S, run_in_own_group
 from tests.required_tools import require_chrome, require_node
 
@@ -139,7 +141,7 @@ PARITY_MARKDOWN = "\n\n".join(
         "1. First ordered list item.\n2. Second ordered list item.",
     ]
 )
-PARITY_FONTSETS = ("public", "kpress", "hyperlegible")
+PARITY_FONTSETS = BUILTIN_FONTSET_IDS
 
 
 def _parity_fontset_css() -> str:
@@ -184,6 +186,7 @@ def test_a_heading_is_nearer_its_section_than_what_precedes_it_in_chrome(
                 "document": _rendered(DESCRIPTION),
                 "parityHtml": _rendered(PARITY_MARKDOWN),
                 "parityFontsets": list(PARITY_FONTSETS),
+                "docMaxChars": DOC_MAX_CHARS_DEFAULT,
                 "fontsetCss": _parity_fontset_css(),
             }
         ),

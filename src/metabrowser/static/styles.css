@@ -4399,9 +4399,10 @@ html[data-app-font="system"] {
 /* standalone:start */
 html[data-prose-font="sans"] {
   --kpress-host-font-prose: var(--prose-sans-font);
-  /* The sans face sets narrower than the serif, so the same character count is
-     a shorter line. Swapping the ratio with the face keeps "Max text width:
-     105" honest across both reading modes instead of only the default one. */
+  /* The sans face can set narrower or wider than the serif depending on the
+     active fontset, so the same character count yields a different line length.
+     Swapping the ratio with the face keeps "Max text width" honest across both
+     reading modes instead of only the default serif mode. */
   --doc-char-advance: var(--sans-char-advance);
 }
 /* standalone:end */
@@ -4410,8 +4411,10 @@ html[data-prose-font="sans"] {
    text reads `font-family` here, and KPress Markdown inside it reads the prose hook,
    which KPress resolves on its own `.kpress` element. It goes on the text, never on a
    page or pane, so a document shown inside a page (a Markdown file in a pull request's
-   Changes) keeps the reading font. The reading width does not change with it: a message
-   shares a document's resolved width under either face. */
+   Changes) keeps the reading font. Boxed chrome-prose columns resolve width via
+   `--reading-column-measure` (`max(--doc-measure, --chrome-prose-measure)`), so
+   wide-sans fontsets get full character measure while narrow-sans fontsets never
+   shrink narrower than standalone documents. */
 .chrome-prose {
   font-family: var(--prose-sans-font);
   --kpress-host-font-prose: var(--prose-sans-font);
@@ -7060,6 +7063,12 @@ a.tab-btn {
 }
 .chrome-prose .kpress-prose :is(ul, ol) {
   margin-left: 1.4rem;
+}
+@container kpress-doc (max-width: 47.99rem) {
+  /* Preserve KPress's shallower phone list indent inside narrow panes. */
+  .chrome-prose .kpress-prose :is(ul, ol) {
+    margin-left: 1rem;
+  }
 }
 .chrome-prose .kpress-prose :is(blockquote, li) > :first-child {
   margin-block-start: 0;
