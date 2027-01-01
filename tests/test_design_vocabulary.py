@@ -2140,7 +2140,7 @@ def test_every_prose_surface_reads_the_measure() -> None:
     """Prose wraps at the reader's "Max text width", wherever it is, as "Reading Width" says.
 
     A pull request's description ran the width of a 1100px literal, about 170 characters
-    where a file on the same server wraps at 102, and ignored the setting.
+    where a file on the same server wraps at 98, and ignored the setting.
     """
 
     styles = (STATIC / "styles.css").read_text(encoding="utf-8")
@@ -2213,6 +2213,12 @@ def test_every_prose_surface_reads_the_measure() -> None:
     assert 'prose.classList.add("kpress-long-text")' in inert
     doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
     assert "test_every_prose_surface_reads_the_measure" in doc
+    for token in (
+        "--chrome-prose-measure",
+        "--reading-column-measure",
+        "--boxed-prose-frame-inline",
+    ):
+        assert token in doc, f"docs/design-system.md must document {token}"
 
 
 def test_section_headings_and_fold_expanders_are_primitives() -> None:

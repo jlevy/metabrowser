@@ -1396,39 +1396,63 @@ Inside that shared outer gutter, each view uses one of three horizontal width ro
 
 | Width role | Token | Views |
 | --- | --- | --- |
-| Reading column | `--doc-measure` | Markdown documents, Overview, pull request Conversation / Guided Review / Checks, commits |
+| Reading column | `--doc-measure` and `--reading-column-measure` | Markdown documents, Overview, pull request Conversation / Guided Review / Checks, commits |
 | Wide dashboard | `--content-wide-max-width` | Pulse, Activity, Contributors, and Treemap (each opts into `--reading-unit` when the nav pane is collapsed) |
 | Full pane | Pane width less outer gutters | Source, Diff, Table, Event Log |
 
 ### Reading Width
 
-Prose reads at a width the reader sets, in **characters**, through “Max text width” in
-the Metabrowser menu.
-Characters rather than a length because that is the decision a reader has: 45–75 is the
-classic range for a single column, and a browser pane is wide enough to sit above it.
-The default is `DOC_MAX_CHARS_DEFAULT` in `settings.py`, and a reader can choose a
-narrower target in the same control.
+Prose across standalone Markdown documents and boxed chrome surfaces (pull request
+descriptions, comments, reviews, issues, guided review notes, and commit messages) reads
+at one width the reader sets in **characters**, through “Max text width” in the
+Metabrowser menu. Characters rather than a length because that is the decision a reader
+has: 45–75 is the classic range for a single column, and a browser pane is wide enough
+to sit above it. The default is `DOC_MAX_CHARS_DEFAULT` in `src/metabrowser/settings.py`
+(calibrated so the default `Public` fontset averages roughly 94 and caps near 98 wrapped
+characters across both documents and pull requests while wide document cards preserve
+KPress’s prior ~782 px silhouette), and a reader can choose a narrower or wider target
+in the same control.
 That adjustable target follows
 [WCAG 2.2 SC 1.4.8, Visual Presentation (Level AAA)](https://www.w3.org/WAI/WCAG22/Understanding/visual-presentation.html).
 
-Document tokens live on `:root`.
+Document and reading-column tokens live on `:root`.
 
 | Token | Meaning |
 | --- | --- |
 | `--doc-max-chars` | the reader’s setting; the menu writes it, the pre-paint script seeds it |
-| `--doc-char-advance` | average glyph advance per em for the current reading face |
-| `--sans-char-advance` | the calibrated advance of the KPress sans |
-| `--doc-measure` | the resolved length: base × chars × advance |
+| `--doc-char-advance` | average glyph advance per em for the active document reading face |
+| `--sans-char-advance` | average glyph advance per em for the active interface sans face |
+| `--doc-measure` | the resolved document text length: base × chars × `--doc-char-advance` |
+| `--chrome-prose-measure` | the resolved sans text length for `.chrome-prose`: base × chars × `--sans-char-advance` |
+| `--reading-column-measure` | `max(var(--doc-measure), var(--chrome-prose-measure))`, the inner text width for boxed reading columns |
+| `--page-card-border-width` | shared `.page-card` border thickness |
+| `--boxed-prose-frame-inline` | `--boxed-prose-padding-inline` + `--page-card-border-width`, the per-side card frame added back to reading columns |
 
-`--doc-measure` converts the character setting to a length once.
-The KPress bridge, Overview cards, the commit and PR reading column, and the fallback
-`md-body` path use that length.
-The reading column adds the card inset and any pane gutter inside its box so the text
-can reach the same measure.
+`--doc-measure` converts the character setting to a length once for standalone Markdown
+documents (via KPress’s bridge), Folder Overview cards, and the fallback `md-body` path.
+Boxed chrome surfaces render in `--prose-sans-font` (`.chrome-prose`), so
+`.page-reading-column` and GitHub’s detail layouts size their inner text from
+`--reading-column-measure` and add `2 * var(--boxed-prose-frame-inline)` (plus any outer
+pane gutter) to repay `.page-card`’s exact border and inline padding under
+`box-sizing: border-box`:
+
+- **Wide-sans fontsets (`Public`, `Hyperlegible`):** `--sans-char-advance` exceeds
+  `--doc-char-advance`, so `--reading-column-measure` takes `--chrome-prose-measure` and
+  boxed cards fit a full `--doc-max-chars` line of sans prose instead of wrapping short.
+- **Narrow-sans fontsets (`KPress`, `Plex`, `Noto`, `Hanken`, `System`):**
+  `--reading-column-measure` stays at `--doc-measure`, so boxed cards never shrink
+  narrower than standalone documents.
+- **Compact card insets inside `.chrome-prose .kpress-prose`:** Blockquotes use
+  `margin-inline: 0.75rem 1rem` (reclaiming 48 px from KPress’s standalone-essay `4rem`
+  trailing pull-in) and lists use `margin-left: 1.4rem` (reclaiming 6.4 px per nesting
+  level from `1.8rem`), keeping nested prose readable inside padded cards without
+  altering standalone Markdown documents.
+
 Markdown rebuilt from an untrusted source goes through
 `MetabrowserInertHtml.kpressProse`, which sets it in KPress’s prose element with the
 classes the allowlist removed, so it reaches the same rules.
-`test_every_prose_surface_reads_the_measure` holds these.
+`test_every_prose_surface_reads_the_measure` and `tests/test_github_pull_text_chrome.py`
+hold these invariants.
 
 **Never read `--kpress-measure` from host CSS.** KPress declares that token on
 `:root, .kpress, …` from a stylesheet that loads after the app’s, so on `:root` the
@@ -1441,16 +1465,19 @@ One bridge, `.metabrowser-kpress-host .kpress { --kpress-measure: var(--doc-meas
 carries it into the document.
 
 The advance ratio is measured, not assumed, for each reading face, and the sans reading
-mode swaps the ratio so the same character count still holds; the measurement and its
-procedure are beside `--doc-char-advance` in `static/styles.css`. It is the average
-advance, not the CSS `ch` unit, which is the advance of “0” and overstates a
-proportional face. KPress ships no per-face constants because a host may swap the face;
-Metabrowser pins its own faces, so it owns the conversion.
+mode swaps `--doc-char-advance` to `--sans-char-advance` so the same character count
+still holds; the measurement and its procedure are beside `--doc-char-advance` in
+`static/styles.css`. It is the average advance, not the CSS `ch` unit, which is the
+advance of “0” and overstates a proportional face.
+KPress ships no per-face constants because a host may swap the face; Metabrowser pins
+its own faces, so it owns the conversion.
 Size and character-count changes are CSS inputs.
 
-Verify a width change by measuring the *text* box with padding excluded, in both the
-single-column and wide bands, and against the same file opened on its own.
-A card can be the right width while the text inside it is an inset-pair too narrow.
+Verify a width change by measuring the *text* box with padding and borders excluded, in
+both the single-column and wide bands, across both standalone Markdown documents and
+boxed pull request cards.
+A card can be the right width while the text inside it is a border-and-padding pair too
+narrow.
 
 ### Rendered Markdown Layout
 
@@ -1544,9 +1571,10 @@ for the Blink and macOS `WKWebView` measurements behind these rules.
 
 A bordered box that holds prose gives that prose one inline padding, on each side:
 `--boxed-prose-padding-inline`, declared once on `:root` in `static/styles.css` beside
-`--content-padding-x`, with the measurement that set it.
-It is the room between the box’s edge and the text, so a heading that opens a text is
-never nearer the border than a paragraph is.
+`--page-card-border-width` and `--boxed-prose-frame-inline` (which pairs the padding and
+`.page-card` border so reading-column width math repays the full box frame; see
+[Reading Width](#reading-width)). It is the room between the box’s edge and the text, so
+a heading that opens a text is never nearer the border than a paragraph is.
 It replaced the pane inset, `--pane-header-padding-x`, which is the navigation column’s
 alignment inset and not a reading measure: with it, an h2 in a pull request’s
 description sat a few pixels inside the border and read as touching it (owner,
