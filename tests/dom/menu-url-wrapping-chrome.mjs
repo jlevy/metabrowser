@@ -46,8 +46,8 @@ const CASES = {
   commitUrl: "https://github.com/jlevy/metabrowser/commit/0123456789abcdef0123456789abcdef01234567",
   fileUrl:
     "https://github.com/jlevy/metabrowser/blob/0123456789abcdef0123456789abcdef01234567/docs/design-system.md",
-  unbrokenUrl:
-    "https://github.com/jlevy/metabrowser/blob/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  unbrokenUrl: "https://0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.example",
+  unbrokenBranch: "feature0123456789abcdef0123456789abcdef0123456789abcdef",
   refName: "work/dropdown-url-wrapping/very-long-branch-segment-name",
   refUrl:
     "https://github.com/jlevy/metabrowser/tree/refs/heads/work/dropdown-url-wrapping/very-long-branch-segment-name",
@@ -216,6 +216,10 @@ async function main() {
         const rootLocEl = document.getElementById("root-loc");
         fmt.setBreakableUrlContent(rootUrlEl, cases.repoUrl);
         fmt.setBreakableUrlContent(rootLocEl, cases.localPath);
+        const unbrokenBranchEl = document.createElement("div");
+        unbrokenBranchEl.className = "git-ref-menu-name";
+        fmt.setBreakableUrlContent(unbrokenBranchEl, cases.unbrokenBranch);
+        rootMenu.append(unbrokenBranchEl);
 
         const visualLines = (el) => {
           const range = document.createRange();
@@ -258,7 +262,7 @@ async function main() {
             whiteSpace: cs.whiteSpace,
             overflowX: cs.overflowX,
             textContent: el.textContent,
-            innerText: el.innerText.replace(/\\n/g, ""),
+            innerText: el.innerText,
             expected,
             wbrCount: el.querySelectorAll("wbr").length,
             lines,
@@ -270,6 +274,7 @@ async function main() {
           commit: measure(commit.menu, commit.urlEl, cases.commitUrl),
           file: measure(file.menu, file.urlEl, cases.fileUrl),
           unbroken: measure(unbroken.menu, unbroken.urlEl, cases.unbrokenUrl),
+          unbrokenBranch: measure(rootMenu, unbrokenBranchEl, cases.unbrokenBranch),
           refUrl: refMenu && refUrlEl ? measure(refMenu, refUrlEl, cases.refUrl) : null,
           refName: refMenu && refNameEl ? measure(refMenu, refNameEl, cases.refName) : null,
           rootUrl: measure(rootMenu, rootUrlEl, cases.repoUrl),
@@ -277,7 +282,11 @@ async function main() {
         };
       })()`);
 
-      const assertSurface = (key, data, { maxMenuWidth, expectCleanBreakpoint }) => {
+      const assertSurface = (
+        key,
+        data,
+        { maxMenuWidth, expectCleanBreakpoint, expectWbr = true },
+      ) => {
         const where = `${theme} ${key}`;
         check(`${where}: element present`, data !== null);
         if (!data) {
@@ -314,8 +323,8 @@ async function main() {
           JSON.stringify(data),
         );
         check(
-          `${where}: contains <wbr> break opportunities`,
-          data.wbrCount > 0,
+          `${where}: <wbr> count matches expectation`,
+          expectWbr ? data.wbrCount > 0 : data.wbrCount === 0,
           JSON.stringify(data),
         );
         if (expectCleanBreakpoint) {
@@ -342,7 +351,13 @@ async function main() {
       assertSurface("file", report.file, { maxMenuWidth: 280, expectCleanBreakpoint: true });
       assertSurface("unbroken", report.unbroken, {
         maxMenuWidth: 280,
-        expectCleanBreakpoint: true,
+        expectCleanBreakpoint: false,
+        expectWbr: true,
+      });
+      assertSurface("unbrokenBranch", report.unbrokenBranch, {
+        maxMenuWidth: 260,
+        expectCleanBreakpoint: false,
+        expectWbr: false,
       });
       assertSurface("refUrl", report.refUrl, { maxMenuWidth: 360, expectCleanBreakpoint: true });
       assertSurface("refName", report.refName, { maxMenuWidth: 360, expectCleanBreakpoint: true });

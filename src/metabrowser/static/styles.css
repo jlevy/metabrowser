@@ -10972,6 +10972,9 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 .git-ref-menu-name {
   min-width: 0;
   color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: normal;
+  hyphens: none;
 }
 .git-ref-menu-status:not(:empty) {
   padding: 6px var(--menu-row-inset);

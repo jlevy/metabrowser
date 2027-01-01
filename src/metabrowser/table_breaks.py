@@ -347,16 +347,20 @@ def split_breakable_url(text: str) -> list[str]:
     parts: list[str] = []
     start = 0
     length = len(text)
+    seen_non_slash = False
     for i, ch in enumerate(text):
-        if ch in "?&#" and i > start:
+        if ch in "?&#" and i > start and i + 1 < length:
             parts.append(text[start:i])
             start = i
+            seen_non_slash = True
             continue
         if ch in "/\\":
-            if i == 0 or i + 1 >= length or text[i + 1] in "/\\":
+            if not seen_non_slash or i + 1 >= length or text[i + 1] in "/\\":
                 continue
             parts.append(text[start : i + 1])
             start = i + 1
+            continue
+        seen_non_slash = True
     if start < length:
         parts.append(text[start:])
     return parts

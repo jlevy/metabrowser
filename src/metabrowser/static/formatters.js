@@ -515,21 +515,25 @@
     /** @type {string[]} */
     const parts = [];
     let start = 0;
+    let seenNonSlash = false;
     for (let i = 0; i < raw.length; i += 1) {
       const ch = raw[i];
-      if ((ch === "?" || ch === "&" || ch === "#") && i > start) {
+      if ((ch === "?" || ch === "&" || ch === "#") && i > start && i + 1 < raw.length) {
         parts.push(raw.slice(start, i));
         start = i;
+        seenNonSlash = true;
         continue;
       }
       if (ch === "/" || ch === "\\") {
         const next = raw[i + 1];
-        if (next === "/" || next === "\\" || i === 0 || i + 1 >= raw.length) {
+        if (!seenNonSlash || next === "/" || next === "\\" || i + 1 >= raw.length) {
           continue;
         }
         parts.push(raw.slice(start, i + 1));
         start = i + 1;
+        continue;
       }
+      seenNonSlash = true;
     }
     if (start < raw.length) {
       parts.push(raw.slice(start));

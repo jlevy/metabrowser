@@ -6119,9 +6119,13 @@ wraps across lines at natural URL delimiters and never scrolls horizontally.**
   `metabrowser.setBreakableUrlContent` and `metabrowser.breakableUrlNodes` in
   `static/formatters.js` and `static/plugin-sdk.js`). Server-rendered shell markup uses
   the matching `format_breakable_url_html` helper in `src/metabrowser/table_breaks.py`.
-  Both insert empty `<wbr>` void elements after `/` or
-  `\` (keeping consecutive slashes such as `://`intact and avoiding orphan leading or trailing slashes) and before`?`, `&`, or `#`. Because `<wbr>`carries no characters,`textContent`, `innerText`, and clipboard copy preserve the exact original URL. When a single unbroken token (such as a commit SHA) still exceeds the narrow menu width, `overflow-wrap:
-  anywhere` wraps it cleanly as a last-resort fallback with zero horizontal overflow.
+  Both insert empty `<wbr>` void elements after `/` or backslash (keeping consecutive
+  slashes such as `://` intact and avoiding orphan leading or trailing slashes) and
+  before `?`, `&`, or `#`. Because `<wbr>` carries no characters, `textContent`,
+  `innerText`, and clipboard copy preserve the exact original URL. When a single
+  unbroken token (such as a commit SHA) still exceeds the narrow menu width,
+  `overflow-wrap: anywhere` wraps it cleanly as a last-resort fallback with zero
+  horizontal overflow.
 
 `tests/test_design_vocabulary.py` pins the CSS zero-horizontal-scroll contract across
 all stylesheets, `tests/test_table_breaks.py` and `tests/dom/counterpart-session.js`

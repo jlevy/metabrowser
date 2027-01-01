@@ -241,12 +241,71 @@ def test_rendered_markdown_diff_tables_receive_wbr_breaks() -> None:
         ("/Users/demo/wrk/metabrowser/", ["/Users/", "demo/", "wrk/", "metabrowser/"]),
         ("work/dropdown-url-wrapping", ["work/", "dropdown-url-wrapping"]),
         (r"C:\Users\demo\repo", ["C:\\", "Users\\", "demo\\", "repo"]),
+        ("//example.com/path/to/doc", ["//example.com/", "path/", "to/", "doc"]),
+        (r"\\server\share\repo", ["\\\\server\\", "share\\", "repo"]),
+        ("file:///Users/demo/file.md", ["file:///", "Users/", "demo/", "file.md"]),
+        ("https://example.com/a?", ["https://", "example.com/", "a?"]),
+        ("https://example.com/a//b/c", ["https://", "example.com/", "a//", "b/", "c"]),
+        (
+            "https://example.com/café/日本語?q=1",
+            ["https://", "example.com/", "café/", "日本語", "?q=1"],
+        ),
     ],
 )
 def test_split_breakable_url_delimiters_and_exact_round_trip(raw: str, expected: list[str]) -> None:
     parts = split_breakable_url(raw)
     assert parts == expected
     assert "".join(parts) == raw
+
+
+def test_split_breakable_url_matches_js_formatter_parity() -> None:
+    import json
+    import subprocess
+    from pathlib import Path
+
+    from tests.required_tools import require_node
+
+    corpus = [
+        "",
+        "main",
+        "https://github.com/octo/demo/pull/104/files?w=1&tab=docs#diff-1",
+        "https://example.com/?a=1&b=2#top",
+        "http://127.0.0.1:8545/pull/104/docs",
+        "/Users/demo/wrk/metabrowser/",
+        "//example.com/path/to/doc",
+        r"\\server\share\repo",
+        "file:///Users/demo/file.md",
+        "https://example.com/a?",
+        "https://example.com/a//b/c",
+        'https://example.com/a/b?x=1&y="2"#<frag>',
+        "https://example.com/café/日本語?q=1",
+    ]
+    formatters_js = (
+        Path(__file__).resolve().parent.parent / "src" / "metabrowser" / "static" / "formatters.js"
+    )
+    script = (
+        "const fs = require('node:fs');"
+        "const vm = require('node:vm');"
+        "const sandbox = { window: {}, globalThis: {} };"
+        "sandbox.globalThis = sandbox;"
+        f"vm.runInNewContext(fs.readFileSync({json.dumps(str(formatters_js))}, 'utf8'), sandbox);"
+        "const fmt = sandbox.window.MetabrowserFormatters;"
+        f"const corpus = {json.dumps(corpus)};"
+        "const out = corpus.map((s) => ({ raw: s, parts: fmt.breakableUrlParts(s), html: fmt.breakableUrlHtml(s) }));"
+        "process.stdout.write(JSON.stringify(out));"
+    )
+    proc = subprocess.run(
+        [require_node(), "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=15,
+    )
+    rows = json.loads(proc.stdout)
+    for row in rows:
+        raw = row["raw"]
+        assert row["parts"] == split_breakable_url(raw), f"parts mismatch for {raw!r}"
+        assert row["html"] == format_breakable_url_html(raw), f"html mismatch for {raw!r}"
 
 
 def test_format_breakable_url_html_escapes_and_preserves_plain_text() -> None:
