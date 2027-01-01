@@ -1591,7 +1591,8 @@ $ node tests/dom/health-status-session.js extras
         "focusPreserved": true,
         "disabled": true,
         "ariaBusy": "true",
-        "text": "Checking...",
+        "refreshingClass": true,
+        "text": "Check now",
         "postedCount": 1,
         "postedBody": {
           "hint": "online",

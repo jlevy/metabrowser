@@ -674,11 +674,11 @@
     proxy_failed: "proxy connection failed",
     stalled: "request stalled",
     no_answer: "no response in time",
-    auth_refused: "authentication refused (HTTP 401)",
-    forbidden: "access refused (HTTP 403)",
-    not_found: "not found (HTTP 404)",
+    auth_refused: "authentication refused",
+    forbidden: "access refused",
+    not_found: "not found",
     rate_limited: "rate limit reached",
-    server_error: "server error (HTTP 5xx)",
+    server_error: "remote server error",
     not_signed_in: "not signed in",
   });
 
@@ -4100,7 +4100,7 @@
       }
       activeCheckNowBtn.disabled = checkNowBusy;
       activeCheckNowBtn.setAttribute("aria-busy", String(checkNowBusy));
-      activeCheckNowBtn.textContent = checkNowBusy ? "Checking..." : "Check now";
+      activeCheckNowBtn.classList.toggle("mb-refreshing", checkNowBusy);
     }
 
     function stopCountdownTimer() {
@@ -4257,9 +4257,7 @@
 
         if (showCheckNow) {
           const checkBtn = /** @type {HTMLButtonElement} */ (
-            makeEl(doc, "button", "btn network-status-check", [
-              checkNowBusy ? "Checking..." : "Check now",
-            ])
+            makeEl(doc, "button", "btn network-status-check", ["Check now"])
           );
           checkBtn.type = "button";
           activeCheckNowBtn = checkBtn;

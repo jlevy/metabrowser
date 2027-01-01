@@ -889,7 +889,8 @@ def test_diagnostics_strip_distinguishes_local_vs_remote_runs_check_now_and_show
         "focusPreserved": True,
         "disabled": True,
         "ariaBusy": "true",
-        "text": "Checking...",
+        "refreshingClass": True,
+        "text": "Check now",
         "postedCount": 1,
         "postedBody": {"hint": "online", "reason": "user_check"},
     }

@@ -3209,6 +3209,7 @@ async function stepDiagnosticsAndRecovery() {
     focusPreserved: doc.activeElement === checkBtn,
     disabled: busyBtn.disabled,
     ariaBusy: busyBtn.getAttribute("aria-busy"),
+    refreshingClass: busyBtn.classList.contains("mb-refreshing"),
     text: busyBtn.textContent,
     postedCount: postedBodies.length,
     postedBody: postedBodies[0] ?? null,

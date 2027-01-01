@@ -11768,9 +11768,6 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   min-width: 0;
 }
 .network-status-diag-host-name {
-  font-family: var(--font-mono);
-  font-size: var(--mono-block-font-size);
-  font-size-adjust: var(--mono-block-font-size-adjust);
   font-weight: var(--weight-medium);
   color: var(--text);
 }
