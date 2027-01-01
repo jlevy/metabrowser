@@ -32,8 +32,15 @@ body.kpress-frame {
   font: var(--weight-normal) var(--nav-font-size) / 1.5 var(--font-sans);
   color: var(--text);
   position: relative;
-  z-index: 20;
+  /* Sit above KPress floating chrome (.kpress-toc at 200, .kpress-doc-actions at 250). */
+  z-index: 260;
   view-transition-name: mb-site-header;
+}
+
+/* Keep the site's gear popover above the header, mobile manuals drawer, and KPress's
+   floating controls (.kpress-doc-actions at 250, .kpress-menu at 300), below tooltips (1000). */
+#settings-menu {
+  z-index: 320;
 }
 
 .mb-site-bar {
@@ -147,16 +154,23 @@ body.kpress-frame {
 
 .kpress-page-main .kpress-site-footer,
 .kpress-page-main:has(.kpress-toc) .kpress-site-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 16px;
+  display: block;
+  text-align: center;
   border-top: 1px solid var(--border);
   margin: 2rem auto 0;
-  padding: 1.25rem 0 2.5rem;
+  padding: 1.5rem 0 2.5rem;
   width: min(92%, var(--doc-measure));
-  font: var(--weight-normal) var(--nav-font-size) / 1.5 var(--font-sans);
+  font: var(--weight-normal) var(--nav-font-size) / 1.6 var(--font-sans);
   color: var(--muted);
+}
+
+.kpress-site-footer p {
+  margin: 0 0 6px;
+  overflow-wrap: break-word;
+}
+
+.kpress-site-footer p:last-child {
+  margin-bottom: 0;
 }
 
 .kpress-site-footer a {
@@ -167,6 +181,11 @@ body.kpress-frame {
 .kpress-site-footer a:hover {
   color: var(--link);
   text-decoration: underline;
+}
+
+.kpress-site-footer .mb-footer-agent code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
 }
 
 /* ── Two-pane /docs/ document browser ───────────────────────── */
@@ -194,11 +213,24 @@ body.mb-docs-body .kpress-site-footer {
   width: min(calc(100% - 56px), var(--doc-measure));
 }
 
+/* KPress sets z-index: 250 on .kpress-doc-actions for fixed viewport placement and keeps
+   that z-index when relocating into .kpress-long-text as position: absolute, which paints
+   the [md] badge above the site header, mobile drawer, and #settings-menu. Keep the
+   in-card badge at z-index: 1 alongside .kpress-code-copy and .kpress-diagram-toolbar. */
+.kpress-long-text .kpress-doc-actions {
+  z-index: 1;
+}
+
+/* Offset KPress's floating narrow-viewport TOC toggle below the 45px sticky site header. */
+.kpress-toc-toggle {
+  top: calc(45px + 0.75rem);
+}
+
 .mb-doc-backdrop {
   position: fixed;
   inset: 0;
   background: var(--modal-scrim);
-  z-index: 25;
+  z-index: 270;
 }
 
 @media (width < 960px) {
@@ -210,7 +242,7 @@ body.mb-docs-body .kpress-site-footer {
     top: 45px;
     bottom: 0;
     left: 0;
-    z-index: 30;
+    z-index: 280;
     width: min(82vw, 280px);
     padding: 16px 12px 32px;
     border-right: 1px solid var(--border);
@@ -292,10 +324,10 @@ body.mb-docs-body .kpress-site-footer {
 }
 
 body.mb-home-body .kpress-site-footer {
-  max-width: 1040px;
+  max-width: 62ch;
   width: calc(100% - 48px);
-  margin: 12px auto 0;
-  padding: 24px 0 48px;
+  margin: 0 auto;
+  padding: 28px 0 48px;
 }
 
 /* ── Compact unified Get Started strip ──────────────────────── */
@@ -432,13 +464,24 @@ body.mb-home-body .kpress-site-footer {
   background: var(--bg);
   border-bottom: 1px solid var(--border);
   padding: 0;
-  margin: 0 0 18px;
+  margin: 0 0 16px;
   justify-content: center;
 }
 
 .mb-showcase .tabs a {
   flex: 0 0 auto;
   white-space: nowrap;
+}
+
+.mb-showcase-caption {
+  max-width: 78ch;
+  min-height: 1.5em;
+  margin: 0 auto 16px;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--text);
+  font-size: var(--document-body-font-size);
+  line-height: 1.5;
 }
 
 .mb-showcase-frame {
@@ -471,29 +514,23 @@ body.mb-home-body .kpress-site-footer {
   margin: 0;
 }
 
-/* Caption and actions sit cleanly below the framed screenshot on --bg with a gap. */
+/* Actions sit cleanly centered below the framed showcase on --bg with a gap. */
 .mb-showcase-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 10px 16px;
   margin-top: 18px;
   padding: 0 2px;
-}
-
-.mb-showcase-foot .caption {
-  color: var(--text);
-  font-size: var(--document-body-font-size);
-  margin: 0;
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 14px;
-  margin-left: auto;
 }
 
 .mb-action-link {
@@ -768,8 +805,10 @@ a:focus-visible .mb-dir-arrow {
   :root .mb-showcase .tabs {
     --tab-padding-x: var(--tab-compact-padding-x);
   }
+  .mb-showcase-caption {
+    min-height: 3em;
+  }
   .actions {
-    margin-left: 0;
     gap: 10px;
   }
 }

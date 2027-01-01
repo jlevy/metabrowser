@@ -11,11 +11,14 @@ from urllib.parse import unquote, urlsplit
 
 import pytest
 import yaml
+from markdown_it import MarkdownIt
 
 from metabrowser.kpress_adapter import render_kpress_view
 from website import build, fetch_media, film, visuals
 from website.manuals import (
+    MANUAL_DESCRIPTIONS,
     MANUALS,
+    NAV_GROUPS,
     REPO,
     published_macos_release,
     published_macos_version,
@@ -639,8 +642,14 @@ def test_root_render_blueprint_declares_static_headers_domains_and_zero_secrets(
     assert headers[("/assets/*", "Cache-Control")] == "public, max-age=31536000, immutable"
     assert headers[("/*", "X-Content-Type-Options")] == "nosniff"
     assert headers[("/*", "X-Frame-Options")] == "SAMEORIGIN"
+    assert headers[("/*", "Link")] == '</llms.txt>; rel="describedby"; type="text/markdown"'
     assert "max-age=31536000" in headers[("/*", "Strict-Transport-Security")]
+    assert headers[("/*.md", "Content-Type")] == "text/markdown; charset=utf-8"
+    assert headers[("/*.md", "X-Robots-Tag")] == "noindex"
+    assert headers[("/docs/*.md", "Content-Type")] == "text/markdown; charset=utf-8"
     assert headers[("/docs/*.md", "X-Robots-Tag")] == "noindex"
+    assert headers[("/llms.txt", "Content-Type")] == "text/markdown; charset=utf-8"
+    assert headers[("/llms.txt", "X-Robots-Tag")] == "noindex"
 
 
 def test_render_asset_cache_prunes_stale_assets_and_preserves_recent_ones(
@@ -847,7 +856,7 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
         home_html,
     )
     assert re.search(
-        r'<a href="https://x\.com/ojoshe"[^>]*><span class="mb-link-tail">Josh<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
+        r'<a href="https://x\.com/ojoshe"[^>]*><span class="mb-link-tail">ojoshe<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
         home_html,
     )
     # 4. Excluded chrome (wordmark, Overview/Docs tabs, feature demo tabs, #still, #download, #screenshot, #tour, settings menu) never receive directional arrows.
@@ -892,7 +901,18 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
         walkthrough_match.group(1),
     )
 
-    # #tour renders outside .mb-showcase-foot in its own .mb-showcase-tour row.
+    # Showcase caption sits between the tab bar and frame; Play/Screenshot sit in .mb-showcase-foot
+    # and #tour renders outside .mb-showcase-foot in its own .mb-showcase-tour row.
+    showcase_match = re.search(
+        r'<div class="tab-bar tabs"[^>]*>.*?</div>\s*'
+        r'<div class="caption mb-showcase-caption"[^>]*>(.*?)</div>\s*'
+        r'<div class="mb-showcase-frame">',
+        home_html,
+        flags=re.DOTALL,
+    )
+    assert showcase_match is not None
+    assert showcase_match.group(1).strip()
+
     foot_match = re.search(
         r'<div class="mb-showcase-foot">(.*?)</div>\s*<div class="mb-showcase-tour">(.*?)</div>',
         home_html,
@@ -900,6 +920,7 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     )
     assert foot_match is not None
     foot_html, tour_row_html = foot_match.groups()
+    assert 'class="caption' not in foot_html
     assert 'id="play"' in foot_html
     assert "aria-pressed" not in foot_html
     assert 'id="screenshot"' in foot_html
@@ -1031,3 +1052,206 @@ def test_analytics_head_html_supports_cookieless_providers_and_defaults_empty(
         html = (output_with_cf / rel).read_text(encoding="utf-8")
         assert "static.cloudflareinsights.com/beacon.min.js" in html, rel
         assert '"token": "a1b2c3d4e5f60718"' in html, rel
+
+
+def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(tmp_path: Path) -> None:
+    output = tmp_path.resolve() / "site"
+    build.build(output)
+
+    pages = {path: Page(path.read_text(encoding="utf-8")) for path in output.rglob("*.html")}
+    llms_path = output / "llms.txt"
+    assert llms_path.is_file()
+    assert not (output / "llms-full.txt").exists()
+
+    # Every published HTML page (except 404.html) declares alternate .md and describedby llms.txt,
+    # and pairs with a pure Markdown twin starting with '# '.
+    for rel in ("index.html", *MANUALS.values()):
+        html_path = output / rel
+        md_path = html_path.with_suffix(".md")
+        assert md_path.is_file(), md_path
+        md_text = md_path.read_text(encoding="utf-8")
+        assert md_text.startswith("# "), md_path
+        assert not md_text.startswith("---\n"), md_path
+        assert "\u2014" not in md_text, md_path
+
+        page = pages[html_path]
+        expected_md_href = md_path.name
+        expected_llms_href = "llms.txt" if rel == "index.html" else "../llms.txt"
+        alt_links = [
+            link
+            for link in page.links
+            if link.get("rel") == "alternate" and link.get("type") == "text/markdown"
+        ]
+        desc_links = [
+            link
+            for link in page.links
+            if link.get("rel") == "describedby" and link.get("type") == "text/markdown"
+        ]
+        assert [link.get("href") for link in alt_links] == [expected_md_href], rel
+        assert [link.get("href") for link in desc_links] == [expected_llms_href], rel
+
+        # Plain-text footer has copyright, llms.txt, and the CLI agent hint (no old nav-link row).
+        html_text = html_path.read_text(encoding="utf-8")
+        footer_match = re.search(
+            r'<footer class="kpress-site-footer"[^>]*>(.*?)</footer>',
+            html_text,
+            flags=re.DOTALL,
+        )
+        assert footer_match is not None, rel
+        footer_html = footer_match.group(1)
+        assert "© 2027 Joshua Levy" in footer_html, rel
+        assert "UI Walkthrough" not in footer_html, rel
+        assert f'href="{expected_llms_href}"' in footer_html, rel
+        assert 'class="mb-footer-agent"' in footer_html, rel
+        assert "uvx metabrowser@latest docs" in footer_html, rel
+        if rel == "index.html":
+            assert 'href="index.md"' in footer_html
+        else:
+            assert f'href="{expected_md_href}"' not in footer_html
+
+    # Parse every built .md file and /llms.txt with MarkdownIt and assert zero broken links
+    # and valid #fragment targets on every .md cross-link.
+    parser = MarkdownIt("js-default")
+    md_files = sorted([*output.rglob("*.md"), llms_path])
+    assert len(md_files) == 1 + len(MANUALS) + 1
+    checked_links = 0
+    for md_path in md_files:
+        text = md_path.read_text(encoding="utf-8")
+        for token in parser.parse(text):
+            for child in token.children or ():
+                if child.type == "link_open":
+                    href = child.attrGet("href")
+                elif child.type == "image":
+                    href = child.attrGet("src")
+                else:
+                    continue
+                if not isinstance(href, str) or not href:
+                    continue
+                checked_links += 1
+                url = urlsplit(href)
+                if url.scheme in ("http", "https", "mailto"):
+                    if url.netloc == "metabrowser.dev":
+                        rel_target = unquote(url.path.lstrip("/"))
+                        resolved = (
+                            output
+                            / (
+                                f"{rel_target}index.html"
+                                if not rel_target or rel_target.endswith("/")
+                                else rel_target
+                            )
+                        ).resolve()
+                        assert resolved.is_relative_to(output) and resolved.is_file(), (
+                            md_path,
+                            href,
+                        )
+                    continue
+                if url.scheme or url.netloc:
+                    continue
+                target = (
+                    (md_path.parent / unquote(url.path)).resolve()
+                    if url.path
+                    else md_path.resolve()
+                )
+                assert target.is_relative_to(output) and target.is_file(), (md_path, href)
+                if url.fragment and target.suffix == ".md":
+                    html_twin = target.with_suffix(".html")
+                    assert html_twin in pages, (md_path, href)
+                    assert unquote(url.fragment) in pages[html_twin].ids, (md_path, href)
+    assert checked_links > 500
+
+    # Homepage /index.md structure, single-source content, and colophon ordering.
+    home_md = (output / "index.md").read_text(encoding="utf-8")
+    published = published_macos_version()
+    assert home_md.startswith("# Metabrowser: ")
+    assert "[llms.txt](llms.txt)" in home_md
+    assert "uvx metabrowser@latest docs" in home_md
+    assert f"Metabrowser-{published}-arm64.dmg" in home_md
+    assert "uvx metabrowser@latest serve ." in home_md
+    for heading in (
+        "## Try Metabrowser",
+        "## How Does It Work?",
+        "## Why a New Browser?",
+        "## What It’s Built For",
+        "## Try Metabrowser on a Large Public Repository",
+        "## Manuals",
+        "## Colophon",
+    ):
+        assert heading in home_md
+    for _, items in NAV_GROUPS:
+        for _, route in items:
+            assert f"({Path(route).with_suffix('.md').as_posix()})" in home_md
+
+    # Colophon order and copy match in both index.html and index.md.
+    home_html = (output / "index.html").read_text(encoding="utf-8")
+    for surface_name, text in (("index.html", home_html), ("index.md", home_md)):
+        pos_built = text.index("Built with 🤍 by ")
+        pos_hear = text.index("I’d love to hear if you find it useful or what you do with it.")
+        pos_agent = text.index("Metabrowser is 100% agent-written with Neon, Astra, and Fable.")
+        assert pos_built < pos_hear < pos_agent, surface_name
+
+    # /llms.txt conforms to llmstxt.org and indexes every manual + CLI docs guidance.
+    llms_text = llms_path.read_text(encoding="utf-8")
+    assert "\u2014" not in llms_text
+    assert llms_text.startswith("# Metabrowser\n\n> ")
+    assert "Base URL: https://metabrowser.dev" in llms_text
+    assert "https://metabrowser.dev/index.md" in llms_text
+    assert "uvx metabrowser@latest docs" in llms_text
+    assert "uvx metabrowser@latest docs <topic>" in llms_text
+    assert "uvx metabrowser@latest skill show" in llms_text
+    assert f"{REPO}/blob/main/skills/metabrowser/SKILL.md" in llms_text
+    assert f"[GitHub Repository]({REPO})" in llms_text
+    for route, description in MANUAL_DESCRIPTIONS.items():
+        md_url = f"https://metabrowser.dev/{Path(route).with_suffix('.md').as_posix()}"
+        assert md_url in llms_text, route
+        assert description in llms_text, route
+
+
+def test_website_z_index_stacking_keeps_gear_menu_and_header_above_doc_actions(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "site"
+    build.build(output)
+
+    # Confirm site.css loads after KPress components.css on /docs/cli.html so overrides apply.
+    cli_html = (output / "docs/cli.html").read_text(encoding="utf-8")
+    kpress_css_pos = cli_html.index("components.css")
+    site_css_match = re.search(r'href="\.\./(assets/site-[a-f0-9]+\.css)"', cli_html)
+    assert site_css_match is not None
+    assert kpress_css_pos < site_css_match.start()
+
+    site_css = (output / site_css_match.group(1)).read_text(encoding="utf-8")
+    kpress_components_css = next((output / "assets").glob("kpress-*/css/components.css")).read_text(
+        encoding="utf-8"
+    )
+
+    def _rule_z_index(css_text: str, selector: str) -> int:
+        pattern = re.compile(
+            rf"(?:^|[}}\n])[ \t]*{re.escape(selector)}\s*\{{([^}}]*)\}}",
+            re.DOTALL,
+        )
+        z_values = [
+            int(z_match.group(1))
+            for match in pattern.finditer(css_text)
+            if (z_match := re.search(r"\bz-index\s*:\s*(\d+)\s*;", match.group(1))) is not None
+        ]
+        assert z_values, f"Missing numeric z-index for {selector}"
+        return z_values[-1]
+
+    kpress_doc_actions_z = _rule_z_index(kpress_components_css, ".kpress-doc-actions")
+    kpress_menu_z = _rule_z_index(kpress_components_css, ".kpress-menu")
+    kpress_tooltip_z = _rule_z_index(kpress_components_css, ".kpress-tooltip")
+    in_card_doc_actions_z = _rule_z_index(site_css, ".kpress-long-text .kpress-doc-actions")
+    header_z = _rule_z_index(site_css, ".mb-site-header")
+    backdrop_z = _rule_z_index(site_css, ".mb-doc-backdrop")
+    sidebar_z = _rule_z_index(site_css, ".mb-doc-sidebar")
+    settings_menu_z = _rule_z_index(site_css, "#settings-menu")
+
+    assert in_card_doc_actions_z < header_z < backdrop_z < sidebar_z < settings_menu_z
+    assert header_z > kpress_doc_actions_z
+    assert settings_menu_z > kpress_doc_actions_z
+    assert settings_menu_z > kpress_menu_z
+    assert settings_menu_z < kpress_tooltip_z
+    assert re.search(
+        r"\.kpress-toc-toggle\s*\{[^}]*top:\s*calc\(45px \+ 0\.75rem\);",
+        site_css,
+    )

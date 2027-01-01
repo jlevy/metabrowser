@@ -41,23 +41,34 @@ from website import visuals
 from website.manuals import (
     MANUAL_DESCRIPTIONS,
     MANUALS,
+    NAV_GROUPS,
     REPO,
     FeatureCard,
+    QuickStart,
     published_macos_release,
     quick_start,
     readme_built_for_note_html,
+    readme_built_for_note_markdown,
+    readme_feature_bullets,
     readme_feature_cards,
     readme_intro_html,
+    readme_intro_markdown,
     readme_sections,
     relative_href,
     render_sidebar,
     rewrite,
+    rewrite_markdown,
 )
 
 SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
 APP = ROOT / "src/metabrowser"
 HOME = "website/index.md"
+PUBLIC_REPO_EXAMPLES_NOTE = (
+    "Pass any public GitHub URL to `uvx` or `metab serve` "
+    "(requires Git; macOS, Linux, or WSL for GitHub URLs). "
+    "The first run mirrors the repository locally; subsequent opens are instant."
+)
 _CF_TOKEN_RE = re.compile(r"^[A-Za-z0-9]{16,64}$")
 _UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -489,10 +500,7 @@ def _render_home_sections(
     return (
         '<section class="mb-section" id="examples" aria-labelledby="examples-heading">'
         '<h2 id="examples-heading">Try Metabrowser on a Large Public Repository</h2>'
-        '<p class="mb-editorial-note">'
-        "Pass any public GitHub URL to <code>uvx</code> or <code>metab serve</code> "
-        "(requires Git; macOS, Linux, or WSL for GitHub URLs). The first run mirrors the repository locally; subsequent opens are instant."
-        "</p>"
+        f'<p class="mb-editorial-note">{_render_inline_markdown(PUBLIC_REPO_EXAMPLES_NOTE)}</p>'
         f'<div class="mb-card-grid">{"".join(example_cards)}</div>'
         "</section>"
         '<section class="mb-section" id="manuals" aria-labelledby="manuals-heading">'
@@ -508,6 +516,200 @@ def _render_home_sections(
         f"{colophon_paragraphs}"
         "</section>"
     )
+
+
+def _render_home_markdown(
+    *,
+    headline: str,
+    subtitle: str,
+    launch: QuickStart,
+    uvx_cli: str,
+    raw_readme: str,
+    story_heading: str,
+    story_paragraphs: list[str],
+    examples: list[dict[str, str]],
+    colophon: list[str | list[str]],
+) -> str:
+    """Build pure Markdown for /index.md from the exact same sources as index.html."""
+
+    def _no_images(_name: str, _data: bytes) -> str:
+        raise ValueError("Unexpected image in homepage Markdown")
+
+    release_url = f"{REPO}/releases/tag/macos-v{launch.version}"
+    dmg_name = Path(urlsplit(launch.dmg).path).name
+    rewritten_subtitle = rewrite_markdown(
+        subtitle, HOME, _no_images, target_route="index.html"
+    ).strip()
+    intro_md = readme_intro_markdown(raw_readme, _no_images)
+    rewritten_story = [
+        rewrite_markdown(paragraph, HOME, _no_images, target_route="index.html").strip()
+        for paragraph in story_paragraphs
+    ]
+    feature_lines = [
+        rewrite_markdown(
+            f"- **{title}.** {' '.join(body_md.split())}",
+            "README.md",
+            _no_images,
+            target_route="index.html",
+        )
+        for title, body_md in readme_feature_bullets(raw_readme)
+    ]
+    note_raw = readme_built_for_note_markdown(raw_readme)
+    note_md = (
+        rewrite_markdown(note_raw, "README.md", _no_images, target_route="index.html").strip()
+        if note_raw
+        else ""
+    )
+
+    example_lines: list[str] = []
+    for item in examples:
+        full_cmd = f"{launch.command} {item['target']}"
+        search_tip = f" Press `T` and search for `{item['search']}`." if item.get("search") else ""
+        example_lines.append(
+            f"- **{item['name']}:** {item['description']}{search_tip} Run `{full_cmd}`."
+        )
+
+    manual_sections: list[str] = []
+    for group_title, items in NAV_GROUPS:
+        group_lines = [f"### {group_title}", ""]
+        for label, route in items:
+            md_href = Path(route).with_suffix(".md").as_posix()
+            group_lines.append(f"- [{label}]({md_href}): {MANUAL_DESCRIPTIONS[route]}")
+        manual_sections.append("\n".join(group_lines))
+
+    colophon_blocks: list[str] = []
+    for item in colophon:
+        if isinstance(item, list):
+            colophon_blocks.append(
+                "\n".join(
+                    rewrite_markdown(
+                        f"- {entry}", HOME, _no_images, target_route="index.html"
+                    ).strip()
+                    for entry in item
+                )
+            )
+        else:
+            colophon_blocks.append(
+                rewrite_markdown(item, HOME, _no_images, target_route="index.html").strip()
+            )
+
+    parts: list[str] = [
+        f"# Metabrowser: {headline}",
+        (
+            "> Machine-readable index: [llms.txt](llms.txt). "
+            f"From a shell, run `{uvx_cli} docs` to list and read the manuals offline."
+        ),
+        rewritten_subtitle,
+        "\n".join(
+            [
+                "## Try Metabrowser",
+                "",
+                "### Native app for macOS",
+                "",
+                f"- Requirement: macOS {launch.macos}+ (Apple silicon), version `{launch.version}`",
+                f"- Download: [{dmg_name}]({launch.dmg})",
+                (
+                    "- Links: [Installation guide](docs/installation.md#the-macos-app) | "
+                    f"[Release notes]({release_url})"
+                ),
+                "",
+                "### CLI and web for macOS, Windows, and Linux",
+                "",
+                "Requires [uv](docs/installation.md#install-uv):",
+                "",
+                "```shell",
+                f"{launch.command} .",
+                "```",
+                "",
+                (
+                    "Browse your current folder, try a public repository below, or "
+                    "[install permanently](docs/installation.md#install-metab) with `uv tool install`."
+                ),
+            ]
+        ),
+        f"## How Does It Work?\n\n{intro_md}",
+        f"## {story_heading}\n\n" + "\n\n".join(rewritten_story),
+        "## What It’s Built For\n\n"
+        + "\n".join(feature_lines)
+        + (f"\n\n{note_md}" if note_md else ""),
+        "\n".join(
+            [
+                "## Try Metabrowser on a Large Public Repository",
+                "",
+                PUBLIC_REPO_EXAMPLES_NOTE,
+                "",
+                *example_lines,
+            ]
+        ),
+        "## Manuals\n\n"
+        f"All documentation below is also available offline via `metab docs` or `{uvx_cli} docs`.\n\n"
+        + "\n\n".join(manual_sections),
+        "## Colophon\n\n" + "\n\n".join(colophon_blocks),
+    ]
+    return "\n\n".join(parts) + "\n"
+
+
+def _render_llms_txt(uvx_cli: str) -> str:
+    """Build /llms.txt following llmstxt.org conventions from NAV_GROUPS and MANUAL_DESCRIPTIONS."""
+    base_url = "https://metabrowser.dev"
+    sections: list[str] = [
+        "# Metabrowser",
+        (
+            "> Fast local browser for files, structured data, Git history, and offline GitHub "
+            "pull requests. Runs as a native macOS app or in any web browser from one Python CLI "
+            "(`metab`)."
+        ),
+        f"Base URL: {base_url}",
+        (
+            "Every HTML page on metabrowser.dev has a plain Markdown twin at the same path with "
+            f"`.md` instead of `.html` (the homepage is {base_url}/index.md)."
+        ),
+        "\n".join(
+            [
+                (
+                    "From a shell or coding agent with terminal access, you can read the bundled "
+                    "manuals and Agent Skill offline with `uvx` (or `metab` once installed):"
+                ),
+                "",
+                f"- `{uvx_cli} docs`: list all manual topics with approximate sizes",
+                f"- `{uvx_cli} docs <topic>`: print any manual topic as clean Markdown",
+                f"- `{uvx_cli} skill show`: print the bundled Metabrowser Agent Skill",
+            ]
+        ),
+        "\n".join(
+            [
+                "## Overview",
+                "",
+                (
+                    f"- [Homepage]({base_url}/index.md): Download links, quick-start commands, "
+                    "overview, feature summary, public repository examples, and manual directory."
+                ),
+            ]
+        ),
+    ]
+    for group_title, items in NAV_GROUPS:
+        lines = [f"## {group_title}", ""]
+        for label, route in items:
+            md_url = f"{base_url}/{Path(route).with_suffix('.md').as_posix()}"
+            lines.append(f"- [{label}]({md_url}): {MANUAL_DESCRIPTIONS[route]}")
+        sections.append("\n".join(lines))
+    sections.append(
+        "\n".join(
+            [
+                "## Optional",
+                "",
+                (
+                    f"- [Metabrowser Agent Skill (SKILL.md)]({REPO}/blob/main/skills/metabrowser/SKILL.md): "
+                    "Concise operational instructions for coding agents using `metab`."
+                ),
+                (
+                    f"- [GitHub Repository]({REPO}): Source code, issue tracker, macOS releases, "
+                    "and full documentation tree."
+                ),
+            ]
+        )
+    )
+    return "\n\n".join(sections) + "\n"
 
 
 def _render_settings_menu(glyphs: dict[str, str], *, include_reading_font: bool) -> str:
@@ -777,6 +979,7 @@ def render(output: Path, media: Path | None) -> None:
     sections = readme_sections(raw_readme)
     manuals["README.md"] = "\n\n".join(sections.values()) + "\n"
     launch = quick_start(sections["Quick Start"], manuals["docs/guide-installation.md"])
+    uvx_cli = launch.command.removesuffix(" serve")
 
     if next(iter(settings["demos"])) != "overview":
         raise ValueError("The no-script default demo must be the repository overview")
@@ -965,9 +1168,8 @@ def render(output: Path, media: Path | None) -> None:
         og_url = f"https://metabrowser.dev/{og_image}"
         md_name = Path(route).with_suffix(".md").name
         alt_md = (
-            ""
-            if home
-            else f'<link rel="alternate" type="text/markdown" href="{escape(md_name)}">\n'
+            f'<link rel="alternate" type="text/markdown" href="{escape(md_name)}">\n'
+            f'<link rel="describedby" type="text/markdown" href="{base}llms.txt">\n'
         )
         preload_keys = (
             (("sans", None, "normal"), ("serif", None, "normal"), ("sans", 0, "normal"))
@@ -1060,13 +1262,18 @@ def render(output: Path, media: Path | None) -> None:
                 head_extra_html=head,
                 header_html="",
                 transform_tree=transform,
-                footer_html=f'<a href="{start}">Overview</a>'
-                f'<a href="{base}docs/quick-start.html">Quick Start</a>'
-                f'<a href="{base}docs/installation.html">Installation</a>'
-                f'<a href="{base}docs/interface.html">UI Walkthrough</a>'
-                f'<a href="{REPO}">GitHub</a>'
-                f'<a href="{REPO}/blob/main/LICENSE">License</a>'
-                f'<a href="{base}{credits}">Credits</a>',
+                footer_html=(
+                    '<p class="mb-footer-meta">'
+                    f'© 2027 Joshua Levy · <a href="{REPO}/blob/main/LICENSE">License</a>'
+                    f' · <a href="{base}{credits}">Credits</a>'
+                    + (f' · <a href="{escape(md_name)}">Markdown</a>' if home else "")
+                    + "</p>"
+                    + '<p class="mb-footer-agent">'
+                    + f"Agents: run <code>{escape(uvx_cli)} docs</code> or read "
+                    + f'<a href="{base}llms.txt">llms.txt</a> '
+                    + "(every page also serves <code>.md</code>)."
+                    + "</p>"
+                ),
             ),
         )
         if page.diagnostics:
@@ -1124,9 +1331,30 @@ def render(output: Path, media: Path | None) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(html, encoding="utf-8")
         if not home:
-            target.with_suffix(".md").write_text(markdown, encoding="utf-8")
+            rewritten_md = rewrite_markdown(markdown, source, save_image, target_route=route)
+            target.with_suffix(".md").write_text(rewritten_md, encoding="utf-8")
 
+    home_subtitle = "\n".join(
+        line.strip()
+        for line in body.split("<!-- demos -->", 1)[0].strip().splitlines()[1:]
+        if line.strip()
+    )
     publish(HOME, "index.html", body.strip().replace("<!-- demos -->", "METABROWSER_GALLERY"))
+    (output / "index.md").write_text(
+        _render_home_markdown(
+            headline=home_headline,
+            subtitle=home_subtitle,
+            launch=launch,
+            uvx_cli=uvx_cli,
+            raw_readme=raw_readme,
+            story_heading=settings["story"]["heading"],
+            story_paragraphs=settings["story"]["paragraphs"],
+            examples=settings["examples"],
+            colophon=settings["colophon"],
+        ),
+        encoding="utf-8",
+    )
+    (output / "llms.txt").write_text(_render_llms_txt(uvx_cli), encoding="utf-8")
     for path, route in MANUALS.items():
         publish(path, route, manuals[path])
     kpress_dir = output / directory

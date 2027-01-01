@@ -105,6 +105,16 @@ _SCREENSHOTS = {
 }
 # KPress has already escaped code examples and normalized attributes to double quotes.
 _DESTINATION = re.compile(r'(<a\b[^>]*?\shref="|<img\b[^>]*?\ssrc=")([^"]*)"')
+# Match backslash escapes and inline code spans (never crossing blank lines) before
+# Markdown link destinations and non-footnote reference definitions; block code and
+# HTML blocks are skipped via MarkdownIt, and destinations are gated against parsed AST targets.
+_MD_LINK = re.compile(
+    r"(?P<escape>\\.)"
+    r"|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)(?P=ticks)(?!`)"
+    r"|(?P<prefix>(?<!\\)\]\([ \t\n]*|^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?)"
+    r"(?P<destination><[^<>\n]*>|(?:[^\s()<>]|\([^\s()<>]*\))+)",
+    re.MULTILINE | re.DOTALL,
+)
 
 
 def _image_dimensions(data: bytes) -> tuple[int, int] | None:
@@ -283,11 +293,8 @@ def _extract_h2_section(markdown: str, heading: str) -> str:
     return matches[0]
 
 
-def readme_intro_html(
-    markdown: str,
-    save_image: Callable[[str, bytes], str] | None = None,
-) -> str:
-    """Parse the opening orientation paragraphs before ``## Quick Start`` for index.html."""
+def readme_intro_paragraphs(markdown: str) -> tuple[str, ...]:
+    """Extract the opening orientation paragraphs before ``## Quick Start`` as raw Markdown."""
     tokens = MarkdownIt().parse(markdown)
     paragraphs: list[str] = []
     for index, token in enumerate(tokens):
@@ -301,6 +308,15 @@ def readme_intro_html(
         raise ValueError(
             "Expected opening orientation paragraphs in README.md before ## Quick Start"
         )
+    return tuple(paragraphs)
+
+
+def readme_intro_html(
+    markdown: str,
+    save_image: Callable[[str, bytes], str] | None = None,
+) -> str:
+    """Parse the opening orientation paragraphs before ``## Quick Start`` for index.html."""
+    paragraphs = readme_intro_paragraphs(markdown)
     tree = parse_markdown("\n\n".join(paragraphs), title="", trust_mode="sanitized")
     rewritten = rewrite(
         tree,
@@ -311,15 +327,25 @@ def readme_intro_html(
     return rewritten.html.strip()
 
 
-def readme_feature_cards(
+def readme_intro_markdown(
     markdown: str,
     save_image: Callable[[str, bytes], str] | None = None,
-) -> tuple[FeatureCard, ...]:
-    """Parse ``## What It’s Built For`` bullets into homepage cards with rewritten links."""
+) -> str:
+    """Return the README opening orientation paragraphs with links rewritten for index.md."""
+    paragraphs = readme_intro_paragraphs(markdown)
+    return rewrite_markdown(
+        "\n\n".join(paragraphs),
+        "README.md",
+        _reject_image if save_image is None else save_image,
+        target_route="index.html",
+    ).strip()
+
+
+def readme_feature_bullets(markdown: str) -> tuple[tuple[str, str], ...]:
+    """Extract ``## What It’s Built For`` bullets as ``(title, body_markdown)`` pairs."""
     section = _extract_h2_section(markdown, "What It’s Built For")
     tokens = MarkdownIt().parse(section)
-    cards: list[FeatureCard] = []
-    image_handler = _reject_image if save_image is None else save_image
+    bullets: list[tuple[str, str]] = []
     in_list = False
     list_depth = 0
     for index, token in enumerate(tokens):
@@ -363,21 +389,28 @@ def readme_feature_cards(
                 )
             title = match.group(1).strip().rstrip(".")
             body_md = match.group(2).strip()
-            tree = parse_markdown(body_md, title="", trust_mode="sanitized")
-            rewritten = rewrite(tree, "README.md", image_handler, target_route="index.html")
-            cards.append(
-                FeatureCard(title=title, body_html=_unwrap_single_paragraph(rewritten.html))
-            )
-    if not cards:
+            bullets.append((title, body_md))
+    if not bullets:
         raise ValueError("No feature bullets found under README What It’s Built For")
+    return tuple(bullets)
+
+
+def readme_feature_cards(
+    markdown: str,
+    save_image: Callable[[str, bytes], str] | None = None,
+) -> tuple[FeatureCard, ...]:
+    """Parse ``## What It’s Built For`` bullets into homepage cards with rewritten links."""
+    image_handler = _reject_image if save_image is None else save_image
+    cards: list[FeatureCard] = []
+    for title, body_md in readme_feature_bullets(markdown):
+        tree = parse_markdown(body_md, title="", trust_mode="sanitized")
+        rewritten = rewrite(tree, "README.md", image_handler, target_route="index.html")
+        cards.append(FeatureCard(title=title, body_html=_unwrap_single_paragraph(rewritten.html)))
     return tuple(cards)
 
 
-def readme_built_for_note_html(
-    markdown: str,
-    save_image: Callable[[str, bytes], str] | None = None,
-) -> str:
-    """Return the trailing note paragraph under ``## What It’s Built For`` if present."""
+def readme_built_for_note_markdown(markdown: str) -> str:
+    """Return the raw trailing note paragraph under ``## What It’s Built For`` if present."""
     section = _extract_h2_section(markdown, "What It’s Built For")
     tokens = MarkdownIt().parse(section)
     saw_list_close = False
@@ -396,7 +429,18 @@ def readme_built_for_note_html(
             "Expected at most one trailing note paragraph under README What It’s Built For, "
             f"found {len(paragraphs)}"
         )
-    tree = parse_markdown(paragraphs[0], title="", trust_mode="sanitized")
+    return paragraphs[0]
+
+
+def readme_built_for_note_html(
+    markdown: str,
+    save_image: Callable[[str, bytes], str] | None = None,
+) -> str:
+    """Return the trailing note paragraph under ``## What It’s Built For`` if present."""
+    note = readme_built_for_note_markdown(markdown)
+    if not note:
+        return ""
+    tree = parse_markdown(note, title="", trust_mode="sanitized")
     rewritten = rewrite(
         tree,
         "README.md",
@@ -503,3 +547,93 @@ def rewrite(
         return f'{prefix}{escape(url._replace(path=output).geturl())}"'
 
     return replace(tree, html=_DESTINATION.sub(destination, tree.html))
+
+
+def rewrite_markdown(
+    markdown: str,
+    source: str,
+    save_image: Callable[[str, bytes], str],
+    *,
+    target_route: str | None = None,
+) -> str:
+    """Rewrite Markdown links and images for published .md twins, leaving code untouched."""
+    route = MANUALS.get(source, "index.html") if target_route is None else target_route
+    directory = posixpath.dirname(route)
+    parser = MarkdownIt("js-default", {"html": True})
+    env: dict[str, object] = {}
+    tokens = parser.parse(markdown, env)
+    image_sources: set[str] = set()
+    link_destinations: set[str] = set()
+    for token in tokens:
+        for child in token.children or ():
+            if child.type == "image":
+                src = child.attrGet("src")
+                if isinstance(src, str):
+                    image_sources.add(src)
+            elif child.type == "link_open":
+                href = child.attrGet("href")
+                if isinstance(href, str):
+                    link_destinations.add(href)
+    references = env.get("references")
+    if isinstance(references, dict):
+        for ref in cast(dict[object, object], references).values():
+            if isinstance(ref, dict):
+                href = cast(dict[object, object], ref).get("href")
+                if isinstance(href, str):
+                    link_destinations.add(href)
+
+    # Validate every AST-parsed image up front so unapproved images cannot bypass rewriting.
+    for src in image_sources:
+        img_path = resolve_embedded_path(src, source)
+        if img_path not in _SCREENSHOTS or (ROOT / img_path).resolve() != ROOT / img_path:
+            raise ValueError(f"Unapproved image in {source}: {src}")
+
+    parsed_destinations = image_sources | link_destinations
+
+    def destination(match: re.Match[str]) -> str:
+        if match.group("escape") or match.group("ticks"):
+            return match.group()
+        raw = match.group("destination")
+        angle = raw.startswith("<")
+        authored = raw[1:-1] if angle else raw
+        normalized = parser.normalizeLink(authored)
+        if normalized not in parsed_destinations:
+            return match.group()
+        url = urlsplit(authored)
+        path = resolve_embedded_path(authored, source)
+        if normalized in image_sources:
+            if path not in _SCREENSHOTS or (ROOT / path).resolve() != ROOT / path:
+                raise ValueError(f"Unapproved image in {source}: {authored}")
+            image = ROOT / path
+            data = image.read_bytes()
+            output = posixpath.relpath(save_image(image.name, data), directory)
+            return match.group("prefix") + (f"<{output}>" if angle else output)
+        if url.scheme or url.netloc or not url.path:
+            return match.group()
+        if path is None:
+            raise ValueError(f"Invalid link in {source}: {authored}")
+        if path in MANUALS:
+            md_target = Path(MANUALS[path]).with_suffix(".md").as_posix()
+            output = posixpath.relpath(md_target, directory)
+            if path == "README.md" and url.fragment == "quick-start":
+                url = url._replace(fragment="")
+        else:
+            kind = "tree" if url.path.endswith("/") else "blob"
+            output = f"{REPO}/{kind}/main/{quote(path, safe='/%')}"
+        rewritten = url._replace(path=output).geturl()
+        return match.group("prefix") + (f"<{rewritten}>" if angle else rewritten)
+
+    lines = markdown.splitlines(keepends=True)
+    parts: list[str] = []
+    end = 0
+    for token in tokens:
+        if token.type not in {"fence", "code_block", "html_block"} or token.map is None:
+            continue
+        start, stop = token.map
+        if start < end:
+            continue
+        parts.append(_MD_LINK.sub(destination, "".join(lines[end:start])))
+        parts.append("".join(lines[start:stop]))
+        end = stop
+    parts.append(_MD_LINK.sub(destination, "".join(lines[end:])))
+    return "".join(parts)
