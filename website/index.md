@@ -49,12 +49,23 @@ colophon:
   - >-
     Built with 🤍 by [Josh](https://x.com/ojoshe) in San Francisco.
   - >-
-    I’d love to hear if you find it useful or what you do with it. It’s free to use under
-    AGPL-3.0-or-later; contact me if you need a separate commercial license (Twitter DMs are best).
+    Metabrowser is 100% agent-written, mostly with Neon, with review and earlier components by
+    Astra and Fable.
   - >-
-    Metabrowser is [AGPL-3.0-or-later](https://github.com/jlevy/metabrowser/blob/main/LICENSE),
-    provided as is without warranty, and built with [KPress](https://github.com/jlevy/kpress),
-    [fdu](https://github.com/jlevy/fdu), and [tbd](https://github.com/jlevy/tbd).
+    It is built on several other tools, especially [KPress](https://github.com/jlevy/kpress),
+    [fdu](https://github.com/jlevy/fdu), [tryscript](https://github.com/jlevy/tryscript), and
+    [tbd](https://github.com/jlevy/tbd). Tabular data support uses
+    [SoftSchema](https://github.com/jlevy/softschema).
+  - >-
+    Videos are made with [vidtk](https://github.com/jlevy/vidtk). Documentation follows
+    [Practical Prose](https://github.com/jlevy/practical-prose).
+  - >-
+    I’d love to hear if you find it useful or what you do with it.
+  - >-
+    Metabrowser is free to use under
+    [AGPL-3.0-or-later](https://github.com/jlevy/metabrowser/blob/main/LICENSE) and is provided as
+    is without warranty. Contact me if you are interested in a commercial license (Twitter DMs are
+    best).
 ---
 # Effortlessly browse millions of files and thousands of PRs.
 
