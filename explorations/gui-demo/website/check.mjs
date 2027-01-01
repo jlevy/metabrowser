@@ -222,11 +222,25 @@ try {
 
       const siteHeaders = document.querySelectorAll("header.mb-site-header").length;
       const kpressSiteHeaders = document.querySelectorAll(".kpress-site-header").length;
+      const tabsEl = document.querySelector(".mb-showcase .tabs");
+      const tabsRect = tabsEl.getBoundingClientRect();
+      const captionEl = document.querySelector(".mb-showcase-caption");
+      const captionRect = captionEl.getBoundingClientRect();
       const frame = document.querySelector(".mb-showcase-frame").getBoundingClientRect();
       const footEl = document.querySelector(".mb-showcase-foot");
       const foot = footEl.getBoundingClientRect();
+      const actionsRect = footEl.querySelector(".actions").getBoundingClientRect();
       const tourEl = document.getElementById("tour");
       const tourRect = tourEl.getBoundingClientRect();
+      const frameTopBeforeTabs = frame.top;
+      let maxFrameTopShift = 0;
+      const showcaseTabs = [...tabsEl.querySelectorAll("a")];
+      for (const tab of showcaseTabs) {
+        tab.click();
+        const nextTop = document.querySelector(".mb-showcase-frame").getBoundingClientRect().top;
+        maxFrameTopShift = Math.max(maxFrameTopShift, Math.abs(nextTop - frameTopBeforeTabs));
+      }
+      showcaseTabs[0].click();
       const wordmark = document.querySelector(".mb-site-header .wordmark").getBoundingClientRect();
       const nav = document.querySelector(".mb-site-header nav").getBoundingClientRect();
       const settings = document.getElementById("settings-btn").getBoundingClientRect();
@@ -311,6 +325,15 @@ try {
       return {
         siteHeaders,
         kpressSiteHeaders,
+        captionAboveFrameGap: frame.top - captionRect.bottom,
+        captionBelowTabsGap: captionRect.top - tabsRect.bottom,
+        captionCenterOffset: Math.abs(
+          (captionRect.left + captionRect.right) / 2 - (frame.left + frame.right) / 2,
+        ),
+        actionsCenterOffset: Math.abs(
+          (actionsRect.left + actionsRect.right) / 2 - (frame.left + frame.right) / 2,
+        ),
+        maxFrameTopShift,
         captionGap: foot.top - frame.bottom,
         tourInFoot: footEl.contains(tourEl),
         tourBelowFoot: tourRect.top >= foot.bottom - 1,
@@ -346,8 +369,29 @@ try {
       `${theme} settings button clipped past viewport (${homeMetrics.settingsRight} > ${homeMetrics.viewportWidth})`,
     );
     assert.ok(
+      homeMetrics.captionBelowTabsGap >= 10,
+      `${theme} showcase caption must sit cleanly below tabs (gap=${homeMetrics.captionBelowTabsGap}px)`,
+    );
+    assert.ok(
+      homeMetrics.captionAboveFrameGap >= 10,
+      `${theme} showcase caption must sit cleanly above frame (gap=${homeMetrics.captionAboveFrameGap}px)`,
+    );
+    assert.ok(
+      homeMetrics.captionCenterOffset <= 2,
+      `${theme} showcase caption must be centered above frame (offset=${homeMetrics.captionCenterOffset}px)`,
+    );
+    assert.ok(
+      homeMetrics.actionsCenterOffset <= 2,
+      `${theme} showcase actions must be centered below frame (offset=${homeMetrics.actionsCenterOffset}px)`,
+    );
+    assert.equal(
+      homeMetrics.maxFrameTopShift,
+      0,
+      `${theme} switching showcase tabs must not shift frame vertically (shift=${homeMetrics.maxFrameTopShift}px)`,
+    );
+    assert.ok(
       homeMetrics.captionGap >= 10,
-      `${theme} showcase caption must be separated from frame (gap=${homeMetrics.captionGap}px)`,
+      `${theme} showcase actions must be separated from frame (gap=${homeMetrics.captionGap}px)`,
     );
     assert.equal(
       homeMetrics.tourInFoot,

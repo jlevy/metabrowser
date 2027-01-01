@@ -901,7 +901,18 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
         walkthrough_match.group(1),
     )
 
-    # #tour renders outside .mb-showcase-foot in its own .mb-showcase-tour row.
+    # Showcase caption sits between the tab bar and frame; Play/Screenshot sit in .mb-showcase-foot
+    # and #tour renders outside .mb-showcase-foot in its own .mb-showcase-tour row.
+    showcase_match = re.search(
+        r'<div class="tab-bar tabs"[^>]*>.*?</div>\s*'
+        r'<div class="caption mb-showcase-caption"[^>]*>(.*?)</div>\s*'
+        r'<div class="mb-showcase-frame">',
+        home_html,
+        flags=re.DOTALL,
+    )
+    assert showcase_match is not None
+    assert showcase_match.group(1).strip()
+
     foot_match = re.search(
         r'<div class="mb-showcase-foot">(.*?)</div>\s*<div class="mb-showcase-tour">(.*?)</div>',
         home_html,
@@ -909,6 +920,7 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     )
     assert foot_match is not None
     foot_html, tour_row_html = foot_match.groups()
+    assert 'class="caption' not in foot_html
     assert 'id="play"' in foot_html
     assert "aria-pressed" not in foot_html
     assert 'id="screenshot"' in foot_html

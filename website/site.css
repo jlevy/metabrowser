@@ -459,13 +459,24 @@ body.mb-home-body .kpress-site-footer {
   background: var(--bg);
   border-bottom: 1px solid var(--border);
   padding: 0;
-  margin: 0 0 18px;
+  margin: 0 0 16px;
   justify-content: center;
 }
 
 .mb-showcase .tabs a {
   flex: 0 0 auto;
   white-space: nowrap;
+}
+
+.mb-showcase-caption {
+  max-width: 78ch;
+  min-height: 1.5em;
+  margin: 0 auto 16px;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--text);
+  font-size: var(--document-body-font-size);
+  line-height: 1.5;
 }
 
 .mb-showcase-frame {
@@ -498,29 +509,23 @@ body.mb-home-body .kpress-site-footer {
   margin: 0;
 }
 
-/* Caption and actions sit cleanly below the framed screenshot on --bg with a gap. */
+/* Actions sit cleanly centered below the framed showcase on --bg with a gap. */
 .mb-showcase-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 10px 16px;
   margin-top: 18px;
   padding: 0 2px;
-}
-
-.mb-showcase-foot .caption {
-  color: var(--text);
-  font-size: var(--document-body-font-size);
-  margin: 0;
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 14px;
-  margin-left: auto;
 }
 
 .mb-action-link {
@@ -795,8 +800,10 @@ a:focus-visible .mb-dir-arrow {
   :root .mb-showcase .tabs {
     --tab-padding-x: var(--tab-compact-padding-x);
   }
+  .mb-showcase-caption {
+    min-height: 3em;
+  }
   .actions {
-    margin-left: 0;
     gap: 10px;
   }
 }
