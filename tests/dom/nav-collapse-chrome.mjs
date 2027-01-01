@@ -82,7 +82,7 @@ const READ = `(() => {
       const rect = strip.getBoundingClientRect();
       return { top: rect.top + strip.clientTop, height: strip.clientHeight };
     })(),
-    padding: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--content-padding-x")),
+    padding: parseFloat(getComputedStyle(document.getElementById("preview-pane")).getPropertyValue("--content-padding-x")),
     up: up ? box(up) : null,
     button: box(button),
     window: document.documentElement.clientWidth,

@@ -482,6 +482,7 @@ try {
       navPane.style.width = widthPx + "px";
       const bar = document.querySelector(".nav-tab-bar");
       const barLeft = bar.getBoundingClientRect().left;
+      const barInsetPx = parseFloat(getComputedStyle(bar).getPropertyValue("--pane-header-padding-x"));
       const tabs = [...bar.querySelectorAll(".tab-btn")];
       const first = tabs[0];
       const firstStyle = getComputedStyle(first);
@@ -495,7 +496,7 @@ try {
           parseFloat(getComputedStyle(wrappedFirst).paddingLeft) -
           barLeft
         : null;
-      return { padLeft, padRight, labelLeft, wrappedLabelLeft };
+      return { insetPx: barInsetPx, padLeft, padRight, labelLeft, wrappedLabelLeft };
     };
     const narrow = sampleNav(180);
     const defaultWidth = sampleNav(300);
@@ -557,27 +558,30 @@ try {
   })()`,
   );
   check(
-    "contextual tab density: narrow nav pane uses compact padding and keeps column inset on both rows",
+    "contextual tab density: narrow nav pane uses compact padding and keeps its scaled column inset on both rows",
     near(tabDensity.narrow.padLeft, tabDensity.compactPx) &&
       near(tabDensity.narrow.padRight, tabDensity.compactPx) &&
-      near(tabDensity.narrow.labelLeft, tabDensity.insetPx) &&
+      tabDensity.narrow.insetPx < tabDensity.defaultWidth.insetPx - 0.5 &&
+      near(tabDensity.narrow.labelLeft, tabDensity.narrow.insetPx) &&
       tabDensity.narrow.wrappedLabelLeft !== null &&
-      near(tabDensity.narrow.wrappedLabelLeft, tabDensity.insetPx),
+      near(tabDensity.narrow.wrappedLabelLeft, tabDensity.narrow.insetPx),
     JSON.stringify(tabDensity.narrow),
   );
   check(
-    "contextual tab density: default 300px nav pane scales padding between compact and full while keeping column inset",
+    "contextual tab density: default 300px nav pane scales padding between compact and full while keeping the 12px baseline column inset",
     tabDensity.defaultWidth.padLeft > tabDensity.compactPx + 0.5 &&
       tabDensity.defaultWidth.padLeft < tabDensity.fullPx - 0.5 &&
       near(tabDensity.defaultWidth.padLeft, tabDensity.defaultWidth.padRight) &&
-      near(tabDensity.defaultWidth.labelLeft, tabDensity.insetPx),
+      near(tabDensity.defaultWidth.insetPx, tabDensity.insetPx) &&
+      near(tabDensity.defaultWidth.labelLeft, tabDensity.defaultWidth.insetPx),
     JSON.stringify(tabDensity.defaultWidth),
   );
   check(
-    "contextual tab density: wide nav pane expands to full --file-tab-padding-x and keeps column inset",
+    "contextual tab density: wide nav pane expands to full --file-tab-padding-x and widens its column inset monotonically",
     near(tabDensity.wide.padLeft, tabDensity.fullPx) &&
       near(tabDensity.wide.padRight, tabDensity.fullPx) &&
-      near(tabDensity.wide.labelLeft, tabDensity.insetPx),
+      tabDensity.wide.insetPx > tabDensity.defaultWidth.insetPx + 0.5 &&
+      near(tabDensity.wide.labelLeft, tabDensity.wide.insetPx),
     JSON.stringify(tabDensity.wide),
   );
   check(
@@ -955,6 +959,7 @@ for (const [width, measured] of [
   ["default", bands],
   ["wide", wide],
 ]) {
+  const widthRef = measured.files?.lines[0] ?? reference;
   for (const [name, band] of Object.entries(measured)) {
     if (band === null || reference === undefined) {
       continue;
@@ -972,8 +977,8 @@ for (const [width, measured] of [
       }
       const ink = line.note ? notes[0].color : reference.color;
       check(`${where}: color`, line.color === ink, `${line.color} against ${ink}`);
-      if (line.textLeft !== null) {
-        check(`${where}: inset`, near(line.textLeft, reference.textLeft), `${line.textLeft}`);
+      if (line.textLeft !== null && widthRef?.textLeft !== null) {
+        check(`${where}: inset`, near(line.textLeft, widthRef.textLeft), `${line.textLeft}`);
       }
       // A count summary's number is bold, and inline in one item of the line with its
       // words: as an item of its own, the line's gap would part it from them, and it

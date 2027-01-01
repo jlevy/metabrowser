@@ -1357,19 +1357,32 @@ computed sizes are identical at two browser root sizes.
 
 ### Main View Gutter
 
-The main view’s gutter, `--content-padding-x`, and its block pad, `--content-padding-y`,
-step up with the window, so a wide window’s page has room against the navigation pane
-and the window’s edge, and a narrow window keeps its tight gutter.
-The narrow values are the `:root` rule’s in `static/styles.css`, and the window steps
-are the `@media (min-width: …)` rules right after that block, with the measurement that
-set them.
+The main view’s outer gutter (`--content-padding-x`) and block pad
+(`--content-padding-y`) scale continuously with the main frame’s own inline size via
+piecewise-linear `clamp()` ramps on `.preview-frame > *` in `static/styles.css`, rather
+than stepping discretely at viewport media queries.
+Narrow panes tighten to save space for content, mid-width panes pass through the `:root`
+baseline, and wide panes open gradually up to an upper cap so content breathes against
+the navigation divider and window edge without compressing KPress’s docked-TOC band.
+The navigation column’s shared horizontal inset (`--pane-header-padding-x`) scales
+continuously on `.tree-pane > *` by the same construction, keeping `:root`’s baseline
+unchanged for main-pane consumers such as `.page-reading-column` and viewer toolbars.
+All three tokens are registered `@property` lengths (`syntax: "<length>"`) so `cqi`
+resolves once on the pane’s direct children and inherits downward in resolved pixels
+through nested `inline-size` containers (`.folder-overview-host`, `.diff-markdown`,
+`.github-pull`, `.event-log-body`). A leaf-subtree style firewall in `static/styles.css`
+stops custom-property invalidation from walking dense token, cell, and row subtrees
+during pane-width drags, keeping resize recalculation fast.
 
-The window decides rather than the main view, which is the one place the shell sizes
-against the viewport: hiding the navigation pane changes the main view’s width, and a
-gutter keyed to it would jump at every toggle.
-Everything made from the two tokens follows, the view header’s top pad, the chevron
-centered in the gutter, and every plugin that pads by them.
-`tests/test_reading_column_chrome.py` measures the steps in headless Chrome.
+Everything derived from `--content-padding-x` and `--content-padding-y` follows
+automatically, including `--view-header-padding-top` (re-bound on `.preview-frame > *`),
+every `.content-body` plugin host, and `static/nav-collapse.js`, which glides content
+smoothly across both `--content-padding-x` and `--reading-inset` changes when hiding or
+showing the navigation pane.
+The collapse chevron (`.nav-collapse-toggle`) stays centered in narrow/medium gutters
+and anchors beside the divider in wide gutters via `clamp()`.
+`tests/test_reading_column_chrome.py` and `tests/test_nav_metadata_chrome.py` measure
+both ramps in headless Chrome.
 
 Every view host mounted with `.content-body` inherits this outer gutter and
 `--reading-inset` directly from `.content-body`—plugins never replace horizontal padding
@@ -4615,8 +4628,10 @@ measures the strip’s row from the first paint and gives `--nav-shortcut-row-to
 `--nav-shortcut-row-height` to the chevron and the divider alone; set on their shared
 container, each change restyled the whole open document.
 The stylesheet places the chevron from them, the gutter’s `--content-padding-x`, and
-Up’s size, `--view-header-up-size`. It has no plate of its own, so the page’s edge and
-the pane’s shadow show through it; only the hover surface fills it.
+Up’s size, `--view-header-up-size`, centering it in narrow and medium gutters and
+clamping it near the divider once the gutter widens further.
+It has no plate of its own, so the page’s edge and the pane’s shadow show through it;
+only the hover surface fills it.
 Holding Shift badges it with Backslash, over its inline end, as every icon button’s
 badge sits.
 
@@ -4648,8 +4663,9 @@ gutter and the frame’s whole width.
 Only in the wide band, a main view wide enough for KPress to dock a document’s table of
 contents (`@container kpress-doc` in `markdown.css`): narrower, the card is nearly all
 the pane holds, and with the pane shown every column starts at the gutter, as before.
-The column glides to its place with the frame’s slide, from where it was drawn, rather
-than jumping when the layout changes, and moves at once under reduced motion.
+The column glides to its place with the frame’s slide across both `--content-padding-x`
+and `--reading-inset` changes, from where it was drawn, rather than jumping when the
+layout changes, and moves at once under reduced motion.
 
 A view opts in by stating its column’s width as `--reading-unit` on the main view’s
 children; the shell turns it into `--reading-inset` (`static/styles.css`), which the
