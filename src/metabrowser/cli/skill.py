@@ -4,12 +4,19 @@ Bundles the repository's `skills/metabrowser/` directory inside the Python wheel
 publishes it to user-global (`~/.agents/skills/metabrowser`), project-local
 (`./.agents/skills/metabrowser`), or custom skill directories using atomic
 sibling-directory replacement with rollback on failure.
+
+Every managed installation writes a `.metab-skill-manifest.json` ownership receipt
+recording the exact files and SHA-256 digests written by `metab skill install`. Later
+`install` and `uninstall` operations verify every file on disk against that receipt and
+refuse destructive replacement or removal when local edits, extra files, or an unowned
+directory are present unless `--force` is passed.
 """
 
 from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import posixpath
 import re
@@ -32,16 +39,18 @@ from metabrowser.errors import CLIError
 SKILL_NAME: Final = "metabrowser"
 SKILL_ENTRY_FILE: Final = "SKILL.md"
 OPENAI_AGENT_FILE: Final = "agents/openai.yaml"
+SKILL_MANIFEST_FILE: Final = ".metab-skill-manifest.json"
+SKILL_MANIFEST_SCHEMA_VERSION: Final = 1
 AGENTS_SKILLS_REL: Final = Path(".agents") / "skills" / SKILL_NAME
 CLAUDE_SKILLS_REL: Final = Path(".claude") / "skills" / SKILL_NAME
 CLAUDE_RELATIVE_LINK_TARGET: Final = Path("..") / ".." / ".agents" / "skills" / SKILL_NAME
 
 type SkillScope = Literal["global", "project", "dir"]
 type LocationScope = Literal["global", "project", "claude_global", "claude_project"]
-type LocationStatus = Literal["not_installed", "current", "outdated", "unmanaged"]
+type LocationStatus = Literal["not_installed", "current", "outdated", "modified", "unmanaged"]
 type InstallAction = Literal["installed", "updated", "unchanged"]
 type UninstallAction = Literal["uninstalled", "not_installed"]
-type ClaudeLinkMode = Literal["symlink", "copy"]
+type ClaudeLinkMode = Literal["symlink", "copy", "shared"]
 
 _SCHEME_RE: Final = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 _MARKDOWN_LINK_RE: Final = re.compile(
@@ -51,6 +60,7 @@ _MARKDOWN_LINK_RE: Final = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 _FENCE_RE: Final = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
+_MAX_DETAIL_ITEMS: Final = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +75,16 @@ class SkillBundle:
     @property
     def file_names(self) -> tuple[str, ...]:
         return tuple(sorted(self.files))
+
+
+@dataclass(frozen=True, slots=True)
+class _DirectoryAudit:
+    """Classification of an existing regular skill directory against its ownership receipt."""
+
+    kind: Literal["intact", "modified", "unmanaged", "future_manifest"]
+    is_same_name_skill: bool
+    files: dict[str, bytes] | None = None
+    detail: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +235,21 @@ def compute_bundle_digest(bundle_files: Mapping[str, bytes]) -> str:
     return hasher.hexdigest()
 
 
+def _build_manifest_bytes(bundle: SkillBundle) -> bytes:
+    """Serialize the managed ownership receipt written inside an installed skill directory."""
+    payload = {
+        "schema_version": SKILL_MANIFEST_SCHEMA_VERSION,
+        "skill": bundle.name,
+        "metab_version": bundle.version,
+        "bundle_digest": bundle.digest,
+        "files": {
+            rel_path: hashlib.sha256(bundle.files[rel_path]).hexdigest()
+            for rel_path in sorted(bundle.files)
+        },
+    }
+    return (json.dumps(payload, indent=2, sort_keys=False) + "\n").encode("utf-8")
+
+
 def _validate_bundle_rel_path(rel_path: str) -> PurePosixPath:
     """Ensure a bundle file key is a safe relative POSIX path with no traversal segments."""
     if not rel_path or "\0" in rel_path or "\\" in rel_path or rel_path.startswith("/"):
@@ -224,6 +259,8 @@ def _validate_bundle_rel_path(rel_path: str) -> PurePosixPath:
         raise CLIError(f"invalid relative path in skill bundle: {rel_path!r}")
     if ":" in parts[0]:
         raise CLIError(f"invalid relative path in skill bundle: {rel_path!r}")
+    if rel_path == SKILL_MANIFEST_FILE:
+        raise CLIError(f"skill bundle cannot directly contain reserved manifest {rel_path!r}")
     posix = PurePosixPath(rel_path)
     if posix.is_absolute():
         raise CLIError(f"invalid relative path in skill bundle: {rel_path!r}")
@@ -241,7 +278,7 @@ def _collect_traversable_files(
         raise CLIError(f"could not list skill bundle directory {root}: {exc}") from exc
     for entry in entries:
         name = entry.name
-        if name == ".DS_Store":
+        if name == ".DS_Store" or (not prefix and name == SKILL_MANIFEST_FILE):
             continue
         if name in {".", ".."} or "/" in name or "\\" in name:
             raise CLIError(f"invalid entry name in skill bundle: {name!r}")
@@ -349,6 +386,7 @@ def _iter_relative_markdown_links(body: str) -> list[str]:
 def validate_skill_tree(directory: Path) -> dict[str, bytes]:
     """Validate a staged or installed skill directory as one logical bundle.
 
+    Returns the mapping of logical skill content files (excluding `.metab-skill-manifest.json`).
     Verifies:
     - no symlinks anywhere under *directory*;
     - `SKILL.md` exists, decodes as UTF-8, and has valid frontmatter with `name == "metabrowser"`
@@ -389,6 +427,8 @@ def validate_skill_tree(directory: Path) -> dict[str, bytes]:
             if not candidate.is_file():
                 raise CLIError(f"skill bundle contains non-regular file: {candidate}")
             rel = candidate.relative_to(directory).as_posix()
+            if rel == SKILL_MANIFEST_FILE:
+                continue
             try:
                 collected[rel] = candidate.read_bytes()
             except OSError as exc:
@@ -462,8 +502,8 @@ def validate_skill_tree(directory: Path) -> dict[str, bytes]:
     return collected
 
 
-def is_managed_skill_directory(target: Path) -> tuple[bool, str | None]:
-    """Return `(True, None)` when *target* is a regular directory owned by the `metabrowser` skill."""
+def _has_same_name_skill_entry(target: Path) -> tuple[bool, str | None]:
+    """Return `(True, None)` when *target* is a regular directory whose `SKILL.md` declares `metabrowser`."""
     try:
         if target.is_symlink():
             return False, "target is a symbolic link, not a managed skill directory"
@@ -484,12 +524,317 @@ def is_managed_skill_directory(target: Path) -> tuple[bool, str | None]:
     return True, None
 
 
-def _ensure_managed_target(target: Path, *, operation: str) -> None:
-    managed, reason = is_managed_skill_directory(target)
-    if not managed:
-        raise CLIError(
-            f"refusing to {operation} {target}: {reason}; move or remove it manually if intended"
+def _summarize_changes(
+    *,
+    edited: list[str],
+    extra: list[str],
+    missing: list[str],
+    symlinks: list[str],
+    extra_dirs: list[str],
+) -> str:
+    def _fmt(label: str, items: list[str]) -> str:
+        shown = ", ".join(items[:_MAX_DETAIL_ITEMS])
+        if len(items) > _MAX_DETAIL_ITEMS:
+            shown += f", and {len(items) - _MAX_DETAIL_ITEMS} more"
+        return f"{label} {shown}"
+
+    parts: list[str] = []
+    if edited:
+        parts.append(_fmt("modified", edited))
+    if extra:
+        parts.append(_fmt("extra", extra))
+    if missing:
+        parts.append(_fmt("missing", missing))
+    if symlinks:
+        parts.append(_fmt("symlink", symlinks))
+    if extra_dirs:
+        parts.append(_fmt("extra directory", extra_dirs))
+    return "local changes detected: " + "; ".join(parts)
+
+
+def _audit_skill_directory(directory: Path) -> _DirectoryAudit:
+    """Inspect an existing regular directory against `.metab-skill-manifest.json`."""
+    same_name, same_name_reason = _has_same_name_skill_entry(directory)
+    manifest_path = directory / SKILL_MANIFEST_FILE
+
+    try:
+        manifest_is_symlink = manifest_path.is_symlink()
+        manifest_exists = manifest_path.exists()
+    except OSError as exc:
+        return _DirectoryAudit(
+            kind="unmanaged",
+            is_same_name_skill=same_name,
+            detail=f"could not inspect {SKILL_MANIFEST_FILE}: {exc}",
         )
+
+    if manifest_is_symlink:
+        return _DirectoryAudit(
+            kind="unmanaged",
+            is_same_name_skill=same_name,
+            detail=f"{SKILL_MANIFEST_FILE} is a symbolic link, not a managed receipt",
+        )
+
+    if not manifest_exists:
+        if same_name:
+            detail = f"missing {SKILL_MANIFEST_FILE}; directory was not installed by metab skill"
+        else:
+            detail = same_name_reason or "directory is not a managed metabrowser skill"
+        return _DirectoryAudit(
+            kind="unmanaged",
+            is_same_name_skill=same_name,
+            detail=detail,
+        )
+
+    if not manifest_path.is_file():
+        return _DirectoryAudit(
+            kind="unmanaged",
+            is_same_name_skill=same_name,
+            detail=f"{SKILL_MANIFEST_FILE} is not a regular file",
+        )
+
+    try:
+        raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return _DirectoryAudit(
+            kind="unmanaged",
+            is_same_name_skill=same_name,
+            detail=f"{SKILL_MANIFEST_FILE} could not be parsed: {exc}",
+        )
+
+    if not isinstance(raw_manifest, dict):
+        return _DirectoryAudit(
+            kind="unmanaged",
+            is_same_name_skill=same_name,
+            detail=f"{SKILL_MANIFEST_FILE} must be a JSON object",
+        )
+
+    schema_version = raw_manifest.get("schema_version")
+    if isinstance(schema_version, int) and not isinstance(schema_version, bool):
+        if schema_version > SKILL_MANIFEST_SCHEMA_VERSION:
+            return _DirectoryAudit(
+                kind="future_manifest",
+                is_same_name_skill=same_name,
+                detail=(
+                    f"{SKILL_MANIFEST_FILE} uses newer schema_version {schema_version} "
+                    f"(supported: {SKILL_MANIFEST_SCHEMA_VERSION}); upgrade metab"
+                ),
+            )
+        if schema_version != SKILL_MANIFEST_SCHEMA_VERSION:
+            return _DirectoryAudit(
+                kind="unmanaged",
+                is_same_name_skill=same_name,
+                detail=f"{SKILL_MANIFEST_FILE} has unsupported schema_version {schema_version!r}",
+            )
+    else:
+        return _DirectoryAudit(
+            kind="unmanaged",
+            is_same_name_skill=same_name,
+            detail=f"{SKILL_MANIFEST_FILE} has invalid schema_version {schema_version!r}",
+        )
+
+    if raw_manifest.get("skill") != SKILL_NAME:
+        return _DirectoryAudit(
+            kind="unmanaged",
+            is_same_name_skill=same_name,
+            detail=(
+                f"{SKILL_MANIFEST_FILE} declares skill {raw_manifest.get('skill')!r}, "
+                f"not {SKILL_NAME!r}"
+            ),
+        )
+
+    raw_files = raw_manifest.get("files")
+    if not isinstance(raw_files, dict) or not raw_files:
+        return _DirectoryAudit(
+            kind="unmanaged",
+            is_same_name_skill=same_name,
+            detail=f"{SKILL_MANIFEST_FILE} has missing or invalid files map",
+        )
+
+    manifest_files: dict[str, str] = {}
+    for key, val in raw_files.items():
+        if (
+            not isinstance(key, str)
+            or not isinstance(val, str)
+            or len(val) != 64
+            or any(ch not in "0123456789abcdef" for ch in val)
+        ):
+            return _DirectoryAudit(
+                kind="unmanaged",
+                is_same_name_skill=same_name,
+                detail=f"{SKILL_MANIFEST_FILE} has invalid entry for {key!r}",
+            )
+        try:
+            _validate_bundle_rel_path(key)
+        except CLIError:
+            return _DirectoryAudit(
+                kind="unmanaged",
+                is_same_name_skill=same_name,
+                detail=f"{SKILL_MANIFEST_FILE} has unsafe path {key!r}",
+            )
+        manifest_files[key] = val
+
+    # Walk the entire directory to detect edited files, extra files, symlinks, or extra dirs.
+    walk_error: list[OSError] = []
+
+    def _on_walk_error(err: OSError) -> None:
+        walk_error.append(err)
+
+    disk_files: dict[str, bytes] = {}
+    symlinks: list[str] = []
+    disk_dirs: set[str] = set()
+    read_error: str | None = None
+
+    for root_str, dir_names, file_names in os.walk(
+        directory, followlinks=False, onerror=_on_walk_error
+    ):
+        root_path = Path(root_str)
+        dir_names.sort()
+        file_names.sort()
+        for name in list(dir_names):
+            candidate = root_path / name
+            rel = candidate.relative_to(directory).as_posix()
+            if candidate.is_symlink():
+                symlinks.append(rel)
+                dir_names.remove(name)
+            else:
+                disk_dirs.add(rel)
+        for name in file_names:
+            if name == ".DS_Store":
+                continue
+            candidate = root_path / name
+            rel = candidate.relative_to(directory).as_posix()
+            if rel == SKILL_MANIFEST_FILE:
+                continue
+            if candidate.is_symlink():
+                symlinks.append(rel)
+                continue
+            if not candidate.is_file():
+                symlinks.append(rel)
+                continue
+            try:
+                disk_files[rel] = candidate.read_bytes()
+            except OSError as exc:
+                read_error = f"could not read skill file {candidate}: {exc}"
+
+    if walk_error:
+        err = walk_error[0]
+        where = err.filename if err.filename else str(directory)
+        return _DirectoryAudit(
+            kind="modified",
+            is_same_name_skill=same_name,
+            detail=f"could not read skill directory {where}: {err}",
+        )
+    if read_error is not None:
+        return _DirectoryAudit(
+            kind="modified",
+            is_same_name_skill=same_name,
+            detail=read_error,
+        )
+
+    expected_dirs: set[str] = set()
+    for rel in manifest_files:
+        for parent in PurePosixPath(rel).parents:
+            parent_str = parent.as_posix()
+            if parent_str != ".":
+                expected_dirs.add(parent_str)
+
+    extra = sorted(set(disk_files) - set(manifest_files))
+    missing = sorted(set(manifest_files) - set(disk_files))
+    edited = sorted(
+        rel
+        for rel in set(disk_files) & set(manifest_files)
+        if hashlib.sha256(disk_files[rel]).hexdigest() != manifest_files[rel]
+    )
+    extra_dirs = sorted(disk_dirs - expected_dirs)
+
+    if extra or missing or edited or symlinks or extra_dirs:
+        return _DirectoryAudit(
+            kind="modified",
+            is_same_name_skill=same_name,
+            files=disk_files,
+            detail=_summarize_changes(
+                edited=edited,
+                extra=extra,
+                missing=missing,
+                symlinks=sorted(symlinks),
+                extra_dirs=extra_dirs,
+            ),
+        )
+
+    # Also confirm the intact manifest-matched files pass bundle structural validation.
+    try:
+        validated = validate_skill_tree(directory)
+    except CLIError as exc:
+        return _DirectoryAudit(
+            kind="modified",
+            is_same_name_skill=same_name,
+            files=disk_files,
+            detail=str(exc),
+        )
+
+    return _DirectoryAudit(
+        kind="intact",
+        is_same_name_skill=True,
+        files=validated,
+    )
+
+
+def is_managed_skill_directory(target: Path) -> tuple[bool, str | None]:
+    """Return `(True, None)` when *target* is an intact directory managed by `metab skill`."""
+    try:
+        if target.is_symlink():
+            return False, "target is a symbolic link, not a managed skill directory"
+        if not target.is_dir():
+            return False, "target exists and is not a directory"
+    except OSError as exc:
+        return False, f"could not inspect {target}: {exc}"
+    audit = _audit_skill_directory(target)
+    if audit.kind == "intact":
+        return True, None
+    return False, audit.detail or "directory is not an intact managed metabrowser skill"
+
+
+def _ensure_replaceable_target(target: Path, *, operation: str, force: bool) -> _DirectoryAudit:
+    """Verify *target* may be replaced or uninstalled, enforcing manifest ownership and `--force`."""
+    try:
+        if target.is_symlink():
+            raise CLIError(
+                f"refusing to {operation} {target}: target is a symbolic link, not a managed "
+                "skill directory; move or remove it manually if intended"
+            )
+        if not target.is_dir():
+            raise CLIError(
+                f"refusing to {operation} {target}: target exists and is not a directory; "
+                "move or remove it manually if intended"
+            )
+    except OSError as exc:
+        raise CLIError(f"could not inspect skill target {target}: {exc}") from exc
+
+    audit = _audit_skill_directory(target)
+    if audit.kind == "intact":
+        return audit
+    if audit.kind == "future_manifest":
+        raise CLIError(f"refusing to {operation} {target}: {audit.detail}")
+    if audit.kind == "modified":
+        if force:
+            return audit
+        action_hint = "overwrite" if operation == "replace" else "remove"
+        raise CLIError(
+            f"refusing to {operation} {target}: {audit.detail}; move or back up local changes, "
+            f"or pass --force to {action_hint}"
+        )
+    # audit.kind == "unmanaged"
+    if audit.is_same_name_skill and force:
+        return audit
+    if audit.is_same_name_skill:
+        action_hint = "replace" if operation == "replace" else "remove"
+        raise CLIError(
+            f"refusing to {operation} {target}: {audit.detail}; back up any local edits, "
+            f"or pass --force to {action_hint} this {SKILL_NAME} skill directory"
+        )
+    raise CLIError(
+        f"refusing to {operation} {target}: {audit.detail}; move or remove it manually if intended"
+    )
 
 
 def resolve_install_target(
@@ -532,8 +877,23 @@ def resolve_claude_target(
     raise CLIError("--claude cannot be combined with --dir; use --global or --project")
 
 
+def _shares_physical_entry(primary_target: Path, claude_path: Path) -> bool:
+    """Return True when *claude_path* and *primary_target* resolve to the same parent dir and name.
+
+    This detects setups where `~/.claude/skills` (or `~/.claude`) is symlinked to
+    `~/.agents/skills` (or `~/.agents`), while staying False when only the companion leaf
+    `~/.claude/skills/metabrowser` is a symlink pointing to `~/.agents/skills/metabrowser`.
+    """
+    if claude_path.name != primary_target.name:
+        return False
+    try:
+        return claude_path.parent.resolve() == primary_target.parent.resolve()
+    except OSError:
+        return False
+
+
 def _stage_bundle(parent: Path, bundle: SkillBundle, target_name: str) -> Path:
-    """Write *bundle* into a sibling staging directory under *parent* and validate it."""
+    """Write *bundle* and its ownership receipt into a sibling staging directory and validate it."""
     for rel_path in sorted(bundle.files):
         _validate_bundle_rel_path(rel_path)
 
@@ -556,6 +916,9 @@ def _stage_bundle(parent: Path, bundle: SkillBundle, target_name: str) -> Path:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(bundle.files[rel_path])
             os.chmod(dest, 0o644)
+        manifest_dest = staging / SKILL_MANIFEST_FILE
+        manifest_dest.write_bytes(_build_manifest_bytes(bundle))
+        os.chmod(manifest_dest, 0o644)
         validate_skill_tree(staging)
     except OSError as exc:
         shutil.rmtree(staging, ignore_errors=True)
@@ -570,12 +933,14 @@ def _publish_directory_atomically(
     bundle: SkillBundle,
     target: Path,
     *,
+    force: bool = False,
     rename_fn: Callable[[Path, Path], None] = os.rename,
 ) -> InstallAction:
     """Install or update *bundle* at *target* using atomic sibling-directory replacement.
 
-    1. Verify ownership if *target* exists; return `"unchanged"` if already byte-identical.
-    2. Stage and validate the complete new bundle in a sibling directory.
+    1. Verify ownership and local-modification safety if *target* exists; return
+       `"unchanged"` if intact and byte-identical to *bundle*.
+    2. Stage and validate the complete new bundle and its ownership manifest in a sibling dir.
     3. Rename existing *target* to a sibling rollback path, rename staged dir into *target*,
        validate *target*, and only then delete the rollback directory.
     4. On any error after moving *target*, restore the rollback path and remove temp paths.
@@ -585,12 +950,12 @@ def _publish_directory_atomically(
     except OSError as exc:
         raise CLIError(f"could not inspect skill target {target}: {exc}") from exc
     if existed:
-        _ensure_managed_target(target, operation="replace")
-        try:
-            current_files = validate_skill_tree(target)
-        except CLIError:
-            current_files = None
-        if current_files is not None and compute_bundle_digest(current_files) == bundle.digest:
+        audit = _ensure_replaceable_target(target, operation="replace", force=force)
+        if (
+            audit.kind == "intact"
+            and audit.files is not None
+            and compute_bundle_digest(audit.files) == bundle.digest
+        ):
             return "unchanged"
 
     parent = target.parent
@@ -667,8 +1032,12 @@ def _is_managed_claude_symlink(claude_path: Path, primary_target: Path) -> bool:
     return resolved_link == resolved_primary
 
 
-def _preflight_claude_target(primary_target: Path, claude_path: Path) -> None:
+def _preflight_claude_target(
+    primary_target: Path, claude_path: Path, *, force: bool = False
+) -> None:
     """Verify *claude_path* ownership before modifying *primary_target*."""
+    if _shares_physical_entry(primary_target, claude_path):
+        return
     try:
         is_symlink = claude_path.is_symlink()
         exists = claude_path.exists()
@@ -685,7 +1054,7 @@ def _preflight_claude_target(primary_target: Path, claude_path: Path) -> None:
                 f"points to {raw!r}, not {primary_target}"
             )
     elif exists:
-        _ensure_managed_target(claude_path, operation="replace")
+        _ensure_replaceable_target(claude_path, operation="replace", force=force)
 
 
 def _install_claude_target(
@@ -693,10 +1062,11 @@ def _install_claude_target(
     primary_target: Path,
     claude_path: Path,
     *,
+    force: bool = False,
     symlink_fn: Callable[[str | Path, Path], None] = _default_symlink,
 ) -> ClaudeTargetResult:
     """Create or update `.claude/skills/metabrowser` as a symlink (falling back to atomic copy)."""
-    _preflight_claude_target(primary_target, claude_path)
+    _preflight_claude_target(primary_target, claude_path, force=force)
 
     try:
         is_symlink = claude_path.is_symlink()
@@ -735,7 +1105,7 @@ def _install_claude_target(
                 claude_path.unlink(missing_ok=True)
             except OSError as exc:
                 raise CLIError(f"failed to replace symbolic link {claude_path}: {exc}") from exc
-            _publish_directory_atomically(bundle, claude_path)
+            _publish_directory_atomically(bundle, claude_path, force=force)
             return ClaudeTargetResult(path=claude_path, action="updated", mode="copy")
         try:
             os.replace(tmp_link, claude_path)
@@ -763,7 +1133,7 @@ def _install_claude_target(
         except (OSError, NotImplementedError):
             if tmp_link.is_symlink() or tmp_link.exists():
                 tmp_link.unlink(missing_ok=True)
-            action = _publish_directory_atomically(bundle, claude_path)
+            action = _publish_directory_atomically(bundle, claude_path, force=force)
             return ClaudeTargetResult(path=claude_path, action=action, mode="copy")
         rollback = claude_path.parent / f".{claude_path.name}.rollback-{uuid.uuid4().hex}"
         try:
@@ -796,7 +1166,7 @@ def _install_claude_target(
     except (OSError, NotImplementedError):
         if tmp_link.is_symlink() or tmp_link.exists():
             tmp_link.unlink(missing_ok=True)
-        action = _publish_directory_atomically(bundle, claude_path)
+        action = _publish_directory_atomically(bundle, claude_path, force=force)
         return ClaudeTargetResult(path=claude_path, action=action, mode="copy")
     try:
         os.rename(tmp_link, claude_path)
@@ -817,6 +1187,7 @@ def install_skill(
     is_project: bool = False,
     directory: Path | None = None,
     claude: bool = False,
+    force: bool = False,
     home: Path | None = None,
     cwd: Path | None = None,
     bundle: SkillBundle | None = None,
@@ -834,19 +1205,30 @@ def install_skill(
     claude_path = resolve_claude_target(scope, home=home, cwd=cwd) if claude else None
     active_bundle = read_skill_bundle() if bundle is None else bundle
 
-    # Preflight the companion Claude target before mutating the primary skill directory.
-    if claude_path is not None:
-        _preflight_claude_target(target, claude_path)
+    shared_claude = claude_path is not None and _shares_physical_entry(target, claude_path)
 
-    action = _publish_directory_atomically(active_bundle, target, rename_fn=rename_fn)
+    # Preflight the companion Claude target before mutating the primary skill directory.
+    if claude_path is not None and not shared_claude:
+        _preflight_claude_target(target, claude_path, force=force)
+
+    action = _publish_directory_atomically(active_bundle, target, force=force, rename_fn=rename_fn)
     claude_result: ClaudeTargetResult | None = None
     if claude_path is not None:
-        claude_result = _install_claude_target(
-            active_bundle,
-            target,
-            claude_path,
-            symlink_fn=symlink_fn,
-        )
+        if shared_claude:
+            claude_result = ClaudeTargetResult(
+                path=claude_path,
+                action=action,
+                mode="shared",
+                target=str(target),
+            )
+        else:
+            claude_result = _install_claude_target(
+                active_bundle,
+                target,
+                claude_path,
+                force=force,
+                symlink_fn=symlink_fn,
+            )
 
     return InstallResult(
         skill=active_bundle.name,
@@ -872,6 +1254,48 @@ def _path_present(path: Path) -> bool:
         return path.exists() or path.is_symlink()
     except OSError:
         return True
+
+
+def _inspect_directory_report(
+    scope: LocationScope,
+    path: Path,
+    directory: Path,
+    *,
+    bundled_digest: str,
+    is_symlink: bool = False,
+    symlink_target: str | None = None,
+) -> SkillLocationReport:
+    audit = _audit_skill_directory(directory)
+    if audit.kind == "intact" and audit.files is not None:
+        digest = compute_bundle_digest(audit.files)
+        status: LocationStatus = "current" if digest == bundled_digest else "outdated"
+        return SkillLocationReport(
+            scope=scope,
+            path=path,
+            status=status,
+            installed_digest=digest,
+            is_symlink=is_symlink,
+            symlink_target=symlink_target,
+        )
+    if audit.kind == "modified":
+        installed_digest = compute_bundle_digest(audit.files) if audit.files is not None else None
+        return SkillLocationReport(
+            scope=scope,
+            path=path,
+            status="modified",
+            installed_digest=installed_digest,
+            is_symlink=is_symlink,
+            symlink_target=symlink_target,
+            detail=audit.detail,
+        )
+    return SkillLocationReport(
+        scope=scope,
+        path=path,
+        status="unmanaged",
+        is_symlink=is_symlink,
+        symlink_target=symlink_target,
+        detail=audit.detail,
+    )
 
 
 def _inspect_location(
@@ -945,63 +1369,32 @@ def _inspect_location(
                 symlink_target=raw_link,
                 detail=f"could not resolve symbolic link: {exc}",
             )
-        managed, reason = is_managed_skill_directory(target_dir)
-        if not managed:
+        if not target_dir.is_dir():
             return SkillLocationReport(
                 scope=scope,
                 path=path,
                 status="unmanaged",
                 is_symlink=True,
                 symlink_target=raw_link,
-                detail=reason,
+                detail="symbolic link target is not a directory",
             )
-        try:
-            installed_files = validate_skill_tree(target_dir)
-        except CLIError as exc:
-            return SkillLocationReport(
-                scope=scope,
-                path=path,
-                status="outdated",
-                is_symlink=True,
-                symlink_target=raw_link,
-                detail=str(exc),
-            )
-        digest = compute_bundle_digest(installed_files)
-        status: LocationStatus = "current" if digest == bundled_digest else "outdated"
-        return SkillLocationReport(
-            scope=scope,
-            path=path,
-            status=status,
-            installed_digest=digest,
+        return _inspect_directory_report(
+            scope,
+            path,
+            target_dir,
+            bundled_digest=bundled_digest,
             is_symlink=True,
             symlink_target=raw_link,
         )
 
-    managed, reason = is_managed_skill_directory(path)
-    if not managed:
+    if not path.is_dir():
         return SkillLocationReport(
             scope=scope,
             path=path,
             status="unmanaged",
-            detail=reason,
+            detail="target exists and is not a directory",
         )
-    try:
-        installed_files = validate_skill_tree(path)
-    except CLIError as exc:
-        return SkillLocationReport(
-            scope=scope,
-            path=path,
-            status="outdated",
-            detail=str(exc),
-        )
-    digest = compute_bundle_digest(installed_files)
-    status = "current" if digest == bundled_digest else "outdated"
-    return SkillLocationReport(
-        scope=scope,
-        path=path,
-        status=status,
-        installed_digest=digest,
-    )
+    return _inspect_directory_report(scope, path, path, bundled_digest=bundled_digest)
 
 
 def skill_status(
@@ -1029,7 +1422,9 @@ def skill_status(
         locations.append(
             _inspect_location("project", project_path, bundled_digest=active_bundle.digest)
         )
-    if _path_present(claude_global_path):
+    if not _shares_physical_entry(global_path, claude_global_path) and _path_present(
+        claude_global_path
+    ):
         locations.append(
             _inspect_location(
                 "claude_global",
@@ -1040,6 +1435,7 @@ def skill_status(
         )
     if (
         not same_primary
+        and not _shares_physical_entry(project_path, claude_project_path)
         and not _same_resolved_path(claude_global_path, claude_project_path)
         and _path_present(claude_project_path)
     ):
@@ -1067,6 +1463,7 @@ def uninstall_skill(
     is_project: bool = False,
     directory: Path | None = None,
     claude: bool = False,
+    force: bool = False,
     home: Path | None = None,
     cwd: Path | None = None,
 ) -> UninstallResult:
@@ -1079,18 +1476,19 @@ def uninstall_skill(
         cwd=cwd,
     )
     claude_path = resolve_claude_target(scope, home=home, cwd=cwd) if claude else None
+    shared_claude = claude_path is not None and _shares_physical_entry(target, claude_path)
 
-    # Validate ownership of all targets before removing anything.
+    # Validate ownership and modification safety of all targets before removing anything.
     try:
         target_present = target.exists() or target.is_symlink()
     except OSError as exc:
         raise CLIError(f"could not inspect skill target {target}: {exc}") from exc
     if target_present:
-        _ensure_managed_target(target, operation="uninstall")
+        _ensure_replaceable_target(target, operation="uninstall", force=force)
 
     claude_present = False
     claude_is_link = False
-    if claude_path is not None:
+    if claude_path is not None and not shared_claude:
         try:
             claude_present = claude_path.exists() or claude_path.is_symlink()
             is_link = claude_path.is_symlink()
@@ -1109,10 +1507,10 @@ def uninstall_skill(
                     )
                 claude_is_link = True
             else:
-                _ensure_managed_target(claude_path, operation="uninstall")
+                _ensure_replaceable_target(claude_path, operation="uninstall", force=force)
 
     claude_result: ClaudeTargetResult | None = None
-    if claude_path is not None:
+    if claude_path is not None and not shared_claude:
         if claude_present:
             try:
                 if claude_is_link:
@@ -1133,6 +1531,9 @@ def uninstall_skill(
         action: UninstallAction = "uninstalled"
     else:
         action = "not_installed"
+
+    if claude_path is not None and shared_claude:
+        claude_result = ClaudeTargetResult(path=claude_path, action=action, mode="shared")
 
     return UninstallResult(
         skill=SKILL_NAME,
@@ -1159,6 +1560,8 @@ __all__ = [
     "CLAUDE_SKILLS_REL",
     "OPENAI_AGENT_FILE",
     "SKILL_ENTRY_FILE",
+    "SKILL_MANIFEST_FILE",
+    "SKILL_MANIFEST_SCHEMA_VERSION",
     "SKILL_NAME",
     "ClaudeLinkMode",
     "ClaudeTargetResult",

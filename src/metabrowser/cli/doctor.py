@@ -1439,9 +1439,11 @@ def running_app() -> tuple[str, str | None] | None:
 def skill_check() -> Check | None:
     """Advisory staleness check for installed `metabrowser` agent skill directories.
 
-    Returns ``None`` when no `metabrowser` skill is installed at `~/.agents/skills/metabrowser`
-    or `./.agents/skills/metabrowser` so setups without agent skills stay quiet. Never
-    modifies files or opens a network connection.
+    Inspects `~/.agents/skills/metabrowser`, `./.agents/skills/metabrowser`, and any
+    independent copy-fallback installations at `~/.claude/skills/metabrowser` or
+    `./.claude/skills/metabrowser` (deduplicating symlinks that resolve to a primary
+    installation). Returns ``None`` when no managed skill is installed so setups without
+    agent skills stay quiet. Never modifies files or opens a network connection.
     """
 
     from metabrowser.cli.skill import skill_status
@@ -1452,11 +1454,10 @@ def skill_check() -> Check | None:
     except CLIError:
         return None
 
-    primary = [loc for loc in report.locations if loc.scope in {"global", "project"}]
     seen_paths: set[Path] = set()
     installed = []
-    for loc in primary:
-        if loc.status not in {"current", "outdated"}:
+    for loc in report.locations:
+        if loc.status not in {"current", "outdated", "modified"}:
             continue
         try:
             resolved_loc = loc.path.resolve()
@@ -1474,10 +1475,12 @@ def skill_check() -> Check | None:
     ]
     for loc in installed:
         suffix = f" ({loc.installed_digest[:12]})" if loc.installed_digest else ""
-        details.append((loc.scope, f"{loc.status}: {_shown(loc.path)}{suffix}"))
+        note = f" [{loc.detail}]" if loc.detail else ""
+        details.append((loc.scope, f"{loc.status}: {_shown(loc.path)}{suffix}{note}"))
 
     outdated = [loc for loc in installed if loc.status == "outdated"]
-    if not outdated:
+    modified = [loc for loc in installed if loc.status == "modified"]
+    if not outdated and not modified:
         scopes = " and ".join(loc.scope for loc in installed)
         return Check(
             "skill",
@@ -1487,27 +1490,46 @@ def skill_check() -> Check | None:
             tuple(details),
         )
 
-    outdated_scopes = [loc.scope for loc in outdated]
-    if outdated_scopes == ["project"]:
-        command = "metab skill install --project"
-        remedy_text = "Update the project agent skill to match this metab release:"
-    elif outdated_scopes == ["global"]:
-        command = "metab skill install --global"
-        remedy_text = "Update the global agent skill to match this metab release:"
-    else:
-        command = "metab skill install --global"
-        remedy_text = (
-            "Update the global and project agent skills to match this metab release "
-            "(also run `metab skill install --project`):"
+    if outdated:
+        outdated_scopes = [loc.scope for loc in outdated]
+        commands: list[str] = []
+        if "claude_global" in outdated_scopes:
+            commands.append("metab skill install --global --claude")
+        elif "global" in outdated_scopes:
+            commands.append("metab skill install --global")
+        if "claude_project" in outdated_scopes:
+            commands.append("metab skill install --project --claude")
+        elif "project" in outdated_scopes:
+            commands.append("metab skill install --project")
+        primary_command = commands[0]
+        if len(commands) == 1:
+            remedy_text = "Update the installed agent skill to match this metab release:"
+        else:
+            extra = ", ".join(f"`{cmd}`" for cmd in commands[1:])
+            remedy_text = (
+                f"Update the installed agent skills to match this metab release (also run {extra}):"
+            )
+        scope_list = " and ".join(outdated_scopes)
+        return Check(
+            "skill",
+            "Agent skill",
+            "warning",
+            f"installed agent skill ({scope_list}) differs from metab {report.version}",
+            tuple(details),
+            Remedy(remedy_text, command=primary_command),
         )
-    scope_list = " and ".join(outdated_scopes)
+
+    modified_scopes = " and ".join(loc.scope for loc in modified)
     return Check(
         "skill",
         "Agent skill",
         "warning",
-        f"installed agent skill ({scope_list}) differs from metab {report.version}",
+        f"installed agent skill ({modified_scopes}) has local modifications",
         tuple(details),
-        Remedy(remedy_text, command=command),
+        Remedy(
+            "Inspect local changes before overwriting or removing:",
+            command="metab skill status",
+        ),
     )
 
 

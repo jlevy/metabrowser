@@ -643,9 +643,12 @@ sentence, the details it read, and the step that fixes it:
   A server whose folder is the events directory or inside it writes none, whatever the
   environment says, and its Details name that reason.
 - **`skill`:** omitted when no `metabrowser` agent skill is installed; when an installed
-  copy exists at `~/.agents/skills/metabrowser` or `./.agents/skills/metabrowser`,
-  reports `ok` if it matches this build’s bundled skill or an advisory `warning`
-  recommending `metab skill install --global` (or `--project`) when its digest differs.
+  copy exists at `~/.agents/skills/metabrowser`, `./.agents/skills/metabrowser`, or an
+  independent copy-fallback installation under `.claude/skills/metabrowser`, reports
+  `ok` if every managed copy matches this build’s bundled skill, or an advisory
+  `warning` recommending `metab skill install --global` / `--project` (with `--claude`
+  when an independent Claude copy is stale) or `metab skill status` when local
+  modifications are present.
 
 The macOS app runs its servers without `METABROWSER_CACHE_DIR`, `XDG_CONFIG_HOME`, or
 `XDG_CACHE_HOME`, and with a `METABROWSER_CONFIG_DIR` only when the app was itself
@@ -1357,24 +1360,33 @@ metab skill uninstall --global            # remove only the managed metabrowser 
 external installer and stays matched to your CLI version.
 
 - **Scope:** `install` and `uninstall` default to `--global`
-  (`~/.agents/skills/metabrowser`). Pass `--project` for `./.agents/skills/metabrowser`
-  in the current directory, or `--dir <path>` to install into `<path>/metabrowser`.
-  Choose at most one scope flag.
+  (`~/.agents/skills/metabrowser`). Pass `--project` from the repository root for
+  `./.agents/skills/metabrowser`, or `--dir <path>` to install into
+  `<path>/metabrowser`. Choose at most one scope flag.
 - **Claude harness link (`--claude`):** with `--global` or `--project`, also maintains a
   relative symbolic link at `~/.claude/skills/metabrowser` or
   `./.claude/skills/metabrowser` pointing to the `.agents/skills/metabrowser` directory
   (falling back to an atomic directory copy if symbolic links are unsupported).
-- **Atomic publication and ownership safety:** `install` stages the complete bundle in a
-  sibling temporary directory, validates `SKILL.md` frontmatter (`name` and
-  `description`), relative links, and `agents/openai.yaml`, swaps any existing managed
-  directory to a sibling rollback path, moves the staged bundle into place, and restores
-  the previous copy on any failure.
-  Both `install` and `uninstall` refuse to overwrite or delete a directory or symlink
-  that is not a managed `metabrowser` skill bundle.
+  When `~/.claude/skills` (or `./.claude/skills`) is itself symlinked to the
+  corresponding `.agents/skills` directory, both paths are treated as one shared
+  physical installation.
+- **Atomic publication, ownership receipt, and `--force`:** `install` stages the
+  complete bundle and a `.metab-skill-manifest.json` ownership receipt (recording exact
+  relative paths and SHA-256 digests) in a sibling temporary directory, validates
+  `SKILL.md` frontmatter (`name` and `description`), relative links, and
+  `agents/openai.yaml`, swaps any intact managed directory to a sibling rollback path,
+  moves the staged bundle into place, and restores the previous copy on any failure.
+  Both `install` and `uninstall` verify every file on disk against
+  `.metab-skill-manifest.json`: intact managed copies update or uninstall automatically,
+  while locally modified directories (edited or extra files) or unowned same-name skill
+  directories without a receipt are refused by default so local work is preserved; pass
+  `--force` to overwrite or remove them.
+  Unrelated non-skill directories and foreign symbolic links are always refused.
 - **Idempotence and status:** re-running `metab skill install` reports `installed`,
   `updated`, or `unchanged`. `metab skill status` reports the bundled version and
   SHA-256 digest alongside each location’s state (`not_installed`, `current`,
-  `outdated`, or `unmanaged`), including `.claude/skills/metabrowser` when present.
+  `outdated`, `modified`, or `unmanaged`), including `.claude/skills/metabrowser` when
+  present as a separate location.
 - **Global options:** `metab skill` supports `--format text|json|yaml`, `--json`,
   `--yaml`, and `--color`, and rejects `--cache-dir` and `--config-dir`.
 

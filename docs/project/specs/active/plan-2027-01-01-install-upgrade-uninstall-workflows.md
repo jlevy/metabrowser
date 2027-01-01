@@ -253,7 +253,7 @@ and surface it consistently across Terminal, **Metabrowser > Check for Updates�
     flagging offline if `metab` is behind what the current app recommends, and surfacing
     the latest cached `metab updates` banner whenever either the native app or CLI is
     out of date.
-- **Unified Startup Welcome & Update Check (`StartupSetupPrompt.swift` /
+- **Unified Startup Welcome and Update Check (`StartupSetupPrompt.swift` /
   `CLISetupPromptWindow.swift`):**
   - Runs a non-blocking background `metab updates --json` check at launch (honoring
     cache TTL and `METABROWSER_OFFLINE=1`).
@@ -286,21 +286,21 @@ lifecycle conventions:
 
 #### Proposed Copy Adjustments (Before and After)
 
-| Surface & Location | Current Copy | Proposed Copy |
+| Surface and Location | Current Copy | Proposed Copy |
 | --- | --- | --- |
 | **CLI updated restart sheet** (`RuntimeUpgrade.swift:34-41`, `AppDelegate.swift:1497-1498`) | Title: `metab was updated to <new>`<br>Body: `<N> open folders run servers started from metab <old>. The update replaced the files they load code from, so they can fail on a page they have not shown yet. Restart them to run <new>? Each window reloads its page.`<br>Buttons: `Restart Servers` / `Not Now` | Title (1): `Restart open folder for metab <new>?`<br>Title (N): `Restart open folders for metab <new>?`<br>Body (1): `1 open folder is still running an earlier version of metab. Restarting reloads its page with <new>.`<br>Body (N): `<N> open folders are still running an earlier version of metab. Restarting reloads their pages with <new>.`<br>Buttons: `Restart Folder` / `Restart Folders` and `Later` |
 | **Startup prompt: missing** (`StartupSetupPrompt.swift:68-78`) | `Welcome!` + `Either you are setting up Metabrowser for the first time, or you need to reconfigure your CLI. Metabrowser requires the metab CLI to run...` | Headline: `Set up the metab CLI`<br>Body: `Metabrowser needs the metab CLI to browse folders and GitHub repositories. Open CLI Setup to install it.`<br>Buttons: `Open CLI Setup` / `Not Now` |
 | **Startup prompt: outdated** (`StartupSetupPrompt.swift:82-90`) | `Welcome!` + `Either you are setting up... found metab <ver> (built before --color).` | Headline: `Update metab to <min> or later`<br>Body: `Metabrowser found metab <ver>, which is older than the <min> required by this app. Open CLI Setup for the update command.` *(for same-minor old dev builds: `Metabrowser found an earlier development build of metab <ver> that is not compatible with this app.`)* |
 | **Startup prompt: unusable / untrusted** (`StartupSetupPrompt.swift:93-101`) | `Welcome!` + `Either you are setting up... could not validate / automatic discovery skipped...` | Unusable: `Could not verify metab` / `Metabrowser could not run the installed metab CLI. Open CLI Setup to inspect or update it, or check GitHub Releases if this app needs an update.`<br>Untrusted: `Confirm your metab location` / `Automatic discovery skipped the installed metab because its folder is writable by other users or groups (common with Homebrew). Open CLI Setup and use Choose metab… if you trust it.` |
-| **Settings > CLI Setup lead & idle** (`SetupGuideView.swift:17`, `CLISetupPane.swift:8-9, 187-193`) | Always `Follow these one-time steps to set it up.`; `Refresh checks for new tools...`; `No metab is selected. Refresh looks for one, and Choose metab… picks one.` | Situation-specific lead (install vs. update vs. pick); `Click Refresh after updating metab, Git, gh, or fdu. Use File > Restart Server for folders that are already open.`; `No metab CLI selected. Click Refresh to search automatically, or Choose metab… to pick a file.` |
+| **Settings > CLI Setup lead and idle** (`SetupGuideView.swift:17`, `CLISetupPane.swift:8-9, 187-193`) | Always `Follow these one-time steps to set it up.`; `Refresh checks for new tools...`; `No metab is selected. Refresh looks for one, and Choose metab… picks one.` | Situation-specific lead (install vs. update vs. pick); `Click Refresh after updating metab, Git, gh, or fdu. Use File > Restart Server for folders that are already open.`; `No metab CLI selected. Click Refresh to search automatically, or Choose metab… to pick a file.` |
 | **Successful `Choose metab…` notice** (`AppDelegate.swift:1178-1184`, `CLISetupPane.swift:58-65`) | Orange warning triangle + `Folders already open keep their server until you restart it with File > Restart Server or Retry.` | Neutral info icon (warning only if untrusted) + `Selected metab <ver>. Already-open folders keep their previous version until restarted.` + inline **Restart Open Folders** button when open folders differ |
 | **Flag shortfall / probe failure** (`MetabVersion.swift:88`, `RuntimeDiscovery.swift:222`) | `built before --color`; `--color never --version printed: ...` | `incompatible development build`; `did not respond to version check` |
 | **Disk image / Downloads notice** (`LaunchLocation.swift:69-79`) | `...which is read-only, as a disk image is... A copy here cannot be updated...` / `...drag it from there... A copy run this way cannot be updated.` | Disk image: `Metabrowser is running from the “<vol>” disk image. Drag Metabrowser to Applications, quit this copy, and open it from Applications so it keeps working after the disk image is ejected and can receive targets from metab open.`<br>Downloads: `Metabrowser was opened from a temporary location. Quit Metabrowser, move it to Applications in Finder, and open it from there so it can receive targets from metab open.` |
 | **Check Setup `metab` remedy** (`DoctorReport.swift:386-391`, `ProjectLinks.swift:15`) | `See the README for runtime setup.` -> `github.com/jlevy/metabrowser#installation` (broken anchor; swallows App-Too-Old remedy) | Preserve `doctor.py`’s structured remedy (including GitHub Releases link when app is too old); route CLI setup links to `https://metabrowser.dev/docs/installation.html` |
 | **Unreadable JSON / waiting / cache alert** (`DoctorReport.swift:361`, `StatusView.swift:69`, `OpenURLPanel.swift:318`, `PresentPlan.swift:191-195`) | `in a shape this app cannot read`; `once it has a metab it can run`; `Waiting for the server runtime…`; `Upgrade metab ... Click Open CLI Setup… to update metab.` | `This version of Metabrowser could not read the output from metab. Update Metabrowser from GitHub Releases.`; `Metabrowser needs the metab CLI before it can open <folder>.`; `Waiting for the metab CLI…`; `Update metab to open <name>` / `Your cache was written by a newer version of metab. Update metab in CLI Setup, then try again.` |
-| **CLI `metab open` & `metab doctor`** (`present.py:808-920`, `doctor.py:127-132, 397-425`) | Names `--present`, `Info.plist`, `CFBundleShortVersionString`, `MetabrowserOpensURLs`, `LaunchServices`, `uv tool install --upgrade 'metabrowser>=...'`, `pipx install --force`, no `c-first` command | Replace `--present` with `metab open`; plain actionable app-missing/app-too-old messages; `uv tool install metabrowser@latest`, `pipx upgrade metabrowser`, copyable `uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'` |
+| **CLI `metab open` and `metab doctor`** (`present.py:808-920`, `doctor.py:127-132, 397-425`) | Names `--present`, `Info.plist`, `CFBundleShortVersionString`, `MetabrowserOpensURLs`, `LaunchServices`, `uv tool install --upgrade 'metabrowser>=...'`, `pipx install --force`, no `c-first` command | Replace `--present` with `metab open`; plain actionable app-missing/app-too-old messages; `uv tool install metabrowser@latest`, `pipx upgrade metabrowser`, copyable `uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'` |
 
-### 4. Website Layout Stability, Orientation Prose, Showcase Hierarchy & Lucide Icons
+### 4. Website Layout Stability, Orientation Prose, Showcase Hierarchy, and Lucide Icons
 
 - **Zero card resizing on Download click (`website/template.html`, `website/site.js`,
   `website/site.css`):**
@@ -344,7 +344,7 @@ lifecycle conventions:
   shared `uvx` command and macOS floor verified automatically by
   `website/manuals.py::quick_start()`.
 
-- **Showcase control hierarchy & Lucide v1.17.0 icons (`website/visuals.py`,
+- **Showcase control hierarchy and Lucide v1.17.0 icons (`website/visuals.py`,
   `website/template.html`, `website/site.js`, `website/site.css`):**
   - Keep the `.mb-showcase-foot` row strictly contextual to the active tab: tab caption
     on the left, **Pause / Play** button + **Screenshot** link on the right.
@@ -357,10 +357,10 @@ lifecycle conventions:
       `aria-label` / text label)
     - **Screenshot** (`#screenshot`): Lucide `image` (already present)
     - **Full walkthrough** (`#tour`): Lucide `film` (or `circle-play`)
-    - **Dialog Close** (walkthrough modal & Mac install dialog): Lucide `x`
+    - **Dialog Close** (walkthrough modal and Mac install dialog): Lucide `x`
     - **Download for Mac** (`#download`): Lucide `download`
 
-### 5. Docs Alignment, System Design & Principles Review, and Web Analytics
+### 5. Docs Alignment, System Design and Principles Review, and Web Analytics
 
 #### Upgrade and Uninstall Docs (`docs/guide-installation.md`, `docs/guide-macos-app.md`)
 
@@ -381,7 +381,7 @@ lifecycle conventions:
   4. `metab skill uninstall --global` / `--project` (or remove
      `.agents/skills/metabrowser`).
 
-#### Rigorous Review & Prominence of `docs/metabrowser-system-design.md`
+#### Rigorous Review and Prominence of `docs/metabrowser-system-design.md`
 
 Review and restructure
 [Metabrowser System Design and Principles](../../../metabrowser-system-design.md) so it
@@ -452,7 +452,7 @@ CLS stay untouched).
   does, and state bidirectional `Metabrowser.app` <-> `metab` discovery.
 - [ ] Add parity/golden coverage and unit + failure-injection tests for `metab skill`.
 
-### Phase 2: Update Check (`metab updates`), macOS Updates & Welcome UI, and Lifecycle Copy Fixes
+### Phase 2: Update Check (`metab updates`), macOS Updates and Welcome UI, and Lifecycle Copy Fixes
 
 - [ ] Emit static `releases.json` from `website/build.py` (driven by
   `apps/macos/PUBLISHED_VERSION` and `MetabRequirement.minimumRelease`) and implement
@@ -484,7 +484,7 @@ CLS stay untouched).
 - [ ] Update Swift and Python unit/golden tests (`make macos-test`, `make verify`,
   including parity/golden coverage for `metab updates` and `releases.json`).
 
-### Phase 3: `metabrowser.dev` Stability, Single-Source Content, Showcase Hierarchy & Lucide Icons
+### Phase 3: `metabrowser.dev` Stability, Single-Source Content, Showcase Hierarchy, and Lucide Icons
 
 - [ ] Replace the expanding `.mac-guide` inside `.mb-start-mac` with a fixed-layout card
   (`v$version` + release-notes link) and a clean `<dialog id="mac-install-dialog">`
@@ -503,7 +503,7 @@ CLS stay untouched).
   `explorations/gui-demo/website/check.mjs` (verifying zero card height change on click,
   single-source **What It’s Built For** rendering, and zero CLS).
 
-### Phase 4: Docs Polish, System Design & Principles Review, and Web Analytics
+### Phase 4: Docs Polish, System Design and Principles Review, and Web Analytics
 
 - [ ] Update `docs/guide-installation.md` (`### Update the macOS App`, simplified
   `### Upgrade and Roll Back`, executable-order `## Uninstall` with concrete paths and
@@ -529,12 +529,12 @@ CLS stay untouched).
   plural restart sheets, dev-version stripping, tailored 4-state startup prompts, Check
   Setup preserving App-Too-Old GitHub Releases remedies, and neutral styling on trusted
   `Choose metab…`.
-- **Website & browser tests (`tests/test_website.py`, `check.mjs`):** Assert
+- **Website and browser tests (`tests/test_website.py`, `check.mjs`):** Assert
   `.mb-start-mac` bounding-box height is unchanged before and after clicking **Download
   for Mac**, `<dialog id="mac-install-dialog">` opens and closes cleanly, `#tour`
   renders outside `.mb-showcase-foot`, Lucide SVGs render on every showcase/modal
   button, and zero horizontal overflow or CLS.
-- **Docs & parity (`make verify`):** `tests/test_docs_discipline.py`,
+- **Docs and parity (`make verify`):** `tests/test_docs_discipline.py`,
   `tests/test_reader_messages.py`, `devtools/check_parity.py`,
   `devtools/public_hygiene.py`.
 
@@ -556,7 +556,7 @@ CLS stay untouched).
      `Download for Mac` click tracking)
    - **GoatCounter** (open-source, free for personal/OSS, minimalist UI, supports click
      events)
-2. **`metab skill install` default scope & Claude symlink:** Should bare
+2. **`metab skill install` default scope and Claude symlink:** Should bare
    `metab skill install` default to `--global` (`~/.agents/skills/metabrowser`) or
    require choosing `--global` vs.
    `--project`? And should it also create a `.claude/skills/metabrowser` symlink/copy

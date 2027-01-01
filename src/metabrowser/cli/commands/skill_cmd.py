@@ -72,6 +72,13 @@ def _skill_install(
             help="Also link (or copy) into ~/.claude/skills/metabrowser or ./.claude/skills/metabrowser.",
         ),
     ] = False,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Overwrite a locally modified or unowned metabrowser skill directory.",
+        ),
+    ] = False,
 ) -> None:
     """Install or update the bundled metabrowser agent skill."""
     context = _prepare_skill_context(ctx)
@@ -89,6 +96,7 @@ def _skill_install(
         is_project=is_project,
         directory=directory,
         claude=claude,
+        force=force,
     )
     output = OutputManager(context)
 
@@ -130,10 +138,8 @@ def _skill_status(ctx: typer.Context) -> None:
         for loc in report.locations:
             if loc.status == "current":
                 badge = p.success("current")
-            elif loc.status == "outdated":
-                badge = p.warn("outdated")
-            elif loc.status == "unmanaged":
-                badge = p.warn("unmanaged")
+            elif loc.status in {"outdated", "modified", "unmanaged"}:
+                badge = p.warn(loc.status)
             else:
                 badge = p.dim("not_installed")
             suffix = ""
@@ -180,6 +186,13 @@ def _skill_uninstall(
             help="Also remove ~/.claude/skills/metabrowser or ./.claude/skills/metabrowser.",
         ),
     ] = False,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Remove a locally modified or unowned metabrowser skill directory.",
+        ),
+    ] = False,
 ) -> None:
     """Safely remove an installed metabrowser agent skill directory."""
     context = _prepare_skill_context(ctx)
@@ -197,6 +210,7 @@ def _skill_uninstall(
         is_project=is_project,
         directory=directory,
         claude=claude,
+        force=force,
     )
     output = OutputManager(context)
 

@@ -151,10 +151,10 @@ Bundled skill: metabrowser [VERSION] ([SHORT_DIGEST])
 ? 0
 ```
 
-## Detect Outdated Copy and Update Atomically
+## Protect Local Changes Until `--force` Is Passed
 
 ```console
-$ printf '%s\n' '---' 'name: metabrowser' 'description: Stale copy' '---' '# Old' > .agents/skills/metabrowser/SKILL.md
+$ printf '%s\n' '---' 'name: metabrowser' 'description: Local edit' '---' '# Local' > .agents/skills/metabrowser/SKILL.md && printf 'team note\n' > .agents/skills/metabrowser/team-notes.md
 ? 0
 ```
 
@@ -180,18 +180,20 @@ $ HOME=$PWD/userhome metab skill status --json
     {
       "scope": "project",
       "path": "[CWD]/.agents/skills/metabrowser",
-      "status": "outdated",
+      "status": "modified",
       "installed_digest": "[DIGEST]",
       "is_symlink": false,
-      "symlink_target": null
+      "symlink_target": null,
+      "detail": "local changes detected: modified SKILL.md; extra team-notes.md"
     },
     {
       "scope": "claude_project",
       "path": "[CWD]/.claude/skills/metabrowser",
-      "status": "outdated",
+      "status": "modified",
       "installed_digest": "[DIGEST]",
       "is_symlink": true,
-      "symlink_target": "../../.agents/skills/metabrowser"
+      "symlink_target": "../../.agents/skills/metabrowser",
+      "detail": "local changes detected: modified SKILL.md; extra team-notes.md"
     }
   ]
 }
@@ -199,7 +201,24 @@ $ HOME=$PWD/userhome metab skill status --json
 ```
 
 ```console
-$ HOME=$PWD/userhome metab skill install --project --json
+$ HOME=$PWD/userhome metab skill install --project
+Error: refusing to replace [CWD]/.agents/skills/metabrowser: local changes detected: modified SKILL.md; extra team-notes.md; move or back up local changes, or pass --force to overwrite
+? 1
+```
+
+```console
+$ HOME=$PWD/userhome metab skill uninstall --project
+Error: refusing to uninstall [CWD]/.agents/skills/metabrowser: local changes detected: modified SKILL.md; extra team-notes.md; move or back up local changes, or pass --force to remove
+? 1
+```
+
+```console
+$ test -f .agents/skills/metabrowser/team-notes.md
+? 0
+```
+
+```console
+$ HOME=$PWD/userhome metab skill install --project --force --json
 {
   "skill": "metabrowser",
   "version": "[VERSION]",
@@ -212,6 +231,11 @@ $ HOME=$PWD/userhome metab skill install --project --json
     "agents/openai.yaml"
   ]
 }
+? 0
+```
+
+```console
+$ test ! -e .agents/skills/metabrowser/team-notes.md
 ? 0
 ```
 

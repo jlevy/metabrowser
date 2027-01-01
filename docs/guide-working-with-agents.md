@@ -27,22 +27,33 @@ package. Install or update it directly from `metab`:
 # Install for all repositories (~/.agents/skills/metabrowser)
 metab skill install --global
 
-# Or install for one repository (./.agents/skills/metabrowser)
+# Or install for one repository (run from the repository root)
 metab skill install --project
+
+# Include a .claude/skills/metabrowser link (or copy fallback) and keep it refreshed
+metab skill install --global --claude
 ```
 
 Both scopes work with coding agents that implement the
 [Agent Skills specification](https://agentskills.io/specification) (such as Claude Code,
 Codex, and other compatible harnesses).
-Pass `--claude` if your harness reads `~/.claude/skills/metabrowser` or
-`./.claude/skills/metabrowser` in addition to `.agents/skills/metabrowser`.
+Run `--project` from your repository root so the skill lands at
+`<repo>/.agents/skills/metabrowser`. Pass `--claude` when your harness reads
+`~/.claude/skills/metabrowser` or `./.claude/skills/metabrowser` in addition to
+`.agents/skills/metabrowser`, and include `--claude` again when refreshing on systems
+that use the copy fallback so the `.claude` copy updates alongside `.agents`.
 
 - **Update after upgrading `metab`:** re-run `metab skill install --global` (or
-  `--project`). Installation replaces the bundle atomically and is idempotent.
+  `--project`, plus `--claude` if used).
+  Installation replaces intact managed copies atomically and is idempotent; if local
+  edits or extra files exist inside the skill directory, `metab` refuses to overwrite
+  them until you move them aside or pass `--force`.
 - **Check alignment:** run `metab skill status` (or `metab doctor`, which emits an
-  advisory warning if an installed copy differs from the current `metab` build).
+  advisory warning if an installed copy differs from the current `metab` build or has
+  local modifications).
 - **Inspect or remove:** run `metab skill show` to print the bundled `SKILL.md`, or
-  `metab skill uninstall --global` (or `--project`) to remove a managed skill directory.
+  `metab skill uninstall --global` (or `--project`, plus `--claude` if used) to remove a
+  managed skill directory.
 
 Rather than repeating CLI syntax inside `SKILL.md`, the skill routes the agent to
 `metab --help` and the build-matched manuals bundled in `metab docs`. When `metab` is

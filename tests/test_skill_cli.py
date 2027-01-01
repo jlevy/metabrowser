@@ -394,11 +394,9 @@ def test_status_reports_not_installed_current_outdated_and_claude(tmp_path: Path
     assert by_scope["claude_project"].status == "current"
     assert by_scope["claude_project"].is_symlink is True
 
-    # Mutate installed project SKILL.md -> project and claude_project both become outdated.
-    (cwd / ".agents" / "skills" / "metabrowser" / SKILL_ENTRY_FILE).write_text(
-        "---\nname: metabrowser\ndescription: Outdated\n---\n# Old\n",
-        encoding="utf-8",
-    )
+    # Install an older managed bundle at project scope -> both project and claude_project are outdated.
+    older = _sample_bundle(body="# Old managed release\n")
+    install_skill(is_project=True, claude=True, home=home, cwd=cwd, bundle=older)
     stale = skill_status(home=home, cwd=cwd)
     stale_by_scope = {loc.scope: loc for loc in stale.locations}
     assert stale_by_scope["global"].status == "current"
@@ -502,11 +500,9 @@ def test_doctor_skill_check_omits_when_absent_and_warns_when_outdated(
     assert ok_check.state == "ok"
     assert ok_check.remedy is None
 
-    # Outdated global skill -> warning with `metab skill install --global`.
-    (home / ".agents" / "skills" / "metabrowser" / SKILL_ENTRY_FILE).write_text(
-        "---\nname: metabrowser\ndescription: Old global\n---\n# Old\n",
-        encoding="utf-8",
-    )
+    # Outdated global managed skill -> warning with `metab skill install --global`.
+    older = _sample_bundle(body="# Old managed release\n")
+    install_skill(is_global=True, home=home, cwd=cwd, bundle=older)
     stale_global = skill_check()
     assert stale_global is not None
     assert stale_global.state == "warning"
@@ -521,11 +517,7 @@ def test_doctor_skill_check_omits_when_absent_and_warns_when_outdated(
 
     # Bring global up to date and make project outdated -> recommends --project.
     install_skill(is_global=True, home=home, cwd=cwd)
-    install_skill(is_project=True, home=home, cwd=cwd)
-    (cwd / ".agents" / "skills" / "metabrowser" / SKILL_ENTRY_FILE).write_text(
-        "---\nname: metabrowser\ndescription: Old project\n---\n# Old\n",
-        encoding="utf-8",
-    )
+    install_skill(is_project=True, home=home, cwd=cwd, bundle=older)
     stale_project = skill_check()
     assert stale_project is not None
     assert stale_project.state == "warning"
@@ -533,10 +525,7 @@ def test_doctor_skill_check_omits_when_absent_and_warns_when_outdated(
     assert stale_project.remedy.command == "metab skill install --project"
 
     # Both global and project outdated -> reports both scopes and mentions --project too.
-    (home / ".agents" / "skills" / "metabrowser" / SKILL_ENTRY_FILE).write_text(
-        "---\nname: metabrowser\ndescription: Old global again\n---\n# Old\n",
-        encoding="utf-8",
-    )
+    install_skill(is_global=True, home=home, cwd=cwd, bundle=older)
     stale_both = skill_check()
     assert stale_both is not None
     assert stale_both.state == "warning"
@@ -605,10 +594,7 @@ def test_status_and_doctor_deduplicate_when_cwd_equals_home(
     assert "project" not in check.summary
 
     # Outdated copy when cwd == home reports only global, not "global and project".
-    (home / ".agents" / "skills" / "metabrowser" / SKILL_ENTRY_FILE).write_text(
-        "---\nname: metabrowser\ndescription: Stale\n---\n# Old\n",
-        encoding="utf-8",
-    )
+    install_skill(is_global=True, home=home, cwd=home, bundle=_sample_bundle(body="# Old\n"))
     stale = skill_check()
     assert stale is not None
     assert stale.state == "warning"
@@ -777,7 +763,7 @@ def test_oserror_wrapped_as_cli_error_and_safe_in_status_and_doctor(
 
     st = skill_status(home=home, cwd=cwd)
     proj = next(loc for loc in st.locations if loc.scope == "project")
-    assert proj.status == "outdated"
+    assert proj.status == "modified"
     assert proj.detail is not None and "could not read skill file" in proj.detail
 
     monkeypatch.setenv("HOME", str(home))
@@ -812,3 +798,238 @@ def test_relative_dir_resolves_against_cwd_and_status_sanitizes_terminal_text(
     assert res.exit_code == 0
     assert "\x1b[" not in res.stdout
     assert "\u202e" not in res.stdout
+
+
+# ── Review A invariants: manifest protection, shared dirs, stale Claude copies ──
+
+
+def test_local_modifications_and_extra_files_protected_until_force(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.cli.skill import SKILL_MANIFEST_FILE
+
+    home = tmp_path / "home"
+    cwd = tmp_path / "repo"
+    home.mkdir()
+    cwd.mkdir()
+
+    installed = install_skill(is_project=True, home=home, cwd=cwd)
+    target = installed.path
+    assert (target / SKILL_MANIFEST_FILE).is_file()
+
+    # 1. Extra untracked file (team-notes.md) protects both install and uninstall.
+    notes = target / "team-notes.md"
+    notes.write_text("do not lose my team notes\n", encoding="utf-8")
+
+    st = skill_status(home=home, cwd=cwd)
+    proj = next(loc for loc in st.locations if loc.scope == "project")
+    assert proj.status == "modified"
+    assert proj.detail is not None and "team-notes.md" in proj.detail
+
+    with pytest.raises(CLIError, match="team-notes.md"):
+        install_skill(is_project=True, home=home, cwd=cwd)
+    with pytest.raises(CLIError, match="team-notes.md"):
+        uninstall_skill(is_project=True, home=home, cwd=cwd)
+    assert notes.read_text(encoding="utf-8") == "do not lose my team notes\n"
+
+    # Doctor warns about local modifications and recommends `metab skill status` (not overwrite).
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(cwd)
+    doc_check = skill_check()
+    assert doc_check is not None
+    assert doc_check.state == "warning"
+    assert "local modifications" in doc_check.summary
+    assert doc_check.remedy is not None
+    assert doc_check.remedy.command == "metab skill status"
+
+    # 2. Edited managed file (SKILL.md) also protects both install and uninstall.
+    notes.unlink()
+    (target / SKILL_ENTRY_FILE).write_text(
+        "---\nname: metabrowser\ndescription: Locally customized\n---\n# Custom\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(CLIError, match="modified SKILL.md"):
+        install_skill(is_project=True, home=home, cwd=cwd)
+    with pytest.raises(CLIError, match="modified SKILL.md"):
+        uninstall_skill(is_project=True, home=home, cwd=cwd)
+
+    # --force overwrites cleanly and restores intact manifest state.
+    forced_install = install_skill(is_project=True, force=True, home=home, cwd=cwd)
+    assert forced_install.action == "updated"
+    assert (
+        next(
+            loc for loc in skill_status(home=home, cwd=cwd).locations if loc.scope == "project"
+        ).status
+        == "current"
+    )
+
+    # Re-add team-notes.md and verify `uninstall --force` removes cleanly.
+    notes.write_text("ephemeral\n", encoding="utf-8")
+    forced_uninstall = uninstall_skill(is_project=True, force=True, home=home, cwd=cwd)
+    assert forced_uninstall.action == "uninstalled"
+    assert not target.exists()
+
+
+def test_manual_unowned_same_name_skill_and_future_manifest_safety(tmp_path: Path) -> None:
+    from metabrowser.cli.skill import SKILL_MANIFEST_FILE
+
+    home = tmp_path / "home"
+    cwd = tmp_path / "repo"
+    home.mkdir()
+    cwd.mkdir()
+
+    # Handwritten same-name skill with no manifest receipt.
+    manual = cwd / ".agents" / "skills" / "metabrowser"
+    manual.mkdir(parents=True)
+    (manual / SKILL_ENTRY_FILE).write_text(
+        "---\nname: metabrowser\ndescription: Handwritten local skill\n---\n# Handwritten\n",
+        encoding="utf-8",
+    )
+    (manual / "custom-notes.md").write_text("handwritten notes\n", encoding="utf-8")
+
+    st = skill_status(home=home, cwd=cwd)
+    proj = next(loc for loc in st.locations if loc.scope == "project")
+    assert proj.status == "unmanaged"
+    assert proj.detail is not None and SKILL_MANIFEST_FILE in proj.detail
+
+    with pytest.raises(CLIError, match="--force"):
+        install_skill(is_project=True, home=home, cwd=cwd)
+    with pytest.raises(CLIError, match="--force"):
+        uninstall_skill(is_project=True, home=home, cwd=cwd)
+    assert (manual / "custom-notes.md").is_file()
+
+    # Explicit --force replaces the manual same-name skill and installs a managed receipt.
+    replaced = install_skill(is_project=True, force=True, home=home, cwd=cwd)
+    assert replaced.action == "updated"
+    assert (manual / SKILL_MANIFEST_FILE).is_file()
+    assert not (manual / "custom-notes.md").exists()
+
+    # Manual same-name skill can also be removed with explicit --force.
+    (manual / SKILL_MANIFEST_FILE).unlink()
+    with pytest.raises(CLIError, match="--force"):
+        uninstall_skill(is_project=True, home=home, cwd=cwd)
+    removed = uninstall_skill(is_project=True, force=True, home=home, cwd=cwd)
+    assert removed.action == "uninstalled"
+    assert not manual.exists()
+
+    # Unrelated non-skill directory is refused EVEN with --force.
+    unrelated = home / ".agents" / "skills" / "metabrowser"
+    unrelated.mkdir(parents=True)
+    (unrelated / "important.txt").write_text("keep\n", encoding="utf-8")
+    with pytest.raises(CLIError, match="refusing to replace"):
+        install_skill(is_global=True, force=True, home=home, cwd=cwd)
+    with pytest.raises(CLIError, match="refusing to uninstall"):
+        uninstall_skill(is_global=True, force=True, home=home, cwd=cwd)
+    assert (unrelated / "important.txt").read_text(encoding="utf-8") == "keep\n"
+
+    # Newer unknown manifest schema_version is refused EVEN with --force.
+    install_skill(is_project=True, home=home, cwd=cwd)
+    (manual / SKILL_MANIFEST_FILE).write_text(
+        json.dumps({"schema_version": 99, "skill": "metabrowser", "files": {}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(CLIError, match="newer schema_version 99"):
+        install_skill(is_project=True, force=True, home=home, cwd=cwd)
+    with pytest.raises(CLIError, match="newer schema_version 99"):
+        uninstall_skill(is_project=True, force=True, home=home, cwd=cwd)
+
+
+@pytest.mark.parametrize("link_level", ["skills", "dotclaude"])
+def test_shared_claude_skills_directory_install_status_and_uninstall(
+    tmp_path: Path, link_level: str
+) -> None:
+    home = tmp_path / "home"
+    cwd = tmp_path / "repo"
+    home.mkdir()
+    cwd.mkdir()
+
+    agents_skills = home / ".agents" / "skills"
+    agents_skills.mkdir(parents=True)
+    if link_level == "skills":
+        (home / ".claude").mkdir(parents=True)
+        os.symlink(agents_skills, home / ".claude" / "skills")
+    else:
+        os.symlink(home / ".agents", home / ".claude")
+
+    first = install_skill(is_global=True, claude=True, home=home, cwd=cwd)
+    assert first.action == "installed"
+    assert first.claude is not None
+    assert first.claude.mode == "shared"
+    assert first.claude.action == "installed"
+    # Primary directory is a real directory with intact files, NOT a self-referential symlink!
+    assert first.path.is_dir() and not first.path.is_symlink()
+    assert (first.path / SKILL_ENTRY_FILE).is_file()
+    assert (home / ".claude" / "skills" / "metabrowser" / SKILL_ENTRY_FILE).is_file()
+
+    # Repeat install is idempotent and preserves the shared directory.
+    second = install_skill(is_global=True, claude=True, home=home, cwd=cwd)
+    assert second.action == "unchanged"
+    assert second.claude is not None
+    assert second.claude.mode == "shared"
+    assert second.claude.action == "unchanged"
+    assert (first.path / SKILL_ENTRY_FILE).is_file()
+
+    # Status reports the shared directory once (no duplicate claude_global entry).
+    st = skill_status(home=home, cwd=cwd)
+    assert [loc.scope for loc in st.locations] == ["global", "project"]
+    assert st.locations[0].status == "current"
+
+    # Uninstall deletes the shared directory once cleanly without double-delete failure.
+    removed = uninstall_skill(is_global=True, claude=True, home=home, cwd=cwd)
+    assert removed.action == "uninstalled"
+    assert removed.claude is not None
+    assert removed.claude.mode == "shared"
+    assert removed.claude.action == "uninstalled"
+    assert not first.path.exists()
+
+    # Repeat uninstall is idempotent.
+    again = uninstall_skill(is_global=True, claude=True, home=home, cwd=cwd)
+    assert again.action == "not_installed"
+    assert again.claude is not None and again.claude.action == "not_installed"
+
+
+def test_doctor_detects_stale_independent_claude_copy_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    cwd = tmp_path / "repo"
+    home.mkdir()
+    cwd.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(cwd)
+
+    def deny_symlink(_src: str | Path, _dst: Path) -> None:
+        raise OSError("symlinks unsupported")
+
+    older = _sample_bundle(body="# Older release\n")
+    # Install older version to global + independent Claude copy fallback.
+    install_skill(
+        is_global=True, claude=True, home=home, cwd=cwd, bundle=older, symlink_fn=deny_symlink
+    )
+    # Refresh ONLY primary global (leaving claude_global copy outdated).
+    install_skill(is_global=True, home=home, cwd=cwd)
+
+    check = skill_check()
+    assert check is not None
+    assert check.state == "warning"
+    assert "claude_global" in check.summary
+    assert check.remedy is not None
+    assert check.remedy.command == "metab skill install --global --claude"
+
+    # Refresh global with --claude (copy fallback) -> doctor becomes ok.
+    install_skill(is_global=True, claude=True, home=home, cwd=cwd, symlink_fn=deny_symlink)
+    ok_check = skill_check()
+    assert ok_check is not None
+    assert ok_check.state == "ok"
+
+    # Same for stale independent project Claude copy fallback -> recommends --project --claude.
+    install_skill(
+        is_project=True, claude=True, home=home, cwd=cwd, bundle=older, symlink_fn=deny_symlink
+    )
+    install_skill(is_project=True, home=home, cwd=cwd)
+    proj_check = skill_check()
+    assert proj_check is not None
+    assert proj_check.state == "warning"
+    assert "claude_project" in proj_check.summary
+    assert proj_check.remedy is not None
+    assert proj_check.remedy.command == "metab skill install --project --claude"
