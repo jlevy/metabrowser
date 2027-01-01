@@ -32,7 +32,7 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("Quick Start", "docs/quick-start.html"),
             ("Installation", "docs/installation.html"),
             ("UI Walkthrough", "docs/interface.html"),
-            ("The Mac App", "docs/macos.html"),
+            ("The macOS App", "docs/macos.html"),
             ("Working With Agents", "docs/working-with-agents.html"),
         ),
     ),
@@ -46,7 +46,7 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ),
     ),
     (
-        "Features & Formats",
+        "Features and Formats",
         (
             ("CLI Reference", "docs/cli.html"),
             ("Files & Live Updates", "docs/files.html"),
@@ -58,7 +58,7 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ),
     ),
     (
-        "Design & Concepts",
+        "Design and Concepts",
         (
             ("Concepts", "docs/concepts.html"),
             ("System Design", "docs/design.html"),
@@ -87,7 +87,7 @@ MANUAL_DESCRIPTIONS: dict[str, str] = {
     "docs/pull-requests.html": "Browse cached GitHub pull requests, issues, diffs past GitHub.com limits, and stacked PR comparisons offline or live.",
     "docs/interface.html": "Visual tour of Metabrowser’s Files, Treemap, Activity, Commits, Pulls, Quick Search, and keyboard-driven reading flow.",
     "docs/guided-review.html": "Specification for Guided Reviews and stacked PR guides: YAML block format, step resolution, staleness checks, and CLI parity.",
-    "docs/files.html": "Explore large directories, live file-age grouping, treemaps, Markdown, JSON, YAML, CSV, Parquet, SQLite, and SoftSchema views.",
+    "docs/files.html": "Explore large directories, live file-age grouping, treemaps, Markdown, JSON, YAML, CSV, JSONL, SQLite, and SoftSchema views.",
     "docs/history.html": "Navigate multi-branch Git commit history, revision comparisons, file history, and syntax-highlighted split diffs locally.",
     "docs/sessions.html": "Browse Codex, Claude Code, and Gemini agent session logs, prompts, tool calls, and live file changes inside Metabrowser.",
     "docs/working-with-agents.html": "Install the Metabrowser Agent Skill and collaborate with coding agents to inspect workspaces, logs, and pull requests.",
@@ -221,39 +221,37 @@ class QuickStart:
     command: str
 
 
-def quick_start(readme: str, installation: str) -> QuickStart:
-    """Use the published pair in the manuals, even if the app in Git is newer."""
+def published_macos_version(root: Path | None = None) -> str:
+    """Read the latest published macOS app release from ``apps/macos/PUBLISHED_VERSION``."""
+    base = ROOT if root is None else root
+    return (base / "apps/macos/PUBLISHED_VERSION").read_text(encoding="utf-8").strip()
+
+
+def quick_start(
+    readme: str,
+    installation: str,
+    macos_version: str | None = None,
+) -> QuickStart:
+    """Build homepage quick-start targets from the published macOS version and shared manuals."""
     commands: list[str] = []
-    images: set[str] = set()
-    links: set[str] = set()
     for block in MarkdownIt().parse(readme):
         if block.type == "fence" and block.content.startswith("uvx "):
             commands.append(block.content.strip())
-        for child in block.children or ():
-            if child.type == "link_open":
-                links.add(str(child.attrGet("href")))
-            if child.type == "code_inline" and child.content.endswith(".dmg"):
-                images.add(child.content)
 
     if len(commands) != 1 or not re.fullmatch(r"uvx metabrowser@[\w.-]+ serve \.", commands[0]):
         raise ValueError(
             "Expected a single uvx browser command for the current folder in Quick Start"
         )
-    image = next(iter(images)) if len(images) == 1 else ""
-    release = re.fullmatch(r"Metabrowser-(\d+\.\d+\.\d+)-arm64\.dmg", image)
-    if not release:
-        raise ValueError("Expected one published Mac disk image in Quick Start")
-    tag = f"macos-v{release[1]}"
-    release_url = f"{REPO}/releases/tag/{tag}"
-    if release_url not in links:
-        raise ValueError("The Quick Start disk image and release link disagree")
+    version = (published_macos_version() if macos_version is None else macos_version).strip()
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError(f"Invalid published macOS app version: {version!r}")
+    tag = f"macos-v{version}"
+    image = f"Metabrowser-{version}-arm64.dmg"
     minimum = re.search(r"macOS (\d+) or later", readme)
     # Match complete literals. The separate example for ./path/to/directory
     # starts with the same command as the current-folder example.
     guide = " ".join(installation.split())
-    if not minimum or not all(
-        item in guide for item in (minimum[0], f"`{image}`", f"`{commands[0]}`", f"({release_url})")
-    ):
+    if not minimum or not all(item in guide for item in (minimum[0], f"`{commands[0]}`")):
         raise ValueError("The installation guide and README Quick Start must agree")
     return QuickStart(
         dmg=f"{REPO}/releases/download/{tag}/{image}",

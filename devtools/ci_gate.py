@@ -292,9 +292,14 @@ def is_docs_only_path(path: str) -> bool:
 
 
 def is_macos_only_path(path: str) -> bool:
-    """Whether *path* lives strictly under the native macOS app subtree."""
+    """Whether *path* lives strictly under the native macOS app subtree.
+
+    ``apps/macos/PUBLISHED_VERSION`` is excluded: it is read by the website builder and
+    verified by Python unit tests (``test_macos_app_pins.py``, ``test_website.py``), not
+    by Xcode/Swift builds.
+    """
     normalized = normalize_path(path)
-    return normalized.startswith("apps/macos/")
+    return normalized.startswith("apps/macos/") and normalized != "apps/macos/PUBLISHED_VERSION"
 
 
 def is_macos_release_script_only_path(path: str) -> bool:

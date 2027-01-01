@@ -399,7 +399,7 @@ def stated_values() -> list[Stated]:
         Stated(
             "docs/guide-installation.md",
             "the fdu CLI minimum",
-            r"running \[`fdu`\]\(https://github\.com/jlevy/fdu\) (\d+\.\d+\.\d+) or later",
+            r"\[`fdu`\]\(https://github\.com/jlevy/fdu\) (\d+\.\d+\.\d+) or later",
             (FDU_MINIMUM_LABEL,),
         ),
         Stated(

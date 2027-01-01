@@ -2,15 +2,17 @@
 
 There are two ways to install Metabrowser:
 
-1. **On macOS (recommended), [Native macOS App](#the-macos-app) and CLI:** Download
-   `Metabrowser-0.3.1-arm64.dmg` (Apple silicon / `arm64` only; no Intel Mac build),
-   drag **Metabrowser.app** to **Applications**, and open it.
+1. **On macOS (recommended), [Native macOS App](#the-macos-app) and CLI:** Download the
+   latest signed disk image (`Metabrowser-<version>-arm64.dmg`; Apple silicon / `arm64`
+   only, no Intel Mac build) from [metabrowser.dev](https://metabrowser.dev) or
+   [GitHub Releases](https://github.com/jlevy/metabrowser/releases), drag
+   **Metabrowser.app** to **Applications**, and open it.
    First launch walks you through installing `uv` and `metab`, giving you **both** the
    desktop app and the CLI.
-2. **On Linux, or CLI and web browser only, [Install uv](#install-uv) and
-   [Install `metab`](#install-metab):** Run `uv tool install metabrowser@latest` (or
-   `uvx metabrowser@latest serve .`). On macOS you can add the native app later at any
-   time.
+2. **On Linux, Windows, Intel Mac, or CLI and web browser only,
+   [Install uv](#install-uv) and [Install `metab`](#install-metab):** Run
+   `uv tool install metabrowser@latest` (or `uvx metabrowser@latest serve .`). On macOS
+   you can add the native app later at any time.
 
 For coding agents, also see [The Agent Skill](#the-agent-skill).
 
@@ -21,15 +23,11 @@ The CLI is published on [PyPI](https://pypi.org/project/metabrowser/). Run
 These guides follow `main`. See the [changelog](../CHANGELOG.md) for published releases
 and the repository commit history for changes since the latest release.
 
-The
-[0.3.1 release for macOS](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.3.1)
-is Developer ID signed, Apple notarized, and stapled for offline Gatekeeper
-verification. For 0.3.1 and `main`, the app needs `metab` 0.20.0 or later
-([CLI 0.20.0](https://github.com/jlevy/metabrowser/releases/tag/v0.20.0) is the
-qualified release). The earlier
-[0.2.0 alpha](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.2.0) was ad hoc
-signed and paired with `metab` 0.19.0. See [The macOS App](#the-macos-app) for download
-and verification steps.
+Published macOS app releases (`macOS App v*` on
+[GitHub Releases](https://github.com/jlevy/metabrowser/releases)) are Developer ID
+signed, Apple notarized, and stapled for offline Gatekeeper verification.
+On `main`, the app needs `metab` 0.20.0 or later.
+See [The macOS App](#the-macos-app) for download and verification steps.
 
 ## Requirements
 
@@ -37,7 +35,7 @@ and verification steps.
 | --- | --- |
 | Run `metab` | Python 3.12 or later, which uv downloads when the machine has none |
 | Read local Git history or clone public repositories | Git |
-| Open private GitHub URLs or fetch pull-request data | Git and GitHub CLI (`gh`), signed in with access, as [Git and GitHub Setup](#git-and-github-setup) describes |
+| Open GitHub URLs or fetch pull-request data | macOS, Linux, or WSL, Git, and for private URLs or fresh metadata a signed-in GitHub CLI (`gh`), as [Git and GitHub Setup](#git-and-github-setup) describes |
 | Inspect source-line metrics in the **Code** tab | [`fdu`](https://github.com/jlevy/fdu) 0.8.0 or later on `PATH` (optional; the plugin disables itself when absent) |
 | Run the macOS app | A Mac with Apple silicon, on macOS 26 or later |
 | Build the macOS app | Xcode 26.6 or later, with Swift 6.3 or later |
@@ -48,9 +46,10 @@ and verification steps.
 On macOS, starting here is the easiest way to get both **Metabrowser.app** and the
 `metab` CLI:
 
-1. Download **`Metabrowser-0.3.1-arm64.dmg`** from
-   [GitHub Releases (`macOS App v0.3.1`)](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.3.1)
-   (Developer ID signed and Apple notarized).
+1. Download **`Metabrowser-<version>-arm64.dmg`** from
+   [metabrowser.dev](https://metabrowser.dev) or the latest **`macOS App v*`** entry on
+   [GitHub Releases](https://github.com/jlevy/metabrowser/releases) (Developer ID signed
+   and Apple notarized).
 2. Open the disk image, drag **Metabrowser.app** into **Applications**, and launch it.
 3. Follow the welcome **CLI Setup** prompt to install `uv` and `metab`. Once finished,
    you have both the Mac app and `metab` in your terminal (`metab open` automatically
@@ -61,12 +60,11 @@ On macOS, starting here is the easiest way to get both **Metabrowser.app** and t
 Before opening a downloaded disk image, you can optionally verify its SHA-256 checksum,
 immutable GitHub Release asset signature, and GitHub build provenance attestation.
 Download both `Metabrowser-<version>-arm64.dmg` and its `.sha256` file from the same
-`macos-v*` release (for the
-[current release](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.3.1), use
-`version=0.3.1`):
+`macos-v*` release on [GitHub Releases](https://github.com/jlevy/metabrowser/releases),
+and set `version` to that release number:
 
 ```shell
-version=0.3.1
+version=<VERSION>   # replace with the macOS App release version
 image="Metabrowser-$version-arm64.dmg"
 shasum -a 256 -c "$image.sha256"
 gh release verify-asset "macos-v$version" "$image" --repo jlevy/metabrowser
@@ -79,7 +77,7 @@ Stop if any check fails.
 If Gatekeeper blocks a signed, notarized build, stop and check the release notes and
 download; keep quarantine intact.
 
-### Choose the runtime and open a folder
+### Choose the Runtime and Open a Folder
 
 If a compatible `metab` is already installed, the app discovers it automatically on
 launch. If `metab` is missing, older than the app requires, or skipped during automatic
@@ -126,7 +124,7 @@ upgraded in either order at any time:
   If a newer `metab` fails validation on launch, the startup prompt and **Settings > CLI
   Setup** link to GitHub Releases as well.
 
-### Build the preview from source
+### Build the Preview From Source
 
 Use an Apple silicon Mac with the Xcode version in [Requirements](#requirements).
 Install the repository’s [pinned uv and Node versions](dev-workflow.md#set-up).
@@ -146,17 +144,6 @@ Applications and open it once.
 See
 [Opening From a Terminal or an Agent](guide-macos-app.md#opening-from-a-terminal-or-an-agent).
 
-### Install the Unnotarized 0.2.0 Alpha
-
-If you need to roll back to the older ad hoc signed
-[0.2.0 alpha](../apps/macos/release-notes/0.2.0.md) (paired with `metab` 0.19.0), verify
-the checksum and attestation with `version=0.2.0` under
-[Verify a Download](#verify-a-download), then open the disk image and drag
-**Metabrowser.app** to **Applications**. Because 0.2.0 was not notarized by Apple, try
-opening it once, click **Done**, then go to **System Settings > Privacy & Security**,
-click **Open Anyway** for Metabrowser, and authenticate.
-You may need to grant folder access again after an upgrade.
-
 ## Install uv
 
 Install uv with its
@@ -165,6 +152,12 @@ On macOS and Linux that is the standalone installer:
 
 ```shell
 curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+On Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
 On macOS, Homebrew works too:
@@ -214,7 +207,7 @@ reviewed:
 uvx 'metabrowser@<version>' serve ./path/to/directory
 ```
 
-### Optional YAML accelerator
+### Optional YAML Accelerator
 
 On macOS and on x86-64 or ARM64 Linux, you can install `metab` with the native YAML
 accelerator to speed up indexing folders with many YAML records:
@@ -443,6 +436,25 @@ Metabrowser.
 If `gh auth status` reports a connection failure, restore the network first;
 signing in again does not fix it.
 
+Cached repositories and pull requests need macOS or Linux (including WSL on Windows) and
+a filesystem that keeps Unix ownership and permissions; native Windows is not supported
+for the GitHub cache.
+Browsing local files does not use this cache.
+Cached pull-request records stay readable without `gh`; cached Git objects still need
+Git.
+
+Stack labels for pull requests are optional and come from GitHub’s
+[gh-stack extension](https://github.com/github/gh-stack):
+
+```shell
+gh extension install github/gh-stack
+gh stack --version
+```
+
+Metabrowser only reads stack metadata.
+Without the extension, pull requests still open and show no stack labels.
+[Reviewing pull requests](reference-plugin-github.md) covers what these tools enable.
+
 ## Code Analysis Setup (`fdu`)
 
 The built-in `code-analysis` plugin powers the folder **Code** tab (`E`) by running
@@ -466,24 +478,6 @@ Run `metab doctor` after installing to verify that `fdu` is found and `code-anal
 active. In the Mac app, click **Refresh** in **Settings > CLI Setup** or **Plugins**,
 then use **Help > Check Setup…** to verify the result.
 Choose **File > Restart Server** in each open folder where you want Code Analysis.
-
-Cached repositories and pull requests need macOS or Linux and a filesystem that keeps
-Unix ownership and permissions; native Windows is not supported.
-Browsing local files does not use this cache.
-Cached pull-request records stay readable without `gh`; cached Git objects still need
-Git.
-
-Stack labels for pull requests are optional and come from GitHub’s
-[gh-stack extension](https://github.com/github/gh-stack):
-
-```shell
-gh extension install github/gh-stack
-gh stack --version
-```
-
-Metabrowser only reads stack metadata.
-Without the extension, pull requests still open and show no stack labels.
-[Reviewing pull requests](reference-plugin-github.md) covers what these tools enable.
 
 ## The Agent Skill
 
@@ -544,28 +538,13 @@ that no release has yet (which then needs a source checkout’s `.venv/bin/metab
 
 Rather than duplicating CLI documentation in the skill file, `SKILL.md` acts as a router
 to `metab --help` and the offline manuals bundled with your installed CLI
-(`metab docs <topic>`). With the skill loaded, a coding agent can:
+(`metab docs <topic>`). It covers presenting pages in the app or a browser, inspecting
+files and structured data with CLI parity, reading cached GitHub pull requests and
+stacks, authoring and refreshing Guided Reviews, and running diagnostics.
 
-- **Present pages in the Mac app or a browser:** open local folders, local files, and
-  GitHub URLs (repositories, pull requests, issues, commits, or files and folders at a
-  ref) with `metab open`, serve addresses that `metab open` cannot name (headings, local
-  commits, single PR files, stack pages) with `metab serve --no-open`, and guide remote
-  SSH tunnels with `metab remote`.
-- **Inspect workspaces and structured data with CLI parity:** query any server route
-  in-process (`metab api`), inspect rendered models (`metab show`), walk directory
-  inventories (`metab walk`), compute diffs and patches (`metab diff`), and read live or
-  finished agent JSONL session logs.
-- **Read GitHub pull requests and native stacks:** fetch or read cached PR metadata,
-  diffs, hunks, checks, and combined stack comparisons.
-- **Author and refresh Guided Reviews:** write, publish, verify, and update
-  `guided-review` blocks for single pull requests and `stack-review` blocks for whole
-  stacks whenever opening or updating PRs.
-- **Diagnose setup, plugins, and disk usage:** run `metab doctor`, inspect plugins with
-  `metab plugins`, and audit or clean the repository cache with `metab cache`.
-
-See [Working With Agents](guide-working-with-agents.md) for usage examples and sandbox
-configuration, and [Agent Workflows](agent-workflows.md) for the routing manual the
-skill uses.
+See [What the Skill Covers](guide-working-with-agents.md#what-the-skill-covers) for the
+full workflow list and examples, and [Agent Workflows](agent-workflows.md) for the
+routing manual the skill uses.
 
 ## Uninstall
 
@@ -577,7 +556,7 @@ That removes both commands.
 The cache of cloned repositories and pull-request records, and `config.yml`, stay in the
 directories [storage locations](reference-cli.md#storage-locations) names; delete them,
 with no server running, to remove those too.
-To remove the macOS app, quit it and move it to the Trash; Help > Reveal Logs Folder
+To remove the macOS app, quit it and move it to the Trash; **Help > Open Logs Folder**
 shows the logs it leaves, and it keeps its saved session in its folder under
 `~/Library/Application Support`. Remove the agent skill with the installer that added
 it.

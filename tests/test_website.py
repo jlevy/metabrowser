@@ -13,7 +13,7 @@ import yaml
 
 from metabrowser.kpress_adapter import render_kpress_view
 from website import build, fetch_media, film
-from website.manuals import MANUALS
+from website.manuals import MANUALS, REPO, published_macos_version
 
 
 class Page(HTMLParser):
@@ -114,6 +114,9 @@ def test_offline_site_is_repeatable_and_self_contained(tmp_path: Path) -> None:
     assert 'id="settings-menu"' in home_html
     assert 'class="mb-card-grid"' in home_html
     assert 'id="examples"' in home_html
+    published = published_macos_version()
+    expected_dmg = f"{REPO}/releases/download/macos-v{published}/Metabrowser-{published}-arm64.dmg"
+    assert f'id="download" class="btn mb-cta" href="{expected_dmg}"' in home_html
     og_files = list(assets.glob("og-image-*.png"))
     assert len(og_files) == 1
     og_data = og_files[0].read_bytes()
@@ -590,6 +593,7 @@ def test_root_render_blueprint_declares_static_headers_domains_and_zero_secrets(
     assert service["runtime"] == "static"
     assert service["staticPublishPath"] == "./website/dist"
     assert service["domains"] == ["metabrowser.dev", "www.metabrowser.dev"]
+    assert "apps/macos/PUBLISHED_VERSION" in service["buildFilter"]["paths"]
     env_keys = {entry["key"] for entry in service["envVars"]}
     assert env_keys == {"SKIP_INSTALL_DEPS", "UV_PYTHON_DOWNLOADS"}
     headers = {(h["path"], h["name"]): h["value"] for h in service["headers"]}

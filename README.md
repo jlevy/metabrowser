@@ -2,6 +2,8 @@
 
 <h1 align="center">Metabrowser</h1>
 
+<p align="center"><a href="https://metabrowser.dev">metabrowser.dev</a></p>
+
 Metabrowser is a fast, local browser for files, structured data, Git history, and GitHub
 pull requests. It gives people and coding agents one shared view of a folder or
 repository in a native macOS app or your web browser.
@@ -15,26 +17,27 @@ pull request directly in your window.
 
 Choose one of two install paths (both share the `metab` CLI and update independently):
 
-### On macOS (Recommended): Native macOS App + CLI
+### On macOS (Recommended): Native macOS App and CLI
 
 Requires **Apple silicon (`arm64`) and macOS 26 or later** (no Intel Mac build).
 Starting with the native app walks you through installing `uv` and `metab`, giving you
 **both** the desktop app and the CLI:
 
-1. Download **`Metabrowser-0.3.1-arm64.dmg`** from
-   [GitHub Releases (`macOS App v0.3.1`)](https://github.com/jlevy/metabrowser/releases/tag/macos-v0.3.1)
-   (Developer ID signed and Apple notarized).
+1. Download the signed macOS disk image (`Metabrowser-<version>-arm64.dmg`) from
+   [metabrowser.dev](https://metabrowser.dev) or
+   [GitHub Releases](https://github.com/jlevy/metabrowser/releases) (look for **macOS
+   App v\***; Developer ID signed and Apple notarized).
 2. Open the disk image, drag **Metabrowser.app** to **Applications**, and launch it.
 3. Follow the welcome setup prompt to install `uv` and `metab` (includes copyable
    commands and a one-click prompt for your coding agent).
 
-### On Linux, or CLI and Web Browser Only
+### On Linux, Windows, Intel Mac, or CLI and Web Browser Only
 
 Install `metab` with [uv](https://docs.astral.sh/uv/) (no Mac app required):
 
 ```shell
 uv tool install metabrowser@latest
-metab open ~/notes/todo.md
+metab open .
 ```
 
 Or run once without installing:
@@ -45,18 +48,20 @@ uvx metabrowser@latest serve .
 
 `metab open` opens targets in **Metabrowser.app** when installed on macOS, or in your
 web browser otherwise (`--open-in app` or `--open-in browser` overrides it).
-Local files need no account; Git history needs Git, and private GitHub URLs or fresh
-pull-request data also need a signed-in
-[GitHub CLI (`gh`)](docs/guide-installation.md#git-and-github-setup):
+Local folders work on macOS, Linux, and Windows; Git history needs Git, and cached
+GitHub URLs or pull requests need macOS, Linux, or WSL (plus a signed-in
+[GitHub CLI (`gh`)](docs/guide-installation.md#git-and-github-setup) for private URLs or
+fresh pull-request data):
 
 ```shell
 metab open https://github.com/owner/repo/pull/123
 ```
 
-See the [Installation Guide](docs/guide-installation.md) for checksum verification,
-upgrade/rollback steps, and the optional
-[Agent Skill](docs/guide-installation.md#the-agent-skill).
-Run `metab --help` or `metab docs installation` for offline help.
+For coding agents, install the optional
+[Agent Skill](docs/guide-installation.md#the-agent-skill) with
+`npx skills add jlevy/metabrowser --skill metabrowser`. See the
+[Installation Guide](docs/guide-installation.md) for checksum verification and
+upgrade/rollback steps, or run `metab --help` / `metab docs installation` offline.
 
 <!-- vidtk:metabrowser-demo -->
 <picture><source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.png"><source srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.webp" type="image/webp"><img src="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.png" alt="Metabrowser: browse files, docs, pull requests, and commits"></picture>
@@ -109,7 +114,7 @@ the architecture and design rationale.
   [Folder views](docs/reference-files.md#folders-overview-and-treemap)
 - **Code Analysis** measures code, comment, and blank lines by language and folder with
   complexity and dependency views (optional
-  [`fdu`](docs/guide-installation.md#code-analysis-setup-fdu) `>= 0.8.0`).
+  [`fdu`](docs/guide-installation.md#code-analysis-setup-fdu)).
 - **JSON and YAML** provide Values, Tree, and Source views, including Markdown
   frontmatter and structured code blocks.
   [Structured data](docs/reference-files.md#data-logs-and-code),
@@ -131,6 +136,8 @@ files by default; adjust the
 
 ## Documentation
 
+- [metabrowser.dev](https://metabrowser.dev) for the quick start, feature demos, and
+  online manuals
 - [Installation Guide](docs/guide-installation.md) and
   [The macOS App](docs/guide-macos-app.md)
 - [UI Walkthrough](docs/guide-ui-walkthrough.md) for a tour of Files, Commits, and Pulls

@@ -5,11 +5,14 @@ cards, public repository examples, and manual highlights.
 The first tab (`Overview`) is the default without JavaScript.
 Each demo key names a WebP still and a matching MP4.
 
-Update the [repository Quick Start](../README.md#quick-start) and
-[installation guide](../docs/guide-installation.md) when publishing a release.
-The homepage reads the disk image, release link, minimum macOS version, and `uvx`
-browser command directly from Quick Start, and the build verifies agreement with the
-installation guide.
+The homepage reads the published macOS app version from
+[apps/macos/PUBLISHED_VERSION](../apps/macos/PUBLISHED_VERSION) (distinct from
+`apps/macos/VERSION`, so an app preparation PR never creates a broken download link
+before the notarized disk image is published) and reads the minimum macOS version and
+`uvx` command from [Quick Start](../README.md#quick-start) (verified against the
+[installation guide](../docs/guide-installation.md)). Updating
+`apps/macos/PUBLISHED_VERSION` on `main` after publishing a `macos-v*` release
+automatically triggers a Render rebuild via `render.yaml`’s `buildFilter.paths`.
 
 ## Architecture
 
@@ -27,8 +30,8 @@ The site uses Metabrowser’s own design system and KPress document engine:
   inside `standalone:start` / `standalone:controls` regions.
   Keep [site.css](site.css) strictly for site-specific placement and responsive layout.
 - **Two-pane `/docs/` browser:** [manuals.py](manuals.py) maps `README.md` (Quick Start,
-  What It’s Built For, Built-In Views, Scale), [docs/README.md](../docs/README.md), and
-  every installed `metab docs` topic from
+  What It’s Built For, Built-In Views, Scale, Security),
+  [docs/README.md](../docs/README.md), and every installed `metab docs` topic from
   [help_topics.py](../src/metabrowser/cli/help_topics.py) into `/docs/*.html` with a
   persistent left manual rail and KPress’s borderless blue docked TOC. Repository-only
   links resolve to GitHub.

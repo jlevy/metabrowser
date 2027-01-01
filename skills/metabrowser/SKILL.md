@@ -23,9 +23,10 @@ compatibility: >-
 # Metabrowser
 
 Use the Metabrowser CLI to inspect content and open pages for the user.
-For the default browser, run `metab open <target> --open-in browser`. For the native
-app, run `metab open <target> --open-in app`. Use `metab help <command>` for arguments
-and options.
+Run `metab open <target>` to open a target using the user’s default destination (the
+macOS app when installed, or the web browser otherwise); pass `--open-in browser` or
+`--open-in app` when the user asks for one explicitly.
+Use `metab help <command>` for arguments and options.
 
 ## Choose the Invocation
 

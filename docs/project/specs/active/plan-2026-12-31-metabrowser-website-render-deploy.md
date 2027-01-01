@@ -4,8 +4,8 @@
 
 **Author:** Maintainer and agents
 
-**Status:** Draft (final deployment phase under epic `mb-nh92`, beads `mb-l3ef`,
-`mb-33bi`, and `mb-j5id`)
+**Status:** Active (`metabrowser.dev` live on Render; paired release and version-pin
+automation tracked under epic `mb-gzco`: `mb-jx27`, `mb-t6eb`, `mb-mcti`, `mb-2zwk`)
 
 ## Overview
 
@@ -250,6 +250,43 @@ operational state:
   `tests/test_public_hygiene.py`) to reject Render API keys (`rnd_...`), Render internal
   resource IDs (`srv-...`, `tea-...`, `dep-...`, `sync-...`), Render deploy hook URLs,
   and non-placeholder `*.onrender.com` hostnames across all tracked repository files.
+
+### 8. Routine Release Process and Zero-Drift Version Maintenance (`mb-gzco`)
+
+Keep `README.md`, `docs/guide-installation.md`, and `https://metabrowser.dev` always
+pointing at the latest published releases without repetitive manual version edits:
+
+- **Zero hardcoded versions in `README.md`:** CLI commands always use
+  `uv tool install metabrowser@latest` and `uvx metabrowser@latest serve .`, and the
+  macOS app install step links to [metabrowser.dev](https://metabrowser.dev) and
+  [GitHub Releases](https://github.com/jlevy/metabrowser/releases) (`macOS App v*`).
+- **Single published-app pin (`apps/macos/PUBLISHED_VERSION`):** Distinct from
+  `apps/macos/VERSION` (which advances in the app preparation PR *before* the signed,
+  notarized DMG exists on GitHub Releases), `apps/macos/PUBLISHED_VERSION` holds only
+  the latest published `macos-v*` semver.
+  `website/manuals.py::quick_start()` reads it to build the homepage **Download for
+  Mac** URL, `tests/test_macos_app_pins.py` enforces `PUBLISHED_VERSION <= VERSION` plus
+  the presence of `apps/macos/release-notes/<PUBLISHED_VERSION>.md`, and `render.yaml`’s
+  `buildFilter.paths` includes `apps/macos/PUBLISHED_VERSION` so bumping that single
+  line automatically redeploys `metabrowser.dev` with zero 404 window and zero secrets.
+- **Minimal version surface in `docs/guide-installation.md`:** Only the single
+  `test_user_guide_values.py`-enforced minimum CLI requirement
+  (`the app needs metab X.Y.Z or later`) names a release number; all other links point
+  to `metabrowser.dev` or GitHub Releases, and checksum verification uses a
+  `version=<VERSION>` template.
+- **Exact release cadence:**
+  1. **CLI-only (`vX.Y.Z`):** Edit `CHANGELOG.md`, rehearse, tag `vX.Y.Z`, publish to
+     PyPI + GitHub Release.
+     **Zero README or website edits.**
+  2. **macOS app-only (`macos-vA.B.C`):** Edit `apps/macos/VERSION`, release notes (and
+     `minimumRelease`/`Info.plist`/`docs/guide-installation.md` only if the required CLI
+     changed), rehearse, tag, verify on a physical Mac, publish
+     `--draft=false --latest=false`, then bump `apps/macos/PUBLISHED_VERSION` to `A.B.C`
+     so Render auto-updates `metabrowser.dev`.
+  3. **Paired CLI + macOS app (most common):** Run step 1 first (`vX.Y.Z` live on PyPI),
+     then step 2 qualified against published `metabrowser==X.Y.Z`
+     (`minimumRelease = [X, Y, Z]`, `isReleased = true`), ending with the 1-line
+     `apps/macos/PUBLISHED_VERSION` promotion.
 
 ## Implementation Plan
 

@@ -13,7 +13,7 @@ demos:
   treemap: [Treemap, "Compare directories by file count and by bytes with instant redraws."]
   pulls: [Pull requests, "Scan over a thousand cached PRs offline, with Guided Review and split diffs."]
   commits: [Commits, "Trace multi-branch Git history and open syntax-highlighted split diffs instantly."]
-  documents: [Documents, "Read Markdown with wide tables, KaTeX math, Mermaid diagrams, and a docked outline."]
+  documents: [Documents, "Read Markdown with wide tables, LaTeX math, Mermaid diagrams, and a docked outline."]
   search: [Quick Search, "Press T to jump to any file or # to open a pull request from anywhere."]
   grouping: [Grouping, "Group files by age to track live changes, or by type to inspect what a tree holds."]
 features:
@@ -35,8 +35,8 @@ features:
   - title: Read the whole project
     href: ../docs/reference-files.md#reading-files
     body: >-
-      Switch from code to rendered Markdown with wide tables, KaTeX math, and Mermaid diagrams,
-      plus built-in views for JSON, YAML, CSV, Parquet, SQLite, and Git history.
+      Switch from code to rendered Markdown with wide tables, LaTeX math, and Mermaid diagrams,
+      plus built-in views for JSON, YAML, CSV, JSONL, SQLite, and Git history.
   - title: Built for people and agents
     href: ../docs/guide-working-with-agents.md
     body: >-
@@ -51,7 +51,7 @@ manuals_highlights:
   - [Quick Start, "../README.md#quick-start", "Install paths, built-in views, and scale overview"]
   - [Installation Guide, "../docs/guide-installation.md", "macOS app, uv/CLI setup, Git, gh, and agent skill"]
   - [UI Walkthrough, "../docs/guide-ui-walkthrough.md", "Tour of Files, Commits, Pulls, and keyboard flow"]
-  - [Agent Workflows, "../docs/agent-workflows.md", "Present targets, inspect data, and write review guides"]
+  - [Working With Agents, "../docs/guide-working-with-agents.md", "Install the Agent Skill and collaborate with coding agents"]
   - [CLI Reference, "../docs/reference-cli.md", "Every subcommand, flag, setting, and exit code"]
   - [Plugin Quickstart, "../docs/plugin-quickstart.md", "Turn any format or dataset into a native view"]
 story:
@@ -74,11 +74,11 @@ colophon:
   - >-
     Built with 🤍 by [Josh](https://x.com/ojoshe) in San Francisco.
   - >-
-    I’d love to hear if you find it useful or what you do with it. It’s free to use under AGPL-3.0;
-    contact me if you need a separate commercial license (Twitter DMs are best).
+    I’d love to hear if you find it useful or what you do with it. It’s free to use under
+    AGPL-3.0-or-later; contact me if you need a separate commercial license (Twitter DMs are best).
   - >-
-    Metabrowser is [AGPL-3.0](https://github.com/jlevy/metabrowser/blob/main/LICENSE), provided as
-    is without warranty, and built with [KPress](https://github.com/jlevy/kpress),
+    Metabrowser is [AGPL-3.0-or-later](https://github.com/jlevy/metabrowser/blob/main/LICENSE),
+    provided as is without warranty, and built with [KPress](https://github.com/jlevy/kpress),
     [fdu](https://github.com/jlevy/fdu), and [tbd](https://github.com/jlevy/tbd).
 ---
 # Effortlessly browse millions of files and thousands of PRs.

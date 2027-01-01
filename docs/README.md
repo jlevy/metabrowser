@@ -7,7 +7,7 @@
   setup.
 - [UI Walkthrough](guide-ui-walkthrough.md) follows a project through Files, Commits,
   and Pulls, with screenshots.
-- [The Mac App](guide-macos-app.md) covers desktop controls and setup.
+- [The macOS App](guide-macos-app.md) covers desktop controls and setup.
 - [Working With Agents](guide-working-with-agents.md) covers installing the Agent Skill,
   asking an agent to show a file, log, or pull request, CLI data parity, and
   agent-authored guided reviews.
