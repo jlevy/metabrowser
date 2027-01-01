@@ -1,6 +1,6 @@
 # Feature: External-CLI Plugin Telemetry, Health, and Diagnostics Platform
 
-**Date:** 2026-12-31 (last updated 2026-12-31)
+**Date:** 2026-12-31 (last updated 2027-01-01)
 
 **Author:** Drafted with LLM assistance for the maintainer’s review
 
@@ -51,6 +51,12 @@ tomorrow) automatically plugs into:
   in-memory).
 - Supporting `[[external_tool]]` on JS-only operator-directory (`local:`) plugins
   (matching the existing `data_hook` and `availability` trust boundary).
+- Migrating `builtin_plugins/github/gh_status.py` onto `[[external_tool]]`: `gh`
+  performs networked authentication and OAuth-scope probing (`gh auth status`), owns the
+  top-level `"github"` contract in `apps/macos/metab-contract.toml`, and exposes
+  `POST /api/plugin/github/status`; `[[external_tool]]` is strictly local and offline,
+  while `gh` can optionally share `register_tool_semantics` and `tool = "gh"`
+  (`meter_channel = "api"`) tagging.
 
 ## Background
 
@@ -88,39 +94,65 @@ violate `test_design_vocabulary.py`. Instead, separate the **visual meter channe
      `builtin_plugins/event_log/`.
    - Define `--meter-tool`, `--meter-tool-bg`, and `--meter-tool-text` in
      `static/styles.css` as a chromatic teal-cyan at OKLCH hue `195°` (`>= 45°` from
-     `api` at `255°`, `git_sync` at `305°`, Cloud green at `149.18°`, and `>= 75°` from
-     error red at `27.2°`; `>= 3.0:1` graphic contrast and `>= 4.5:1` chip text contrast
-     in Light and Dark themes).
-     Update `test_design_vocabulary.py` to enforce pairwise hue separation across
-     chromatic meter bars (`C >= 0.04`) while asserting `--meter-local` remains neutral
-     (`C <= 0.02`).
-   - Stack bars bottom-to-top as `Git Sync` → `API` → `Tools` → `Errors` → `Local`.
+     `api` at `255°`, `git_sync` at `305°`, and Cloud green at `149.18°` with `45.82°`
+     clearance, and `>= 75°` from error red at `27.2°`; `>= 3.0:1` graphic contrast and
+     `>= 4.5:1` chip text contrast in Light and Dark themes).
+     Keep Light-theme bar chroma strictly inside the sRGB gamut ceiling at hue `195°`
+     (max in-gamut chroma is `C = 0.088` at `L = 52%`, so target `L ~ 52–55%`,
+     `C <= 0.085` in Light and `L ~ 72–74%`, `C <= 0.115` in Dark).
+     Update `test_design_vocabulary.py` to enforce pairwise `>= 45°` hue separation
+     across chromatic meter bars (`C >= 0.04`) and `>= 45°` from Cloud green, while
+     preserving `--meter-local` as neutral (`C <= 0.02`) at `>= 50°` from Cloud green.
+   - Align with the 8-bar / 10 s / 4 m MenuMeter architecture (`ACTIVITY_BUCKET_S`,
+     `ACTIVITY_WINDOW_S`, `headerBarCount`, `popoverBarCount`, and `monitor.stop()`
+     listener unbinding in `event_log.py` and `static/health-status.js`).
+   - Stack bars bottom-to-top as `Git Sync` → `API` → `Tools` → `Errors` → `Local`
+     (`reconcileLiveBrickOrder` append order `git_sync → api → tool → error → local`;
+     `planActivityBarTicks` tie-break `error → api → gitSync → tool → local`).
    - Include `"tool"` in the closed-popover header conveyor active set
      (`["api", "git_sync", "tool"]`) so heavy local CLI work animates live without
      waking the conveyor for idle loopback HTTP requests.
      In offline mode, `Tools` stays active (not struck through) because local binaries
      continue working offline.
+   - **Local-folder live wake-up:** On `mode === "folder"`, `health-status.js` polls
+     `/api/health` only every `FOLDER_POLL_MS` (30 s) when idle, so a 1–5 s `fdu` scan
+     would finish inside the sleep interval without animating live bricks.
+     Wake MenuMeter cleanly whenever a `tool` span stays open past ~250 ms—via a
+     throttled `health.update` hint on the existing `/api/events` SSE stream or a
+     delayed `MetabrowserNetworkStatus.checkNow()` nudge from
+     `fetchPluginDataStream`—adding zero extra HTTP connections and zero work when idle
+     or when `fdu` is absent.
    - Each declared tool chooses a vetted `meter_channel` (`"tool"` default; `"api"` for
      remote API CLIs like `gh`; `"git_sync"` for remote VCS), guaranteeing badge/chart
      color parity by construction.
 
 2. **Extensible `tool` tag, `ActivityMeter` breakdown, and pluggable semantics:**
    - Stamp `attrs.tool`, `attrs.plugin`, `attrs.traffic`, and `attrs.provider` on
-     `kind = "subprocess"` spans (preserving event-log schema `v: 1`).
+     `kind = "subprocess"` spans (preserving event-log schema `v: 1`, whose
+     `attrs.additionalProperties` is `true`).
    - Meter every span carrying `attrs.tool` or explicit `attrs.traffic`, recording
      `stdout_bytes` as `bytes_in`.
-   - Extend `ActivityMeter` buckets with `tool_ok`, `in_flight` with `tool` and
-     `by_tool` (capped at `ACTIVITY_IN_FLIGHT_NAMES_LIMIT`), and the rolling window with
-     per-tool counts (`tools: {fdu: {ok, errors, bytes_in}}`) for tooltips and summaries
-     (`"2m: 3 tools (fdu: 3) · 12 local"`).
+   - Extend `ActivityMeter` bucket tuples additively to 7 elements
+     `[api_ok, git_sync_ok, error_count, local_count, bytes_in, bytes_out, tool_ok]`
+     (appending `tool_ok` at index 6 so existing 6-tuple fixtures degrade via
+     `tuple[6] ?? 0`), shift per-bucket `dict[str, [ok, errors, bytes_in]]` tool maps
+     alongside `_buckets` in `_advance_locked` so per-tool counts expire accurately out
+     of the 4 m rolling window, extend `in_flight` with `tool` and `by_tool` (capped at
+     `ACTIVITY_IN_FLIGHT_NAMES_LIMIT`), and summarize per-tool totals cleanly
+     (`"4m: 3 tools (fdu: 3) · 12 local"`). Update `health-status.js` to loop
+     `< bucket.length` in `hasRecentBucketActivity` and include `inFlight?.tool` in
+     `nextDelayMs()`.
    - Serialize `tool` on `EventRow`, render the tool tag (`fdu`, `rg`, `gh`, `git`) as
      the row badge tinted by `data-traffic`, support `?tool=<id>` filtering in
      `/api/event-log` and Event Log views, and promote `"tool"` subprocesses in
-     `_elidable_wrapper_jobs()` when filtering by `traffic=tool`.
+     `_elidable_wrapper_jobs()` when filtering by `traffic=tool` (without auto-including
+     `"link"`).
    - Replace the closed `if program == "gh" ... elif program == "git"` dispatch in
      `event_log_semantics.py` with a `register_tool_semantics(tool_id, parser)` registry
      plus a generic POSIX flag/operand fallback, and generalize `server_timing.py` from
-     `_git_processes` to per-tool `_tool_processes` (`fdu;dur=...;desc="2 processes"`).
+     `_git_processes` to per-tool `_tool_processes` (`fdu;dur=...;desc="2 processes"`),
+     keeping `git_process_started()` as a thin alias and updating
+     `tests/test_server_timing.py`’s metric regex for `[a-z0-9_-]+` tokens.
 
 3. **Unified subprocess API (`plugin_subprocess.py` + `plugin_api.py`):**
    - Expose `run_plugin_cli(tool_id, args, ...)` and
@@ -140,32 +172,63 @@ violate `test_design_vocabulary.py`. Instead, separate the **visual meter channe
      `"warning"`), `impact`, `unaffected`, `install_url`, `install_command`,
      `upgrade_commands`, and optional Python escape hatches (`capability_probe`,
      `semantics`).
+   - Enforce strict manifest validation: `id` matches `^[a-z][a-z0-9_-]{0,31}$`;
+     `binary` is a bare executable basename (`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`, no
+     path separators, resolved strictly via `shutil.which`); `version_args` is a bounded
+     list (no shell); `version_regex` is length-bounded or defaults to
+     `tool_install.parse_release_tuple`; `meter_channel` is strictly
+     `Literal["tool", "api", "git_sync"]`.
+   - Allow multiple plugins to reference the same tool `id` when `binary` and
+     `meter_channel` agree (probing the binary once and evaluating each plugin’s
+     `min_version` floor independently), while rejecting conflicting `binary` or
+     `meter_channel` definitions at discovery time.
 2. **`ExternalToolRegistry` (`src/metabrowser/external_tools.py`):**
-   - Validates tool ID collisions across discovered plugins, owns one stat-signature
-     cache (`realpath`, `mtime_ns`, `size`) shared across sync discovery and async
-     runtime, probes tools concurrently with a bounded timeout, synthesizes `ToolStatus`
-     and `PluginAvailability` via `tool_install.py`, and feeds `metab doctor` and
-     `metab plugins list`/`show` automatically.
-   - Shrinks `code_analysis/fdu_status.py` to its narrow `fdu 0.8.1` capability probe
-     (and retires `[plugin] availability` if no non-CLI caller remains).
+   - Owns one stat-signature cache (`realpath`, `mtime_ns`, `size`) shared across sync
+     discovery and async runtime, synthesizes `ToolStatus` and `PluginAvailability` via
+     `tool_install.py`, and feeds `metab doctor` and `metab plugins list`/`show`
+     automatically.
+   - **Startup-latency guard:** `discover_plugins()` runs at server module import time,
+     so missing binaries (`shutil.which(binary) is None`) spawn zero subprocesses,
+     present binaries run `--version` concurrently with a bounded timeout, and
+     `capability_probe` (such as probing `fdu --capabilities` or supported
+     `--graph-lang` dialects) runs lazily on first tool use, `metab doctor`, or
+     `GET /api/tools`—never during server import.
+   - Shrinks `code_analysis/fdu_status.py` to its narrow capability probe (and retires
+     `[plugin] availability` if no non-CLI caller remains).
 3. **Runtime health and parity route:**
    - `GET /api/health` reads `ExternalToolRegistry.runtime_health_subsystems()` in
      memory only: absent optional tools (`missing_state == "info"`) never degrade a
      local folder, while an *enabled* tool that subsequently disappears or repeatedly
-     fails at runtime emits `tool:<id>` degraded health until the next successful call.
-   - Add `GET /api/tools` returning cached `ToolStatus` for core (`git`) and all
-     discovered `[[external_tool]]` entries (including disabled plugins and remedies),
-     pinned in `arch-views-models-routes.md`, `arch-parity-registry.md`, and a golden
-     transcript.
+     fails at runtime emits `tool:<id>` degraded health (`depends_on_remote = False`)
+     until the next successful call.
+   - Update `health-status.js::describeHealth()` to distinguish local degraded
+     subsystems (`dependsOnRemote !== true`, including `tool:<id>`) from remote
+     subsystems so a degraded local binary on `mode === "folder"` surfaces its own local
+     summary rather than the remote copy
+     `"Some remote updates are slow or unavailable."`.
+   - Add `GET /api/tools` returning cached `ToolStatus` (refreshing only on `?fresh=1`)
+     for core (`git`) and all discovered `[[external_tool]]` entries (including disabled
+     plugins and remedies), pinned in `arch-views-models-routes.md`,
+     `arch-parity-registry.md`, and a deterministic `PATH`-fixture golden transcript.
 4. **Zero-boilerplate macOS tool discovery (`apps/macos/`):**
-   - Replace hardcoded `ToolPaths.fdu`, `find("fdu", ...)`, and the `fdu` row in
-     `CLISetupPane.swift` with generic trusted user-tool directory forwarding (Homebrew,
-     `uv tool` `~/.local/bin`, `~/.cargo/bin`, and `ExecutableTrust`-verified
-     login-shell bin directories) into `ChildEnvironment` `PATH`.
-   - **Help → Check Setup…** (`CheckSetupPane.swift`) and **Settings → Plugins**
-     (`PluginsPane.swift`) already render every `[[external_tool]]` check, status,
-     reason, and copyable **Copy Fix** remedy dynamically from `metab doctor --json` and
-     `metab plugins list --json`.
+   - Replace hardcoded `ToolPaths.fdu` (`Sources/ShellCore/Runtime/Runtime.swift`),
+     `find("fdu", ...)` (`Sources/ShellCore/Runtime/RuntimeDiscovery.swift`), the `fdu`
+     row and `RuntimeModel.refreshAdvice` copy
+     (`Sources/Metabrowser/CLISetupPane.swift`) with generic trusted user-tool directory
+     forwarding in `ChildEnvironment.swift`.
+   - Add `ExecutableTrust.directoryRefusal(_ path: String)` in
+     `Sources/ShellCore/Setup/ExecutableTrust.swift` (since `ExecutableTrust.refusal()`
+     requires regular files and rejects directories) and preserve safe `PATH`
+     precedence: keep Homebrew `git`/`gh` directories ahead of `/usr/bin` (avoiding
+     `admin` group-write refusal on standard Homebrew prefixes), then system paths
+     (`/usr/bin:/bin:/usr/sbin:/sbin`), and **append** generic trusted user-tool
+     directories (`~/.local/bin`, `~/.cargo/bin`, `uv tool dir --bin`, and
+     `directoryRefusal`-verified login-shell bin directories) **after** system paths so
+     no user directory can shadow `git`, `gh`, `ssh`, or system binaries.
+   - **Help → Check Setup…** (`Sources/Metabrowser/CheckSetupPane.swift`) and **Settings
+     → Plugins** (`Sources/Metabrowser/PluginsPane.swift`) already render every
+     `[[external_tool]]` check, status, reason, and copyable **Copy Fix** remedy
+     dynamically from `metab doctor --json` and `metab plugins list --json`.
 
 ## Implementation Plan
 
@@ -182,31 +245,41 @@ violate `test_design_vocabulary.py`. Instead, separate the **visual meter channe
 ### Phase 2: `Tools` MenuMeter Channel, Per-Tool Tags, `run_plugin_cli`, and Semantics
 
 - [ ] Backend telemetry: add `"tool"` to `TrafficCategory`, extend `ActivityMeter`
-  (`tool_ok`, `in_flight.tool`, `in_flight.by_tool`, rolling `tools`), add `tool` field
-  and `?tool=` filter in `event_log_views.py` / `event_log_route.py`, add
-  `register_tool_semantics` + `fdu` semantics in `event_log_semantics.py`, generalize
-  `server_timing.py`, expose `run_plugin_cli` / `stream_plugin_cli_lines` in
-  `plugin_subprocess.py` + `plugin_api.py`, and migrate `code_analysis/fdu_runner.py`.
-- [ ] Frontend MenuMeter and Event Log UI: add `--meter-tool*` tokens (hue `195°`) in
-  `styles.css` + `tests/test_design_vocabulary.py` invariants; wire `Tools` channel,
-  header conveyor, offline persistence, and per-tool tooltips in `health-status.js`;
-  render tool-tag badges and `?tool=` filter in `builtin_plugins/event_log/`; add
-  browserless DOM session tests and update architecture docs and goldens.
+  (7-element bucket tuple appending `tool_ok` at index 6, per-bucket rolling tool maps,
+  `in_flight.tool`, `in_flight.by_tool`), add `tool` field and `?tool=` filter in
+  `event_log_views.py` / `event_log_route.py`, add `register_tool_semantics` + `fdu`
+  semantics in `event_log_semantics.py`, generalize `server_timing.py` (preserving
+  `git_process_started()` alias and `[a-z0-9_-]+` regex in `test_server_timing.py`),
+  expose `run_plugin_cli` / `stream_plugin_cli_lines` in `plugin_subprocess.py` +
+  `plugin_api.py`, and migrate `code_analysis/fdu_runner.py`.
+- [ ] Frontend MenuMeter and Event Log UI: add gamut-verified `--meter-tool*` tokens
+  (hue `195°`, Light `C <= 0.085`, Dark `C <= 0.115`) in `styles.css` + updated
+  `tests/test_design_vocabulary.py` invariants; wire `Tools` channel, 8-bar header
+  conveyor, offline persistence, local-folder live wake-up past `FOLDER_POLL_MS`,
+  local-vs-remote `describeHealth()` summary copy, `nextDelayMs()` `inFlight?.tool`, and
+  4 m per-tool tooltips in `health-status.js`; render tool-tag badges and `?tool=`
+  filter in `builtin_plugins/event_log/`; add browserless DOM session tests and update
+  architecture docs and goldens.
 
 ### Phase 3: Runtime Tool Health in `/api/health` and `GET /api/tools` Parity Route
 
 - [ ] Feed runtime failure and recovery signals from `run_plugin_cli` into
   `ExternalToolRegistry.runtime_health_subsystems()` → `GET /api/health` (keeping absent
-  optional tools `online`), and add `GET /api/tools` with parity row and
-  `cli-api-tools.tryscript.md` golden.
+  optional tools `online` and marking tool subsystems `depends_on_remote = False`), and
+  add `GET /api/tools` (cached by default, `?fresh=1` on demand) with parity row and
+  deterministic `PATH`-fixture `cli-api-tools.tryscript.md` golden.
 
 ### Phase 4: Generic macOS Tool-Directory Discovery and Cleanup
 
-- [ ] Replace `ToolPaths.fdu` (`Runtime.swift`), hardcoded `find("fdu", ...)`
-  (`RuntimeDiscovery.swift`), and the hardcoded `fdu` row (`CLISetupPane.swift`) with
-  generic `ExecutableTrust`-checked user-tool directory forwarding in
-  `ChildEnvironment`, and update `apps/macos/metab-contract.toml`,
-  `tests/golden/app-contract.txt`, and Swift tests in the same commit.
+- [ ] Add `ExecutableTrust.directoryRefusal(_ path: String)`
+  (`Sources/ShellCore/Setup/ExecutableTrust.swift`), replace `ToolPaths.fdu`
+  (`Sources/ShellCore/Runtime/Runtime.swift`), hardcoded `find("fdu", ...)`
+  (`Sources/ShellCore/Runtime/RuntimeDiscovery.swift`), and the hardcoded `fdu` row and
+  `RuntimeModel.refreshAdvice` copy (`Sources/Metabrowser/CLISetupPane.swift`) with
+  safe-precedence user-tool directory forwarding in `ChildEnvironment.swift` (appending
+  trusted user bin directories after `systemPath` so they cannot shadow
+  `git`/`gh`/`ssh`), and update Swift tests (`apps/macos/metab-contract.toml` only if
+  wire fields change).
 
 ## Testing Strategy
 
@@ -232,11 +305,11 @@ violate `test_design_vocabulary.py`. Instead, separate the **visual meter channe
 
 ## Open Questions
 
-- Should `[[external_tool]]` support shared tool references (for example, two separate
-  plugins both depending on `rg` with different `min_version` floors, taking the max
-  floor automatically)?
 - Should the MenuMeter legend show the `Tools` chip always, or only when at least one
   enabled plugin declares a `meter_channel = "tool"` binary?
+- Should local-folder MenuMeter wake-up use a server-emitted throttled `health.update`
+  on `/api/events` (covering every tool caller automatically) or a client-side nudge
+  inside `mb.fetchPluginDataStream` (zero SSE traffic)?
 
 ## References
 

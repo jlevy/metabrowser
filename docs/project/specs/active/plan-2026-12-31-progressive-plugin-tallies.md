@@ -1,6 +1,6 @@
 # Feature: Incremental Tally Progress for CLI-Backed Plugins
 
-**Date:** 2026-12-31 (last updated 2026-12-31)
+**Date:** 2026-12-31 (last updated 2027-01-01)
 
 **Author:** Drafted with LLM assistance for the maintainer’s review
 
@@ -30,6 +30,11 @@ Metabrowser’s delayed shape placeholder when an upstream binary buffers until 
 - Keep zero extra HTTP connections per request, full compatibility with pinned Git
   revisions, and full CLI parity (`metab api` captures terminating NDJSON streams and
   plain JSON requests remain unchanged).
+- Preserve strict graceful isolation and effortless navigation: zero eager startup
+  bytes, zero extra work when `fdu` is absent or on non-Code views, immediate stream
+  cancellation on tab or folder `suspend()` so the browser’s 6-connection HTTP/1.1
+  budget is never starved, and instant cache hits when navigating back to visited
+  folders.
 - Eliminate the cold-start waiting blind spots in `code-analysis` (`/history` and
   `/graph`) immediately on `fdu 0.8.1`, while establishing a clean capability-probed
   upgrade path for future upstream `fdu` pipe progress on `/report`.
@@ -88,9 +93,46 @@ progressive data hook supports an opt-in terminating NDJSON stream on the same r
     as keyword-search hits)
   - `{"type": "result", "data": ...}` or
     `{"type": "error", "status": <int>, "error": {...}}` (exactly one terminal frame)
-- `TimedGZipMiddleware` (`src/metabrowser/server_timing.py`) must exempt
-  `application/x-ndjson` (matching Starlette’s `text/event-stream` exemption) so small
-  progress frames are never buffered inside zlib until EOF.
+- **Pre-stream vs. mid-stream errors:** Failures discovered before headers flush (bad
+  query parameters `400`, missing directory `404`, pinned Git revision `409`,
+  unavailable tool `503`) return normal non-2xx HTTP JSON responses.
+  Reserve the NDJSON `{"type": "error", ...}` terminal frame strictly for failures that
+  occur after HTTP 200 streaming headers have been sent.
+- **`TimedGZipMiddleware` exemption:** Starlette’s `GZipResponder`
+  (`IdentityResponder.send_with_compression`) exempts only `text/event-stream` and
+  buffers small chunks in zlib until EOF with no `Z_SYNC_FLUSH`. Loopback requests skip
+  gzip (`delivery.gzip_wanted(scope)`), so local testing hides this bug while remote or
+  proxied clients stall until EOF. Override `send_with_compression` on
+  `_TimedGZipResponder` (`src/metabrowser/server_timing.py`) to exempt
+  `application/x-ndjson` alongside `text/event-stream` without modifying
+  `GZipMiddleware.__call__` (preserving
+  `tests/test_server_timing.py::test_the_timed_gzip_dispatch_is_still_starlettes`).
+- **`metab api` NDJSON support:** `src/metabrowser/cli/api_cli.py` (`_echo_envelope`)
+  currently runs `json.loads()` on the entire response body, which fails on multi-line
+  NDJSON and double-encodes the stream as a JSON string under `--json`. Add explicit
+  `application/x-ndjson` handling in `_echo_envelope`: parse line-by-line JSON frames,
+  apply `normalize_payload(frame, ctx)` to every frame so golden normalization works,
+  exit non-zero when the terminal frame is `error`, and ensure `InProcessClient`
+  (`src/metabrowser/cli/asgi_client.py`) supports `Accept` headers and bounded long
+  streams cleanly.
+
+### Relationship to Persistent-Index Cold Progress
+
+Metabrowser uses two complementary cold-progress patterns that share one browser DOM
+presentation primitive (`renderIndexProgress` / `createTallyProgress`):
+
+- **Persistent background-index polling (`softschema`, `agents`, directory crawl):** A
+  long-lived server index maintains state across requests and returns fast partial JSON
+  snapshots (`state: "indexing"`, `phase: "discovering" | "indexing"`, measured counts).
+- **Request-scoped terminating NDJSON (`code-analysis`, future keyword search):** A
+  single data-hook request streams `progress` (and optional `batch`) frames until its
+  terminal `result` or `error` frame.
+
+Unifying presentation means fixing `formatIndexProgressText`
+(`src/metabrowser/static/plugin-sdk-views.js`) to omit the trailing space when
+`progress.verb === ""` (so `"18 of 50 records"` formats cleanly without a trailing
+space) and supporting multi-phase unit/verb transitions (such as discovery → graphing)
+within one mounted progress host.
 
 ### Measured-Tally UX Contract
 
@@ -99,20 +141,55 @@ All progress rendering routes through `static/plugin-sdk-views.js` so
 `tests/test_design_vocabulary.py::test_only_the_sdk_constructs_browser_progress_markup`
 hold by construction:
 
-- **Tier 1 (buffered or before first record):** Mount the delayed missing shape or
-  delayed neutral spinner with an accessible `aria-label` and zero visible prose.
+- **Tier 1 (buffered or before first measured fact):** Mount **one** persistent
+  `.mb-delayed-loading` outer wrapper at `t = 0` holding the missing shape or neutral
+  spinner with an accessible `aria-label` and zero visible prose.
   Fast cached replies settle inside `--loading-state-delay` and paint nothing.
-- **Tier 2 (streaming measured tally):** Upgrade the same mounted slot in place via
-  `renderIndexProgress` once `count > 0`, preserving `--loading-state-delay` without
-  resetting animation timing:
+- **Tier 2 (streaming measured tally):** Upgrade only the inner child of that same
+  `.mb-delayed-loading` wrapper once `count > 0` or a measured denominator arrives
+  (`total > 0`, for example `"0 of 861 commits scanned"` as soon as `rev-list --count`
+  resolves at ~76 ms), so CSS never resets `--loading-state-delay`:
   - Known denominator: `480 of 861 commits scanned`, `1,240 of 2,110 files graphed`.
   - Unknown denominator: `~1,240 files graphed` (or exact `1,240 files graphed` when
     `approximate` is false).
   - Optional secondary measured count (`detail` on `MetabrowserIndexProgress`):
     `1,420 files searched · 38 matches`.
+  - Multi-phase updates may transition `unit`, `verb`, and `total` cleanly inside the
+    same mounted host.
 - **State progress once:** Each independent async workload owns one status slot—top
   status for `/report` while empty, Complexity Contours and Hotspots for `/graph`, and
   Code River for `/history`. Same-scope refreshes keep rendered content in place.
+
+### Non-Blocking Incremental Navigation and Cache Tuning
+
+To keep navigating between tabs (**Overview**, **Files**, **Diff**, **Code**) and
+folders effortless even when `fdu` is enabled:
+
+- **Immediate socket release on `suspend()`:** `code-analysis-view.js::suspend()` must
+  abort `activeAbort` and `activeLangGraphAbort` immediately when leaving a folder or
+  tab so inactive retained views never hold HTTP/1.1 sockets open (preventing 6-socket
+  origin exhaustion when switching across folders).
+  Track `needsHydration` (`!report || !graph || !history`) separately from
+  `dirtyWhileSuspended` (actual filesystem mutation) so `resume()` reattaches mid-flight
+  or hits the server cache with `fresh: false`.
+- **Connection-budget discipline:** Keep at most two concurrent long streams open from
+  the **Code** tab (for example, painting `/report` first or staggering secondary
+  streams) so at least three to four of the browser’s six HTTP/1.1 slots stay free for
+  Overview, Files, Diff, and `/api/health`.
+- **Never cache-bust on passive navigation:** Stop `code-analysis-view.js::refresh()`,
+  automatic `metabrowser:file-ages-landed` events, and working-tree `onInventoryChange`
+  events from sending `fresh: true` to `/history` (working-tree edits do not alter
+  `git log HEAD`), and pass `fragment: "code"` on “Where the Code Lives” folder buttons
+  so drilling into subfolders keeps the **Code** tab active.
+- **Cost-appropriate server caching and subfolder slicing:** Key `history_cache` by
+  `(repo_root, head_sha)` with a long TTL (commit history at a given `HEAD` is
+  immutable) and slice subfolder `/history` projections (`/src`, `/tests`, `/docs`) in
+  memory from the cached repo commit stream rather than re-running `git log` per
+  subfolder. Raise `report_cache` and `graph_cache` TTLs and LRU capacity above the
+  current `PROJECTION_CACHE_TTL_S` / `PROJECTION_CACHE_MAX_ENTRIES` so returning to
+  recently visited folders paints immediately.
+  Replace silent timeout fallback to `git_available: False` with an explicit raised cold
+  timeout or bounded mainline commit horizon and honest partial/timed-out reporting.
 
 ### Components
 
@@ -127,32 +204,49 @@ hold by construction:
      JSONL lines) to a calm cadence.
    - `ProgressiveCache[T]`: generalizes `code_analysis/cache.py::ProjectionCache` into
      core `plugin_api.py` with bounded TTL LRU, single-flight deduplication, root-change
-     invalidation, latest-wins per-subscriber queues (`maxsize=1`), mid-flight join
-     (reattaching readers immediately see `latest_progress`), and configurable
-     `cancel_when_orphaned` (`False` for shared repo-wide caches such as `fdu`/`git`;
-     `True` for ephemeral per-query searches such as `rg` so keystroke aborts kill the
-     subprocess group immediately).
+     invalidation, and explicit stream-delivery invariants:
+     - Separate a coalesced single-slot `latest_progress` mailbox from ordered `batch`
+       and terminal delivery (using a condition/event and monotonic sequence rather than
+       a drop-oldest `Queue(maxsize=1)`), guaranteeing that terminal `result`/`error`
+       frames and `batch` items are never dropped.
+     - Support mid-flight join for progress-only shared flights (immediately delivering
+       `latest_progress`), while disallowing un-replayed mid-flight join on
+       `batch`-emitting ephemeral queries (`cancel_when_orphaned=True`).
+     - Define `fresh=True` superseding cleanly: existing subscribers finish on the
+       in-flight scan (which loses publish rights once superseded), while the fresh
+       caller and new joiners subscribe to the queued successor and wait quietly until
+       it starts.
+     - Enforce synchronous `finally` subscriber-count decrement on Starlette disconnect
+       (`asyncio.CancelledError`) and `BaseException` subprocess-group termination when
+       `cancel_when_orphaned=True` hits zero subscribers.
    - `progressive_response(request, runner, *, error_mapper)`: negotiates JSON versus
-     NDJSON streaming cleanly.
+     NDJSON streaming cleanly and preserves non-2xx HTTP status codes before headers
+     flush.
 2. **Subprocess streaming (`src/metabrowser/plugin_subprocess.py` and
    `src/metabrowser/git/process.py`):**
    - Reuse `stream_bounded_tool_lines` for line-oriented streams (`fdu --extract=graph`,
      `rg --json`).
    - Add a bounded NUL-delimited token streamer (`stream_bounded_tool_tokens` /
-     `stream_git_nul_tokens`, generalizing `git/pulse.py`’s helper) so `git_history.py`
-     streams `git log -z --numstat` commits without buffering to EOF.
+     `stream_git_nul_tokens`, generalizing `git/pulse.py`’s chunked reader and record
+     byte cap over `spawn_git_at`) with `try`/`except BaseException` process-group
+     cleanup so `git_history.py` streams `git log -z --numstat` commits without
+     buffering to EOF while preserving its leading-`\n` first-numstat state machine.
    - Add an optional typed `on_stderr_line` hook (mirroring `git/progress.py`) for
      future structured pipe progress from upstream CLIs without exposing raw stderr.
 3. **Browser SDK (`src/metabrowser/static/plugin-sdk-views.js` and `types.d.ts`):**
    - `mb.fetchPluginDataStream(plugin, route, params, opts)`: requests
      `Accept: application/x-ndjson`, parses either `application/json` (cached/fallback)
      or NDJSON lines via `ReadableStream`, coalesces `onProgress` on animation frames,
-     forwards `onBatch`, and rejects with the exact `RequestError` contract of
-     `fetchPluginData`.
-   - `mb.createTallyProgress(host, opts)`: reusable helper managing Tier 1 → Tier 2
-     in-place upgrades and disposal (zero eager shell bytes; registered as an accessible
-     sink in `tests/dom/reader-message-literals.mjs`).
-   - Additive optional `detail` count formatting in `formatIndexProgressText`.
+     forwards `onBatch`, and rejects with the exact
+     `Error & {status?: number, payload?: unknown}` contract of `fetchPluginData`
+     (`src/metabrowser/static/plugin-sdk.js`).
+   - `mb.createTallyProgress(host, opts)`: reusable helper managing one persistent
+     `.mb-delayed-loading` wrapper for Tier 1 → Tier 2 in-place upgrades and disposal
+     (zero eager shell bytes; registered as an accessible sink in
+     `tests/dom/reader-message-literals.mjs` and covered in
+     `tests/test_loading_states.py`).
+   - Additive optional `detail` count formatting and empty-`verb` space omission in
+     `formatIndexProgressText`.
 
 ### Upstream `fdu` Opportunity
 
@@ -168,31 +262,45 @@ from Tier 1 to Tier 2 automatically.
 
 ### Phase 1: Core Progressive Tally Platform
 
-- [ ] Exempt `application/x-ndjson` from buffering in `TimedGZipMiddleware`
-  (`src/metabrowser/server_timing.py`), add `src/metabrowser/plugin_progress.py`
-  (`ProgressSnapshot`, `ProgressReporter`, `ProgressiveCache`, `progressive_response`)
-  and NUL-token streaming in `plugin_subprocess.py` / `git/process.py`, re-export via
-  `plugin_api.py`, and cover throttling, mid-flight join, orphan cancellation, and
-  `metab api` capture with ASGI unit tests.
-- [ ] Add `mb.fetchPluginDataStream`, `mb.createTallyProgress`, and `detail` formatting
+- [ ] Override `send_with_compression` on `_TimedGZipResponder`
+  (`src/metabrowser/server_timing.py`) to exempt `application/x-ndjson` without altering
+  `GZipMiddleware.__call__`, add `src/metabrowser/plugin_progress.py`
+  (`ProgressSnapshot`, `ProgressReporter`, `ProgressiveCache` with separate progress
+  mailbox and ordered batch/terminal delivery, `fresh=True` superseding semantics, and
+  disconnect cleanup, plus `progressive_response`), add NUL-token streaming in
+  `plugin_subprocess.py` / `git/process.py`, add line-by-line `application/x-ndjson`
+  decoding and normalization in `cli/api_cli.py` + `cli/asgi_client.py`, re-export via
+  `plugin_api.py`, and cover gzip streaming (`Accept-Encoding: gzip`), throttling,
+  mid-flight join, `fresh=True` superseding, orphan cancellation, and `metab api`
+  capture with ASGI unit tests.
+- [ ] Add `mb.fetchPluginDataStream`, `mb.createTallyProgress` (single persistent
+  `.mb-delayed-loading` wrapper), empty-`verb` space omission, and `detail` formatting
   to `src/metabrowser/static/plugin-sdk-views.js` and `types.d.ts`; register the
   accessible sink in `tests/dom/reader-message-literals.mjs`; add browserless DOM
   session golden and `tests/test_loading_states.py` coverage.
 
-### Phase 2: Code Analysis Streaming Tallies and Cold-Load Speedup
+### Phase 2: Code Analysis Streaming Tallies, Non-Blocking Navigation, and Cold-Load Speedup
 
 - [ ] Migrate `git_history.py` to NUL-token streaming with
-  `git rev-list --count --first-parent HEAD` denominator discovery, `ProgressiveCache`,
-  and `progressive_response` (`N of M commits scanned`), and tune the cold first-parent
-  history timeout/bounds so multi-year repos do not silently fall back.
+  `git rev-list --count --first-parent HEAD` denominator discovery,
+  `(repo_root, head_sha)` caching with in-memory subfolder slicing, `ProgressiveCache`,
+  and `progressive_response` (`N of M commits scanned`), and raise or bound cold
+  first-parent history limits with honest partial/timed-out status rather than silently
+  returning `git_available: False`.
 - [ ] Migrate `fdu_runner.py` to `ProgressiveCache` and `ProgressReporter`
-  (`N of M files graphed`), bound mixed depth-1 fallback concurrency with
-  `asyncio.Semaphore(4)` to cut cold `/graph` latency, wire `progressive_response` on
-  `/graph` and `/report`, and update parity docs and API goldens.
+  (`N of M files graphed`), tune `report_cache` and `graph_cache` TTL/LRU bounds, bound
+  mixed depth-1 fallback concurrency with `asyncio.Semaphore(4)` to cut cold `/graph`
+  latency, wire `progressive_response` on `/graph` and `/report`, and update parity docs
+  and API goldens.
 - [ ] Wire `code-analysis-view.js`, `code-river-panel.js`, and
   `complexity-contours-panel.js` to `mb.fetchPluginDataStream` and
-  `mb.createTallyProgress`, keeping rendered content in place on same-scope refreshes,
-  and pin Tier 1 → Tier 2 transitions in browserless session goldens.
+  `mb.createTallyProgress`: abort in-flight streams in `suspend()` and reattach via
+  `needsHydration` (`fresh: false`) in `resume()`, bound concurrent streams to preserve
+  HTTP/1.1 slots for Overview/Files/Diff, stop passive `refresh()` / `file-ages-landed`
+  / working-tree `onInventoryChange` from cache-busting `/history`, pass
+  `fragment: "code"` on “Where the Code Lives” links, keep rendered content in place on
+  same-scope refreshes, and pin Tier 1 → Tier 2 transitions in browserless session
+  goldens.
 
 ### Phase 3: Upstream `fdu` Pipe Progress and Future Consumers
 
