@@ -5,13 +5,18 @@
 <p align="center"><a href="https://metabrowser.dev">metabrowser.dev</a></p>
 
 Metabrowser is a fast, local browser for files, structured data, Git history, and GitHub
-pull requests. It gives people and coding agents one shared view of a folder or
-repository in a native macOS app or your web browser.
+pull requests, running as a native macOS app or in any web browser.
+It is *not* an editor or an agent interface: it works with any coding agent environment,
+sits alongside the tools you already use, and effectively replaces browsing files in an
+IDE or on `github.com`.
 
-Use Recent to see what changed, Treemap to see what takes up space, Activity to follow
-Git and GitHub events, and Code to inspect language and folder metrics.
-Agents can inspect the same workspace from the `metab` CLI and open any file, diff, or
-pull request directly in your window.
+Start with Recent to see what just changed, Treemap to see what takes up space, Activity
+to follow Git and GitHub events, and Code to inspect language and folder metrics, while
+coding agents query the same workspace through the `metab` CLI and hand any file, diff,
+or pull request straight into your window.
+Its decoupled Python backend and simple, high-performance JavaScript frontend make it
+straightforward for you or your agents to extend for new file types, remote or custom
+filesystems, and rich text or graphical visualizations.
 
 ## Quick Start
 
@@ -46,8 +51,10 @@ Or run once without installing:
 uvx metabrowser@latest serve .
 ```
 
-`metab open` opens targets in **Metabrowser.app** when installed on macOS, or in your
-web browser otherwise (`--open-in app` or `--open-in browser` overrides it).
+**Metabrowser.app** and `metab` discover each other automatically regardless of install
+order: **Metabrowser.app** finds `metab` on your machine, and `metab open` hands targets
+to **Metabrowser.app** when installed on macOS or opens your web browser otherwise
+(`--open-in app` or `--open-in browser` overrides it).
 Local folders work on macOS, Linux, and Windows; Git history needs Git, and cached
 GitHub URLs or pull requests need macOS, Linux, or WSL (plus a signed-in
 [GitHub CLI (`gh`)](docs/guide-installation.md#git-and-github-setup) for private URLs or
@@ -57,10 +64,25 @@ fresh pull-request data):
 metab open https://github.com/owner/repo/pull/123
 ```
 
-For coding agents, install the optional
-[Agent Skill](docs/guide-installation.md#the-agent-skill) with
-`npx skills add jlevy/metabrowser --skill metabrowser`. See the
-[Installation Guide](docs/guide-installation.md) for checksum verification and
+### Agent Skill for Coding Agents
+
+The optional [Agent Skill](docs/guide-installation.md#the-agent-skill) lets your coding
+agent open files, diffs, agent logs, and pull requests directly in Metabrowser, inspect
+the same workspace from the CLI, and author
+[Guided Reviews](docs/spec-guided-pull-requests.md).
+With `metab` 0.22.0 or later, install it directly from `metab` so it stays matched to
+your CLI release:
+
+```shell
+metab skill install --global   # available across all repositories (~/.agents/skills/metabrowser)
+metab skill install --project  # run from the repository root (.agents/skills/metabrowser)
+```
+
+Re-run the same command after updating `metab` to refresh the skill.
+On `metab` 0.21.0 (or as a fallback), copy `skills/metabrowser/` into
+`~/.agents/skills/metabrowser` or `.agents/skills/metabrowser` at the repository root (a
+pinned `npx skills` install is also supported).
+See the [Installation Guide](docs/guide-installation.md) for checksum verification and
 upgrade/rollback steps, or run `metab --help` / `metab docs installation` offline.
 
 <!-- vidtk:metabrowser-demo -->
@@ -75,34 +97,35 @@ upgrade/rollback steps, or run `metab --help` / `metab docs installation` offlin
 
 ## What It’s Built For
 
-- **Fast, live folder browsing.** Explore trees of
-  [100,000 files or more](docs/benchmark-scale.md) on local disks or
-  [remote filesystems](docs/reference-cli.md#remote-directories), with Git-ignored files
-  clearly separated.
-- **Reading and code review.** Read Markdown, LaTeX math, tables, and Mermaid with
-  KPress and configurable font themes.
-  Review Git history, 100,000-line diffs, and multi-PR stacks, including large
-  comparisons past
-  [GitHub.com’s display limits](https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits#diff-limits)
-  and [guided reviews](docs/spec-guided-pull-requests.md) that pair narrative
-  walkthroughs with real diff excerpts across single pull requests and whole stacks.
-- **Native macOS app or web browser, one extensible runtime.** A lightweight Python
-  server serves the same interface to **Metabrowser.app** or any browser.
-  [Plugins](docs/plugin-quickstart.md) add custom file and folder views with web code
-  and optional Python data handlers.
-- **Fast online, resilient offline.** Retains rendered surfaces and prefetches within
-  rate-limit headroom while online; cached repositories, Git history, diffs, pull
-  requests, and fonts keep working offline.
-  See
-  [Stay Fast Online and Graceful Offline](docs/metabrowser-system-design.md#stay-fast-online-and-graceful-offline).
-- **CLI and Agent Skill for coding agents.** Install the
+- **Folder overview, treemap, and live grouping.** Explore trees of
+  [100,000 files or more](docs/benchmark-scale.md) locally or over
+  [SSH](docs/reference-cli.md#remote-directories).
+  Compare directories by file count or bytes in Treemap, and group files by age or type
+  to track live changes with Git-ignored files clearly separated.
+- **Pull requests, commits, and offline review.** Scan cached pull requests, trace
+  multi-branch Git history, and read 100,000-line split diffs past
+  [GitHub.com’s display limits](https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits#diff-limits).
+  Follow [Guided Reviews](docs/spec-guided-pull-requests.md) across single pull requests
+  and multi-PR stacks, online or offline.
+- **Documents, code, and structured data.** Read rendered Markdown with wide tables,
+  LaTeX math, Mermaid diagrams, and a docked outline powered by KPress.
+  Switch smoothly across syntax-highlighted code, JSON, YAML, CSV, JSONL, SQLite, and
+  agent session logs in [built-in views](docs/reference-files.md#reading-files).
+- **Quick Search and keyboard-first flow.** Press `T` to jump to any file or `#` to open
+  a pull request from anywhere.
+  Navigate trees, diffs, and history with single-key
+  [shortcuts](docs/reference-keyboard-shortcuts.md), or hold **Shift** to reveal hints
+  inline.
+- **Built for people and coding agents.** Install the
   [Agent Skill](docs/guide-installation.md#the-agent-skill) so coding agents can inspect
-  files, structured data, diffs, and logs with full CLI parity, open any page directly
-  in your window with `metab open TARGET`, read bundled offline manuals via
-  `metab docs`, and author or refresh guided PR and stack reviews.
-  See [Working With Agents](docs/guide-working-with-agents.md).
-- **Keyboard navigation.** Use single-key shortcuts for common actions; hold **Shift**
-  to reveal shortcut hints inline.
+  files, structured data, diffs, and logs with full CLI parity, open any page in your
+  window via `metab open`, and follow
+  [working with agents](docs/guide-working-with-agents.md) to author reviews.
+- **Native macOS app, web browser, and plugins.** One local Python runtime serves both
+  **Metabrowser.app** and any web browser, staying fast online and
+  [graceful offline](docs/metabrowser-system-design.md#stay-fast-online-and-graceful-offline).
+  Extend it with custom views and data handlers using the
+  [Plugin Quickstart](docs/plugin-quickstart.md).
 
 See [Metabrowser System Design and Principles](docs/metabrowser-system-design.md) for
 the architecture and design rationale.

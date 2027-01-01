@@ -84,6 +84,7 @@ uvx metabrowser@1.0.0 serve .
     actions = manuals.quick_start(readme, guide)
     assert actions.dmg.endswith("download/macos-v1.2.3/Metabrowser-1.2.3-arm64.dmg")
     assert actions.macos == "27"
+    assert actions.version == "1.2.3"
     assert actions.command + " ." in guide
     with pytest.raises(ValueError, match="Invalid published macOS app version"):
         manuals.quick_start(readme, guide, macos_version="macos-v1.2.3")
@@ -102,6 +103,65 @@ uvx metabrowser@1.0.0 serve .
 def test_readme_manual_reports_missing_source_sections() -> None:
     with pytest.raises(ValueError, match="Missing README manual sections:.*Scale"):
         manuals.readme_sections("## Quick Start\n\nRun it.\n")
+
+
+def test_readme_intro_html_parses_two_paragraphs_and_rewrites_links() -> None:
+    markdown = (
+        '<p align="center"><img src="images/metabrowser-icon.png" alt="icon"></p>\n\n'
+        '<h1 align="center">Metabrowser</h1>\n\n'
+        "First paragraph with [install](docs/guide-installation.md#install-metab).\n\n"
+        "Second paragraph mentioning `metab` and [concepts](docs/metabrowser-concepts.md).\n\n"
+        "## Quick Start\n\nLater paragraph.\n"
+    )
+    html = manuals.readme_intro_html(markdown)
+    assert html.count("<p>") == 2
+    assert 'href="docs/installation.html#install-metab"' in html
+    assert 'href="docs/concepts.html"' in html
+    assert "<code>metab</code>" in html
+    assert "Later paragraph" not in html
+
+    with pytest.raises(ValueError, match="Expected 2 opening orientation paragraphs"):
+        manuals.readme_intro_html("# Title\n\nOnly one.\n\n## Quick Start\n")
+
+
+def test_readme_feature_cards_and_note_parse_and_rewrite_links() -> None:
+    markdown = (
+        "## What It’s Built For\n\n"
+        "- **Fast browsing.** Open [files](docs/reference-files.md#reading-files) at "
+        "[scale](docs/benchmark-scale.md).\n"
+        "- **Keyboard flow.** Use [shortcuts](docs/reference-keyboard-shortcuts.md).\n\n"
+        "See [System Design](docs/metabrowser-system-design.md) for rationale.\n\n"
+        "## Built-In Views\n\n- Other.\n"
+    )
+    cards = manuals.readme_feature_cards(markdown)
+    assert len(cards) == 2
+    assert cards[0].title == "Fast browsing"
+    assert 'href="docs/files.html#reading-files"' in cards[0].body_html
+    assert (
+        'href="https://github.com/jlevy/metabrowser/blob/main/docs/benchmark-scale.md"'
+        in cards[0].body_html
+    )
+    assert cards[1].title == "Keyboard flow"
+    assert 'href="docs/keyboard.html"' in cards[1].body_html
+
+    note = manuals.readme_built_for_note_html(markdown)
+    assert 'href="docs/design.html"' in note
+
+    with pytest.raises(ValueError, match=r"Expected '\*\*Title\.\*\* Body'"):
+        manuals.readme_feature_cards("## What It’s Built For\n\n- Missing bold lead.\n")
+
+    with pytest.raises(ValueError, match="single paragraph per bullet"):
+        manuals.readme_feature_cards(
+            "## What It’s Built For\n\n- **Title.** First.\n\n  Second paragraph.\n"
+        )
+
+    with pytest.raises(ValueError, match="Nested lists are not supported"):
+        manuals.readme_feature_cards("## What It’s Built For\n\n- **Title.** Body.\n  - Nested.\n")
+
+    with pytest.raises(ValueError, match="at most one trailing note paragraph"):
+        manuals.readme_built_for_note_html(
+            "## What It’s Built For\n\n- **Title.** Body.\n\nFirst note.\n\nSecond note.\n"
+        )
 
 
 def test_only_public_screenshots_can_be_published(

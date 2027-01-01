@@ -12,8 +12,14 @@ import pytest
 import yaml
 
 from metabrowser.kpress_adapter import render_kpress_view
-from website import build, fetch_media, film
-from website.manuals import MANUALS, REPO, published_macos_release, published_macos_version
+from website import build, fetch_media, film, visuals
+from website.manuals import (
+    MANUALS,
+    REPO,
+    published_macos_release,
+    published_macos_version,
+    readme_feature_cards,
+)
 
 
 class Page(HTMLParser):
@@ -692,3 +698,212 @@ def test_releases_manifest_follows_promoted_record_not_dev_swift_minimum(tmp_pat
         "download_url": f"{REPO}/releases/download/macos-v0.3.3/Metabrowser-0.3.3-arm64.dmg",
         "release_url": f"{REPO}/releases/tag/macos-v0.3.3",
     }
+
+
+class _AnchorNestingCheck(HTMLParser):
+    """Verify no anchor tag is ever nested inside another anchor tag."""
+
+    def __init__(self, html: str) -> None:
+        super().__init__()
+        self._depth = 0
+        self.nested = False
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a":
+            if self._depth > 0:
+                self.nested = True
+            self._depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._depth > 0:
+            self._depth -= 1
+
+
+def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path) -> None:
+    # website/index.md must not duplicate features YAML; README.md is the single source.
+    index_source = (build.SITE / "index.md").read_text(encoding="utf-8")
+    _, front, _ = index_source.split("---\n", 2)
+    settings = yaml.safe_load(front)
+    assert "features" not in settings
+
+    # Zero em dashes across README.md and website source files.
+    for path in (
+        build.ROOT / "README.md",
+        build.SITE / "index.md",
+        build.SITE / "template.html",
+        build.SITE / "site.css",
+        build.SITE / "site.js",
+        build.SITE / "clips.yml",
+    ):
+        assert "\u2014" not in path.read_text(encoding="utf-8"), path
+
+    output = tmp_path / "site"
+    build.build(output)
+    home_html = (output / "index.html").read_text(encoding="utf-8")
+    assert "\u2014" not in home_html
+
+    # Zero nested <a> tags anywhere on the homepage.
+    assert not _AnchorNestingCheck(home_html).nested
+
+    # Single-source orientation intro from README.md renders inside #overview.
+    intro_match = re.search(
+        r'<section class="mb-section mb-intro" id="overview"[^>]*>(.*?)</section>',
+        home_html,
+        flags=re.DOTALL,
+    )
+    assert intro_match is not None
+    intro_html = intro_match.group(1)
+    assert intro_html.count("<p>") == 2
+    for term in ("Recent", "Treemap", "Activity", "Code", "<code>metab</code>"):
+        assert term in intro_html
+
+    # Homepage section order: Try -> Overview -> Why a New Browser? -> Selected Features -> What It's Built For.
+    pos_start = home_html.index('id="get-started"')
+    pos_overview = home_html.index('id="overview"')
+    pos_why = home_html.index('id="why"')
+    pos_showcase = home_html.index('id="showcase-heading"')
+    pos_features = home_html.index('id="features"')
+    assert pos_start < pos_overview < pos_why < pos_showcase < pos_features
+
+    # What It's Built For renders 6 <div class="mb-card mb-feature-card"> tiles from README.md
+    # with rewritten docs/*.html links.
+    raw_readme = (build.ROOT / "README.md").read_text(encoding="utf-8")
+    expected_cards = readme_feature_cards(raw_readme)
+    assert len(expected_cards) == 6
+    features_match = re.search(
+        r'<section class="mb-section" id="features"[^>]*>(.*?)</section>',
+        home_html,
+        flags=re.DOTALL,
+    )
+    assert features_match is not None
+    features_html = features_match.group(1)
+    assert "What It’s Built For" in features_html
+    assert features_html.count('<div class="mb-card mb-feature-card">') == 6
+    assert '<a class="mb-card' not in features_html
+    for card in expected_cards:
+        assert card.title in features_html
+    for expected_href in (
+        'href="docs/guided-review.html"',
+        'href="docs/files.html#reading-files"',
+        'href="docs/keyboard.html"',
+        'href="docs/installation.html#the-agent-skill"',
+        'href="docs/working-with-agents.html"',
+        'href="docs/design.html#stay-fast-online-and-graceful-offline"',
+        'href="docs/plugin-quickstart.html"',
+    ):
+        assert expected_href in features_html
+
+    # Fixed-height Mac download card: no .mac-guide, no modal popover, clean links without checksums or ampersands.
+    published = published_macos_version()
+    assert "mac-guide" not in home_html
+    assert "mac-install-dialog" not in home_html
+    assert "mac-install-trigger" not in home_html
+    assert "checksums" not in home_html.lower()
+    assert f"Apple silicon · v{published}" in home_html
+    assert re.search(
+        r'<a href="docs/installation\.html#the-macos-app">Installation <span class="mb-link-tail">guide<span class="mb-dir-arrow" data-dir="right"><svg aria-hidden="true" ',
+        home_html,
+    )
+    assert re.search(
+        rf'<a href="{re.escape(build.REPO)}/releases/tag/macos-v{re.escape(published)}" target="_blank" rel="noopener">Release <span class="mb-link-tail">notes<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
+        home_html,
+    )
+
+    # Directional link arrow vocabulary across header, start strip, cards, colophon, footer, and docs.
+    # 1. Same-page downward jump (#examples) uses arrow-down.
+    assert re.search(
+        r'<a href="#examples">try a public <span class="mb-link-tail">repository<span class="mb-dir-arrow" data-dir="down"><svg aria-hidden="true" ',
+        home_html,
+    )
+    # 2. Internal cross-page links (uv, install permanently, feature cards, manual cards) use arrow-right.
+    assert re.search(
+        r'<a href="docs/installation\.html#install-uv"><span class="mb-link-tail">uv<span class="mb-dir-arrow" data-dir="right"><svg aria-hidden="true" ',
+        home_html,
+    )
+    assert re.search(
+        r'<a class="mb-card mb-link-card" href="docs/quick-start\.html"><span class="mb-card-title">Quick <span class="mb-link-tail">Start<span class="mb-dir-arrow" data-dir="right"><svg aria-hidden="true" [^>]+>.*?</svg></span></span></span><span class="mb-card-body">',
+        home_html,
+    )
+    # 3. External links (top-nav GitHub, colophon, footer GitHub/License) use arrow-up-right.
+    assert re.search(
+        rf'<a class="tab-btn" href="{re.escape(build.REPO)}"><svg aria-hidden="true" [^>]+>.*?</svg> <span class="mb-link-tail">GitHub<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
+        home_html,
+    )
+    assert re.search(
+        r'<a href="https://x\.com/ojoshe"[^>]*><span class="mb-link-tail">Josh<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
+        home_html,
+    )
+    # 4. Excluded chrome (wordmark, Overview/Docs tabs, feature demo tabs, #still, #download, #screenshot, #tour, settings menu) never receive directional arrows.
+    assert re.search(
+        r'<a class="header-path wordmark" href="index\.html"><span><img[^>]+>Metabrowser</span></a>',
+        home_html,
+    )
+    assert (
+        '<a class="tab-btn active" href="index.html" aria-current="page">Overview</a>' in home_html
+    )
+    assert '<a class="tab-btn" href="docs/index.html">Docs</a>' in home_html
+    assert not re.search(
+        r'<a id="(?:download|still|screenshot|tour)"[^>]*>.*?mb-dir-arrow', home_html
+    )
+    # 5. Docs pages decorate external prose links with arrow-up-right and leave sidebar/TOC/MD badge clean.
+    install_html = (output / "docs/installation.html").read_text(encoding="utf-8")
+    sidebar_match = re.search(
+        r'<aside class="mb-doc-sidebar" id="doc-sidebar"[^>]*>(.*?)</aside>',
+        install_html,
+        flags=re.DOTALL,
+    )
+    assert sidebar_match is not None and "mb-dir-arrow" not in sidebar_match.group(1)
+    assert re.search(
+        r'<a href="https://docs\.astral\.sh/uv/[^"]*"[^>]*>.*?<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
+        install_html,
+    )
+
+    # Walkthrough modal has a Lucide x Close button with aria-hidden="true".
+    walkthrough_match = re.search(
+        r'<dialog id="walkthrough-dialog"[^>]*>(.*?)</dialog>',
+        home_html,
+        flags=re.DOTALL,
+    )
+    assert walkthrough_match is not None
+    assert re.search(
+        r'<button[^>]*class="btn mb-dialog-close"[^>]*><svg aria-hidden="true" ',
+        walkthrough_match.group(1),
+    )
+
+    # #tour renders outside .mb-showcase-foot in its own .mb-showcase-tour row.
+    foot_match = re.search(
+        r'<div class="mb-showcase-foot">(.*?)</div>\s*<div class="mb-showcase-tour">(.*?)</div>',
+        home_html,
+        flags=re.DOTALL,
+    )
+    assert foot_match is not None
+    foot_html, tour_row_html = foot_match.groups()
+    assert 'id="play"' in foot_html
+    assert "aria-pressed" not in foot_html
+    assert 'id="screenshot"' in foot_html
+    assert 'id="tour"' not in foot_html
+    assert 'id="tour"' in tour_row_html
+
+    # Every decorative SVG emitted by visuals.icons() carries aria-hidden="true".
+    glyphs = visuals.icons(build.APP)
+    assert glyphs and all(svg.startswith('<svg aria-hidden="true" ') for svg in glyphs.values())
+    home_page_match = re.search(
+        r'<div class="mb-home-page">(.*?)<footer class="kpress-site-footer"',
+        home_html,
+        flags=re.DOTALL,
+    )
+    assert home_page_match is not None
+    home_svgs = re.findall(r"<svg\b[^>]*>", home_page_match.group(1))
+    assert home_svgs and all('aria-hidden="true"' in tag for tag in home_svgs)
+
+    # Lucide SVGs render inside Download, Play/Pause, Screenshot, and Full walkthrough controls.
+    assert re.search(
+        r'<a id="download"[^>]*><svg aria-hidden="true" [^>]+>.*?<path d="M12 15V3"',
+        home_html,
+    )
+    assert re.search(r'<span class="mb-play-icon"[^>]*><svg aria-hidden="true" ', foot_html)
+    assert re.search(r'<span class="mb-pause-icon"[^>]*><svg aria-hidden="true" ', foot_html)
+    assert re.search(r'<a id="screenshot"[^>]*><svg aria-hidden="true" ', foot_html)
+    assert re.search(r'<a id="tour"[^>]*><svg aria-hidden="true" ', tour_row_html)

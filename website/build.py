@@ -6,9 +6,11 @@ import re
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from html import escape, unescape
+from html.parser import HTMLParser
 from pathlib import Path
 from string import Template
 from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 
 import kpress
 import yaml
@@ -37,8 +39,12 @@ from website.manuals import (
     MANUAL_DESCRIPTIONS,
     MANUALS,
     REPO,
+    FeatureCard,
     published_macos_release,
     quick_start,
+    readme_built_for_note_html,
+    readme_feature_cards,
+    readme_intro_html,
     readme_sections,
     render_sidebar,
     rewrite,
@@ -314,6 +320,15 @@ def _render_inline_markdown(markdown: str) -> str:
     return html
 
 
+def _render_intro_section(intro_html: str) -> str:
+    """Render the two README orientation paragraphs in the homepage overview flow."""
+    return (
+        '<section class="mb-section mb-intro" id="overview" aria-label="Overview">'
+        f'<div class="mb-intro-body">{intro_html}</div>'
+        "</section>"
+    )
+
+
 def _render_story_section(heading: str, paragraphs: list[str]) -> str:
     """Render the brief editorial story section before Selected Features."""
     story_html = "".join(f"<p>{_render_inline_markdown(paragraph)}</p>" for paragraph in paragraphs)
@@ -325,26 +340,41 @@ def _render_story_section(heading: str, paragraphs: list[str]) -> str:
     )
 
 
+def _render_features_section(
+    feature_cards: tuple[FeatureCard, ...],
+    built_for_note_html: str,
+) -> str:
+    """Render README.md's What It's Built For bullets as a 2x3 grid of non-nested cards."""
+    tiles: list[str] = []
+    for card in feature_cards:
+        tiles.append(
+            '<div class="mb-card mb-feature-card">'
+            f'<h3 class="mb-card-title">{escape(card.title)}</h3>'
+            f'<p class="mb-card-body">{card.body_html}</p>'
+            "</div>"
+        )
+    note = (
+        f'<p class="mb-editorial-note mb-features-note">{built_for_note_html}</p>'
+        if built_for_note_html
+        else ""
+    )
+    return (
+        '<section class="mb-section" id="features" aria-labelledby="features-heading">'
+        '<h2 id="features-heading">What It’s Built For</h2>'
+        f'<div class="mb-card-grid">{"".join(tiles)}</div>'
+        f"{note}"
+        "</section>"
+    )
+
+
 def _render_home_sections(
-    features: list[dict[str, str]],
     examples: list[dict[str, str]],
     command_prefix: str,
     copy_svg: str,
     manuals_highlights: list[list[str]],
     colophon: list[str],
 ) -> str:
-    """Build reusable hairline card grids for features, repo examples, and manuals."""
-    feature_cards: list[str] = []
-    for item in features:
-        body_html = _render_inline_markdown(item["body"])
-        if "<a " in body_html:
-            raise ValueError(f"Feature card body cannot contain nested links: {item['title']}")
-        feature_cards.append(
-            f'<a class="mb-card mb-link-card" href="{escape(item["href"])}">'
-            f'<span class="mb-card-title">{escape(item["title"])}</span>'
-            f'<span class="mb-card-body">{body_html}</span>'
-            "</a>"
-        )
+    """Build reusable hairline card grids for repo examples, manuals, and colophon."""
     example_cards: list[str] = []
     for item in examples:
         full_cmd = f"{command_prefix} {item['target']}"
@@ -376,10 +406,6 @@ def _render_home_sections(
         f"<p>{_render_inline_markdown(paragraph)}</p>" for paragraph in colophon
     )
     return (
-        '<section class="mb-section" id="features" aria-labelledby="features-heading">'
-        '<h2 id="features-heading">Built for Speed, Scale, and Extensibility</h2>'
-        f'<div class="mb-card-grid">{"".join(feature_cards)}</div>'
-        "</section>"
         '<section class="mb-section" id="examples" aria-labelledby="examples-heading">'
         '<h2 id="examples-heading">Try Metabrowser on a Large Public Repository</h2>'
         '<p class="mb-editorial-note">'
@@ -429,6 +455,198 @@ def _render_settings_menu(glyphs: dict[str, str], *, include_reading_font: bool)
     )
 
 
+_VOID_HTML_TAGS = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
+    }
+)
+_EXCLUDED_LINK_CONTAINER_TAGS = frozenset({"pre", "script", "style", "svg"})
+_EXCLUDED_LINK_CONTAINER_IDS = frozenset({"doc-sidebar", "settings-menu"})
+_EXCLUDED_LINK_CONTAINER_CLASSES = frozenset({"kpress-toc", "kpress-doc-actions", "tabs"})
+_EXCLUDED_LINK_IDS = frozenset({"download", "still", "screenshot", "tour"})
+_EXCLUDED_LINK_CLASSES = frozenset(
+    {
+        "wordmark",
+        "header-anchor",
+        "kpress-heading-anchor",
+        "kpress-doc-actions-btn",
+        "mb-cta",
+        "mb-action-link",
+        "mb-tour-btn",
+        "menu-title-link",
+    }
+)
+_TRAILING_INLINE_ELEMENT = re.compile(r"(<(code|strong|em|b|i|kbd|span)\b[^>]*>[^<]*</\2>)$")
+_TRAILING_WORD = re.compile(r"([^\s<>]+)$")
+_LINK_CARD_TITLE = re.compile(r'(<span class="mb-card-title">)(.*?)(</span>)', flags=re.DOTALL)
+
+
+def _attach_directional_arrow(inner_html: str, arrow_span: str) -> str:
+    """Glue a trailing directional arrow to the final word or inline tag so it never orphans."""
+    trimmed = inner_html.rstrip()
+    trailing_ws = inner_html[len(trimmed) :]
+    inline_match = _TRAILING_INLINE_ELEMENT.search(trimmed)
+    if inline_match is not None:
+        head = trimmed[: inline_match.start()]
+        tail = inline_match.group(1)
+        return f'{head}<span class="mb-link-tail">{tail}{arrow_span}</span>{trailing_ws}'
+    word_match = _TRAILING_WORD.search(trimmed)
+    if word_match is not None:
+        head = trimmed[: word_match.start()]
+        tail = word_match.group(1)
+        return f'{head}<span class="mb-link-tail">{tail}{arrow_span}</span>{trailing_ws}'
+    return f"{trimmed}\u2060{arrow_span}{trailing_ws}"
+
+
+class _DirectionalLinkCollector(HTMLParser):
+    """Locate candidate <a> inner spans and element IDs without mutating unrelated markup."""
+
+    def __init__(self, html: str) -> None:
+        super().__init__(convert_charrefs=False)
+        self._line_offsets = [0]
+        for line in html.splitlines(keepends=True):
+            self._line_offsets.append(self._line_offsets[-1] + len(line))
+        self._stack: list[tuple[str, bool, bool]] = []
+        self._excluded_depth = 0
+        self._footer_depth = 0
+        self._open_anchor: tuple[int, dict[str, str], bool] | None = None
+        self.anchors: list[tuple[int, int, dict[str, str], bool]] = []
+        self.id_positions: dict[str, int] = {}
+        self.feed(html)
+        self.close()
+
+    def _offset(self) -> int:
+        line, col = self.getpos()
+        return self._line_offsets[line - 1] + col
+
+    def _record_id(self, attrs_dict: dict[str, str], pos: int) -> None:
+        elem_id = attrs_dict.get("id", "")
+        if elem_id and elem_id not in self.id_positions:
+            self.id_positions[elem_id] = pos
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        pos = self._offset()
+        attrs_dict = {key: value or "" for key, value in attrs}
+        self._record_id(attrs_dict, pos)
+        if tag in _VOID_HTML_TAGS:
+            return
+        classes = set(attrs_dict.get("class", "").split())
+        is_excluded = (
+            tag in _EXCLUDED_LINK_CONTAINER_TAGS
+            or attrs_dict.get("id", "") in _EXCLUDED_LINK_CONTAINER_IDS
+            or bool(classes & _EXCLUDED_LINK_CONTAINER_CLASSES)
+        )
+        is_footer = "kpress-site-footer" in classes
+        if tag == "a" and self._excluded_depth == 0 and self._open_anchor is None:
+            raw = self.get_starttag_text() or ""
+            self._open_anchor = (pos + len(raw), attrs_dict, self._footer_depth > 0)
+        self._stack.append((tag, is_excluded, is_footer))
+        if is_excluded:
+            self._excluded_depth += 1
+        if is_footer:
+            self._footer_depth += 1
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        pos = self._offset()
+        attrs_dict = {key: value or "" for key, value in attrs}
+        self._record_id(attrs_dict, pos)
+
+    def handle_endtag(self, tag: str) -> None:
+        pos = self._offset()
+        if tag == "a" and self._open_anchor is not None:
+            inner_start, attrs_dict, in_footer = self._open_anchor
+            self.anchors.append((inner_start, pos, attrs_dict, in_footer))
+            self._open_anchor = None
+        for index in range(len(self._stack) - 1, -1, -1):
+            if self._stack[index][0] == tag:
+                for _, is_excluded, is_footer in self._stack[index:]:
+                    if is_excluded:
+                        self._excluded_depth -= 1
+                    if is_footer:
+                        self._footer_depth -= 1
+                del self._stack[index:]
+                break
+
+
+def _decorate_directional_links(
+    html: str,
+    glyphs: dict[str, str],
+    *,
+    docs_external_only: bool = False,
+) -> str:
+    """Attach Lucide directional arrows to links by destination so vocabulary cannot drift."""
+    collector = _DirectionalLinkCollector(html)
+    replacements: list[tuple[int, int, str]] = []
+    for inner_start, inner_end, attrs, in_footer in collector.anchors:
+        href = attrs.get("href", "").strip()
+        if not href:
+            continue
+        classes = set(attrs.get("class", "").split())
+        if attrs.get("id", "") in _EXCLUDED_LINK_IDS or (classes & _EXCLUDED_LINK_CLASSES):
+            continue
+        inner = html[inner_start:inner_end]
+        if "mb-dir-arrow" in inner:
+            continue
+        visible_text = re.sub(r"\s+", "", unescape(re.sub(r"<[^>]+>", "", inner)))
+        if not visible_text:
+            continue
+        url = urlsplit(unescape(href))
+        if url.scheme in ("http", "https") and url.netloc.lower() not in (
+            "metabrowser.dev",
+            "www.metabrowser.dev",
+        ):
+            direction, svg = "external", glyphs["arrow_up_right"]
+        elif "tab-btn" in classes:
+            continue
+        elif not url.scheme and not url.netloc and not url.path and url.fragment:
+            if docs_external_only or collector.id_positions.get(url.fragment, -1) <= inner_end:
+                continue
+            direction, svg = "down", glyphs["arrow_down"]
+        elif not url.scheme and not url.netloc and url.path:
+            if docs_external_only and not in_footer:
+                continue
+            direction, svg = "right", glyphs["arrow_right"]
+        else:
+            continue
+        arrow_span = f'<span class="mb-dir-arrow" data-dir="{direction}">{svg}</span>'
+        if "mb-link-card" in classes:
+            new_inner, count = _LINK_CARD_TITLE.subn(
+                lambda m, span=arrow_span: (
+                    f"{m.group(1)}{_attach_directional_arrow(m.group(2), span)}{m.group(3)}"
+                ),
+                inner,
+                count=1,
+            )
+            if count == 0:
+                continue
+        else:
+            new_inner = _attach_directional_arrow(inner, arrow_span)
+        replacements.append((inner_start, inner_end, new_inner))
+    if not replacements:
+        return html
+    parts: list[str] = []
+    cursor = 0
+    for start, end, replacement in replacements:
+        parts.append(html[cursor:start])
+        parts.append(replacement)
+        cursor = end
+    parts.append(html[cursor:])
+    return "".join(parts)
+
+
 def _wrap_home_shell(html: str, nav: str, home_page_html: str) -> str:
     """Mount the homepage outside .kpress-prose with the exact same top-bar shell as /docs/."""
     body_tag = '<body class="kpress-frame" data-kpress-frame>'
@@ -474,7 +692,8 @@ def render(output: Path, media: Path | None) -> None:
     _, front, body = source.split("---\n", 2)
     settings = yaml.safe_load(front)
     manuals = {path: (ROOT / path).read_text(encoding="utf-8") for path in MANUALS}
-    sections = readme_sections(manuals["README.md"])
+    raw_readme = manuals["README.md"]
+    sections = readme_sections(raw_readme)
     manuals["README.md"] = "\n\n".join(sections.values()) + "\n"
     launch = quick_start(sections["Quick Start"], manuals["docs/guide-installation.md"])
 
@@ -508,15 +727,20 @@ def render(output: Path, media: Path | None) -> None:
         tour = release["base_url"] + release["assets"]["video"]["name"]
 
     glyphs = visuals.icons(APP)
+    intro_section = _render_intro_section(readme_intro_html(raw_readme))
     story_section = _render_story_section(
         settings["story"]["heading"],
         settings["story"]["paragraphs"],
     )
+    release_url = f"{REPO}/releases/tag/macos-v{launch.version}"
     gallery = Template((SITE / "template.html").read_text(encoding="utf-8")).substitute(
         **glyphs,
         dmg=escape(launch.dmg),
         macos=escape(launch.macos),
+        version=escape(launch.version),
+        release_url=escape(release_url),
         command=escape(launch.command),
+        intro=intro_section,
         story=story_section,
         cover=posters["overview"],
         caption=escape(settings["demos"]["overview"][1]),
@@ -528,22 +752,28 @@ def render(output: Path, media: Path | None) -> None:
     def _no_images(_name: str, _data: bytes) -> str:
         raise ValueError("Unexpected image in homepage card")
 
-    home_sections = rewrite(
-        DocumentTree(
-            title="",
-            html=_render_home_sections(
-                settings["features"],
-                settings["examples"],
-                launch.command,
-                glyphs["copy"],
-                settings["manuals_highlights"],
-                settings["colophon"],
+    features_section = _render_features_section(
+        readme_feature_cards(raw_readme, _no_images),
+        readme_built_for_note_html(raw_readme, _no_images),
+    )
+    home_sections = (
+        features_section
+        + rewrite(
+            DocumentTree(
+                title="",
+                html=_render_home_sections(
+                    settings["examples"],
+                    launch.command,
+                    glyphs["copy"],
+                    settings["manuals_highlights"],
+                    settings["colophon"],
+                ),
+                profile="document",
             ),
-            profile="document",
-        ),
-        HOME,
-        _no_images,
-    ).html
+            HOME,
+            _no_images,
+        ).html
+    )
     font_css, face_paths = _compile_fonts(output)
     styles = (
         visuals.theme(APP)
@@ -791,6 +1021,7 @@ def render(output: Path, media: Path | None) -> None:
             )
             html = _wrap_doc_shell(html, nav, render_sidebar(route))
         html = html.replace("</body>", f"  {menu_html}\n</body>", 1)
+        html = _decorate_directional_links(html, glyphs, docs_external_only=not home)
         # Different page depths address the same output files.
         local = [replace(item, public_url=None) for item in page.assets.assets]
         manifest = manifest.merged(replace(page.assets, assets=local))
@@ -846,7 +1077,7 @@ def render(output: Path, media: Path | None) -> None:
         docs_current="",
     )
     not_found_menu = _render_settings_menu(glyphs, include_reading_font=False)
-    (output / "404.html").write_text(
+    not_found_html = _decorate_directional_links(
         "<!DOCTYPE html>\n"
         '<html lang="en">\n'
         "<head>\n"
@@ -880,8 +1111,9 @@ def render(output: Path, media: Path | None) -> None:
         f"  {not_found_menu}\n"
         "</body>\n"
         "</html>\n",
-        encoding="utf-8",
+        glyphs,
     )
+    (output / "404.html").write_text(not_found_html, encoding="utf-8")
 
 
 def video(output: Path, media: Path, key: str) -> str:
