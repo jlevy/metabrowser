@@ -24,10 +24,59 @@ collection:
 ```
 ````
 
+## Why Use Guided Reviews
+
+Standard pull request views present changed files alphabetically or commit by commit,
+leaving reviewers to reconstruct intent from scratch.
+A guided review adds a structured walkthrough on top of the exact diff:
+
+- **Narrative order over flat file lists:** Walk reviewers through key decisions,
+  specifications, core changes in dependency or execution order, open questions, and
+  testing instead of an alphabetical file dump or noisy intermediate commits.
+- **Stack-wide comprehension:** A single `stack-review` block explains an entire
+  multi-PR stack against its combined comparison (from the bottom layer’s merge base to
+  the top layer’s head) while linking directly to each member pull request (`{pull}`),
+  eliminating repetitive layer-by-layer narration.
+- **Fast local rendering and offline reading:** Excerpts, whole-file diffs, and rendered
+  documents come from Metabrowser’s local Git mirror and cached PR records, with
+  adjacent steps prefetched so stepping through a review feels instant and works
+  offline.
+- **Large diffs past GitHub.com limits:** Comparisons read from the local Git mirror and
+  hydrate on demand within measured per-step budgets (`MAX_EXCERPT_BYTES` and
+  `MAX_STEP_PATCH_BYTES` in `guided_review.py`), with one-click **Open full diff** into
+  Changes, so large PRs and stacks stay navigable even where GitHub.com truncates or
+  hides files past its display limits.
+- **Agent-authored walkthroughs verified against real diffs:** Coding agents can write
+  and refresh guides automatically whenever they open or update a pull request, pairing
+  concise rationale and explicit human-verification checklists directly with real diff
+  hunks and rendered documents rather than unverified chat summaries.
+  Commit pins (`merge_base` and `head`) detect drift immediately when commits move past
+  the guide.
+
+## Storage and Lifecycle
+
+A guide lives directly inside the GitHub pull request description as a closed, top-level
+fenced YAML block: `guided-review` for a single pull request, or `stack-review` for a
+native stack (at most one of each per description).
+For a stack, the guide lives on the top-most layer that carries a `stack-review` block
+(usually the top layer).
+
+Storing the guide in the PR description keeps review commentary separate from Git
+history:
+
+- Editing or refreshing a guide requires no extra commit, leaves branches untouched, and
+  triggers no CI run.
+- On GitHub.com, the block stays readable in plain text as a fenced YAML code block.
+- In Metabrowser, **Conversation** strips the raw block and displays a card linking to
+  **Guided Review**, while the PR’s default route (`/pull/<n>`) or the stack’s default
+  route (`/stack/<s>`) opens directly on the **Guided Review** tab (`R`).
+
 ## Guided Review
 
-The guide opens on its overview, the description, under a list of its steps.
-The overview is step 0 and the author’s steps follow it in their review order.
+In the UI, a pull request’s guide opens on its overview (the PR description, step 0)
+under a list of its steps, and the author’s steps follow in review order.
+(A stack’s guide opens directly on step 1, since the carrier PR’s description introduces
+only its own layer.)
 Choose a step in the list to go straight to it, or use the arrows in the list’s head to
 page through them; below each step, the way on names the next step and the way back the
 one before. A step can bring changes from several files together, each drawn as Changes
@@ -36,6 +85,13 @@ A guide may gather its steps in groups, such as Decisions, Changes, and Testing:
 list names each group above its steps, which keep their numbers through the groups, a
 step’s card names its group before its place, as “Decisions · Step 2 of 12”, and a
 group’s note shows above its first step.
+
+The CLI exposes the exact same parsed guide, rendered notes, resolved references, and
+staleness details without a browser via `metab api` on
+`/api/plugin/github/guided-review` (with `?number=<n>` for a pull request or
+`?stack=<s>` for a stack, plus optional `&step=<k>`) and `metab show /stack/<s>`. See
+[Verifying and Refreshing a Guide](#verifying-and-refreshing-a-guide) for the exact
+commands.
 
 ## Writing a Guide
 

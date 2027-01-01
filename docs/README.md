@@ -8,13 +8,16 @@
 - [UI Walkthrough](guide-ui-walkthrough.md) follows a project through Files, Commits,
   and Pulls, with screenshots.
 - [The Mac App](guide-macos-app.md) covers desktop controls and setup.
-  [Working With Agents](guide-working-with-agents.md) shows how to ask for a file, log,
-  or review.
+- [Working With Agents](guide-working-with-agents.md) covers installing the Agent Skill,
+  asking an agent to show a file, log, or pull request, CLI data parity, and
+  agent-authored guided reviews.
 
 ## Agent Workflows
 
-Start with [Agent Workflows](agent-workflows.md).
-It routes to [Presenting Targets](agent-presenting-targets.md),
+The published [`metabrowser` agent skill](../skills/metabrowser/SKILL.md) routes coding
+agents to these manuals via `metab docs`. Start with
+[Agent Workflows](agent-workflows.md), which routes to
+[Presenting Targets](agent-presenting-targets.md),
 [Inspecting Data](agent-inspecting-data.md), and
 [Pull Request Workflows](agent-pull-request-workflows.md).
 
@@ -32,10 +35,12 @@ It routes to [Presenting Targets](agent-presenting-targets.md),
   logs, and supported inputs.
 - [Keyboard Shortcuts](reference-keyboard-shortcuts.md) lists navigation, view, and
   action keys.
-- [Guided Pull Requests](spec-guided-pull-requests.md),
-  [File Rollup Format](project/architecture/file-rollup-format/file-rollup-format.md),
+- [Guided Pull Requests](spec-guided-pull-requests.md) explains why and how guided
+  reviews work for single pull requests and multi-PR stacks, including description
+  storage, anchored references, UI and CLI reading, and staleness tracking.
+- [File Rollup Format](project/architecture/file-rollup-format/file-rollup-format.md)
   and [File Diff Format](project/architecture/file-diff-format/file-diff-format.md)
-  specify the formats for reviews, inventories, and changes.
+  specify the machine-readable formats for inventories and changes.
 
 ## Product and System Design
 

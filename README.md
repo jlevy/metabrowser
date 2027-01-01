@@ -4,7 +4,7 @@
 
 Metabrowser is a fast, local browser for files, structured data, Git history, and GitHub
 pull requests. It gives people and coding agents one shared view of a folder or
-repository—in a native macOS app or your web browser.
+repository in a native macOS app or your web browser.
 
 Use Recent to see what changed, Treemap to see what takes up space, Activity to follow
 Git and GitHub events, and Code to inspect language and folder metrics.
@@ -76,10 +76,11 @@ Run `metab --help` or `metab docs installation` for offline help.
   clearly separated.
 - **Reading and code review.** Read Markdown, LaTeX math, tables, and Mermaid with
   KPress and configurable font themes.
-  Review Git history, 100,000-line diffs, and multi-PR stacks—including large
+  Review Git history, 100,000-line diffs, and multi-PR stacks, including large
   comparisons past
   [GitHub.com’s display limits](https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits#diff-limits)
-  and [guided reviews](docs/spec-guided-pull-requests.md).
+  and [guided reviews](docs/spec-guided-pull-requests.md) that pair narrative
+  walkthroughs with real diff excerpts across single pull requests and whole stacks.
 - **Native macOS app or web browser, one extensible runtime.** A lightweight Python
   server serves the same interface to **Metabrowser.app** or any browser.
   [Plugins](docs/plugin-quickstart.md) add custom file and folder views with web code
@@ -89,8 +90,12 @@ Run `metab --help` or `metab docs installation` for offline help.
   requests, and fonts keep working offline.
   See
   [Stay Fast Online and Graceful Offline](docs/metabrowser-system-design.md#stay-fast-online-and-graceful-offline).
-- **CLI for agents.** Run `metab docs` for bundled manuals and `metab open TARGET` to
-  show a file, folder, or pull request.
+- **CLI and Agent Skill for coding agents.** Install the
+  [Agent Skill](docs/guide-installation.md#the-agent-skill) so coding agents can inspect
+  files, structured data, diffs, and logs with full CLI parity, open any page directly
+  in your window with `metab open TARGET`, read bundled offline manuals via
+  `metab docs`, and author or refresh guided PR and stack reviews.
+  See [Working With Agents](docs/guide-working-with-agents.md).
 - **Keyboard navigation.** Use single-key shortcuts for common actions; hold **Shift**
   to reveal shortcut hints inline.
 
@@ -129,8 +134,13 @@ files by default; adjust the
 - [Installation Guide](docs/guide-installation.md) and
   [The macOS App](docs/guide-macos-app.md)
 - [UI Walkthrough](docs/guide-ui-walkthrough.md) for a tour of Files, Commits, and Pulls
-- [Command Line](docs/reference-cli.md) and [Agent Workflows](docs/agent-workflows.md)
-- [Metabrowser Concepts](docs/metabrowser-concepts.md) and
+- [Working With Agents](docs/guide-working-with-agents.md) and
+  [Agent Workflows](docs/agent-workflows.md) for the Agent Skill, page handoffs, and CLI
+  parity
+- [Guided Pull Requests](docs/spec-guided-pull-requests.md) for narrative single-PR and
+  stack walkthroughs
+- [Command Line](docs/reference-cli.md),
+  [Metabrowser Concepts](docs/metabrowser-concepts.md), and
   [Documentation index](docs/README.md)
 - [Plugin Quickstart](docs/plugin-quickstart.md) for extending Metabrowser
 
