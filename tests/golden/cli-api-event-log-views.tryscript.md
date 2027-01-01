@@ -1490,6 +1490,27 @@ status: 200
       ]
     }
   ],
+  "connectivity": [
+    {
+      "kind": "probe",
+      "key": "7007:25",
+      "ts": "2026-11-19T22:01:00.019Z",
+      "start_ms": 59919.8,
+      "target": "api.github.com:443",
+      "outcome": "failed",
+      "reachable": false,
+      "verdict": "connect_timeout",
+      "latency_ms": 1993.0,
+      "dur_ms": 2031.2,
+      "dns_ms": 6.6,
+      "via_proxy": false,
+      "message": "GitHub could not be reached because the connection to api.github.com at 20.172.24.160 timed out after 2 s; other sites are reachable",
+      "control": {
+        "target": "captive.apple.com:80",
+        "verdict": "reachable"
+      }
+    }
+  ],
   "probe": {
     "ts": "2026-11-19T22:01:02.051Z",
     "key": "7007:25",
@@ -1701,6 +1722,7 @@ status: 200
   "kinds": [],
   "failures": 0,
   "causes": [],
+  "connectivity": [],
   "probe": null,
   "page_reports": {
     "count": 0,

@@ -1120,6 +1120,7 @@ status: 200
       ]
     }
   ],
+  "connectivity": [],
   "probe": null,
   "page_reports": {
     "count": 0,

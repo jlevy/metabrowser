@@ -1789,15 +1789,121 @@ export function mountEventLogView(container, ctx, mb, view) {
     return make("li", "", [summary, ...(key ? [" ", showButton(key, showInTimeline)] : [])]);
   };
 
+  /**
+   * Format one correlated connectivity transition or reachability probe entry for the
+   * Errors view so users opening Errors after a red/yellow flash see the exact transition,
+   * probe verdict, and latency immediately.
+   *
+   * @param {Record<string, unknown>} entry
+   * @returns {HTMLElement}
+   */
+  const connectivityEntryElement = (entry) => {
+    const kind = text(entry.kind);
+    const key = text(entry.key);
+    const tsRaw = text(entry.ts);
+    const clock = tsRaw.length >= 23 ? `${tsRaw.slice(11, 23)} UTC` : tsRaw;
+    /** @type {"ok" | "degraded" | "failed" | "quiet"} */
+    let tone = "quiet";
+    /** @type {string[]} */
+    const partsList = [];
+    if (clock) {
+      partsList.push(clock);
+    }
+
+    if (kind === "connectivity") {
+      const state = text(entry.state) || "unknown";
+      const evKind = text(entry.event);
+      const host = text(entry.host);
+      const cause = text(entry.cause).replace(/_/g, " ");
+      const detailText = text(entry.detail);
+      if (state === "online") {
+        tone = "ok";
+      } else if (state === "degraded") {
+        tone = "degraded";
+      } else if (state === "offline") {
+        tone = "failed";
+      }
+      const stateLabel =
+        evKind === "recovered" && state === "online"
+          ? "online (recovered)"
+          : state.replace(/_/g, " ");
+      partsList.push(host ? `${host} -> ${stateLabel}` : stateLabel);
+      if (detailText) {
+        partsList.push(detailText);
+      } else if (cause) {
+        partsList.push(cause);
+      }
+      const probeVerdict = text(entry.probe_verdict);
+      const probeLat = figure(entry.probe_latency_ms);
+      if (entry.probe_reachable === true) {
+        partsList.push(
+          probeLat !== null ? `probe reachable in ${formatDuration(probeLat)}` : "probe reachable",
+        );
+      } else if (entry.probe_reachable === false) {
+        const verdictNote = probeVerdict ? ` (${probeVerdict.replace(/_/g, " ")})` : "";
+        const latNote = probeLat !== null ? ` in ${formatDuration(probeLat)}` : "";
+        partsList.push(`probe unreachable${verdictNote}${latNote}`);
+      }
+    } else {
+      const target = text(entry.target) || "remote";
+      const reachable = entry.reachable === true;
+      const verdict = text(entry.verdict).replace(/_/g, " ");
+      const lat = figure(entry.latency_ms) ?? figure(entry.dur_ms);
+      tone = reachable ? "ok" : "failed";
+      partsList.push(`Probe ${target}`);
+      if (reachable) {
+        partsList.push(lat !== null ? `reachable in ${formatDuration(lat)}` : "reachable");
+      } else {
+        const verdictNote = verdict && verdict !== "failed" ? ` (${verdict})` : "";
+        const latNote = lat !== null ? ` after ${formatDuration(lat)}` : "";
+        partsList.push(`unreachable${verdictNote}${latNote}`);
+      }
+      const control = record(entry.control);
+      if (text(control.verdict) === "reachable") {
+        partsList.push("other sites reachable");
+      }
+    }
+
+    const li = make("li", "event-log-connectivity-item", [
+      make("span", "event-log-connectivity-text", [partsList.join(" · ")]),
+      ...(key ? [" ", showButton(key, showInTimeline)] : []),
+    ]);
+    li.dataset.kind = kind || "probe";
+    li.dataset.tone = tone;
+    return li;
+  };
+
+  /**
+   * Format a `not_failures` counter label for human prose.
+   *
+   * @param {string} word
+   * @param {number} n
+   */
+  const formatNotFailureLabel = (word, n) => {
+    if (word === "expected_ref_check") {
+      return n === 1 ? "expected ref check" : "expected ref checks";
+    }
+    return word.replace(/_/g, " ");
+  };
+
   /** @param {Record<string, unknown>} answer */
   const paintErrors = (answer) => {
     rowNodes = new Map();
     const continues = record(answer.log).continues === true;
     const causes = list(answer.causes).map(record);
+    const connectivity = list(answer.connectivity).map(record);
     const unfinished = record(answer.unfinished);
     const reports = record(answer.page_reports);
     const quiet = Object.entries(record(answer.not_failures));
     parts.body.replaceChildren();
+    if (connectivity.length > 0) {
+      parts.body.append(
+        heading("Connectivity and probes", mb.formatInteger(connectivity.length)),
+        make("section", "event-log-connectivity", [
+          make("ul", "event-log-connectivity-list", connectivity.map(connectivityEntryElement)),
+        ]),
+      );
+    }
     parts.body.append(heading("Failures by cause", mb.formatInteger(count(answer.failures))));
     if (causes.length === 0) {
       parts.body.append(notice("No failures in this log.", "neutral"));
@@ -1949,7 +2055,7 @@ export function mountEventLogView(container, ctx, mb, view) {
     if (quiet.length > 0) {
       parts.body.append(
         make("p", "event-log-cause-line", [
-          `Not failures: ${quiet.map(([word, n]) => `${mb.formatInteger(count(n))} ${word}`).join(" · ")}.`,
+          `Not failures: ${quiet.map(([word, n]) => `${mb.formatInteger(count(n))} ${formatNotFailureLabel(word, count(n))}`).join(" · ")}.`,
         ]),
       );
     }

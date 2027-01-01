@@ -2766,6 +2766,558 @@ async function stepFullOverlayTabRaceAndKeys() {
   };
 }
 
+async function stepDiagnosticsAndRecovery() {
+  const doc = createTestDocument();
+  const button = doc.createElement("button");
+  button.id = "nav-network-btn";
+  button.className = "icon-btn nav-network-btn";
+  const meter = doc.createElement("span");
+  meter.className = "nav-network-meter";
+  const cloudIcon = doc.createElement("span");
+  cloudIcon.className = "nav-network-icon";
+  button.append(meter, cloudIcon);
+  doc.body.append(button);
+
+  const ctx = loadHealthStatus({
+    document: doc,
+    innerWidth: 1024,
+    innerHeight: 768,
+    addEventListener() {},
+    removeEventListener() {},
+    metabrowser: { ownDelegate() {} },
+  });
+  ctx.MetabrowserNetworkStatus?.dispose();
+  const win = ctx;
+  const api = ctx.MetabrowserHealthStatus;
+
+  const baseNowMs = Date.parse("2026-11-19T22:10:00Z");
+  let fakeNowMs = baseNowMs;
+  const intervals = new Map();
+  let nextIntervalId = 1;
+  const fakeSetInterval = (cb, ms) => {
+    const id = nextIntervalId++;
+    intervals.set(id, { cb, ms });
+    return id;
+  };
+  const fakeClearInterval = (id) => {
+    intervals.delete(id);
+  };
+
+  // 1. Pure helpers + local vs remote distinction in describeHealth.
+  const hostDescriptions = {
+    localServerDown: api.describeHealth({
+      localServerReachable: false,
+      serverHealth: {
+        level: "online",
+        mode: "mirror",
+        connectivity: { state: "online", hosts: {}, recent_transitions: [] },
+      },
+    }),
+    githubOffline: api.describeHealth({
+      serverHealth: {
+        level: "offline",
+        mode: "mirror",
+        connectivity: {
+          state: "offline",
+          cause: "connect_timeout",
+          hosts: {
+            "api.github.com": {
+              state: "offline",
+              cause: "connect_timeout",
+              failing_since: "2026-11-19T22:09:40Z",
+              next_probe_at: "2026-11-19T22:10:08Z",
+              probe: {
+                target: "api.github.com:443",
+                verdict: "connect_timeout",
+                reachable: false,
+                latency_ms: 2001.2,
+                probed_at: "2026-11-19T22:09:42Z",
+              },
+            },
+          },
+          recent_transitions: [],
+        },
+      },
+    }),
+    githubSlowDegraded: api.describeHealth({
+      serverHealth: {
+        level: "degraded",
+        mode: "mirror",
+        connectivity: {
+          state: "degraded",
+          cause: "connect_timeout",
+          hosts: {
+            "api.github.com": {
+              state: "degraded",
+              cause: "connect_timeout",
+              failing_since: "2026-11-19T22:09:50Z",
+              next_probe_at: "2026-11-19T22:10:06Z",
+              probe: {
+                target: "api.github.com:443",
+                verdict: "reachable",
+                reachable: true,
+                latency_ms: 18.4,
+                probed_at: "2026-11-19T22:09:51Z",
+              },
+            },
+          },
+          recent_transitions: [
+            {
+              at: "2026-11-19T22:09:50Z",
+              host: "api.github.com",
+              from_state: "online",
+              to_state: "degraded",
+              cause: "connect_timeout",
+              duration_s: null,
+              probe: null,
+              detail: "TLS handshake timeout",
+            },
+          ],
+        },
+      },
+    }),
+    nonGithubOffline: api.describeHealth({
+      serverHealth: {
+        level: "offline",
+        mode: "checkout",
+        connectivity: {
+          state: "offline",
+          cause: "dns_failed",
+          hosts: {
+            "gitlab.example.com": {
+              state: "offline",
+              cause: "dns_failed",
+              failing_since: "2026-11-19T22:09:30Z",
+              next_probe_at: "2026-11-19T22:10:10Z",
+              probe: null,
+            },
+          },
+          recent_transitions: [],
+        },
+      },
+    }),
+  };
+
+  const helperChecks = {
+    causeTls: api.formatConnectivityCause("tls_failed"),
+    causeTimeout: api.formatConnectivityCause("connect_timeout"),
+    probeReachable: api.formatProbeSummary({
+      target: "api.github.com:443",
+      verdict: "reachable",
+      reachable: true,
+      latency_ms: 18.2,
+      probed_at: "2026-11-19T22:09:51Z",
+    }),
+    probeUnreachable: api.formatProbeSummary({
+      target: "api.github.com:443",
+      verdict: "connect_timeout",
+      reachable: false,
+      latency_ms: 2001.2,
+      probed_at: "2026-11-19T22:09:42Z",
+    }),
+    countdownFuture: api.formatNextProbeCountdown("2026-11-19T22:10:08Z", baseNowMs),
+    countdownDue: api.formatNextProbeCountdown("2026-11-19T22:09:59Z", baseNowMs),
+    staleRecoveryIsNull:
+      api.describeRecentRecovery(
+        [
+          {
+            at: "2026-11-19T21:40:00Z",
+            host: "api.github.com",
+            from_state: "degraded",
+            to_state: "online",
+            cause: null,
+            duration_s: 12,
+            probe: null,
+            detail: null,
+          },
+        ],
+        baseNowMs,
+      ) === null,
+    manualRecoveryIsNull:
+      api.describeRecentRecovery(
+        [
+          {
+            at: "2026-11-19T22:09:00Z",
+            host: null,
+            from_state: "manual_offline",
+            to_state: "online",
+            cause: null,
+            duration_s: 30,
+            probe: null,
+            detail: null,
+          },
+        ],
+        baseNowMs,
+      ) === null,
+  };
+
+  // 2. Mounted diagnostics strip lifecycle: healthy clean -> degraded + Check now -> recovered.
+  let currentPayload = {
+    level: "online",
+    mode: "mirror",
+    connectivity: {
+      state: "online",
+      cause: null,
+      manual_offline: false,
+      constrained: false,
+      recovery_epoch: 0,
+      hosts: {},
+      recent_transitions: [],
+    },
+    subsystems: [],
+    activity: {
+      bucket_s: 10,
+      window_s: 240,
+      in_flight: { api: 0, git_sync: 0, local: 0, names: [] },
+      buckets: [],
+    },
+    event_log: { state: "recording", summary: "Recording server activity." },
+  };
+  const postedBodies = [];
+  let resolveCheckNowPost = null;
+
+  const monitor = api.createHealthMonitor({
+    fetch: async (url, init) => {
+      if (url === "/api/source/connectivity" && init?.method === "POST") {
+        postedBodies.push(JSON.parse(init.body));
+        await new Promise((resolve) => {
+          resolveCheckNowPost = resolve;
+        });
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map(),
+          json: async () => ({ state: "online" }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map(),
+        json: async () => currentPayload,
+      };
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    isHidden: () => false,
+    isNavigatorOnline: () => true,
+    subscribeSseState: null,
+    subscribeWindowEvents: null,
+  });
+
+  const controller = api.mountNetworkStatusControl({
+    doc,
+    win,
+    button,
+    monitor,
+    now: () => fakeNowMs,
+    setInterval: fakeSetInterval,
+    clearInterval: fakeClearInterval,
+    loadEventLogPlugin: async () => ({
+      mountLiveMinibrowser: (container) => {
+        container.textContent = "stub-errors";
+        return {
+          refresh() {},
+          setView() {},
+          setCategories() {},
+          getCategories: () => ["api", "git_sync"],
+          setFilter() {},
+          getView: () => "errors",
+          getFilter: () => "network",
+          dispose() {},
+        };
+      },
+    }),
+  });
+  await monitor.pollNow();
+  controller.open("timeline");
+  await settle();
+
+  const diagEl = controller.panel.querySelector(".network-status-diagnostics");
+  const healthyClean = {
+    hidden: diagEl.hidden,
+    childCount: diagEl.childNodes.length,
+    hasCheckBtn: controller.panel.querySelector(".network-status-check") !== null,
+    intervalCount: intervals.size,
+  };
+
+  // Transition to degraded with per-host cause/detail, probe verdict + latency, and next_probe_at.
+  currentPayload = {
+    ...currentPayload,
+    level: "degraded",
+    connectivity: {
+      state: "degraded",
+      cause: "connect_timeout",
+      manual_offline: false,
+      constrained: false,
+      recovery_epoch: 0,
+      hosts: {
+        "api.github.com": {
+          state: "degraded",
+          cause: "connect_timeout",
+          consecutive_failures: 1,
+          failing_since: "2026-11-19T22:09:46Z",
+          next_probe_at: "2026-11-19T22:10:08Z",
+          probe: {
+            target: "api.github.com:443",
+            verdict: "reachable",
+            reachable: true,
+            latency_ms: 18.0,
+            probed_at: "2026-11-19T22:09:47Z",
+          },
+        },
+      },
+      recent_transitions: [
+        {
+          at: "2026-11-19T22:09:46Z",
+          host: "api.github.com",
+          from_state: "online",
+          to_state: "degraded",
+          cause: "connect_timeout",
+          duration_s: null,
+          probe: null,
+          detail: "TLS handshake timeout",
+        },
+      ],
+    },
+  };
+  await monitor.pollNow();
+  await settle();
+
+  const degradedState = {
+    hidden: diagEl.hidden,
+    mode: diagEl.dataset.mode,
+    badgeLabel: controller.panel.querySelector(".network-status-badge-text").textContent,
+    hostLine: diagEl.querySelector(".network-status-diag-host-head")?.textContent ?? "",
+    probeLine: diagEl.querySelector(".network-status-diag-probe")?.textContent ?? "",
+    countdownBeforeTick: diagEl.querySelector(".network-status-diag-countdown")?.textContent ?? "",
+    intervalActive: intervals.size === 1,
+  };
+
+  // Advance clock 3 seconds and fire the 1-second interval tick.
+  fakeNowMs += 3000;
+  for (const { cb } of [...intervals.values()]) {
+    cb();
+  }
+  const countdownAfterTick =
+    diagEl.querySelector(".network-status-diag-countdown")?.textContent ?? "";
+
+  // Click Check now -> disables button while POST /api/source/connectivity is in flight, then recovers!
+  const checkBtn = controller.panel.querySelector(".network-status-check");
+  checkBtn.click();
+  const busyBtn = controller.panel.querySelector(".network-status-check");
+  const checkNowInFlight = {
+    disabled: busyBtn.disabled,
+    ariaBusy: busyBtn.getAttribute("aria-busy"),
+    text: busyBtn.textContent,
+    postedCount: postedBodies.length,
+    postedBody: postedBodies[0] ?? null,
+  };
+
+  // Server heals to online with recovery transition 2 minutes before fakeNowMs.
+  fakeNowMs = Date.parse("2026-11-19T22:12:00Z");
+  currentPayload = {
+    ...currentPayload,
+    level: "online",
+    connectivity: {
+      state: "online",
+      cause: null,
+      manual_offline: false,
+      constrained: false,
+      recovery_epoch: 1,
+      hosts: {
+        "api.github.com": {
+          state: "online",
+          cause: null,
+          consecutive_failures: 0,
+          last_ok_at: "2026-11-19T22:10:00Z",
+          failing_since: null,
+          next_probe_at: null,
+          probe: {
+            target: "api.github.com:443",
+            verdict: "reachable",
+            reachable: true,
+            latency_ms: 18.0,
+            probed_at: "2026-11-19T22:10:00Z",
+          },
+        },
+      },
+      recent_transitions: [
+        {
+          at: "2026-11-19T22:09:46Z",
+          host: "api.github.com",
+          from_state: "online",
+          to_state: "degraded",
+          cause: "connect_timeout",
+          duration_s: null,
+          probe: null,
+          detail: "TLS handshake timeout",
+        },
+        {
+          at: "2026-11-19T22:10:00Z",
+          host: "api.github.com",
+          from_state: "degraded",
+          to_state: "online",
+          cause: null,
+          duration_s: 14.0,
+          probe: {
+            target: "api.github.com:443",
+            verdict: "reachable",
+            reachable: true,
+            latency_ms: 18.0,
+            probed_at: "2026-11-19T22:10:00Z",
+          },
+          detail: null,
+        },
+      ],
+    },
+  };
+  resolveCheckNowPost?.();
+  await settle();
+
+  const recoveredState = {
+    hidden: diagEl.hidden,
+    mode: diagEl.dataset.mode,
+    badgeLabel: controller.panel.querySelector(".network-status-badge-text").textContent,
+    hasCheckBtn: controller.panel.querySelector(".network-status-check") !== null,
+    summaryText: diagEl.querySelector(".network-status-recovery-summary")?.textContent ?? "",
+    transitionCount: diagEl.querySelectorAll(".network-status-transition").length,
+    intervalCountAfterRecovery: intervals.size,
+  };
+
+  controller.dispose();
+  monitor.dispose();
+  assert.equal(intervals.size, 0, "countdown interval cleaned up on dispose");
+
+  // 3. Live Errors tab renders correlated connectivity transitions + reachable/failed
+  // probes at the top (above Failures by cause) and formats expected_ref_check cleanly.
+  const prevDocument = globalThis.document;
+  globalThis.document = doc;
+  let errorsTabCheck = null;
+  try {
+    const eventLogViewsMod = await import(pathToFileURL(eventLogViewsFile).href);
+    const errorsHost = doc.createElement("div");
+    doc.body.append(errorsHost);
+    const errorsMini = eventLogViewsMod.createLiveMinibrowser(
+      errorsHost,
+      {
+        view: "errors",
+        compact: true,
+        showFilterToggle: false,
+        readLiveView: async () => ({
+          view: "errors",
+          log: {
+            records: 12,
+            spans: 8,
+            unfinished: 0,
+            extent_ms: 16000,
+            kinds: ["subprocess", "probe", "connectivity"],
+            outcomes: ["ok", "failed"],
+            edges_ms: [10, 100],
+          },
+          failures: 1,
+          causes: [],
+          connectivity: [
+            {
+              kind: "connectivity",
+              key: "1@4",
+              ts: "2026-11-19T22:10:00.000Z",
+              event: "recovered",
+              state: "online",
+              host: "api.github.com",
+              cause: null,
+              detail: null,
+              probe_reachable: true,
+              probe_verdict: "reachable",
+              probe_latency_ms: 18.0,
+            },
+            {
+              kind: "probe",
+              key: "1:11",
+              ts: "2026-11-19T22:09:59.900Z",
+              target: "api.github.com:443",
+              outcome: "ok",
+              reachable: true,
+              verdict: "reachable",
+              latency_ms: 18.0,
+              dur_ms: 21.0,
+            },
+            {
+              kind: "connectivity",
+              key: "1@2",
+              ts: "2026-11-19T22:09:46.000Z",
+              event: "state_changed",
+              state: "offline",
+              host: "api.github.com",
+              cause: "connect_timeout",
+              detail: "TLS handshake timeout",
+              probe_reachable: false,
+              probe_verdict: "connect_timeout",
+              probe_latency_ms: 2001.4,
+            },
+            {
+              kind: "probe",
+              key: "1:10",
+              ts: "2026-11-19T22:09:45.900Z",
+              target: "api.github.com:443",
+              outcome: "failed",
+              reachable: false,
+              verdict: "connect_timeout",
+              latency_ms: 2001.4,
+              dur_ms: 2012.0,
+              control: { target: "captive.apple.com:80", verdict: "reachable" },
+            },
+          ],
+          probe: null,
+          page_reports: { count: 0, examples: [] },
+          unfinished: { total: 0, rows: [] },
+          not_failures: { expected_ref_check: 2 },
+        }),
+      },
+      {
+        formatInteger: (n) => String(n),
+        latencyClass: () => "",
+        createLoadingProgress: () => doc.createElement("div"),
+      },
+    );
+    await settle();
+    const headings = errorsHost.querySelectorAll(".section-heading").map((el) => el.textContent);
+    const connItems = errorsHost.querySelectorAll(".event-log-connectivity-item").map((el) => ({
+      kind: el.dataset.kind,
+      tone: el.dataset.tone,
+      text: el.querySelector(".event-log-connectivity-text")?.textContent ?? "",
+    }));
+    const causeLines = errorsHost
+      .querySelectorAll(".event-log-cause-line")
+      .map((el) => el.textContent);
+    errorsTabCheck = {
+      headings,
+      connItems,
+      notFailuresLine: causeLines.find((line) => line.startsWith("Not failures:")) ?? "",
+    };
+    errorsMini.dispose();
+  } finally {
+    globalThis.document = prevDocument;
+  }
+
+  return {
+    step: "diagnostics strip distinguishes local vs remote host failures, runs Check now, and shows subtle recent recovery",
+    hostDescriptions: Object.fromEntries(
+      Object.entries(hostDescriptions).map(([name, d]) => [
+        name,
+        { level: d.level, label: d.label, summary: d.summary },
+      ]),
+    ),
+    helperChecks,
+    healthyClean,
+    degradedState,
+    countdownAfterTick,
+    checkNowInFlight,
+    recoveredState,
+    errorsTabCheck,
+  };
+}
+
 async function main() {
   const section = process.argv[2] ?? "core";
   const ctx = loadHealthStatus();
@@ -2791,6 +3343,7 @@ async function main() {
       await stepRefreshOfflineAndLiveMinibrowser(),
       await stepSseHealthUpdateAndIdle304(),
       await stepFullOverlayTabRaceAndKeys(),
+      await stepDiagnosticsAndRecovery(),
     );
   }
   process.stdout.write(`${JSON.stringify({ steps }, null, 2)}\n`);

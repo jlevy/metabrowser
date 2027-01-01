@@ -11735,6 +11735,104 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   color: var(--muted);
   line-height: 18px;
 }
+.network-status-diagnostics {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--label-font-size);
+  line-height: 16px;
+  font-variant-numeric: var(--tabular-numerals);
+}
+.network-status-diagnostics[data-mode="active"] {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--bg);
+}
+.network-status-diag-hosts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.network-status-diag-host {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.network-status-diag-host-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+.network-status-diag-host-name {
+  font-family: var(--font-mono);
+  font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+.network-status-diag-host-state {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.network-status-diag-host[data-health="degraded"] .network-status-diag-host-state {
+  color: var(--status-warning-text);
+}
+.network-status-diag-host[data-health="offline"] .network-status-diag-host-state {
+  color: var(--status-error-text);
+}
+.network-status-diag-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--muted);
+}
+.network-status-diag-probe[data-reachable="true"] {
+  color: var(--status-success-text);
+}
+.network-status-diag-probe[data-reachable="false"] {
+  color: var(--status-error-text);
+}
+.network-status-diag-countdown {
+  color: var(--muted);
+}
+.network-status-diag-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.network-status-check {
+  font-size: var(--label-font-size);
+  padding: 2px 10px;
+}
+.network-status-recovery {
+  color: var(--muted);
+}
+.network-status-recovery-summary {
+  cursor: pointer;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.network-status-recovery-summary:hover {
+  color: var(--text);
+}
+.network-status-transitions {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+}
+.network-status-transition {
+  overflow-wrap: anywhere;
+}
 .network-status-meter-row {
   display: flex;
   align-items: stretch;

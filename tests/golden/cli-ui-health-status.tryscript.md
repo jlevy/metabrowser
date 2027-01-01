@@ -976,7 +976,9 @@ $ node tests/dom/health-status-session.js
         "badgeSizers": [
           "Online",
           "Degraded",
+          "GitHub slow",
           "Offline",
+          "GitHub offline",
           "No server",
           "Reconnecting"
         ]
@@ -1524,6 +1526,107 @@ $ node tests/dom/health-status-session.js extras
         "git_sync",
         "local"
       ]
+    },
+    {
+      "step": "diagnostics strip distinguishes local vs remote host failures, runs Check now, and shows subtle recent recovery",
+      "hostDescriptions": {
+        "localServerDown": {
+          "level": "disconnected",
+          "label": "No server",
+          "summary": "The local Metabrowser server is not responding."
+        },
+        "githubOffline": {
+          "level": "offline",
+          "label": "GitHub offline",
+          "summary": "Cannot reach api.github.com (connection timed out). Local files stay available."
+        },
+        "githubSlowDegraded": {
+          "level": "degraded",
+          "label": "GitHub slow",
+          "summary": "api.github.com is degraded (TLS handshake timeout). Local files stay available."
+        },
+        "nonGithubOffline": {
+          "level": "offline",
+          "label": "Offline",
+          "summary": "Cannot reach gitlab.example.com (DNS lookup failed). Local files stay available."
+        }
+      },
+      "helperChecks": {
+        "causeTls": "TLS handshake failed",
+        "causeTimeout": "connection timed out",
+        "probeReachable": "Probe: reachable in 18 ms",
+        "probeUnreachable": "Probe: unreachable (connect_timeout)",
+        "countdownFuture": "Next check in 8s",
+        "countdownDue": "Check due now",
+        "staleRecoveryIsNull": true,
+        "manualRecoveryIsNull": true
+      },
+      "healthyClean": {
+        "hidden": true,
+        "childCount": 0,
+        "hasCheckBtn": false,
+        "intervalCount": 0
+      },
+      "degradedState": {
+        "hidden": false,
+        "mode": "active",
+        "badgeLabel": "GitHub slow",
+        "hostLine": "api.github.com:degraded · TLS handshake timeout",
+        "probeLine": "Probe: reachable in 18 ms",
+        "countdownBeforeTick": "Next check in 8s",
+        "intervalActive": true
+      },
+      "countdownAfterTick": "Next check in 5s",
+      "checkNowInFlight": {
+        "disabled": true,
+        "ariaBusy": "true",
+        "text": "Checking...",
+        "postedCount": 1,
+        "postedBody": {
+          "hint": "online",
+          "reason": "user_check"
+        }
+      },
+      "recoveredState": {
+        "hidden": false,
+        "mode": "recovered",
+        "badgeLabel": "Online",
+        "hasCheckBtn": false,
+        "summaryText": "Recovered 2m ago after 14s degraded (api.github.com · TLS handshake timeout)",
+        "transitionCount": 2,
+        "intervalCountAfterRecovery": 0
+      },
+      "errorsTabCheck": {
+        "headings": [
+          "Connectivity and probes · 4",
+          "Failures by cause · 1",
+          "Still running when the log ended · 0",
+          "What the pages reported · 0"
+        ],
+        "connItems": [
+          {
+            "kind": "connectivity",
+            "tone": "ok",
+            "text": "22:10:00.000 UTC · api.github.com -> online (recovered) · probe reachable in 18 ms"
+          },
+          {
+            "kind": "probe",
+            "tone": "ok",
+            "text": "22:09:59.900 UTC · Probe api.github.com:443 · reachable in 18 ms"
+          },
+          {
+            "kind": "connectivity",
+            "tone": "failed",
+            "text": "22:09:46.000 UTC · api.github.com -> offline · TLS handshake timeout · probe unreachable (connect timeout) in 2.00 s"
+          },
+          {
+            "kind": "probe",
+            "tone": "failed",
+            "text": "22:09:45.900 UTC · Probe api.github.com:443 · unreachable (connect timeout) after 2.00 s · other sites reachable"
+          }
+        ],
+        "notFailuresLine": "Not failures: 2 expected ref checks."
+      }
     }
   ]
 }

@@ -197,6 +197,7 @@ def _check_the_errors_view_has_no_filter_bar_and_four_parts(measured: dict[str, 
     assert errors["causes"] == 2
     assert errors["filterBar"] is False
     assert [heading.split(" · ")[0] for heading in errors["headings"]] == [
+        "Connectivity and probes",
         "Failures by cause",
         "Last failed connectivity probe",
         "Still running when the log ended",

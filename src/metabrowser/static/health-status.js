@@ -64,10 +64,15 @@
   const NETWORK_STATUS_BADGE_LABELS = Object.freeze([
     "Online",
     "Degraded",
+    "GitHub slow",
     "Offline",
+    "GitHub offline",
     "No server",
     "Reconnecting",
   ]);
+
+  const RECENT_RECOVERY_WINDOW_MS = 15 * 60 * 1000;
+  const COUNTDOWN_TICK_MS = 1000;
 
   const LIVE_POLL_MS = 250;
   const GLIDE_POLL_MS = 500;
@@ -119,12 +124,61 @@
    *   dependsOnRemote?: boolean,
    * }} HealthSubsystem
    * @typedef {{
+   *   target: string | null,
+   *   verdict: string | null,
+   *   reachable: boolean,
+   *   latency_ms: number | null,
+   *   probed_at: string | null,
+   * }} ConnectivityProbeSummary
+   * @typedef {{
+   *   state?: string,
+   *   cause?: string | null,
+   *   consecutive_failures?: number,
+   *   last_ok_at?: string | null,
+   *   failing_since?: string | null,
+   *   since?: string | null,
+   *   next_probe_at?: string | number | null,
+   *   probe?: ConnectivityProbeSummary | null,
+   * }} ConnectivityHostSnapshot
+   * @typedef {{
+   *   at: string,
+   *   host: string | null,
+   *   from_state: string,
+   *   to_state: string,
+   *   cause: string | null,
+   *   duration_s: number | null,
+   *   probe: ConnectivityProbeSummary | null,
+   *   detail: string | null,
+   * }} ConnectivityTransition
+   * @typedef {{
+   *   host: string,
+   *   state: string,
+   *   cause: string | null,
+   *   detail: string | null,
+   *   consecutiveFailures: number,
+   *   failingSince: string | null,
+   *   lastOkAt: string | null,
+   *   nextProbeAt: string | number | null,
+   *   probe: ConnectivityProbeSummary | null,
+   * }} DescribedConnectivityHost
+   * @typedef {{
+   *   at: string,
+   *   host: string | null,
+   *   fromState: string,
+   *   durationS: number | null,
+   *   cause: string | null,
+   *   detail: string | null,
+   *   summaryText: string,
+   *   transitions: ReadonlyArray<ConnectivityTransition>,
+   * }} DescribedRecentRecovery
+   * @typedef {{
    *   state?: string,
    *   cause?: string | null,
    *   manual_offline?: boolean,
    *   constrained?: boolean,
    *   recovery_epoch?: number,
-   *   hosts?: Record<string, unknown>,
+   *   hosts?: Record<string, ConnectivityHostSnapshot | unknown>,
+   *   recent_transitions?: ReadonlyArray<unknown>,
    * }} ConnectivitySnapshot
    * @typedef {{
    *   bucket_s?: number,
@@ -179,6 +233,8 @@
    *     manual_offline: boolean,
    *     constrained: boolean,
    *     recovery_epoch: number,
+   *     hosts: ReadonlyArray<DescribedConnectivityHost>,
+   *     recentTransitions: ReadonlyArray<ConnectivityTransition>,
    *   }>,
    *   eventLog: Readonly<{ state: string, summary: string, directory: string | null }>,
    * }} DescribedHealth
@@ -338,6 +394,8 @@
    *   now?: () => number,
    *   setTimeout?: (cb: () => void, ms: number) => unknown,
    *   clearTimeout?: (id: unknown) => void,
+   *   setInterval?: (cb: () => void, ms: number) => unknown,
+   *   clearInterval?: (id: unknown) => void,
    *   loadEventLogPlugin?: () => Promise<EventLogPluginExports>,
    *   githubEnabled?: boolean,
    * }} MountNetworkStatusDeps
@@ -603,6 +661,354 @@
     return Object.freeze(item);
   }
 
+  /** @type {Readonly<Record<string, string>>} */
+  const CONNECTIVITY_CAUSE_LABELS = Object.freeze({
+    dns_failed: "DNS lookup failed",
+    connect_refused: "connection refused",
+    connect_timeout: "connection timed out",
+    network_unreachable: "network unreachable",
+    connect_failed: "connection failed",
+    connection_reset: "connection dropped",
+    tls_failed: "TLS handshake failed",
+    proxy_auth_required: "proxy authentication required",
+    proxy_failed: "proxy connection failed",
+    stalled: "request stalled",
+    no_answer: "no response in time",
+    auth_refused: "authentication refused (HTTP 401)",
+    forbidden: "access refused (HTTP 403)",
+    not_found: "not found (HTTP 404)",
+    rate_limited: "rate limit reached",
+    server_error: "server error (HTTP 5xx)",
+    not_signed_in: "not signed in",
+  });
+
+  const TRANSPORT_SLOW_CAUSES = new Set([
+    "connect_timeout",
+    "stalled",
+    "no_answer",
+    "connection_reset",
+    "tls_failed",
+    "dns_failed",
+    "connect_refused",
+    "network_unreachable",
+    "connect_failed",
+    "proxy_failed",
+    "proxy_auth_required",
+  ]);
+
+  /** @param {string} host @returns {boolean} */
+  function isGithubHost(host) {
+    const normalized = host.trim().toLowerCase().replace(/\.$/, "");
+    return normalized === "github.com" || normalized.endsWith(".github.com");
+  }
+
+  /** @param {string | null | undefined} cause @returns {string} */
+  function formatConnectivityCause(cause) {
+    if (typeof cause !== "string" || !cause.trim()) {
+      return "";
+    }
+    const key = cause.trim();
+    return CONNECTIVITY_CAUSE_LABELS[key] ?? key.replace(/_/g, " ");
+  }
+
+  /** @param {unknown} value @returns {number | null} */
+  function parseTimestampMs(value) {
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+      return value > 1e11 ? value : value * 1000;
+    }
+    if (typeof value === "string" && value.trim()) {
+      const parsed = Date.parse(value.trim());
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+  }
+
+  /** @param {number} seconds @returns {string} */
+  function formatDurationSeconds(seconds) {
+    const safe = Math.max(0, seconds);
+    if (safe < 1) {
+      return "<1s";
+    }
+    if (safe < 60) {
+      return `${Math.round(safe)}s`;
+    }
+    const totalSeconds = Math.round(safe);
+    if (totalSeconds < 3600) {
+      const mins = Math.floor(totalSeconds / 60);
+      const secs = totalSeconds % 60;
+      return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+    }
+    const hours = Math.floor(totalSeconds / 3600);
+    const mins = Math.round((totalSeconds % 3600) / 60);
+    return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  }
+
+  /** @param {number} ageMs @returns {string} */
+  function formatRelativeAge(ageMs) {
+    const safeMs = Math.max(0, ageMs);
+    if (safeMs < 5000) {
+      return "just now";
+    }
+    if (safeMs < 60000) {
+      return `${Math.round(safeMs / 1000)}s ago`;
+    }
+    if (safeMs < 3600000) {
+      return `${Math.round(safeMs / 60000)}m ago`;
+    }
+    return `${Math.round(safeMs / 3600000)}h ago`;
+  }
+
+  /** @param {unknown} raw @returns {ConnectivityProbeSummary | null} */
+  function normalizeProbeSummary(raw) {
+    if (!raw || typeof raw !== "object") {
+      return null;
+    }
+    const rec = asRecord(raw);
+    if (typeof rec.reachable !== "boolean") {
+      return null;
+    }
+    const latency =
+      typeof rec.latency_ms === "number" && Number.isFinite(rec.latency_ms) && rec.latency_ms >= 0
+        ? Math.round(rec.latency_ms * 10) / 10
+        : null;
+    return Object.freeze({
+      target: typeof rec.target === "string" && rec.target ? rec.target : null,
+      verdict: typeof rec.verdict === "string" && rec.verdict ? rec.verdict : null,
+      reachable: rec.reachable,
+      latency_ms: latency,
+      probed_at: typeof rec.probed_at === "string" && rec.probed_at ? rec.probed_at : null,
+    });
+  }
+
+  /** @param {ConnectivityProbeSummary | null | undefined} probe @returns {string} */
+  function formatProbeSummary(probe) {
+    if (!probe) {
+      return "";
+    }
+    if (probe.reachable) {
+      if (probe.latency_ms !== null) {
+        const latencyText =
+          probe.latency_ms < 1000
+            ? `${Math.round(probe.latency_ms)} ms`
+            : `${(probe.latency_ms / 1000).toFixed(1)} s`;
+        return `Probe: reachable in ${latencyText}`;
+      }
+      return "Probe: reachable";
+    }
+    if (probe.verdict) {
+      return `Probe: unreachable (${probe.verdict})`;
+    }
+    return "Probe: unreachable";
+  }
+
+  /**
+   * Format a human-readable countdown to `next_probe_at`, or `null` when absent/invalid.
+   *
+   * @param {string | number | null | undefined} nextProbeAt
+   * @param {number} [nowMs]
+   * @returns {string | null}
+   */
+  function formatNextProbeCountdown(nextProbeAt, nowMs = Date.now()) {
+    const targetMs = parseTimestampMs(nextProbeAt);
+    if (targetMs === null) {
+      return null;
+    }
+    const remainingS = Math.ceil((targetMs - nowMs) / 1000);
+    if (remainingS <= 0) {
+      return "Check due now";
+    }
+    if (remainingS < 60) {
+      return `Next check in ${remainingS}s`;
+    }
+    const mins = Math.floor(remainingS / 60);
+    const secs = remainingS % 60;
+    return secs > 0 ? `Next check in ${mins}m ${secs}s` : `Next check in ${mins}m`;
+  }
+
+  /** @param {unknown} raw @returns {ReadonlyArray<ConnectivityTransition>} */
+  function normalizeConnectivityTransitions(raw) {
+    if (!Array.isArray(raw) || raw.length === 0) {
+      return Object.freeze([]);
+    }
+    /** @type {ConnectivityTransition[]} */
+    const out = [];
+    for (const item of raw) {
+      const rec = asRecord(item);
+      const fromState = typeof rec.from_state === "string" ? rec.from_state : "";
+      const toState = typeof rec.to_state === "string" ? rec.to_state : "";
+      if (!fromState || !toState) {
+        continue;
+      }
+      const durationS =
+        typeof rec.duration_s === "number" && Number.isFinite(rec.duration_s) && rec.duration_s >= 0
+          ? rec.duration_s
+          : null;
+      out.push(
+        Object.freeze({
+          at: typeof rec.at === "string" ? rec.at : "",
+          host: typeof rec.host === "string" && rec.host ? rec.host : null,
+          from_state: fromState,
+          to_state: toState,
+          cause: typeof rec.cause === "string" && rec.cause ? rec.cause : null,
+          duration_s: durationS,
+          probe: normalizeProbeSummary(rec.probe),
+          detail: typeof rec.detail === "string" && rec.detail.trim() ? rec.detail.trim() : null,
+        }),
+      );
+    }
+    return Object.freeze(out);
+  }
+
+  /**
+   * Normalize per-host connectivity records, enriching each non-online host with the
+   * latest sanitized transition `detail` for that host when available.
+   *
+   * @param {unknown} rawHosts
+   * @param {ReadonlyArray<ConnectivityTransition>} transitions
+   * @returns {ReadonlyArray<DescribedConnectivityHost>}
+   */
+  function normalizeConnectivityHosts(rawHosts, transitions) {
+    const rec = asRecord(rawHosts);
+    const entries = Object.entries(rec);
+    if (entries.length === 0) {
+      return Object.freeze([]);
+    }
+    /** @type {Map<string, string>} */
+    const latestDetailByHostState = new Map();
+    for (const tr of transitions) {
+      if (tr.host && tr.detail) {
+        latestDetailByHostState.set(`${tr.host}:${tr.to_state}`, tr.detail);
+      }
+    }
+    /** @type {Record<string, number>} */
+    const stateRank = { offline: 0, degraded: 1, manual_offline: 2, online: 3 };
+    /** @type {DescribedConnectivityHost[]} */
+    const hosts = [];
+    for (const [hostName, rawHost] of entries) {
+      if (!hostName) {
+        continue;
+      }
+      const info = asRecord(rawHost);
+      const state = typeof info.state === "string" && info.state ? info.state : "online";
+      const cause = typeof info.cause === "string" && info.cause ? info.cause : null;
+      const failingSince =
+        typeof info.failing_since === "string" && info.failing_since
+          ? info.failing_since
+          : typeof info.since === "string" && info.since
+            ? info.since
+            : null;
+      const nextProbeRaw = info.next_probe_at;
+      const nextProbeAt =
+        typeof nextProbeRaw === "string" && nextProbeRaw
+          ? nextProbeRaw
+          : typeof nextProbeRaw === "number" && Number.isFinite(nextProbeRaw)
+            ? nextProbeRaw
+            : null;
+      hosts.push(
+        Object.freeze({
+          host: hostName,
+          state,
+          cause,
+          detail: latestDetailByHostState.get(`${hostName}:${state}`) ?? null,
+          consecutiveFailures: nonNegative(info.consecutive_failures),
+          failingSince,
+          lastOkAt: typeof info.last_ok_at === "string" && info.last_ok_at ? info.last_ok_at : null,
+          nextProbeAt,
+          probe: normalizeProbeSummary(info.probe),
+        }),
+      );
+    }
+    hosts.sort((a, b) => {
+      const rankDiff = (stateRank[a.state] ?? 9) - (stateRank[b.state] ?? 9);
+      return rankDiff !== 0 ? rankDiff : a.host.localeCompare(b.host);
+    });
+    return Object.freeze(hosts);
+  }
+
+  /**
+   * Build a subtle single-line recent-recovery summary when `recent_transitions` holds a
+   * recovery back to `"online"` from `"degraded"` or `"offline"` within *windowMs*.
+   *
+   * @param {ReadonlyArray<ConnectivityTransition> | null | undefined} transitions
+   * @param {number} [nowMs]
+   * @param {number} [windowMs]
+   * @returns {DescribedRecentRecovery | null}
+   */
+  function describeRecentRecovery(
+    transitions,
+    nowMs = Date.now(),
+    windowMs = RECENT_RECOVERY_WINDOW_MS,
+  ) {
+    if (!Array.isArray(transitions) || transitions.length === 0) {
+      return null;
+    }
+    let recoveryIndex = -1;
+    for (let index = transitions.length - 1; index >= 0; index -= 1) {
+      const entry = transitions[index];
+      if (
+        entry.to_state === "online" &&
+        (entry.from_state === "degraded" || entry.from_state === "offline")
+      ) {
+        recoveryIndex = index;
+        break;
+      }
+    }
+    if (recoveryIndex < 0) {
+      return null;
+    }
+    const recovery = transitions[recoveryIndex];
+    const atMs = parseTimestampMs(recovery.at);
+    if (atMs === null) {
+      return null;
+    }
+    const ageMs = nowMs - atMs;
+    if (ageMs > windowMs || ageMs < -60_000) {
+      return null;
+    }
+    let cause = recovery.cause;
+    let detail = recovery.detail;
+    if (!cause && !detail) {
+      for (let index = recoveryIndex - 1; index >= 0; index -= 1) {
+        const prev = transitions[index];
+        if (
+          prev.host === recovery.host &&
+          (prev.to_state === "degraded" || prev.to_state === "offline")
+        ) {
+          cause = prev.cause;
+          detail = prev.detail;
+          break;
+        }
+      }
+    }
+    const ageLabel = formatRelativeAge(ageMs);
+    const durationPart =
+      recovery.duration_s !== null
+        ? ` after ${formatDurationSeconds(recovery.duration_s)} ${recovery.from_state}`
+        : ` from ${recovery.from_state}`;
+    const reasonText = detail || formatConnectivityCause(cause);
+    /** @type {string[]} */
+    const contextParts = [];
+    if (recovery.host) {
+      contextParts.push(recovery.host);
+    }
+    if (reasonText) {
+      contextParts.push(reasonText);
+    }
+    const contextPart = contextParts.length > 0 ? ` (${contextParts.join(" · ")})` : "";
+    const summaryText = `Recovered ${ageLabel}${durationPart}${contextPart}`;
+    const recentSlice = transitions.slice(-5).reverse();
+    return Object.freeze({
+      at: recovery.at,
+      host: recovery.host,
+      fromState: recovery.from_state,
+      durationS: recovery.duration_s,
+      cause,
+      detail,
+      summaryText,
+      transitions: Object.freeze(recentSlice),
+    });
+  }
+
   /**
    * Pure two-plane health aggregation.
    *
@@ -649,6 +1055,8 @@
     const usesRemote = mode !== "folder" || hasRemoteProvider;
 
     const connRaw = serverHealth?.connectivity ?? {};
+    const recentTransitions = normalizeConnectivityTransitions(connRaw.recent_transitions);
+    const connectivityHosts = normalizeConnectivityHosts(connRaw.hosts, recentTransitions);
     const manualOffline =
       connRaw.manual_offline === true || serverHealth?.level === "manual_offline";
     const serverState =
@@ -660,6 +1068,8 @@
     const navOffline = opts.navigatorOnline === false;
     const serverOffline = serverState === "offline" || serverHealth?.level === "offline";
     const serverDegraded = serverState === "degraded" || serverHealth?.level === "degraded";
+    const offlineHosts = connectivityHosts.filter((entry) => entry.state === "offline");
+    const degradedHosts = connectivityHosts.filter((entry) => entry.state === "degraded");
     const anyRemoteSubsystemOffline = allSubsystems.some(
       (entry) => entry.level === "offline" && (mode !== "folder" || entry.dependsOnRemote === true),
     );
@@ -720,6 +1130,21 @@
         label = "Offline";
         ariaLabel = "Network and logs (working offline)";
         summary = "Working offline. Local files stay available.";
+      } else if (offlineHosts.length > 0) {
+        const allGithub = offlineHosts.every((entry) => isGithubHost(entry.host));
+        const primary = offlineHosts[0];
+        const reasonText = primary.detail || formatConnectivityCause(primary.cause);
+        const hostText =
+          offlineHosts.length === 1
+            ? primary.host
+            : `${primary.host} and ${offlineHosts.length - 1} other ${offlineHosts.length - 1 === 1 ? "host" : "hosts"}`;
+        label = allGithub ? "GitHub offline" : "Offline";
+        ariaLabel = allGithub
+          ? "Network and logs (GitHub offline)"
+          : "Network and logs (remote host offline)";
+        summary = reasonText
+          ? `Cannot reach ${hostText} (${reasonText}). Local files stay available.`
+          : `Cannot reach ${hostText}. Local files stay available.`;
       } else {
         label = "Offline";
         ariaLabel = "Network and logs (offline)";
@@ -730,6 +1155,19 @@
         label = "Reconnecting";
         ariaLabel = "Network and logs (reconnecting)";
         summary = "Reconnecting to the local Metabrowser server.";
+      } else if (degradedHosts.length > 0) {
+        const allGithub = degradedHosts.every((entry) => isGithubHost(entry.host));
+        const primary = degradedHosts[0];
+        const reasonText = primary.detail || formatConnectivityCause(primary.cause);
+        const isSlowTransport = primary.cause !== null && TRANSPORT_SLOW_CAUSES.has(primary.cause);
+        label = allGithub && isSlowTransport ? "GitHub slow" : "Degraded";
+        ariaLabel =
+          label === "GitHub slow"
+            ? "Network and logs (GitHub slow)"
+            : "Network and logs (degraded)";
+        summary = reasonText
+          ? `${primary.host} is degraded (${reasonText}). Local files stay available.`
+          : `${primary.host} is degraded. Local files stay available.`;
       } else {
         label = "Degraded";
         ariaLabel = "Network and logs (degraded)";
@@ -775,6 +1213,8 @@
         manual_offline: manualOffline,
         constrained: connRaw.constrained === true,
         recovery_epoch: nonNegative(connRaw.recovery_epoch),
+        hosts: connectivityHosts,
+        recentTransitions,
       }),
       eventLog: Object.freeze({
         state: eventLogState,
@@ -1275,7 +1715,12 @@
         ? `${snap.activityClock?.headSlot ?? "n"}:${Array.isArray(last) ? last.join(",") : ""}|${Array.isArray(prev) ? prev.join(",") : ""}`
         : "idle";
     const inflight = `${snap.inFlight.api},${snap.inFlight.gitSync},${snap.inFlight.local},${snap.inFlight.names.join(",")}`;
-    return `${snap.level}|${snap.manualOffline ? 1 : 0}|${snap.connectivity.recovery_epoch}|${snap.eventLog.state}|${inflight}|${tail}`;
+    const lastTransitionAt =
+      snap.connectivity.recentTransitions.length > 0
+        ? (snap.connectivity.recentTransitions[snap.connectivity.recentTransitions.length - 1]
+            ?.at ?? "")
+        : "";
+    return `${snap.level}|${snap.manualOffline ? 1 : 0}|${snap.connectivity.recovery_epoch}|${snap.connectivity.recentTransitions.length}:${lastTransitionAt}|${snap.eventLog.state}|${inflight}|${tail}`;
   }
 
   /**
@@ -3197,6 +3642,8 @@
     ]);
     const summaryEl = makeEl(doc, "p", "network-status-summary");
     summaryEl.hidden = true;
+    const diagnosticsEl = makeEl(doc, "div", "network-status-diagnostics");
+    diagnosticsEl.hidden = true;
 
     const offlineToggleHost = makeEl(doc, "span", "network-status-offline-host");
     const refreshIconWrap = makeEl(doc, "span", "nav-refresh-icon");
@@ -3297,7 +3744,7 @@
     const subsystemsEl = makeEl(doc, "div", "network-status-subsystems");
     subsystemsEl.hidden = true;
 
-    header.append(headerTop, summaryEl, legendEl, meterRow, totalsEl, subsystemsEl);
+    header.append(headerTop, summaryEl, diagnosticsEl, legendEl, meterRow, totalsEl, subsystemsEl);
 
     // ── Sticky Sub-Tab Bar ───────────────────────────────────────────────────────
     const githubActive =
@@ -3601,6 +4048,261 @@
     let liveRefreshTimer = null;
     let deferredPopoverRefresh = false;
     let deferredOverlayRefresh = false;
+    let checkNowBusy = false;
+    let recoveryDetailsOpen = false;
+    let lastDiagnosticsKey = "";
+    /** @type {Array<{ el: HTMLElement, nextProbeAt: string | number }>} */
+    let countdownTargets = [];
+    /** @type {unknown} */
+    let countdownInterval = null;
+    const setIntervalFn =
+      deps.setInterval ??
+      (typeof win.setInterval === "function"
+        ? (/** @type {() => void} */ cb, /** @type {number} */ ms) => win.setInterval(cb, ms)
+        : typeof globalThis.setInterval === "function"
+          ? (/** @type {() => void} */ cb, /** @type {number} */ ms) =>
+              globalThis.setInterval(cb, ms)
+          : null);
+    const clearIntervalFn =
+      deps.clearInterval ??
+      (typeof win.clearInterval === "function"
+        ? (/** @type {unknown} */ id) =>
+            win.clearInterval(/** @type {ReturnType<typeof setInterval>} */ (id))
+        : typeof globalThis.clearInterval === "function"
+          ? (/** @type {unknown} */ id) =>
+              globalThis.clearInterval(/** @type {ReturnType<typeof setInterval>} */ (id))
+          : null);
+
+    function stopCountdownTimer() {
+      if (countdownInterval !== null) {
+        clearIntervalFn?.(countdownInterval);
+        countdownInterval = null;
+      }
+    }
+
+    function updateCountdownLabels() {
+      const nowMs = nowClock();
+      let anyFuture = false;
+      for (const target of countdownTargets) {
+        const label = formatNextProbeCountdown(target.nextProbeAt, nowMs);
+        if (label) {
+          target.el.textContent = label;
+          if (label !== "Check due now") {
+            anyFuture = true;
+          }
+        }
+      }
+      if (!anyFuture) {
+        stopCountdownTimer();
+      }
+    }
+
+    function syncCountdownTimer() {
+      if (disposed || panel.hidden || countdownTargets.length === 0 || !setIntervalFn) {
+        stopCountdownTimer();
+        return;
+      }
+      if (countdownInterval === null) {
+        countdownInterval = setIntervalFn(updateCountdownLabels, COUNTDOWN_TICK_MS);
+      }
+    }
+
+    /**
+     * Format one recent transition line for the expandable recovery disclosure.
+     *
+     * @param {ConnectivityTransition} tr
+     * @returns {string}
+     */
+    function formatTransitionLine(tr) {
+      const parts = [];
+      if (tr.at.length >= 19) {
+        parts.push(`${tr.at.slice(11, 19)} UTC`);
+      }
+      const stateChange = `${tr.from_state.replace(/_/g, " ")} -> ${tr.to_state.replace(/_/g, " ")}`;
+      parts.push(tr.host ? `${tr.host}: ${stateChange}` : stateChange);
+      const reasonText = tr.detail || formatConnectivityCause(tr.cause);
+      if (reasonText) {
+        parts.push(reasonText);
+      }
+      if (tr.duration_s !== null) {
+        parts.push(`after ${formatDurationSeconds(tr.duration_s)}`);
+      }
+      const probeText = formatProbeSummary(tr.probe);
+      if (probeText) {
+        parts.push(probeText);
+      }
+      return parts.join(" · ");
+    }
+
+    /**
+     * Paint the compact diagnostics strip when degraded/offline/disconnected, or a subtle
+     * single-line recent-recovery disclosure when online with a recent recovery transition.
+     * Keeps the healthy state with empty `recent_transitions` completely empty and hidden.
+     *
+     * @param {HealthMonitorSnapshot} snap
+     */
+    function paintDiagnostics(snap) {
+      const nowMs = nowClock();
+      if (snap.level !== "online") {
+        const nonOnlineHosts = snap.connectivity.hosts.filter((entry) => entry.state !== "online");
+        const showCheckNow = !snap.manualOffline;
+        const diagKey = JSON.stringify({
+          mode: "active",
+          level: snap.level,
+          manualOffline: snap.manualOffline,
+          busy: checkNowBusy,
+          hosts: nonOnlineHosts.map((h) => ({
+            host: h.host,
+            state: h.state,
+            cause: h.cause,
+            detail: h.detail,
+            nextProbeAt: h.nextProbeAt,
+            probe: h.probe,
+          })),
+        });
+        if (diagKey === lastDiagnosticsKey) {
+          syncCountdownTimer();
+          return;
+        }
+        lastDiagnosticsKey = diagKey;
+        countdownTargets = [];
+        diagnosticsEl.hidden = false;
+        diagnosticsEl.dataset.mode = "active";
+        diagnosticsEl.dataset.health = snap.level;
+
+        /** @type {HTMLElement[]} */
+        const children = [];
+        if (nonOnlineHosts.length > 0) {
+          const hostsList = makeEl(doc, "div", "network-status-diag-hosts");
+          for (const entry of nonOnlineHosts) {
+            const reasonText = entry.detail || formatConnectivityCause(entry.cause);
+            const stateLabel = entry.state.replace(/_/g, " ");
+            const primaryText = reasonText ? `${stateLabel} · ${reasonText}` : stateLabel;
+            const hostHead = makeEl(doc, "div", "network-status-diag-host-head", [
+              makeEl(doc, "span", "network-status-diag-host-name", [`${entry.host}:`]),
+              makeEl(doc, "span", "network-status-diag-host-state", [primaryText]),
+            ]);
+
+            /** @type {Array<Node | string>} */
+            const metaNodes = [];
+            const probeText = formatProbeSummary(entry.probe);
+            if (probeText) {
+              const probeSpan = makeEl(doc, "span", "network-status-diag-probe", [probeText]);
+              probeSpan.dataset.reachable = entry.probe?.reachable === true ? "true" : "false";
+              metaNodes.push(probeSpan);
+            }
+            if (!snap.manualOffline && entry.nextProbeAt !== null) {
+              const countdownText = formatNextProbeCountdown(entry.nextProbeAt, nowMs);
+              if (countdownText) {
+                const countdownSpan = makeEl(doc, "span", "network-status-diag-countdown", [
+                  countdownText,
+                ]);
+                metaNodes.push(countdownSpan);
+                countdownTargets.push({ el: countdownSpan, nextProbeAt: entry.nextProbeAt });
+              }
+            }
+
+            const hostRow = makeEl(doc, "div", "network-status-diag-host", [
+              hostHead,
+              ...(metaNodes.length > 0
+                ? [makeEl(doc, "div", "network-status-diag-meta", metaNodes)]
+                : []),
+            ]);
+            hostRow.dataset.health = entry.state;
+            hostsList.append(hostRow);
+          }
+          children.push(hostsList);
+        }
+
+        if (showCheckNow) {
+          const checkBtn = /** @type {HTMLButtonElement} */ (
+            makeEl(doc, "button", "btn network-status-check", [
+              checkNowBusy ? "Checking..." : "Check now",
+            ])
+          );
+          checkBtn.type = "button";
+          checkBtn.disabled = checkNowBusy;
+          checkBtn.setAttribute("aria-busy", String(checkNowBusy));
+          checkBtn.addEventListener("click", () => {
+            if (checkNowBusy || disposed) {
+              return;
+            }
+            checkNowBusy = true;
+            paintDiagnostics(monitor.snapshot());
+            void Promise.resolve(monitor.checkNow()).finally(() => {
+              checkNowBusy = false;
+              if (!disposed) {
+                paintDiagnostics(monitor.snapshot());
+              }
+            });
+          });
+          children.push(makeEl(doc, "div", "network-status-diag-actions", [checkBtn]));
+        }
+
+        if (children.length === 0) {
+          diagnosticsEl.hidden = true;
+          diagnosticsEl.replaceChildren();
+          stopCountdownTimer();
+        } else {
+          diagnosticsEl.replaceChildren(...children);
+          syncCountdownTimer();
+        }
+        return;
+      }
+
+      // Healthy online state: only show a subtle recovery summary when a recent recovery
+      // occurred within RECENT_RECOVERY_WINDOW_MS; otherwise keep diagnostics completely clean.
+      countdownTargets = [];
+      stopCountdownTimer();
+      const recovery = describeRecentRecovery(snap.connectivity.recentTransitions, nowMs);
+      if (!recovery) {
+        if (lastDiagnosticsKey !== "empty") {
+          lastDiagnosticsKey = "empty";
+          diagnosticsEl.hidden = true;
+          delete diagnosticsEl.dataset.mode;
+          delete diagnosticsEl.dataset.health;
+          diagnosticsEl.replaceChildren();
+        }
+        return;
+      }
+
+      const recKey = JSON.stringify({
+        mode: "recovered",
+        summaryText: recovery.summaryText,
+        transitions: recovery.transitions.map((t) => `${t.at}|${t.host}|${t.to_state}`),
+      });
+      if (recKey === lastDiagnosticsKey) {
+        return;
+      }
+      lastDiagnosticsKey = recKey;
+      diagnosticsEl.hidden = false;
+      diagnosticsEl.dataset.mode = "recovered";
+      diagnosticsEl.dataset.health = "online";
+
+      const details = /** @type {HTMLDetailsElement} */ (
+        makeEl(doc, "details", "network-status-recovery")
+      );
+      if (recoveryDetailsOpen) {
+        details.open = true;
+        details.setAttribute("open", "");
+      }
+      details.addEventListener("toggle", () => {
+        recoveryDetailsOpen = details.open === true;
+      });
+      const summaryNode = makeEl(doc, "summary", "network-status-recovery-summary", [
+        recovery.summaryText,
+      ]);
+      const listNode = makeEl(
+        doc,
+        "ul",
+        "network-status-transitions",
+        recovery.transitions.map((tr) =>
+          makeEl(doc, "li", "network-status-transition", [formatTransitionLine(tr)]),
+        ),
+      );
+      details.append(summaryNode, listNode);
+      diagnosticsEl.replaceChildren(details);
+    }
 
     function cancelLiveRefreshTimer() {
       if (liveRefreshTimer !== null) {
@@ -4263,6 +4965,7 @@
       badgeText.textContent = snap.label;
       summaryEl.textContent = snap.summary;
       summaryEl.hidden = snap.level === "online";
+      paintDiagnostics(snap);
       paintOfflineToggle(snap.manualOffline);
 
       const totalActive = snap.inFlight.api + snap.inFlight.gitSync + snap.inFlight.local;
@@ -4353,6 +5056,7 @@
         return;
       }
       panel.hidden = true;
+      stopCountdownTimer();
       button.setAttribute("aria-expanded", "false");
       githubAbort?.abort();
       githubAbort = null;
@@ -4386,6 +5090,8 @@
         lastLiveRefreshAt = nowClock();
         deferredPopoverRefresh = false;
         syncMonitorActive();
+        paintDiagnostics(monitor.snapshot());
+        syncCountdownTimer();
         dismissal?.opened();
       }
       const initialTab = tab ?? monitor.snapshot().defaultTab;
@@ -4717,6 +5423,7 @@
         return;
       }
       disposed = true;
+      stopCountdownTimer();
       cancelLiveRefreshTimer();
       closePanel();
       activeOverlayClose?.();
@@ -4761,8 +5468,13 @@
   hostBag().MetabrowserHealthStatus = Object.freeze({
     ACTIVITY_METER_CONFIG,
     NETWORK_STATUS_BADGE_LABELS,
+    RECENT_RECOVERY_WINDOW_MS,
     resolveActivityIntervals,
     resolveActivityBarSliceMode,
+    formatConnectivityCause,
+    formatProbeSummary,
+    formatNextProbeCountdown,
+    describeRecentRecovery,
     describeHealth,
     scaleActivityBars,
     filterActivityBar,
