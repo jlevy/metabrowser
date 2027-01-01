@@ -203,7 +203,12 @@ try {
   await evaluate(`(() => {
     const net = window.MetabrowserNetworkStatus;
     const snap = net.monitor.snapshot();
-    const headSlot = snap.activityClock?.headSlot ?? 500;
+    // Advance +2 slots ahead of the server's live headSlot so ingest always
+    // hard-reanchors cleanly (|driftMs| >= bucketMs / 2) regardless of the
+    // wall-clock phase at test start, starting at 1200 ms (~467 ms before the
+    // first 1 px glide step at dpr=1 on a 3 px / 10 s header tape). When
+    // monitor.start() polls afterward, |driftMs| >= 10 s reanchors back cleanly.
+    const headSlot = (snap.activityClock?.headSlot ?? 500) + 2;
     net.monitor.stop();
     net.conveyor.ingest({
       buckets: [
@@ -212,7 +217,7 @@ try {
       ],
       bucketS: 10,
       headSlot,
-      slotOffsetMs: 250,
+      slotOffsetMs: 1200,
       receivedAtMs: performance.now(),
     });
   })()`);
