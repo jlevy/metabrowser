@@ -528,7 +528,7 @@ import WebKit
             let paneChecks: [PaneCheck]
         }
         let report = try JSONDecoder().decode(Report.self, from: #require(raw?.data(using: .utf8)))
-        #expect(report.expectedWidth > 0 && report.expectedWidth <= 11.0)
+        #expect(report.expectedWidth > 0 && report.expectedWidth != 11.0 && report.expectedWidth < 13.0)
         for check in report.treeChecks {
             #expect(check.overflows == check.expectOverflow, "\(check.label)")
             #expect(abs(check.gutter - report.expectedWidth) <= 0.5, "\(check.label) gutter=\(check.gutter)")

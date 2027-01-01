@@ -7357,11 +7357,13 @@ declare global {
     MetabrowserScrollbarHover?: Readonly<{
       ANIMATION_MS: number;
       EASING: string;
+      HOVER_SLOP_PX: number;
       hitTest(
         start: EventTarget | null,
         clientX: number,
         clientY: number,
         getStyle: (el: Element) => CSSStyleDeclaration,
+        slopPx?: number,
       ): { v: HTMLElement | null; h: HTMLElement | null };
       createController(options?: {
         document?: Document;

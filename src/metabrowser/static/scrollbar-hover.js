@@ -1,8 +1,9 @@
 // Hover-expanding narrow scrollbars — smoothly expands native `::-webkit-scrollbar`
-// thumbs from their quiet resting width (`--scrollbar-thumb-rest-width`, 3 px) to the
-// comfortable narrow width (`--scrollbar-width - 2 * border`, 6 px) whenever a mouse
-// pointer enters any scrollable container's fixed 10 px scrollbar track, and animates
-// closed on mouse-away with zero layout shift (docs/design-system.md, "Scrollbars").
+// thumbs from their quiet resting width (`--scrollbar-thumb-rest-width`, 3 px) to a
+// comfortable grab width (`--scrollbar-width - 2 * border`, 8 px) whenever a mouse
+// pointer enters any scrollable container's fixed 12 px scrollbar track or its 6 px
+// inward approach zone, and animates closed on mouse-away with zero layout shift
+// (docs/design-system.md, "Scrollbars").
 //
 // Loaded inside the deferred `shell-tools` bundle (0 eager startup bytes); pre-load
 // thumb hover falls back cleanly to `:root:not([data-sb-js]) *::-webkit-scrollbar-thumb:hover`.
@@ -10,6 +11,7 @@
 (() => {
   const ANIMATION_MS = 150;
   const EASING = "cubic-bezier(0.2, 0, 0, 1)";
+  const HOVER_SLOP_PX = 6;
   const ROOT_ATTR = "data-sb-js";
 
   /** @typedef {"v" | "h"} ScrollbarAxis */
@@ -26,15 +28,17 @@
 
   /**
    * Walk ancestors from `start` to find the innermost overflowing scrollable element
-   * whose native vertical or horizontal scrollbar track contains `(clientX, clientY)`.
+   * whose native vertical or horizontal scrollbar track (plus optional inward hover
+   * approach margin `slopPx`) contains `(clientX, clientY)`.
    *
    * @param {EventTarget | null} start
    * @param {number} clientX
    * @param {number} clientY
    * @param {(el: Element) => CSSStyleDeclaration} getStyle
+   * @param {number} [slopPx=0]
    * @returns {ScrollbarHit}
    */
-  function hitTest(start, clientX, clientY, getStyle) {
+  function hitTest(start, clientX, clientY, getStyle, slopPx = 0) {
     /** @type {ScrollbarHit} */
     const hit = { v: null, h: null };
     if (!start || typeof start !== "object") {
@@ -65,11 +69,12 @@
 
           if (overflowsV) {
             const gutterX = el.offsetWidth - el.clientWidth - bL - bR;
+            const slopX = slopPx > 0 ? Math.min(slopPx, Math.floor(el.clientWidth * 0.15)) : 0;
             if (gutterX > 0 && clientY >= rect.top + bT && clientY <= rect.bottom - bB) {
               const inTrack =
                 cs.direction === "rtl"
-                  ? clientX >= rect.left + bL && clientX <= rect.left + bL + gutterX
-                  : clientX >= rect.right - bR - gutterX && clientX <= rect.right - bR;
+                  ? clientX >= rect.left + bL && clientX <= rect.left + bL + gutterX + slopX
+                  : clientX >= rect.right - bR - gutterX - slopX && clientX <= rect.right - bR;
               if (inTrack) {
                 hit.v = el;
               }
@@ -77,11 +82,12 @@
           }
           if (overflowsH) {
             const gutterY = el.offsetHeight - el.clientHeight - bT - bB;
+            const slopY = slopPx > 0 ? Math.min(slopPx, Math.floor(el.clientHeight * 0.15)) : 0;
             if (
               gutterY > 0 &&
               clientX >= rect.left + bL &&
               clientX <= rect.right - bR &&
-              clientY >= rect.bottom - bB - gutterY &&
+              clientY >= rect.bottom - bB - gutterY - slopY &&
               clientY <= rect.bottom - bB
             ) {
               hit.h = el;
@@ -219,7 +225,7 @@
       if (disposed || (e.pointerType && e.pointerType !== "mouse")) {
         return;
       }
-      const hit = hitTest(e.target, e.clientX, e.clientY, getStyle);
+      const hit = hitTest(e.target, e.clientX, e.clientY, getStyle, HOVER_SLOP_PX);
       if (!dragging.v) {
         setAxis("v", hit.v);
       }
@@ -233,7 +239,9 @@
       if (disposed || (e.pointerType && e.pointerType !== "mouse") || e.button !== 0) {
         return;
       }
-      const hit = hitTest(e.target, e.clientX, e.clientY, getStyle);
+      // Lock drag only when pointerdown lands inside the native track itself
+      // (zero approach slop), so clicking content near the edge never locks open.
+      const hit = hitTest(e.target, e.clientX, e.clientY, getStyle, 0);
       if (hit.v) {
         dragging.v = hit.v;
         setAxis("v", hit.v);
@@ -258,9 +266,21 @@
         typeof doc.elementFromPoint === "function"
           ? doc.elementFromPoint(e.clientX, e.clientY)
           : e.target;
-      const hit = hitTest(target || e.target, e.clientX, e.clientY, getStyle);
+      const hit = hitTest(target || e.target, e.clientX, e.clientY, getStyle, HOVER_SLOP_PX);
       setAxis("v", hit.v);
       setAxis("h", hit.h);
+    }
+
+    function onRootLeave() {
+      if (disposed) {
+        return;
+      }
+      if (!dragging.v) {
+        setAxis("v", null);
+      }
+      if (!dragging.h) {
+        setAxis("h", null);
+      }
     }
 
     function clearAll() {
@@ -279,7 +299,7 @@
     win.addEventListener("pointerup", onPointerUp, { passive: true });
     win.addEventListener("pointercancel", clearAll, { passive: true });
     win.addEventListener("blur", clearAll);
-    root.addEventListener("pointerleave", clearAll);
+    root.addEventListener("pointerleave", onRootLeave);
 
     return {
       active,
@@ -297,7 +317,7 @@
         win.removeEventListener("pointerup", onPointerUp);
         win.removeEventListener("pointercancel", clearAll);
         win.removeEventListener("blur", clearAll);
-        root.removeEventListener("pointerleave", clearAll);
+        root.removeEventListener("pointerleave", onRootLeave);
       },
     };
   }
@@ -305,6 +325,7 @@
   const runtime = Object.freeze({
     ANIMATION_MS,
     EASING,
+    HOVER_SLOP_PX,
     hitTest,
     createController,
   });

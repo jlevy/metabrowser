@@ -1035,17 +1035,18 @@
 
   /* Scrollbar — shared geometry consumed by every scroll container in the
      app via the global rules below. Every scrollable surface reserves one
-     10 px transparent native track (--scrollbar-width) whose resting pill
+     12 px transparent native track (--scrollbar-width) whose resting pill
      thumb (--scrollbar-thumb-rest-width, 3 px) hugs the outer edge with a
-     2 px outer border and 5 px transparent inner border. Hovering anywhere
-     within the 10 px track smoothly animates --sb-v-open / --sb-h-open from
-     0 to 1 (via static/scrollbar-hover.js), expanding the pill inward to
-     6 px (2 px borders all around) and collapsing smoothly back to 3 px on
-     mouse-away with zero layout shift (ΔclientWidth = 0). */
+     2 px outer border and 7 px transparent inner border. Hovering within the
+     12 px track (or its 6 px inward approach zone) smoothly animates
+     --sb-v-open / --sb-h-open from 0 to 1 (via static/scrollbar-hover.js),
+     expanding the pill inward to 8 px (2 px borders all around) and
+     collapsing smoothly back to 3 px on mouse-away with zero layout shift
+     (ΔclientWidth = 0). */
   --scrollbar-thumb: oklch(80.5% 0 89.9);
   --scrollbar-thumb-hover: oklch(72.4% 0 89.9);
   --scrollbar-thumb-border: transparent;
-  --scrollbar-width: 10px;
+  --scrollbar-width: 12px;
   --scrollbar-thumb-border-width: 2px;
   --scrollbar-thumb-rest-width: 3px;
   --scrollbar-thumb-radius: var(--radius-pill);
@@ -1977,18 +1978,19 @@ body.standalone-page {
 }
 
 /* Global scrollbars — every scroll container in the app inherits one unified
-   10 px transparent native track (--scrollbar-width). Chromium 121+ (Blink)
+   12 px transparent native track (--scrollbar-width). Chromium 121+ (Blink)
    and WebKit ignore `::-webkit-scrollbar` whenever `scrollbar-width` is
    non-`auto` (reverting to an 11 px bar in Chrome and 13 px in macOS
    WKWebView), so the standard properties are gated to engines without
    `::-webkit-scrollbar` (Firefox).
    At rest the visible pill reads as a very narrow 3 px strip hugging the
-   outer edge; hovering anywhere in the 10 px track animates the registered
-   @property --sb-v-open / --sb-h-open (0 -> 1) on the scroll container via
-   WAAPI (static/scrollbar-hover.js), smoothly expanding the pill inward to
-   6 px without changing scrollbar track width or triggering layout. The
-   direct-child firewall stops inheritance at depth 1 so nested scrollers stay
-   isolated and style recalc stays sub-millisecond on large Diff DOMs. */
+   outer edge; hovering within the 12 px track (or its 6 px inward approach
+   zone) animates the registered @property --sb-v-open / --sb-h-open (0 -> 1)
+   on the scroll container via WAAPI (static/scrollbar-hover.js), smoothly
+   expanding the pill inward to 8 px without changing scrollbar track width or
+   triggering layout. The direct-child firewall stops inheritance at depth 1
+   so nested scrollers stay isolated and style recalc stays sub-millisecond on
+   large Diff DOMs. */
 @property --sb-v-open {
   syntax: "<number>";
   inherits: true;
@@ -4125,30 +4127,41 @@ html.theme-anim .menu {
 /* ── Resize handle ───────────────────────────────────────────── */
 
 .resize-handle {
-  width: 4px;
-  margin-left: -4px;
+  width: 2px;
+  margin-left: -2px;
   cursor: col-resize;
   background: transparent;
   flex-shrink: 0;
   position: relative;
   z-index: var(--z-resize-handle);
+}
+/* Visual hover/drag bar centered across the pane divider (4 px wide) without
+   extending the base element's pointer box over #tree-content's scrollbar thumb
+   or the bottom-row collapse chevron (`.nav-collapse-toggle`). */
+.resize-handle::before {
+  content: "";
+  position: absolute;
+  inset: 0 -1px 0 -1px;
+  background: transparent;
+  pointer-events: none;
   transition: background var(--transition-fast);
 }
-/* The handle's reach, 4 px either side of the divider, stops above the shortcut strip's
-   row: on the row the main page's side is the chevron's (`.nav-collapse-toggle`), which
-   fills the gutter there, and the reach took a press on its first 4 px for a resize
-   (Chrome 152, 2026-11-19). The divider's own 4 px are the handle's on the row too. */
+/* The handle's grab reach starts at the divider (keeping #tree-content's
+   scrollbar thumb 100% unobstructed) and extends 6 px into the main frame's
+   empty left gutter for an 8 px total col-resize target. It stops above the
+   shortcut strip's row so `.nav-collapse-toggle` keeps every pixel of its
+   24 px target (Chrome 152, 2026-11-19). */
 .resize-handle::after {
   content: "";
   position: absolute;
   top: 0;
   bottom: calc(100% - (var(--nav-shortcut-row-top, 100% - var(--nav-shortcut-row-height))));
-  left: -4px;
-  right: -4px;
+  left: 0;
+  right: -6px;
   cursor: col-resize;
 }
-.resize-handle:hover,
-.resizing .resize-handle {
+.resize-handle:hover::before,
+.resizing .resize-handle::before {
   background: var(--link);
 }
 /* ── Hiding the navigation pane ──────────────────────────────── */

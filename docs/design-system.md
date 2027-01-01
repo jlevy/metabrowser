@@ -5144,15 +5144,19 @@ the deferred `shell-tools` bundle with zero eager startup bytes).
   `--scrollbar-thumb-rest-width` (`3 px`) hugging the outer edge inside a transparent
   `content-box`-clipped border while keeping the full `--scrollbar-width` track as its
   native pointer hit target.
-  When the pointer enters any overflowing scroller’s track, `static/scrollbar-hover.js`
-  animates the registered `@property` `--sb-v-open` or `--sb-h-open` (`0 → 1`) via WAAPI
+  When the pointer enters any overflowing scroller’s track or its inward approach zone
+  (`HOVER_SLOP_PX` in `static/scrollbar-hover.js`), `static/scrollbar-hover.js` animates
+  the registered `@property` `--sb-v-open` or `--sb-h-open` (`0 → 1`) via WAAPI
   `Element.animate()`, smoothly expanding the pill inward to
-  `--scrollbar-width - 2 * --scrollbar-thumb-border-width` (`6 px`, with exact
+  `--scrollbar-width - 2 * --scrollbar-thumb-border-width` (`8 px`, with exact
   semicircular caps at 1× and 2× DPR) and collapsing smoothly back on mouse-away.
+  `.resize-handle` keeps its pointer hit box on the divider and into the main frame’s
+  left gutter rather than overlapping `.tree-content`’s thumb.
   A direct-child firewall (`[data-sb-v] > * { --sb-v-open: 0; }`) stops inheritance at
   depth 1 so nested scrollers stay isolated and style recalc stays sub-millisecond on
-  large diff trees. Dragging a thumb keeps the bar expanded until pointer release;
-  `prefers-reduced-motion: reduce` snaps immediately; and
+  large diff trees. Dragging a thumb (only locked on `pointerdown` inside the native
+  track itself) keeps the bar expanded until pointer release even if the cursor drifts
+  past the viewport edge; `prefers-reduced-motion: reduce` snaps immediately; and
   `:root:not([data-sb-js]) *::-webkit-scrollbar-thumb:hover` provides a pre-load
   fallback before `shell-tools` arrives.
 - **Engine gating and KPress parity.** In Chromium and WebKit, any non-`auto`

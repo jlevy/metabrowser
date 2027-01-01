@@ -192,7 +192,11 @@ const getStyle = (el) => el.computed;
   // Outer LTR right track (390..400) & bottom track (290..300)
   assertHit(runtime.hitTest(outer, 395, 100, getStyle), outer, null);
   assertHit(runtime.hitTest(outer, 389, 100, getStyle), null, null);
+  assertHit(runtime.hitTest(outer, 385, 100, getStyle, runtime.HOVER_SLOP_PX), outer, null);
+  assertHit(runtime.hitTest(outer, 383, 100, getStyle, runtime.HOVER_SLOP_PX), null, null);
   assertHit(runtime.hitTest(outer, 100, 295, getStyle), null, outer);
+  assertHit(runtime.hitTest(outer, 100, 285, getStyle, runtime.HOVER_SLOP_PX), null, outer);
+  assertHit(runtime.hitTest(outer, 100, 283, getStyle, runtime.HOVER_SLOP_PX), null, null);
   assertHit(runtime.hitTest(outer, 395, 295, getStyle), outer, outer);
 
   // Inner overflowing vertical track wins over outer
@@ -204,8 +208,10 @@ const getStyle = (el) => el.computed;
   // Hidden scrollbar-width: none scroller is skipped
   assertHit(runtime.hitTest(hidden, 215, 80, getStyle), null, null);
 
-  // RTL vertical scrollbar lives on left edge (100..110)
+  // RTL vertical scrollbar lives on left edge (100..110, plus inward slop up to 116)
   assertHit(runtime.hitTest(rtl, 105, 80, getStyle), rtl, null);
+  assertHit(runtime.hitTest(rtl, 115, 80, getStyle, runtime.HOVER_SLOP_PX), rtl, null);
+  assertHit(runtime.hitTest(rtl, 117, 80, getStyle, runtime.HOVER_SLOP_PX), null, null);
   assertHit(runtime.hitTest(rtl, 395, 80, getStyle), null, null);
 }
 
@@ -290,7 +296,17 @@ const getStyle = (el) => el.computed;
   assert.equal(pane.getAttribute("data-sb-v"), null, "clears attribute after close finishes");
   assert.equal(pane._styles.has("--sb-v-open"), false, "removes inline property after close");
 
-  // Drag lock: pointerdown on track locks open even when dragging 150px left
+  // pointerdown inside approach slop (outside native track) must NOT engage drag lock
+  winEvents.dispatch("pointerdown", {
+    pointerType: "mouse",
+    button: 0,
+    target: pane,
+    clientX: 286,
+    clientY: 100,
+  });
+  assert.equal(ctrl.dragging.v, null, "pointerdown in approach slop does not lock drag");
+
+  // Drag lock: pointerdown on track locks open even when dragging 150px left or past viewport edge
   winEvents.dispatch("pointerdown", {
     pointerType: "mouse",
     button: 0,
@@ -310,6 +326,9 @@ const getStyle = (el) => el.computed;
   });
   assert.equal(pane.getAttribute("data-sb-v"), "open", "stays open while dragging outside track");
   assert.equal(pane._animations.length, 3, "no close animation started during drag");
+
+  rootEvents.dispatch("pointerleave", {});
+  assert.equal(pane.getAttribute("data-sb-v"), "open", "pointerleave keeps dragging bar open");
 
   // pointerup outside track releases drag lock and closes
   winEvents.dispatch("pointerup", {

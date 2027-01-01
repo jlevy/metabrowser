@@ -139,6 +139,18 @@ const html = `<!doctype html>
       <div style="min-width:600px;height:20px">overflowing network tabs</div>
     </div>
   </div>
+
+  <div class="container fixture-box" style="width:560px;height:140px;position:relative">
+    <div class="tree-pane" id="split-tree-pane" style="width:260px">
+      <div class="tree-content" id="split-tree-content">
+        <div class="fixture-tall">nav rows next to divider</div>
+      </div>
+    </div>
+    <div class="resize-handle" id="split-resize-handle"></div>
+    <div class="preview-frame" style="min-height:0">
+      <div class="preview-pane"><div>main pane beside divider</div></div>
+    </div>
+  </div>
 </body>
 </html>`;
 
@@ -317,16 +329,16 @@ try {
     const restWidth = parseFloat(res.tokens.restWidth);
     const expandedThumb = expectedWidth - 2 * borderWidth;
     assert(
-      expectedWidth > 0 && expectedWidth <= 11,
-      `${label}--scrollbar-width must stay narrower than classic OS bars (<= 11px), got ${res.tokens.width}`,
+      expectedWidth > 0 && expectedWidth !== 11 && expectedWidth < 15,
+      `${label}--scrollbar-width must stay distinct from Chrome thin (11px) and classic OS (15px) bars, got ${res.tokens.width}`,
     );
     assert(
       restWidth >= 2 && restWidth <= 4,
       `${label}--scrollbar-thumb-rest-width must be very narrow (2..4px), got ${res.tokens.restWidth}`,
     );
     assert(
-      expandedThumb > restWidth && expandedThumb <= 7,
-      `${label}expanded pill thumb (width - 2*border) must grow above rest (${restWidth}px) to 5..7px, got ${expandedThumb}px`,
+      expandedThumb >= 7 && expandedThumb <= 10,
+      `${label}expanded pill thumb (width - 2*border) must grow comfortably above rest (${restWidth}px) to 7..10px, got ${expandedThumb}px`,
     );
 
     // Primary panes & nav column share one unified --scrollbar-width track; idle
@@ -445,6 +457,30 @@ try {
     "collapse keeps zero layout shift",
   );
 
+  // Approach zone (inward slop just left of track) opens smoothly too.
+  const approachBox = await chrome.evaluate(`(() => {
+    const pane = document.getElementById("preview-pane");
+    const r = pane.getBoundingClientRect();
+    const cs = getComputedStyle(pane);
+    const gutter = pane.offsetWidth - pane.clientWidth - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
+    return {
+      x: r.right - parseFloat(cs.borderRightWidth) - gutter - 4,
+      y: r.top + r.height / 2,
+    };
+  })()`);
+  await chrome.send("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: approachBox.x,
+    y: approachBox.y,
+  });
+  await new Promise((r) => setTimeout(r, 260));
+  const approachOpen = await chrome.evaluate(
+    `parseFloat(getComputedStyle(document.getElementById("preview-pane")).getPropertyValue("--sb-v-open"))`,
+  );
+  assert.equal(approachOpen, 1, "hovering within inward approach zone opens vertical scrollbar");
+  await chrome.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 4, y: 4 });
+  await new Promise((r) => setTimeout(r, 260));
+
   // Reduced-motion mode snaps immediately without waiting for animation duration.
   await chrome.send("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-reduced-motion", value: "reduce" }],
@@ -467,6 +503,55 @@ try {
   } finally {
     await chrome.send("Emulation.setEmulatedMedia", { features: [] });
   }
+
+  // Nav scrollbar directly beside .resize-handle stays open on top of the visible thumb
+  // while .resize-handle retains its col-resize grab zone on the divider / main gutter side.
+  const splitBox = await chrome.evaluate(`(() => {
+    const tc = document.getElementById("split-tree-content");
+    const pane = document.getElementById("split-tree-pane");
+    tc.scrollIntoView({ block: "center" });
+    const r = tc.getBoundingClientRect();
+    const pr = pane.getBoundingClientRect();
+    const cs = getComputedStyle(document.documentElement);
+    const borderW = parseFloat(cs.getPropertyValue("--scrollbar-thumb-border-width"));
+    const restW = parseFloat(cs.getPropertyValue("--scrollbar-thumb-rest-width"));
+    const thumbCenterX = r.right - borderW - restW / 2;
+    const y = r.top + r.height / 2;
+    const dividerGrabX = pr.right + 2;
+    return {
+      thumbCenterX,
+      y,
+      dividerGrabX,
+      thumbHitId: document.elementFromPoint(thumbCenterX, y)?.id ?? null,
+      dividerHitId: document.elementFromPoint(dividerGrabX, y)?.id ?? null,
+    };
+  })()`);
+  assert.equal(
+    splitBox.thumbHitId,
+    "split-tree-content",
+    `.resize-handle must not cover #tree-content scrollbar thumb (hit ${splitBox.thumbHitId})`,
+  );
+  assert.equal(
+    splitBox.dividerHitId,
+    "split-resize-handle",
+    `.resize-handle retains col-resize grab zone into main gutter (hit ${splitBox.dividerHitId})`,
+  );
+  await chrome.send("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: splitBox.thumbCenterX,
+    y: splitBox.y,
+  });
+  await new Promise((r) => setTimeout(r, 260));
+  const navThumbOpen = await chrome.evaluate(
+    `parseFloat(getComputedStyle(document.getElementById("split-tree-content")).getPropertyValue("--sb-v-open"))`,
+  );
+  assert.equal(
+    navThumbOpen,
+    1,
+    "hovering directly over nav scrollbar thumb opens and stays open beside .resize-handle",
+  );
+  await chrome.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 4, y: 4 });
+  await new Promise((r) => setTimeout(r, 260));
 
   // Forced-colors mode maps thumb and border tokens to system colors while preserving slim gutters.
   let forced;
