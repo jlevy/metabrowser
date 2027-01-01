@@ -957,12 +957,13 @@
 
   /* Selection highlight — the "current item" indicator shared by the
      file-tree nav and the embedded KPress document TOC, so both read the
-     same. Both derive from the one accent (--link, which is also mapped to
-     KPress's public --kpress-doc-link token), so the colors are provably identical:
-     --highlight-bg matches KPress's --color-bg-selected (a 10% accent tint)
-     and --highlight-bar matches its TOC indicator (--kpress-doc-link).
-     Defined once here; they track --link automatically per theme. Set
-     --highlight-bar to transparent to drop the left bar. */
+     same. Both derive from the one accent (--link): the KPress color bridge
+     below maps KPress's public --kpress-doc-link, --kpress-doc-accent,
+     --kpress-doc-surface-hover, and --kpress-doc-surface-selected tokens
+     directly to --link, --hover-bg, and --highlight-bg so active fills,
+     left indicator bars, and hover washes match pixel-for-pixel across both
+     themes. Defined once here; they track --link automatically per theme.
+     Set --highlight-bar to transparent to drop the left bar. */
   --highlight-bg: color-mix(in srgb, var(--link) 10%, transparent);
   --highlight-bar: var(--link);
   --modal-scrim: color-mix(in srgb, var(--text) 28%, transparent);
@@ -6665,6 +6666,9 @@ a.tab-btn {
     --kpress-doc-muted: var(--muted);
     --kpress-doc-border: var(--border);
     --kpress-doc-link: var(--link);
+    --kpress-doc-accent: var(--link);
+    --kpress-doc-surface-hover: var(--hover-bg);
+    --kpress-doc-surface-selected: var(--highlight-bg);
     --kpress-code-border: var(--code-border);
   }
 
