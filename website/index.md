@@ -2,7 +2,7 @@
 examples:
   - name: CPython
     target: https://github.com/python/cpython
-    description: Explore Python’s standard library, commit history, and pull requests directly from GitHub.
+    description: Explore Python’s standard library, commit history, and pull requests from GitHub.
     search: fractions.py
   - name: Mathlib
     target: https://github.com/leanprover-community/mathlib4
@@ -10,17 +10,17 @@ examples:
     search: Pi/Irrational.lean
 demos:
   overview: [Overview, "See directory metrics, commit activity, file mix, and treemap at a glance."]
-  treemap: [Treemap, "Compare directories by file count and by bytes with instant redraws."]
+  treemap: [Treemap, "Compare directories by file count or bytes with instant redraws."]
   pulls: [Pull requests, "Scan over a thousand cached PRs offline, with Guided Review and split diffs."]
-  commits: [Commits, "Trace multi-branch Git history and open syntax-highlighted split diffs instantly."]
+  commits: [Commits, "Trace multi-branch Git history and open syntax-highlighted split diffs."]
   documents: [Documents, "Read Markdown with wide tables, LaTeX math, Mermaid diagrams, and a docked outline."]
   search: [Quick Search, "Press T to jump to any file or # to open a pull request from anywhere."]
   grouping: [Grouping, "Group files by age to track live changes, or by type to inspect what a tree holds."]
 manuals_highlights:
   - [Quick Start, "../README.md#quick-start", "Install paths, built-in views, and scale overview"]
-  - [Installation Guide, "../docs/guide-installation.md", "macOS app, uv/CLI setup, Git, gh, and agent skill"]
+  - [Installation Guide, "../docs/guide-installation.md", "macOS app, uv and CLI setup, Git, gh, and the Agent Skill"]
   - [System Design Principles, "../docs/metabrowser-system-design.md", "Motivation, offline-first architecture, and core design principles"]
-  - [Working With Agents, "../docs/guide-working-with-agents.md", "Install the Agent Skill and collaborate with coding agents"]
+  - [Working with Agents, "../docs/guide-working-with-agents.md", "Install the Agent Skill and collaborate with coding agents"]
   - [CLI Reference, "../docs/reference-cli.md", "Every subcommand, flag, setting, and exit code"]
   - [Plugin Quickstart, "../docs/plugin-quickstart.md", "Turn any format or dataset into a native view"]
 story:
@@ -34,11 +34,14 @@ story:
       The bottleneck is no longer building things. It’s having a good interface and a clear
       understanding of what your agents are doing.
     - >-
-      I built Metabrowser because I believe there should be a better way. It’s still new, but it’s
-      the main way I keep track of what my agents are working on. Extending it is as simple as
-      asking an agent to write a plugin in Python, HTML, and JavaScript, and it’s inherently CLI-
-      and agent-friendly. That’s why I called it a “meta” browser: it’s not so much an app as a
-      framework for building visualization experiences over lots of data. I hope you find it useful.
+      I built Metabrowser because I believe there should be a better way. It’s the primary way I
+      keep track of what my agents are working on.
+    - >-
+      Metabrowser is inherently both human- and agent-friendly, using the same codebase for its CLI
+      and its rich user interface. Extending it is as simple as asking an agent to write a plugin.
+    - >-
+      That’s why I called it a “meta” browser: it’s not just an app, but a framework for you and
+      your agents to have effortless visual collaboration. I hope you find it useful.
     - >-
       Read [Metabrowser System Design Principles](../docs/metabrowser-system-design.md) for the full
       motivation, architecture, and principles behind Metabrowser.

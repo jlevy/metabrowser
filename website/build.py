@@ -474,16 +474,16 @@ def _render_home_sections(
         '<section class="mb-section" id="examples" aria-labelledby="examples-heading">'
         '<h2 id="examples-heading">Try Metabrowser on a Large Public Repository</h2>'
         '<p class="mb-editorial-note">'
-        "Pass any public GitHub URL directly to <code>uvx</code> or <code>metab serve</code> "
-        "(requires Git; macOS, Linux, or WSL for GitHub URLs). First run mirrors the repo locally; subsequent opens are instant."
+        "Pass any public GitHub URL to <code>uvx</code> or <code>metab serve</code> "
+        "(requires Git; macOS, Linux, or WSL for GitHub URLs). The first run mirrors the repository locally; subsequent opens are instant."
         "</p>"
         f'<div class="mb-card-grid">{"".join(example_cards)}</div>'
         "</section>"
         '<section class="mb-section" id="manuals" aria-labelledby="manuals-heading">'
         '<h2 id="manuals-heading">Read More</h2>'
         '<p class="mb-editorial-note">'
-        "All the documentation below is also included in the built-in manual, the Metabrowser "
-        "skill, and the CLI for coding agents (via <code>metab docs</code>)."
+        "All the documentation below is also in the built-in manual, the Metabrowser "
+        "skill, and the CLI for agents (via <code>metab docs</code>)."
         "</p>"
         f'<div class="mb-card-grid mb-manual-grid">{"".join(manual_cards)}</div>'
         "</section>"

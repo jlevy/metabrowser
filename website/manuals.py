@@ -35,7 +35,7 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("Installation", "docs/installation.html"),
             ("UI Walkthrough", "docs/interface.html"),
             ("The macOS App", "docs/macos.html"),
-            ("Working With Agents", "docs/working-with-agents.html"),
+            ("Working with Agents", "docs/working-with-agents.html"),
         ),
     ),
     (
