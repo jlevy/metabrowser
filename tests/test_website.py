@@ -1,0 +1,641 @@
+"""Offline invariants for the public site and its content-addressed files."""
+
+import json
+import re
+from hashlib import sha256
+from html.parser import HTMLParser
+from pathlib import Path
+from shutil import copytree
+from urllib.parse import unquote, urlsplit
+
+import pytest
+import yaml
+
+from metabrowser.kpress_adapter import render_kpress_view
+from website import build, fetch_media, film
+from website.manuals import MANUALS
+
+
+class Page(HTMLParser):
+    """Collect actual destinations, leaving escaped examples in manuals alone."""
+
+    def __init__(self, html: str) -> None:
+        super().__init__()
+        self.ids: set[str] = set()
+        self.urls: list[str] = []
+        self.headings: list[str] = []
+        self.links: list[dict[str, str]] = []
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "link":
+            self.links.append({k: v or "" for k, v in attrs})
+        for key, value in attrs:
+            if value and key == "id":
+                self.ids.add(value)
+                if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+                    self.headings.append(value)
+            if value and key in ("href", "src", "data-video"):
+                if key != "href" or tag == "link":
+                    assert not urlsplit(value).netloc or "canonical" in dict(attrs).values()
+                self.urls.append(value)
+
+
+def check_pages(root: Path) -> None:
+    pages = {path: Page(path.read_text(encoding="utf-8")) for path in root.rglob("*.html")}
+    assert set(pages) == {
+        root / "index.html",
+        root / "404.html",
+        *(root / rel for rel in MANUALS.values()),
+    }
+    for path, page in pages.items():
+        for value in page.urls:
+            url = urlsplit(value)
+            if url.scheme or url.netloc:
+                continue
+            if url.path.startswith("/"):
+                rel = unquote(url.path.lstrip("/"))
+                target = (
+                    root / (f"{rel}index.html" if not rel or rel.endswith("/") else rel)
+                ).resolve()
+            else:
+                target = (path.parent / unquote(url.path)).resolve() if url.path else path
+            assert target.is_relative_to(root) and target.is_file(), (path, value)
+            if url.fragment and target in pages:
+                assert unquote(url.fragment) in pages[target].ids, (path, value)
+    # Check a real manual against the app's dynamic document, including
+    # links in its generated table of contents.
+    guide = "docs/guide-installation.md"
+    source = (build.ROOT / guide).read_bytes()
+    view = render_kpress_view(
+        source_text=source.decode(),
+        source_path=guide,
+        kind="markdown",
+        view="document",
+        ext=".md",
+        mtime_hash=sha256(source).hexdigest(),
+        size=len(source),
+    )
+    native = Page(view["html"])
+    published = pages[root / MANUALS[guide]]
+    assert native.headings and native.headings == published.headings
+    assert {url for url in native.urls if url.startswith("#")} <= set(published.urls)
+
+
+def test_offline_site_is_repeatable_and_self_contained(tmp_path: Path) -> None:
+    first, second = tmp_path / "first", tmp_path / "second"
+    build.build(first)
+    build.build(second)
+    check_pages(first)
+    for path in first.rglob("*"):
+        if path.is_file():
+            assert path.read_bytes() == (second / path.relative_to(first)).read_bytes()
+    assets = first / "assets"
+    for path in assets.iterdir():
+        if path.is_file():
+            assert sha256(path.read_bytes()).hexdigest().startswith(path.stem.rsplit("-", 1)[1])
+    css = next(assets.glob("*.css")).read_text(encoding="utf-8")
+    assert "--kpress-doc-accent: var(--link);" in css
+    assert "--inline-code-font-size:" in css
+    assert '[data-kpress-prose-font="sans"]' in css
+    urls = re.findall(r"""url\(["']?([^)"']+)""", css)
+    assert urls
+    for url in urls:
+        if url.startswith("data:"):
+            continue
+        assert (assets / url).is_file() and (assets / url).parent == assets
+    home_html = (first / "index.html").read_text(encoding="utf-8")
+    assert "mono-planetaire" not in home_html
+    assert "\u2014" not in home_html
+    assert "mb-serif-accent" not in home_html
+    assert "mb-serif-accent" not in css
+    assert 'id="settings-btn"' in home_html
+    assert 'id="settings-menu"' in home_html
+    assert 'class="mb-card-grid"' in home_html
+    assert 'id="examples"' in home_html
+    og_files = list(assets.glob("og-image-*.png"))
+    assert len(og_files) == 1
+    og_data = og_files[0].read_bytes()
+    assert og_data[:8] == b"\x89PNG\r\n\x1a\n"
+    assert int.from_bytes(og_data[16:20], "big") == 1200
+    assert int.from_bytes(og_data[20:24], "big") == 630
+    og_public_url = f"https://metabrowser.dev/assets/{og_files[0].name}"
+    for html_path in first.rglob("*.html"):
+        if html_path.name == "404.html":
+            continue
+        text = html_path.read_text(encoding="utf-8")
+        assert text.count('<meta name="description" content="') == 1, html_path
+        assert text.count('<meta property="og:title" content="') == 1, html_path
+        assert text.count('<meta property="og:type" content="') == 1, html_path
+        assert text.count('<meta property="og:description" content="') == 1, html_path
+        assert text.count('<meta property="og:url" content="') == 1, html_path
+        assert text.count(f'<meta property="og:image" content="{og_public_url}">') == 1, html_path
+        assert text.count('<meta property="og:image:width" content="1200">') == 1, html_path
+        assert text.count('<meta property="og:image:height" content="630">') == 1, html_path
+        assert text.count('<meta name="twitter:card" content="summary_large_image">') == 1, (
+            html_path
+        )
+        assert text.count('<meta name="twitter:title" content="') == 1, html_path
+        assert text.count('<meta name="twitter:description" content="') == 1, html_path
+        assert text.count(f'<meta name="twitter:image" content="{og_public_url}">') == 1, html_path
+    assert '<meta property="og:type" content="website">' in home_html
+    install_html = (first / "docs/installation.html").read_text(encoding="utf-8")
+    assert '<meta property="og:type" content="article">' in install_html
+    assert '<link rel="alternate" type="text/markdown" href="installation.md">' in install_html
+    assert 'data-kpress-widget="doc-actions"' in install_html
+    assert '"print": false' in install_html
+    assert '"markdown": true' in install_html
+    assert "mono-planetaire" not in install_html
+    assert 'id="doc-sidebar"' in install_html
+    assert 'data-font-choice="serif"' in install_html
+    assert (
+        'class="mb-doc-nav-item active" href="installation.html" aria-current="page"'
+        in install_html
+    )
+    for rel in MANUALS.values():
+        md_twin = (first / rel).with_suffix(".md")
+        assert md_twin.is_file() and md_twin.read_text(encoding="utf-8").startswith("# "), md_twin
+
+
+def test_staging_a_recording_requires_the_whole_set(tmp_path: Path) -> None:
+    media = copytree(build.SITE / "posters", tmp_path / "media")
+    output = tmp_path / "site"
+    output.mkdir()
+    (output / "index.html").write_bytes(b"previous release")
+    previous = (output / "index.html").read_bytes()
+    files = set(output.rglob("*"))
+    with pytest.raises(FileNotFoundError):
+        build.build(output, media)
+    assert (output / "index.html").read_bytes() == previous
+    (media / "overview.mp4").write_bytes(b"not a video")
+    with pytest.raises(ValueError, match="Invalid video"):
+        build.build(output, media)
+    assert (output / "index.html").read_bytes() == previous
+    assert set(output.rglob("*")) == files
+
+
+def test_a_still_build_retires_previous_videos_only(tmp_path: Path) -> None:
+    output = tmp_path / "site"
+    film_path = output / build.asset(output, "pulls.mp4", b"old take")
+    other = film_path.with_name("notes.txt")
+    other.write_text("saved by a person", encoding="utf-8")
+    build.build(output)
+    assert not film_path.exists()
+    assert other.is_file()
+
+
+def test_font_integrity_is_checked_before_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fonts = copytree(build.SITE / "fonts", tmp_path / "fonts")
+    monkeypatch.setattr(build, "SITE", tmp_path)
+    face = next(fonts.glob("*.woff2"))
+    data = face.read_bytes()
+    face.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+    with pytest.raises(ValueError, match="Invalid font"):
+        build.fonts(tmp_path / "output")
+    face.write_bytes(data)
+    manifest = fonts / "public.yml"
+    snapshot = yaml.safe_load(manifest.read_bytes())
+    snapshot["faces"].pop()
+    manifest.write_text(yaml.safe_dump(snapshot), encoding="utf-8")
+    with pytest.raises(ValueError, match="font faces"):
+        build.fonts(tmp_path / "output")
+
+
+def _png_size(path: Path) -> tuple[int, int]:
+    data = path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR", path
+    return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+
+
+def test_favicon_and_touch_icon_bundle(tmp_path: Path) -> None:
+    output = tmp_path / "site"
+    stale_svg = output / build.asset(output, "favicon.svg", b"<svg viewBox='0 0 1 1'></svg>")
+    build.build(output)
+    assert not stale_svg.exists()
+
+    # Root /favicon.ico: valid multi-size ICO containing 16x16 and 32x32 bitmaps.
+    ico_path = output / "favicon.ico"
+    assert ico_path.is_file()
+    ico = ico_path.read_bytes()
+    assert ico[:4] == b"\x00\x00\x01\x00"
+    count = int.from_bytes(ico[4:6], "little")
+    assert count == 2
+    ico_dims: list[tuple[int, int]] = []
+    for index in range(count):
+        entry = ico[6 + 16 * index : 6 + 16 * (index + 1)]
+        width = entry[0] or 256
+        height = entry[1] or 256
+        size_bytes = int.from_bytes(entry[8:12], "little")
+        offset = int.from_bytes(entry[12:16], "little")
+        assert size_bytes > 0 and offset + size_bytes <= len(ico)
+        ico_dims.append((width, height))
+    assert ico_dims == [(16, 16), (32, 32)]
+
+    # Root /apple-touch-icon.png and hashed asset match and are exact 180x180 PNGs.
+    root_apple = output / "apple-touch-icon.png"
+    assert root_apple.is_file()
+    assert _png_size(root_apple) == (180, 180)
+    hashed_apples = list((output / "assets").glob("apple-touch-icon-*.png"))
+    assert len(hashed_apples) == 1
+    assert hashed_apples[0].read_bytes() == root_apple.read_bytes()
+
+    # Hashed SVG and 32x32 PNG favicons exist and are valid.
+    hashed_svgs = list((output / "assets").glob("favicon-*.svg"))
+    assert len(hashed_svgs) == 1
+    svg_text = hashed_svgs[0].read_text(encoding="utf-8").strip()
+    assert svg_text.startswith("<svg") and "viewBox=" in svg_text and svg_text.endswith("</svg>")
+    hashed_png32s = list((output / "assets").glob("favicon-32-*.png"))
+    assert len(hashed_png32s) == 1
+    assert _png_size(hashed_png32s[0]) == (32, 32)
+
+    # Root /site.webmanifest: valid JSON whose icons exist with exact PNG dimensions.
+    manifest_path = output / "site.webmanifest"
+    assert manifest_path.is_file()
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["name"] == "Metabrowser"
+    assert manifest["short_name"] == "Metabrowser"
+    assert manifest["theme_color"] == "#ffffff"
+    assert manifest["background_color"] == "#ffffff"
+    declared_sizes: dict[str, tuple[int, int]] = {}
+    for entry in manifest["icons"]:
+        target = (manifest_path.parent / entry["src"]).resolve()
+        assert target.is_relative_to(output) and target.is_file(), entry
+        w, h = _png_size(target)
+        assert entry["sizes"] == f"{w}x{h}"
+        assert entry["type"] == "image/png"
+        declared_sizes[entry["sizes"]] = (w, h)
+    assert set(declared_sizes) == {"192x192", "512x512"}
+
+    # Every published page (/, 404.html, and /docs/*.html) wires the full icon stack.
+    html_pages = list(output.rglob("*.html"))
+    assert len(html_pages) == 2 + len(MANUALS)
+    for html_path in html_pages:
+        page = Page(html_path.read_text(encoding="utf-8"))
+        if html_path == output / "404.html":
+            base = "/"
+        elif html_path == output / "index.html":
+            base = ""
+        else:
+            base = "../"
+        icon_links = [link for link in page.links if link.get("rel") == "icon"]
+        apple_links = [link for link in page.links if link.get("rel") == "apple-touch-icon"]
+        manifest_links = [link for link in page.links if link.get("rel") == "manifest"]
+        assert len(icon_links) == 3, html_path
+        assert {link.get("href") for link in icon_links} == {
+            f"{base}favicon.ico",
+            f"{base}assets/{hashed_png32s[0].name}",
+            f"{base}assets/{hashed_svgs[0].name}",
+        }, html_path
+        assert len(apple_links) == 1
+        assert apple_links[0].get("sizes") == "180x180"
+        assert apple_links[0].get("href") == f"{base}assets/{hashed_apples[0].name}"
+        assert len(manifest_links) == 1
+        assert manifest_links[0].get("href") == f"{base}site.webmanifest"
+        for link in [*icon_links, *apple_links, *manifest_links]:
+            href = link["href"]
+            target = (
+                (output / href.lstrip("/")).resolve()
+                if href.startswith("/")
+                else (html_path.parent / href).resolve()
+            )
+            assert target.is_relative_to(output) and target.is_file(), (html_path, href)
+
+
+def test_a_failed_retake_never_exposes_half_a_movie(tmp_path: Path) -> None:
+    movie = tmp_path / "overview.mp4"
+    movie.write_bytes(b"first take")
+    with pytest.raises(OSError, match="encoder stopped"), film.delivery(movie) as pending:
+        pending.write_bytes(b"partial")
+        assert movie.read_bytes() == b"first take"
+        raise OSError("encoder stopped")
+    assert movie.read_bytes() == b"first take"
+    with film.delivery(movie) as pending:
+        pending.write_bytes(b"second take")
+    assert movie.read_bytes() == b"second take"
+
+
+def test_clips_manifest_matches_homepage_demos_and_walkthrough_order() -> None:
+    manifest = film.load_manifest()
+    source = (build.SITE / "index.md").read_text(encoding="utf-8")
+    _, front, _ = source.split("---\n", 2)
+    homepage_demos = list(yaml.safe_load(front)["demos"])
+    assert list(manifest.films) == homepage_demos
+    assert all(name in manifest.films or name in manifest.extras for name in manifest.order)
+    assert "review" in manifest.extras
+
+
+def test_step_anchored_take_resolution_follows_shifted_timelines(tmp_path: Path) -> None:
+    take = tmp_path / "demo.take"
+    frames = take / "frames"
+    frames.mkdir(parents=True)
+    for idx in range(1, 5):
+        (frames / f"{idx:06d}.jpg").write_bytes(b"jpg")
+    # Simulate a slower retake where every step shifted +11.5 seconds in wall-clock time.
+    lines = [
+        '{"kind":"frame","t":0.0,"file":"000001.jpg"}',
+        '{"kind":"chapter","step":1,"title":"Quick Search"}',
+        '{"kind":"step","step":1,"phase":"begin","t":11.5,"verb":"key","argument":"T"}',
+        '{"kind":"wait","step":1,"t":11.8}',
+        '{"kind":"step","step":1,"phase":"end","t":12.2}',
+        '{"kind":"frame","t":11.5,"file":"000002.jpg"}',
+        '{"kind":"frame","t":12.0,"file":"000003.jpg"}',
+        '{"kind":"frame","t":13.0,"file":"000004.jpg"}',
+    ]
+    (take / "track.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    track = film.parse_take(take)
+    assert (
+        film.resolve_take_anchor(
+            track,
+            film.TakeAnchor(chapter="Quick Search", at="settled", offset=0.2),
+            default_at="begin",
+            label="test",
+        )
+        == 12.0
+    )
+    with pytest.raises(ValueError, match="not found"):
+        film.resolve_take_anchor(
+            track,
+            film.TakeAnchor(chapter="Missing Chapter"),
+            default_at="begin",
+            label="test",
+        )
+
+
+def test_parse_take_rejects_traversal_and_non_monotonic_timestamps(tmp_path: Path) -> None:
+    traversal = tmp_path / "traversal.take"
+    traversal.mkdir()
+    (traversal / "track.jsonl").write_text(
+        '{"kind":"frame","t":0.0,"file":"../escape.jpg"}\n', encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="Invalid frame record"):
+        film.parse_take(traversal)
+
+    backward = tmp_path / "backward.take"
+    backward.mkdir()
+    (backward / "track.jsonl").write_text(
+        '{"kind":"frame","t":1.0,"file":"000001.jpg"}\n'
+        '{"kind":"frame","t":0.5,"file":"000002.jpg"}\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Invalid frame record"):
+        film.parse_take(backward)
+
+
+def test_concat_manifest_escapes_spaces_and_apostrophes_and_rejects_newlines(
+    tmp_path: Path,
+) -> None:
+    spaced = tmp_path / "it's a clip.mp4"
+    manifest_text = film.concat_manifest([spaced])
+    assert "%20" not in manifest_text and "%27" not in manifest_text
+    assert r"it'\''s a clip.mp4" in manifest_text
+    with pytest.raises(ValueError, match="Newline"):
+        film.concat_manifest([tmp_path / "bad\nname.mp4"])
+
+
+def test_preflight_rejects_empty_frames_and_checks_tools_for_posters_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cap = tmp_path / "captures" / "overview"
+    cap.mkdir(parents=True)
+    (cap / "0000.png").write_bytes(b"")
+    (cap / "0001.png").write_bytes(b"png")
+    (cap / "marks.json").write_text(
+        '{"scene":"overview","fps":30,"frames":2,"marks":{"start":0,"poster":1,"end":2}}\n',
+        encoding="utf-8",
+    )
+    manifest = film.load_manifest()
+    monkeypatch.setattr(film.shutil, "which", lambda tool: tool if tool == "cwebp" else None)
+    _, errors = film.preflight(
+        manifest,
+        ["overview"],
+        masters=tmp_path / "masters",
+        captures=tmp_path / "captures",
+        posters_only=True,
+    )
+    # Posters-only mode needs only the selected poster frame (0001.png) and cwebp, not ffmpeg.
+    assert errors == []
+    _, full_errors = film.preflight(
+        manifest,
+        ["overview"],
+        masters=tmp_path / "masters",
+        captures=tmp_path / "captures",
+        posters_only=False,
+    )
+    assert any("missing or empty frame" in err for err in full_errors)
+    assert any("ffmpeg" in err for err in full_errors)
+
+
+def test_performance_seo_and_metadata_invariants(tmp_path: Path) -> None:
+    output = tmp_path / "site"
+    build.build(output)
+
+    home_html = (output / "index.html").read_text(encoding="utf-8")
+    # Inline host font overrides and font preloads must precede KPress's stylesheet link.
+    for rel in ("index.html", "docs/quick-start.html"):
+        page_html = (output / rel).read_text(encoding="utf-8")
+        override_pos = page_html.find("--kpress-host-font-body")
+        prose_pos = page_html.find("--kpress-host-font-prose")
+        preload_pos = page_html.find('rel="preload" as="font"')
+        tokens_pos = page_html.find('<link rel="stylesheet" href="')
+        assert 0 < override_pos < prose_pos < preload_pos < tokens_pos, rel
+        assert 'print.css" media="print"' in page_html, rel
+        assert 'print-fonts.css" media="print"' in page_html, rel
+    assert "syntax.css" not in home_html
+    assert "js/theme.js" not in home_html
+    assert 'content="#15171e"' in home_html
+    assert 'name="twitter:creator" content="@ojoshe"' in home_html
+    assert '<script type="speculationrules">' in home_html
+
+    # All preloaded fonts exist and materialized KPress files are world-readable (0644+).
+    for href in re.findall(r'<link rel="preload" as="font"[^>]+href="([^"]+)"', home_html):
+        assert (output / href).is_file(), href
+    for kpress_file in (output / "assets").glob("kpress-*/**/*"):
+        if kpress_file.is_file():
+            assert (kpress_file.stat().st_mode & 0o444) == 0o444, kpress_file
+
+    # sitemap.xml, robots.txt, and 404.html are present and consistent.
+    sitemap = (output / "sitemap.xml").read_text(encoding="utf-8")
+    assert "https://metabrowser.dev/" in sitemap
+    for route in MANUALS.values():
+        assert f"https://metabrowser.dev/{route.removesuffix('index.html')}" in sitemap
+    robots = (output / "robots.txt").read_text(encoding="utf-8")
+    assert "Sitemap: https://metabrowser.dev/sitemap.xml" in robots
+    not_found = (output / "404.html").read_text(encoding="utf-8")
+    assert 'name="robots" content="noindex"' in not_found
+    assert 'content="#15171e"' in not_found
+    assert "html,body{margin:0;padding:0;}" in not_found
+    assert "localStorage.getItem('kpress.theme')" in not_found
+
+    # Every page has a unique, clean meta description without trailing colons.
+    descriptions: list[str] = []
+    for rel in ("index.html", *MANUALS.values()):
+        page_html = (output / rel).read_text(encoding="utf-8")
+        match = re.search(r'<meta name="description" content="([^"]+)">', page_html)
+        assert match is not None, rel
+        desc = match.group(1)
+        assert 40 <= len(desc) <= 180 and not desc.endswith(":"), (rel, desc)
+        descriptions.append(desc)
+    assert len(descriptions) == len(set(descriptions))
+
+    # Docs screenshots declare explicit width/height and decoding="async".
+    interface_html = (output / "docs/interface.html").read_text(encoding="utf-8")
+    assert re.search(
+        r'<img[^>]+screenshot-files[^>]+width="\d+" height="\d+" decoding="async"',
+        interface_html,
+    )
+
+
+def test_retain_previous_keeps_prior_hashed_assets(tmp_path: Path) -> None:
+    output = tmp_path / "site"
+    old_asset = output / build.asset(output, "overview.mp4", b"previous clip")
+    build.build(output, retain_previous=True)
+    assert old_asset.is_file()
+    build.build(output, retain_previous=False)
+    assert not old_asset.exists()
+
+
+def test_media_manifest_and_fetch_media_verification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = fetch_media.load_manifest()
+    source = (build.SITE / "index.md").read_text(encoding="utf-8")
+    _, front, _ = source.split("---\n", 2)
+    expected_keys = {*yaml.safe_load(front)["demos"], "walkthrough"}
+    assert set(manifest.clips) == expected_keys
+
+    # Build a tiny local fixture manifest and verify cache reuse + mismatch rejection.
+    clip_bytes = b"\x00\x00\x00\x18ftypmp42moovmdat-demo"
+    digest = sha256(clip_bytes).hexdigest()
+    asset_name = f"website-overview-{digest[:12]}.mp4"
+    manifest_file = tmp_path / "manifest.json"
+    manifest_file.write_text(
+        json.dumps(
+            {
+                "release_tag": "demos",
+                "base_url": "https://github.com/jlevy/metabrowser/releases/download/demos/",
+                "clips": {
+                    "overview": {
+                        "asset_name": asset_name,
+                        "size_bytes": len(clip_bytes),
+                        "sha256": digest,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / asset_name).write_bytes(clip_bytes)
+    posters = tmp_path / "posters"
+    posters.mkdir()
+    (posters / "overview.webp").write_bytes(b"RIFF\x00\x00\x00\x00WEBP")
+
+    def _forbid_network(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Cached verified clip must not trigger a network download")
+
+    monkeypatch.setattr(fetch_media.urllib.request, "urlopen", _forbid_network)
+    out = fetch_media.stage_media(
+        manifest_file, cache_dir=cache, output_dir=tmp_path / "media", posters_dir=posters
+    )
+    assert (out / "overview.mp4").read_bytes() == clip_bytes
+    assert (out / "overview.webp").is_file()
+
+    # Corrupt download fails verification and leaves no partial file in cache.
+    bad_cache = tmp_path / "bad-cache"
+
+    class _FakeResponse:
+        def __init__(self, payload: bytes) -> None:
+            self._payload = payload
+            self._offset = 0
+
+        def read(self, size: int = -1) -> bytes:
+            if self._offset >= len(self._payload):
+                return b""
+            end = len(self._payload) if size < 0 else self._offset + size
+            chunk = self._payload[self._offset : end]
+            self._offset = end
+            return chunk
+
+        def __enter__(self) -> "_FakeResponse":
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(
+        fetch_media.urllib.request,
+        "urlopen",
+        lambda *_a, **_kw: _FakeResponse(b"X" * len(clip_bytes)),
+    )
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        fetch_media.stage_media(
+            manifest_file,
+            cache_dir=bad_cache,
+            output_dir=tmp_path / "bad-media",
+            posters_dir=posters,
+        )
+    assert not list(bad_cache.iterdir())
+
+
+def test_root_render_blueprint_declares_static_headers_domains_and_zero_secrets() -> None:
+    blueprint = yaml.safe_load((build.ROOT / "render.yaml").read_text(encoding="utf-8"))
+    assert blueprint["previews"]["generation"] == "manual"
+    services = blueprint["services"]
+    assert len(services) == 1
+    service = services[0]
+    assert service["runtime"] == "static"
+    assert service["staticPublishPath"] == "./website/dist"
+    assert service["domains"] == ["metabrowser.dev", "www.metabrowser.dev"]
+    env_keys = {entry["key"] for entry in service["envVars"]}
+    assert env_keys == {"SKIP_INSTALL_DEPS", "UV_PYTHON_DOWNLOADS"}
+    headers = {(h["path"], h["name"]): h["value"] for h in service["headers"]}
+    assert headers[("/*", "Cache-Control")] == "no-cache"
+    assert headers[("/assets/*", "Cache-Control")] == "public, max-age=31536000, immutable"
+    assert headers[("/*", "X-Content-Type-Options")] == "nosniff"
+    assert headers[("/*", "X-Frame-Options")] == "SAMEORIGIN"
+    assert "max-age=31536000" in headers[("/*", "Strict-Transport-Security")]
+    assert headers[("/docs/*.md", "X-Robots-Tag")] == "noindex"
+
+
+def test_render_asset_cache_prunes_stale_assets_and_preserves_recent_ones(
+    tmp_path: Path,
+) -> None:
+    import os
+    import subprocess
+    import time
+
+    cache_home = tmp_path / "xdg-cache"
+    cache_assets = cache_home / "metabrowser-website-assets"
+    cache_assets.mkdir(parents=True)
+    stale = cache_assets / "site-00000000000000000001.css"
+    recent = cache_assets / "site-00000000000000000002.css"
+    stale.write_bytes(b"stale")
+    recent.write_bytes(b"recent")
+    old_mtime = time.time() - 32 * 86400
+    recent_mtime = time.time() - 5 * 86400
+    os.utime(stale, (old_mtime, old_mtime))
+    os.utime(recent, (recent_mtime, recent_mtime))
+
+    out = tmp_path / "dist"
+    env = {
+        **os.environ,
+        "XDG_CACHE_HOME": str(cache_home),
+        "WEBSITE_OUTPUT": str(out),
+        "WEBSITE_MEDIA": "",
+    }
+    subprocess.run(
+        ["bash", str(build.SITE / "render-asset-cache.sh")],
+        cwd=build.ROOT,
+        env=env,
+        check=True,
+    )
+    assert not stale.exists()
+    assert not (out / "assets" / stale.name).exists()
+    assert recent.is_file()
+    assert (out / "assets" / recent.name).is_file()
+    # Preserving mtime keeps untouched recent assets aging toward the 30-day window.
+    assert abs(recent.stat().st_mtime - recent_mtime) < 2.0

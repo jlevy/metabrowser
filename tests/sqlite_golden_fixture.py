@@ -28,7 +28,7 @@ CREATE TRIGGER posts_touch AFTER UPDATE ON posts BEGIN SELECT 1; END;
 INSERT INTO users(name) VALUES ('ada'), ('bob');
 INSERT INTO posts(author, body) VALUES (1, 'hello'), (2, 'hi');
 PRAGMA user_version = 3;
-PRAGMA application_id = 1179865420;
+PRAGMA application_id = 1196444487;
 """
 
 

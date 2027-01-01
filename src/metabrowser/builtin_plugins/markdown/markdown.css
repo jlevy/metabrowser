@@ -30,6 +30,7 @@
 
   /* KPress's narrow drawer keeps its toggle in the trailing gutter so it
      leaves the first words clear at the shared reading edge. */
+  /* standalone:start */
   @container kpress-doc (width < 70rem) {
     .metabrowser-markdown-document > .kpress-doc:has(> .kpress-doc-layout > .kpress-toc) {
       --kpress-doc-gutter: var(--kpress-toc-toggle-clearance);
@@ -172,6 +173,7 @@
       }
     }
   }
+  /* standalone:end */
 }
 
 /* A document whose render the server refused shows its source under one notice saying

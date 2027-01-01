@@ -276,10 +276,9 @@ COPY_ATTEMPTS: Final = 2
 # Copy buffer size.
 _COPY_CHUNK: Final = 1024 * 1024
 
-# application_id values worth naming (the header's bytes 68 to 72, big-endian). From
-# SQLite's `magic.txt`, and fsqlite's own.
+# application_id values worth naming (the header's bytes 68 to 72, big-endian), from
+# SQLite's `magic.txt`.
 APPLICATION_IDS: Final = {
-    0x4653514C: "fsqlite snapshot",
     0x47504B47: "GeoPackage",
     0x4D504258: "MBTiles",
 }

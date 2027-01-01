@@ -32,8 +32,8 @@ For adjacent storage and caching details, see
 ```mermaid
 flowchart TD
     subgraph External["External Read-Only Databases (Never Written by Metabrowser)"]
-        USERDB["User-browsed SQLite 3 files\n(magic header; .sqlite/.sqlite3/.db/.db3/.s3db)\nand fSQLite snapshot stores"]
-        WORKER["Isolated python -I reader pool\nsqlite_readers.py + sqlite_access.py\n(builtin_plugins/sqlite, fsqlite)"]
+        USERDB["User-browsed SQLite 3 files\n(magic header; .sqlite/.sqlite3/.db/.db3/.s3db)"]
+        WORKER["Isolated python -I reader pool\nsqlite_readers.py + sqlite_access.py\n(builtin_plugins/sqlite)"]
         CODEXDB["External ~/.codex stores\n(state_<N>.sqlite, thread_history_<N>.sqlite,\nsqlite/codex.db)"]
         AGENTSRO["In-process read-only opener\nbuiltin_plugins/agents/readers.py\n(open_readonly, PRAGMA query_only = 1)"]
         USERDB --> WORKER
@@ -57,7 +57,6 @@ allowlist entry below.
 | Surface | Role | On-Disk Path | Connection Boundary | Key Checks |
 | --- | --- | --- | --- | --- |
 | User SQLite databases | External read-only | Any file starting with the SQLite 3 magic header (nav-tree extensions `.sqlite`, `.sqlite3`, `.db`, `.db3`, `.s3db` in `builtin_plugins/sqlite/manifest.toml`; working tree or Git blob) | `sqlite_readers.py` and `sqlite_access._connection` (worker module `builtin_plugins/sqlite/reader.py`) | `tests/test_sqlite_access.py`, `tests/test_sqlite_guest_access.py`, `tests/test_sqlite_tables.py` |
-| fSQLite snapshot stores | External read-only | User-selected `fsqlite.json` snapshot database | `sqlite_readers.py` and `sqlite_access._connection` (worker module `builtin_plugins/fsqlite/reader.py`) | `tests/test_fsqlite_store.py`, `tests/test_sqlite_pool_boundary.py` |
 | Codex agent history stores | External read-only | `~/.codex/{state_<N>.sqlite, thread_history_<N>.sqlite, sqlite/codex.db}` | `builtin_plugins/agents/readers.py::open_readonly` (called by `builtin_plugins/agents/codex.py`) | `tests/test_sqlite_pool_boundary.py` |
 | GitHub provider catalog | Internal writable WAL cache | `sources/<slug>/provider/<format-id>/catalog.sqlite3` | `LOCAL_SQLITE_POOL` (`builtin_plugins/github/pull_catalog.py`, `issue_catalog.py`) | `tests/test_local_sqlite_wal.py`, `tests/test_github_pull_list.py`, `tests/test_github_drawn_from_disk.py`, `tests/test_sqlite_pool_boundary.py` |
 | SoftSchema collection cache | Internal writable WAL cache | `plugins/softschema/<sha256>.sqlite` | `LOCAL_SQLITE_POOL` (`builtin_plugins/softschema/indexer.py`) | `tests/test_softschema_sqlite_cache.py`, `tests/test_local_sqlite_wal.py`, `tests/test_sqlite_pool_boundary.py` |
@@ -70,13 +69,12 @@ Two read-only paths currently exist in `src/metabrowser/`:
 
 - **Isolated reader subprocesses (`src/metabrowser/sqlite_readers.py` and
   `src/metabrowser/sqlite_access.py`):** Every user-browsed SQLite database
-  (`builtin_plugins/sqlite/`, registering `builtin_plugins/sqlite/reader.py`) and every
-  fSQLite snapshot store (`builtin_plugins/fsqlite/`, registering
-  `builtin_plugins/fsqlite/reader.py`) runs in a bounded pool of fresh `python -I`
-  subprocesses (`READER_POOL_SIZE`, `READER_QUEUE_MAX`, `READER_ADDRESS_SPACE_BYTES`,
-  `READER_KILL_GRACE_SECONDS`, `SQLITE_REQUEST_DEADLINE_SECONDS` in `sqlite_readers.py`;
-  `HEAP_LIMIT_BYTES`, `READ_OPCODE_BUDGET`, `VALUE_MAX_BYTES`, `READER_MINIMUM_LIBRARY`
-  in `sqlite_access.py`). Running outside the server process is required because POSIX
+  (`builtin_plugins/sqlite/`, registering `builtin_plugins/sqlite/reader.py`) runs in a
+  bounded pool of fresh `python -I` subprocesses (`READER_POOL_SIZE`,
+  `READER_QUEUE_MAX`, `READER_ADDRESS_SPACE_BYTES`, `READER_KILL_GRACE_SECONDS`,
+  `SQLITE_REQUEST_DEADLINE_SECONDS` in `sqlite_readers.py`; `HEAP_LIMIT_BYTES`,
+  `READ_OPCODE_BUDGET`, `VALUE_MAX_BYTES`, `READER_MINIMUM_LIBRARY` in
+  `sqlite_access.py`). Running outside the server process is required because POSIX
   `fcntl` byte-range locks belong to a `(process, inode)` pair: any unrelated
   `open()`/`close()` the server makes for magic sniffing, inventory stats, or hashing
   would drop SQLite’s locks if the connection lived in the server.

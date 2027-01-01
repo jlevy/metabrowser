@@ -2,6 +2,8 @@
   "$schema": "https://biomejs.dev/schemas/2.5.2/schema.json",
   "files": {
     "includes": [
+      "website/*.js",
+      "website/*.css",
       "apps/macos/webkit-gate/**",
       "src/metabrowser/static/**",
       "src/metabrowser/builtin_plugins/**",

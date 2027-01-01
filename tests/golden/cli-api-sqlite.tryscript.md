@@ -66,8 +66,8 @@ status: 200
     "page_count": 4,
     "encoding": "UTF-8",
     "user_version": 3,
-    "application_id": 1179865420,
-    "application_name": "fsqlite snapshot",
+    "application_id": 1196444487,
+    "application_name": "GeoPackage",
     "freelist_count": 0,
     "objects": {
       "index": 1,
