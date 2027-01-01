@@ -69,11 +69,23 @@ files into `website/posters/`.
 
 ## Publish
 
-Use [the Render Blueprint](render.yaml) with the repository root as build context.
+Use the root [Render Blueprint](../render.yaml) with the repository root as build
+context. It configures a static Render site with zero secrets, fetches the reviewed MP4
+clips from [media-manifest.json](media-manifest.json) via
+[fetch_media.py](fetch_media.py) (verifying byte sizes and SHA-256 digests against the
+public `demos` GitHub release), and runs [render-asset-cache.sh](render-asset-cache.sh)
+so previously published hashed assets stay live across deploys.
+
 Publish only `website/dist/`: HTML revalidates (`Cache-Control: no-cache`) and
 content-hashed files under `/assets/*` carry long-lived `immutable` caching.
-See the [site plan](../docs/project/specs/active/plan-2026-12-30-metabrowser-website.md)
-for media staging and domain cutover checks.
+Validate `render.yaml` offline with `render blueprints validate render.yaml`. Never
+commit Render API keys, service/workspace IDs, deploy hooks, or live `.onrender.com`
+hostnames to this public repository (`devtools/public_hygiene.py` rejects them in CI).
+
+See the
+[Render deployment plan](../docs/project/specs/active/plan-2026-12-31-metabrowser-website-render-deploy.md)
+and [site plan](../docs/project/specs/active/plan-2026-12-30-metabrowser-website.md) for
+media publication, Render Blueprint provisioning, and DNS cutover checks.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

@@ -69,6 +69,19 @@ BANNED_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     ("private pull-request reference", re.compile(r"\bPR[- ]?#?\d+\b", re.IGNORECASE)),
     ("private home path", re.compile(r"/(?:Users|home)/[^/\s]+(?=/|\s|$)")),
+    ("Render API key", re.compile(r"\brnd_[A-Za-z0-9]{16,}\b")),
+    (
+        "Render internal resource ID",
+        re.compile(r"\b(?:srv|tea|usr|dep|sync|crn|dpg|red|evg)-[a-z0-9]{16,}\b"),
+    ),
+    (
+        "Render deploy hook URL",
+        re.compile(r"api\.render\.com/deploy/", re.IGNORECASE),
+    ),
+    (
+        "hardcoded Render service URL",
+        re.compile(r"https?://(?!<)[a-z0-9][a-z0-9.-]*\.onrender\.com\b", re.IGNORECASE),
+    ),
     (
         "dangling legacy documentation name",
         re.compile(

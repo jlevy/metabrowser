@@ -166,8 +166,8 @@ static Metabrowser document-browser shell (`.mb-doc-shell`):
   [website/build.py](../../../../website/build.py) stages builds atomically in a
   temporary directory, hashes every file in `assets/` (resolving child font URLs before
   parent stylesheets), materializes KPress assets under one content stamp, and passes
-  [website/render.yaml](../../../../website/render.yaml) cache rules (`no-cache` for
-  HTML, `immutable` for `/assets/*`).
+  [render.yaml](../../../../render.yaml) cache rules (`no-cache` for HTML, `immutable`
+  for `/assets/*`).
 
 ## Video & Feature Excerpt Organization
 

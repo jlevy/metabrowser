@@ -119,6 +119,27 @@ def test_installed_manuals_keep_documentation_hygiene_rules() -> None:
     ]
 
 
+def test_render_credentials_and_internal_ids_are_rejected() -> None:
+    key = "rnd_" + "A1b2C3d4E5f6G7h8I9j0"
+    svc = "srv-" + "c1234567890abcdef123"
+    hook = "https://api.render." + "com/deploy/srv-abc?key=secret"
+    live_url = "https://my-private-svc." + "onrender.com/"
+
+    assert find_hygiene_findings("render.yaml", key) == ["render.yaml:1: Render API key"]
+    assert find_hygiene_findings("website/README.md", svc) == [
+        "website/README.md:1: Render internal resource ID"
+    ]
+    assert find_hygiene_findings("website/README.md", hook) == [
+        "website/README.md:1: Render deploy hook URL"
+    ]
+    assert find_hygiene_findings("website/README.md", live_url) == [
+        "website/README.md:1: hardcoded Render service URL"
+    ]
+    # Generic documentation placeholders remain allowed.
+    assert find_hygiene_findings("website/README.md", "render deploys list srv-xxx") == []
+    assert find_hygiene_findings("website/README.md", "https://<service>.onrender.com") == []
+
+
 def test_public_hygiene_marker_fixtures_are_explicitly_excluded() -> None:
     assert (
         find_hygiene_findings("tests/test_public_hygiene.py", "Phase 5 wires this behavior.") == []

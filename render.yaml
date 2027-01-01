@@ -1,0 +1,62 @@
+# Sanitized Render Static Site Blueprint for metabrowser.dev.
+# Contains only public declarative static-build configuration and HTTP headers:
+# zero secrets, zero API keys, zero service/workspace IDs, and zero deploy hooks.
+
+previews:
+  generation: manual
+
+services:
+  - type: web
+    name: metabrowser-website
+    runtime: static
+    buildCommand: >-
+      unset UV_NO_MANAGED_PYTHON &&
+      python3 -m pip install --no-input uv==0.13.10 &&
+      uv --config-file uv.toml sync --frozen --no-dev &&
+      uv --config-file uv.toml run --frozen --no-sync python -m website.fetch_media &&
+      bash website/render-asset-cache.sh
+    staticPublishPath: ./website/dist
+    domains:
+      - metabrowser.dev
+      - www.metabrowser.dev
+    buildFilter:
+      paths:
+        - render.yaml
+        - website/**
+        - README.md
+        - docs/**
+        - images/metabrowser-icon.png
+        - src/metabrowser/**
+        - pyproject.toml
+        - uv.lock
+        - uv.toml
+    envVars:
+      - key: SKIP_INSTALL_DEPS
+        value: "true"
+      - key: UV_PYTHON_DOWNLOADS
+        value: automatic
+    headers:
+      - path: /*
+        name: Cache-Control
+        value: no-cache
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Strict-Transport-Security
+        value: max-age=31536000; includeSubDomains
+      - path: /*
+        name: X-Frame-Options
+        value: SAMEORIGIN
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable
+      - path: /*.md
+        name: X-Robots-Tag
+        value: noindex
+      - path: /docs/*.md
+        name: X-Robots-Tag
+        value: noindex

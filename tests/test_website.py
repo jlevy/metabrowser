@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from metabrowser.kpress_adapter import render_kpress_view
-from website import build, film
+from website import build, fetch_media, film
 from website.manuals import MANUALS
 
 
@@ -486,3 +486,116 @@ def test_performance_seo_and_metadata_invariants(tmp_path: Path) -> None:
         r'<img[^>]+screenshot-files[^>]+width="\d+" height="\d+" decoding="async"',
         interface_html,
     )
+
+
+def test_retain_previous_keeps_prior_hashed_assets(tmp_path: Path) -> None:
+    output = tmp_path / "site"
+    old_asset = output / build.asset(output, "overview.mp4", b"previous clip")
+    build.build(output, retain_previous=True)
+    assert old_asset.is_file()
+    build.build(output, retain_previous=False)
+    assert not old_asset.exists()
+
+
+def test_media_manifest_and_fetch_media_verification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = fetch_media.load_manifest()
+    source = (build.SITE / "index.md").read_text(encoding="utf-8")
+    _, front, _ = source.split("---\n", 2)
+    expected_keys = {*yaml.safe_load(front)["demos"], "walkthrough"}
+    assert set(manifest.clips) == expected_keys
+
+    # Build a tiny local fixture manifest and verify cache reuse + mismatch rejection.
+    clip_bytes = b"\x00\x00\x00\x18ftypmp42moovmdat-demo"
+    digest = sha256(clip_bytes).hexdigest()
+    asset_name = f"website-overview-{digest[:12]}.mp4"
+    manifest_file = tmp_path / "manifest.json"
+    manifest_file.write_text(
+        json.dumps(
+            {
+                "release_tag": "demos",
+                "base_url": "https://github.com/jlevy/metabrowser/releases/download/demos/",
+                "clips": {
+                    "overview": {
+                        "asset_name": asset_name,
+                        "size_bytes": len(clip_bytes),
+                        "sha256": digest,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / asset_name).write_bytes(clip_bytes)
+    posters = tmp_path / "posters"
+    posters.mkdir()
+    (posters / "overview.webp").write_bytes(b"RIFF\x00\x00\x00\x00WEBP")
+
+    def _forbid_network(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("Cached verified clip must not trigger a network download")
+
+    monkeypatch.setattr(fetch_media.urllib.request, "urlopen", _forbid_network)
+    out = fetch_media.stage_media(
+        manifest_file, cache_dir=cache, output_dir=tmp_path / "media", posters_dir=posters
+    )
+    assert (out / "overview.mp4").read_bytes() == clip_bytes
+    assert (out / "overview.webp").is_file()
+
+    # Corrupt download fails verification and leaves no partial file in cache.
+    bad_cache = tmp_path / "bad-cache"
+
+    class _FakeResponse:
+        def __init__(self, payload: bytes) -> None:
+            self._payload = payload
+            self._offset = 0
+
+        def read(self, size: int = -1) -> bytes:
+            if self._offset >= len(self._payload):
+                return b""
+            end = len(self._payload) if size < 0 else self._offset + size
+            chunk = self._payload[self._offset : end]
+            self._offset = end
+            return chunk
+
+        def __enter__(self) -> "_FakeResponse":
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(
+        fetch_media.urllib.request,
+        "urlopen",
+        lambda *_a, **_kw: _FakeResponse(b"X" * len(clip_bytes)),
+    )
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        fetch_media.stage_media(
+            manifest_file,
+            cache_dir=bad_cache,
+            output_dir=tmp_path / "bad-media",
+            posters_dir=posters,
+        )
+    assert not list(bad_cache.iterdir())
+
+
+def test_root_render_blueprint_declares_static_headers_domains_and_zero_secrets() -> None:
+    blueprint = yaml.safe_load((build.ROOT / "render.yaml").read_text(encoding="utf-8"))
+    assert blueprint["previews"]["generation"] == "manual"
+    services = blueprint["services"]
+    assert len(services) == 1
+    service = services[0]
+    assert service["runtime"] == "static"
+    assert service["staticPublishPath"] == "./website/dist"
+    assert service["domains"] == ["metabrowser.dev", "www.metabrowser.dev"]
+    env_keys = {entry["key"] for entry in service["envVars"]}
+    assert env_keys == {"SKIP_INSTALL_DEPS", "UV_PYTHON_DOWNLOADS"}
+    headers = {(h["path"], h["name"]): h["value"] for h in service["headers"]}
+    assert headers[("/*", "Cache-Control")] == "no-cache"
+    assert headers[("/assets/*", "Cache-Control")] == "public, max-age=31536000, immutable"
+    assert headers[("/*", "X-Content-Type-Options")] == "nosniff"
+    assert headers[("/*", "X-Frame-Options")] == "SAMEORIGIN"
+    assert "max-age=31536000" in headers[("/*", "Strict-Transport-Security")]
+    assert headers[("/docs/*.md", "X-Robots-Tag")] == "noindex"
