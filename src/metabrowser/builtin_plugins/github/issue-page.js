@@ -1723,7 +1723,7 @@ export function mountIssuePage(container, ctx, mb) {
 
   const eyebrow = detailEyebrow({ entity: "issue", mb, signal });
   const counterpartCorner = h("span", { class: "view-header-end", "data-counterpart": "" });
-  const titleActions = h("span", { class: "github-pull-title-actions" }, [counterpartCorner]);
+  const titleActions = h("div", { class: "github-pull-title-actions" }, [counterpartCorner]);
   // One title-row wrapper for the page's lifetime so header repaints update children in place
   // without detaching `counterpartCorner` (dropping focus or closing its menu), matching `pull-page.js`.
   const titleRow = h("div", { class: "github-pull-title-row" });

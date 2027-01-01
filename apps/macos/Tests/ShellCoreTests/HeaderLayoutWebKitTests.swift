@@ -100,7 +100,7 @@ import WebKit
     /// Verifies WebKit CSS layout geometry against static 5-tier header markup (JS DOM row ordering
     /// is verified by Layer 2's browserless, Chrome, and tryscript golden tests): a two-line
     /// PR/Issue/Stack title never overflows `.github-pull-title-row` onto `.github-pull-meta`,
-    /// `.view-header-end` aligns on line 2 beside `#number` (mb-1x71), `.github-pull-title-held`
+    /// `.github-pull-title-actions` floats at the upper right beside `#number` (mb-1x71, mb-892r), `.github-pull-title-held`
     /// packs a 1-line title at the top of its 2-line hold box, Tier 3 `.github-pull-labels` aligns
     /// `[ Open ]`, `[ Ready to merge ]`, and `.github-pull-label` at the 20 px badge height while
     /// `.github-pull-label-compact` stays 16 px (mb-fj2i), and Tier 4 `.github-pull-branches`
@@ -111,7 +111,7 @@ import WebKit
         <div class="preview-pane" style="width:760px;">
           <header class="github-pull-header page-header page-reading-column" id="hdr-two">
             <div class="github-pull-title-row">
-              <span class="github-pull-title-actions">
+              <div class="github-pull-title-actions">
                 <div class="github-pull-stacks" id="hdr-two-stacks">
                   <details class="github-pull-stack-disclosure" open>
                     <summary class="btn github-pull-stack-trigger" id="hdr-two-stack-trigger">
@@ -131,7 +131,7 @@ import WebKit
                     </span>
                   </span>
                 </span>
-              </span>
+              </div>
               <h1 class="page-heading github-pull-title github-pull-title-with-state">
                 <span class="github-pull-state-icon" data-state="open">\(svg)</span>
                 <span class="github-pull-number">#1287</span>
@@ -165,7 +165,7 @@ import WebKit
           </header>
           <header class="github-pull-header github-pull-title-held page-header page-reading-column" id="hdr-held" style="margin-top:24px;">
             <div class="github-pull-title-row">
-              <span class="github-pull-title-actions">
+              <div class="github-pull-title-actions">
                 <div class="github-pull-stacks" hidden></div>
                 <span class="view-header-end">
                   <span class="counterpart">
@@ -174,7 +174,7 @@ import WebKit
                     </span>
                   </span>
                 </span>
-              </span>
+              </div>
               <h1 class="page-heading github-pull-title github-pull-title-with-state">
                 <span class="github-pull-state-icon" data-state="open">\(svg)</span>
                 <span class="github-pull-number">#42</span>

@@ -2536,7 +2536,7 @@ export function mountStackPage(container, ctx, mb) {
   // View on GitHub, beside the number: the SDK's control, which asks the server where this
   // page's address goes (`/api/counterpart`), the stack's own page.
   const counterpartSlot = h("span", { class: "view-header-end", "data-counterpart": "" });
-  const titleActions = h("span", { class: "github-pull-title-actions" }, [counterpartSlot]);
+  const titleActions = h("div", { class: "github-pull-title-actions" }, [counterpartSlot]);
   const titleRow = h("div", { class: "github-pull-title-row" }, [titleActions, title]);
   // The members, top first, each the stack menu's member row, so the stack reads here as
   // it does under a pull request's stack button. They sit on the page's ground with no card,

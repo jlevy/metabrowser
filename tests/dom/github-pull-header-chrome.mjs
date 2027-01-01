@@ -1901,7 +1901,7 @@ const ISSUE_WRAP = `async () => {
     const cp = document.createElement("span");
     cp.className = "view-header-end";
     cp.setAttribute("data-counterpart", "");
-    const actions = document.createElement("span");
+    const actions = document.createElement("div");
     actions.className = "github-pull-title-actions";
     actions.append(cp);
     const { heading, titleText } = titleHeading(issueStateIcon("open", { named: false }), mb.titleNodes(longTitle), 12345);

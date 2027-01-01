@@ -79,8 +79,10 @@ ${SDK.map((name) => `<script src="/static/${name}"></script>`).join("\n")}
   <div id="preview-pane" class="preview-pane" style="overflow-x: hidden; padding: 16px;">
     <div class="stage" id="pr-stage">
       <div class="github-pull-title-row">
+        <div class="github-pull-title-actions">
+          <span class="view-header-end" id="pr-slot" data-counterpart></span>
+        </div>
         <h1 class="github-pull-title page-heading">Pull request #104</h1>
-        <span class="view-header-end" id="pr-slot" data-counterpart></span>
       </div>
     </div>
     <div class="stage" id="commit-stage">
@@ -97,8 +99,10 @@ ${SDK.map((name) => `<script src="/static/${name}"></script>`).join("\n")}
     </div>
     <div class="stage" id="unbroken-stage">
       <div class="github-pull-title-row">
+        <div class="github-pull-title-actions">
+          <span class="view-header-end" id="unbroken-slot" data-counterpart></span>
+        </div>
         <h1 class="github-pull-title page-heading">Unbroken token fallback</h1>
-        <span class="view-header-end" id="unbroken-slot" data-counterpart></span>
       </div>
     </div>
     <div class="stage" id="ref-stage"></div>
@@ -183,19 +187,15 @@ async function main() {
         const mb = window.metabrowser;
         const fmt = window.MetabrowserFormatters;
 
-        const mountCounterpart = (slotId, url) => {
+        const mountAndMeasureCounterpart = (slotId, url) => {
           const slot = document.getElementById(slotId);
           const btn = mb.counterpartButton({ provider: "github", label: "View on GitHub", url });
           slot.replaceChildren(btn);
+          const trigger = btn.querySelector(".counterpart-more");
+          trigger.click();
           const menu = btn.querySelector(".counterpart-menu");
-          menu.hidden = false;
-          return { menu, urlEl: menu.querySelector(".menu-link-url") };
+          return measure(menu, menu.querySelector(".menu-link-url"), url);
         };
-
-        const pr = mountCounterpart("pr-slot", cases.prUrl);
-        const commit = mountCounterpart("commit-slot", cases.commitUrl);
-        const file = mountCounterpart("file-slot", cases.fileUrl);
-        const unbroken = mountCounterpart("unbroken-slot", cases.unbrokenUrl);
 
         // Mount real .git-ref-menu via mb.refChip(name, { menu: "inline", ... }) + click.
         const refStage = document.getElementById("ref-stage");
@@ -270,10 +270,10 @@ async function main() {
         };
 
         return {
-          pr: measure(pr.menu, pr.urlEl, cases.prUrl),
-          commit: measure(commit.menu, commit.urlEl, cases.commitUrl),
-          file: measure(file.menu, file.urlEl, cases.fileUrl),
-          unbroken: measure(unbroken.menu, unbroken.urlEl, cases.unbrokenUrl),
+          pr: mountAndMeasureCounterpart("pr-slot", cases.prUrl),
+          commit: mountAndMeasureCounterpart("commit-slot", cases.commitUrl),
+          file: mountAndMeasureCounterpart("file-slot", cases.fileUrl),
+          unbroken: mountAndMeasureCounterpart("unbroken-slot", cases.unbrokenUrl),
           unbrokenBranch: measure(rootMenu, unbrokenBranchEl, cases.unbrokenBranch),
           refUrl: refMenu && refUrlEl ? measure(refMenu, refUrlEl, cases.refUrl) : null,
           refName: refMenu && refNameEl ? measure(refMenu, refNameEl, cases.refName) : null,

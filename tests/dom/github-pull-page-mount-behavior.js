@@ -3073,22 +3073,12 @@ async function headerShape(page) {
     ]),
     JSON.stringify(shapes, null, 2),
   );
-  // A title cut short at two lines carries the whole of it in its tooltip, and only then.
+  // Titles wrap naturally at full width below the floated actions (mb-892r) without clamping,
+  // so no truncation pointerenter tooltip is attached.
   const { container, handle } = await mountOn(page, variants["three labels"], "", age);
   const title = container.querySelector(".github-pull-title");
-  const text = title.querySelector(".github-pull-title-text");
-  text.scrollHeight = 60;
-  text.clientHeight = 40;
-  title.events.get("pointerenter")();
-  assert.equal(title.dataset.tipText, "Count to two in the app #7");
-  text.scrollHeight = 40;
-  title.events.get("pointerenter")();
-  assert.equal(title.dataset.tipText, undefined);
-  // Two lines that fit overhang their box by a descender's pixels, and are not cut short.
-  text.scrollHeight = 62;
-  text.clientHeight = 60;
-  title.events.get("pointerenter")();
-  assert.equal(title.dataset.tipText, undefined, "a whole two-line title has no tooltip");
+  assert.equal(title.events.get("pointerenter"), undefined);
+  assert.equal(container.querySelector(".github-pull-title-actions")?.tagName, "DIV");
   handle.dispose();
 }
 

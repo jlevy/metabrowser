@@ -416,8 +416,6 @@ export const TABS = Object.freeze([
   "files",
   "checks",
 ]);
-/** How far a title may overhang its two-line box and still be whole: its descenders. */
-const TITLE_OVERHANG_PX = 4;
 /**
  * Each tab's label and key, in `TABS` order. Conversation, the default, keeps its C, and
  * Docs its D. Guided Review takes the R of gui-ded P-*r*, a review's letter, since Docs holds
@@ -7610,7 +7608,7 @@ export function mountPullPage(container, ctx, mb) {
   // number (github/styles.css). Each tab, and each changed file the Files tab is at, has its own
   // counterpart, so the button follows the page's address: the SDK asks once per address.
   const counterpartSlot = h("span", { class: "view-header-end", "data-counterpart": "" });
-  const titleActions = h("span", { class: "github-pull-title-actions" }, [
+  const titleActions = h("div", { class: "github-pull-title-actions" }, [
     stackColumn,
     counterpartSlot,
   ]);
@@ -7670,17 +7668,7 @@ export function mountPullPage(container, ctx, mb) {
       const repeatsOpened = !repeatsClosed && age(pull.created).textContent === updated;
       const also = { label: "updated", iso: pull.updated };
       const title = headerPart("title", [pull.state, pull.title, pull.number], () => {
-        const { heading, titleText } = pullTitle(pull.state, pull.title, pull.number);
-        // Two lines at most: a title cut short there carries the whole of it in its
-        // tooltip. Cut short is a line or more hidden; a title of two lines that fit
-        // overhangs its box by a pixel or two of descender (62 against 60 px, Chrome 152).
-        heading.addEventListener("pointerenter", () => {
-          if (titleText.scrollHeight - titleText.clientHeight > TITLE_OVERHANG_PX) {
-            heading.dataset.tipText = `${pull.title} #${pull.number}`;
-          } else {
-            delete heading.dataset.tipText;
-          }
-        });
+        const { heading } = pullTitle(pull.state, pull.title, pull.number);
         return heading;
       });
       if (changes.has("title")) {
