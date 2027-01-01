@@ -15,6 +15,7 @@ import json
 import os
 import re
 import ssl
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -219,10 +220,11 @@ def _parse_version(raw: str | None) -> _ParsedVersion | None:
 
 
 def _release_label(raw: str) -> str:
-    """Return a clean release string without local commit metadata when possible."""
-    parsed = _parse_version(raw)
+    """Return a clean release string without local build metadata or dev suffixes."""
+    cleaned = raw.strip().split("+", 1)[0]
+    parsed = _parse_version(cleaned)
     if parsed is None:
-        return raw.strip()
+        return cleaned
     return parsed.base_version if parsed.is_devrelease else parsed.raw
 
 
@@ -244,11 +246,9 @@ def _latest_pypi_version(payload: dict[str, Any]) -> str | None:
             parsed = _parse_version(str(ver_str))
             if parsed is None or parsed.is_prerelease or parsed.is_devrelease:
                 continue
-            if (
-                isinstance(files, list)
-                and files
-                and all(isinstance(item, dict) and item.get("yanked") is True for item in files)
-            ):
+            if not isinstance(files, list) or not files:
+                continue
+            if all(isinstance(item, dict) and item.get("yanked") is True for item in files):
                 continue
             stable.append(parsed)
     if stable:
@@ -258,7 +258,7 @@ def _latest_pypi_version(payload: dict[str, Any]) -> str | None:
         raw = info.get("version")
         if isinstance(raw, str):
             parsed = _parse_version(raw)
-            if parsed is not None:
+            if parsed is not None and not parsed.is_prerelease and not parsed.is_devrelease:
                 return parsed.raw
     return None
 
@@ -348,24 +348,42 @@ def _read_cache(path: Path | None, *, now_epoch: float, ttl_s: float) -> RemoteR
     age = now_epoch - float(checked_epoch)
     if age < 0 or age > ttl_s:
         return None
-    latest_cli = raw.get("latest_cli")
-    latest_app = raw.get("latest_app")
-    if not isinstance(latest_cli, str) and not isinstance(latest_app, str):
+    raw_cli = raw.get("latest_cli")
+    latest_cli = (
+        raw_cli.strip()
+        if isinstance(raw_cli, str) and _parse_version(raw_cli) is not None
+        else None
+    )
+    raw_app = raw.get("latest_app")
+    latest_app = (
+        raw_app.strip()
+        if isinstance(raw_app, str) and _parse_version(raw_app) is not None
+        else None
+    )
+    if latest_cli is None and latest_app is None:
         return None
+    raw_min_cli = raw.get("latest_app_minimum_cli")
+    latest_app_min_cli = (
+        raw_min_cli.strip()
+        if isinstance(raw_min_cli, str) and _parse_version(raw_min_cli) is not None
+        else None
+    )
+    raw_download = raw.get("app_download_url")
+    download_url = (
+        raw_download
+        if isinstance(raw_download, str) and raw_download.startswith("https://")
+        else None
+    )
+    raw_release = raw.get("app_release_url")
+    release_url = (
+        raw_release if isinstance(raw_release, str) and raw_release.startswith("https://") else None
+    )
     return RemoteReleaseInfo(
-        latest_cli=latest_cli if isinstance(latest_cli, str) else None,
-        latest_app=latest_app if isinstance(latest_app, str) else None,
-        latest_app_minimum_cli=(
-            raw["latest_app_minimum_cli"]
-            if isinstance(raw.get("latest_app_minimum_cli"), str)
-            else None
-        ),
-        app_download_url=(
-            raw["app_download_url"] if isinstance(raw.get("app_download_url"), str) else None
-        ),
-        app_release_url=(
-            raw["app_release_url"] if isinstance(raw.get("app_release_url"), str) else None
-        ),
+        latest_cli=latest_cli,
+        latest_app=latest_app,
+        latest_app_minimum_cli=latest_app_min_cli,
+        app_download_url=download_url,
+        app_release_url=release_url,
         website_url=(
             raw["website_url"]
             if isinstance(raw.get("website_url"), str) and raw["website_url"].startswith("https://")
@@ -397,15 +415,27 @@ def _write_cache(path: Path | None, info: RemoteReleaseInfo, *, now_epoch: float
         "website_url": info.website_url,
         "docs_url": info.docs_url,
     }
+    tmp_path: Path | None = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=".update-check-",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            tmp_path = Path(fh.name)
+            fh.write(json.dumps(payload, indent=2) + "\n")
         with contextlib.suppress(OSError):
-            tmp.chmod(0o600)
-        tmp.replace(path)
+            tmp_path.chmod(0o600)
+        os.replace(tmp_path, path)
+        tmp_path = None
     except OSError:
-        pass
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
 
 
 def discover_installed_app() -> tuple[str | None, str | None]:
@@ -577,9 +607,15 @@ def check_updates(
     if app_update_available:
         target_app = remote.latest_app
         if app_behind_cli_minimum:
+            usable_target = (
+                target_app
+                if target_app is not None
+                and meets_release(target_app, MINIMUM_MACOS_APP_VERSION) is True
+                else None
+            )
             title = (
-                f"Update Metabrowser to {target_app}"
-                if target_app
+                f"Update Metabrowser to {usable_target}"
+                if usable_target
                 else f"Update Metabrowser to {MINIMUM_MACOS_APP_VERSION} or later"
             )
             summary = (

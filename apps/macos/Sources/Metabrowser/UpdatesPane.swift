@@ -12,6 +12,17 @@ import SwiftUI
     private var task: Task<Void, Never>?
     private var generation = 0
 
+    /// Cancels any in-flight check and clears stale update status (for example, when the
+    /// active `metab` runtime is upgraded, switched, or lost).
+    func invalidate() {
+        generation += 1
+        task?.cancel()
+        task = nil
+        isChecking = false
+        report = nil
+        errorMessage = nil
+    }
+
     func check(
         app: AppIdentity,
         setup: RuntimeSetup?,
@@ -51,7 +62,10 @@ import SwiftUI
                 switch UpdateCheck.answer(result) {
                 case .report(let decoded):
                     resolvedReport = decoded
-                case .unreadable(let reason):
+                case .unreadable(let reason, let diagnostic):
+                    if let diagnostic {
+                        AppLog.app.error("metab updates failed: \(diagnostic, privacy: .public)")
+                    }
                     resolvedError = reason
                     let manifest = offline ? nil : await fetchManifest(inherited)
                     guard !Task.isCancelled, self.generation == current else { return }
@@ -87,7 +101,7 @@ import SwiftUI
 struct UpdatesActions {
     var checkAgain: () -> Void
     var openWebsite: (URL) -> Void
-    var openCLISetup: () -> Void
+    var openCLISetup: () -> Void = {}
 }
 
 /// Settings > Updates: shows native app and `metab` CLI versions, prioritized update cards
@@ -223,9 +237,14 @@ struct UpdatesView: View {
         if model.isChecking && report == nil {
             Text("Checking…").font(SettingsTypography.body).foregroundStyle(.secondary)
         } else if let report {
-            if report.hasAppUpdate {
+            if report.app.behindCLIMinimum {
+                statusBadge("Update required", symbol: "exclamationmark.triangle.fill", color: .orange)
+            } else if report.hasAppUpdate {
                 statusBadge("Update available", symbol: "arrow.down.circle.fill", color: .orange)
-            } else if report.remoteStatus == "ok" || report.remoteStatus == "cached" {
+            } else if report.remoteStatus == "ok"
+                || report.remoteStatus == "cached"
+                || (report.remoteStatus == "partial" && report.app.latest != nil)
+            {
                 statusBadge("Up to date", symbol: "checkmark.circle.fill", color: .green)
             } else if report.remoteStatus == "offline" {
                 statusBadge("Offline", symbol: "info.circle", color: .secondary)
@@ -243,7 +262,10 @@ struct UpdatesView: View {
                 statusBadge("Update required", symbol: "exclamationmark.triangle.fill", color: .orange)
             } else if report.cli.updateAvailable {
                 statusBadge("Update available", symbol: "arrow.down.circle.fill", color: .orange)
-            } else if report.remoteStatus == "ok" || report.remoteStatus == "cached" {
+            } else if report.remoteStatus == "ok"
+                || report.remoteStatus == "cached"
+                || (report.remoteStatus == "partial" && report.cli.latest != nil)
+            {
                 statusBadge("Up to date", symbol: "checkmark.circle.fill", color: .green)
             } else {
                 statusBadge("Compatible", symbol: "checkmark.circle.fill", color: .green)

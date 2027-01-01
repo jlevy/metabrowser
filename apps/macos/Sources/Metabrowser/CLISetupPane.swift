@@ -67,18 +67,31 @@ struct CLISetupView: View {
                         isSearching: model.isSearching, isChoosing: model.isChoosing,
                         isPreparingGuide: model.isPreparingGuide))
                 }
-                if let notice = model.notice {
+                if model.notice != nil || model.differingOpenFoldersCount > 0 {
                     VStack(alignment: .leading, spacing: 8) {
-                        Label {
-                            Text(notice).font(SettingsTypography.body)
-                        } icon: {
-                            if model.noticeIsWarning {
-                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                            } else {
+                        if let notice = model.notice {
+                            Label {
+                                Text(notice).font(SettingsTypography.body)
+                            } icon: {
+                                if model.noticeIsWarning {
+                                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                                } else {
+                                    Image(systemName: "info.circle").foregroundStyle(.secondary)
+                                }
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                        } else if model.differingOpenFoldersCount > 0 {
+                            let count = model.differingOpenFoldersCount
+                            let summary = count == 1
+                                ? "1 open folder is still running a previous version of metab."
+                                : "\(count) open folders are still running a previous version of metab."
+                            Label {
+                                Text(summary).font(SettingsTypography.body)
+                            } icon: {
                                 Image(systemName: "info.circle").foregroundStyle(.secondary)
                             }
+                            .fixedSize(horizontal: false, vertical: true)
                         }
-                        .fixedSize(horizontal: false, vertical: true)
                         if model.differingOpenFoldersCount > 0 {
                             NativePushButton(
                                 title: model.differingOpenFoldersCount == 1

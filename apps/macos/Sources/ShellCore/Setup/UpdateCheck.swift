@@ -307,7 +307,9 @@ public nonisolated struct UpdateReport: Decodable, Equatable, Sendable {
 public nonisolated enum UpdateCheck {
     public enum Answer: Equatable, Sendable {
         case report(UpdateReport)
-        case unreadable(reason: String)
+        /// Reader-facing `reason` never includes raw OS/JSON parser details; `diagnostic`
+        /// carries technical detail for `AppLog`.
+        case unreadable(reason: String, diagnostic: String? = nil)
     }
 
     public static let timeout: Duration = .seconds(15)
@@ -341,19 +343,29 @@ public nonisolated enum UpdateCheck {
 
     public static func answer(_ result: CommandResult) -> Answer {
         if let launchError = result.launchError {
-            return .unreadable(reason: "Could not run metab updates: \(launchError)")
+            return .unreadable(
+                reason: "Could not run metab updates. Check CLI Setup or try again.",
+                diagnostic: launchError)
         }
         if result.timedOut {
-            return .unreadable(reason: "Update check timed out.")
+            return .unreadable(
+                reason: "The update check timed out. Try again or check CLI Setup.",
+                diagnostic: "timed out")
         }
         switch JSONAnswer.object(in: result.output) {
         case .success(let data):
-            guard let report = try? JSONDecoder().decode(UpdateReport.self, from: data) else {
-                return .unreadable(reason: "This version of Metabrowser could not read the update report from metab.")
+            do {
+                let report = try JSONDecoder().decode(UpdateReport.self, from: data)
+                return .report(report)
+            } catch {
+                return .unreadable(
+                    reason: "This version of Metabrowser could not read the update report from metab.",
+                    diagnostic: String(describing: error))
             }
-            return .report(report)
         case .failure(let problem):
-            return .unreadable(reason: "Could not read update check output: \(problem.description).")
+            return .unreadable(
+                reason: "Could not read the update check output from metab.",
+                diagnostic: problem.description)
         }
     }
 

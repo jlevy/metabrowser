@@ -45,7 +45,7 @@ public nonisolated struct SetupGuide: Equatable, Sendable {
     /// Tailored heading for Settings > CLI Setup based on what automatic discovery found.
     public var heading: String {
         switch situation {
-        case .missing:
+        case .missing, .welcome:
             "Install the metab CLI"
         case .outdated:
             "Update metab to \(MetabRequirement.minimum) or later"
@@ -59,7 +59,7 @@ public nonisolated struct SetupGuide: Equatable, Sendable {
     /// Situation-specific lead paragraph replacing generic first-run boilerplate.
     public var lead: String {
         switch situation {
-        case .missing:
+        case .missing, .welcome:
             "Metabrowser needs the metab CLI (version \(MetabRequirement.minimum) or later) to browse folders and GitHub repositories. Install uv and metab below to get started."
         case .outdated:
             "This version of Metabrowser requires metab \(MetabRequirement.minimum) or later. Run the update command below in your terminal, then click Refresh."
@@ -109,7 +109,7 @@ public nonisolated struct SetupGuide: Equatable, Sendable {
             )
             let situation = StartupSetupPrompt.classify(tried: tried, home: home)
             switch situation {
-            case .missing:
+            case .missing, .welcome:
                 break
             case .outdated(let foundVersion, let path, let shortfall):
                 let detail = shortfall.map { DoctorRun.display($0) } ?? "needs >= \(minimum)"

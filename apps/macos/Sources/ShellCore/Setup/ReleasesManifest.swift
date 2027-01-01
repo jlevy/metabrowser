@@ -48,11 +48,25 @@ public nonisolated struct ReleasesManifest: Decodable, Equatable, Sendable {
     }
 
     public static let timeout: TimeInterval = 4.0
+    public static let maxBytes: Int = 2 * 1024 * 1024
+
+    /// Decodes and validates a `releases.json` payload (bounded size, schema v1, parseable version).
+    public static func decodeValidated(_ data: Data) -> ReleasesManifest? {
+        guard data.count <= maxBytes else { return nil }
+        guard let manifest = try? JSONDecoder().decode(ReleasesManifest.self, from: data) else {
+            return nil
+        }
+        guard manifest.schemaVersion == 1, MetabVersion(manifest.macos.latest) != nil else {
+            return nil
+        }
+        return manifest
+    }
 
     public static func fetch(
         from url: URL = ProjectLinks.releasesManifest,
         inherited: [String: String] = ProcessInfo.processInfo.environment
     ) async -> ReleasesManifest? {
+        guard url.scheme?.lowercased() == "https" else { return nil }
         let offline = inherited[ChildEnvironment.offlineVariable]?
             .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
         guard !["1", "true", "yes", "on"].contains(offline) else { return nil }
@@ -69,7 +83,10 @@ public nonisolated struct ReleasesManifest: Decodable, Equatable, Sendable {
             guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
                 return nil
             }
-            return try JSONDecoder().decode(ReleasesManifest.self, from: data)
+            if http.expectedContentLength > Int64(maxBytes) {
+                return nil
+            }
+            return decodeValidated(data)
         } catch {
             return nil
         }

@@ -1475,6 +1475,14 @@ import Testing
         let buttons = views(NSButton.self, in: window.contentView).map(\.title)
         #expect(fields.contains { $0.contains("Already-open folders keep their previous version") })
         #expect(buttons.contains("Restart Open Folders"))
+
+        // Even with no choose-notice (for example after clicking Later on the restart sheet),
+        // differing open folders still expose the inline Restart Open Folder(s) control.
+        fixture.runtime.notice = nil
+        fixture.runtime.differingOpenFoldersCount = 1
+        #expect(await eventually(within: .seconds(10)) {
+            views(NSButton.self, in: window.contentView).contains { $0.title == "Restart Open Folder" }
+        })
     }
 
     @Test func updatesTabRendersPrioritizedAppAndCLIUpdateCardsAndUpToDateState() async throws {
@@ -1515,6 +1523,37 @@ import Testing
         #expect(fields.contains { $0 == "Update metab to 0.21.0 or later" })
         #expect(buttons.contains("Open metabrowser.dev"))
         #expect(buttons.contains("Open CLI Setup"))
+
+        // Partial remote check where app.latest succeeded and matches installed shows "Up to date".
+        fixture.updates.report = UpdateReport(
+            status: "partial",
+            remoteStatus: "partial",
+            checkedAt: "2027-01-01T12:00:00Z",
+            cli: .init(installed: "0.22.0", appMinimum: "0.21.0", latest: nil, behindAppMinimum: false, updateAvailable: false),
+            app: .init(installed: "0.3.3", cliMinimum: "0.2.0", latest: "0.3.3", behindCLIMinimum: false, updateAvailable: false),
+            recommendations: [])
+        #expect(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains { $0.stringValue == "Up to date" }
+        })
+
+        // App behind CLI minimum shows "Update required" badge.
+        fixture.updates.report = UpdateReport(
+            status: "action_required",
+            remoteStatus: "offline",
+            checkedAt: nil,
+            cli: .init(installed: "0.22.0", appMinimum: "0.21.0", latest: nil, behindAppMinimum: false, updateAvailable: false),
+            app: .init(installed: "0.1.0", cliMinimum: "0.2.0", latest: nil, behindCLIMinimum: true, updateAvailable: true),
+            recommendations: [])
+        #expect(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: window.contentView).contains { $0.stringValue == "Update required" }
+        })
+
+        // Invalidate clears stale report and error immediately (for runtime upgrades/switches).
+        fixture.updates.errorMessage = "stale"
+        fixture.updates.invalidate()
+        #expect(fixture.updates.report == nil)
+        #expect(fixture.updates.errorMessage == nil)
+        #expect(!fixture.updates.isChecking)
 
         fixture.updates.report = UpdateReport(
             status: "up_to_date",

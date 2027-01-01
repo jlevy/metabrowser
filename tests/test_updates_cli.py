@@ -367,3 +367,130 @@ def test_cli_invocation_emits_json_and_text_offline(
         except SystemExit as exc:
             assert exc.code in (None, 0)
     assert "Offline mode active." in text_out.getvalue()
+
+
+def test_release_label_strips_local_metadata_unconditionally(tmp_path: Path) -> None:
+    report = check_updates(
+        installed_cli="0.21.0+g8b0603f",
+        app_version="0.3.3",
+        app_min_cli="0.22.0",
+        offline=True,
+        cache_path=tmp_path / "cache.json",
+    )
+    assert len(report.recommendations) == 1
+    assert "0.21.0" in report.recommendations[0].summary
+    assert "+g8b0603f" not in report.recommendations[0].summary
+
+
+def test_pypi_skips_empty_release_files_and_prerelease_info_fallback(tmp_path: Path) -> None:
+    def empty_and_pre_fetch(url: str, _timeout: float) -> dict[str, Any]:
+        if url == PYPI_URL:
+            return {
+                "info": {"version": "0.25.0rc1"},
+                "releases": {
+                    "0.22.0": [],
+                    "0.23.0": [{"filename": "metabrowser-0.23.0.whl", "yanked": True}],
+                    "0.24.0a1": [{"filename": "metabrowser-0.24.0a1.whl", "yanked": False}],
+                },
+            }
+        if url == RELEASES_URL:
+            return _releases_payload(latest="0.3.3", minimum_cli="0.21.0")
+        raise AssertionError(url)
+
+    report = check_updates(
+        installed_cli="0.21.0",
+        app_version="0.3.3",
+        app_min_cli="0.21.0",
+        offline=False,
+        cache_path=tmp_path / "cache.json",
+        fetcher=empty_and_pre_fetch,
+    )
+    assert report.latest_cli is None
+    assert report.remote_status == "partial"
+
+
+def test_cache_validation_rejects_bad_versions_and_non_https_urls(tmp_path: Path) -> None:
+    cache_file = tmp_path / "update-check.json"
+    cache_file.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "checked_epoch": 1_700_000_000.0,
+                "checked_at": "2027-01-01T00:00:00Z",
+                "latest_cli": "not-a-version",
+                "latest_app": "0.3.3",
+                "latest_app_minimum_cli": "bad!!",
+                "app_download_url": "http://insecure.example/Metabrowser.dmg",
+                "app_release_url": "javascript:alert(1)",
+                "website_url": "http://insecure.example",
+                "docs_url": "https://metabrowser.dev/docs/",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def forbid_network(url: str, _timeout: float) -> dict[str, Any]:
+        raise AssertionError(f"expected valid cached latest_app to be used without calling {url}")
+
+    report = check_updates(
+        installed_cli="0.21.0",
+        app_version="0.3.2",
+        app_min_cli="0.21.0",
+        offline=False,
+        cache_path=cache_file,
+        fetcher=forbid_network,
+        now=lambda: 1_700_000_010.0,
+    )
+    assert report.remote_status == "cached"
+    assert report.latest_cli is None
+    assert report.latest_app == "0.3.3"
+    assert report.latest_app_minimum_cli is None
+    assert report.app_download_url is None
+    assert report.app_release_url is None
+    assert report.website_url == WEBSITE_URL
+
+
+def test_app_behind_cli_minimum_ignores_stale_remote_latest_in_title(tmp_path: Path) -> None:
+    def stale_manifest_fetch(url: str, _timeout: float) -> dict[str, Any]:
+        if url == PYPI_URL:
+            return _pypi_payload("0.22.0")
+        if url == RELEASES_URL:
+            return _releases_payload(latest="0.1.5", minimum_cli="0.21.0")
+        raise AssertionError(url)
+
+    report = check_updates(
+        installed_cli="0.22.0",
+        app_version="0.1.0",
+        app_min_cli="0.21.0",
+        offline=False,
+        cache_path=tmp_path / "cache.json",
+        fetcher=stale_manifest_fetch,
+    )
+    assert report.app_behind_cli_minimum is True
+    assert report.recommendations[0].id == "app_update"
+    assert report.recommendations[0].title == "Update Metabrowser to 0.2.0 or later"
+
+
+def test_write_cache_is_atomic_and_leaves_no_temp_files(tmp_path: Path) -> None:
+    cache_file = tmp_path / "update-check.json"
+
+    def ok_fetch(url: str, _timeout: float) -> dict[str, Any]:
+        if url == PYPI_URL:
+            return _pypi_payload("0.22.0")
+        if url == RELEASES_URL:
+            return _releases_payload(latest="0.3.3", minimum_cli="0.21.0")
+        raise AssertionError(url)
+
+    report = check_updates(
+        installed_cli="0.21.0",
+        app_version="0.3.3",
+        app_min_cli="0.21.0",
+        offline=False,
+        cache_path=cache_file,
+        fetcher=ok_fetch,
+        now=lambda: 1_700_000_000.0,
+    )
+    assert report.remote_status == "ok"
+    assert cache_file.is_file()
+    leftovers = [p.name for p in tmp_path.iterdir() if p.suffix == ".tmp"]
+    assert leftovers == []

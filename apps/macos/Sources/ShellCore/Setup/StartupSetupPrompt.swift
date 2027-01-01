@@ -12,6 +12,7 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
         case outdated(foundVersion: String, path: String, shortfall: String?)
         case unavailable(summary: String)
         case untrusted(summary: String)
+        case welcome
     }
 
     public enum ActionTarget: Equatable, Sendable {
@@ -135,6 +136,12 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
                 "Automatic discovery skipped the installed metab because its folder is writable by other users or groups (common with Homebrew). Open CLI Setup and use Choose metab… if you trust it."
             self.detailText = summary
             self.releasesURL = nil
+
+        case .welcome:
+            self.headline = "Welcome to Metabrowser"
+            self.leadText = "Metabrowser and metab are ready to use."
+            self.detailText = nil
+            self.releasesURL = nil
         }
     }
 
@@ -170,12 +177,12 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
 
     /// Builds the unified Welcome / Update prompt after a background `metab updates` check.
     ///
-    /// Returns `nil` on subsequent normal launches when everything is current so the user
-    /// is never interrupted. On the first launch of a new app version when everything is
-    /// current, shows a concise Welcome confirmation with links to `metabrowser.dev/docs/`
-    /// and `metabrowser.dev`. Whenever updates are recommended (first launch or returning),
-    /// renders prioritized paragraphs with native macOS app updates first and CLI updates
-    /// second.
+    /// Returns `nil` on subsequent normal launches when everything is current or only an
+    /// optional CLI patch update is available (so users are never nagged on routine launches).
+    /// On the first launch of a new app version when everything is current, shows a concise
+    /// Welcome confirmation with links to `metabrowser.dev/docs/` and `metabrowser.dev`.
+    /// On returning launches, pops up only for `required` recommendations or native
+    /// `app_update` recommendations, rendered with native macOS app updates first.
     public static func welcome(
         appVersion: String?,
         report: UpdateReport,
@@ -184,13 +191,17 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
         let cleanAppVersion = appVersion.map(DoctorRun.display)
         let welcomeHeading = cleanAppVersion.map { "Welcome to Metabrowser \($0)" } ?? "Welcome to Metabrowser"
 
-        if report.recommendations.isEmpty {
+        let eligibleRecommendations = isFirstLaunchOfVersion
+            ? report.recommendations
+            : report.recommendations.filter { $0.severity == "required" || $0.isAppUpdate }
+
+        if eligibleRecommendations.isEmpty {
             guard isFirstLaunchOfVersion else { return nil }
             let lead = report.isUpToDate
                 ? "Metabrowser and metab are up to date."
                 : "Metabrowser and metab are ready to use."
             return StartupSetupPrompt(
-                situation: .missing,
+                situation: .welcome,
                 windowTitle: "Welcome to Metabrowser",
                 headline: welcomeHeading,
                 leadText: lead,
@@ -205,7 +216,7 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
                 actionSections: [])
         }
 
-        let ordered = report.recommendations.sorted { $0.priority < $1.priority }
+        let ordered = eligibleRecommendations.sorted { $0.priority < $1.priority }
         var sections: [ActionSection] = []
         for rec in ordered {
             if rec.isAppUpdate {
@@ -229,23 +240,29 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
 
         let headline = isFirstLaunchOfVersion ? welcomeHeading : first.title
         let leadText: String
-        if isFirstLaunchOfVersion {
-            leadText = sections.count == 1
-                ? "An update is recommended before you continue."
-                : "Updates are available. Update Metabrowser first, then update the metab CLI."
+        let detailText: String?
+        if sections.count == 1 {
+            if isFirstLaunchOfVersion {
+                leadText = first.title
+                detailText = first.body
+            } else {
+                leadText = first.body
+                detailText = nil
+            }
         } else {
-            leadText = sections.count == 1
-                ? first.body
-                : "Updates are available. Update Metabrowser first, then update the metab CLI."
+            leadText = "Updates are available. Update Metabrowser first, then update the metab CLI."
+            detailText = nil
         }
 
-        let shownSections = (!isFirstLaunchOfVersion && sections.count == 1) ? [] : sections
+        // With 1 recommendation, the single footer CTA carries the action without duplicating
+        // a card button above it; with 2+, each prioritized section card carries its own CTA.
+        let shownSections = sections.count > 1 ? sections : []
         return StartupSetupPrompt(
-            situation: .missing,
+            situation: .welcome,
             windowTitle: isFirstLaunchOfVersion ? "Welcome to Metabrowser" : "Metabrowser Updates",
             headline: headline,
             leadText: leadText,
-            detailText: nil,
+            detailText: detailText,
             primaryActionLabel: first.buttonTitle,
             secondaryActionLabel: "Not Now",
             primaryTarget: first.target,

@@ -257,7 +257,6 @@ shown = [
     "recommendations[].action",
     "recommendations[].command",
     "recommendations[].url",
-    "remote_errors[]",
 ]
 note = "Settings > Updates and the background startup Welcome check evaluate local CLI/app compatibility and cached remote release metadata."
 
@@ -302,7 +301,6 @@ shown = [
     "recommendations[].action",
     "recommendations[].command",
     "recommendations[].url",
-    "remote_errors[]",
 ]
 note = "Metabrowser > Check for Updates… and Check Again bypass the 1-hour cache to refresh remote release checks."
 
