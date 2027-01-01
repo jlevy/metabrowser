@@ -2988,6 +2988,10 @@
   flex: none;
   align-items: center;
 }
+/* Align the toolbar search field text and placeholder with the adjacent `.chip`
+   density and filter controls (`--ui-small-font-size`), matching
+   `.folder-contributors-search` while keeping `min-height: 28px` clearance
+   for the 20 px clear button. */
 .github-list-search-input {
   width: 100%;
   min-height: 28px;
@@ -2996,7 +3000,12 @@
   border-radius: var(--radius-tag);
   background: var(--sidebar-bg);
   color: var(--text);
-  font: inherit;
+  font-family: var(--font-sans);
+  font-size: var(--ui-small-font-size);
+  line-height: 1.4;
+}
+.github-list-search-input::placeholder {
+  color: var(--muted);
 }
 .github-list-search-input:focus {
   outline: none;
