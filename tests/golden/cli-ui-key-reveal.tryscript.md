@@ -1396,7 +1396,7 @@ $ node tests/dom/key-reveal-session.js tabs
       "did": ["address /view/"]
     },
     {
-      "step": "F during the reveal shows the filter bar, and Group by and its filters gain 2 to 4",
+      "step": "F during the reveal shows the filter bar, and Group by and its filters gain 1 to 3",
       "reveal": "revealed",
       "rootMarked": true,
       "keys": [

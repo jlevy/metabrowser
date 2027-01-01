@@ -2057,7 +2057,7 @@ const PARTS = {
     const toFiles = repo.press("F", { shiftKey: true });
     steps.push(
       repo.record(
-        "F during the reveal shows the filter bar, and Group by and its filters gain 2 to 4",
+        "F during the reveal shows the filter bar, and Group by and its filters gain 1 to 3",
         {
           pressed: { key: "f", handled: toFiles },
           active: repo.mainTabs.active(),
