@@ -125,10 +125,10 @@ _PYPROJECT_MAX_BYTES: Final = 256 * 1024
 # runs, are `MetabInstall` in `apps/macos/Sources/ShellCore/Setup/MetabVersion.swift`, and
 # `tests/test_macos_app_pins.py` holds them to these.
 METAB_UPGRADE_COMMANDS: Final[dict[MetabInstallMethod, str]] = {
-    "uv_tool": "uv tool install --upgrade 'metabrowser>={minimum}'",
-    "pipx": "pipx install --force 'metabrowser>={minimum}'",
+    "uv_tool": "uv tool install metabrowser@latest",
+    "pipx": "pipx upgrade metabrowser",
     "checkout": "git pull && make install",
-    "environment": "uv tool install --upgrade 'metabrowser>={minimum}'",
+    "environment": "uv tool install metabrowser@latest",
 }
 # The bundle path of the app running `metab --doctor`, which Help > Check Setup… sets
 # (`DoctorRun.spec` in apps/macos/Sources/ShellCore/Setup/DoctorReport.swift). The metab
@@ -251,9 +251,9 @@ def metab_upgrade_remedy(method: MetabInstallMethod, where: Path, minimum: str) 
         )
     command = METAB_UPGRADE_COMMANDS[method].format(minimum=minimum)
     if method == "uv_tool":
-        text = "Upgrade the uv tool install:"
+        text = "Update the uv tool install:"
     elif method == "pipx":
-        text = "Upgrade the pipx install:"
+        text = "Update the pipx install:"
     elif method == "checkout":
         text = f"At the root of the checkout {_shown(where)}:"
     else:
@@ -262,6 +262,27 @@ def metab_upgrade_remedy(method: MetabInstallMethod, where: Path, minimum: str) 
             "which the app finds:"
         )
     return Remedy(text, command=command)
+
+
+def metab_upgrade_command(
+    method: MetabInstallMethod,
+    where: Path,
+    minimum: str,
+    *,
+    parser: str | None = None,
+) -> Remedy:
+    """Select the upgrade remedy for *method*, keeping uv's YAML accelerator when active."""
+
+    if parser is None:
+        from softschema import yaml_parser_mode
+
+        parser = yaml_parser_mode()
+    if method == "uv_tool" and parser == "c-first" and _minimum_release(minimum) is not None:
+        return Remedy(
+            "Update this uv tool install while keeping its YAML accelerator:",
+            command="uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'",
+        )
+    return metab_upgrade_remedy(method, where, minimum)
 
 
 _INSTALLED_AS: Final[dict[MetabInstallMethod, str]] = {
@@ -407,7 +428,7 @@ def metab_check(
                         "remain usable subject to the other checks",
                     )
                 )
-                remedy = metab_upgrade_remedy(method, where, app_minimum)
+                remedy = metab_upgrade_command(method, where, app_minimum, parser=parser)
             else:
                 summary = f"metab {__version__}, which the app runs"
     elif app_path is not None:
@@ -416,12 +437,6 @@ def metab_check(
         details.append(("app", "none that takes a target"))
     else:
         details.append(("app", "not looked for"))
-    if remedy is not None and valid_minimum and method == "uv_tool" and parser == "c-first":
-        remedy = Remedy(
-            "Upgrade this uv tool install while preserving its YAML accelerator and "
-            "Python selection. Follow the installation options for the matching requirement.",
-            url=DOCTOR_DOCUMENTATION.partition("#")[0] + "#install-metab",
-        )
     if app_path is not None and app_version is not None:
         shown_version = _shown(app_version)
         details.append(
@@ -1452,6 +1467,103 @@ def running_app() -> tuple[str, str | None] | None:
     return named, declared if isinstance(declared, str) and declared else None
 
 
+def skill_check() -> Check | None:
+    """Advisory staleness check for installed `metabrowser` agent skill directories.
+
+    Inspects `~/.agents/skills/metabrowser`, `./.agents/skills/metabrowser`, and any
+    independent copy-fallback installations at `~/.claude/skills/metabrowser` or
+    `./.claude/skills/metabrowser` (deduplicating symlinks that resolve to a primary
+    installation). Returns ``None`` when no managed skill is installed so setups without
+    agent skills stay quiet. Never modifies files or opens a network connection.
+    """
+
+    from metabrowser.cli.skill import skill_status
+    from metabrowser.errors import CLIError
+
+    try:
+        report = skill_status()
+    except CLIError:
+        return None
+
+    seen_paths: set[Path] = set()
+    installed = []
+    for loc in report.locations:
+        if loc.status not in {"current", "outdated", "modified"}:
+            continue
+        try:
+            resolved_loc = loc.path.resolve()
+        except OSError:
+            resolved_loc = loc.path
+        if resolved_loc in seen_paths:
+            continue
+        seen_paths.add(resolved_loc)
+        installed.append(loc)
+    if not installed:
+        return None
+
+    details: list[tuple[str, str]] = [
+        ("bundled", f"{report.version} ({report.bundled_digest[:12]})"),
+    ]
+    for loc in installed:
+        suffix = f" ({loc.installed_digest[:12]})" if loc.installed_digest else ""
+        note = f" [{loc.detail}]" if loc.detail else ""
+        details.append((loc.scope, f"{loc.status}: {_shown(loc.path)}{suffix}{note}"))
+
+    outdated = [loc for loc in installed if loc.status == "outdated"]
+    modified = [loc for loc in installed if loc.status == "modified"]
+    if not outdated and not modified:
+        scopes = " and ".join(loc.scope for loc in installed)
+        return Check(
+            "skill",
+            "Agent skill",
+            "ok",
+            f"installed agent skill ({scopes}) matches metab {report.version}",
+            tuple(details),
+        )
+
+    if outdated:
+        outdated_scopes = [loc.scope for loc in outdated]
+        commands: list[str] = []
+        if "claude_global" in outdated_scopes:
+            commands.append("metab skill install --global --claude")
+        elif "global" in outdated_scopes:
+            commands.append("metab skill install --global")
+        if "claude_project" in outdated_scopes:
+            commands.append("metab skill install --project --claude")
+        elif "project" in outdated_scopes:
+            commands.append("metab skill install --project")
+        primary_command = commands[0]
+        if len(commands) == 1:
+            remedy_text = "Update the installed agent skill to match this metab release:"
+        else:
+            extra = ", ".join(f"`{cmd}`" for cmd in commands[1:])
+            remedy_text = (
+                f"Update the installed agent skills to match this metab release (also run {extra}):"
+            )
+        scope_list = " and ".join(outdated_scopes)
+        return Check(
+            "skill",
+            "Agent skill",
+            "warning",
+            f"installed agent skill ({scope_list}) differs from metab {report.version}",
+            tuple(details),
+            Remedy(remedy_text, command=primary_command),
+        )
+
+    modified_scopes = " and ".join(loc.scope for loc in modified)
+    return Check(
+        "skill",
+        "Agent skill",
+        "warning",
+        f"installed agent skill ({modified_scopes}) has local modifications",
+        tuple(details),
+        Remedy(
+            "Inspect local changes before overwriting or removing:",
+            command="metab skill status",
+        ),
+    )
+
+
 def doctor_checks(
     *,
     plugin_count: int,
@@ -1483,6 +1595,7 @@ def doctor_checks(
                 metab_app_path = app_section["bundle_path"]
         looked_up = open_in.section.get("app") is not None
     config = config_check(app_path=app_path, from_app=running is not None)
+    skill = skill_check()
     return (
         plugins_check(plugin_count, plugin_problems, disabled_count=disabled_plugin_count),
         open_in_check(open_in, config_unreadable=config.state == "problem"),
@@ -1499,6 +1612,7 @@ def doctor_checks(
         cache_filesystem_check(),
         fonts_check(),
         event_log_check(),
+        *((skill,) if skill is not None else ()),
         *extra_checks,
     )
 
@@ -1529,4 +1643,5 @@ __all__ = [
     "open_in_check",
     "plugins_check",
     "running_app",
+    "skill_check",
 ]

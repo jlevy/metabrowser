@@ -1,6 +1,6 @@
 /* Metabrowser static site layout. Consumes tokens and primitives from styles.css. */
 
-/* ── Shared chrome & header ─────────────────────────────────── */
+/* ── Shared chrome and header ───────────────────────────────── */
 :root {
   --mb-site-max-width: 1440px;
 }
@@ -102,7 +102,7 @@ body.kpress-frame {
 }
 
 .mb-site-header svg,
-:is(.mb-start, .mb-showcase) svg {
+:is(.mb-start, .mb-showcase, .mb-dialog) svg {
   width: var(--icon-glyph);
   height: var(--icon-glyph);
   vertical-align: -0.25em;
@@ -126,7 +126,7 @@ body.kpress-frame {
   display: none;
 }
 
-/* ── Shared page main & footer ──────────────────────────────── */
+/* ── Shared page main and footer ────────────────────────────── */
 .kpress-page-main {
   --kpress-measure: var(--doc-measure);
   flex: 1;
@@ -342,12 +342,21 @@ body.mb-home-body .kpress-site-footer {
 
 /* High-contrast primary CTA using Metabrowser's exact single blue accent. */
 :root .mb-start a.btn.mb-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   background: var(--link);
   border-color: var(--link);
   color: var(--bg);
   font-weight: var(--weight-bold);
   padding: 6px 15px;
   text-decoration: none;
+}
+
+:root .mb-start a.btn.mb-cta svg {
+  vertical-align: 0;
+  flex-shrink: 0;
 }
 
 :root .mb-start a.btn.mb-cta:hover {
@@ -362,8 +371,7 @@ body.mb-home-body .kpress-site-footer {
   font-size: var(--body-font-size);
 }
 
-.mb-start-note,
-.mac-guide {
+.mb-start-note {
   margin: 0;
   color: var(--text);
   font-size: var(--document-body-font-size);
@@ -371,21 +379,13 @@ body.mb-home-body .kpress-site-footer {
 }
 
 .mb-start-meta a,
-.mb-start-note a,
-.mac-guide a {
+.mb-start-note a {
   text-decoration: none;
 }
 
 .mb-start-meta a:hover,
-.mb-start-note a:hover,
-.mac-guide a:hover {
+.mb-start-note a:hover {
   text-decoration: underline;
-}
-
-.mac-guide {
-  padding-top: 6px;
-  border-top: 1px solid var(--border);
-  color: var(--text);
 }
 
 :root .mb-command-bar code {
@@ -459,12 +459,6 @@ body.mb-home-body .kpress-site-footer {
   min-height: 0;
 }
 
-.mb-showcase dialog video {
-  width: 100%;
-  display: block;
-  max-height: 81vh;
-}
-
 .mb-showcase .screen img,
 .mb-showcase .screen video {
   display: block;
@@ -500,6 +494,43 @@ body.mb-home-body .kpress-site-footer {
   margin-left: auto;
 }
 
+.mb-action-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:root .mb-showcase .btn.mb-icon-btn-inline:not([hidden]),
+:root .mb-dialog .btn.mb-dialog-close:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+:root .mb-showcase .btn.mb-icon-btn-inline:not([hidden]) {
+  min-width: 5.8em;
+}
+
+.mb-play-icon:not([hidden]),
+.mb-pause-icon:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+}
+
+.mb-icon-btn-inline svg,
+.mb-action-link svg,
+.mb-tour-btn svg,
+.mb-dialog-close svg {
+  vertical-align: 0;
+  flex-shrink: 0;
+}
+
+#play[data-state="playing"] .mb-play-icon,
+#play[data-state="paused"] .mb-pause-icon {
+  display: none;
+}
+
 .actions a {
   color: var(--link);
   text-decoration: none;
@@ -510,25 +541,62 @@ body.mb-home-body .kpress-site-footer {
   text-decoration: underline;
 }
 
-.mb-showcase dialog {
-  padding: 0;
-  width: min(96vw, 126vh);
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
+.mb-showcase-tour {
+  display: flex;
+  justify-content: center;
+  margin-top: 20px;
 }
 
-.mb-showcase dialog::backdrop {
+:root .mb-showcase a.btn.mb-tour-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+}
+
+:root .mb-showcase a.btn.mb-tour-btn:hover {
+  text-decoration: none;
+}
+
+/* ── Walkthrough native <dialog> modal ──────────────────────── */
+.mb-dialog {
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-document);
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.mb-dialog::backdrop {
   background: var(--modal-scrim);
 }
 
-.mb-showcase dialog form {
+.mb-dialog-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 8px 12px;
+  gap: 12px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--border);
+}
+
+.mb-dialog-title {
+  margin: 0;
+  font-size: var(--document-body-font-size);
+  font-weight: var(--weight-bold);
+  color: var(--text);
+}
+
+.mb-walkthrough-dialog {
+  width: min(96vw, 126vh);
+}
+
+.mb-showcase .mb-walkthrough-dialog video {
+  width: 100%;
+  display: block;
+  max-height: 81vh;
 }
 
 /* ── Structured below-the-fold sections ─────────────────────── */
@@ -556,6 +624,7 @@ html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
   line-height: 1.55;
 }
 
+.mb-intro-body,
 .mb-story-body {
   max-width: 62ch;
   margin: 0 auto;
@@ -564,12 +633,31 @@ html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
   line-height: 1.65;
 }
 
+.mb-home-page .mb-intro-body > p,
 .mb-home-page .mb-story-body > p {
   margin: 0 0 16px;
 }
 
+.mb-home-page .mb-intro-body > p:last-child,
 .mb-home-page .mb-story-body > p:last-child {
   margin-bottom: 0;
+}
+
+.mb-intro-body a,
+.mb-feature-card .mb-card-body a,
+.mb-features-note a {
+  color: var(--link);
+  text-decoration: none;
+}
+
+.mb-intro-body a:hover,
+.mb-feature-card .mb-card-body a:hover,
+.mb-features-note a:hover {
+  text-decoration: underline;
+}
+
+.mb-features-note {
+  margin: 22px auto 0;
 }
 
 .mb-colophon-rule {
@@ -602,6 +690,33 @@ html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
 
 .mb-colophon a:hover {
   text-decoration: underline;
+}
+
+/* ── Directional link arrow vocabulary (arrow-right / arrow-down / arrow-up-right) ── */
+.mb-link-tail {
+  white-space: nowrap;
+}
+
+.mb-dir-arrow {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: -0.12em;
+  margin-left: 0.22em;
+  opacity: 0.72;
+  transition: opacity var(--transition-fast);
+}
+
+:root :is(.mb-site-header, .mb-home-page, .mb-doc-pane, .kpress-site-footer) .mb-dir-arrow svg {
+  width: 0.85em;
+  height: 0.85em;
+  margin-right: 0;
+  vertical-align: 0;
+  flex-shrink: 0;
+}
+
+a:hover .mb-dir-arrow,
+a:focus-visible .mb-dir-arrow {
+  opacity: 1;
 }
 
 :root :is(.mb-showcase, .mb-start, .mb-site-header) [hidden] {

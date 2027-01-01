@@ -522,7 +522,7 @@ def _resolve_source(value: str, path: str) -> Presentable | Refusal:
     if selection is None or handoff is None:
         return Refusal(
             "unsupported_source",
-            "--present opens a local file or folder, or a GitHub URL; give one of those",
+            "metab open opens a local file or folder, or a GitHub URL; give one of those",
         )
     if path:
         return Refusal(
@@ -806,38 +806,35 @@ def app_refusal(bundle: Path, bundle_id: str) -> tuple[AppRefusalCode, str] | No
     if not _any_location_allowed() and not is_installed(bundle):
         allowed = " or ".join(APP_INSTALL_LOCATIONS)
         if bundle_id in DEFAULT_BUNDLE_IDS:
-            named = (
-                f"LaunchServices names the app at {_shown(bundle)}, which is not installed in "
-                "an Applications folder"
-            )
+            named = f"Metabrowser at {_shown(bundle)} is not installed in an Applications folder"
         else:
             named = (
-                f"LaunchServices names the app at {_shown(bundle)} for {bundle_id}, which is "
-                "not a Metabrowser app installed in an Applications folder"
+                f"the app at {_shown(bundle)} for {bundle_id} is not a Metabrowser app "
+                "installed in an Applications folder"
             )
         return (
             "app_not_installed",
-            f"{named}; --present sends only to an app at {allowed}, so install the "
+            f"{named}; metab open sends only to an app at {allowed}, so install the "
             "Metabrowser app at one of them",
         )
     info = read_info_plist(bundle)
     if info is None or info.get("CFBundleName") != APP_BUNDLE_NAME:
         return (
             "app_not_marked",
-            f"the app at {_shown(bundle)} is not named {APP_BUNDLE_NAME} in its Info.plist, "
-            "so it is not the Metabrowser app; install a current Metabrowser build",
+            f"the app at {_shown(bundle)} is not a valid {APP_BUNDLE_NAME} app bundle; "
+            "install a current Metabrowser build",
         )
     if info.get(OPENS_URLS_KEY) is not True:
         return (
             "app_not_marked",
-            f"the app at {_shown(bundle)} does not declare {OPENS_URLS_KEY}, so it is not a "
-            "Metabrowser build that takes what --present sends; update it to a current build",
+            f"the app at {_shown(bundle)} is an older Metabrowser build that does not support "
+            "metab open; update it to a current build",
         )
     app_version = _plist_version(info, APP_VERSION_KEY)
     if app_version is None:
         return (
             "app_too_old",
-            f"the app at {_shown(bundle)} does not declare {APP_VERSION_KEY}; this metab "
+            f"the app at {_shown(bundle)} does not report a version; this metab "
             f"requires Metabrowser.app {MINIMUM_MACOS_APP_VERSION} or later "
             f"({MACOS_RELEASES_URL})",
         )
@@ -845,7 +842,7 @@ def app_refusal(bundle: Path, bundle_id: str) -> tuple[AppRefusalCode, str] | No
     if meets is None:
         return (
             "app_too_old",
-            f"the app at {_shown(bundle)} declares an unreadable version {_shown(app_version)}; "
+            f"the app at {_shown(bundle)} reports an unreadable version {_shown(app_version)}; "
             f"this metab requires Metabrowser.app {MINIMUM_MACOS_APP_VERSION} or later "
             f"({MACOS_RELEASES_URL})",
         )
@@ -933,7 +930,7 @@ def look_up_app(bundle_ids: Sequence[str]) -> AppFinding:
         None,
         (
             "app_not_found",
-            f"LaunchServices knows no app {' or '.join(bundle_ids)}; install or build the "
+            f"Metabrowser.app ({' or '.join(bundle_ids)}) was not found; install or build the "
             "Metabrowser app and open it once, or serve the target with metab serve ROOT",
         ),
     )
@@ -967,11 +964,11 @@ class Decision:
 
 
 _BROWSER_PREFERRED: Final = (
-    "open_in is browser, so --present looks for no app and starts a metab server for the "
+    "open_in is browser, so metab open looks for no app and starts a metab server for the "
     "target that opens it in a browser"
 )
 _BROWSER_FALLBACK: Final = (
-    "no app takes the target, so under open_in auto --present starts a metab server for it "
+    "no app takes the target, so under open_in auto metab open starts a metab server for it "
     "that opens it in a browser"
 )
 
@@ -1007,7 +1004,7 @@ def decide(
 
 
 _BROWSER_OFF: Final = (
-    f"{PRESENT_BROWSER_SETTING} is false in config.yml, so --present starts no server for "
+    f"{PRESENT_BROWSER_SETTING} is false in config.yml, so metab open starts no server for "
     "a browser and opens a target only in the app"
 )
 
@@ -1112,7 +1109,7 @@ def send_to_app(target: Presentable, finding: AppFinding) -> Delivery:
         finding.bundle_id,
         finding.bundle_path,
         "not_confirmed",
-        "LaunchServices took the target; the app does not reply yet, so nothing "
+        "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing "
         "confirms that a window shows it",
     )
 
@@ -1609,11 +1606,11 @@ def doctor_open_in() -> DoctorOpenIn:
         elif browser is False:
             problems.append(
                 f"open_in is {preference.value} ({preference.source}), no app takes a target "
-                f"({finding.refusal[1]}), and {_BROWSER_OFF}: --present opens nothing"
+                f"({finding.refusal[1]}), and {_BROWSER_OFF}: metab open opens nothing"
             )
     if preference is not None and preference.value == "browser" and browser is False:
         problems.append(
-            f"open_in is browser ({preference.source}), and {_BROWSER_OFF}: --present opens nothing"
+            f"open_in is browser ({preference.source}), and {_BROWSER_OFF}: metab open opens nothing"
         )
     section: dict[str, object] = {
         "value": preference.value if preference else None,
@@ -1622,7 +1619,7 @@ def doctor_open_in() -> DoctorOpenIn:
         "app": app,
     }
     if finding is None:
-        found = "--present looks for no app"
+        found = "metab open looks for no app"
     elif finding.refusal is None:
         found = f"the app: {_shown(finding.bundle_path or '')} ({finding.bundle_id})"
     else:

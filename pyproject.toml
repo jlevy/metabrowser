@@ -177,6 +177,8 @@ packages = ["src/metabrowser"]
 "docs/agent-pull-request-workflows.md" = "metabrowser/docs/agent-pull-request-workflows.md"
 "docs/reference-plugin-github.md" = "metabrowser/docs/reference-plugin-github.md"
 "docs/guide-working-with-agents.md" = "metabrowser/docs/guide-working-with-agents.md"
+# The same Agent Skill bundle serves the repository and `metab skill`.
+"skills/metabrowser" = "metabrowser/skills/metabrowser"
 
 
 [tool.ruff]

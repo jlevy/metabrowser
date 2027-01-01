@@ -469,10 +469,8 @@ private nonisolated enum Fixture {
             supported: "f04",
             message: "This Metabrowser cache directory uses format f09, and this release reads formats up to f04. Upgrade Metabrowser.",
             count: 2)
-        #expect(alert.detail.contains("f09"))
-        #expect(alert.detail.contains("f04"))
-        #expect(alert.detail.components(separatedBy: "f09").count == 2)
-        #expect(alert.detail.contains("Open CLI Setup…"))
+        #expect(alert.message == "Update metab to open jlevy/tbd")
+        #expect(alert.detail == "Your cache was written by a newer version of metab. Update metab in CLI Setup, then try again.")
         #expect(alert.recovery == .openCLISetup)
         #expect(alert.links == .notOpened(2))
 

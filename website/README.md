@@ -1,15 +1,37 @@
 # Metabrowser Website
 
-Edit [index.md](index.md) for the homepage headline, curated feature tabs, feature
-cards, public repository examples, and manual highlights.
+Edit [index.md](index.md) for the homepage headline, **Why a New Browser?**, curated
+feature tabs, public repository examples, manual highlights, and colophon.
 The first tab (`Overview`) is the default without JavaScript.
 Each demo key names a WebP still and a matching MP4.
 
-Update the [repository Quick Start](../README.md#quick-start) and
-[installation guide](../docs/guide-installation.md) when publishing a release.
-The homepage reads the disk image, release link, minimum macOS version, and `uvx`
-browser command directly from Quick Start, and the build verifies agreement with the
-installation guide.
+Shared product orientation and feature descriptions live in one place,
+[README.md](../README.md), and are parsed into the homepage by [manuals.py](manuals.py)
+so GitHub and `metabrowser.dev` never drift:
+
+- The 2 opening orientation paragraphs before `## Quick Start` render in the homepage
+  overview flow (`readme_intro_html()`).
+- The 6 bullets under `## What It’s Built For` render as the 2×3 homepage card grid
+  (`readme_feature_cards()`, plus the optional single trailing note via
+  `readme_built_for_note_html()`). Keep each bullet a single paragraph in
+  `- **Title.** Body` format with no nested lists; relative `docs/*.md` links are
+  rewritten automatically to `docs/*.html`.
+
+[build.py](build.py) also applies a deterministic directional link arrow post-processor
+(Lucide `arrow-right` for cross-page links, `arrow-down` for same-page jumps, and
+`arrow-up-right` for external links off `metabrowser.dev`) while leaving chrome, tabs,
+sidebars, and icon-led action buttons uncluttered.
+
+The homepage and `releases.json` read the published macOS app release (`version` and
+`minimum_cli`) from
+[apps/macos/PUBLISHED_RELEASE.json](../apps/macos/PUBLISHED_RELEASE.json) (distinct from
+`apps/macos/VERSION` and development `MetabRequirement.minimumRelease`, so an app
+preparation PR never creates a broken download link or publishes an unreleased CLI floor
+before the notarized disk image is published) and read the minimum macOS version and
+`uvx` command from [Quick Start](../README.md#quick-start) (verified against the
+[installation guide](../docs/guide-installation.md)). Updating
+`apps/macos/PUBLISHED_RELEASE.json` on `main` after publishing a `macos-v*` release
+automatically triggers a Render rebuild via `render.yaml`’s `buildFilter.paths`.
 
 ## Architecture
 
@@ -27,8 +49,8 @@ The site uses Metabrowser’s own design system and KPress document engine:
   inside `standalone:start` / `standalone:controls` regions.
   Keep [site.css](site.css) strictly for site-specific placement and responsive layout.
 - **Two-pane `/docs/` browser:** [manuals.py](manuals.py) maps `README.md` (Quick Start,
-  What It’s Built For, Built-In Views, Scale), [docs/README.md](../docs/README.md), and
-  every installed `metab docs` topic from
+  What It’s Built For, Built-In Views, Scale, Security),
+  [docs/README.md](../docs/README.md), and every installed `metab docs` topic from
   [help_topics.py](../src/metabrowser/cli/help_topics.py) into `/docs/*.html` with a
   persistent left manual rail and KPress’s borderless blue docked TOC. Repository-only
   links resolve to GitHub.
@@ -78,6 +100,11 @@ so previously published hashed assets stay live across deploys.
 
 Publish only `website/dist/`: HTML revalidates (`Cache-Control: no-cache`) and
 content-hashed files under `/assets/*` carry long-lived `immutable` caching.
+Optional cookieless analytics are disabled by default (emitting zero third-party scripts
+when unset) and can be enabled at build time via one Render environment variable:
+`METABROWSER_CF_ANALYTICS_TOKEN` (Cloudflare Web Analytics),
+`METABROWSER_UMAMI_WEBSITE_ID` (with optional `METABROWSER_UMAMI_SRC`), or
+`METABROWSER_GOATCOUNTER_CODE` (GoatCounter).
 Validate `render.yaml` offline with `render blueprints validate render.yaml`. Never
 commit Render API keys, service/workspace IDs, deploy hooks, or live `.onrender.com`
 hostnames to this public repository (`devtools/public_hygiene.py` rejects them in CI).

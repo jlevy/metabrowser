@@ -22,7 +22,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "not_confirmed",
-  "reason": "LaunchServices took the target; the app does not reply yet, so nothing confirms that a window shows it",
+  "reason": "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it",
   "fallback": null
 }
 --- stderr ---
@@ -46,7 +46,7 @@ page: /view/README.md
 handoff: <ROOT>/notes/README.md
 confirmed: false
 code: not_confirmed
-reason: LaunchServices took the target; the app does not reply yet, so nothing confirms that a window shows it
+reason: macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it
 --- stderr ---
 --- launch_services ---
 io.github.jlevy.metabrowser -> none
@@ -79,7 +79,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "not_confirmed",
-  "reason": "LaunchServices took the target; the app does not reply yet, so nothing confirms that a window shows it",
+  "reason": "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it",
   "fallback": null
 }
 --- stderr ---
@@ -113,7 +113,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "not_confirmed",
-  "reason": "LaunchServices took the target; the app does not reply yet, so nothing confirms that a window shows it",
+  "reason": "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it",
   "fallback": null
 }
 --- stderr ---
@@ -147,7 +147,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "not_confirmed",
-  "reason": "LaunchServices took the target; the app does not reply yet, so nothing confirms that a window shows it",
+  "reason": "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it",
   "fallback": null
 }
 --- stderr ---
@@ -171,7 +171,7 @@ page: /view/
 handoff: https://github.com/octo/demo
 confirmed: false
 code: not_confirmed
-reason: LaunchServices took the target; the app does not reply yet, so nothing confirms that a window shows it
+reason: macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it
 --- stderr ---
 --- launch_services ---
 io.github.jlevy.metabrowser -> none
@@ -265,7 +265,7 @@ exit: 4
   },
   "confirmed": false,
   "code": "app_not_installed",
-  "reason": "LaunchServices names the app at <ROOT>/apps/macos/build/dev/Metabrowser.app, which is not installed in an Applications folder; --present sends only to an app at /Applications/Metabrowser.app or ~/Applications/Metabrowser.app, so install the Metabrowser app at one of them",
+  "reason": "Metabrowser at <ROOT>/apps/macos/build/dev/Metabrowser.app is not installed in an Applications folder; metab open sends only to an app at /Applications/Metabrowser.app or ~/Applications/Metabrowser.app, so install the Metabrowser app at one of them",
   "fallback": null
 }
 --- stderr ---
@@ -278,7 +278,7 @@ io.github.jlevy.metabrowser.dev -> <ROOT>/apps/macos/build/dev/Metabrowser.app
 exit: 4
 --- stdout ---
 --- stderr ---
-Error: not sent to the app: LaunchServices names the app at <ROOT>/apps/macos/build/dev/Metabrowser.app, which is not installed in an Applications folder; --present sends only to an app at /Applications/Metabrowser.app or ~/Applications/Metabrowser.app, so install the Metabrowser app at one of them (app_not_installed)
+Error: not sent to the app: Metabrowser at <ROOT>/apps/macos/build/dev/Metabrowser.app is not installed in an Applications folder; metab open sends only to an app at /Applications/Metabrowser.app or ~/Applications/Metabrowser.app, so install the Metabrowser app at one of them (app_not_installed)
 --- launch_services ---
 io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> <ROOT>/apps/macos/build/dev/Metabrowser.app
@@ -298,7 +298,7 @@ page: /view/
 handoff: <ROOT>/notes
 confirmed: false
 code: not_confirmed
-reason: LaunchServices took the target; the app does not reply yet, so nothing confirms that a window shows it
+reason: macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it
 --- stderr ---
 --- launch_services ---
 io.github.jlevy.metabrowser -> none
@@ -330,7 +330,7 @@ exit: 4
   },
   "confirmed": false,
   "code": "app_not_marked",
-  "reason": "the app at <ROOT>/older-home/Applications/Metabrowser.app does not declare MetabrowserOpensURLs, so it is not a Metabrowser build that takes what --present sends; update it to a current build",
+  "reason": "the app at <ROOT>/older-home/Applications/Metabrowser.app is an older Metabrowser build that does not support metab open; update it to a current build",
   "fallback": null
 }
 --- stderr ---
@@ -345,7 +345,7 @@ io.github.jlevy.metabrowser.dev -> <ROOT>/older-home/Applications/Metabrowser.ap
 exit: 4
 --- stdout ---
 --- stderr ---
-Error: not sent to the app: the app at <ROOT>/older-home/Applications/Metabrowser.app does not declare MetabrowserOpensURLs, so it is not a Metabrowser build that takes what --present sends; update it to a current build (app_not_marked)
+Error: not sent to the app: the app at <ROOT>/older-home/Applications/Metabrowser.app is an older Metabrowser build that does not support metab open; update it to a current build (app_not_marked)
 --- account_home ---
 <ROOT>/older-home
 --- launch_services ---
@@ -377,7 +377,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "not_confirmed",
-  "reason": "LaunchServices took the target; the app does not reply yet, so nothing confirms that a window shows it",
+  "reason": "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it",
   "fallback": null
 }
 --- stderr ---
@@ -410,7 +410,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "not_confirmed",
-  "reason": "LaunchServices took the target; the app does not reply yet, so nothing confirms that a window shows it",
+  "reason": "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it",
   "fallback": null
 }
 --- stderr ---
@@ -444,7 +444,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "not_confirmed",
-  "reason": "LaunchServices took the target; the app does not reply yet, so nothing confirms that a window shows it",
+  "reason": "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it",
   "fallback": null
 }
 --- stderr ---
@@ -477,7 +477,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "not_confirmed",
-  "reason": "LaunchServices took the target; the app does not reply yet, so nothing confirms that a window shows it",
+  "reason": "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it",
   "fallback": null
 }
 --- stderr ---
@@ -510,7 +510,7 @@ exit: 4
   },
   "confirmed": false,
   "code": "app_not_installed",
-  "reason": "LaunchServices names the app at <ROOT>/Utilities/Terminal.app for com.apple.Terminal, which is not a Metabrowser app installed in an Applications folder; --present sends only to an app at /Applications/Metabrowser.app or ~/Applications/Metabrowser.app, so install the Metabrowser app at one of them",
+  "reason": "the app at <ROOT>/Utilities/Terminal.app for com.apple.Terminal is not a Metabrowser app installed in an Applications folder; metab open sends only to an app at /Applications/Metabrowser.app or ~/Applications/Metabrowser.app, so install the Metabrowser app at one of them",
   "fallback": null
 }
 --- stderr ---
@@ -522,7 +522,7 @@ com.apple.Terminal -> <ROOT>/Utilities/Terminal.app
 exit: 4
 --- stdout ---
 --- stderr ---
-Error: not sent to the app: the app at <ROOT>/copy-home/Applications/Metabrowser.app is not named Metabrowser in its Info.plist, so it is not the Metabrowser app; install a current Metabrowser build (app_not_marked)
+Error: not sent to the app: the app at <ROOT>/copy-home/Applications/Metabrowser.app is not a valid Metabrowser app bundle; install a current Metabrowser build (app_not_marked)
 --- account_home ---
 <ROOT>/copy-home
 --- launch_services ---
@@ -553,7 +553,7 @@ exit: 4
   },
   "confirmed": false,
   "code": "app_not_found",
-  "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT",
+  "reason": "Metabrowser.app (io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev) was not found; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT",
   "fallback": null
 }
 --- stderr ---
@@ -566,7 +566,7 @@ io.github.jlevy.metabrowser.dev -> none
 exit: 4
 --- stdout ---
 --- stderr ---
-Error: not sent to the app: LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT (app_not_found)
+Error: not sent to the app: Metabrowser.app (io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev) was not found; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT (app_not_found)
 --- launch_services ---
 io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> none
@@ -744,7 +744,7 @@ exit: 0
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -771,10 +771,10 @@ exit: 0
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_fallback",
-    "reason": "no app takes the target, so under open_in auto --present starts a metab server for it that opens it in a browser",
+    "reason": "no app takes the target, so under open_in auto metab open starts a metab server for it that opens it in a browser",
     "fallback": {
       "code": "app_not_found",
-      "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT"
+      "reason": "Metabrowser.app (io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev) was not found; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT"
     }
   }
 }
@@ -803,7 +803,7 @@ exit: 0
     "bundle_id": null,
     "bundle_path": null,
     "code": "app_not_found",
-    "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT",
+    "reason": "Metabrowser.app (io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev) was not found; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT",
     "fallback": null
   }
 }
@@ -911,7 +911,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "not_confirmed",
-  "reason": "LaunchServices took the target; the app does not reply yet, so nothing confirms that a window shows it",
+  "reason": "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it",
   "fallback": null
 }
 --- stderr ---
@@ -946,7 +946,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "not_confirmed",
-  "reason": "LaunchServices took the target; the app does not reply yet, so nothing confirms that a window shows it",
+  "reason": "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it",
   "fallback": null
 }
 --- stderr ---
@@ -1081,7 +1081,7 @@ exit: 0
   "reason": "a metab server for the target runs detached at http://127.0.0.1:8413/view/, which answers as the target's, and opens it in a browser once the page answers; nothing confirms that a browser shows it. Its output is in <ROOT>/logs/metab-present-XXXXXXXX.log; stop it with kill 12345",
   "fallback": {
     "code": "app_not_found",
-    "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT"
+    "reason": "Metabrowser.app (io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev) was not found; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT"
   }
 }
 --- stderr ---
@@ -1115,7 +1115,7 @@ exit: 4
   },
   "confirmed": false,
   "code": "app_not_found",
-  "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT",
+  "reason": "Metabrowser.app (io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev) was not found; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT",
   "fallback": null
 }
 --- stderr ---
@@ -1183,7 +1183,7 @@ exit: 0
   "reason": "a metab server for the target runs detached and has not said where it serves after 0.5 s, as a first clone can take minutes; it opens the page in a browser once it answers. Its output is in <ROOT>/logs/metab-present-XXXXXXXX.log; stop it with kill 12345",
   "fallback": {
     "code": "app_not_found",
-    "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT"
+    "reason": "Metabrowser.app (io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev) was not found; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT"
   }
 }
 --- stderr ---
@@ -1220,7 +1220,7 @@ exit: 1
   "reason": "the metab server for the target exited with status 1 before it said where it serves: Error: the stand-in server exits, as it was told to; its output is in <ROOT>/logs/metab-present-XXXXXXXX.log",
   "fallback": {
     "code": "app_not_found",
-    "reason": "LaunchServices knows no app io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT"
+    "reason": "Metabrowser.app (io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev) was not found; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT"
   }
 }
 --- stderr ---

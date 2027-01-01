@@ -211,10 +211,10 @@ public nonisolated enum RuntimeDiscovery {
         }
         func reading(_ result: CommandResult, _ judge: (String, MetabVersion) -> CandidateResult) -> CandidateResult {
             guard result.succeeded, let version = parseVersion(result.output) else {
-                return .rejected("--version printed: \(result.output.last ?? "nothing")")
+                return .rejected("did not respond to version check")
             }
             guard let parsed = MetabVersion(version) else {
-                return .rejected("--version printed a version this app cannot read: \(version)")
+                return .rejected("printed an unreadable version: \(version)")
             }
             return judge(version, parsed)
         }
@@ -224,7 +224,7 @@ public nonisolated enum RuntimeDiscovery {
             return reading(probe) { MetabRequirement.accepts($1) ? .valid(version: $0) : .tooOld(version: $0) }
         }
         guard rejectsServeFlag(probe) else {
-            return .rejected("\(probeArguments.joined(separator: " ")) printed: \(probe.output.last ?? "nothing")")
+            return .rejected("did not respond to version check")
         }
         if let barred = barred() { return barred }
         let plain = await run(["--version"])

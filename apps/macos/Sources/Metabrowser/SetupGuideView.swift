@@ -14,11 +14,9 @@ struct SetupGuideView: View {
                 Text(guide.heading)
                     .font(SettingsTypography.heading)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(
-                    "Metabrowser requires the metab CLI (version \(MetabRequirement.minimum) or later) to serve folders and GitHub repositories. Follow these one-time steps to set it up."
-                )
-                .font(SettingsTypography.body)
-                .fixedSize(horizontal: false, vertical: true)
+                Text(guide.lead)
+                    .font(SettingsTypography.body)
+                    .fixedSize(horizontal: false, vertical: true)
                 ForEach(Array(guide.notices.enumerated()), id: \.offset) { _, notice in
                     Text(notice)
                         .font(SettingsTypography.body).foregroundStyle(.secondary)
@@ -68,7 +66,7 @@ struct SetupGuideView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("3. Discover the CLI").font(SettingsTypography.body).bold()
                 Text(
-                    "After installing, click Refresh below to discover metab—or wait a moment while Metabrowser watches for it automatically. Then you’re all set."
+                    "After installing, click Refresh below to discover metab, or wait a moment while Metabrowser watches for it automatically."
                 )
                 .font(SettingsTypography.body)
                 .fixedSize(horizontal: false, vertical: true)

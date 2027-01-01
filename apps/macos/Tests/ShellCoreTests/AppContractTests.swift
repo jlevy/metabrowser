@@ -152,6 +152,7 @@ nonisolated enum ContractGolden {
         "cache-sources-future-format",
         "event-log/found", "event-log/empty",
         "font-pull-all",
+        "updates/offline-behind", "updates-refresh/offline-clean",
         "doctor/clean", "doctor/offline", "doctor/as-the-app",
         "acquire/in-terminal", "help/in-terminal", "open-with-destination/in-terminal",
     ]
@@ -606,12 +607,36 @@ nonisolated enum ContractGolden {
                 == [.ok, .ok, .warning, .ok, .ok, .problem, .warning, .warning, .ok, .ok, .warning])
         let fixes = Dictionary(uniqueKeysWithValues: found.rows.map { ($0.id, $0.remedy) })
         let step = DoctorReport.Remedy(text: ContractGolden.text, command: ContractGolden.text)
-        #expect(fixes["metab"] == DoctorReport.Remedy(
-            text: "See the README for runtime setup.", url: ProjectLinks.installationGuide))
+        #expect(fixes["metab"] == step, "preserving doctor's structured metab remedy")
         #expect(fixes["github"] == step, "signing in to GitHub CLI")
         // The run's METABROWSER_CONFIG_DIR is one the app was launched with and passes on to
         // its servers too (`ChildEnvironment`), so the doctor it runs has nothing to warn of.
         #expect(fixes["config"] == .some(nil))
+    }
+
+    // MARK: - Updates
+
+    @Test func updatesReadsStructuredUpdateReports() throws {
+        let behind = try block("updates/offline-behind")
+        #expect(behind.words == UpdateCheck.arguments(appVersion: "0.3.2", appMinimumCLI: "99.0.0", refresh: false))
+        guard case .report(let behindReport) = UpdateCheck.answer(behind.result) else {
+            Issue.record("could not decode updates/offline-behind")
+            return
+        }
+        #expect(behindReport.status == "action_required")
+        #expect(behindReport.remoteStatus == "offline")
+        #expect(behindReport.cli.behindAppMinimum)
+        #expect(behindReport.recommendations.map(\.id) == ["cli_minimum"])
+
+        let clean = try block("updates-refresh/offline-clean")
+        #expect(clean.words == UpdateCheck.arguments(appVersion: "0.3.2", appMinimumCLI: "0.1.0", refresh: true))
+        guard case .report(let cleanReport) = UpdateCheck.answer(clean.result) else {
+            Issue.record("could not decode updates-refresh/offline-clean")
+            return
+        }
+        #expect(cleanReport.status == "offline")
+        #expect(!cleanReport.cli.behindAppMinimum)
+        #expect(cleanReport.recommendations.isEmpty)
     }
 
     // MARK: - Shown, not read

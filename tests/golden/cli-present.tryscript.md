@@ -56,7 +56,7 @@ $ metab open notes --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -73,7 +73,7 @@ handoff: [CWD]/notes
 open_in: browser (environment)
 delivers_to: browser
 code: browser_preferred
-reason: open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser
+reason: open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser
 ? 0
 ```
 
@@ -99,7 +99,7 @@ $ metab open notes/README.md --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -124,7 +124,7 @@ $ metab open notes/link.md --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -154,7 +154,7 @@ $ metab open notes --path docs/guide.md --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -177,7 +177,7 @@ $ metab open notes --path docs --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -207,7 +207,7 @@ $ metab open https://github.com/Octo/Demo.git --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -224,7 +224,7 @@ handoff: https://github.com/octo/demo
 open_in: browser (environment)
 delivers_to: browser
 code: browser_preferred
-reason: open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser
+reason: open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser
 ? 0
 ```
 
@@ -240,7 +240,7 @@ handoff: https://github.com/octo/demo/pull/7
 open_in: browser (environment)
 delivers_to: browser
 code: browser_preferred
-reason: open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser
+reason: open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser
 ? 0
 ```
 
@@ -265,7 +265,7 @@ $ metab open https://github.com/octo/demo/tree/main --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -290,7 +290,7 @@ $ metab open https://github.com/octo/demo/tree/refs/tags/v1.0 --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -315,7 +315,7 @@ $ metab open https://github.com/octo/demo/tree/HEAD/docs --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -342,7 +342,7 @@ $ metab open 'https://github.com/octo/demo/blob/HEAD/docs/guide.md?plain=1#L3-L5
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -374,7 +374,7 @@ $ metab open https://github.com/octo/demo/tree/claude/x/docs --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -399,7 +399,7 @@ $ metab open https://raw.githubusercontent.com/octo/demo/refs/heads/main/README.
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -424,7 +424,7 @@ $ metab open https://github.com/octo/demo/blob/release/v1 --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -441,7 +441,7 @@ handoff: https://github.com/octo/demo/blob/main/docs/guide.md
 open_in: browser (environment)
 delivers_to: browser
 code: browser_preferred
-reason: open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser
+reason: open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser
 ? 0
 ```
 
@@ -466,7 +466,7 @@ $ metab open https://github.com/octo/demo/pull/7 --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -491,7 +491,7 @@ $ metab open https://github.com/octo/demo/pull/7/checks --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -524,7 +524,7 @@ $ metab open 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac301
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -549,7 +549,7 @@ $ metab open 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac' -
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -579,7 +579,7 @@ $ metab open 'https://github.com/octo/demo/pull/7/changes#diff-be97662273fac8ac3
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -604,7 +604,7 @@ $ metab open https://github.com/octo/demo/pull/7/changes --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -629,7 +629,7 @@ $ metab open https://github.com/octo/demo/commit/1A2B3C4D --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -654,7 +654,7 @@ $ metab open https://github.com/octo/demo/commit/0123456789ABCDEF0123456789abcde
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -679,7 +679,7 @@ $ metab open https://github.com/octo/demo/pull/7/commits/0123456789abcdef0123456
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -819,7 +819,7 @@ $ metab open https://github.com/octo/demo/issues/42#issuecomment-99 --dry-run --
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -844,7 +844,7 @@ $ metab open https://github.com/octo/demo/issues --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -869,7 +869,7 @@ $ metab open https://github.com/octo/demo/pulls --dry-run --json
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -973,7 +973,7 @@ $ metab open https://example.com/octo/demo.git --dry-run --json
   "handoff": null,
   "refusal": {
     "code": "unsupported_source",
-    "message": "--present opens a local file or folder, or a GitHub URL; give one of those"
+    "message": "metab open opens a local file or folder, or a GitHub URL; give one of those"
   },
   "decision": null
 }
@@ -990,7 +990,7 @@ $ metab open file:///srv/git/demo.git --dry-run --json
   "handoff": null,
   "refusal": {
     "code": "unsupported_source",
-    "message": "--present opens a local file or folder, or a GitHub URL; give one of those"
+    "message": "metab open opens a local file or folder, or a GitHub URL; give one of those"
   },
   "decision": null
 }
@@ -1092,7 +1092,7 @@ $ metab open notes --dry-run --json 2>&1
     "bundle_id": null,
     "bundle_path": null,
     "code": "browser_preferred",
-    "reason": "open_in is browser, so --present looks for no app and starts a metab server for the target that opens it in a browser",
+    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
     "fallback": null
   }
 }
@@ -1124,7 +1124,7 @@ decision:
   bundle_id: null
   bundle_path: null
   code: browser_preferred
-  reason: open_in is browser, so --present looks for no app and starts a metab server
+  reason: open_in is browser, so metab open looks for no app and starts a metab server
     for the target that opens it in a browser
   fallback: null
 ? 0
