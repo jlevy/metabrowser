@@ -105,23 +105,24 @@ def test_readme_manual_reports_missing_source_sections() -> None:
         manuals.readme_sections("## Quick Start\n\nRun it.\n")
 
 
-def test_readme_intro_html_parses_two_paragraphs_and_rewrites_links() -> None:
+def test_readme_intro_html_parses_paragraphs_and_rewrites_links() -> None:
     markdown = (
         '<p align="center"><img src="images/metabrowser-icon.png" alt="icon"></p>\n\n'
         '<h1 align="center">Metabrowser</h1>\n\n'
         "First paragraph with [install](docs/guide-installation.md#install-metab).\n\n"
         "Second paragraph mentioning `metab` and [concepts](docs/metabrowser-concepts.md).\n\n"
+        "Third paragraph explaining extensibility.\n\n"
         "## Quick Start\n\nLater paragraph.\n"
     )
     html = manuals.readme_intro_html(markdown)
-    assert html.count("<p>") == 2
+    assert html.count("<p>") == 3
     assert 'href="docs/installation.html#install-metab"' in html
     assert 'href="docs/concepts.html"' in html
     assert "<code>metab</code>" in html
     assert "Later paragraph" not in html
 
-    with pytest.raises(ValueError, match="Expected 2 opening orientation paragraphs"):
-        manuals.readme_intro_html("# Title\n\nOnly one.\n\n## Quick Start\n")
+    with pytest.raises(ValueError, match="Expected opening orientation paragraphs"):
+        manuals.readme_intro_html("# Title\n\n## Quick Start\n")
 
 
 def test_readme_feature_cards_and_note_parse_and_rewrite_links() -> None:

@@ -5,18 +5,20 @@
 <p align="center"><a href="https://metabrowser.dev">metabrowser.dev</a></p>
 
 Metabrowser is a fast, local browser for files, structured data, Git history, and GitHub
-pull requests, running as a native macOS app or in any web browser.
-It is *not* an editor or an agent interface: it works with any coding agent environment,
-sits alongside the tools you already use, and effectively replaces browsing files in an
-IDE or on `github.com`.
+pull requests. It runs as a native macOS app or in any web browser.
+
+It is *not* an editor or an agent interface.
+It works with any coding agent environment, sits alongside the tools you already use,
+and replaces browsing files in an IDE or on `github.com`.
 
 Start with Recent to see what just changed, Treemap to see what takes up space, Activity
-to follow Git and GitHub events, and Code to inspect language and folder metrics, while
-coding agents query the same workspace through the `metab` CLI and hand any file, diff,
+to follow Git and GitHub events, and Code to inspect language and folder metrics.
+Coding agents query the same workspace through the `metab` CLI and hand any file, diff,
 or pull request straight into your window.
-Its decoupled Python backend and simple, high-performance JavaScript frontend make it
-straightforward for you or your agents to extend for new file types, remote or custom
-filesystems, and rich text or graphical visualizations.
+
+Its decoupled Python backend and simple, fast JavaScript frontend make it easy for you
+or your agents to extend for new file types, remote or custom filesystems, and rich text
+or graphical visualizations.
 
 ## Quick Start
 

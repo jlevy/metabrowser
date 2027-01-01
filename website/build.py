@@ -385,9 +385,10 @@ def _render_inline_markdown(markdown: str) -> str:
 
 
 def _render_intro_section(intro_html: str) -> str:
-    """Render the two README orientation paragraphs in the homepage overview flow."""
+    """Render the README orientation paragraphs under the How Does It Work? heading."""
     return (
-        '<section class="mb-section mb-intro" id="overview" aria-label="Overview">'
+        '<section class="mb-section mb-intro" id="overview" aria-labelledby="overview-heading">'
+        '<h2 id="overview-heading">How Does It Work?</h2>'
         f'<div class="mb-intro-body">{intro_html}</div>'
         "</section>"
     )
@@ -479,10 +480,10 @@ def _render_home_sections(
         f'<div class="mb-card-grid">{"".join(example_cards)}</div>'
         "</section>"
         '<section class="mb-section" id="manuals" aria-labelledby="manuals-heading">'
-        '<h2 id="manuals-heading">Read the Same Manuals Shipped with <code>metab docs</code></h2>'
+        '<h2 id="manuals-heading">Read More</h2>'
         '<p class="mb-editorial-note">'
-        "Every guide below is rendered directly from the checked-in repository Markdown: "
-        "one source for GitHub, the CLI, the Mac app, and the web."
+        "All the documentation below is also included in the built-in manual, the Metabrowser "
+        "skill, and the CLI for coding agents (via <code>metab docs</code>)."
         "</p>"
         f'<div class="mb-card-grid mb-manual-grid">{"".join(manual_cards)}</div>'
         "</section>"

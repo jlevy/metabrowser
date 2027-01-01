@@ -9,8 +9,8 @@ Shared product orientation and feature descriptions live in one place,
 [README.md](../README.md), and are parsed into the homepage by [manuals.py](manuals.py)
 so GitHub and `metabrowser.dev` never drift:
 
-- The 2 opening orientation paragraphs before `## Quick Start` render in the homepage
-  overview flow (`readme_intro_html()`).
+- The opening orientation paragraphs before `## Quick Start` render under **How Does It
+  Work?** in the homepage overview flow (`readme_intro_html()`).
 - The 6 bullets under `## What It’s Built For` render as the 2×3 homepage card grid
   (`readme_feature_cards()`, plus the optional single trailing note via
   `readme_built_for_note_html()`). Keep each bullet a single paragraph in

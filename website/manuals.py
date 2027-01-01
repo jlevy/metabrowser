@@ -277,7 +277,7 @@ def readme_intro_html(
     markdown: str,
     save_image: Callable[[str, bytes], str] | None = None,
 ) -> str:
-    """Parse the 2 opening orientation paragraphs before ``## Quick Start`` for index.html."""
+    """Parse the opening orientation paragraphs before ``## Quick Start`` for index.html."""
     tokens = MarkdownIt().parse(markdown)
     paragraphs: list[str] = []
     for index, token in enumerate(tokens):
@@ -287,9 +287,9 @@ def readme_intro_html(
             break
         if token.type == "paragraph_open":
             paragraphs.append(tokens[index + 1].content.strip())
-    if len(paragraphs) != 2:
+    if not paragraphs:
         raise ValueError(
-            f"Expected 2 opening orientation paragraphs in README.md, found {len(paragraphs)}"
+            "Expected opening orientation paragraphs in README.md before ## Quick Start"
         )
     tree = parse_markdown("\n\n".join(paragraphs), title="", trust_mode="sanitized")
     rewritten = rewrite(
