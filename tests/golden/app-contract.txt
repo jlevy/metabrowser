@@ -118,20 +118,6 @@ exit: 0
       ]
     },
     {
-      "name": "fsqlite",
-      "display_name": "<text>",
-      "version": "<text>",
-      "source": "builtin",
-      "enabled": true,
-      "availability_summary": null,
-      "remedy": null,
-      "static_root": "<BUILTIN>/fsqlite",
-      "requires": [
-        "sqlite",
-        "table"
-      ]
-    },
-    {
       "name": "github",
       "display_name": "<text>",
       "version": "<text>",

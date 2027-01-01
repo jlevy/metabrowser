@@ -72,8 +72,7 @@ registry. The same registry lets installed plugins register their own
 The manifest’s `requires = ["structured"]` declares the plugin used to render event
 payloads. The Codex provider reads known tables using Python’s SQLite library.
 The `sqlite` plugin separately provides general-purpose database browsing and requires
-`table`. The bundled `fsqlite` plugin adds store-specific views and requires both
-`sqlite` and `table`. `metab plugins list` lists these edges in its `REQUIRES` column.
+`table`. `metab plugins list` lists these edges in its `REQUIRES` column.
 The Mac app shows them in Settings → Plugins alongside each plugin.
 
 The [agent browsing guide](reference-plugin-agents.md#browsing-agent-history) explains
@@ -517,8 +516,7 @@ other views: it reads the plugin’s own parse of a JSON or YAML file and refuse
   table ids are its address segments, and its kind declares a `children` hook that lists
   them
   ([Navigation Containers](project/architecture/arch-plugin-system.md#navigation-containers)).
-  The SQLite source (`builtin_plugins/sqlite/`) is one, and the fsqlite store’s
-  (`builtin_plugins/fsqlite/`), whose file is a marker naming the database it reads.
+  The SQLite source (`builtin_plugins/sqlite/`) is one.
 - Name a keyless row by its position with `position_key(n)`, counting from 1, and a
   keyed one with `encode_key(values)`; mint cursors with `encode_cursor`, falling back
   to `positional_cursor` past `TABLE_TOKEN_MAX_CHARS`. Every token is deterministic.

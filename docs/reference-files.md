@@ -196,7 +196,6 @@ Session, Log, Charts, and Raw JSON views keys of their own.
 | HTML | Preview, in a sandboxed frame, and Source |
 | Patches (`.patch`, `.diff`) | Diff, the same view commits and pull requests use |
 | SQLite databases, whatever their name | Table lists tables and views and opens their rows. Schema shows definitions and relationships. Info shows the access mode, database details, and SQLite version. |
-| An fsqlite store’s `fsqlite.json` | Table, Schema, and Info, for the store’s database |
 | Other binary files | Bytes, a view of the file’s bytes |
 
 A patch file also expands in the tree like a folder, with one row per changed file.

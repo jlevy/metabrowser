@@ -12,7 +12,7 @@ follows; this module owns the SQL.
 Requests, each one short read through :func:`sqlite_access.read`:
 
 - ``sqlite_catalog``: the database's tables, views, and virtual tables with an estimate
-  of each one's rows, its ``application_id``, and its encoding.
+  of each one's rows and its encoding.
 - ``sqlite_describe``: one object's columns, key, foreign keys in both directions,
   indexes, triggers, DDL, and whether it holds more rows than an unindexed sort may
   read.
@@ -107,8 +107,6 @@ _TOOBIG: Final = 18  # SQLITE_TOOBIG
 _AUTH: Final = 23  # SQLITE_AUTH
 _INTERRUPT: Final = sqlite3.SQLITE_INTERRUPT
 _ROWID_ALIASES: Final = ("rowid", "_rowid_", "oid")
-_FSQLITE_ID: Final = 0x4653514C
-_FSQLITE_TABLES: Final = frozenset({"fsqlite_meta", "applied_tx"})
 _ENCODINGS: Final = {"UTF-8": "utf-8", "UTF-16le": "utf-16-le", "UTF-16be": "utf-16-be"}
 
 type Wire = Any
@@ -331,12 +329,10 @@ def _pragma(connection: sqlite3.Connection, name: str) -> Any:
     return value.decode() if isinstance(value, bytes) else value
 
 
-def _group(item: dict[str, Any], application_id: int) -> str:
+def _group(item: dict[str, Any]) -> str:
     name = str(item["name"]).lower()
     kind = item["type"]
     if kind == "shadow" or name.startswith("sqlite_"):
-        return "internal"
-    if application_id == _FSQLITE_ID and name in _FSQLITE_TABLES:
         return "internal"
     if kind == "view":
         return "views"
@@ -397,12 +393,11 @@ def catalog(
     connection: sqlite3.Connection, deadline: float, denied: frozenset[str] = frozenset()
 ) -> dict[str, Any]:
     connection.text_factory = bytes
-    application_id = int(_pragma(connection, "application_id"))
     encoding = str(_pragma(connection, "encoding"))
     objects = _objects(connection)
     estimates = _estimates(connection, objects, deadline, denied)
     for item in objects:
-        item["group"] = _group(item, application_id)
+        item["group"] = _group(item)
         item["estimate"] = estimates.get(str(item["name"]).lower())
         name = str(item["name"])
         key: list[str] = []
@@ -410,7 +405,7 @@ def catalog(
             key, _ = _key(connection, item, _columns(connection, name))
         item["key"] = key
         item["keyed"] = bool(key)
-    return {"application_id": application_id, "encoding": encoding, "objects": objects}
+    return {"encoding": encoding, "objects": objects}
 
 
 # ── One object ─────────────────────────────────────────────────
@@ -574,7 +569,6 @@ def describe(
     item = next((item for item in objects if item["name"] == name), None)
     if item is None:
         return None
-    application_id = int(_pragma(connection, "application_id"))
     exact = str(item["name"])
     # Why the object is not read here: `virtual` (it is a virtual table), `shadow` (it
     # may be a virtual table's shadow table), `reads_virtual` (a view that reads one),
@@ -632,7 +626,7 @@ def describe(
     return {
         "name": exact,
         "type": item["type"],
-        "group": _group(item, application_id),
+        "group": _group(item),
         "without_rowid": item["without_rowid"],
         "strict": item["strict"],
         "sql": item["sql"],

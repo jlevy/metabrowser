@@ -197,8 +197,7 @@ export function drawSchema(root, model) {
 
 /**
  * Mount the Schema view of the database or table at `ctx.path`, from *plugin*'s `schema`
- * route: this plugin's, or the fsqlite plugin's for a store's snapshot, which answers in
- * the same shape.
+ * route.
  *
  * @param {HTMLElement} container
  * @param {TablesContext} ctx
@@ -252,7 +251,7 @@ let structuredTreePromise = null;
 
 /**
  * Lazily load the shared inline structured tree renderer only when a record actually
- * contains a JSON cell, so opening ordinary SQLite/fSQLite tables pays zero extra cost.
+ * contains a JSON cell, so opening ordinary SQLite tables pays zero extra cost.
  *
  * @param {TablesSdk} sdk
  */

@@ -227,7 +227,7 @@ nonisolated enum ContractGolden {
         }
         #expect(listed.plugins.first { $0.name == "agents" }?.requires == ["structured"])
         #expect(listed.plugins.first { $0.name == "sqlite" }?.requires == ["table"])
-        #expect(listed.plugins.first { $0.name == "fsqlite" }?.requires == ["sqlite", "table"])
+        #expect(listed.plugins.first { $0.name == "unknown-jsonl" }?.requires == ["agents", "table"])
         let codePlugin = try #require(listed.plugins.first { $0.name == "code-analysis" })
         #expect(!codePlugin.isEnabled)
         #expect(codePlugin.availabilitySummary == ContractGolden.text)
