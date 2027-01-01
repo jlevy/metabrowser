@@ -3,7 +3,7 @@
 import argparse
 import json
 import re
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from html import escape, unescape
 from pathlib import Path
@@ -109,7 +109,8 @@ def build(output: Path, media: Path | None = None) -> None:
             if (
                 file.name not in current
                 and re.fullmatch(
-                    r"[a-z][a-z0-9-]*-[a-f0-9]{20}\.(css|js|png|jpg|woff2|txt|webp|mp4)", file.name
+                    r"[a-z][a-z0-9-]*-[a-f0-9]{20}\.(css|js|png|jpg|svg|woff2|txt|webp|mp4)",
+                    file.name,
                 )
                 and file.is_file()
             ):
@@ -120,6 +121,58 @@ OG_WIDTH = 1200
 OG_HEIGHT = 630
 OG_ALT = "Metabrowser: Effortlessly browse millions of files and thousands of PRs."
 DEFAULT_DESCRIPTION = "Fast local browser for files, Git history, and offline PRs."
+ICO_SIZES = (16, 32)
+FAVICON_PNG_SIZE = 32
+APPLE_TOUCH_ICON_SIZE = 180
+MANIFEST_ICON_SMALL_SIZE = 192
+MANIFEST_ICON_LARGE_SIZE = 512
+
+
+@dataclass(frozen=True)
+class _FaviconBundle:
+    svg: str
+    png_32: str
+    apple_touch: str
+
+
+def _verify_png(data: bytes, expected_size: tuple[int, int], label: str) -> None:
+    """Confirm a checked-in PNG carries a valid IHDR header at the exact pixel dimensions."""
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        raise ValueError(f"Invalid {label}: expected PNG")
+    width = int.from_bytes(data[16:20], "big")
+    height = int.from_bytes(data[20:24], "big")
+    if (width, height) != expected_size:
+        raise ValueError(
+            f"Expected {expected_size[0]}x{expected_size[1]} {label}, got {width}x{height}"
+        )
+
+
+def _verify_ico(data: bytes, expected_sizes: tuple[int, ...]) -> None:
+    """Confirm favicon.ico carries a valid multi-size ICO header and bounded image entries."""
+    if len(data) < 6 or data[:4] != b"\x00\x00\x01\x00":
+        raise ValueError("Invalid favicon.ico: expected ICO header")
+    count = int.from_bytes(data[4:6], "little")
+    if count != len(expected_sizes) or len(data) < 6 + 16 * count:
+        raise ValueError(f"Expected {len(expected_sizes)} ICO entries, got {count}")
+    found: list[int] = []
+    for index in range(count):
+        entry = data[6 + 16 * index : 6 + 16 * (index + 1)]
+        width = entry[0] or 256
+        height = entry[1] or 256
+        size_bytes = int.from_bytes(entry[8:12], "little")
+        offset = int.from_bytes(entry[12:16], "little")
+        if width != height or size_bytes == 0 or offset + size_bytes > len(data):
+            raise ValueError(f"Corrupt ICO entry {index}: {width}x{height} ({size_bytes} bytes)")
+        found.append(width)
+    if tuple(found) != expected_sizes:
+        raise ValueError(f"Expected ICO sizes {expected_sizes}, got {tuple(found)}")
+
+
+def _verify_svg(data: bytes, label: str) -> None:
+    """Confirm a checked-in SVG favicon is well-formed UTF-8 SVG with an explicit viewBox."""
+    text = data.decode("utf-8").strip()
+    if not text.startswith("<svg") or "viewBox=" not in text or not text.endswith("</svg>"):
+        raise ValueError(f"Invalid {label}: expected <svg ... viewBox=...>...</svg>")
 
 
 def _extract_description(markdown: str, *, limit: int = 180) -> str:
@@ -139,13 +192,63 @@ def _extract_description(markdown: str, *, limit: int = 180) -> str:
 def _load_og_image(output: Path) -> str:
     """Verify and publish the 1200x630 PNG social share image."""
     data = (SITE / "posters/og-image.png").read_bytes()
-    if data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
-        raise ValueError("Invalid OG social image: expected PNG")
-    width = int.from_bytes(data[16:20], "big")
-    height = int.from_bytes(data[20:24], "big")
-    if (width, height) != (OG_WIDTH, OG_HEIGHT):
-        raise ValueError(f"Expected {OG_WIDTH}x{OG_HEIGHT} OG image, got {width}x{height}")
+    _verify_png(data, (OG_WIDTH, OG_HEIGHT), "OG image")
     return asset(output, "og-image.png", data)
+
+
+def _load_favicons(output: Path, icon_512: str) -> _FaviconBundle:
+    """Verify and publish the modern favicon, touch-icon, and web-manifest bundle.
+
+    Source icons in website/icons/ are generated deterministically from the official
+    release vector master (apps/macos/AppIcon/metabrowser-icon.svg) via
+    apps/macos/AppIcon/render-svg.swift so offline and --no-dev builds stay dependency-free.
+    """
+    icons_dir = SITE / "icons"
+
+    ico_data = (icons_dir / "favicon.ico").read_bytes()
+    _verify_ico(ico_data, ICO_SIZES)
+    (output / "favicon.ico").write_bytes(ico_data)
+
+    svg_data = (icons_dir / "favicon.svg").read_bytes()
+    _verify_svg(svg_data, "favicon.svg")
+    svg_asset = asset(output, "favicon.svg", svg_data)
+
+    png_32_data = (icons_dir / "favicon-32.png").read_bytes()
+    _verify_png(png_32_data, (FAVICON_PNG_SIZE, FAVICON_PNG_SIZE), "favicon-32.png")
+    png_32_asset = asset(output, "favicon-32.png", png_32_data)
+
+    apple_data = (icons_dir / "apple-touch-icon.png").read_bytes()
+    _verify_png(apple_data, (APPLE_TOUCH_ICON_SIZE, APPLE_TOUCH_ICON_SIZE), "apple-touch-icon.png")
+    (output / "apple-touch-icon.png").write_bytes(apple_data)
+    apple_asset = asset(output, "apple-touch-icon.png", apple_data)
+
+    icon_192_data = (icons_dir / "icon-192.png").read_bytes()
+    _verify_png(icon_192_data, (MANIFEST_ICON_SMALL_SIZE, MANIFEST_ICON_SMALL_SIZE), "icon-192.png")
+    icon_192_asset = asset(output, "icon-192.png", icon_192_data)
+
+    webmanifest = {
+        "name": "Metabrowser",
+        "short_name": "Metabrowser",
+        "icons": [
+            {
+                "src": icon_192_asset,
+                "sizes": f"{MANIFEST_ICON_SMALL_SIZE}x{MANIFEST_ICON_SMALL_SIZE}",
+                "type": "image/png",
+            },
+            {
+                "src": icon_512,
+                "sizes": f"{MANIFEST_ICON_LARGE_SIZE}x{MANIFEST_ICON_LARGE_SIZE}",
+                "type": "image/png",
+            },
+        ],
+        "theme_color": "#ffffff",
+        "background_color": "#ffffff",
+        "display": "standalone",
+    }
+    (output / "site.webmanifest").write_text(
+        json.dumps(webmanifest, indent=2) + "\n", encoding="utf-8"
+    )
+    return _FaviconBundle(svg=svg_asset, png_32=png_32_asset, apple_touch=apple_asset)
 
 
 def _render_inline_markdown(markdown: str) -> str:
@@ -394,7 +497,12 @@ def render(output: Path, media: Path | None) -> None:
         + (SITE / "site.css").read_text(encoding="utf-8")
     )
     css = asset(output, "site.css", styles.encode())
-    icon = asset(output, "metabrowser.png", (ROOT / "images/metabrowser-icon.png").read_bytes())
+    icon_data = (ROOT / "images/metabrowser-icon.png").read_bytes()
+    _verify_png(
+        icon_data, (MANIFEST_ICON_LARGE_SIZE, MANIFEST_ICON_LARGE_SIZE), "metabrowser-icon.png"
+    )
+    icon = asset(output, "metabrowser.png", icon_data)
+    favicons = _load_favicons(output, icon)
     og_image = _load_og_image(output)
     script = asset(output, "site.js", (SITE / "site.js").read_bytes())
     kpress_licenses = Path(kpress.__file__).parent / "licenses"
@@ -481,8 +589,11 @@ def render(output: Path, media: Path | None) -> None:
             f'<meta name="description" content="{escape(description)}">\n'
             f'<link rel="canonical" href="{page_url}">\n'
             f"{alt_md}"
-            f'<link rel="icon" type="image/png" href="{base}{icon}">\n'
-            f'<link rel="apple-touch-icon" href="{base}{icon}">\n'
+            f'<link rel="icon" href="{base}favicon.ico" sizes="32x32">\n'
+            f'<link rel="icon" type="image/png" sizes="32x32" href="{base}{favicons.png_32}">\n'
+            f'<link rel="icon" type="image/svg+xml" href="{base}{favicons.svg}">\n'
+            f'<link rel="apple-touch-icon" sizes="180x180" href="{base}{favicons.apple_touch}">\n'
+            f'<link rel="manifest" href="{base}site.webmanifest">\n'
             '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">\n'
             '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#18191c">\n'
             '<meta property="og:site_name" content="Metabrowser">\n'
