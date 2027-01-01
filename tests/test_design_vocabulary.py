@@ -2145,6 +2145,12 @@ def test_every_prose_surface_reads_the_measure() -> None:
 
     styles = (STATIC / "styles.css").read_text(encoding="utf-8")
     assert "--doc-measure: calc(" in styles
+    assert "--chrome-prose-measure: calc(" in styles
+    assert (
+        "--reading-column-measure: max(var(--doc-measure), var(--chrome-prose-measure));" in styles
+    )
+    assert "--page-card-border-width: 1px;" in styles
+    assert "--boxed-prose-frame-inline: calc(" in styles
     assert "--kpress-measure: var(--doc-measure)" in _rule(
         styles, ".metabrowser-kpress-host .kpress"
     )
@@ -2156,14 +2162,20 @@ def test_every_prose_surface_reads_the_measure() -> None:
     assert fallback == ["var(--doc-measure)"]
     overview = (REPO_ROOT / BUILTIN_PLUGINS / "folder/overview.css").read_text(encoding="utf-8")
     assert "var(--doc-measure)" in overview
-    # Commit and PR pages start at the pane gutter and share the README's measure.
+    # Commit and PR pages start at the pane gutter and share the reading-column measure
+    # plus the exact .page-card border and boxed-prose inline padding frame.
     rules = _rules_of(STATIC / "styles.css")
+    assert (
+        dict(rules)[".page-card"]["border"] == "var(--page-card-border-width) solid var(--border)"
+    )
     columns = [
         declarations for selector, declarations in rules if selector == ".page-reading-column"
     ]
     assert len(columns) == 1
     column = columns[0]
-    assert "var(--doc-measure)" in column["max-width"]
+    assert "var(--reading-column-measure)" in column["max-width"]
+    assert "var(--boxed-prose-frame-inline)" in column["max-width"]
+    assert "var(--pane-header-padding-x)" not in column["max-width"]
     assert column["margin-inline-end"] == "auto"
     placeholder_columns = [
         declarations
@@ -2173,8 +2185,12 @@ def test_every_prose_surface_reads_the_measure() -> None:
     assert placeholder_columns == [column]
     assert dict(rules)[".page-heading"]["font-size"] == "var(--page-title-font-size)"
     github_css = REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"
+    github_text = github_css.read_text(encoding="utf-8")
+    assert "var(--reading-column-measure)" in github_text
+    assert "var(--boxed-prose-frame-inline)" in github_text
     page = dict(_rules_of(github_css))[".github-pull"]
     assert "--doc-measure" not in page
+    assert "--reading-column-measure" not in page
     assert (
         page["--page-reading-gutter"]
         == dict(_rules_of(STATIC / "styles.css"))[".pull-request-placeholder"][
