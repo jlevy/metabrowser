@@ -7245,11 +7245,18 @@ def test_meter_palette_latency_scale_running_hue_and_header_alignment() -> None:
     cfg_ints = {key: int(val) for key, val in re.findall(r"(\w+):\s*(\d+)\b", cfg_match.group(1))}
     base_bar = dict(_declarations(_rule(styles_text, ".nav-network-bar")))
     header_bar = dict(_declarations(_rule(styles_text, ".nav-network-meter .nav-network-bar")))
+    header_meter = dict(_declarations(_rule(styles_text, ".nav-network-meter")))
     wide_meter = shell_rules[".network-status-meter-wide"]
     assert base_bar["--meter-brick-height"] == f"{cfg_ints['brickHeightPx']}px"
     assert base_bar["--meter-tick-gap"] == f"{cfg_ints['tickGapPx']}px"
     assert header_bar["--meter-brick-height"] == f"{cfg_ints['headerBrickHeightPx']}px"
     assert header_bar["--meter-tick-gap"] == f"{cfg_ints['headerTickGapPx']}px"
+    assert header_meter["--meter-track-height"] == f"{cfg_ints['headerTrackHeightPx']}px"
+    expected_header_track = (
+        cfg_ints["headerMaxDiscreteTicks"] * cfg_ints["headerBrickHeightPx"]
+        + (cfg_ints["headerMaxDiscreteTicks"] - 1) * cfg_ints["headerTickGapPx"]
+    )
+    assert cfg_ints["headerTrackHeightPx"] == expected_header_track
     assert wide_meter["--meter-track-height"] == f"{cfg_ints['popoverTrackHeightPx']}px"
     expected_init_track = (
         cfg_ints["popoverMaxDiscreteTicks"] * cfg_ints["brickHeightPx"]

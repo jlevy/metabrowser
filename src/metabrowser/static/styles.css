@@ -11425,10 +11425,16 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 }
 
 .nav-network-meter {
+  --meter-track-height: 10px;
   display: inline-flex;
   align-items: flex-end;
   gap: 1px;
-  height: 16px;
+  height: var(--meter-track-height);
+  /* Shift the 10 px track up by 0.5 px (1 px margin-block-end inside
+     align-items: center) so the bars' bottom edge aligns with CLOUD_SVG's
+     painted bottom (y=19.5 of 24 in the 14 px glyph box) and the root name's
+     alphabetic baseline. */
+  margin-block-end: 1px;
   pointer-events: none;
 }
 .nav-network-meter[data-conveyor="true"] {
@@ -11464,7 +11470,6 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 .nav-network-meter > .nav-network-tape-viewport {
   width: 23px;
   flex: none;
-  padding-block: 1px;
 }
 .network-status-meter-wide > .nav-network-tape-viewport {
   /* Exact integer width for 23 history bars + 22 internal 2 px gaps so every history bar

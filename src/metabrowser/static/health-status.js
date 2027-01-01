@@ -23,12 +23,13 @@
 
   // Centralized activity-meter timing and fixed-brick settings so bucket quantization,
   // live speed window, rolling totals window, and additive brick capacities stay in one
-  // place. Track heights match CSS (`.nav-network-meter` 16 px - 2 px padding = 14 px with
-  // 0 px slice gaps -> 7 contiguous 2 px bricks = 14 px; `.network-status-meter-wide`
-  // starts at 58 px track + 4 px padding = 62 px with 3 px bricks + 2 px gaps -> 12 full
-  // bricks = 58 px, stepping up monotonically in 4-brick increments up to 24 bricks
-  // (118 px track) when larger bursts arrive so slices are never cut off and short
-  // viewports still hold the sticky header and footer cleanly with zero thin top slivers).
+  // place. Track heights match CSS (`.nav-network-meter` 10 px track with 0 px slice gaps
+  // -> 5 contiguous 2 px bricks = 10 px, aligned to CLOUD_SVG's painted bottom and the
+  // root name's alphabetic baseline; `.network-status-meter-wide` starts at 58 px track +
+  // 4 px padding = 62 px with 3 px bricks + 2 px gaps -> 12 full bricks = 58 px, stepping
+  // up monotonically in 4-brick increments up to 24 bricks (118 px track) when larger
+  // bursts arrive so slices are never cut off and short viewports still hold the sticky
+  // header and footer cleanly with zero thin top slivers).
   const ACTIVITY_METER_CONFIG = Object.freeze({
     bucketSeconds: 10,
     rateWindowSeconds: 10,
@@ -36,11 +37,11 @@
     barSliceMode: /** @type {ActivityBarSliceMode} */ ("fixed"),
     headerBarCount: 8,
     popoverBarCount: 24,
-    headerMaxDiscreteTicks: 7,
+    headerMaxDiscreteTicks: 5,
     popoverMaxDiscreteTicks: 12,
     popoverMaxStackStep: 4,
     popoverHardMaxDiscreteTicks: 24,
-    headerTrackHeightPx: 14,
+    headerTrackHeightPx: 10,
     popoverTrackHeightPx: 58,
     headerBrickHeightPx: 2,
     brickHeightPx: 3,
