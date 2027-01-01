@@ -12,7 +12,7 @@ follows; this module owns the SQL.
 Requests, each one short read through :func:`sqlite_access.read`:
 
 - ``sqlite_catalog``: the database's tables, views, and virtual tables with an estimate
-  of each one's rows, its ``application_id``, and its encoding.
+  of each one's rows and its encoding.
 - ``sqlite_describe``: one object's columns, key, foreign keys in both directions,
   indexes, triggers, DDL, and whether it holds more rows than an unindexed sort may
   read.
@@ -393,7 +393,6 @@ def catalog(
     connection: sqlite3.Connection, deadline: float, denied: frozenset[str] = frozenset()
 ) -> dict[str, Any]:
     connection.text_factory = bytes
-    application_id = int(_pragma(connection, "application_id"))
     encoding = str(_pragma(connection, "encoding"))
     objects = _objects(connection)
     estimates = _estimates(connection, objects, deadline, denied)
@@ -406,7 +405,7 @@ def catalog(
             key, _ = _key(connection, item, _columns(connection, name))
         item["key"] = key
         item["keyed"] = bool(key)
-    return {"application_id": application_id, "encoding": encoding, "objects": objects}
+    return {"encoding": encoding, "objects": objects}
 
 
 # ── One object ─────────────────────────────────────────────────
