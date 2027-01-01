@@ -184,6 +184,7 @@ try {
       theme,
       [main, ".tabs"],
       [
+        [".mb-hero-wordmark", "Public Sans"],
         [".mb-hero > h1", "Gelasio"],
         [".mb-hero > h1 + p", "Public Sans"],
         [".mb-card-body", "Public Sans"],

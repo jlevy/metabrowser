@@ -49,9 +49,10 @@ try {
 
   await evaluate(`(async () => {
     const icon = document.querySelector(".mb-hero-logo")?.getAttribute("src") ?? "";
+    const tagline = document.querySelector(".mb-hero > h1")?.textContent?.trim() ?? "";
     const still = document.querySelector("#still img")?.getAttribute("src") ?? "";
-    if (!icon || !still) {
-      throw new Error("Missing hero logo or overview still on live site");
+    if (!icon || !tagline || !still) {
+      throw new Error("Missing hero logo, tagline, or overview still on live site");
     }
     const style = document.createElement("style");
     style.textContent = \`
@@ -72,7 +73,7 @@ try {
       .og-canvas {
         width: 1200px;
         height: 630px;
-        padding: 30px 56px 0;
+        padding: 24px 56px 0;
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -83,24 +84,36 @@ try {
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 14px;
-        margin-bottom: 26px;
+        margin-bottom: 22px;
       }
       .og-brand img {
         display: block;
-        width: 68px;
-        height: 68px;
+        width: 60px;
+        height: 60px;
+        margin-bottom: 12px;
         filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.1));
       }
       .og-brand-name {
         font-family: var(--font-sans);
-        font-size: 28px;
+        font-size: 26px;
         font-weight: var(--weight-bold);
         letter-spacing: 0.2em;
         padding-left: 0.2em;
         text-transform: uppercase;
         color: var(--text);
         line-height: 1;
+        margin-bottom: 12px;
+      }
+      .og-tagline {
+        font-family: var(--kpress-host-font-serif);
+        font-size: 31px;
+        font-weight: var(--mb-prose-body-weight, 400);
+        letter-spacing: -0.02em;
+        line-height: 1.2;
+        color: var(--text);
+        white-space: nowrap;
+        max-width: 1088px;
+        margin: 0;
       }
       .og-frame {
         width: 1088px;
@@ -124,13 +137,27 @@ try {
     document.body.innerHTML = "";
     const canvas = document.createElement("div");
     canvas.className = "og-canvas";
-    canvas.innerHTML = \`
-      <div class="og-brand">
-        <img src="\${icon}" width="68" height="68" alt="">
-        <span class="og-brand-name">METABROWSER</span>
-      </div>
-      <div class="og-frame"><img src="\${still}" alt=""></div>
-    \`;
+    const brand = document.createElement("div");
+    brand.className = "og-brand";
+    const logoImg = document.createElement("img");
+    logoImg.src = icon;
+    logoImg.width = 60;
+    logoImg.height = 60;
+    logoImg.alt = "";
+    const brandName = document.createElement("span");
+    brandName.className = "og-brand-name";
+    brandName.textContent = "METABROWSER";
+    const taglineEl = document.createElement("p");
+    taglineEl.className = "og-tagline";
+    taglineEl.textContent = tagline;
+    brand.append(logoImg, brandName, taglineEl);
+    const frame = document.createElement("div");
+    frame.className = "og-frame";
+    const stillImg = document.createElement("img");
+    stillImg.src = still;
+    stillImg.alt = "";
+    frame.append(stillImg);
+    canvas.append(brand, frame);
     document.body.append(canvas);
     await Promise.all(
       [...document.images].map((img) =>
@@ -146,15 +173,33 @@ try {
     await new Promise(requestAnimationFrame);
   })()`);
 
-  // Assert the real self-hosted Public font rendered (never system fallbacks).
+  // Assert the real self-hosted Public fonts rendered (never system fallbacks) and tagline stays single-line without clipping.
   const { root } = await send("DOM.getDocument", { depth: 0 });
-  const selector = ".og-brand-name";
-  const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector });
-  assert.ok(nodeId, `Missing ${selector}`);
-  const { fonts } = await send("CSS.getPlatformFontsForNode", { nodeId });
+  for (const [selector, expectedFamily] of [
+    [".og-brand-name", "Public Sans"],
+    [".og-tagline", "Gelasio"],
+  ]) {
+    const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector });
+    assert.ok(nodeId, `Missing ${selector}`);
+    const { fonts } = await send("CSS.getPlatformFontsForNode", { nodeId });
+    assert.ok(
+      fonts.some((f) => f.isCustomFont && f.familyName.startsWith(expectedFamily)),
+      `${selector}: expected ${expectedFamily}, got ${JSON.stringify(fonts)}`,
+    );
+  }
+  const taglineFit = await evaluate(`(() => {
+    const el = document.querySelector(".og-tagline");
+    const rect = el.getBoundingClientRect();
+    return {
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    };
+  })()`);
   assert.ok(
-    fonts.some((f) => f.isCustomFont && f.familyName.startsWith("Public Sans")),
-    `${selector}: expected Public Sans, got ${JSON.stringify(fonts)}`,
+    taglineFit.scrollWidth <= taglineFit.clientWidth && taglineFit.width <= 1088,
+    `Tagline overflowed OG frame: ${JSON.stringify(taglineFit)}`,
   );
 
   const shot = await send("Page.captureScreenshot", { format: "png" });

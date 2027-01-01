@@ -1172,7 +1172,10 @@ def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(tmp_path: Path) -> 
     hero_match = re.search(r'<section class="mb-hero">(.*?)</section>', home_html, flags=re.DOTALL)
     assert hero_match is not None
     hero_html = hero_match.group(1)
-    assert re.search(rf"<h1\b[^>]*>{re.escape(expected_headline)}\.</h1>", hero_html)
+    assert re.search(
+        rf'<img class="mb-hero-logo"[^>]+><span class="mb-hero-wordmark">METABROWSER</span><h1\b[^>]*>{re.escape(expected_headline)}\.</h1>',
+        hero_html,
+    )
     assert hero_html.count("<p>") == 2
     assert (
         "<p>Understand massive GitHub repos.\n"

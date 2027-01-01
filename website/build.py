@@ -1325,6 +1325,7 @@ def render(output: Path, media: Path | None) -> None:
             hero_block = (
                 '<section class="mb-hero">'
                 f'<img class="mb-hero-logo" src="{icon}" width="64" height="64" alt="">'
+                '<span class="mb-hero-wordmark">METABROWSER</span>'
                 f"{hero_html}"
                 "</section>"
             )
