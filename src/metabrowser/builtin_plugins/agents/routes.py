@@ -24,6 +24,7 @@ session that is not there.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import heapq
 import json
 import math
@@ -513,13 +514,19 @@ def _guarded(
     handler: Callable[[Request], dict[str, object] | Response],
 ) -> Callable[[Request], Response]:
     def wrapped(request: Request) -> Response:
-        try:
-            result = handler(request)
-            if isinstance(result, Response):
-                return result
-            return JSONResponse(result)
-        except _Refusal as refusal:
-            return refusal.response()
+        # Synchronous (`sync=1`) requests wait on background workers, so do not mark them as
+        # interactive foreground preemption (which would throttle the very workers they wait on).
+        scope = (
+            contextlib.nullcontext() if _flag(request, "sync") else catalogs.foreground_request()
+        )
+        with scope:
+            try:
+                result = handler(request)
+                if isinstance(result, Response):
+                    return result
+                return JSONResponse(result)
+            except _Refusal as refusal:
+                return refusal.response()
 
     wrapped.__name__ = handler.__name__
     wrapped.__doc__ = handler.__doc__
@@ -1518,9 +1525,13 @@ def _apply_watch_request(body: dict[str, object]) -> tuple[int, dict[str, object
 async def watch_handler(request: Request) -> JSONResponse:
     """``POST /api/plugin/agents/watch`` — register, renew, or release a session monitor lease."""
 
+    def _run(body: dict[str, object]) -> tuple[int, dict[str, object]]:
+        with catalogs.foreground_request():
+            return _apply_watch_request(body)
+
     try:
         body = await _read_watch_body(request)
-        status, payload = await asyncio.to_thread(_apply_watch_request, body)
+        status, payload = await asyncio.to_thread(_run, body)
         return JSONResponse(payload, status_code=status)
     except _Refusal as refusal:
         return refusal.response()

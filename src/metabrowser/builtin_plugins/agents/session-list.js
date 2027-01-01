@@ -247,6 +247,7 @@ export function mountSessionList(container, ctx, mb) {
           total: answer.progress.total,
           unit: "session",
           verb: "checked",
+          showUnit: true,
         });
         if (summaryCount.parentNode !== summaryEl) {
           summaryEl.replaceChildren(summaryCount);

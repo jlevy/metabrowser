@@ -255,6 +255,118 @@ async function run() {
   assert.ok(requests[lastBeforeDispose].signal.aborted);
   assert.equal(timers.size, 0);
 
+  // Stale-while-revalidate cache hydration: returning to a previously viewed folder paints
+  // cached live + range history immediately without a loading flash, skips redundant history
+  // repaint on bucket switches, and resumes indexing ranges automatically.
+  const cachedLive = {
+    range: "live",
+    now: 200,
+    bucket_seconds: 5,
+    latest: { id: "r1" },
+    coverage: {},
+  };
+  const cached15m = {
+    range: "15m",
+    now: 200,
+    bucket_seconds: 60,
+    totals: { responses: 12, input: 1000, output: 200 },
+    coverage: { history_state: "ready" },
+  };
+  const cached24h = {
+    range: "24h",
+    now: 200,
+    bucket_seconds: 1800,
+    totals: { responses: 99, input: 9000, output: 1000 },
+    coverage: { history_state: "ready" },
+  };
+  const cacheRequests = [];
+  const cachePainted = [];
+  let cacheLoadingFlashes = 0;
+  let lastSnapshot = null;
+  const cachedState = createUsageState(
+    "both",
+    {
+      now: () => 0,
+      isVisible: () => true,
+      subscribeVisibility: () => () => {},
+      setTimer: () => 1,
+      clearTimer: () => {},
+    },
+    {
+      fetch: (params, signal) =>
+        new Promise((resolve, reject) => cacheRequests.push({ params, signal, resolve, reject })),
+      live: (usage) => cachePainted.push(`live:${usage.now}`),
+      history: async (usage) => cachePainted.push(`history:${usage.range}:${usage.now}`),
+      following: () => {},
+      chosen: () => {},
+      bucketChosen: () => {},
+      error: () => assert.fail("unexpected cache route failure"),
+      historyStatus: (_message, _preserve, reading) => {
+        if (reading) {
+          cacheLoadingFlashes += 1;
+        }
+      },
+    },
+    {
+      cache: {
+        range: "15m",
+        bucket: "5s",
+        live: cachedLive,
+        historyByRange: { "15m": cached15m, "24h": cached24h },
+      },
+      onSnapshot: (snap) => {
+        lastSnapshot = snap;
+      },
+    },
+  );
+  const startCached = cachedState.start();
+  assert.deepEqual(
+    cachePainted,
+    ["live:200", "history:15m:200"],
+    "paints cached live and history on mount",
+  );
+  assert.equal(cacheLoadingFlashes, 0, "cached mount emits no loading flash");
+  cacheRequests[0].resolve({ ...cachedLive, now: 202 });
+  await startCached;
+  assert.equal(
+    cacheRequests.length,
+    2,
+    "stale-while-revalidate performs one background history check on initial mount",
+  );
+  assert.equal(cacheRequests[1].params.range, "15m");
+  // An empty re-indexing stub must not overwrite a settled ready snapshot in the cache.
+  cacheRequests[1].resolve({
+    range: "15m",
+    now: 202,
+    bucket_seconds: 60,
+    totals: { responses: 0, input: 0, output: 0 },
+    coverage: { history_state: "indexing" },
+  });
+  await new Promise(setImmediate);
+  assert.equal(
+    lastSnapshot?.historyByRange["15m"]?.totals?.responses,
+    12,
+    "empty indexing stub preserves settled ready snapshot",
+  );
+  cachedState.chooseBucket("10s");
+  assert.equal(
+    cachePainted.filter((entry) => entry.startsWith("history:")).length,
+    2,
+    "changing live bucket does not repaint history charts",
+  );
+  cacheRequests[2].resolve({ ...cachedLive, now: 204, bucket_seconds: 10 });
+  await new Promise(setImmediate);
+  cachedState.choose("24h");
+  assert.equal(cacheLoadingFlashes, 0, "switching to a cached range skips loading flash");
+  assert.equal(
+    cachePainted.at(-1),
+    "history:24h:200",
+    "paints cached 24h immediately while revalidating",
+  );
+  assert.equal(lastSnapshot?.range, "24h");
+  assert.equal(lastSnapshot?.bucket, "10s");
+  cachedState.dispose();
+
   // Geometry invariants.
   const sample = {
     start: 41,

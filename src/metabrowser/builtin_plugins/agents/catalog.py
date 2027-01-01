@@ -33,12 +33,13 @@ the catalog is fully summarized.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import secrets
 import sqlite3
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field, replace
 from typing import Final, Literal
 
@@ -119,6 +120,44 @@ FAILED_RETRY_PASSES: Final = 5
 # How many newly summarized session rows are batched into one WAL ledger transaction.
 LEDGER_SAVE_BATCH_SIZE: Final = 32
 
+# Cooperative GIL pacing for background summarization, cold backfill, and WAL metering.
+# On a real 1.59 GB / 2,380-session Antigravity home, unpaced Python JSONL parsing threads
+# starved uvicorn's event loop for up to 33 s (/api/tree) and 28 s (/api/health).
+# Sleeping 4 ms between disk-reading slices keeps core routes (/api/health, /api/tree)
+# responsive on the shared GIL; interactive (non-sync) agents routes additionally enter
+# ``foreground_request()`` to widen the pause to 25 ms, while ``sync=1`` waiters pass
+# ``skip=True`` so synchronous callers run unthrottled.
+BACKGROUND_SLICE_PAUSE_SECONDS: Final = 0.004
+FOREGROUND_YIELD_PAUSE_SECONDS: Final = 0.025
+
+_fg_lock = threading.Lock()
+_fg_inflight = 0
+
+
+@contextlib.contextmanager
+def foreground_request() -> Generator[None]:
+    """Mark a foreground HTTP route active so background index workers yield the GIL."""
+
+    global _fg_inflight
+    with _fg_lock:
+        _fg_inflight += 1
+    try:
+        yield
+    finally:
+        with _fg_lock:
+            _fg_inflight = max(0, _fg_inflight - 1)
+
+
+def cooperative_pause(*, skip: bool = False) -> None:
+    """Release the GIL briefly between background indexing units unless a sync waiter blocks."""
+
+    if skip:
+        return
+    with _fg_lock:
+        busy = _fg_inflight > 0
+    time.sleep(FOREGROUND_YIELD_PAUSE_SECONDS if busy else BACKGROUND_SLICE_PAUSE_SECONDS)
+
+
 # Run a full provider discovery every N incremental delta passes so deleted threads and
 # removed spawn edges converge cleanly even when incremental queries run in between.
 FULL_RECONCILE_EVERY_PASSES: Final = 10
@@ -130,7 +169,7 @@ DELTA_WATERMARK_OVERLAP_SECONDS: Final = 2.0
 # One synchronous request waits at a time: a request holds this for its whole wait, and
 # one that cannot take it answers at once with the progress so far. Handlers share a
 # threadpool with every other route, so unbounded waiters would starve the server.
-SYNC_SLOT: Final = threading.Semaphore(1)
+SYNC_SLOT: Final = threading.Lock()
 
 # How many bytes of transcripts one summary pass reads before it ends. Sessions loaded
 # from the cache do not count. A pass that ends here continues at once while a request is
@@ -692,9 +731,9 @@ class HomeCatalog:
                     if len(pending_saves) >= LEDGER_SAVE_BATCH_SIZE:
                         flush_saves()
                 summary = bounded
-                # Yield the GIL between disk reads so request handlers stay responsive
-                # while a large cold home is summarized in the background.
-                time.sleep(0)
+                # Yield the GIL cooperatively between disk reads so foreground routes stay
+                # responsive while a large cold home is summarized in the background.
+                cooperative_pause(skip=SYNC_SLOT.locked())
             self._record(session_id, key, _bounded(summary), drift, from_cache)
         flush_saves()
         with self._lock:

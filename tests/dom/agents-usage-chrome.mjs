@@ -55,6 +55,22 @@ try {
   await until(chrome, "Boolean(window.metabrowser?.registerView)");
   await until(chrome, `Boolean(${SHOWN}?.view.querySelector(".agents-meter"))`);
 
+  // Progress line sits directly under the heading above the speedometer so crawl progress is visible above the fold.
+  const orderCheck = await chrome.evaluate(`(() => {
+    const view = ${SHOWN}?.view;
+    const progress = view?.querySelector(".agents-progress")?.getBoundingClientRect();
+    const meter = view?.querySelector(".agents-meter")?.getBoundingClientRect();
+    return {
+      hasBoth: Boolean(progress && meter),
+      progressAboveMeter: Boolean(progress && meter && progress.top < meter.top),
+    };
+  })()`);
+  check(
+    "session crawl progress sits above the speedometer (above the fold)",
+    orderCheck.hasBoth && orderCheck.progressAboveMeter,
+    orderCheck,
+  );
+
   // Wait for live meter bins, recent feed, and default 15m model history charts to paint.
   check(
     "live meter renders bins and recent feed",
@@ -238,6 +254,30 @@ try {
     narrowLayout,
   );
   step("responsive widths");
+
+  // Navigating to a session and returning via history.back() restores the retained home
+  // surface immediately (suspend/resume + stale-while-revalidate cache) without blanking.
+  await chrome.evaluate(
+    `${SHOWN}.view.querySelector(".agents-recent a[data-agents-open]").click()`,
+  );
+  check(
+    "clicking a recent session opens the Session view",
+    await until(chrome, `${SHOWN}?.tab.dataset.tab === "session"`),
+  );
+  await chrome.evaluate("window.history.back()");
+  check(
+    "returning to the Agents home restores totals and live meter bins cleanly",
+    await until(
+      chrome,
+      `(() => {
+        const view = ${SHOWN}?.view;
+        return ${SHOWN}?.tab.dataset.tab === "agents" &&
+          Boolean(view?.querySelector(".agents-meter-bin")) &&
+          (view?.querySelector(".agents-stat-value")?.textContent ?? "—") !== "—";
+      })()`,
+    ),
+  );
+  step("back navigation resume");
 } finally {
   await chrome.close();
 }

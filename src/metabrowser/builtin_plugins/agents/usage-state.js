@@ -11,6 +11,12 @@ export const DEFAULT_HISTORY_RANGE = "15m";
 /** @typedef {import("./usage-model.js").Usage} Usage */
 /** @typedef {(typeof LIVE_BUCKETS)[number]} LiveBucket */
 /** @typedef {{folder:string,range:string,bucket?:LiveBucket,now?:number,pricing?:string}} UsageFetchParams */
+/** @typedef {{
+ *   range: string,
+ *   bucket: LiveBucket,
+ *   live: Usage | null,
+ *   historyByRange: Record<string, Usage>,
+ * }} UsageCacheSnapshot */
 /**
  * @param {string} folder
  * @param {ReturnType<typeof import('./poller.js').browserClock>} clock
@@ -24,26 +30,56 @@ export const DEFAULT_HISTORY_RANGE = "15m";
  *   error:(message:string)=>void,
  *   historyStatus:(message:string,preserveCharts?:boolean,reading?:boolean)=>void
  * }} handlers
+ * @param {{ cache?: UsageCacheSnapshot | null, onSnapshot?: (snap: UsageCacheSnapshot) => void }} [options]
  */
-export function createUsageState(folder, clock, handlers) {
+export function createUsageState(folder, clock, handlers, options) {
+  const initialCache = options?.cache ?? null;
   let disposed = false;
-  let range = DEFAULT_HISTORY_RANGE;
+  let range =
+    initialCache && RANGES.includes(initialCache.range)
+      ? initialCache.range
+      : DEFAULT_HISTORY_RANGE;
   /** @type {LiveBucket} */
-  let bucket = DEFAULT_LIVE_BUCKET;
+  let bucket =
+    initialCache && LIVE_BUCKETS.includes(initialCache.bucket)
+      ? initialCache.bucket
+      : DEFAULT_LIVE_BUCKET;
   /** @type {number|null} */
   let heldAt = null;
   /** @type {Usage|null} */
-  let current = null;
+  let current = initialCache?.live ?? null;
   /** @type {AbortController|null} */
   let initial = null;
   /** @type {AbortController|null} */
   let historical = null;
+  /** @type {Record<string, Usage>} */
+  const historyByRange = initialCache ? { ...initialCache.historyByRange } : {};
   /** @type {Usage|null} */
-  let previousHistory = null;
+  let previousHistory = historyByRange[range] ?? null;
+  let hydrated = false;
+  let revalidatedHistory = false;
+
+  function emitSnapshot() {
+    options?.onSnapshot?.({
+      range,
+      bucket,
+      live: current,
+      historyByRange: { ...historyByRange },
+    });
+  }
 
   /** @param {Usage} answer */
   async function drawHistory(answer) {
     previousHistory = answer;
+    const existing = historyByRange[answer.range];
+    const preserveSettled =
+      existing?.coverage?.history_state === "ready" &&
+      answer.coverage.history_state === "indexing" &&
+      (answer.totals?.responses ?? 0) === 0;
+    if (heldAt === null && answer.coverage.history_state !== "error" && !preserveSettled) {
+      historyByRange[answer.range] = answer;
+      emitSnapshot();
+    }
     await handlers.history(answer);
   }
   async function loadHistory() {
@@ -101,17 +137,21 @@ export function createUsageState(folder, clock, handlers) {
       }
       const previous = current;
       current = result;
+      emitSnapshot();
       handlers.live(current);
       if (
         refreshHistory &&
         heldAt === null &&
         !historical &&
         !historyPoll.state().running &&
-        (!previousHistory ||
+        (!revalidatedHistory ||
+          !previousHistory ||
           previousHistory.range !== range ||
+          previousHistory.coverage.history_state === "indexing" ||
           JSON.stringify(previous?.latest) !== JSON.stringify(current.latest) ||
           current.now - previousHistory.now >= previousHistory.bucket_seconds)
       ) {
+        revalidatedHistory = true;
         requestHistory();
       }
     } catch (error) {
@@ -126,6 +166,19 @@ export function createUsageState(folder, clock, handlers) {
   /** @param {boolean} [refreshHistory] */
   async function start(refreshHistory = true) {
     if (disposed) {
+      return;
+    }
+    if (!hydrated) {
+      hydrated = true;
+      if (current) {
+        handlers.live(current);
+      }
+      if (previousHistory && previousHistory.range === range) {
+        void handlers.history(previousHistory).catch(() => {});
+      }
+    }
+    if (!clock.isVisible()) {
+      poll.start();
       return;
     }
     initial?.abort();
@@ -153,6 +206,14 @@ export function createUsageState(folder, clock, handlers) {
     poll.nudge();
   }
 
+  /** Trigger one live refresh on view resume only when no request is already in flight. */
+  function refreshIfIdle() {
+    if (disposed || initial || poll.state().inFlight || !clock.isVisible()) {
+      return;
+    }
+    poll.nudge();
+  }
+
   function stopHistoryRead() {
     historyPoll.stop();
     historical?.abort();
@@ -165,10 +226,17 @@ export function createUsageState(folder, clock, handlers) {
       return;
     }
     stopHistoryRead();
-    previousHistory = null;
     range = selected;
+    const cachedRange = heldAt === null ? (historyByRange[range] ?? null) : null;
+    previousHistory = cachedRange;
+    emitSnapshot();
     handlers.chosen(range);
-    handlers.historyStatus("", true, true);
+    if (cachedRange) {
+      void handlers.history(cachedRange).catch(() => {});
+    } else {
+      handlers.historyStatus("", true, true);
+    }
+    revalidatedHistory = true;
     requestHistory();
   }
 
@@ -182,6 +250,8 @@ export function createUsageState(folder, clock, handlers) {
     initial?.abort();
     poll.stop();
     bucket = next;
+    current = null;
+    emitSnapshot();
     handlers.bucketChosen(bucket);
     void start(false);
   }
@@ -203,6 +273,7 @@ export function createUsageState(folder, clock, handlers) {
   return {
     start,
     nudgeLive,
+    refreshIfIdle,
     toggleHistory,
     choose,
     chooseBucket,

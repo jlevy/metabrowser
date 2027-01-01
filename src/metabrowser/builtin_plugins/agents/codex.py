@@ -1072,7 +1072,7 @@ def extract_usage_line(raw: bytes) -> UsageDelta | None:
         turn_id = as_str(payload.get("turn_id"))
         model = as_str(payload.get("model"))
         if turn_id and model:
-            return UsageDelta(turn_models=((turn_id, clip(model, 160)),))
+            return UsageDelta(turn_models=((clip(turn_id, 160), clip(model, 160)),))
         return None
     if rtype == "token_usage_record":
         usage = as_dict(payload.get("usage"))
@@ -1091,6 +1091,7 @@ def extract_usage_line(raw: bytes) -> UsageDelta | None:
         reasoning = _subset(_token_count(usage.get("reasoning_output_tokens")), out)
         raw_model = as_str(payload.get("model"))
         model = clip(raw_model, 160) if raw_model else None
+        raw_turn_id = as_str(payload.get("turn_id"))
         fact = UsageFactRecord(
             response_id=response_id,
             at=at,
@@ -1100,7 +1101,7 @@ def extract_usage_line(raw: bytes) -> UsageDelta | None:
             cached_input=cached,
             cache_write_input=cache_write,
             reasoning_output=reasoning,
-            turn_id=as_str(payload.get("turn_id")),
+            turn_id=clip(raw_turn_id, 160) if raw_turn_id else None,
         )
         return UsageDelta(facts=(fact,), primary=True)
     if rtype == "event_msg" and payload.get("type") == "token_count":

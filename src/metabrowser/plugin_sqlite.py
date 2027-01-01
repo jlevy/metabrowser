@@ -29,6 +29,9 @@ _T = TypeVar("_T")
 _PLUGIN_NAME: Final = re.compile(r"[a-z][a-z0-9_-]*")
 _DATABASE_NAME: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.sqlite3?")
 DEFAULT_PLUGIN_SQLITE_VALUE_MAX_BYTES: Final = 16 * 1024 * 1024
+# Hard upper bound on VDBE opcodes a plugin read may request so no plugin can disable
+# SQLite DoS protection while bulk analytical rollups (135k+ WAL rows) remain reliable.
+MAX_PLUGIN_SQLITE_READ_OPCODES: Final = 20_000_000
 
 
 def _pool() -> LocalSqlitePool:
@@ -69,6 +72,7 @@ class PluginSqliteStore:
         query: Callable[[sqlite3.Connection], _T],
         *,
         value_max_bytes: int | None = None,
+        read_opcodes: int | None = None,
         inspect_header: Callable[[bytes], None] | None = None,
         in_place: bool = False,
     ) -> _T:
@@ -76,10 +80,24 @@ class PluginSqliteStore:
 
         limit = self._value_max_bytes if value_max_bytes is None else value_max_bytes
         header_guard = self._inspect_header if inspect_header is None else inspect_header
+        if read_opcodes is None:
+            return _pool().read(
+                self._home,
+                self._relative_path,
+                query,
+                value_max_bytes=limit,
+                inspect_header=header_guard,
+                in_place=in_place,
+            )
+        if isinstance(read_opcodes, bool) or read_opcodes <= 0:
+            raise ValueError("read_opcodes must be a positive integer")
+        if read_opcodes > MAX_PLUGIN_SQLITE_READ_OPCODES:
+            raise ValueError(f"read_opcodes exceeds limit {MAX_PLUGIN_SQLITE_READ_OPCODES}")
         return _pool().read(
             self._home,
             self._relative_path,
             query,
+            read_opcodes=read_opcodes,
             value_max_bytes=limit,
             inspect_header=header_guard,
             in_place=in_place,
@@ -240,6 +258,7 @@ def scan_plugin_sqlite_versions(
 
 __all__ = [
     "DEFAULT_PLUGIN_SQLITE_VALUE_MAX_BYTES",
+    "MAX_PLUGIN_SQLITE_READ_OPCODES",
     "PluginSqliteStore",
     "open_plugin_sqlite",
     "scan_plugin_sqlite_versions",

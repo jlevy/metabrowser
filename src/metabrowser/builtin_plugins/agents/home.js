@@ -70,6 +70,47 @@ export const RECENT_ROWS = 8;
 let sectionSequence = 0;
 
 /**
+ * Bounded per-SDK stale-while-revalidate snapshot cache so returning to an agents home
+ * paints its last known catalog, totals, and rosters immediately instead of blank dashes.
+ * Keyed by the `mb` instance so separate documents or test harnesses never share state.
+ *
+ * @typedef {{
+ *   catalog: CatalogAnswer | null,
+ *   live: ReadonlyArray<LiveRow>,
+ *   recent: ReadonlyArray<SessionRow & {group: string}>,
+ *   liveTotal: number | null,
+ *   liveNow: number,
+ * }} HomeSnapshot
+ */
+const MAX_HOME_SNAPSHOTS = 8;
+/** @type {WeakMap<MetabrowserPublicSdk, Map<string, HomeSnapshot>>} */
+const homeSnapshotsBySdk = new WeakMap();
+
+/** @param {MetabrowserPublicSdk} mb */
+function homeSnapshotStore(mb) {
+  let map = homeSnapshotsBySdk.get(mb);
+  if (!map) {
+    map = new Map();
+    homeSnapshotsBySdk.set(mb, map);
+  }
+  return map;
+}
+
+/** @param {MetabrowserPublicSdk} mb @param {string} folder @param {HomeSnapshot} snap */
+function saveHomeSnapshot(mb, folder, snap) {
+  const map = homeSnapshotStore(mb);
+  map.delete(folder);
+  map.set(folder, snap);
+  while (map.size > MAX_HOME_SNAPSHOTS) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    map.delete(oldest);
+  }
+}
+
+/**
  * The Files Overview disclosure vocabulary, applied to already mounted content.
  * Collapsing changes visibility only: pollers, chart instances and control state survive.
  * @param {HTMLElement} section
@@ -121,16 +162,26 @@ export function mountHome(container, ctx, mb) {
   const clock = browserClock();
   const controller = new AbortController();
   let disposed = false;
+  let suspended = false;
+  const cachedHome = homeSnapshotStore(mb).get(folder) ?? null;
   /** @type {CatalogAnswer | null} */
-  let catalog = null;
+  let catalog = cachedHome?.catalog ?? null;
   /** @type {ReadonlyArray<SessionRow & {group: string}>} */
-  let recent = [];
+  let recent = cachedHome?.recent ?? [];
   /** @type {ReadonlyArray<LiveRow>} */
-  let live = [];
+  let live = cachedHome?.live ?? [];
   /** @type {number | null} */
-  let liveTotal = null;
-  let liveKnown = false;
-  let liveNow = Date.now() / 1000;
+  let liveTotal = cachedHome?.liveTotal ?? null;
+  let liveKnown = cachedHome !== null && cachedHome.liveTotal !== null;
+  let liveNow = cachedHome?.liveNow ?? Date.now() / 1000;
+  /** @type {Set<() => void>} */
+  const visibilityListeners = new Set();
+
+  function rememberSnapshot() {
+    if (catalog || liveKnown) {
+      saveHomeSnapshot(mb, folder, { catalog, live, recent, liveTotal, liveNow });
+    }
+  }
 
   container.replaceChildren();
   const root = document.createElement("div");
@@ -151,15 +202,22 @@ export function mountHome(container, ctx, mb) {
   cacheNote.className = "agents-muted";
   cacheNote.textContent = "Summaries are not saved, so they are read again after a restart.";
 
-  const visible = () => clock.isVisible() && mb.viewState.isActive(container);
+  const visible = () => !suspended && clock.isVisible() && mb.viewState.isActive(container);
   const subscribe = (/** @type {() => void} */ listener) => {
     const stopPage = clock.subscribeVisibility(listener);
     const stopView = mb.viewState.subscribeActive(container, listener);
+    visibilityListeners.add(listener);
     return () => {
       stopPage();
       stopView();
+      visibilityListeners.delete(listener);
     };
   };
+  function notifyVisibility() {
+    for (const listener of visibilityListeners) {
+      listener();
+    }
+  }
 
   /** One section's slot, created on first paint so a repaint replaces its content only. */
   const slots = new Map();
@@ -359,6 +417,7 @@ export function mountHome(container, ctx, mb) {
           total: view.total ?? answer.progress.total,
           unit: "session",
           verb: "checked",
+          showUnit: true,
         },
         { delayed: true },
       );
@@ -487,14 +546,15 @@ export function mountHome(container, ctx, mb) {
     updateSessionRows(list, rows);
   }
 
-  /** The sections' order is fixed, whichever answer arrived first. */
+  /** The sections' order is fixed, whichever answer arrived first. Progress sits right
+   * under the heading so session crawl counts stay visible above the fold. */
   function reorder() {
     let index = 0;
     for (const name of [
       "head",
+      "progress",
       "meter",
       "totals",
-      "progress",
       "activity",
       "sizes",
       "live",
@@ -529,6 +589,7 @@ export function mountHome(container, ctx, mb) {
     }
     catalog = /** @type {CatalogAnswer} */ (/** @type {unknown} */ (answer));
     liveNow = catalog.now;
+    rememberSnapshot();
     slots.get("error")?.remove();
     slots.delete("error");
     mb.perf.measure(
@@ -561,6 +622,7 @@ export function mountHome(container, ctx, mb) {
     }
     liveKnown = true;
     liveNow = typeof answer.now === "number" ? answer.now : Date.now() / 1000;
+    rememberSnapshot();
     mb.perf.measure("startup:agentsLiveRoster", () => {
       paintLive();
       paintRecent();
@@ -606,6 +668,14 @@ export function mountHome(container, ctx, mb) {
     }
   }
 
+  let catalogStarted = false;
+  function startCatalogOnce() {
+    if (!catalogStarted && !disposed) {
+      catalogStarted = true;
+      void startCatalog();
+    }
+  }
+
   async function startCatalog() {
     try {
       const answer = await loadCatalog(controller.signal);
@@ -617,6 +687,16 @@ export function mountHome(container, ctx, mb) {
       if (isRetryable(error)) {
         progressPoll.start();
       } else if (!disposed) {
+        homeSnapshotStore(mb).delete(folder);
+        catalog = null;
+        recent = [];
+        live = [];
+        liveTotal = null;
+        liveKnown = true;
+        homeFacts.replaceChildren();
+        paintTotals();
+        paintLive();
+        paintRecent();
         slots.get("progress")?.remove();
         slots.delete("progress");
       }
@@ -660,12 +740,19 @@ export function mountHome(container, ctx, mb) {
       subscribeVisibility: subscribe,
     });
     discloseMeter();
-    paintTotals();
-    paintProgress(null);
-    paintLive();
-    paintRecent();
-    reorder();
-    void startCatalog();
+    if (catalog) {
+      paintCatalog();
+      paintLive();
+    } else {
+      paintTotals();
+      paintProgress(null);
+      paintLive();
+      paintRecent();
+      reorder();
+    }
+    if (!suspended) {
+      startCatalogOnce();
+    }
   });
 
   /** @param {MouseEvent} event */
@@ -682,6 +769,29 @@ export function mountHome(container, ctx, mb) {
 
   return Object.freeze({
     ready,
+    suspend() {
+      if (disposed || suspended) {
+        return;
+      }
+      suspended = true;
+      notifyVisibility();
+    },
+    resume() {
+      if (disposed || !suspended) {
+        return;
+      }
+      suspended = false;
+      notifyVisibility();
+      if (!catalogStarted) {
+        startCatalogOnce();
+      } else if (!progressPoll.state().inFlight) {
+        progressPoll.nudge();
+      }
+      if (liveStarted && !livePoll.state().inFlight) {
+        livePoll.nudge();
+      }
+      meter?.refreshIfIdle();
+    },
     dispose() {
       if (disposed) {
         return;

@@ -26,6 +26,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import sqlite3
 import threading
@@ -59,6 +60,8 @@ from .model import (
 from .readers import MAX_LINE_BYTES, as_dict, open_regular
 from .store import _drift_from_json, _summary_from_json
 
+_LOG = logging.getLogger(__name__)
+
 PLUGIN_NAME: Final = "agents"
 
 # Fail-closed schema version stored in PRAGMA user_version. A database written by a newer
@@ -69,8 +72,19 @@ LEDGER_SCHEMA: Final = 1
 ANCHOR_BYTES: Final = 256
 
 # Maximum bytes read per incremental source ingestion slice so one huge file never stalls
-# the hot lane or holds the GIL.
-DEFAULT_INGEST_SLICE_BYTES: Final = 2 * 1024 * 1024
+# the hot lane or holds the GIL. Reduced from 2 MiB to 512 KiB after observing multi-second
+# GIL contention on 24 MiB transcripts during cold background indexing.
+DEFAULT_INGEST_SLICE_BYTES: Final = 512 * 1024
+
+# VDBE opcode budget for full-range WAL rollup and warm-overlay queries.
+# Measured on a real 1.59 GB Antigravity ledger (2,380 sessions, 132,174 usage_facts) using
+# a single idx_usage_facts_at scan with no SQL ORDER BY or unused turn_models join:
+#   24h (9,232 rows)   19.5 ms   ~147,000 opcodes
+#   7d  (71,548 rows) 120.5 ms ~1,145,000 opcodes
+#   all (132,174 rows) 225.7 ms ~1,850,000 opcodes
+# 20,000,000 opcodes (~10x headroom above 132k rows, ~1.4M facts) replaces the 100k default
+# that silently aborted real 24h/7d/all rollups with SQLITE_INTERRUPT.
+BULK_READ_OPCODES: Final = 20_000_000
 
 # Maximum decompressed bytes read when ingesting one compressed archive (.jsonl.gz / .jsonl.zst).
 ARCHIVE_MAX_DECOMPRESSED_BYTES: Final = 256 * 1024 * 1024
@@ -405,8 +419,9 @@ class AgentLedger:
             ]
 
         try:
-            raw_rows = self._store.read(_query)
-        except (FutureLedgerFormatError, OSError, sqlite3.Error):
+            raw_rows = self._store.read(_query, read_opcodes=BULK_READ_OPCODES)
+        except (FutureLedgerFormatError, OSError, sqlite3.Error) as exc:
+            _LOG.warning("agents ledger session load failed (%s)", type(exc).__name__)
             return {}
         loaded: dict[str, tuple[str, SessionSummary, DriftSummary]] = {}
         for session_id, key, sjson, djson in raw_rows:
@@ -588,6 +603,35 @@ class AgentLedger:
         except (FutureLedgerFormatError, OSError, sqlite3.Error):
             return None
 
+    def all_source_checkpoints(self) -> dict[str, tuple[int, int, int, int, int]]:
+        """Return ``{rel_path: (dev, ino, size, mtime_ns, byte_offset)}`` in one read.
+
+        Used by :mod:`.usage_history` to fast-skip unchanged warm files without opening a
+        per-file SQLite transaction on every source.
+        """
+
+        def _query(conn: sqlite3.Connection) -> dict[str, tuple[int, int, int, int, int]]:
+            _check_schema(conn)
+            conn.execute("BEGIN")
+            out: dict[str, tuple[int, int, int, int, int]] = {}
+            for row in conn.execute(
+                "SELECT rel_path, dev, ino, size, mtime_ns, byte_offset FROM sources"
+            ):
+                out[str(row[0])] = (
+                    int(row[1]),
+                    int(row[2]),
+                    int(row[3]),
+                    int(row[4]),
+                    int(row[5]),
+                )
+            return out
+
+        try:
+            return self._store.read(_query, read_opcodes=BULK_READ_OPCODES)
+        except (FutureLedgerFormatError, OSError, sqlite3.Error) as exc:
+            _LOG.warning("agents ledger checkpoint load failed (%s)", type(exc).__name__)
+            return {}
+
     def ingest_jsonl_append(
         self,
         path: Path,
@@ -695,6 +739,7 @@ class AgentLedger:
             chunk = os.pread(fd, to_read, start_offset)
             last_nl = chunk.rfind(b"\n")
             invalid = 0
+            trailing_partial = False
             if last_nl == -1:
                 if start_offset + len(chunk) < size:
                     # Single line exceeds max_bytes; scan up to MAX_LINE_BYTES for its '\n'
@@ -710,6 +755,12 @@ class AgentLedger:
                     if first_nl != -1 and first_nl <= MAX_LINE_BYTES:
                         consumed = first_nl + 1
                         complete = extended[:consumed]
+                    elif start_offset + len(extended) >= size and len(extended) <= MAX_LINE_BYTES:
+                        # Trailing partial line between max_bytes and MAX_LINE_BYTES at EOF
+                        # without '\n' yet: do not advance byte_offset into the partial record.
+                        trailing_partial = True
+                        consumed = 0
+                        complete = b""
                     else:
                         # Overlong line exceeding MAX_LINE_BYTES: skip cleanly past its '\n'.
                         end_pos = _skip_past_overlong_line(fd, start_offset + len(extended), size)
@@ -721,37 +772,42 @@ class AgentLedger:
                     complete = b""
                     invalid = 1
                 else:
-                    # Trailing partial line at EOF without '\n' yet. If a truncation/rotation
-                    # reset occurred, still wipe stale facts at offset 0 before returning.
-                    if reset:
-                        self._commit_source_slice(
-                            rel_path=rel_path,
-                            dev=dev,
-                            ino=ino,
-                            size=size,
-                            mtime_ns=mtime_ns,
-                            new_offset=0,
-                            new_anchor=b"",
-                            reset=True,
-                            facts=(),
-                            turn_models=(),
-                            rate_limits=(),
-                            invalid=0,
-                            legacy=False,
-                            primary=False,
-                            limited=False,
-                        )
-                    return IngestResult(
-                        changed=reset,
-                        reset=reset,
-                        bytes_read=0,
-                        new_offset=start_offset,
-                        facts_written=0,
-                        more=False,
-                    )
+                    trailing_partial = True
+                    consumed = 0
+                    complete = b""
             else:
                 consumed = last_nl + 1
                 complete = chunk[:consumed]
+
+            if trailing_partial:
+                # Trailing partial line at EOF without '\n' yet. If a truncation/rotation
+                # reset occurred, still wipe stale facts at offset 0 before returning.
+                if reset:
+                    self._commit_source_slice(
+                        rel_path=rel_path,
+                        dev=dev,
+                        ino=ino,
+                        size=size,
+                        mtime_ns=mtime_ns,
+                        new_offset=0,
+                        new_anchor=b"",
+                        reset=True,
+                        facts=(),
+                        turn_models=(),
+                        rate_limits=(),
+                        invalid=0,
+                        legacy=False,
+                        primary=False,
+                        limited=False,
+                    )
+                return IngestResult(
+                    changed=reset,
+                    reset=reset,
+                    bytes_read=0,
+                    new_offset=start_offset,
+                    facts_written=0,
+                    more=False,
+                )
 
             facts: list[UsageFactRecord] = []
             turn_models: list[tuple[str, str]] = []
@@ -1212,7 +1268,7 @@ class AgentLedger:
             ]
 
         try:
-            return self._store.read(_query)
+            return self._store.read(_query, read_opcodes=BULK_READ_OPCODES)
         except (FutureLedgerFormatError, OSError, sqlite3.Error):
             return []
 
@@ -1226,12 +1282,16 @@ class AgentLedger:
         """Read usage facts, revision counts, and source rel_paths scoped strictly to *rel_paths*.
 
         Returns ``(rows, source_stats)`` where each row is ``(fact, revision, rel_path)`` and
-        ``source_stats`` summarizes ``invalid``, ``legacy_only``, and ``limited`` across
-        the matched checkpoints.
+        ``source_stats`` summarizes ``invalid``, ``legacy_only``, ``limited``, and
+        ``query_failed`` across the matched checkpoints.
+
+        Uses one ``idx_usage_facts_at`` scan (avoiding both per-batch full index rescans and
+        SQL temp B-tree sorting) and skips ``turn_models`` unless rows actually carry a
+        missing model with a ``turn_id``.
         """
 
         if not rel_paths:
-            return [], {"invalid": 0, "legacy_only": 0, "limited": 0}
+            return [], {"invalid": 0, "legacy_only": 0, "limited": 0, "query_failed": 0}
         unique_paths = sorted(set(rel_paths))
 
         def _query(
@@ -1259,59 +1319,135 @@ class AgentLedger:
                     if int(row[5]):
                         limited += 1
             if not source_map:
-                return [], {"invalid": invalid, "legacy_only": legacy_only, "limited": limited}
-            source_ids = sorted(source_map)
-            facts_out: list[tuple[UsageFactRecord, int, str]] = []
-            for start_i in range(0, len(source_ids), 400):
-                batch_ids = source_ids[start_i : start_i + 400]
-                marks = ",".join("?" for _ in batch_ids)
-                clauses = [f"f.source_id IN ({marks})"]
-                args: list[object] = list(batch_ids)
-                if since is not None:
-                    clauses.append("f.at > ?")
-                    args.append(since)
-                if until is not None:
-                    clauses.append("f.at <= ?")
-                    args.append(until)
-                where = " AND ".join(clauses)
-                rows = conn.execute(
-                    "SELECT f.source_id, f.response_id, f.at, COALESCE(f.model, t.model), "
-                    "f.input_tokens, f.output_tokens, f.cached_input, "
-                    "f.cache_write_input, f.reasoning_output, f.turn_id, f.revision "
-                    "FROM usage_facts f "
-                    "LEFT JOIN turn_models t "
-                    "ON t.source_id = f.source_id AND t.turn_id = f.turn_id "
-                    f"WHERE {where} ORDER BY f.response_id ASC, f.at ASC",
-                    tuple(args),
-                ).fetchall()
-                for r in rows:
-                    facts_out.append(
-                        (
-                            UsageFactRecord(
-                                response_id=str(r[1]),
-                                at=float(r[2]),
-                                model=str(r[3]) if isinstance(r[3], str) else None,
-                                input_tokens=int(r[4]),
-                                output_tokens=int(r[5]),
-                                cached_input=int(r[6]) if isinstance(r[6], int) else None,
-                                cache_write_input=int(r[7]) if isinstance(r[7], int) else None,
-                                reasoning_output=int(r[8]) if isinstance(r[8], int) else None,
-                                turn_id=str(r[9]) if isinstance(r[9], str) else None,
-                            ),
-                            int(r[10]),
-                            source_map[int(r[0])],
-                        )
+                return [], {
+                    "invalid": invalid,
+                    "legacy_only": legacy_only,
+                    "limited": limited,
+                    "query_failed": 0,
+                }
+            clauses: list[str] = []
+            args: list[object] = []
+            if len(source_map) <= 200:
+                marks = ",".join("?" for _ in source_map)
+                clauses.append(f"source_id IN ({marks})")
+                args.extend(sorted(source_map))
+            if since is not None:
+                clauses.append("at > ?")
+                args.append(since)
+            if until is not None:
+                clauses.append("at <= ?")
+                args.append(until)
+            where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+
+            # Stream via cursor iteration so unmatched sources never allocate Python tuples,
+            # and load turn_models only when a matched row needs a fallback model.
+            matched: list[
+                tuple[
+                    int,
+                    str,
+                    float,
+                    str | None,
+                    int,
+                    int,
+                    int | None,
+                    int | None,
+                    int | None,
+                    str | None,
+                    int,
+                ]
+            ] = []
+            needed_sources: set[int] = set()
+            for r in conn.execute(
+                "SELECT source_id, response_id, at, model, input_tokens, output_tokens, "
+                "cached_input, cache_write_input, reasoning_output, turn_id, revision "
+                f"FROM usage_facts{where}",
+                tuple(args),
+            ):
+                sid = int(r[0])
+                if sid not in source_map:
+                    continue
+                model_val = r[3] if isinstance(r[3], str) else None
+                tid_val = r[9] if isinstance(r[9], str) else None
+                matched.append(
+                    (
+                        sid,
+                        str(r[1]),
+                        float(r[2]),
+                        model_val,
+                        int(r[4]),
+                        int(r[5]),
+                        int(r[6]) if isinstance(r[6], int) else None,
+                        int(r[7]) if isinstance(r[7], int) else None,
+                        int(r[8]) if isinstance(r[8], int) else None,
+                        tid_val,
+                        int(r[10]),
                     )
+                )
+                if model_val is None and tid_val is not None:
+                    needed_sources.add(sid)
+
+            turn_models: dict[tuple[int, str], str] = {}
+            if needed_sources:
+                needed_list = sorted(needed_sources)
+                for start_i in range(0, len(needed_list), 400):
+                    batch_ids = needed_list[start_i : start_i + 400]
+                    marks = ",".join("?" for _ in batch_ids)
+                    for sid_raw, tid_raw, mod_raw in conn.execute(
+                        f"SELECT source_id, turn_id, model FROM turn_models "
+                        f"WHERE source_id IN ({marks})",
+                        tuple(batch_ids),
+                    ).fetchall():
+                        if isinstance(tid_raw, str) and isinstance(mod_raw, str):
+                            turn_models[(int(sid_raw), tid_raw)] = mod_raw
+
+            facts_out: list[tuple[UsageFactRecord, int, str]] = []
+            for (
+                sid,
+                resp_id,
+                at_val,
+                model_val,
+                in_tok,
+                out_tok,
+                cached_in,
+                cw_in,
+                reas_out,
+                tid_val,
+                rev_val,
+            ) in matched:
+                model = (
+                    turn_models.get((sid, tid_val))
+                    if model_val is None and tid_val is not None
+                    else model_val
+                )
+                facts_out.append(
+                    (
+                        UsageFactRecord(
+                            response_id=resp_id,
+                            at=at_val,
+                            model=model,
+                            input_tokens=in_tok,
+                            output_tokens=out_tok,
+                            cached_input=cached_in,
+                            cache_write_input=cw_in,
+                            reasoning_output=reas_out,
+                            turn_id=tid_val,
+                        ),
+                        rev_val,
+                        source_map[sid],
+                    )
+                )
             return facts_out, {
                 "invalid": invalid,
                 "legacy_only": legacy_only,
                 "limited": limited,
+                "query_failed": 0,
             }
 
         try:
-            return self._store.read(_query)
-        except (FutureLedgerFormatError, OSError, sqlite3.Error):
-            return [], {"invalid": 0, "legacy_only": 0, "limited": 0}
+            return self._store.read(_query, read_opcodes=BULK_READ_OPCODES)
+        except (FutureLedgerFormatError, OSError, sqlite3.Error) as exc:
+            _LOG.warning("agents ledger usage query failed (%s)", type(exc).__name__)
+            return [], {"invalid": 0, "legacy_only": 0, "limited": 0, "query_failed": 1}
 
     def query_latest_rate_limits(
         self,
@@ -1329,63 +1465,59 @@ class AgentLedger:
         def _query(conn: sqlite3.Connection) -> list[RateLimitRecord]:
             _check_schema(conn)
             conn.execute("BEGIN")
-            source_ids: list[int] | None = None
+            allowed_ids: set[int] | None = None
             if unique_paths is not None:
-                source_ids = []
+                allowed_ids = set()
                 for start_i in range(0, len(unique_paths), 400):
                     batch = unique_paths[start_i : start_i + 400]
                     marks = ",".join("?" for _ in batch)
-                    source_ids.extend(
+                    allowed_ids.update(
                         int(r[0])
                         for r in conn.execute(
                             f"SELECT source_id FROM sources WHERE rel_path IN ({marks})",
                             tuple(batch),
                         ).fetchall()
                     )
-                if not source_ids:
+                if not allowed_ids:
                     return []
-            latest_by_window: dict[str, RateLimitRecord] = {}
-            id_batches: list[list[int] | None] = (
-                [source_ids[i : i + 400] for i in range(0, len(source_ids), 400)]
-                if source_ids is not None
-                else [None]
-            )
-            for batch_ids in id_batches:
-                clauses: list[str] = []
-                args: list[object] = []
-                if batch_ids is not None:
-                    marks = ",".join("?" for _ in batch_ids)
-                    clauses.append(f"source_id IN ({marks})")
-                    args.extend(batch_ids)
-                if since is not None:
-                    clauses.append("at >= ?")
-                    args.append(since)
-                if until is not None:
-                    clauses.append("at <= ?")
-                    args.append(until)
-                where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
-                rows = conn.execute(
-                    "SELECT window, at, used_pct, reset_at FROM rate_limits"
-                    f"{where} ORDER BY at DESC",
-                    tuple(args),
-                ).fetchall()
-                for row in rows:
-                    win = str(row[0])
-                    at_val = float(row[1])
-                    prev = latest_by_window.get(win)
-                    if prev is not None and prev.at >= at_val:
-                        continue
-                    latest_by_window[win] = RateLimitRecord(
+            clauses: list[str] = []
+            args: list[object] = []
+            if since is not None:
+                clauses.append("at >= ?")
+                args.append(since)
+            if until is not None:
+                clauses.append("at <= ?")
+                args.append(until)
+            where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+            latest_by_window: dict[str, tuple[float, int, RateLimitRecord]] = {}
+            for row in conn.execute(
+                f"SELECT source_id, window, at, used_pct, reset_at FROM rate_limits{where}",
+                tuple(args),
+            ):
+                sid = int(row[0])
+                if allowed_ids is not None and sid not in allowed_ids:
+                    continue
+                win = str(row[1])
+                at_val = float(row[2])
+                prev = latest_by_window.get(win)
+                if prev is not None and (prev[0], prev[1]) >= (at_val, sid):
+                    continue
+                latest_by_window[win] = (
+                    at_val,
+                    sid,
+                    RateLimitRecord(
                         at=at_val,
                         window=win,
-                        used_pct=float(row[2]) if isinstance(row[2], (int, float)) else None,
-                        reset_at=float(row[3]) if isinstance(row[3], (int, float)) else None,
-                    )
-            return [latest_by_window[w] for w in sorted(latest_by_window)]
+                        used_pct=float(row[3]) if isinstance(row[3], (int, float)) else None,
+                        reset_at=float(row[4]) if isinstance(row[4], (int, float)) else None,
+                    ),
+                )
+            return [latest_by_window[w][2] for w in sorted(latest_by_window)]
 
         try:
-            return self._store.read(_query)
-        except (FutureLedgerFormatError, OSError, sqlite3.Error):
+            return self._store.read(_query, read_opcodes=BULK_READ_OPCODES)
+        except (FutureLedgerFormatError, OSError, sqlite3.Error) as exc:
+            _LOG.warning("agents ledger rate-limits query failed (%s)", type(exc).__name__)
             return []
 
     def source_counts(self) -> Mapping[str, int]:
@@ -1400,7 +1532,7 @@ class AgentLedger:
             }
 
         try:
-            return self._store.read(_query)
+            return self._store.read(_query, read_opcodes=BULK_READ_OPCODES)
         except (FutureLedgerFormatError, OSError, sqlite3.Error):
             return {
                 "sources": 0,

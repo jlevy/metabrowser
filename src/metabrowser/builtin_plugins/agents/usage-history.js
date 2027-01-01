@@ -161,6 +161,7 @@ export function mountHistory(host, mb, modelTones) {
             total,
             unit: "file",
             verb: "indexed",
+            showUnit: true,
           },
           { delayed: true },
         );

@@ -1770,7 +1770,9 @@ which a CLI integration can catch to keep a command’s message and exit code, a
   computed from. It raises `PluginCacheUnavailableError` when no private cache root can
   be made. `open_plugin_sqlite(plugin_name, database_name)` opens a WAL-mode SQLite store
   inside that private directory through Metabrowser’s shared `LOCAL_SQLITE_POOL`,
-  returning a `PluginSqliteStore` with `ensure_initialized`, `read`, `write`,
+  returning a `PluginSqliteStore` with `ensure_initialized`, `read` (accepting an
+  optional `read_opcodes` budget bounded by `MAX_PLUGIN_SQLITE_READ_OPCODES` in
+  `src/metabrowser/plugin_sqlite.py` for analytical rollups), `write`,
   `passive_checkpoint`, and `close` (optional `inspect_header` and `admit_write` guards
   allow fail-closed schema checks before mutating an unknown or newer database).
   `scan_plugin_sqlite_versions(plugin_name, filename_prefix=...)` inspects matching

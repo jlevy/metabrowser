@@ -21,10 +21,38 @@ import {
 import { createUsageState, DEFAULT_HISTORY_RANGE, USAGE_POLL_MS } from "./usage-state.js";
 
 /** @typedef {import("./usage-model.js").Usage} Usage */
+/** @typedef {import("./usage-state.js").UsageCacheSnapshot} UsageCacheSnapshot */
 
 const SLOT_SLIDE_MS = 320;
 const PART_REVEAL_MS = 180;
 const PART_STAGGER_SPAN_MS = 200;
+const MAX_USAGE_SNAPSHOTS = 8;
+/** @type {WeakMap<MetabrowserPublicSdk, Map<string, UsageCacheSnapshot>>} */
+const usageSnapshotsBySdk = new WeakMap();
+
+/** @param {MetabrowserPublicSdk} mb */
+function usageSnapshotStore(mb) {
+  let map = usageSnapshotsBySdk.get(mb);
+  if (!map) {
+    map = new Map();
+    usageSnapshotsBySdk.set(mb, map);
+  }
+  return map;
+}
+
+/** @param {MetabrowserPublicSdk} mb @param {string} folder @param {UsageCacheSnapshot} snap */
+function saveUsageSnapshot(mb, folder, snap) {
+  const map = usageSnapshotStore(mb);
+  map.delete(folder);
+  map.set(folder, snap);
+  while (map.size > MAX_USAGE_SNAPSHOTS) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    map.delete(oldest);
+  }
+}
 
 const server =
   // Lucide `server`
@@ -568,7 +596,8 @@ export function mountMeter(root, mb, folder, clock) {
     restore();
     fc.fitJoinedGroups?.(chooser);
   }
-  updateChooser(DEFAULT_HISTORY_RANGE);
+  const cachedUsage = usageSnapshotStore(mb).get(folder) ?? null;
+  updateChooser(cachedUsage?.range ?? DEFAULT_HISTORY_RANGE);
 
   /** @param {string} bucket */
   function updateBucketChooser(bucket) {
@@ -587,48 +616,56 @@ export function mountMeter(root, mb, folder, clock) {
     restore();
     fc.fitJoinedGroups?.(bucketChooser);
   }
-  updateBucketChooser(DEFAULT_LIVE_BUCKET);
+  updateBucketChooser(cachedUsage?.bucket ?? DEFAULT_LIVE_BUCKET);
 
-  const state = createUsageState(folder, clock, {
-    fetch: async (params, signal) =>
-      /** @type {Usage} */ (
-        /** @type {unknown} */ (await mb.fetchPluginData("agents", "usage", params, { signal }))
-      ),
-    live: paintLive,
-    async history(answer) {
-      latestHistory = answer;
-      if (latestLive) {
-        paintCoverage(latestLive);
-      }
-      activity.show(answer, followingHistory);
-      await history.paint(answer);
+  const state = createUsageState(
+    folder,
+    clock,
+    {
+      fetch: async (params, signal) =>
+        /** @type {Usage} */ (
+          /** @type {unknown} */ (await mb.fetchPluginData("agents", "usage", params, { signal }))
+        ),
+      live: paintLive,
+      async history(answer) {
+        latestHistory = answer;
+        if (latestLive) {
+          paintCoverage(latestLive);
+        }
+        activity.show(answer, followingHistory);
+        await history.paint(answer);
+      },
+      historyStatus: history.status,
+      error: (message) => {
+        if (lanes.hasAttribute("aria-busy")) {
+          lanes.removeAttribute("aria-busy");
+          scale.textContent = scaleText;
+        }
+        failure.textContent = message;
+        if (!feedStatus.hidden && feedStatus.contains(feedPending)) {
+          feedStatus.textContent = "Activity unavailable.";
+        }
+      },
+      chosen: updateChooser,
+      bucketChosen: (bucket) => {
+        updateBucketChooser(bucket);
+        lanes.setAttribute("aria-busy", "true");
+        scalePending.classList.remove("mb-delayed-loading");
+        scale.replaceChildren(scalePending);
+      },
+      following: (pressed) => {
+        followingHistory = pressed;
+        fc.setTogglePressed?.(liveButton, pressed);
+        if (!pressed && latestHistory) {
+          activity.show(latestHistory, false);
+        }
+      },
     },
-    historyStatus: history.status,
-    error: (message) => {
-      if (lanes.hasAttribute("aria-busy")) {
-        lanes.removeAttribute("aria-busy");
-        scale.textContent = scaleText;
-      }
-      failure.textContent = message;
-      if (!feedStatus.hidden && feedStatus.contains(feedPending)) {
-        feedStatus.textContent = "Activity unavailable.";
-      }
+    {
+      cache: cachedUsage,
+      onSnapshot: (snap) => saveUsageSnapshot(mb, folder, snap),
     },
-    chosen: updateChooser,
-    bucketChosen: (bucket) => {
-      updateBucketChooser(bucket);
-      lanes.setAttribute("aria-busy", "true");
-      scalePending.classList.remove("mb-delayed-loading");
-      scale.replaceChildren(scalePending);
-    },
-    following: (pressed) => {
-      followingHistory = pressed;
-      fc.setTogglePressed?.(liveButton, pressed);
-      if (!pressed && latestHistory) {
-        activity.show(latestHistory, false);
-      }
-    },
-  });
+  );
   const unbind = fc.bind(chooser, { onChange: (_key, value) => state.choose(value) });
   const unbindBucket = fc.bind(bucketChooser, {
     onChange: (_key, value) => state.chooseBucket(value),
@@ -683,7 +720,9 @@ export function mountMeter(root, mb, folder, clock) {
   lanes.addEventListener("mouseover", hover);
   lanes.addEventListener("mouseout", hover);
   liveButton.addEventListener("click", state.toggleHistory);
-  history.status("", true, true);
+  if (!cachedUsage?.historyByRange?.[cachedUsage.range]) {
+    history.status("", true, true);
+  }
   void state.start();
 
   return {
@@ -696,6 +735,9 @@ export function mountMeter(root, mb, folder, clock) {
     },
     nudge() {
       state.nudgeLive();
+    },
+    refreshIfIdle() {
+      state.refreshIfIdle();
     },
     dispose() {
       chooserResize?.disconnect();
