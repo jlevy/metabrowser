@@ -112,6 +112,7 @@ CHROME_TESTS = (
     "tests.test_connectivity_chrome",
     "tests.test_contributors_chrome",
     "tests.test_control_chords_chrome",
+    "tests.test_control_tally_chrome",
     "tests.test_diff_current_chrome",
     "tests.test_diff_file_bar_chrome",
     "tests.test_diff_hunk_gap_chrome",

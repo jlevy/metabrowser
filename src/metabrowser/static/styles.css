@@ -1737,6 +1737,12 @@
   initial-value: 12px;
 }
 
+@property --pane-header-padding-x-raw {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 12px;
+}
+
 @property --content-padding-x-shown {
   syntax: "<length>";
   inherits: false;
@@ -1765,6 +1771,7 @@
 }
 
 .tree-pane > * {
+  --pane-header-padding-x-raw: clamp(8px, 4cqi, 20px);
   --pane-header-padding-x: clamp(8px, round(nearest, 4cqi, 1px), 20px);
 }
 

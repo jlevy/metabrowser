@@ -477,10 +477,19 @@
         continue;
       }
       const style = view.getComputedStyle(line);
+      // `--pane-header-padding-x` snaps to whole pixels (`round(nearest, 4cqi, 1px)`), so
+      // `paddingLeft + paddingRight` steps by +2 px on a +1 px pane increase, making the
+      // raw content width dip by -1 px at every 25 px step boundary. Bounding against
+      // `2 * (rawPad + 0.5)` is strictly monotonic in pane width and always <= real room.
+      const rawPad = parseFloat(style.getPropertyValue("--pane-header-padding-x-raw"));
+      const actualPadX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      const padX =
+        Number.isFinite(rawPad) && rawPad > 0
+          ? Math.max(actualPadX, 2 * (rawPad + 0.5))
+          : actualPadX;
       const room =
         line.getBoundingClientRect().width -
-        parseFloat(style.paddingLeft) -
-        parseFloat(style.paddingRight) -
+        padX -
         parseFloat(style.borderLeftWidth) -
         parseFloat(style.borderRightWidth);
       const fits = joinedGroupFits({ joined: joinedWidth(group), room });
