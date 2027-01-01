@@ -13,7 +13,7 @@ import yaml
 
 from metabrowser.kpress_adapter import render_kpress_view
 from website import build, fetch_media, film
-from website.manuals import MANUALS
+from website.manuals import MANUALS, REPO, published_macos_version
 
 
 class Page(HTMLParser):
@@ -114,6 +114,9 @@ def test_offline_site_is_repeatable_and_self_contained(tmp_path: Path) -> None:
     assert 'id="settings-menu"' in home_html
     assert 'class="mb-card-grid"' in home_html
     assert 'id="examples"' in home_html
+    published = published_macos_version()
+    expected_dmg = f"{REPO}/releases/download/macos-v{published}/Metabrowser-{published}-arm64.dmg"
+    assert f'id="download" class="btn mb-cta" href="{expected_dmg}"' in home_html
     og_files = list(assets.glob("og-image-*.png"))
     assert len(og_files) == 1
     og_data = og_files[0].read_bytes()

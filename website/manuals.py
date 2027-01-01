@@ -221,9 +221,10 @@ class QuickStart:
     command: str
 
 
-def published_macos_version(root: Path = ROOT) -> str:
+def published_macos_version(root: Path | None = None) -> str:
     """Read the latest published macOS app release from ``apps/macos/PUBLISHED_VERSION``."""
-    return (root / "apps/macos/PUBLISHED_VERSION").read_text(encoding="utf-8").strip()
+    base = ROOT if root is None else root
+    return (base / "apps/macos/PUBLISHED_VERSION").read_text(encoding="utf-8").strip()
 
 
 def quick_start(

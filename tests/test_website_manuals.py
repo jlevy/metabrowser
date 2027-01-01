@@ -64,7 +64,9 @@ def test_readme_manual_selects_source_sections() -> None:
     assert all("Unrelated material." not in section for section in result.values())
 
 
-def test_quick_start_follows_the_published_release_and_rejects_drift() -> None:
+def test_quick_start_follows_the_published_release_and_rejects_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     readme = """# Quick Start
 
 Apple silicon, macOS 27 or later.
@@ -74,7 +76,10 @@ uvx metabrowser@1.0.0 serve .
 ```
 """
     guide = "macOS 27 or later. Run `uvx metabrowser@1.0.0 serve .`."
-    actions = manuals.quick_start(readme, guide, macos_version="1.2.3")
+    (tmp_path / "apps/macos").mkdir(parents=True)
+    (tmp_path / "apps/macos/PUBLISHED_VERSION").write_text("1.2.3\n", encoding="utf-8")
+    monkeypatch.setattr(manuals, "ROOT", tmp_path)
+    actions = manuals.quick_start(readme, guide)
     assert actions.dmg.endswith("download/macos-v1.2.3/Metabrowser-1.2.3-arm64.dmg")
     assert actions.macos == "27"
     assert actions.command + " ." in guide
