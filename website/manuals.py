@@ -140,6 +140,8 @@ def _image_dimensions(data: bytes) -> tuple[int, int] | None:
             if index + 2 > len(data):
                 break
             length = int.from_bytes(data[index : index + 2], "big")
+            if length < 2:
+                break
             if marker in sof_markers and index + 7 <= len(data):
                 height = int.from_bytes(data[index + 3 : index + 5], "big")
                 width = int.from_bytes(data[index + 5 : index + 7], "big")

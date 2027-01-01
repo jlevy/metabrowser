@@ -434,13 +434,15 @@ def test_performance_seo_and_metadata_invariants(tmp_path: Path) -> None:
 
     home_html = (output / "index.html").read_text(encoding="utf-8")
     # Inline host font overrides and font preloads must precede KPress's stylesheet link.
-    override_pos = home_html.find("--kpress-host-font-sans")
-    preload_pos = home_html.find('rel="preload" as="font"')
-    tokens_pos = home_html.find('<link rel="stylesheet" href="assets/kpress-')
-    assert 0 < override_pos < preload_pos < tokens_pos
-    # Print CSS must not render-block screen; homepage drops unused syntax.css and theme.js.
-    assert 'print.css" media="print"' in home_html
-    assert 'print-fonts.css" media="print"' in home_html
+    for rel in ("index.html", "docs/quick-start.html"):
+        page_html = (output / rel).read_text(encoding="utf-8")
+        override_pos = page_html.find("--kpress-host-font-body")
+        prose_pos = page_html.find("--kpress-host-font-prose")
+        preload_pos = page_html.find('rel="preload" as="font"')
+        tokens_pos = page_html.find('<link rel="stylesheet" href="')
+        assert 0 < override_pos < prose_pos < preload_pos < tokens_pos, rel
+        assert 'print.css" media="print"' in page_html, rel
+        assert 'print-fonts.css" media="print"' in page_html, rel
     assert "syntax.css" not in home_html
     assert "js/theme.js" not in home_html
     assert 'content="#15171e"' in home_html
@@ -463,6 +465,9 @@ def test_performance_seo_and_metadata_invariants(tmp_path: Path) -> None:
     assert "Sitemap: https://metabrowser.dev/sitemap.xml" in robots
     not_found = (output / "404.html").read_text(encoding="utf-8")
     assert 'name="robots" content="noindex"' in not_found
+    assert 'content="#15171e"' in not_found
+    assert "html,body{margin:0;padding:0;}" in not_found
+    assert "localStorage.getItem('kpress.theme')" in not_found
 
     # Every page has a unique, clean meta description without trailing colons.
     descriptions: list[str] = []

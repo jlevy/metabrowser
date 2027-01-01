@@ -77,10 +77,10 @@ body.kpress-frame {
   line-height: 0;
 }
 
-/* The letters in the 512 px mark share a baseline at y = 339. */
+/* The letters in favicon.svg (viewBox 36 36 440 440) share a baseline at y = 339. */
 .wordmark img {
   margin-right: 7px;
-  vertical-align: calc(var(--mark) * -173 / 512);
+  vertical-align: calc(var(--mark) * -137 / 440);
 }
 
 :root :is(.mb-site-header, .mb-showcase, .mb-start) .tab-bar {

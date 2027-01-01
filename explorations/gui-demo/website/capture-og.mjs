@@ -50,8 +50,9 @@ try {
   await evaluate(`(async () => {
     const icon = document.querySelector(".mb-hero-logo")?.getAttribute("src") ?? "";
     const headline = document.querySelector(".mb-hero > h1")?.textContent?.trim() ?? "";
-    const lead = document.querySelector(".mb-hero > h1 + p")?.textContent?.trim() ?? "";
-    const subtitle = lead.includes(". ") ? lead.slice(0, lead.indexOf(". ") + 1) : lead;
+    const subtitle = (document.querySelector(".mb-hero > h1 + p")?.textContent ?? "")
+      .replace(/\\s+/g, " ")
+      .trim();
     const still = document.querySelector("#still img")?.getAttribute("src") ?? "";
     if (!icon || !headline || !subtitle || !still) {
       throw new Error("Missing hero logo, headline, subtitle, or overview still on live site");

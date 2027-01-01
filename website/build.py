@@ -136,8 +136,20 @@ DARK_THEME_COLOR = "#15171e"
 EARLY_FONT_OVERRIDE_STYLE = (
     "<style>:root{"
     '--kpress-host-font-sans:"Public Sans (mb cache)","Arimo (mb cache, sans override)",system-ui,sans-serif;'
+    '--kpress-host-font-body:"Public Sans (mb cache)","Arimo (mb cache, sans override)",system-ui,sans-serif;'
     '--kpress-host-font-serif:"Gelasio (mb cache)",ui-serif,Georgia,serif;'
+    '--kpress-host-font-prose:"Gelasio (mb cache)",ui-serif,Georgia,serif;'
     "}</style>"
+)
+NOT_FOUND_BOOTSTRAP = (
+    "<style>html,body{margin:0;padding:0;}</style>\n"
+    "<script>(function(){"
+    "var r=document.documentElement,t='system';"
+    "try{var s=localStorage.getItem('kpress.theme');"
+    "if(s==='light'||s==='dark'||s==='system')t=s;}catch(e){}"
+    "var d=t==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):t;"
+    "r.dataset.kpressTheme=t;r.dataset.kpressResolvedTheme=d;r.style.colorScheme=d;"
+    "})();</script>"
 )
 SPECULATION_RULES = (
     '<script type="speculationrules">'
@@ -819,6 +831,9 @@ def render(output: Path, media: Path | None) -> None:
         '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
         "  <title>Page Not Found | Metabrowser</title>\n"
         '  <meta name="robots" content="noindex">\n'
+        '  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">\n'
+        f'  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="{DARK_THEME_COLOR}">\n'
+        f"  {NOT_FOUND_BOOTSTRAP}\n"
         '  <link rel="icon" href="/favicon.ico" sizes="32x32">\n'
         f'  <link rel="icon" type="image/png" sizes="32x32" href="/{favicons.png_32}">\n'
         f'  <link rel="icon" type="image/svg+xml" href="/{favicons.svg}">\n'
