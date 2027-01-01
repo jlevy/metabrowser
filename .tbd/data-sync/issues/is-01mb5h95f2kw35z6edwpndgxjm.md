@@ -3,9 +3,9 @@ type: is
 id: is-01mb5h95f2kw35z6edwpndgxjm
 title: "PR #1363 (merge-ready, Stack #1364): normalized SoftSchema SQLite v4 cache, LOCAL_SQLITE_POOL parity, and bounded table paging"
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 19
+version: 20
 spec_path: docs/project/specs/active/plan-2026-12-30-table-and-softschema-overhaul.md
 delegate: antigravity-969a4d86@spud10.local
 labels: []
@@ -31,7 +31,12 @@ child_order_hints:
   - is-01mb5pwckk981btqzfdang9n0v
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-31T07:50:53.573Z
-updated_at: 2026-12-31T09:28:46.450Z
+updated_at: 2027-01-01T01:03:16.711Z
 started_at: 2026-12-31T07:51:01.192Z
+closed_at: 2027-01-01T01:03:16.711Z
+close_reason: "Merged to main in PR #1363 (Stack #1364, commit 18b10aae8)"
+resolution: null
+duplicate_of: null
 ---

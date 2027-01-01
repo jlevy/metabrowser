@@ -3,9 +3,9 @@ type: is
 id: is-01mb56qza14dwg2svv9r8v4k3v
 title: "PR #1355 (merge): OS mount-locality NFS safety, Doctor Cache filesystem check, and ~/.config DirLock"
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 29
+version: 30
 spec_path: docs/project/specs/active/plan-2026-12-30-sqlite-architecture-and-nfs-safety.md
 delegate: antigravity-969a4d86@spud10.local
 labels: []
@@ -41,7 +41,12 @@ child_order_hints:
   - is-01mb5akjd7myayn3ybtz59d6k4
 hold: null
 hold_until: null
+review: null
 created_at: 2026-12-31T04:46:44.542Z
-updated_at: 2026-12-31T05:54:14.566Z
+updated_at: 2027-01-01T01:03:16.277Z
 started_at: 2026-12-31T04:46:52.131Z
+closed_at: 2027-01-01T01:03:16.277Z
+close_reason: "Merged to main in PR #1355 (Stack #1364, commit 12eaba519)"
+resolution: null
+duplicate_of: null
 ---
