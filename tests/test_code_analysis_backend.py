@@ -15,10 +15,19 @@ from starlette.testclient import TestClient
 
 from metabrowser.builtin_plugins.code_analysis import fdu_status as fdu_status_mod
 from metabrowser.builtin_plugins.code_analysis.cache import (
+    HISTORY_CACHE_TTL_S,
+    PROJECTION_CACHE_MAX_ENTRIES,
+    PROJECTION_CACHE_TTL_S,
+    RAW_HISTORY_CACHE_MAX_ENTRIES,
     ProjectionCache,
     forget_code_analysis_caches,
+    graph_cache,
+    history_cache,
+    raw_history_cache,
+    report_cache,
 )
 from metabrowser.builtin_plugins.code_analysis.fdu_runner import (
+    FDU_GRAPH_DEPTH1_CONCURRENCY,
     normalize_fdu_value,
     partition_clean_subtrees,
     redact_host_paths,
@@ -42,6 +51,7 @@ from metabrowser.paths_safe import _set_root_dir
 from metabrowser.plugin_api import (
     MAX_SAFE_INTEGER,
     PluginCacheUnavailableError,
+    ProgressiveCache,
     UnsupportedSourceCapabilityError,
 )
 from metabrowser.plugin_loader.discovery import discover_plugins
@@ -1178,3 +1188,519 @@ def test_live_fdu_report_and_graph_exclude_gitignored_trees(
     assert ("src/app.py", "src/core.py") in edges
     assert ("src/core.py", "src/util.py") in edges
     assert graph["totals"]["cycles"] == 1
+
+
+# ---------------------------------------------------------------------------
+# Streaming tallies, cache tuning, repo-wide history slicing, & concurrency
+# ---------------------------------------------------------------------------
+
+
+def _parse_ndjson(text: str) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
+def _make_git_repo_with_merges(repo: Path) -> None:
+    (repo / "src").mkdir(parents=True)
+    (repo / "tests").mkdir(parents=True)
+    (repo / "docs").mkdir(parents=True)
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test User",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test User",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+    }
+
+    def _git(*args: str, ts: str | None = None) -> None:
+        env = {**git_env}
+        if ts is not None:
+            env["GIT_AUTHOR_DATE"] = ts
+            env["GIT_COMMITTER_DATE"] = ts
+        subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
+
+    _git("init", "-b", "main")
+    (repo / "src" / "engine.py").write_text("def run():\n    return 1\n")
+    (repo / "README.md").write_text("# Demo\n")
+    _git("add", ".")
+    _git("commit", "-m", "feat: initial engine", ts="2026-01-10T10:00:00Z")
+
+    (repo / "src" / "engine.py").write_text("def run():\n    return 2\n")
+    (repo / "tests" / "test_engine.py").write_text("def test_run():\n    assert True\n")
+    _git("add", ".")
+    _git("commit", "-m", "fix: expand engine and add tests (#42)", ts="2026-01-20T10:00:00Z")
+
+    # Feature branch touching src/ merged with --no-ff (pull request 43).
+    _git("checkout", "-b", "feat-src")
+    (repo / "src" / "helper.py").write_text("def assist():\n    return 3\n")
+    _git("add", ".")
+    _git("commit", "-m", "feat: add src helper", ts="2026-02-01T10:00:00Z")
+    _git("checkout", "main")
+    _git(
+        "merge",
+        "--no-ff",
+        "feat-src",
+        "-m",
+        "Merge pull request #43 from demo/feat-src add src helper",
+        ts="2026-02-02T10:00:00Z",
+    )
+
+    # Docs-only branch merged with --no-ff (pull request 44).
+    _git("checkout", "-b", "feat-docs")
+    (repo / "docs" / "guide.md").write_text("# Guide\n\nDocs content.\n")
+    _git("add", ".")
+    _git("commit", "-m", "docs: add guide", ts="2026-02-10T10:00:00Z")
+    _git("checkout", "main")
+    _git(
+        "merge",
+        "--no-ff",
+        "feat-docs",
+        "-m",
+        "Merge pull request #44 from demo/feat-docs add guide",
+        ts="2026-02-11T10:00:00Z",
+    )
+
+
+def test_cache_bounds_and_raw_history_cache_invalidation() -> None:
+    assert ProjectionCache is ProgressiveCache
+    assert PROJECTION_CACHE_MAX_ENTRIES == 32
+    assert PROJECTION_CACHE_TTL_S == 300.0
+    assert HISTORY_CACHE_TTL_S == 3600.0
+    assert RAW_HISTORY_CACHE_MAX_ENTRIES == 8
+    for cache_obj, expected_max, expected_ttl in (
+        (report_cache, 32, 300.0),
+        (graph_cache, 32, 300.0),
+        (history_cache, 32, 3600.0),
+        (raw_history_cache, 8, 3600.0),
+    ):
+        assert isinstance(cache_obj, ProgressiveCache)
+        assert cache_obj._max_entries == expected_max
+        assert cache_obj._ttl_s == expected_ttl
+
+    from metabrowser.builtin_plugins.code_analysis.git_history import RawRepoHistory
+
+    raw_history_cache.put(
+        ("raw_history", "/dummy", "abc"),
+        RawRepoHistory(
+            commits=(),
+            used_first_parent=False,
+            truncated=False,
+            parent_map={},
+            mainline_shas=frozenset(),
+        ),
+    )
+    assert raw_history_cache.get(("raw_history", "/dummy", "abc")) is not None
+    forget_code_analysis_caches()
+    assert raw_history_cache.get(("raw_history", "/dummy", "abc")) is None
+
+
+def test_graph_and_report_streaming_ndjson_progress_and_exact_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "vendor").mkdir()
+    (tmp_path / "src" / "app.py").write_text("def main(): pass\n")
+    (tmp_path / "vendor" / "dep.py").write_text("def v(): pass\n")
+    _prepend_fixture_fdu(monkeypatch, "ok")
+    client = _build_client(tmp_path)
+
+    # Plain JSON baseline.
+    plain_graph_resp = client.get("/api/plugin/code-analysis/graph")
+    assert plain_graph_resp.status_code == 200
+    assert plain_graph_resp.headers["content-type"].startswith("application/json")
+    plain_graph = plain_graph_resp.json()
+
+    # 1. ?stream=1 with fresh=1 streams denominator + file tallies + byte-identical result.
+    stream_resp = client.get("/api/plugin/code-analysis/graph?stream=1&fresh=1")
+    assert stream_resp.status_code == 200
+    assert stream_resp.headers["content-type"].startswith("application/x-ndjson")
+    assert stream_resp.headers["cache-control"] == "no-cache"
+    assert stream_resp.headers["x-accel-buffering"] == "no"
+    frames = _parse_ndjson(stream_resp.text)
+    progress_frames = [f["progress"] for f in frames if f["type"] == "progress"]
+    assert progress_frames, f"expected progress frames, got {frames}"
+    for prog in progress_frames:
+        assert prog["label"] == "Graphing code structure"
+        assert prog["unit"] == "file"
+        assert prog["pluralUnit"] == "files"
+        assert prog["verb"] == "graphed"
+        assert prog["showUnit"] is True
+        assert prog["total"] == 6
+    counts = [int(p["count"]) for p in progress_frames]
+    assert counts == sorted(counts)
+    assert counts[-1] == 6
+    assert frames[-1]["type"] == "result"
+    assert json.dumps(frames[-1]["data"], sort_keys=True) == json.dumps(plain_graph, sort_keys=True)
+
+    # 2. Accept: application/x-ndjson negotiates the same NDJSON stream.
+    accept_resp = client.get(
+        "/api/plugin/code-analysis/graph?fresh=1",
+        headers={"accept": "application/x-ndjson, application/json;q=0.9"},
+    )
+    assert accept_resp.status_code == 200
+    assert accept_resp.headers["content-type"].startswith("application/x-ndjson")
+    accept_frames = _parse_ndjson(accept_resp.text)
+    assert any(f["type"] == "progress" for f in accept_frames)
+    assert accept_frames[-1]["type"] == "result"
+    assert json.dumps(accept_frames[-1]["data"], sort_keys=True) == json.dumps(
+        plain_graph, sort_keys=True
+    )
+
+    # 3. /report?stream=1 returns terminating NDJSON with byte-identical result.
+    plain_report = client.get("/api/plugin/code-analysis/report?include_files=1").json()
+    report_stream = client.get("/api/plugin/code-analysis/report?include_files=1&stream=1&fresh=1")
+    assert report_stream.status_code == 200
+    assert report_stream.headers["content-type"].startswith("application/x-ndjson")
+    report_frames = _parse_ndjson(report_stream.text)
+    assert report_frames[-1]["type"] == "result"
+    assert json.dumps(report_frames[-1]["data"], sort_keys=True) == json.dumps(
+        plain_report, sort_keys=True
+    )
+
+
+def test_history_streaming_and_subfolder_slicing_reuses_raw_cache_with_zero_git_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.builtin_plugins.code_analysis import git_history as gh_mod
+
+    repo = tmp_path / "repo"
+    _make_git_repo_with_merges(repo)
+    _prepend_fixture_fdu(monkeypatch, "ok")
+    client = _build_client(repo)
+
+    # 1. Cold /history?stream=1 emits commit progress with exact rev-list --count denominator.
+    stream_resp = client.get("/api/plugin/code-analysis/history?stream=1")
+    assert stream_resp.status_code == 200
+    assert stream_resp.headers["content-type"].startswith("application/x-ndjson")
+    frames = _parse_ndjson(stream_resp.text)
+    progress_frames = [f["progress"] for f in frames if f["type"] == "progress"]
+    assert progress_frames, f"expected commit progress frames, got {frames}"
+    for prog in progress_frames:
+        assert prog["label"] == "Scanning Git commit history"
+        assert prog["unit"] == "commit"
+        assert prog["pluralUnit"] == "commits"
+        assert prog["verb"] == "scanned"
+        assert prog["showUnit"] is True
+        assert prog["total"] == 6
+    counts = [int(p["count"]) for p in progress_frames]
+    assert counts == sorted(counts)
+    assert counts[-1] == 6
+    assert frames[-1]["type"] == "result"
+    stream_hist = frames[-1]["data"]
+    assert stream_hist["git_available"] is True
+    assert stream_hist["truncated"] is False
+    assert stream_hist["total_commits"] == 6
+
+    plain_hist = client.get("/api/plugin/code-analysis/history").json()
+    assert json.dumps(stream_hist, sort_keys=True) == json.dumps(plain_hist, sort_keys=True)
+
+    # 2. Subfolder navigation slices cached repo-wide commits with ZERO extra git log spawns.
+    log_spawns: list[tuple[str, ...]] = []
+    orig_stream_tokens = gh_mod.stream_git_nul_tokens
+    orig_run_git_at = gh_mod.run_git_at
+
+    async def _spy_stream_tokens(location: Any, args: Any, **kwargs: Any) -> tuple[int, bytes]:
+        if args and args[0] == "log":
+            log_spawns.append(tuple(args))
+        return await orig_stream_tokens(location, args, **kwargs)
+
+    async def _spy_run_git_at(args: Any, location: Any, **kwargs: Any) -> bytes:
+        if args and args[0] == "log":
+            log_spawns.append(tuple(args))
+        return await orig_run_git_at(args, location, **kwargs)
+
+    monkeypatch.setattr(gh_mod, "stream_git_nul_tokens", _spy_stream_tokens)
+    monkeypatch.setattr(gh_mod, "run_git_at", _spy_run_git_at)
+
+    sub_src = client.get("/api/plugin/code-analysis/history?path=src").json()
+    sub_tests = client.get("/api/plugin/code-analysis/history?path=tests").json()
+    sub_docs = client.get("/api/plugin/code-analysis/history?path=docs").json()
+    assert log_spawns == [], f"subfolder slicing must spawn zero git log processes: {log_spawns}"
+
+    assert sub_src["git_available"] is True
+    assert sub_src["path"] == "src"
+    assert set(sub_src["file_churn"]) == {"engine.py", "helper.py"}
+    assert sub_src["file_churn"]["engine.py"]["commits"] == 2
+    assert sub_src["file_churn"]["helper.py"]["commits"] == 1
+    src_pr_nums = {pr["num"] for pr in sub_src["pr_lineage"]["prs"]}
+    assert src_pr_nums == {42, 43}
+    assert set(sub_src["pr_lineage"]["paths"]) <= {"engine.py", "helper.py"}
+
+    assert set(sub_tests["file_churn"]) == {"test_engine.py"}
+    assert {pr["num"] for pr in sub_tests["pr_lineage"]["prs"]} == {42}
+
+    assert set(sub_docs["file_churn"]) == {"guide.md"}
+    assert {pr["num"] for pr in sub_docs["pr_lineage"]["prs"]} == {44}
+
+    # 3. Advancing HEAD invalidates automatically without requiring fresh=1.
+    (repo / "src" / "extra.py").write_text("x = 9\n")
+    git_env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test User",
+        "GIT_AUTHOR_EMAIL": "test@example.com",
+        "GIT_COMMITTER_NAME": "Test User",
+        "GIT_COMMITTER_EMAIL": "test@example.com",
+        "GIT_AUTHOR_DATE": "2026-02-20T10:00:00Z",
+        "GIT_COMMITTER_DATE": "2026-02-20T10:00:00Z",
+    }
+    subprocess.run(["git", "add", "."], cwd=repo, env=git_env, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "feat: extra file"],
+        cwd=repo,
+        env=git_env,
+        check=True,
+        capture_output=True,
+    )
+    updated_src = client.get("/api/plugin/code-analysis/history?path=src").json()
+    assert "extra.py" in updated_src["file_churn"]
+    assert len(log_spawns) >= 1
+
+
+def test_history_first_parent_denominator_and_honest_timeout_truncation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.builtin_plugins.code_analysis import git_history as gh_mod
+    from metabrowser.git.process import GitOutputTooLargeError, GitTimeoutError
+
+    repo = tmp_path / "repo"
+    _make_git_repo_with_merges(repo)
+    _prepend_fixture_fdu(monkeypatch, "ok")
+    client = _build_client(repo)
+
+    # Repo has 6 total commits and 4 first-parent commits (2 direct + 2 --no-ff merges).
+    monkeypatch.setattr(gh_mod, "FIRST_PARENT_COMMIT_THRESHOLD", 2)
+
+    fp_resp = client.get("/api/plugin/code-analysis/history?stream=1")
+    assert fp_resp.status_code == 200
+    fp_frames = _parse_ndjson(fp_resp.text)
+    fp_progress = [f["progress"] for f in fp_frames if f["type"] == "progress"]
+    assert fp_progress
+    assert all(p["total"] == 4 for p in fp_progress)
+    assert fp_progress[-1]["count"] == 4
+    fp_data = fp_frames[-1]["data"]
+    assert fp_data["git_available"] is True
+    assert fp_data["used_first_parent"] is True
+    assert fp_data["truncated"] is False
+    assert fp_data["total_commits"] == 4
+
+    # Simulate timeout after streaming 1 partial commit -> git_available=True, truncated=True.
+    async def _timeout_after_one(
+        _location: Any,
+        _args: Any,
+        *,
+        on_token: Any,
+        **_kwargs: Any,
+    ) -> tuple[int, bytes]:
+        on_token(b"")
+        on_token(
+            b"COMMIT\x1faaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\x1f1768039200\x1fTest\x1f\x1ffeat: partial"
+        )
+        on_token(b"\n5\t0\tsrc/engine.py")
+        on_token(b"")
+        raise GitTimeoutError("simulated cold timeout")
+
+    monkeypatch.setattr(gh_mod, "stream_git_nul_tokens", _timeout_after_one)
+    partial = client.get("/api/plugin/code-analysis/history?fresh=1").json()
+    assert partial["git_available"] is True
+    assert partial["truncated"] is True
+    assert partial["total_commits"] == 1
+    assert "src/engine.py" in partial["file_churn"]
+
+    # Simulate byte-limit overflow after 1 commit -> git_available=True, truncated=True.
+    async def _too_large_after_one(
+        _location: Any,
+        _args: Any,
+        *,
+        on_token: Any,
+        **_kwargs: Any,
+    ) -> tuple[int, bytes]:
+        on_token(b"")
+        on_token(
+            b"COMMIT\x1fbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\x1f1768039200\x1fTest\x1f\x1ffix: capped"
+        )
+        on_token(b"\n3\t1\tsrc/engine.py")
+        raise GitOutputTooLargeError("simulated byte cap")
+
+    monkeypatch.setattr(gh_mod, "stream_git_nul_tokens", _too_large_after_one)
+    capped = client.get("/api/plugin/code-analysis/history?fresh=1").json()
+    assert capped["git_available"] is True
+    assert capped["truncated"] is True
+    assert capped["total_commits"] == 1
+
+    # Simulate timeout at 0 commits -> still git_available=True, truncated=True (never False).
+    async def _timeout_at_zero(_location: Any, _args: Any, **_kwargs: Any) -> tuple[int, bytes]:
+        raise GitTimeoutError("simulated immediate timeout")
+
+    monkeypatch.setattr(gh_mod, "stream_git_nul_tokens", _timeout_at_zero)
+    empty_trunc = client.get("/api/plugin/code-analysis/history?fresh=1").json()
+    assert empty_trunc["git_available"] is True
+    assert empty_trunc["truncated"] is True
+    assert empty_trunc["total_commits"] == 0
+    assert empty_trunc["river"]["labels"] == []
+
+
+def test_graph_depth1_fallback_bounds_concurrency_to_semaphore(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.builtin_plugins.code_analysis import fdu_runner as runner_mod
+    from metabrowser.plugin_api import BoundedToolResult
+
+    # Create 9 mixed directories (each contains a .py file AND an excluded .venv child dir)
+    # so partition_clean_subtrees schedules all 9 as depth-1 fallback roots.
+    dir_names = [f"pkg_{i}" for i in range(9)]
+    file_rows: list[dict[str, Any]] = []
+    for d in dir_names:
+        (tmp_path / d / ".venv").mkdir(parents=True)
+        (tmp_path / d / "mod.py").write_text("def f():\n    return 1\n")
+        file_rows.append({"path": d, "kind": "dir", "bytes": 100, "allocated": 4096})
+        file_rows.append(
+            {
+                "path": f"{d}/mod.py",
+                "kind": "file",
+                "bytes": 24,
+                "allocated": 4096,
+                "classification": {"file_type": "python", "family": "code"},
+                "metrics": {"all": {"code_lines": 2, "physical_lines": 2}},
+            }
+        )
+
+    _prepend_fixture_fdu(monkeypatch, "ok")
+
+    pop_payload = json.dumps(
+        {
+            "schema": "fdu.report/14",
+            "generator": "fdu 0.8.1",
+            "reports": [{"view": "files", "files": file_rows}],
+        }
+    ).encode("utf-8")
+
+    async def _fake_run_bounded_tool(argv: Any, **_kwargs: Any) -> BoundedToolResult:
+        return BoundedToolResult(stdout=pop_payload, stderr=b"", returncode=0)
+
+    active = 0
+    peak_active = 0
+    seen_depth1: list[str] = []
+
+    async def _fake_stream_lines(
+        argv: list[str],
+        *,
+        on_line: Any,
+        **_kwargs: Any,
+    ) -> tuple[int, bytes]:
+        nonlocal active, peak_active
+        assert "--scan-depth=1" in argv
+        root_arg = argv[1]
+        seen_depth1.append(Path(root_arg).name)
+        active += 1
+        peak_active = max(peak_active, active)
+        try:
+            await asyncio.sleep(0.03)
+            on_line(
+                json.dumps(
+                    {
+                        "record": "header",
+                        "schema": "fdu.graph/1",
+                        "inventory": {"roots": [], "scope": {"languages": ["python"]}},
+                    }
+                ).encode("utf-8")
+            )
+            on_line(
+                json.dumps(
+                    {
+                        "record": "node",
+                        "node": {
+                            "key": "f:r0:mod",
+                            "kind": "file",
+                            "root": "r0",
+                            "path": "mod.py",
+                            "attrs": {"size": 24, "allocated": 4096},
+                        },
+                    }
+                ).encode("utf-8")
+            )
+            on_line(
+                json.dumps(
+                    {
+                        "record": "summary",
+                        "summary": {"complete": True, "coverage": {"admitted_files": 1}},
+                    }
+                ).encode("utf-8")
+            )
+        finally:
+            active -= 1
+        return 0, b""
+
+    monkeypatch.setattr(runner_mod, "run_bounded_tool", _fake_run_bounded_tool)
+    monkeypatch.setattr(runner_mod, "stream_bounded_tool_lines", _fake_stream_lines)
+
+    async def _run() -> dict[str, object]:
+        return await run_fdu_graph(tmp_path, served_base_path="", ignored="exclude", fresh=True)
+
+    result = asyncio.run(_run())
+    assert result["strategy"] == "subtree_fallback"
+    assert sorted(seen_depth1) == sorted(dir_names)
+    assert peak_active == FDU_GRAPH_DEPTH1_CONCURRENCY
+    files: Any = result["files"]
+    assert {str(f["path"]) for f in files} == {f"{d}/mod.py" for d in dir_names}
+
+
+def test_streaming_preserves_pre_stream_http_errors_and_mid_stream_ndjson_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.builtin_plugins.code_analysis.routes import (
+        graph_handler,
+        history_handler,
+        report_handler,
+    )
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("def main(): pass\n")
+    _prepend_fixture_fdu(monkeypatch, "ok")
+    _set_root_dir(tmp_path)
+
+    direct_app = Starlette()
+    direct_app.add_route("/report", report_handler, methods=["GET"])
+    direct_app.add_route("/graph", graph_handler, methods=["GET"])
+    direct_app.add_route("/history", history_handler, methods=["GET"])
+    direct_client = TestClient(direct_app)
+
+    # Pre-stream 400 and 404 return HTTP 400/404 application/json even with ?stream=1 / Accept.
+    for url in (
+        "/report?depth=99&stream=1",
+        "/graph?lang=cobol&stream=1",
+        "/history?fresh=bogus&stream=1",
+    ):
+        resp = direct_client.get(url, headers={"accept": "application/x-ndjson"})
+        assert resp.status_code == 400
+        assert resp.headers["content-type"].startswith("application/json")
+        assert resp.json()["code"] == "invalid_parameter"
+
+    for url in (
+        "/report?path=nope&stream=1",
+        "/graph?path=nope&stream=1",
+        "/history?path=nope&stream=1",
+    ):
+        resp = direct_client.get(url, headers={"accept": "application/x-ndjson"})
+        assert resp.status_code == 404
+        assert resp.headers["content-type"].startswith("application/json")
+        assert resp.json()["code"] == "not_found"
+
+    # Pre-stream 503 (fdu_unavailable) returns HTTP 503 JSON before streaming headers flush.
+    _prepend_fixture_fdu(monkeypatch, "failed")
+    for url in ("/report?stream=1&fresh=1", "/graph?stream=1&fresh=1"):
+        resp = direct_client.get(url, headers={"accept": "application/x-ndjson"})
+        assert resp.status_code == 503
+        assert resp.headers["content-type"].startswith("application/json")
+        assert resp.json()["code"] == "fdu_unavailable"
+
+    # Mid-stream failure after HTTP 200 NDJSON headers flush emits one terminal error frame.
+    _prepend_fixture_fdu(monkeypatch, "ok")
+    monkeypatch.setenv("FAKE_FDU_RUN_ERROR", "exit-fail")
+    for url in ("/report?stream=1&fresh=1", "/graph?stream=1&fresh=1"):
+        resp = direct_client.get(url)
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith("application/x-ndjson")
+        frames = _parse_ndjson(resp.text)
+        assert frames[-1]["type"] == "error"
+        assert frames[-1]["status"] == 503
+        assert frames[-1]["error"]["code"] == "fdu_failed"
+        assert str(tmp_path) not in frames[-1]["error"]["error"]

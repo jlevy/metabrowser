@@ -58,6 +58,7 @@ const LEGEND_GLYPHS = Object.freeze([
  *   graph: Record<string, unknown> | null,
  *   history: Record<string, unknown> | null,
  *   graphPending: boolean,
+ *   graphProgress?: MetabrowserProgressSnapshot | null,
  *   graphError: string | null,
  *   activeLanguage: string | null,
  *   playheadCutoffTs: number | null,
@@ -161,6 +162,7 @@ export function mountComplexityContoursPanel(host, api) {
     graph: null,
     history: null,
     graphPending: false,
+    graphProgress: null,
     graphError: null,
     activeLanguage: null,
     playheadCutoffTs: null,
@@ -170,6 +172,8 @@ export function mountComplexityContoursPanel(host, api) {
   let disposed = false;
   let suspended = false;
   let themeRevision = 0;
+  /** @type {MetabrowserTallyProgressHandle | null} */
+  let graphTally = null;
 
   // Camera zoom & pan state
   const cam = { zoom: 1, panX: 0, panY: 0 };
@@ -545,14 +549,52 @@ export function mountComplexityContoursPanel(host, api) {
     legendBar.append(row1, row2);
   }
 
+  /**
+   * @param {HTMLElement} targetHost
+   * @param {"missing" | "busy"} kind
+   * @param {string} accessibleLabel
+   * @returns {MetabrowserTallyProgressHandle}
+   */
+  function mountTallyProgress(targetHost, kind, accessibleLabel) {
+    if (typeof mb.createTallyProgress === "function") {
+      return mb.createTallyProgress(targetHost, { kind, label: accessibleLabel, doc });
+    }
+    const element = mb.createLoadingProgress(
+      kind === "busy" ? "updating" : "missing",
+      accessibleLabel,
+      doc,
+    );
+    targetHost.append(element);
+    return {
+      element,
+      update() {},
+      clear() {
+        element.remove();
+      },
+      dispose() {
+        element.remove();
+      },
+    };
+  }
+
+  function disposeGraphTally() {
+    graphTally?.dispose();
+    graphTally = null;
+  }
+
   function renderBanner() {
     if (payload.graphPending && !payload.graph) {
       noteBanner.hidden = false;
-      noteBanner.replaceChildren(
-        mb.createLoadingProgress("missing", "Loading structural import graph", doc),
-      );
+      if (!graphTally) {
+        noteBanner.replaceChildren();
+        graphTally = mountTallyProgress(noteBanner, "busy", "Graphing code structure");
+      }
+      if (payload.graphProgress) {
+        graphTally.update(payload.graphProgress);
+      }
       return;
     }
+    disposeGraphTally();
     if (payload.graphError && !payload.graph) {
       noteBanner.hidden = false;
       noteBanner.textContent = payload.graphError;
@@ -1133,10 +1175,25 @@ export function mountComplexityContoursPanel(host, api) {
       const scopeChanged = next.path !== lastPath;
       const gitChanged =
         Boolean(next.history?.git_available) !== Boolean(payload.history?.git_available);
+      if (
+        !scopeChanged &&
+        !gitChanged &&
+        !next.graph &&
+        !payload.graph &&
+        next.graphPending &&
+        payload.graphPending &&
+        next.activeLanguage === payload.activeLanguage &&
+        next.playheadCutoffTs === payload.playheadCutoffTs
+      ) {
+        payload = next;
+        renderBanner();
+        return;
+      }
       payload = next;
       lastPath = next.path;
 
       if (scopeChanged) {
+        disposeGraphTally();
         state.selectedAnnotationId = null;
         state.postureFilter = "all";
         pointerHit = null;
@@ -1155,6 +1212,7 @@ export function mountComplexityContoursPanel(host, api) {
       }
       cachedLayoutKey = "";
       baseCacheKey = "";
+      renderBanner();
       renderMarginalia();
       paint("layout");
       renderLegend();
@@ -1164,6 +1222,7 @@ export function mountComplexityContoursPanel(host, api) {
         return;
       }
       suspended = true;
+      disposeGraphTally();
       pointerHit = null;
       hoveredNoteId = null;
       hoveredNoteY = null;
@@ -1187,6 +1246,7 @@ export function mountComplexityContoursPanel(host, api) {
         return;
       }
       disposed = true;
+      disposeGraphTally();
       unbindToolbar?.();
       unbindPosture?.();
       resizeObserver?.disconnect();

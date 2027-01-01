@@ -121,6 +121,7 @@ function shortMilestone(title) {
  *   history: Record<string, unknown> | null,
  *   graphPending: boolean,
  *   historyPending: boolean,
+ *   historyProgress?: MetabrowserProgressSnapshot | null,
  *   activeLanguage: string | null,
  * }} RiverPayload
  */
@@ -179,12 +180,15 @@ export function mountCodeRiverPanel(host, api) {
     history: null,
     graphPending: false,
     historyPending: false,
+    historyProgress: null,
     activeLanguage: null,
   };
 
   let lastPath = "";
   let disposed = false;
   let suspended = false;
+  /** @type {MetabrowserTallyProgressHandle | null} */
+  let historyTally = null;
   /** @type {ReturnType<typeof renderRiver> | null} */
   let lastRenderRes = null;
   /** @type {RiverSeriesInput[]} */
@@ -272,6 +276,56 @@ export function mountCodeRiverPanel(host, api) {
 
   /** @type {(() => void) | null} */
   let unbindToolbar = null;
+
+  /**
+   * @param {HTMLElement} targetHost
+   * @param {"missing" | "busy"} kind
+   * @param {string} accessibleLabel
+   * @returns {MetabrowserTallyProgressHandle}
+   */
+  function mountTallyProgress(targetHost, kind, accessibleLabel) {
+    if (typeof mb.createTallyProgress === "function") {
+      return mb.createTallyProgress(targetHost, { kind, label: accessibleLabel, doc });
+    }
+    const element = mb.createLoadingProgress(
+      kind === "busy" ? "updating" : "missing",
+      accessibleLabel,
+      doc,
+    );
+    targetHost.append(element);
+    return {
+      element,
+      update() {},
+      clear() {
+        element.remove();
+      },
+      dispose() {
+        element.remove();
+      },
+    };
+  }
+
+  function disposeHistoryTally() {
+    historyTally?.dispose();
+    historyTally = null;
+  }
+
+  function renderHistoryStatus() {
+    if (payload.historyPending && !payload.history) {
+      noteBanner.hidden = false;
+      if (!historyTally) {
+        noteBanner.replaceChildren();
+        historyTally = mountTallyProgress(noteBanner, "busy", "Scanning Git commit history");
+      }
+      if (payload.historyProgress) {
+        historyTally.update(payload.historyProgress);
+      }
+      return;
+    }
+    disposeHistoryTally();
+    noteBanner.hidden = true;
+    noteBanner.replaceChildren();
+  }
 
   function getHistory() {
     const h = payload.history;
@@ -916,15 +970,7 @@ export function mountCodeRiverPanel(host, api) {
       api.setPlayheadCutoff(null);
     }
 
-    if (payload.historyPending && !payload.history && !cfg.series.length) {
-      noteBanner.hidden = false;
-      noteBanner.replaceChildren(
-        mb.createLoadingProgress("missing", "Loading Code River history", doc),
-      );
-    } else {
-      noteBanner.hidden = true;
-      noteBanner.replaceChildren();
-    }
+    renderHistoryStatus();
 
     const stageRect = stageEl.getBoundingClientRect?.();
     const cw = Math.max(
@@ -1228,10 +1274,24 @@ export function mountCodeRiverPanel(host, api) {
         return;
       }
       const scopeChanged = next.path !== lastPath;
+      if (
+        !scopeChanged &&
+        !next.history &&
+        !payload.history &&
+        next.historyPending &&
+        payload.historyPending &&
+        next.graph === payload.graph &&
+        next.activeLanguage === payload.activeLanguage
+      ) {
+        payload = next;
+        renderHistoryStatus();
+        return;
+      }
       payload = next;
       lastPath = next.path;
 
       if (scopeChanged) {
+        disposeHistoryTally();
         stopPlayback();
         state.soloId = null;
         state.pinnedPrId = null;
@@ -1249,6 +1309,7 @@ export function mountCodeRiverPanel(host, api) {
         state.axis = "languages";
       }
 
+      renderHistoryStatus();
       renderToolbar();
       renderPinnedPrBar();
       renderReadout(null);
@@ -1259,6 +1320,7 @@ export function mountCodeRiverPanel(host, api) {
         return;
       }
       suspended = true;
+      disposeHistoryTally();
       stopPlayback();
       tipAnchor.hide();
       compositor.suspend();
@@ -1275,6 +1337,7 @@ export function mountCodeRiverPanel(host, api) {
         return;
       }
       disposed = true;
+      disposeHistoryTally();
       stopPlayback();
       unbindToolbar?.();
       resizeObserver?.disconnect();

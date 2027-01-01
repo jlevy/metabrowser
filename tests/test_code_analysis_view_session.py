@@ -112,4 +112,23 @@ def test_code_analysis_view_session_invariants() -> None:
     assert out["canvas_runtime"]["motion_suspended_zero"] is True
     assert out["cycle_inspector"]["scc_count"] == 1
     assert out["cycle_inspector"]["loop"] == ["src/a.py", "src/b.py", "src/a.py"]
+    nav = out["navigation_and_tallies"]
+    assert nav["max_concurrent_streams"] <= 2
+    assert nav["history_waited_for_report"] is True
+    assert nav["report_tally_upgraded_in_place"] == "40 of 100 files analyzed"
+    assert nav["contours_tally_upgraded_in_place"] == "120 of 200 files graphed"
+    assert nav["hotspots_tally_upgraded_in_place"] == "120 of 200 files graphed"
+    assert nav["river_tally_upgraded_in_place"] == "420 of 861 commits scanned"
+    assert nav["tallies_cleared_on_completion"] is True
+    assert nav["suspend_aborts_in_flight"] is True
+    assert nav["resume_reattaches_non_fresh"] is True
+    assert nav["settled_resume_zero_requests"] is True
+    assert nav["inventory_change_skips_history"] is True
+    assert nav["folder_switch_non_fresh"] is True
+    assert nav["same_folder_refresh_fresh"] is True
+    assert nav["subfolder_preserves_code_fragment"] == {
+        "path": "src",
+        "fragment": "code",
+        "viewId": "code",
+    }
     assert all(out["lifecycle"].values())

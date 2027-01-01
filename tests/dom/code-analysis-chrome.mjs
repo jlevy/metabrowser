@@ -193,7 +193,7 @@ try {
 
   await chrome.evaluate(`${CODE_TAB}.click()`);
   await chrome.waitFor(
-    `${SUMMARY} !== null && ${IGNORED} !== null && ${HOTSPOTS} !== null && (${RIVER_CANVAS}?.width ?? 0) > 0 && (${CONTOURS_CANVAS}?.width ?? 0) > 0`,
+    `${SUMMARY} !== null && ${IGNORED} !== null && ${HOTSPOTS} !== null && (${RIVER_CANVAS}?.width ?? 0) > 0 && (${CONTOURS_CANVAS}?.width ?? 0) > 0 && Boolean(document.querySelector('${ACTIVE} [data-active-view="true"] .ca-river-playhead') && !document.querySelector('${ACTIVE} [data-active-view="true"] .ca-river-playhead').hidden)`,
     30000,
   );
   await chrome.waitFor(
