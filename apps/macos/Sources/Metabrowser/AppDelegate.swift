@@ -1521,8 +1521,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The standard About panel, showing the native app version (with `-dev` for
     /// development builds), build number, and short commit hash on the standard version
-    /// line, the connected `metab` CLI version when a verified backend is available, plus
-    /// the author's credit and a link to the repository.
+    /// line, the connected `metab` CLI version when a verified backend is available, the
+    /// author's credit and repository link, and a concise license and no-warranty notice.
     @objc func showAbout(_ sender: Any?) {
         let prior = aboutPanel
         prior?.orderOut(nil)
@@ -1533,6 +1533,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.orderFrontStandardAboutPanel(options: options)
         aboutPanel = NSApp.windows.first { !existing.contains(ObjectIdentifier($0)) } ?? prior
     }
+
+    static let aboutLicenseNotice = "AGPL-3.0-or-later · Provided without warranty. See LICENSE."
 
     static func aboutPanelOptions(
         identity: AppIdentity,
@@ -1573,6 +1575,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .font: font,
             .link: repository,
             .paragraphStyle: centered,
+        ]))
+        credits.append(NSAttributedString(string: "\n", attributes: credit))
+        let licenseParagraph = NSMutableParagraphStyle()
+        licenseParagraph.alignment = .center
+        licenseParagraph.paragraphSpacingBefore = 6
+        credits.append(NSAttributedString(string: Self.aboutLicenseNotice, attributes: [
+            .font: font,
+            .foregroundColor: ink,
+            .paragraphStyle: licenseParagraph,
         ]))
         return [
             .applicationName: identity.name,

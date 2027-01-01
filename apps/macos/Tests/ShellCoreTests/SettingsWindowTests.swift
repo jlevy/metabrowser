@@ -1229,6 +1229,7 @@ import Testing
         #expect(connectedCredits.contains("metab CLI v0.19.0"))
         #expect(connectedCredits.contains(ProjectLinks.authorName))
         #expect(connectedCredits.contains(ProjectLinks.repository.absoluteString))
+        #expect(connectedCredits.contains(AppDelegate.aboutLicenseNotice))
 
         let disconnected = AppDelegate.aboutPanelOptions(identity: identity, metabVersion: nil)
         #expect(disconnected[.applicationVersion] as? String == "0.1.0-dev")
@@ -1237,6 +1238,7 @@ import Testing
         #expect(!disconnectedCredits.contains("metab CLI"))
         #expect(disconnectedCredits.contains(ProjectLinks.authorName))
         #expect(disconnectedCredits.contains(ProjectLinks.repository.absoluteString))
+        #expect(disconnectedCredits.contains(AppDelegate.aboutLicenseNotice))
 
         // Verify AppKit's live standard About panel reflects the connected CLI version and
         // keeps both its version line and credits text view selectable.
@@ -1245,6 +1247,7 @@ import Testing
         let firstPanel = try #require(NSApp.windows.first { !beforeFirst.contains(ObjectIdentifier($0)) })
         let beforeText = views(NSTextView.self, in: firstPanel.contentView).map(\.string).joined()
         #expect(!beforeText.contains("metab CLI"))
+        #expect(beforeText.contains(AppDelegate.aboutLicenseNotice))
         firstPanel.orderOut(nil)
 
         let beforeSecond = Set(NSApp.windows.map(ObjectIdentifier.init))
@@ -1259,6 +1262,7 @@ import Testing
         let creditsView = try #require(
             views(NSTextView.self, in: secondPanel.contentView).first { $0.string.contains("metab CLI v0.19.0") })
         #expect(creditsView.isSelectable)
+        #expect(creditsView.string.contains(AppDelegate.aboutLicenseNotice))
         // Both version lines in the standard About panel share the same font size and ink.
         let cliFont = try #require(
             creditsView.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)
