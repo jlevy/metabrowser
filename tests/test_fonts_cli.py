@@ -24,16 +24,20 @@ from metabrowser.fonts import (
     FONTSET_CONTRACT_ID,
     WOFF2_MAGIC,
     Fontset,
+    FontsetEntry,
     FontsetManifest,
+    FontsetRegistry,
     ResolvedFontFace,
     compile_fontset_schema,
     fontset_schema_sha256,
     load_builtin_fontset,
+    load_builtin_fontset_text,
 )
 from metabrowser.fonts.cache import (
     _dump_manifest_yaml,
     installed_fontset_path,
     manifest_path,
+    remove_fontset,
     write_font_cache_file,
 )
 from metabrowser.home import CACHEDIR_TAG_CONTENT, CACHEDIR_TAG_PATH
@@ -218,7 +222,127 @@ def test_doctor_fonts_check_states_and_offline_safety(
     assert "noto" in warned.summary
 
 
-def test_font_remove_and_cache_clean_fonts_cli(tmp_path: Path) -> None:
+def test_install_capacity_keeps_existing_sets_visible_and_remove_recovers_an_overfull_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.fonts import cache
+
+    monkeypatch.setattr(cache, "MAX_FONTSET_FILES", 1)
+    env = _storage_env(tmp_path)
+    root = Path(env["METABROWSER_CACHE_DIR"])
+    paths = [tmp_path / f"{name}.fontset.yml" for name in ("first", "second")]
+    for name, path in zip(("first", "second"), paths, strict=True):
+        path.write_text(load_builtin_fontset_text("system").replace("id: system", f"id: {name}"))
+    first, second = paths
+    for _ in range(2):
+        result = _run_metab(["font", "pull", str(first), "--json"], env=env)
+        assert result.exit_code == 0, result.stderr
+    rejected = _run_metab(["font", "pull", str(second), "--json"], env=env)
+    assert rejected.exit_code == 1
+    failure = json.loads(rejected.stdout)
+    assert not failure["results"]
+    error = failure["errors"][0]["error"]
+    assert "fonts/installed" in error and "metab font remove" in error
+    assert not installed_fontset_path(root, "second").exists()
+    assert installed_fontset_path(root, "first").read_bytes() == first.read_bytes()
+    assert _run_metab(["font", "show", "first"], env=env).exit_code == 0
+
+    # An older writer or a manual copy can already have exceeded the limit.
+    # Removal by exact ID must still work without a full registry listing.
+    write_font_cache_file(root, "fonts/installed/second.fontset.yml", second.read_bytes())
+    removed = _run_metab(["font", "remove", "second", "--json"], env=env)
+    assert removed.exit_code == 0, removed.stderr
+    assert json.loads(removed.stdout)["removed_installed"]
+    assert _run_metab(["font", "show", "first"], env=env).exit_code == 0
+
+
+def test_pulling_an_installed_path_keeps_the_editable_file(tmp_path: Path) -> None:
+    env = _storage_env(tmp_path)
+    root = Path(env["METABROWSER_CACHE_DIR"])
+    _seed_cached_builtin(root, "public")
+    raw = (load_builtin_fontset_text("public") + "# edit\n").encode()
+    installed = write_font_cache_file(root, "fonts/installed/public.fontset.yaml", raw)
+    original = installed.stat()
+    result = _run_metab(["font", "pull", str(installed), "--json"], env=env)
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout)["results"][0]["installed_path"] == str(installed)
+    assert os.path.samestat(original, installed.stat())
+    assert installed.read_bytes() == raw
+    assert not installed_fontset_path(root, "public").exists()
+
+
+@pytest.mark.parametrize("victim", ["custom", "public"])
+def test_bulk_pull_skips_a_definition_removed_during_an_earlier_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, victim: str
+) -> None:
+    import yaml
+
+    env = _storage_env(tmp_path)
+    root = Path(env["METABROWSER_CACHE_DIR"])
+    for name in BUILTIN_FONTSET_IDS:
+        if name not in {"system", "kpress", victim}:
+            _seed_cached_builtin(root, name)
+    for name in ("kpress", victim):
+        doc = yaml.safe_load(load_builtin_fontset_text("system"))
+        doc.update(id=name, delivery="cached")
+        doc["roles"]["sans"]["faces"] = [{"url": f"https://fonts.gstatic.com/{name}.woff2"}]
+        write_font_cache_file(
+            root, f"fonts/installed/{name}.fontset.yml", yaml.safe_dump(doc).encode()
+        )
+
+    fetched: list[str] = []
+
+    def fetch(url: str, _limit: int, **_kwargs: object) -> bytes:
+        fetched.append(url)
+        if len(fetched) == 1:
+            # --all has already selected both entries, but only the first is locked.
+            assert remove_fontset(victim, cache_root=root).removed_installed
+        return WOFF2_MAGIC + b"first"
+
+    monkeypatch.setattr("metabrowser.fonts.downloader._default_fetch_bytes", fetch)
+    result = _run_metab(["font", "pull", "--all", "--json"], env=env)
+    assert fetched == ["https://fonts.gstatic.com/kpress.woff2"]
+    assert result.exit_code == 1
+    (failure,) = json.loads(result.stdout)["errors"]
+    assert failure["id"] == victim and "removed" in failure["error"]
+    assert not installed_fontset_path(root, victim).exists()
+    assert not manifest_path(root, victim).exists()
+
+
+def test_font_warmup_selects_only_unedited_builtins(tmp_path: Path) -> None:
+    env = {**_storage_env(tmp_path), "METABROWSER_OFFLINE": "1"}
+    root = Path(env["METABROWSER_CACHE_DIR"])
+    for name in BUILTIN_FONTSET_IDS:
+        if name != "system":
+            _seed_cached_builtin(root, name)
+    stock = load_builtin_fontset_text("public")
+    overrides = {
+        "public": stock.replace("sans_medium: 550", "sans_medium: 605").encode(),
+        "noto": b"broken: [",
+        "custom": stock.replace("id: public", "id: custom").encode(),
+    }
+    for name, raw in overrides.items():
+        write_font_cache_file(root, f"fonts/installed/{name}.fontset.yml", raw)
+
+    warmup = _run_metab(["font", "pull", "--all", "--builtins-only", "--json"], env=env)
+    assert warmup.exit_code == 0, warmup.stderr
+    assert {item["id"] for item in json.loads(warmup.stdout)["results"]} == (
+        set(BUILTIN_FONTSET_IDS) - {"system"} - overrides.keys()
+    )
+    manual = _run_metab(["font", "pull", "--all", "--json"], env=env)
+    assert manual.exit_code == 1
+    data = json.loads(manual.stdout)
+    assert {item["id"] for item in data["errors"]} == {"noto", "custom"}
+    assert "public" in {item["id"] for item in data["results"]}
+    for flags in (["--all", "--reset"], ["public"]):
+        refused = _run_metab(["font", "pull", *flags, "--builtins-only"], env=env)
+        assert refused.exit_code != 0
+    for name, raw in overrides.items():
+        assert installed_fontset_path(root, name).read_bytes() == raw
+
+
+@pytest.mark.parametrize("selector", ["--fonts", "--all"])
+def test_font_remove_and_cache_clean_fonts_cli(tmp_path: Path, selector: str) -> None:
     env = _storage_env(tmp_path)
     cache_dir = Path(env["METABROWSER_CACHE_DIR"])
     _seed_cached_builtin(cache_dir, "kpress")
@@ -238,19 +362,72 @@ def test_font_remove_and_cache_clean_fonts_cli(tmp_path: Path) -> None:
     assert rem_data["removed_manifest"] is True
     assert len(rem_data["swept_blobs"]) == 1
 
-    # `metab cache clean --fonts` preview leaves kpress intact; `--apply` wipes fonts/.
-    preview = _run_metab(["cache", "clean", "--fonts", "--json"], env=env)
+    # Only the downloaded binaries can be regenerated. Keep edit provenance, all
+    # installed variants (even malformed files), and lock identities across cleanup.
+    stock = load_builtin_fontset_text("kpress")
+    custom = load_builtin_fontset_text("system").replace("id: system", "id: local")
+    contents = {
+        "kpress.fontset.yml": (stock + "# local customization\n").encode(),
+        "local.fontset.yaml": custom.encode(),
+        "broken.fontset.json": b"{",
+    }
+    for name, raw in contents.items():
+        write_font_cache_file(cache_dir, f"fonts/installed/{name}", raw)
+    lock = cache_dir / "fonts/locks/_store.lock"
+    lock_inode = lock.stat().st_ino
+    manifest = manifest_path(cache_dir, "kpress")
+    original = manifest.read_bytes()
+    (blob,) = (cache_dir / "fonts/blobs").glob("*.woff2")
+    preview = _run_metab(["cache", "clean", selector, "--json"], env=env)
     assert preview.exit_code == 0, preview.stderr
     prev_data = json.loads(preview.stdout)
     assert prev_data["status"] == "preview"
-    assert len(prev_data["selected"]) == 1
-    assert manifest_path(cache_dir, "kpress").is_file()
+    assert [item["path"] for item in prev_data["selected"]] == ["fonts/blobs"]
+    assert prev_data["selected"][0]["apparent_bytes"] == blob.stat().st_size
+    assert any("font" in message.lower() for message in prev_data["consequences"])
 
-    applied = _run_metab(["cache", "clean", "--fonts", "--apply", "--json"], env=env)
+    applied = _run_metab(["cache", "clean", selector, "--apply", "--json"], env=env)
     assert applied.exit_code == 0, applied.stderr
     app_data = json.loads(applied.stdout)
     assert app_data["status"] == "applied"
-    assert not manifest_path(cache_dir, "kpress").exists()
+    assert not blob.exists()
+    assert manifest.read_bytes() == original
+    assert lock.stat().st_ino == lock_inode
+    for name, raw in contents.items():
+        assert (cache_dir / "fonts/installed" / name).read_bytes() == raw
+    again = _run_metab(["cache", "clean", selector, "--apply", "--json"], env=env)
+    assert again.exit_code == 0, again.stderr
+    assert json.loads(again.stdout)["selected"] == []
+    removed_local = _run_metab(["font", "remove", "local", "--json"], env=env)
+    assert removed_local.exit_code == 0, removed_local.stderr
+    assert json.loads(removed_local.stdout)["removed_installed"]
+
+
+def test_retry_font_cleanup_preserves_previously_detached_edits(tmp_path: Path) -> None:
+    env = _storage_env(tmp_path)
+    root = Path(env["METABROWSER_CACHE_DIR"])
+    _seed_cached_builtin(root, "kpress")
+    edit = write_font_cache_file(
+        root, "cleanup/area.fonts.0123456789abcdef/installed/local.fontset.yml", b"recover me"
+    )
+    pending = root / "cleanup/fonts.blobs"
+    (root / "fonts/blobs").rename(pending)
+    retry = _run_metab(["cache", "clean", "--all", "--apply", "--json"], env=env)
+    assert retry.exit_code == 0, retry.stderr
+    assert not pending.exists()
+    assert edit.read_bytes() == b"recover me"
+    assert any("area.fonts." in line for line in json.loads(retry.stdout)["diagnostics"])
+
+
+def test_font_cleanup_refuses_unrecognized_files_in_binary_store(tmp_path: Path) -> None:
+    env = _storage_env(tmp_path)
+    root = Path(env["METABROWSER_CACHE_DIR"])
+    _seed_cached_builtin(root, "public")
+    unknown = write_font_cache_file(root, "fonts/blobs/notes.txt", b"keep me")
+    refused = _run_metab(["cache", "clean", "--fonts", "--apply", "--json"], env=env)
+    assert refused.exit_code != 0
+    assert unknown.read_bytes() == b"keep me"
+    assert list(unknown.parent.glob("*.woff2"))
 
 
 def test_font_validate_checks_id_mismatch_non_utf8_and_offline_pull_refusal(
@@ -287,6 +464,31 @@ def test_font_validate_checks_id_mismatch_non_utf8_and_offline_pull_refusal(
     assert offline_pull.exit_code == 1
     offline_data = json.loads(offline_pull.stdout)
     assert any("offline" in item["error"].lower() for item in offline_data["errors"])
+
+
+def test_offline_cli_does_not_fetch_after_cache_eviction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = {**_storage_env(tmp_path), "METABROWSER_OFFLINE": "1"}
+    root = Path(env["METABROWSER_CACHE_DIR"])
+    _seed_cached_builtin(root, "noto")
+    get = FontsetRegistry.get
+
+    def evict(registry: FontsetRegistry, fontset_id: str) -> FontsetEntry | None:
+        entry = get(registry, fontset_id)
+        assert entry is not None and entry.status == "cached"
+        for path in (root / "fonts/blobs").glob("*.woff2"):
+            path.unlink()
+        return entry
+
+    def forbidden(*_args: object, **_kwargs: object) -> bytes:
+        pytest.fail("attempted a network request after cache eviction")
+
+    monkeypatch.setattr(FontsetRegistry, "get", evict)
+    monkeypatch.setattr("metabrowser.fonts.downloader._default_fetch_bytes", forbidden)
+    pull = _run_metab(["font", "pull", "noto", "--json"], env=env)
+    assert pull.exit_code == 1
+    assert "offline" in json.loads(pull.stdout)["errors"][0]["error"].lower()
 
 
 def test_font_export_cli_is_deterministic_and_validates_all_builtins(tmp_path: Path) -> None:

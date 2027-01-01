@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -14,8 +15,8 @@ from pathlib import Path
 import pytest
 
 from metabrowser.cache.layout import ConfigurationError, read_config
-from metabrowser.cache.locks import application_cache_lock
 from metabrowser.config_file import CONFIG_RECORD, ConfigStorageError
+from metabrowser.dir_lock import DirLock
 from metabrowser.errors import CLIError
 from metabrowser.home import configuration_directory
 from metabrowser.inventory_engine.contract import DiagnosticsQuery, LifecyclePhase, ReadRequest
@@ -441,21 +442,23 @@ def test_non_portable_config_allows_matching_or_absent_format() -> None:
 
 
 def test_waiting_writer_rereads_config_under_its_lock(monkeypatch: pytest.MonkeyPatch) -> None:
-    from metabrowser.cache import locks
+    from metabrowser import dir_lock
+    from metabrowser.user_settings import CONFIG_LOCK_DIR
 
     update_config_setting("inventory_max_files", "7")
     directory = configuration_directory()
     path = directory / CONFIG_RECORD
     attempted = threading.Event()
-    original = locks.application_cache_lock
+    original_dir_lock = dir_lock.DirLock
 
-    def announced_lock(home: Path, *, blocking: bool = True) -> locks.CacheLock:
-        attempted.set()
-        return original(home, blocking=blocking)
+    class AnnouncedDirLock(original_dir_lock):
+        def acquire(self) -> DirLock:
+            attempted.set()
+            return super().acquire()
 
     with ThreadPoolExecutor(max_workers=1) as pool:
-        with application_cache_lock(directory):
-            monkeypatch.setattr(locks, "application_cache_lock", announced_lock)
+        with DirLock(directory, CONFIG_LOCK_DIR):
+            monkeypatch.setattr(dir_lock, "DirLock", AnnouncedDirLock)
             pending = pool.submit(update_config_setting, "inventory_max_files", "11")
             assert attempted.wait(timeout=5)
             path.write_text(path.read_text() + "  open_in: browser\n  future: {mode: retained}\n")
@@ -463,6 +466,25 @@ def test_waiting_writer_rereads_config_under_its_lock(monkeypatch: pytest.Monkey
     config = read_config(directory)
     assert config is not None and config.inventory_max_files == 11
     assert config.open_in == "browser" and config.model_extra == {"future": {"mode": "retained"}}
+
+
+@pytest.mark.parametrize("err_no", [errno.ENOSYS, errno.ENOLCK, errno.EOPNOTSUPP])
+def test_config_writes_succeed_when_flock_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch, err_no: int
+) -> None:
+    """``config.yml`` updates issue zero ``flock`` syscalls so NFS ``$HOME`` writes succeed."""
+    from metabrowser import home as home_module
+
+    def refuse_flock(*_args: object, **_kwargs: object) -> None:
+        raise OSError(err_no, os.strerror(err_no))
+
+    monkeypatch.setattr(home_module.fcntl, "flock", refuse_flock)
+    updated = update_config_setting("inventory_max_files", "19")
+    assert updated.value == 19
+    assert updated.source == "config"
+    assert inventory_max_files() == 19
+    reset = update_config_setting("inventory_max_files", None)
+    assert reset.source == "default"
 
 
 def test_failed_publication_preserves_previous_config(monkeypatch: pytest.MonkeyPatch) -> None:

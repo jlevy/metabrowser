@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Task",
+  "description": "Work items assigned to entities in the sample SoftSchema collection.",
+  "type": "object",
+  "x-softschema": {
+    "contract": "fixture.sample:Task/v1",
+    "key": "task_id"
+  },
+  "$defs": {
+    "TaskPriority": {
+      "type": "string",
+      "enum": ["low", "medium", "high"],
+      "description": "Scheduling priority."
+    }
+  },
+  "properties": {
+    "task_id": {
+      "type": "string",
+      "title": "Task ID",
+      "description": "Unique identifier for the task."
+    },
+    "title": {
+      "type": "string",
+      "title": "Title",
+      "description": "Short task headline."
+    },
+    "priority": {
+      "$ref": "#/$defs/TaskPriority",
+      "title": "Priority",
+      "description": "Relative urgency."
+    },
+    "owner_id": {
+      "type": "string",
+      "title": "Owner",
+      "description": "Primary entity owning this task."
+    },
+    "related_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Related Entities",
+      "description": "Additional entities collaborating on this task."
+    },
+    "tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Tags",
+      "description": "Optional topic tags."
+    },
+    "estimate_hours": {
+      "type": "number",
+      "title": "Estimate (h)",
+      "description": "Optional effort estimate in hours."
+    }
+  },
+  "required": ["task_id", "title", "priority", "owner_id"]
+}

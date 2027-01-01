@@ -5,13 +5,21 @@ name: macOS app
 # here signs with a Developer ID, notarizes, or publishes, so it uses no secrets.
 
 on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: Full preparation commit SHA on main, including pushes skipped by path filters.
+        required: true
+        type: string
   # As in ci.yml: pushes to main, and every pull request whatever its base, so a stacked
-  # pull request is built too. A path filter names whole files, so any change to the root
-  # Makefile runs this, for the macos-* targets there.
+  # pull request is built too. Pure Markdown docs under apps/macos/ are excluded here
+  # (ci.yml validates docs, links, formatting, and runbook pins in ~2 min), while
+  # workflow_dispatch always runs full native verification on any commit SHA.
   push:
     branches: ["main"]
     paths:
       - "apps/macos/**"
+      - "!apps/macos/**/*.md"
       - "Makefile"
       - ".github/workflows/macos-app.yml"
       # The scripts that install uv and Node here, whose macOS branches no other workflow
@@ -26,6 +34,7 @@ on:
       # What metab answers the app, which the app's own readers are held to
       # (AppContractTests): a change to it is a change the app must still read.
       - "tests/golden/app-contract.txt"
+      - "devtools/check_app_contract.py"
       # Production stylesheets checked in real WKWebView by HeaderLayoutWebKitTests (mb-ufsl).
       - "src/metabrowser/static/styles.css"
       - "src/metabrowser/builtin_plugins/github/styles.css"
@@ -34,6 +43,7 @@ on:
   pull_request:
     paths:
       - "apps/macos/**"
+      - "!apps/macos/**/*.md"
       - "Makefile"
       - ".github/workflows/macos-app.yml"
       # The scripts that install uv and Node here, whose macOS branches no other workflow
@@ -48,6 +58,7 @@ on:
       # What metab answers the app, which the app's own readers are held to
       # (AppContractTests): a change to it is a change the app must still read.
       - "tests/golden/app-contract.txt"
+      - "devtools/check_app_contract.py"
       # Production stylesheets checked in real WKWebView by HeaderLayoutWebKitTests (mb-ufsl).
       - "src/metabrowser/static/styles.css"
       - "src/metabrowser/builtin_plugins/github/styles.css"
@@ -77,8 +88,50 @@ defaults:
     shell: bash
 
 jobs:
+  plan:
+    name: Plan macOS checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.decide.outputs.mode }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Decide macOS CI scope
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+        run: python3 -m devtools.ci_gate macos-plan
+
+  scripts:
+    name: macOS 26 release scripts
+    needs: plan
+    if: needs.plan.outputs.mode == 'scripts-only'
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select Xcode
+        env:
+          XCODE: "26.6"
+        run: apps/macos/scripts/ci-select-xcode.sh
+
+      - name: Run macOS script and live CI runner checks
+        run: apps/macos/scripts/test-scripts.sh
+
   app:
     name: ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.mode == 'full'
     strategy:
       fail-fast: false
       matrix:
@@ -109,15 +162,33 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Validate the requested commit before executing any candidate code
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CANDIDATE_SHA: ${{ inputs.commit_sha }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main && "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          main_sha="$(git show-ref --verify --hash refs/remotes/origin/main)"
+          git merge-base --is-ancestor "$CANDIDATE_SHA" "$main_sha"
+          git checkout --detach "$CANDIDATE_SHA"
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+
       - name: Select Xcode
         env:
           XCODE: ${{ matrix.xcode }}
-        run: |
-          sudo xcode-select --switch "/Applications/Xcode_$XCODE.app"
-          sw_vers
-          xcodebuild -version
-          swift --version
-          test "$(xcodebuild -version | head -n 1)" = "Xcode $XCODE"
+        run: apps/macos/scripts/ci-select-xcode.sh
+
+      # Performance-only SwiftPM build cache for PRs and main pushes; skipped on
+      # workflow_dispatch so release-qualification native-ci evidence stays cache-free.
+      - name: Restore Swift build cache
+        id: swift-cache
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/macos/.build
+          key: swift-build-${{ matrix.runner }}-xcode-${{ matrix.xcode }}-${{ hashFiles('apps/macos/Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            swift-build-${{ matrix.runner }}-xcode-${{ matrix.xcode }}-${{ hashFiles('apps/macos/Package.swift') }}-
 
       # setup-uv fetches a manifest once, with a fixed 5 s limit, even for a pinned version,
       # and a slow answer failed the job; it fetches nothing when the pinned uv is already in
@@ -154,6 +225,9 @@ jobs:
       - name: Install the locked environment
         run: make install
 
+      - name: Probe every app command against the checkout and declared CLI minimum
+        run: uv --config-file uv.toml run --frozen python -m devtools.check_app_contract qualify "$METABROWSER_SHELL_TEST_METAB"
+
       # The ctypes binding to LaunchServices that `metab --present` uses runs only on a Mac,
       # and the Linux test jobs skip it; a removed symbol or a changed signature fails here.
       - name: Run metab's LaunchServices lookup tests
@@ -172,7 +246,10 @@ jobs:
             exit 1
           fi
 
+      # make macos-dmg invokes scripts/build-app.sh (VARIANT=dev) as its first step, so a
+      # separate make macos-app step is needed only on non-packaging matrix entries.
       - name: Build the app
+        if: ${{ !matrix.package }}
         run: make macos-app
 
       - name: Build the development image
@@ -182,6 +259,13 @@ jobs:
       - name: Rehearse the release with an ad hoc signature
         if: matrix.package
         run: make macos-release NOTARIZE=0
+
+      - name: Save Swift build cache
+        if: github.event_name != 'workflow_dispatch' && steps.swift-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/macos/.build
+          key: swift-build-${{ matrix.runner }}-xcode-${{ matrix.xcode }}-${{ hashFiles('apps/macos/Package.swift') }}-${{ github.sha }}
 
       # Each build above checks its own image. This checks both again once both builds
       # are done, and names the files to upload. The rehearsal's image carries the
@@ -205,6 +289,22 @@ jobs:
           ditto -c -k --keepParent "$app" "$zip"
           echo "app=apps/macos/$zip" >>"$GITHUB_OUTPUT"
           echo "dmg=apps/macos/$dmg" >>"$GITHUB_OUTPUT"
+
+      - name: Record the native CI checkout after both image checks
+        if: github.event_name == 'workflow_dispatch' && matrix.package
+        env:
+          CANDIDATE_SHA: ${{ inputs.commit_sha }}
+        run: uv --config-file uv.toml run --frozen python -m devtools.rehearsal --mode native-ci --commit-sha "$CANDIDATE_SHA"
+
+      - name: Upload native CI evidence
+        if: github.event_name == 'workflow_dispatch' && matrix.package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-ci-macos-${{ inputs.commit_sha }}
+          path: release-evidence.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
 
       # Short-lived: long enough to try a pull request's build during its review. Each
       # file is uploaded as itself, so the download is the zip or the image.

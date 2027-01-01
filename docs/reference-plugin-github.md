@@ -316,12 +316,27 @@ relative link opens the file at the head on GitHub and a GitHub link stays as wr
 
 ### Guided Review
 
-[Guided Pull Requests](spec-guided-pull-requests.md#guided-review) explains how to read,
-write, and verify a guide.
+A guided review stores an ordered walkthrough as a `guided-review` YAML fence inside the
+pull request description, keeping commentary out of Git history and avoiding extra
+commits or CI runs when refreshed.
+Each step pairs Markdown notes with real diff excerpts, whole changed files, rendered
+documents, other pull requests, or commits read from the local Git mirror, so stepping
+through a guide works offline and stays fast even on large diffs past GitHub.com’s
+display limits. Commit pins detect staleness after a push and mark only the steps whose
+cited files changed.
+[Guided Pull Requests](spec-guided-pull-requests.md) covers the format, storage, UI and
+CLI inspection, and staleness tracking;
+[Pull Request Workflows](agent-pull-request-workflows.md#write-a-guided-review) has the
+authoring and refresh recipes.
 
 #### A Stack’s Guide
 
-[Read or write a stack guide](spec-guided-pull-requests.md#a-stacks-guide).
+A native stack can carry one `stack-review` YAML fence in a member’s description
+(usually the top layer’s), read against the stack’s combined comparison from the bottom
+layer’s merge base to the top layer’s head while linking directly to each layer.
+When present, **Stack Overview** (`/stack/<s>`) opens directly on **Guided Review**. See
+[A Stack’s Guide](spec-guided-pull-requests.md#a-stacks-guide) and
+[Write a Stack Guide](agent-pull-request-workflows.md#write-a-stack-guide).
 
 ### Code Controls
 

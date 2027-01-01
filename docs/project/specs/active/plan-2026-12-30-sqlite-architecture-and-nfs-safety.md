@@ -4,7 +4,8 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with Antigravity
 
-**Status:** In Progress (Phase 0 complete)
+**Status:** Implemented across Phases 0–2 (Phase 0 merged in #1353; Phases 1–2 stacked
+in #1355 and #1363)
 
 ## Overview
 
@@ -34,7 +35,7 @@ with `mb-jv7n`).
   default `~/.cache/metabrowser`) as SQLite-WAL-safe vs.
   unsupported (NFS, SMB, 9p, unverified FUSE) using fast, read-only OS mount detection,
   and expose that verdict as a first-class **`metab doctor`** check (plus
-  `metab cache status`) with concrete reconfiguration advice (`METABROWSER_CACHE_DIR`,
+  `metab cache list`) with concrete reconfiguration advice (`METABROWSER_CACHE_DIR`,
   `XDG_CACHE_HOME`, or running in an environment with local cache storage) whenever the
   cache directory is not on a SQLite-safe drive.
 - Prevent SQLite WAL from ever opening live on NFS, SMB, 9p, or unverified FUSE mounts
@@ -191,9 +192,8 @@ Apply one strict SQLite discipline across the entire codebase through three laye
   mount-locality classifier returning a structured `CacheFilesystemReport` (`path`,
   `mount_point`, `fs_type`, `sqlite_wal_safe`, `classification`, `reason`, `remedy`):
   - **macOS:** `statfs(2)` checking `f_flags & MNT_LOCAL` and classifying `f_fstypename`
-    against known local filesystems (`apfs`, `hfs`, `ufs`, `tmpfs`, `devfs`) while
-    rejecting network and FUSE types (`nfs`, `smbfs`, `afpfs`, `webdav`, `osxfuse`,
-    `macfuse`).
+    against known local filesystems (`apfs`, `hfs`, `ufs`, `tmpfs`) while rejecting
+    network and FUSE types (`nfs`, `smbfs`, `afpfs`, `webdav`, `osxfuse`, `macfuse`).
   - **Linux:** `/proc/self/mountinfo` after resolving symlinks (`os.path.realpath`),
     unescaping octal mountinfo sequences (`\040`, `\011`, `\012`, `\134`) in mount
     points, and matching mount prefixes on **path-component boundaries** (so `/mnt/nfs`
@@ -225,9 +225,9 @@ Apply one strict SQLite discipline across the entire codebase through three laye
   - Whenever the configured cache directory is not on a SQLite-safe local drive, prints
     explicit reconfiguration instructions: setting `METABROWSER_CACHE_DIR` (or
     `XDG_CACHE_HOME`) to a local filesystem path such as
-    `$XDG_RUNTIME_DIR/metabrowser-cache` or `/tmp/metabrowser-cache-$USER`, or running
-    in an environment with local cache storage, alongside a one-line explanation of why
-    SQLite WAL requires local `-shm` shared memory and POSIX locking.
+    `$XDG_RUNTIME_DIR/metabrowser-cache` or `/tmp/metabrowser-cache-$(id -u)`, or
+    running in an environment with local cache storage, alongside a one-line explanation
+    of why SQLite WAL requires local `-shm` shared memory and POSIX locking.
 - **`src/metabrowser/home.py`, `src/metabrowser/cache/local_sqlite.py`,
   `src/metabrowser/cache/probe.py`, `src/metabrowser/plugin_api.py`:** Wire mount
   locality into `application_cache()`, `plugin_cache_directory()`, and
@@ -272,7 +272,7 @@ Apply one strict SQLite discipline across the entire codebase through three laye
   WAL safety verdict, and reconfiguration guidance (`METABROWSER_CACHE_DIR`,
   `XDG_CACHE_HOME`, or local-disk environment advice) whenever the cache directory sits
   on an unsupported filesystem.
-  `metab cache status` surfaces the same locality summary.
+  `metab cache list` surfaces the same locality summary.
 
 ## Implementation Plan
 
@@ -295,7 +295,7 @@ Apply one strict SQLite discipline across the entire codebase through three laye
 
 ### Phase 1: OS Mount-Locality Detection, NFS Cache Relocation, and `~/.config` `DirLock` (`mb-9jfz`)
 
-- [ ] Implement read-only OS filesystem and mount-locality detection in
+- [x] Implement read-only OS filesystem and mount-locality detection in
   `src/metabrowser/cache/mount_locality.py` (macOS `statfs` `MNT_LOCAL` and
   `f_fstypename` allow/deny classification; Linux `/proc/self/mountinfo` with
   `os.path.realpath`, octal unescaping, path-component boundary prefix matching, and
@@ -303,36 +303,36 @@ Apply one strict SQLite discipline across the entire codebase through three laye
   full unit coverage for over-mounts, octal-escaped mount paths, prefix-boundary
   collisions, symlinks, and local vs.
   network/FUSE filesystem classifications.
-- [ ] Add a first-class **`Cache filesystem`** check to `metab doctor` (text, `--json`,
-  `--yaml`) and `metab cache status` using `mount_locality.py`, reporting mount point,
+- [x] Add a first-class **`Cache filesystem`** check to `metab doctor` (text, `--json`,
+  `--yaml`) and `metab cache list` using `mount_locality.py`, reporting mount point,
   filesystem type, and SQLite-WAL safety, and printing concrete reconfiguration advice
   (`METABROWSER_CACHE_DIR`, `XDG_CACHE_HOME`, or running in an environment with local
   cache storage) whenever the cache directory is not on a SQLite-safe drive.
-- [ ] Wire mount-locality protection centrally at `application_cache()`,
+- [x] Wire mount-locality protection centrally at `application_cache()`,
   `plugin_cache_directory()`, `LOCAL_SQLITE_POOL`, and `cache/probe.py`: auto-relocate
   non-local default `~/.cache/metabrowser` to verified `0700` local storage with one
   diagnostic note; refuse live SQLite WAL on explicitly configured non-local
   `METABROWSER_CACHE_DIR` with clean RAM-only / degraded behavior and the same
   actionable reconfiguration advice.
-- [ ] Replace the outer `flock` locks in `src/metabrowser/recent_targets.py` and
+- [x] Replace the outer `flock` locks in `src/metabrowser/recent_targets.py` and
   `src/metabrowser/user_settings.py` (`cache/locks.py::application_cache_lock`) with
-  `DirLock` (reusing `local_sqlite.py`’s `DirLock` with `owner.json`, same-host dead-PID
-  reclaim, heartbeat expiry, and token-checked release), remove the inner temporary-file
-  `flock` dependency in `src/metabrowser/home.py::write_private_file_atomic` for
-  `DirLock`-serialized config roots (via a `DirLock`-owned atomic writer or lock-free
-  temporary-file mode that cleans stale temporaries under the held `DirLock`), and add
-  concurrency, reclaim, and `flock`-free config-write tests.
+  `DirLock` (extracted to `src/metabrowser/dir_lock.py` with `owner.json`, same-host
+  dead-PID reclaim, heartbeat expiry, and token-checked release), remove the inner
+  temporary-file `flock` dependency in
+  `src/metabrowser/home.py::write_private_file_atomic` for `DirLock`-serialized config
+  roots (`lock_temporaries=False` sweeping stale temporaries under the held `DirLock`),
+  and add concurrency, reclaim, and `flock`-free config-write tests.
 
 ### Phase 2: SoftSchema SQLite Cache Parity with `LOCAL_SQLITE_POOL` (`mb-2xxh`, `mb-jv7n`)
 
-- [ ] Implement normalized per-table SoftSchema SQLite storage (`meta`, `files`,
-  `schemas`, `records`, `problems`, `ref_edges`) in `softschema/indexer.py` with
-  per-file stat diffing, reverse-schema-digest revalidation, atomic generation commits,
-  and bounded per-cell payloads (reading oversized Markdown bodies from source files on
-  disk rather than duplicating them inside SQLite).
-- [ ] Add `PRAGMA user_version`, 100-byte header inspection, and exact `sqlite_schema`
-  admission (`_EXPECTED_SCHEMAS`, zero triggers) matching `pull_catalog.py`.
-- [ ] Add `LOCAL_SQLITE_POOL.replace_database(...)` corruption recovery under
+- [x] Implement normalized per-table SoftSchema SQLite storage (`meta`, `files`,
+  `schemas`, `records`, `problems`) in `softschema/indexer.py` with per-file stat
+  diffing, reverse-schema-digest revalidation, atomic generation commits, and bounded
+  per-cell payloads (reading oversized Markdown bodies from source files on disk rather
+  than duplicating them inside SQLite).
+- [x] Add `PRAGMA user_version`, 100-byte header inspection, and exact `sqlite_schema`
+  admission (`_EXPECTED_SCHEMA`, zero triggers) matching `pull_catalog.py`.
+- [x] Add `LOCAL_SQLITE_POOL.replace_database(...)` corruption recovery under
   maintenance `DirLock`, `LOCAL_SQLITE_POOL.passive_checkpoint(...)`, and bounded
   `VACUUM` hygiene, plus tests verifying corruption recovery, schema refusal,
   plain-folder isolation, and clean RAM-only fallback when cache storage is non-local or

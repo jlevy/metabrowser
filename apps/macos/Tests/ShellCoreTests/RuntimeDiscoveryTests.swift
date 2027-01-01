@@ -185,23 +185,24 @@ private func loginShellOutput(path: String) -> [String] {
     @Test func toolsPreferTheLoginPathThenHomebrewThenTheSystemGit() {
         let executables: Set<String> = ["/a/git", "/opt/homebrew/bin/git", "/usr/bin/git", "/opt/homebrew/bin/gh"]
         let found = { (path: [String]?) in
-            RuntimeDiscovery.resolveTools(loginPath: path, isExecutable: executables.contains)
+            RuntimeDiscovery.resolveTools(in: Machine(executables: executables).discovery(calls: Recorder()), loginPath: path)
         }
         #expect(found(["/a"]) == ToolPaths(git: "/a/git", gh: "/opt/homebrew/bin/gh"))
         #expect(found(nil) == ToolPaths(git: "/opt/homebrew/bin/git", gh: "/opt/homebrew/bin/gh"))
-        let systemOnly = RuntimeDiscovery.resolveTools(loginPath: nil, isExecutable: { $0 == "/usr/bin/git" })
+        let systemOnly = RuntimeDiscovery.resolveTools(
+            in: Machine(executables: ["/usr/bin/git"]).discovery(calls: Recorder()))
         #expect(systemOnly == ToolPaths(git: "/usr/bin/git", gh: nil))
 
         // fdu is found in login PATH, Homebrew, ~/.cargo/bin, or ~/.local/bin.
         let cargoBins: Set<String> = ["/opt/homebrew/bin/git", "/Volumes/Home/.cargo/bin/fdu"]
         let withCargo = RuntimeDiscovery.resolveTools(
-            loginPath: nil, home: "/Volumes/Home", isExecutable: cargoBins.contains)
+            in: Machine(executables: cargoBins).discovery(calls: Recorder()))
         #expect(withCargo == ToolPaths(git: "/opt/homebrew/bin/git", gh: nil, fdu: "/Volumes/Home/.cargo/bin/fdu"))
         #expect(withCargo.directories == ["/opt/homebrew/bin", "/Volumes/Home/.cargo/bin"])
 
         let localBins: Set<String> = ["/opt/homebrew/bin/git", "/Volumes/Home/.local/bin/fdu"]
         let withLocal = RuntimeDiscovery.resolveTools(
-            loginPath: nil, home: "/Volumes/Home", isExecutable: localBins.contains)
+            in: Machine(executables: localBins).discovery(calls: Recorder()))
         #expect(withLocal.fdu == "/Volumes/Home/.local/bin/fdu")
     }
 }
@@ -284,6 +285,36 @@ private func loginShellOutput(path: String) -> [String] {
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
         return defaults
+    }
+
+    @Test func finderRechecksAnOlderSavedSetupBeforeListingPlugins() throws {
+        let store = defaults()
+        let saved = """
+            {"runtime":{"executable":"/opt/metab","version":"\(MetabRequirement.minimum)","source":"localBin"},
+             "tools":{"git":"/opt/homebrew/bin/git","gh":"/opt/homebrew/bin/gh"}}
+            """
+        store.set(Data(saved.utf8), forKey: RuntimeSettings.key)
+        let settings = RuntimeSettings(defaults: store)
+        let calls = Recorder<String>()
+        let local = "/Volumes/Home/.local/bin/fdu"
+        var machine = Machine(executables: homebrewTools.union(["/opt/metab"]))
+        let before = try #require(settings.usable(in: machine.discovery(calls: calls)))
+        #expect(before.tools.fdu == nil)
+        machine.executables.insert(local)
+        let after = try #require(settings.usable(in: machine.discovery(calls: calls)))
+        #expect(after.runtime == before.runtime)
+        #expect(after.tools.git == before.tools.git)
+        #expect(after.tools.fdu == local)
+        let inventory = PluginInventory.spec(setup: after, inherited: ["PATH": "/tmp/other"])
+        let path = inventory.environment["PATH"]?.split(separator: ":")
+        #expect(path?.first == "/opt/homebrew/bin")
+        #expect(path?.contains("/Volumes/Home/.local/bin") == true)
+        #expect(path?.contains("/tmp/other") == false)
+        #expect(calls.all.isEmpty, "a saved setup needs no login shell or subprocess")
+        machine.refused[local] = "another account can change the tool"
+        let refused = try #require(settings.usable(in: machine.discovery(calls: calls)))
+        #expect(refused.tools.fdu == nil)
+        #expect(!refused.tools.directories.contains("/Volumes/Home/.local/bin"))
     }
 
     @Test func savedSetupRoundTripsAndIsUsableOnlyWhileExecutable() {

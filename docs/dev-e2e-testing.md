@@ -262,7 +262,7 @@ Each has one command, one way its tests are selected, and a stated time when it 
 | Default | `make test` | everything that does not skip | Every pull request in CI, as the [CI Jobs](#ci-jobs) on Ubuntu; `make verify`, and `main` or fail-closed pushes (branch code pushes run the parallel, serial, and golden tiers) |
 | Admitted Git | `make test-admitted-git` | `ADMITTED_GIT_TESTS` in the `Makefile` | Conditional on pull requests (`2.43.7`), every code push to `main` (`2.43.7`, `2.50.1`), and Nightly / release gate (all three releases including `2.56.1`) |
 | macOS | `make test-macos` | the `macos_tier` marker | Automated in Nightly (`nightly.yml`, `macos-26`) and the release gate (`_release-gate.yml`); also part of `make test` on a Mac |
-| Live GitHub | `make test-live-github` | the `live_github` marker | Automated in Nightly (`nightly.yml`, read-only with `GITHUB_TOKEN`); also runnable by hand before a release |
+| Live GitHub | `make test-live-github-installation` and `make test-live-github` | the `live_github` marker | Nightly checks the Actions installation token. A signed-in user runs the required release check. |
 
 **Admitted Git** runs acquisition, refresh, and store reads on Git releases the
 production floor admits.
@@ -283,12 +283,27 @@ file system (`tests/test_cache_update.py`, `tests/test_github_pulls.py`), and Ap
 `make test-macos` sets `METABROWSER_REQUIRE_MACOS_TIER`, which turns a skip of one of
 them into a failure, so the target cannot pass on Linux or on a case-sensitive volume.
 
-**Live GitHub** covers what a fixture cannot: an anonymous HTTPS clone of a public
-repository, and `gh` reads of public pull requests.
-It is read-only and writes nothing to GitHub.
-It needs the network, an admitted Git, and a `gh` signed in to github.com.
-With the tier selected, a live test that skips for any of those fails; it may skip only
-for what github.com holds that day.
+**Live GitHub** needs the network, an admitted Git and `gh`. Both checks read public
+repositories, clone over HTTPS and verify provider data.
+They write nothing to GitHub.
+They report the HTTP status of `GET /user` and the remaining REST and GraphQL budgets.
+Only the absence of live test data permits a skip.
+
+- Nightly runs `make test-live-github-installation` with the read-only
+  [Actions installation token](https://docs.github.com/en/actions/concepts/security/github_token).
+  It verifies public pull requests, changed files and catalog counts.
+  The
+  [user endpoint](https://docs.github.com/en/rest/users/users#get-the-authenticated-user)
+  must refuse the installation with HTTP 403. Metabrowser must decline to publish a pull
+  record or catalog without a verified reader.
+  A rate limit or a different refusal fails the job.
+  To repeat the hosted check, dispatch `nightly.yml` on the candidate branch and inspect
+  the `live-github` job and Nightly result.
+- Before every release, run `make test-live-github` on the candidate with `gh` signed in
+  as a user. It requires a verified login and checks pull records, Files changed against
+  GitHub, catalog windows and totals, and offline reads.
+  Record both results with the candidate commit.
+
 Every other test runs with a failing stand-in `gh` first on `PATH`.
 
 ### Serial and Chrome Tests
@@ -391,9 +406,8 @@ classifier in `devtools/ci_gate.py` (also imported by `devtools/pre_push.py`):
   minimum floor when a path matches `ADMITTED_GIT_PATHS`.
 - Code pushes to `main` run `unit`, `goldens`, and `serial` on all four Python
   interpreters, `chrome` on `PR_CHROME_PYTHON`, and `admitted-git` on both acquisition
-  floors. Deeper compatibility matrices (4-Python `chrome`, Git `2.56.1`,
-  `make test-macos`, and `make test-live-github`) run in `nightly.yml` and
-  `_release-gate.yml`.
+  floors. Deeper compatibility matrices (4-Python `chrome`, Git `2.56.1`, and
+  `make test-macos`) run in `nightly.yml` and `_release-gate.yml`.
 
 `ci-ok` is the one check to require.
 It accepts a skipped conditional job only when `plan` explicitly set its `run-*` output
@@ -437,10 +451,10 @@ request can reach. Its docstring lists every rule.
 **The nightly deep matrix and soak.** `.github/workflows/nightly.yml` runs off-peak
 every day (and on `workflow_dispatch`): 3x serial and Chrome soak on `3.13`, 4-Python
 Chrome across `3.12`/`3.14`/`3.14t`, all three pinned `admitted-git` releases (`2.43.7`,
-`2.50.1`, `2.56.1`), `make test-macos` on `macos-26`, read-only `make test-live-github`,
-`make ci-report --check --weights-report` ([Measuring CI](#measuring-ci)), and an
-automated `[Nightly] CI failure` GitHub issue alert (`devtools/nightly_alert.py`) if any
-Nightly job fails.
+`2.50.1`, `2.56.1`), `make test-macos` on `macos-26`, read-only
+`make test-live-github-installation`, `make ci-report --check --weights-report`
+([Measuring CI](#measuring-ci)), and an automated `[Nightly] CI failure` GitHub issue
+alert (`devtools/nightly_alert.py`) if any Nightly job fails.
 
 ### Skips
 

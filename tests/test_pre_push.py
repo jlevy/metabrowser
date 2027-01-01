@@ -131,13 +131,12 @@ def test_browser_paths_are_single_sourced_from_ci_gate() -> None:
         ("README.md", True),
         ("AGENTS.md", True),
         ("CLAUDE.md", True),
-        ("TODO.md", True),
         ("CHANGELOG.md", True),
         ("SUPPLY-CHAIN-SECURITY.md", True),
-        ("changelog.d/mb-tyza.md", True),
-        ("apps/macos/changelog.d/mb-1234.md", True),
         ("explorations/performance-loop/README.md", True),
         ("explorations/README.md", True),
+        ("apps/macos/README.md", True),
+        ("apps/macos/release-notes/0.3.1.md", True),
         (".tbd/data-sync/issues/is-1.md", True),
         ("explorations/performance-loop/run.py", False),
         ("tests/golden/cli-doctor.tryscript.md", False),
@@ -146,6 +145,7 @@ def test_browser_paths_are_single_sourced_from_ci_gate() -> None:
         ("src/metabrowser/server.py", False),
         ("devtools/pre_push.py", False),
         ("apps/macos/Sources/App.swift", False),
+        ("apps/macos/scripts/notarize.sh", False),
     ],
 )
 def test_is_docs_only_path(path: str, expected: bool) -> None:
@@ -182,7 +182,6 @@ def test_docs_only_new_branch_runs_fast_doc_gate(tmp_path: Path) -> None:
     plan = plan_gate(
         repo,
         [PushRef("refs/heads/docs/tweak", head, "refs/heads/docs/tweak", ZERO_SHA)],
-        changelog_base="main",
     )
 
     assert plan.gate_class == "docs-only"
@@ -191,7 +190,6 @@ def test_docs_only_new_branch_runs_fast_doc_gate(tmp_path: Path) -> None:
     assert any("flowmark-rs@" in cmd for cmd in rendered)
     assert any(cmd == "codespell docs/guide.md" for cmd in rendered)
     assert any("devtools.public_hygiene" in cmd for cmd in rendered)
-    assert any("devtools.changelog check --against main" in cmd for cmd in rendered)
     assert any("pytest" in cmd and "tests/test_docs_discipline.py" in cmd for cmd in rendered)
     # Conditional checks should NOT run for an ordinary guide edit.
     assert not any("devtools.check_parity" in cmd for cmd in rendered)
@@ -205,7 +203,6 @@ def test_docs_only_new_branch_runs_fast_doc_gate(tmp_path: Path) -> None:
     [
         ("docs/project/architecture/arch-parity-registry.md", "devtools.check_parity"),
         ("docs/project/architecture/arch-app-contract.md", "devtools.check_app_contract"),
-        ("apps/macos/changelog.d/fix-menu.md", "devtools.check_app_contract"),
         ("SUPPLY-CHAIN-SECURITY.md", "devtools.check_supply_chain"),
         ("README.md", "make demo-check"),
         ("docs/demos/quick.md", "make demo-check"),
@@ -222,7 +219,6 @@ def test_docs_only_conditional_checks(tmp_path: Path, doc_path: str, expected_ma
     plan = plan_gate(
         repo,
         [PushRef("refs/heads/docs/cond", head, "refs/heads/docs/cond", ZERO_SHA)],
-        changelog_base="main",
     )
 
     assert plan.gate_class == "docs-only"
@@ -237,7 +233,6 @@ def test_empty_change_set_still_runs_docs_only_sanity_gate(tmp_path: Path) -> No
     plan = plan_gate(
         repo,
         [PushRef("refs/heads/feat/noop", head, "refs/heads/feat/noop", head)],
-        changelog_base="main",
     )
 
     assert plan.gate_class == "docs-only"
@@ -257,7 +252,6 @@ def test_dirty_working_tree_escalates_docs_commit_to_code(tmp_path: Path) -> Non
     plan = plan_gate(
         repo,
         [PushRef("refs/heads/docs/plus-dirty", head, "refs/heads/docs/plus-dirty", ZERO_SHA)],
-        changelog_base="main",
     )
     assert plan.gate_class == "code-non-browser"
     assert plan.commands == (("make", "lint-check"),)
@@ -267,7 +261,6 @@ def test_dirty_working_tree_escalates_docs_commit_to_code(tmp_path: Path) -> Non
     plan = plan_gate(
         repo,
         [PushRef("refs/heads/docs/plus-dirty", head, "refs/heads/docs/plus-dirty", ZERO_SHA)],
-        changelog_base="main",
     )
     assert plan.gate_class == "code-browser"
     assert any(path == "src/metabrowser/static/app.js" for path, _ in plan.browser_matches)
@@ -286,7 +279,6 @@ def test_code_non_browser_and_code_browser_test_modules(tmp_path: Path) -> None:
     plan1 = plan_gate(
         repo,
         [PushRef("refs/heads/feat/tests", head1, "refs/heads/feat/tests", base)],
-        changelog_base="main",
     )
     assert plan1.gate_class == "code-non-browser"
     rendered1 = _command_strings(plan1)
@@ -310,7 +302,6 @@ def test_code_non_browser_and_code_browser_test_modules(tmp_path: Path) -> None:
     plan2 = plan_gate(
         repo,
         [PushRef("refs/heads/feat/tests", head2, "refs/heads/feat/tests", head1)],
-        changelog_base="main",
     )
     assert plan2.gate_class == "code-browser"
     assert plan2.browser_matches == (
@@ -334,7 +325,6 @@ def test_code_non_browser_and_code_browser_test_modules(tmp_path: Path) -> None:
     plan3 = plan_gate(
         repo,
         [PushRef("refs/heads/feat/tests", head3, "refs/heads/feat/tests", head2)],
-        changelog_base="main",
     )
     assert plan3.gate_class == "code-non-browser"
     rendered3 = _command_strings(plan3)
@@ -346,7 +336,7 @@ def test_fail_closed_cases_run_full_gate(tmp_path: Path) -> None:
     main_head = _git(repo, "rev-parse", "HEAD")
 
     # 1. Direct CLI run while checked out on main -> full.
-    on_main = plan_gate(repo, [], changelog_base="main")
+    on_main = plan_gate(repo, [])
     assert on_main.gate_class == "full"
     assert on_main.commands == (("make", "lint-check", "test"),)
 
@@ -360,7 +350,6 @@ def test_fail_closed_cases_run_full_gate(tmp_path: Path) -> None:
     push_main = plan_gate(
         repo,
         [PushRef("refs/heads/docs/only", feat_head, "refs/heads/main", main_head)],
-        changelog_base="main",
     )
     assert push_main.gate_class == "full"
     assert "refs/heads/main" in push_main.reason
@@ -369,7 +358,6 @@ def test_fail_closed_cases_run_full_gate(tmp_path: Path) -> None:
     push_tag = plan_gate(
         repo,
         [PushRef("refs/tags/v0.18.0", feat_head, "refs/tags/v0.18.0", ZERO_SHA)],
-        changelog_base="main",
     )
     assert push_tag.gate_class == "full"
 
@@ -377,7 +365,6 @@ def test_fail_closed_cases_run_full_gate(tmp_path: Path) -> None:
     delete_ref = plan_gate(
         repo,
         [PushRef("(delete)", ZERO_SHA, "refs/heads/docs/only", feat_head)],
-        changelog_base="main",
     )
     assert delete_ref.gate_class == "full"
 
@@ -389,7 +376,6 @@ def test_fail_closed_cases_run_full_gate(tmp_path: Path) -> None:
     missing_sha = plan_gate(
         repo,
         [PushRef("refs/heads/docs/only", feat_head, "refs/heads/docs/only", "f" * 40)],
-        changelog_base="main",
     )
     assert missing_sha.gate_class == "full"
 
@@ -404,7 +390,114 @@ def test_fail_closed_cases_run_full_gate(tmp_path: Path) -> None:
     broken_plan = plan_gate(
         repo_broken,
         [PushRef("refs/heads/docs/broken", broken_head, "refs/heads/docs/broken", ZERO_SHA)],
-        changelog_base="main",
     )
     assert broken_plan.gate_class == "full"
     assert "docs-only gate" in broken_plan.reason
+
+
+def test_macos_docs_only_branch_runs_fast_doc_gate_with_runbook_pins(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path)
+    _git(repo, "checkout", "-qb", "docs/macos-notes")
+    _write(
+        repo,
+        {
+            "apps/macos/README.md": "# macOS App\n",
+            "apps/macos/release-notes/0.3.1.md": "# Notes\n",
+        },
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "update macOS docs")
+    head = _git(repo, "rev-parse", "HEAD")
+
+    plan = plan_gate(
+        repo,
+        [PushRef("refs/heads/docs/macos-notes", head, "refs/heads/docs/macos-notes", ZERO_SHA)],
+    )
+    assert plan.gate_class == "docs-only"
+    cmds = _command_strings(plan)
+    assert not any("make lint-check" in cmd for cmd in cmds)
+    assert any(
+        "tests/test_macos_release_scripts.py" in cmd and "-k not test_release_logic" in cmd
+        for cmd in cmds
+    )
+
+
+def test_macos_only_branch_skips_python_basedpyright_and_runs_targeted_checks(
+    tmp_path: Path,
+) -> None:
+    # 1. macOS release script + README -> macos-only with release-script tests and demo-check.
+    repo_script = _init_repo(tmp_path / "script")
+    _git(repo_script, "checkout", "-qb", "fix/macos-script")
+    _write(
+        repo_script,
+        {
+            "apps/macos/scripts/ci-release-draft.sh": "#!/usr/bin/env bash\n",
+            "README.md": "# Updated\n",
+        },
+    )
+    _git(repo_script, "add", ".")
+    _git(repo_script, "commit", "-qm", "tweak macOS script and README")
+    head_script = _git(repo_script, "rev-parse", "HEAD")
+    plan_script = plan_gate(
+        repo_script,
+        [
+            PushRef(
+                "refs/heads/fix/macos-script", head_script, "refs/heads/fix/macos-script", ZERO_SHA
+            )
+        ],
+    )
+    assert plan_script.gate_class == "macos-only"
+    cmds_script = _command_strings(plan_script)
+    assert not any("make lint-check" in cmd for cmd in cmds_script)
+    assert any("devtools.check_app_contract check" in cmd for cmd in cmds_script)
+    assert any("tests/test_macos_app_pins.py" in cmd for cmd in cmds_script)
+    assert any("tests/test_macos_release_scripts.py" in cmd for cmd in cmds_script)
+    assert any("make demo-check" in cmd for cmd in cmds_script)
+
+    # 2. Pure Swift + webkit-gate change -> macos-only with webkit-gate tsc/biome, no docs/script tests.
+    repo_swift = _init_repo(tmp_path / "swift")
+    _git(repo_swift, "checkout", "-qb", "feat/macos-swift")
+    _write(
+        repo_swift,
+        {
+            "apps/macos/Sources/App.swift": "// swift\n",
+            "apps/macos/webkit-gate/run.mjs": "console.log('ok');\n",
+        },
+    )
+    _git(repo_swift, "add", ".")
+    _git(repo_swift, "commit", "-qm", "update Swift and webkit-gate")
+    head_swift = _git(repo_swift, "rev-parse", "HEAD")
+    plan_swift = plan_gate(
+        repo_swift,
+        [
+            PushRef(
+                "refs/heads/feat/macos-swift", head_swift, "refs/heads/feat/macos-swift", ZERO_SHA
+            )
+        ],
+    )
+    assert plan_swift.gate_class == "macos-only"
+    cmds_swift = _command_strings(plan_swift)
+    assert any("apps/macos/webkit-gate/tsconfig.json" in cmd for cmd in cmds_swift)
+    assert any("biome ci" in cmd for cmd in cmds_swift)
+    assert not any("tests/test_macos_release_scripts.py" in cmd for cmd in cmds_swift)
+    assert not any("flowmark-rs" in cmd for cmd in cmds_swift)
+
+    # 3. Mixed Swift + Python change -> falls back to code-non-browser (make lint-check).
+    repo_mixed = _init_repo(tmp_path / "mixed")
+    _git(repo_mixed, "checkout", "-qb", "feat/mixed")
+    _write(
+        repo_mixed,
+        {
+            "apps/macos/Sources/App.swift": "// swift\n",
+            "src/metabrowser/cli/main.py": "def main() -> None:\n    return\n",
+        },
+    )
+    _git(repo_mixed, "add", ".")
+    _git(repo_mixed, "commit", "-qm", "mixed Swift and Python")
+    head_mixed = _git(repo_mixed, "rev-parse", "HEAD")
+    plan_mixed = plan_gate(
+        repo_mixed,
+        [PushRef("refs/heads/feat/mixed", head_mixed, "refs/heads/feat/mixed", ZERO_SHA)],
+    )
+    assert plan_mixed.gate_class == "code-non-browser"
+    assert "make lint-check" in _command_strings(plan_mixed)

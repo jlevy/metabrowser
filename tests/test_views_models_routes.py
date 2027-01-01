@@ -53,9 +53,19 @@ def test_every_registered_kind_is_in_the_map() -> None:
     for kind in registered:
         assert f"| `{kind}` |" in doc, f"kind {kind!r} is registered but missing from the map"
 
+    # Each kind appears once in the Kinds table so stale duplicate rows cannot accumulate.
+    kinds_section = doc.split("## Kinds and Their Views", 1)[1].split("## ", 1)[0]
+    seen: set[str] = set()
+    for line in kinds_section.splitlines():
+        if not line.startswith("| `"):
+            continue
+        kind_key = line.split("|", 2)[1].strip().strip("`")
+        assert kind_key not in seen, f"kind {kind_key!r} has a duplicate row in the map"
+        seen.add(kind_key)
+
 
 def test_every_route_backed_kind_show_reports_is_in_the_map() -> None:
-    """``--show`` names a kind for a route no manifest matches, such as a commit's comparison.
+    """``metab show`` names a kind for a route no manifest matches, such as a commit's comparison.
 
     Those kinds are assigned in ``cli/show_cli.py`` rather than declared in a manifest,
     so the manifest check above cannot see them.
@@ -64,7 +74,7 @@ def test_every_route_backed_kind_show_reports_is_in_the_map() -> None:
     kinds = set(re.findall(r'\bkind = "([a-z0-9-]+)"', SHOW_CLI.read_text(encoding="utf-8")))
     assert "comparison" in kinds, "the scan of show_cli.py no longer finds its kinds"
     for kind in kinds:
-        assert f"| `{kind}` |" in doc, f"--show reports kind {kind!r}, which the map omits"
+        assert f"| `{kind}` |" in doc, f"metab show reports kind {kind!r}, which the map omits"
 
 
 def test_every_kinds_views_are_listed_with_the_default_first() -> None:
@@ -101,48 +111,20 @@ def test_container_kinds_match_the_map() -> None:
 
 
 def test_browser_and_data_routes_match_the_route_table() -> None:
-    """The map names every route ``check_parity`` counts, so the two agree on what one is.
+    """The map names every top-level route ``check_parity`` counts, so the two agree.
 
     That is each ``/api/``, browser-address, ``/raw``, and ``/_debug`` route anywhere in
-    the package, plus the plugin hooks, with placeholders cut off. The root redirect and
-    the two static-asset mounts are not selections, and neither check counts them. A
-    plugin hook is named in the hook list as ``<plugin>/<route>``, under the
-    ``/api/plugin/<plugin>/<route>`` row.
+    the package, with placeholders cut off. Individual ``/api/plugin/<plugin>/<route>``
+    hooks are enumerated in one place—``arch-parity-registry.md``, verified by
+    ``devtools/check_parity.py``—and represented here by the ``/api/plugin/<plugin>/<route>``
+    row rather than duplicated in prose.
     """
 
     doc = _doc()
-    hooks = _hook_list(doc)
+    assert "`/api/plugin/<plugin>/<route>`" in doc
     registered = check_parity.registered_surfaces()
     assert {"/api/cache/source", "/api/events", "/api/plugin/diff/document"} <= registered
     for surface in registered:
-        hook = surface.removeprefix("/api/plugin/")
-        named = f"`{hook}`" in hooks if hook != surface else surface in doc
-        assert named, f"route {surface!r} is served but missing from the map"
-
-
-def _hook_list(doc: str) -> str:
-    """The paragraph that lists the registered plugin hooks."""
-    listed = doc.split("Plugin hooks currently registered:", 1)
-    assert len(listed) == 2, "the map lost its hook list"
-    return listed[1].split("\n\n", 1)[0]
-
-
-def _registered_hooks() -> set[str]:
-    return {
-        f"{manifest['plugin']['name']}/{hook['route']}"
-        for manifest in _manifests()
-        for hook in manifest.get("data_hook", [])
-    }
-
-
-def test_documented_plugin_hooks_exist() -> None:
-    listed = _hook_list(_doc())
-    for hook in _registered_hooks():
-        assert f"`{hook}`" in listed, f"data hook {hook!r} is registered but missing from the map"
-
-
-def test_every_listed_plugin_hook_is_registered() -> None:
-    """The hook list names no hook the manifests lack, so a wildcard or a stale name fails."""
-    hooks = _registered_hooks()
-    for name in re.findall(r"`([^`]+)`", _hook_list(_doc())):
-        assert name in hooks, f"the map lists hook {name!r}, which no manifest registers"
+        if surface.startswith("/api/plugin/"):
+            continue
+        assert surface in doc, f"route {surface!r} is served but missing from the map"

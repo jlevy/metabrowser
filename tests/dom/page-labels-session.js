@@ -1,5 +1,6 @@
 // The shell's label projection and publication, with the production route readers.
 // The fixture exposes only direct committed headings to the publisher.
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -112,6 +113,11 @@ for (const name of [
 ]) {
   load(name);
 }
+// Until WebKit lifts the cover it rejects labels. Replaying the current entry
+// after native acceptance must not depend on another DOM mutation.
+const early = messages.pop();
+sandbox.MetabrowserPageLabels.replay();
+assert.deepEqual(messages.at(-1), early);
 show("direct file link and selected lines");
 address("/view/docs/index.md");
 show("address changes while the previous file is retained");

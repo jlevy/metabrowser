@@ -1,10 +1,107 @@
 # Changelog
 
 All notable changes to Metabrowser are documented here.
+Release sections are written at release time from Git history and project beads; see
+[Release Notes](docs/dev-publishing.md#release-notes).
 
-## Unreleased
+## 0.20.0
 
-New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds them.
+### Features
+
+- **Plugin SDK 0.10 (breaking for third-party plugins):** Bumped `PLUGIN_SDK_VERSION`
+  from `0.9` to `0.10` (the host rejects SDK `0.9` manifests; keep SDK `0.9` plugins on
+  CLI `0.19.0` until updated).
+  `window.metabrowser.renderIndexProgress` now takes a typed descriptor as its second
+  argument; see the
+  [SDK migration guide](docs/plugin-sdk-reference.md#moving-from-sdk-09-to-010).
+- **Configurable font themes and `metab font` CLI:** Added curated built-in fontsets
+  (`Public` default, `KPress`, `Hanken`, `Hyperlegible`, `Noto`, `Plex`, and `System`)
+  with Settings Fontset switching, a content-addressed local `.woff2` cache, same-origin
+  font serving (`/api/fonts/fontsets`, `/api/fonts/fontsets/<id>.css`,
+  `/api/fonts/fontsets/<id>/pull`, `/api/fonts/blobs/<sha256>.woff2`), `metab font`
+  subcommands (`list`, `show`, `pull` including `--builtins-only`, `validate`, `remove`,
+  `export`), `metab cache clean --fonts`, `metab doctor` font cache health checks,
+  `METABROWSER_OFFLINE` enforcement, and reusable `compile_fontset_base_css()` /
+  `FontCacheStorage` / `metabrowser:fontset-change` contracts.
+- **Built-in Code Analysis plugin and declarative plugin availability:** Added the
+  **Code** folder tab backed by `fdu >= 0.8.0` (`/api/plugin/code-analysis/status`,
+  `/api/plugin/code-analysis/report`, `/api/plugin/code-analysis/graph`) with measured
+  code/comment/blank line breakdowns, language and folder tables, **Show ignored**
+  filtering, and interactive Complexity Terrain, Bow-Tie Dependency Well, and Karyotype
+  visualizations. Plugins can now declare `[plugin] availability` checks so plugins with
+  missing external tools self-disable cleanly and report status and install instructions
+  in `metab plugins list --json` and `metab doctor`
+  ([FDU setup](docs/guide-installation.md#code-analysis-setup-fdu)).
+- **Standalone `.jsonl`/`.ndjson` and envelope-wrapped tables:** Added
+  `.jsonl`/`.ndjson` **Table** (`A`) browsing via `unknown-jsonl` (preserving precedence
+  for `agent-log` and `event-log`), envelope-wrapped YAML/JSON record-list tables
+  (`?table=<json-pointer>`) with inline sub-table previews, `.psv` pipe-delimited
+  tables, multi-type quick search, composable multi-filter predicates, TSV/CSV/JSON
+  export, Prev/Next inspector navigation, and hardened YAML/structured parsing.
+- **SoftSchema collection overhaul:** Rebuilt the built-in `softschema` plugin on top of
+  shared Table and Structured primitives with bounded folder discovery, folder **Table**
+  shortcut `V`, `$defs`/`$ref` resolution, multi-key O(1) cross-table references,
+  `GET /api/plugin/softschema/describe`, single-table auto-open with `#table` URLs,
+  Collection Overview, and layered Markdown/structured Record and Schema views.
+- **Unified Activity events model and infinite-scrolling Activity tab:** Upgraded
+  `/api/updates` and `/api/updates/item` with verb-first event classification,
+  deterministic subsumption of release tags, merge commits, branch plumbing, and PR
+  stacks into `Associated events` disclosures, snapshot-anchored multi-span pagination,
+  and a virtualized `Activity` (`Y`) feed and upgraded Overview `Recent Activity` panel.
+- **Symmetric Pulls/Issues overviews, Commits compact merges, and scroll-driven
+  pagination:** Made `Pulls` and `Issues` symmetrically overview-first with synchronized
+  `Open`/`Closed`/`All` filters, shared `.view-header-eyebrow` breadcrumbs (`↑`/`U`),
+  unified five-tier PR/Issue/Stack headers, **Show merges** compact graph rows with
+  monotone Hermite lane curves and compact ref chips in Commits, automatic scroll-driven
+  pagination across lists and feeds, and LaTeX `\(...\)`, `\[...\]`, and fenced `math`
+  delimiters via updated `kpress` `0.4.0` and `markdown-it-py` `4.3.0`.
+- **Symmetric CLI/macOS app contract:** Added `MINIMUM_MACOS_APP_VERSION` checks in
+  `metab open` and `metab doctor`, `metab doctor --json` `info` status rows, and macOS
+  app contract declarations for `metab font pull --all --builtins-only` and
+  `METABROWSER_OFFLINE`.
+
+### Performance
+
+- **Surface retention and tiered warm-up:** Retained recently viewed File, Folder,
+  Commits, Diff, Pull Request, Stack, and Issue surfaces in `MetabrowserSurfaceStore`
+  under bounded memory and DOM budgets (including large GitHub discussions) for instant
+  tab, file, and history revisits, paired with a unified tiered warm-up coordinator
+  (`T1`–`T3` idle draining with `T4` preemption) and `/api/counterpart` LRU caches.
+- **Large-page rendering and scrolling:** Moved large Source and Diff syntax
+  highlighting off the main thread, batch-hydrated held diff files inside an 8 ms frame
+  budget, retained overlapping windowed Table rows across scroll frames, added Markdown
+  render caching and missing `ETag`/`304` validators, and added CSS layout containment
+  across Files and Diff views.
+
+### Fixes
+
+- **Optical alignment, monospace scaling, scrollbars, and narrow layouts:** Unified
+  face-independent optical monospace scaling (`font-size-adjust`), slimmed WebKit and
+  Chromium scrollbars across all surfaces, kept neutral borders and constant weight on
+  selection chips, stabilized root tab bars when repository metadata arrives without a
+  description, gave windows narrower than 560 px full preview width, fenced Git comment
+  blocks in commit bodies, fixed diff line-number gutter spacing and single-commit diff
+  styling, and stopped WebKit Commits sidebar scroll resets.
+- **Live logs, navigation restoration, and Activity paging:** Kept live logs active when
+  writes pause, scoped **Load more** failures to the requesting file, preserved table
+  search/sort/record state in URLs and last-clicked view destinations while loading,
+  preserved commits with equal or out-of-order timestamps across Activity pages, and
+  discarded stale Code Analysis scans on cache clear or refresh.
+
+### Guidelines and Content
+
+- **Agent Skill updates:** Updated
+  [skills/metabrowser/SKILL.md](skills/metabrowser/SKILL.md) to reference explicit
+  `metab` subcommands (`0.19.0+`), note `metab font pull --help` for post-`0.19.0`
+  builds, and point to the upgrade and rollback guide.
+
+### Documentation
+
+- Added upgrade and rollback procedures (including offline cache checks and CLI `0.19.0`
+  recovery) in
+  [docs/guide-installation.md](docs/guide-installation.md#upgrade-and-roll-back), FDU
+  setup documentation, typeface histories and fontset rationales under
+  `docs/font-notes/`, and SQLite architecture documentation.
 
 ## 0.19.0
 
@@ -4623,11 +4720,10 @@ New entries live in [`changelog.d/`](changelog.d/README.md) until a release adds
   and why.
 
 - Changelog entries for unreleased changes are files under `changelog.d/`, one per
-  change, which a release folds into this changelog
-  ([changelog.d/README.md](changelog.d/README.md)). A pull request that adds an entry to
-  the Unreleased section directly fails `make lint-check`, and
-  `python -m devtools.changelog show` prints the Unreleased section with every pending
-  entry folded in.
+  change, which a release folds into this changelog (`changelog.d/README.md`). A pull
+  request that adds an entry to the Unreleased section directly fails `make lint-check`,
+  and `python -m devtools.changelog show` prints the Unreleased section with every
+  pending entry folded in.
 
 - An agent log event’s chevron and a code block’s copy button draw the app’s one chevron
   and copy icon. The chevron was larger and thinner than every other one, and the copy

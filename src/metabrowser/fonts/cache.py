@@ -21,6 +21,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import hashlib
+import logging
 import os
 import secrets
 import stat
@@ -36,8 +37,18 @@ import yaml
 from pydantic import ValidationError
 from softschema.validate import parse_yaml_text
 
-from metabrowser.fonts.downloader import FetchBytesFn, download_fontset_faces
+from metabrowser.connectivity import is_manual_offline
+from metabrowser.fonts.downloader import (
+    MAX_FONT_FILE_BYTES,
+    MAX_PARSED_FACES_PER_ROLE,
+    WOFF2_MAGIC,
+    FetchBytesFn,
+    OfflineCheck,
+    download_fontset_faces,
+    require_font_network,
+)
 from metabrowser.fonts.schema import (
+    BUILTIN_FONTSET_IDS,
     FONTSET_ID_RE,
     FONTSET_MAX_BYTES,
     MANIFEST_MAX_BYTES,
@@ -45,12 +56,14 @@ from metabrowser.fonts.schema import (
     Fontset,
     FontsetManifest,
     ResolvedFontFace,
+    parse_fontset_text,
 )
 from metabrowser.home import (
     CACHEDIR_TAG_CONTENT,
     CACHEDIR_TAG_PATH,
     CACHEDIR_TAG_SIGNATURE,
     MAX_READ_OPENS,
+    PrivateDirectory,
     PrivateFileTooLargeError,
     PrivateStorageError,
     application_cache,
@@ -79,6 +92,10 @@ BLOBS_DIRNAME: Final = "blobs"
 INSTALLED_DIRNAME: Final = "installed"
 MANIFESTS_DIRNAME: Final = "manifests"
 LOCKS_DIRNAME: Final = "locks"
+# A full installed directory can cost at most one maximum-size font in YAML.
+MAX_FONTSET_FILES: Final = MAX_FONT_FILE_BYTES // FONTSET_MAX_BYTES
+# Bound binary metadata independently, allowing a full stylesheet per built-in.
+MAX_BLOB_FILES: Final = MAX_PARSED_FACES_PER_ROLE * len(BUILTIN_FONTSET_IDS)
 INSTALLED_SUFFIXES: Final[tuple[str, ...]] = (".fontset.yml", ".fontset.yaml", ".fontset.json")
 _STORE_LOCK_NAME: Final = "_store.lock"
 _PRIVATE_DIR_MODE: Final = 0o700
@@ -98,6 +115,7 @@ STORAGE_REFUSAL_ERRORS: Final[tuple[type[BaseException], ...]] = (
 
 _IN_PROCESS_LOCKS_GUARD = threading.Lock()
 _IN_PROCESS_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+log = logging.getLogger(__name__)
 
 
 @runtime_checkable
@@ -165,8 +183,10 @@ class FontCacheStorage(Protocol):
         """Read at most *max_bytes* from regular file *relative_path* below *base*."""
         ...
 
-    def write_file_atomic(self, base: Path, relative_path: str, data: bytes) -> None:
-        """Atomically publish *data* to *relative_path* below *base*."""
+    def write_file_atomic(
+        self, base: Path, relative_path: str, data: bytes, *, replace: bool = True
+    ) -> None:
+        """Publish completed bytes, atomically refusing collisions when *replace* is false."""
         ...
 
     def ensure_cachedir_tag(self, base: Path) -> None:
@@ -212,8 +232,10 @@ class MetaBrowserFontCacheStorage:
     ) -> bytes:
         return read_private_file_bounded(base, relative_path, max_bytes=max_bytes, shared=shared)
 
-    def write_file_atomic(self, base: Path, relative_path: str, data: bytes) -> None:
-        write_private_file_atomic(base, relative_path, data)
+    def write_file_atomic(
+        self, base: Path, relative_path: str, data: bytes, *, replace: bool = True
+    ) -> None:
+        write_private_file_atomic(base, relative_path, data, replace=replace)
 
     def ensure_cachedir_tag(self, base: Path) -> None:
         ensure_cachedir_tag(base)
@@ -436,18 +458,12 @@ class _StdlibFontCacheDirectory:
         names: list[str] = []
         if dfd is not None and os.stat in os.supports_dir_fd:
             for entry_name in sorted(os.listdir(dfd)):
-                try:
-                    st = os.stat(entry_name, dir_fd=dfd, follow_symlinks=False)
-                except OSError:
-                    continue
+                st = os.stat(entry_name, dir_fd=dfd, follow_symlinks=False)
                 if stat.S_ISREG(st.st_mode):
                     names.append(entry_name)
         else:
             for entry_name in sorted(os.listdir(self._dir_path)):
-                try:
-                    st = os.lstat(self._dir_path / entry_name)
-                except OSError:
-                    continue
+                st = os.lstat(self._dir_path / entry_name)
                 if stat.S_ISREG(st.st_mode):
                     names.append(entry_name)
         return names
@@ -588,7 +604,9 @@ class StdlibFontCacheStorage:
             raise ValueError("the file is larger than its reader allows")
         return data
 
-    def write_file_atomic(self, base: Path, relative_path: str, data: bytes) -> None:
+    def write_file_atomic(
+        self, base: Path, relative_path: str, data: bytes, *, replace: bool = True
+    ) -> None:
         parts = _validate_relative_path(relative_path, allow_root=False)
         parent_parts, leaf = parts[:-1], parts[-1]
         parent_path = base.joinpath(*parent_parts) if parent_parts else base
@@ -601,7 +619,7 @@ class StdlibFontCacheStorage:
             use_dir_fd = (
                 dfd is not None
                 and os.open in os.supports_dir_fd
-                and os.replace in os.supports_dir_fd
+                and (os.rename if replace else os.link) in os.supports_dir_fd
                 and os.unlink in os.supports_dir_fd
             )
             if use_dir_fd:
@@ -619,11 +637,20 @@ class StdlibFontCacheStorage:
                     os.close(fd)
                 if use_dir_fd:
                     assert dfd is not None
-                    os.replace(tmp_name, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)
+                    if replace:
+                        os.replace(tmp_name, leaf, src_dir_fd=dfd, dst_dir_fd=dfd)
+                    else:
+                        os.link(
+                            tmp_name, leaf, src_dir_fd=dfd, dst_dir_fd=dfd, follow_symlinks=False
+                        )
+                        os.unlink(tmp_name, dir_fd=dfd)
                     with contextlib.suppress(OSError):
                         os.fsync(dfd)
-                else:
+                elif replace:
                     os.replace(parent_path / tmp_name, parent_path / leaf)
+                else:
+                    os.link(parent_path / tmp_name, parent_path / leaf, follow_symlinks=False)
+                    os.unlink(parent_path / tmp_name)
             except BaseException:
                 with contextlib.suppress(OSError):
                     if use_dir_fd:
@@ -909,7 +936,9 @@ def _fontset_pull_lock(
 
 
 @contextlib.contextmanager
-def _store_lock(cache_root: Path | None, *, storage: FontCacheStorage) -> Generator[None]:
+def font_store_lock(
+    cache_root: Path | None, *, storage: FontCacheStorage = DEFAULT_FONT_CACHE_STORAGE
+) -> Generator[None]:
     """Short cache-wide lock serializing blob writes, manifest commits, removals, and sweeps.
 
     Always acquired *after* any per-fontset pull lock to preserve strict lock ordering.
@@ -931,16 +960,28 @@ def read_manifest(
         return None
     backend = _resolve_storage(storage)
     base = _resolve_cache_root(cache_root, storage=backend)
+    try:
+        data = _manifest_bytes(base, fontset_id, storage=backend)
+    except STORAGE_REFUSAL_ERRORS:
+        return None
+    return parse_manifest_bytes(data, fontset_id) if data is not None else None
+
+
+def _manifest_bytes(base: Path, fontset_id: str, *, storage: FontCacheStorage) -> bytes | None:
+    """Preserve the exact previous manifest for rollback, distinguishing absence from refusal."""
+
     rel = f"{FONTS_DIRNAME}/{MANIFESTS_DIRNAME}/{fontset_id}.yml"
     try:
-        raw_bytes = backend.read_file_bounded(
-            base, rel, max_bytes=MANIFEST_MAX_BYTES, shared="keep"
-        )
-        raw = raw_bytes.decode("utf-8")
-    except (*STORAGE_REFUSAL_ERRORS, UnicodeDecodeError):
+        return storage.read_file_bounded(base, rel, max_bytes=MANIFEST_MAX_BYTES, shared="keep")
+    except FileNotFoundError:
         return None
+
+
+def parse_manifest_bytes(data: bytes, fontset_id: str) -> FontsetManifest | None:
+    """Validate the exact bounded bytes used to compute a fontset's ETag."""
+
     try:
-        parsed = parse_yaml_text(raw)
+        parsed = parse_yaml_text(data.decode("utf-8"))
         if not isinstance(parsed, dict):
             return None
         manifest = FontsetManifest.model_validate(parsed)
@@ -951,39 +992,115 @@ def read_manifest(
     return manifest
 
 
+def read_verified_blob(directory: FontCacheDirectory, digest: str, size: int) -> bytes | None:
+    """Return only the exact bounded bytes that match the manifest and immutable URL."""
+
+    if not SHA256_HEX_RE.fullmatch(digest) or not 0 < size <= MAX_FONT_FILE_BYTES:
+        return None
+    try:
+        flags = os.O_RDONLY | _BINARY_FLAG | getattr(os, "O_NONBLOCK", 0)
+        fd = open_regular_retry(directory, f"{digest}.woff2", flags)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as stream:
+        if os.fstat(fd).st_size != size:
+            return None
+        data = stream.read(size + 1)
+    if len(data) != size or not data.startswith(WOFF2_MAGIC):
+        return None
+    return data if hashlib.sha256(data).hexdigest() == digest else None
+
+
 def manifest_blobs_present(
     cache_root: Path | None,
     manifest: FontsetManifest,
     *,
     storage: FontCacheStorage | None = None,
 ) -> bool:
-    """Return True when every `.woff2` blob referenced by *manifest* is a verified regular file."""
+    """Require a nonempty set of verified faces with the recorded length and digest."""
 
+    if not manifest.faces:
+        return False
     backend = _resolve_storage(storage)
     base = _resolve_cache_root(cache_root, storage=backend)
     blobs_rel = f"{FONTS_DIRNAME}/{BLOBS_DIRNAME}"
-    read_flags = os.O_RDONLY
-    if hasattr(os, "O_NONBLOCK"):
-        read_flags |= os.O_NONBLOCK
     try:
         with backend.open_directory(base, blobs_rel, shared="keep") as pdir:
+            checked: set[tuple[str, int]] = set()
             for face in manifest.faces:
-                fd = open_regular_retry(pdir, f"{face.sha256}.woff2", read_flags)
-                os.close(fd)
+                key = (face.sha256, face.size_bytes)
+                if key not in checked:
+                    if read_verified_blob(pdir, *key) is None:
+                        return False
+                    checked.add(key)
     except STORAGE_REFUSAL_ERRORS:
         return False
     return True
 
 
+def font_area_limit(area: str) -> int:
+    """Use the same directory budget when publishing a pull and reading the registry."""
+
+    return MAX_BLOB_FILES if area == BLOBS_DIRNAME else MAX_FONTSET_FILES
+
+
+def font_regular_stats(directory: FontCacheDirectory, limit: int) -> dict[str, os.stat_result]:
+    """Return a bounded listing, propagating errors instead of skipping unreadable entries."""
+
+    if isinstance(directory, PrivateDirectory):
+        return directory.list_regular_stats(max_entries=limit)
+    # Injected stores implement the narrower FontCacheDirectory protocol.
+    names = directory.list_regular_names()
+    if len(names) > limit:
+        raise ValueError(f"font directory exceeds the limit of {limit} entries")
+    return {name: directory.stat_entry(name) for name in names}
+
+
+def _require_capacity(base: Path, area: str, names: set[str], *, storage: FontCacheStorage) -> None:
+    """Reserve space for new names under the store lock, counting replacements once."""
+
+    relative = f"{FONTS_DIRNAME}/{area}"
+    limit = font_area_limit(area)
+    remaining = limit
+    with storage.open_directory(base, relative, shared="keep") as directory:
+        for name in names:
+            try:
+                directory.stat_entry(name)
+            except FileNotFoundError:
+                remaining -= 1
+        try:
+            if remaining < 0:
+                raise ValueError("the pull alone exceeds the directory limit")
+            # The underlying bound includes nonregular entries too, even though
+            # the registry never opens them. Reserve additions before scanning.
+            font_regular_stats(directory, remaining)
+        except ValueError as error:
+            remedy = (
+                "Run 'metab cache clean --fonts --apply' to clear downloads, then retry."
+                if area == BLOBS_DIRNAME
+                else "Back up edits and run 'metab font remove <id>' for an unused set, then retry."
+            )
+            raise OSError(
+                f"{relative} would exceed its limit of {limit} entries. {remedy}"
+            ) from error
+
+
 def referenced_blob_digests(
     cache_root: Path | None = None, *, storage: FontCacheStorage | None = None
-) -> set[str]:
-    """Return every blob SHA-256 referenced by any valid manifest in `fonts/manifests/`."""
+) -> set[str] | None:
+    """Return all manifest references, or None if any part of the scan failed."""
 
     backend = _resolve_storage(storage)
     base = _resolve_cache_root(cache_root, storage=backend)
     digests: set[str] = set()
-    for name in _list_regular_names(base, f"{FONTS_DIRNAME}/{MANIFESTS_DIRNAME}", storage=backend):
+    try:
+        with backend.open_directory(
+            base, f"{FONTS_DIRNAME}/{MANIFESTS_DIRNAME}", shared="keep"
+        ) as directory:
+            names = font_regular_stats(directory, MAX_FONTSET_FILES)
+    except STORAGE_REFUSAL_ERRORS:
+        return None
+    for name in names:
         if not name.endswith(".yml"):
             continue
         stem = name[:-4]
@@ -991,7 +1108,7 @@ def referenced_blob_digests(
             continue
         manifest = read_manifest(base, stem, storage=backend)
         if manifest is None:
-            continue
+            return None
         for face in manifest.faces:
             digests.add(face.sha256)
     return digests
@@ -1000,6 +1117,12 @@ def referenced_blob_digests(
 def _sweep_unreferenced_blobs_unlocked(base: Path, *, storage: FontCacheStorage) -> tuple[str, ...]:
     blobs_rel = f"{FONTS_DIRNAME}/{BLOBS_DIRNAME}"
     keep = referenced_blob_digests(base, storage=storage)
+    if keep is None:
+        log.warning(
+            "Kept cached fonts because some manifests could not be verified. "
+            "Restore access and run 'metab font pull <id> --force' to retry cleanup."
+        )
+        return ()
     swept: list[str] = []
     for name in _list_regular_names(base, blobs_rel, storage=storage):
         if not name.endswith(".woff2"):
@@ -1021,7 +1144,7 @@ def sweep_unreferenced_blobs(
     base = _resolve_cache_root(cache_root, storage=backend)
     if not _directory_exists(base, f"{FONTS_DIRNAME}/{BLOBS_DIRNAME}", storage=backend):
         return ()
-    with _store_lock(base, storage=backend):
+    with font_store_lock(base, storage=backend):
         return _sweep_unreferenced_blobs_unlocked(base, storage=backend)
 
 
@@ -1035,6 +1158,18 @@ def _dump_manifest_yaml(manifest: FontsetManifest) -> str:
     return yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
 
 
+def _encode_manifest(manifest: FontsetManifest) -> bytes:
+    """Check the exact bytes both verification and rollback must be able to read."""
+
+    data = _dump_manifest_yaml(manifest).encode("utf-8")
+    if len(data) > MANIFEST_MAX_BYTES:
+        raise PrivateFileTooLargeError(
+            f"Resolved manifest for {manifest.fontset_id!r} exceeds {MANIFEST_MAX_BYTES} bytes. "
+            "Reduce the number of faces or shorten the Unicode ranges and retry."
+        )
+    return data
+
+
 def packaged_yaml_digest(content: str | bytes) -> str:
     """Return a canonical SHA-256 digest of a packaged built-in fontset YAML document."""
 
@@ -1043,28 +1178,34 @@ def packaged_yaml_digest(content: str | bytes) -> str:
     return hashlib.sha256(normalized).hexdigest()
 
 
-def _read_installed_digest(
-    base: Path, inst_path: Path | None, *, storage: FontCacheStorage
-) -> str | None:
-    if inst_path is None:
-        return None
-    rel = f"{FONTS_DIRNAME}/{INSTALLED_DIRNAME}/{inst_path.name}"
-    try:
-        raw = storage.read_file_bounded(base, rel, max_bytes=FONTSET_MAX_BYTES, shared="keep")
-    except STORAGE_REFUSAL_ERRORS:
-        return None
-    return packaged_yaml_digest(raw)
+@dataclass(frozen=True, slots=True)
+class _InstalledCopy:
+    path: Path
+    device: int
+    inode: int
+    changed_ns: int
+    raw: bytes
 
 
-def _existing_installed_path(
+def _installed_copy(
     base: Path, fontset_id: str, *, storage: FontCacheStorage
-) -> Path | None:
+) -> _InstalledCopy | None:
+    """Capture the winning override. A failed check is never permission to replace it."""
+
     installed_rel = f"{FONTS_DIRNAME}/{INSTALLED_DIRNAME}"
-    names = set(_list_regular_names(base, installed_rel, storage=storage))
-    for suffix in INSTALLED_SUFFIXES:
-        candidate = f"{fontset_id}{suffix}"
-        if candidate in names:
-            return base / installed_rel / candidate
+    with storage.open_directory(base, installed_rel, shared="keep") as directory:
+        for suffix in INSTALLED_SUFFIXES:
+            name = f"{fontset_id}{suffix}"
+            try:
+                before = directory.stat_entry(name)
+            except FileNotFoundError:
+                continue
+            rel = f"{installed_rel}/{name}"
+            raw = storage.read_file_bounded(base, rel, max_bytes=FONTSET_MAX_BYTES, shared="keep")
+            after = directory.stat_entry(name)
+            if not os.path.samestat(before, after) or before.st_ctime_ns != after.st_ctime_ns:
+                raise OSError(f"fontset {fontset_id!r} changed while it was read")
+            return _InstalledCopy(base / rel, after.st_dev, after.st_ino, after.st_ctime_ns, raw)
     return None
 
 
@@ -1075,19 +1216,84 @@ def _materialize_installed_unlocked(
     source_yaml_text: str | None,
     overwrite_installed: bool,
     storage: FontCacheStorage,
-) -> Path:
+) -> _InstalledCopy:
     installed_rel = f"{FONTS_DIRNAME}/{INSTALLED_DIRNAME}"
     storage.ensure_directory(base, installed_rel)
-    existing = _existing_installed_path(base, fontset.id, storage=storage)
-    if existing is not None and not overwrite_installed:
-        return existing
+    _require_capacity(base, INSTALLED_DIRNAME, {f"{fontset.id}.fontset.yml"}, storage=storage)
     yaml_body = source_yaml_text if source_yaml_text is not None else _dump_fontset_yaml(fontset)
     rel = f"{installed_rel}/{fontset.id}.fontset.yml"
-    storage.write_file_atomic(base, rel, yaml_body.encode("utf-8"))
-    # Remove sibling .yaml / .json variants so they cannot shadow the canonical .yml file.
-    for suffix in INSTALLED_SUFFIXES[1:]:
-        _unlink_regular_in_dir(base, installed_rel, f"{fontset.id}{suffix}", storage=storage)
-    return base / rel
+    data = yaml_body.encode("utf-8")
+    # Only explicit replacements own existing names, including sibling variants.
+    # An editor can save even after the temporary has been synced.
+    try:
+        storage.write_file_atomic(base, rel, data, replace=overwrite_installed)
+    except FileExistsError as error:
+        raise OSError(f"fontset {fontset.id!r} changed during the pull. Retry.") from error
+    installed = _installed_copy(base, fontset.id, storage=storage)
+    if installed is None or installed.path != base / rel or installed.raw != data:
+        raise OSError(f"fontset {fontset.id!r} changed during the pull. Retry.")
+    if overwrite_installed:
+        for suffix in INSTALLED_SUFFIXES[1:]:
+            _unlink_regular_in_dir(base, installed_rel, f"{fontset.id}{suffix}", storage=storage)
+    return installed
+
+
+def _publish_pull_unlocked(
+    base: Path,
+    fontset: Fontset,
+    *,
+    installed: _InstalledCopy | None,
+    previous: bytes | None,
+    manifest_bytes: bytes | None,
+    materialize: bool,
+    overwrite_installed: bool,
+    source_yaml_text: str | None,
+    storage: FontCacheStorage,
+) -> Path | None:
+    """Commit a hit or download under the pull and store locks, before any sweep."""
+
+    changed = f"fontset {fontset.id!r} changed during the pull. Retry."
+    if _installed_copy(base, fontset.id, storage=storage) != installed or (
+        _manifest_bytes(base, fontset.id, storage=storage) != previous
+    ):
+        raise OSError(changed)
+    if materialize:
+        installed = _materialize_installed_unlocked(
+            base,
+            fontset,
+            source_yaml_text=source_yaml_text,
+            overwrite_installed=overwrite_installed,
+            storage=storage,
+        )
+    if manifest_bytes is not None:
+        name = f"{fontset.id}.yml"
+        directory = f"{FONTS_DIRNAME}/{MANIFESTS_DIRNAME}"
+        rel = f"{directory}/{name}"
+        if _manifest_bytes(base, fontset.id, storage=storage) != previous:
+            raise OSError(changed)
+        # Manifests have a single writer under the store lock. Definitions
+        # don't. Validate after the rename, restoring the offline mapping
+        # if an editor saved during the write or the directory sync failed.
+        try:
+            storage.write_file_atomic(base, rel, manifest_bytes, replace=previous is not None)
+            if _manifest_bytes(base, fontset.id, storage=storage) != manifest_bytes or (
+                _installed_copy(base, fontset.id, storage=storage) != installed
+            ):
+                raise OSError(changed)
+        except FileExistsError as error:
+            raise OSError(changed) from error
+        except STORAGE_REFUSAL_ERRORS:
+            if (
+                previous != manifest_bytes
+                and _manifest_bytes(base, fontset.id, storage=storage) == manifest_bytes
+            ):
+                if previous is None:
+                    with storage.open_directory(base, directory, shared="keep") as handle:
+                        handle.unlink_regular(name)
+                else:
+                    storage.write_file_atomic(base, rel, previous)
+            raise
+    return installed.path if installed is not None else None
 
 
 def save_fontset_yaml(
@@ -1105,14 +1311,17 @@ def save_fontset_yaml(
 
     backend = _resolve_storage(storage)
     base = _ensure_cache_root_tag(cache_root, storage=backend)
-    with _fontset_pull_lock(base, fontset.id, storage=backend), _store_lock(base, storage=backend):
+    with (
+        _fontset_pull_lock(base, fontset.id, storage=backend),
+        font_store_lock(base, storage=backend),
+    ):
         return _materialize_installed_unlocked(
             base,
             fontset,
             source_yaml_text=source_yaml_text,
             overwrite_installed=True,
             storage=backend,
-        )
+        ).path
 
 
 def pull_fontset(
@@ -1123,20 +1332,22 @@ def pull_fontset(
     packaged_sha256: str | None = None,
     materialize_installed: bool = True,
     overwrite_installed: bool = False,
+    require_installed: bool = False,
     force: bool = False,
     allow_loopback: bool = False,
     fetch_bytes: FetchBytesFn | None = None,
+    is_offline: OfflineCheck = is_manual_offline,
     storage: FontCacheStorage | None = None,
 ) -> PullResult:
     """Download `.woff2` blobs for *fontset* into `fonts/blobs/`, write manifest & editable YAML.
 
     Idempotent: when an existing manifest matches ``fontset.sources_digest()`` and every
     referenced blob is already present on disk (and *force* is False), no network request
-    is issued. Editable YAML under `fonts/installed/` is only materialized or overwritten
-    after downloads succeed. When *packaged_sha256* is supplied for a built-in fontset and
-    the existing file on disk still matches the previous manifest's ``packaged_sha256``
-    (never edited by the user), the installed YAML auto-refreshes to the newer packaged
-    built-in without requiring ``--reset``.
+    is issued. A normal pull can create an editable definition but never replaces one.
+    Set ``require_installed`` when pulling from an installed definition so a concurrent
+    removal cancels the download instead of reinstalling the stale selection.
+    The registry serves upgraded built-ins while the installed file still matches its
+    original ``packaged_sha256``. Explicit resets and imports replace that file.
     """
 
     backend = _resolve_storage(storage)
@@ -1149,7 +1360,7 @@ def pull_fontset(
             manifests_rel = f"{FONTS_DIRNAME}/{MANIFESTS_DIRNAME}"
             with (
                 _fontset_pull_lock(base, fontset.id, storage=backend),
-                _store_lock(base, storage=backend),
+                font_store_lock(base, storage=backend),
             ):
                 installed = _materialize_installed_unlocked(
                     base,
@@ -1157,7 +1368,7 @@ def pull_fontset(
                     source_yaml_text=source_yaml_text,
                     overwrite_installed=True,
                     storage=backend,
-                )
+                ).path
                 if _unlink_regular_in_dir(
                     base, manifests_rel, f"{fontset.id}.yml", storage=backend
                 ):
@@ -1184,9 +1395,13 @@ def pull_fontset(
         backend.ensure_directory(base, manifests_rel)
 
         expected_digest = fontset.sources_digest()
-        existing = read_manifest(base, fontset.id, storage=backend)
-        inst_path: Path | None = _existing_installed_path(base, fontset.id, storage=backend)
-        inst_digest = _read_installed_digest(base, inst_path, storage=backend)
+        previous = _manifest_bytes(base, fontset.id, storage=backend)
+        existing = parse_manifest_bytes(previous, fontset.id) if previous is not None else None
+        installed_copy = _installed_copy(base, fontset.id, storage=backend)
+        if require_installed and installed_copy is None:
+            raise OSError(f"fontset {fontset.id!r} was removed before the pull. Retry.")
+        inst_path = installed_copy.path if installed_copy else None
+        inst_digest = packaged_yaml_digest(installed_copy.raw) if installed_copy else None
         is_untouched_builtin = (
             packaged_sha256 is not None
             and existing is not None
@@ -1194,42 +1409,58 @@ def pull_fontset(
             and inst_digest is not None
             and inst_digest == existing.packaged_sha256
         )
-        should_overwrite = overwrite_installed or (
-            is_untouched_builtin and inst_digest != packaged_sha256
-        )
+        # A stock selection can outlive the registry scan that chose it. If
+        # there's now an override, keep its offline manifest as well as its YAML.
+        if (
+            packaged_sha256 is not None
+            and not overwrite_installed
+            and inst_digest is not None
+            and inst_digest != packaged_sha256
+            and not is_untouched_builtin
+        ):
+            raise OSError(
+                f"fontset {fontset.id!r} has an installed override. "
+                "Check the installed definition and retry the pull."
+            )
+        if packaged_sha256 is None and not overwrite_installed and installed_copy is not None:
+            try:
+                selected = parse_fontset_text(
+                    installed_copy.raw.decode("utf-8-sig"), allow_loopback=allow_loopback
+                )
+            except ValueError as error:
+                raise OSError(f"fontset {fontset.id!r} changed before the pull. Retry.") from error
+            if selected != fontset:
+                raise OSError(f"fontset {fontset.id!r} changed before the pull. Retry.")
+        needs_materialize = materialize_installed and (overwrite_installed or inst_path is None)
+        # The digest identifies the editable bytes we originally installed.
+        # Advancing it on upgrade would turn an untouched copy into an override.
+        origin = existing.packaged_sha256 if existing is not None else None
+        if needs_materialize or (inst_digest is not None and inst_digest == packaged_sha256):
+            origin = packaged_sha256
         if (
             not force
             and existing is not None
             and existing.sources_digest == expected_digest
             and manifest_blobs_present(base, existing, storage=backend)
         ):
-            needs_materialize = materialize_installed and (should_overwrite or inst_path is None)
-            # Record packaged_sha256 when materializing/refreshing a built-in OR when backfilling
-            # a legacy manifest whose on-disk copy already matches the current packaged YAML.
-            record_packaged = (
-                packaged_sha256 is not None
-                and existing.packaged_sha256 != packaged_sha256
-                and (needs_materialize or inst_digest == packaged_sha256)
-            )
-            if needs_materialize or record_packaged:
-                with _store_lock(base, storage=backend):
-                    if needs_materialize:
-                        inst_path = _materialize_installed_unlocked(
-                            base,
-                            fontset,
-                            source_yaml_text=source_yaml_text,
-                            overwrite_installed=should_overwrite,
-                            storage=backend,
-                        )
-                    if record_packaged:
-                        updated_manifest = existing.model_copy(
-                            update={"packaged_sha256": packaged_sha256}
-                        )
-                        backend.write_file_atomic(
-                            base,
-                            f"{manifests_rel}/{fontset.id}.yml",
-                            _dump_manifest_yaml(updated_manifest).encode("utf-8"),
-                        )
+            if needs_materialize or origin != existing.packaged_sha256:
+                updated = None
+                if origin != existing.packaged_sha256:
+                    updated = _encode_manifest(
+                        existing.model_copy(update={"packaged_sha256": origin})
+                    )
+                with font_store_lock(base, storage=backend):
+                    inst_path = _publish_pull_unlocked(
+                        base,
+                        fontset,
+                        installed=installed_copy,
+                        previous=previous,
+                        manifest_bytes=updated,
+                        materialize=needs_materialize,
+                        source_yaml_text=source_yaml_text,
+                        overwrite_installed=overwrite_installed,
+                        storage=backend,
+                    )
             total = sum(face.size_bytes for face in existing.faces)
             return PullResult(
                 fontset_id=fontset.id,
@@ -1241,69 +1472,91 @@ def pull_fontset(
                 installed_path=inst_path,
             )
 
+        # The entry may have been a hit before we acquired the pull lock.
+        require_font_network(is_offline)
         downloaded = download_fontset_faces(
             fontset,
             allow_loopback=allow_loopback,
             fetch_bytes=fetch_bytes,
+            is_offline=is_offline,
+        )
+
+        # An override's Unicode range expands into every resolved face. A
+        # bounded definition can therefore produce an unreadable manifest.
+        # Serialize it once before publishing any part of the download.
+        resolved = [
+            ResolvedFontFace(
+                role=face.role,
+                override_index=face.override_index,
+                weight=face.weight,
+                style=face.style,
+                unicode_range=face.unicode_range,
+                stretch=face.stretch,
+                sha256=face.sha256,
+                size_bytes=len(face.data),
+                source_url=face.source_url,
+            )
+            for face in downloaded
+        ]
+        manifest_bytes = _encode_manifest(
+            FontsetManifest(
+                fontset_id=fontset.id,
+                sources_digest=expected_digest,
+                packaged_sha256=origin,
+                pulled_at=_utc_now(),
+                faces=resolved,
+            )
         )
 
         # Serialize blob publication, manifest commit, installed YAML write, and orphan sweep
         # under the short store lock so a concurrent pull/remove of another fontset can never
         # sweep freshly written blobs before their manifest lands.
-        with _store_lock(base, storage=backend):
+        with font_store_lock(base, storage=backend):
             backend.ensure_directory(base, blobs_rel)
             backend.ensure_directory(base, installed_rel)
             backend.ensure_directory(base, manifests_rel)
 
-            existing_blobs = set(_list_regular_names(base, blobs_rel, storage=backend))
+            # Preflight the entire download before publishing even one new
+            # blob. Another set may have claimed the last slot during the fetch.
+            if needs_materialize:
+                _require_capacity(
+                    base, INSTALLED_DIRNAME, {f"{fontset.id}.fontset.yml"}, storage=backend
+                )
+            _require_capacity(base, MANIFESTS_DIRNAME, {f"{fontset.id}.yml"}, storage=backend)
+            _require_capacity(
+                base,
+                BLOBS_DIRNAME,
+                {f"{face.sha256}.woff2" for face in downloaded},
+                storage=backend,
+            )
+            published: set[str] = set()
             new_bytes = 0
-            resolved: list[ResolvedFontFace] = []
             for face in downloaded:
                 blob_name = f"{face.sha256}.woff2"
-                if force or blob_name not in existing_blobs:
-                    backend.write_file_atomic(base, f"{blobs_rel}/{blob_name}", face.data)
-                    existing_blobs.add(blob_name)
-                    new_bytes += len(face.data)
-                resolved.append(
-                    ResolvedFontFace(
-                        role=face.role,
-                        override_index=face.override_index,
-                        weight=face.weight,
-                        style=face.style,
-                        unicode_range=face.unicode_range,
-                        stretch=face.stretch,
-                        sha256=face.sha256,
-                        size_bytes=len(face.data),
-                        source_url=face.source_url,
-                    )
-                )
+                if blob_name not in published:
+                    with backend.open_directory(base, blobs_rel, shared="keep") as directory:
+                        valid = (
+                            not force
+                            and read_verified_blob(directory, face.sha256, len(face.data))
+                            is not None
+                        )
+                    if not valid:
+                        backend.write_file_atomic(base, f"{blobs_rel}/{blob_name}", face.data)
+                        new_bytes += len(face.data)
+                    published.add(blob_name)
 
-            effective_packaged_sha256 = (
-                packaged_sha256
-                if packaged_sha256 is not None
-                else (existing.packaged_sha256 if existing is not None else None)
-            )
-            new_manifest = FontsetManifest(
-                fontset_id=fontset.id,
-                sources_digest=expected_digest,
-                packaged_sha256=effective_packaged_sha256,
-                pulled_at=_utc_now(),
-                faces=resolved,
-            )
             m_rel = f"{manifests_rel}/{fontset.id}.yml"
-            backend.write_file_atomic(
-                base, m_rel, _dump_manifest_yaml(new_manifest).encode("utf-8")
+            inst_path = _publish_pull_unlocked(
+                base,
+                fontset,
+                installed=installed_copy,
+                previous=previous,
+                manifest_bytes=manifest_bytes,
+                materialize=needs_materialize,
+                source_yaml_text=source_yaml_text,
+                overwrite_installed=overwrite_installed,
+                storage=backend,
             )
-
-            inst_path = _existing_installed_path(base, fontset.id, storage=backend)
-            if materialize_installed and (should_overwrite or inst_path is None):
-                inst_path = _materialize_installed_unlocked(
-                    base,
-                    fontset,
-                    source_yaml_text=source_yaml_text,
-                    overwrite_installed=should_overwrite,
-                    storage=backend,
-                )
 
             swept = _sweep_unreferenced_blobs_unlocked(base, storage=backend)
 
@@ -1341,7 +1594,10 @@ def remove_fontset(
         )
     manifests_rel = f"{FONTS_DIRNAME}/{MANIFESTS_DIRNAME}"
     installed_rel = f"{FONTS_DIRNAME}/{INSTALLED_DIRNAME}"
-    with _fontset_pull_lock(base, fontset_id, storage=backend), _store_lock(base, storage=backend):
+    with (
+        _fontset_pull_lock(base, fontset_id, storage=backend),
+        font_store_lock(base, storage=backend),
+    ):
         removed_manifest = _unlink_regular_in_dir(
             base, manifests_rel, f"{fontset_id}.yml", storage=backend
         )

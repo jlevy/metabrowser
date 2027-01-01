@@ -66,6 +66,7 @@
     "thead",
     "tr",
     "ul",
+    "wbr",
   ]);
   const DROPPED_WITH_CONTENT = Object.freeze([
     "audio",

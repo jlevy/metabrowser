@@ -2,16 +2,16 @@
 title: Standalone Table Platform and SoftSchema Layering Overhaul
 description: Bottom-to-top technical audit and phased plan for Metabrowser's standalone tabular data platform and the SoftSchema collection layer built on top of it.
 date: 2026-12-30
-status: Draft
+status: Implemented
 ---
 # Feature: Standalone Table Platform and SoftSchema Layering Overhaul
 
-**Date:** 2026-12-30 (last updated 2026-12-30)
+**Date:** 2026-12-30 (last updated 2026-12-31)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft (bottom-to-top review; consolidates and supersedes remaining unshipped
-work across
+**Status:** Implemented across Phases 1–4 (consolidates and supersedes remaining
+unshipped work across
 [SoftSchema Collection Tables](plan-2026-11-26-softschema-collection-tables.md) under
 `mb-zuiq` and table-adjacent items in
 [Shared Values, Tree, and Source Views](plan-2026-11-26-structured-data-views.md) under
@@ -743,21 +743,21 @@ small stack, keeping standalone Table improvements completely decoupled from Sof
 Zero SoftSchema dependency; improves CSV/TSV, JSON/YAML record lists, SQLite, and
 fSQLite immediately.
 
-- [ ] **Fix protocol, state, and live-refresh bugs:** `withoutFilter` `via` cleanup;
+- [x] **Fix protocol, state, and live-refresh bugs:** `withoutFilter` `via` cleanup;
   multi-filter `parseState`/`rowsParams` parity; `field.filterable` check on clickable
   cells; `liveFailure` for `source_busy`/`snapshot_moved`; awaited/cancellable live
   record refresh preserving last-good content; generation-keyed LRU `cards` and schema
   cache; structured `Copy record` live-revision fix; `fsqlite` stat-only `generation()`;
   `register_root_callback` cache cleanup and `_PAYLOAD_CACHE` byte cap; `memory.py`
   per-column sort-index locking outside `table.lock`.
-- [ ] **Fix adapter edge cases and demand-driven search continuation:** empty
+- [x] **Fix adapter edge cases and demand-driven search continuation:** empty
   `contains:` NULL exclusion in `memory.py`; delimited quoted byte-cap truncation and
   total `extra` record byte cap; SQLite `LIMIT + 1`, exact-`FILTER_SCAN_ROWS` boundary,
   contradictory 0-match/`_count` messaging, no-text search short-circuit, `joinPage`
   `count_complete` and `skipped`, positional `generation_moved`; replace manual
   `"Continue search"` pauses in `table-view.js` with automatic bounded continuation
   showing live progress and a **Stop** control while the tab is visible.
-- [ ] **Upgrade standalone Table UI and design-system compliance:** right-edge menu
+- [x] **Upgrade standalone Table UI and design-system compliance:** right-edge menu
   clamping and horizontal-scroll close; Columns-menu search filter and checkbox reset
   sync; `.table-pinned` row highlight fix; fontset-responsive `--table-line-height` and
   metric invalidation; search across all scalar/list types with UI hint; enum/boolean
@@ -773,11 +773,11 @@ fSQLite immediately.
 
 Broadens standalone tabular browsing for non-SoftSchema repositories.
 
-- [ ] **Add standalone JSONL/NDJSON `TableSource` adapter:** priority-0
+- [x] **Add standalone JSONL/NDJSON `TableSource` adapter:** priority-0
   `.jsonl`/`.ndjson` recognition (yielding to specialized event-log plugins), bounded
   streaming parse, column type inference, honest malformed-line reporting, shared
   **Table** and **Source** views, and CLI/parity goldens.
-- [ ] **Support envelope-wrapped YAML/JSON record lists in `structured`:** detect
+- [x] **Support envelope-wrapped YAML/JSON record lists in `structured`:** detect
   homogeneous record arrays inside metadata envelopes, render compact sub-tables with
   one-click **“Open as table”** in `Values`, expose multi-list documents via
   `RecordListSource.tables()`, unify multi-doc YAML behavior across
@@ -789,7 +789,7 @@ Broadens standalone tabular browsing for non-SoftSchema repositories.
 Rebuilds `builtin_plugins/softschema/` cleanly on top of Phase 1’s Table platform and
 `structured` SDK primitives.
 
-- [ ] **Make folder offers and discovery honest and zero-interference by construction:**
+- [x] **Make folder offers and discovery honest and zero-interference by construction:**
   retire blind `_schema_folder()` offers; exclude `*.schema.*` and fix key-boundary
   sniffing; make `has_collection()` check actual scoped records; replace flat BFS with
   measured sub-millisecond bounded sharded-directory sampling (zero `softschema` imports
@@ -797,7 +797,7 @@ Rebuilds `builtin_plugins/softschema/` cleanly on top of Phase 1’s Table platf
   cleanly; support explicit hidden schema pointers (`.state/schemas/...`); add folder
   `Table` keyboard shortcut; eliminate dual polling so Pause works; auto-open
   single-table folders and handle unknown `?table=` honestly.
-- [ ] **Add focused-folder-first fast indexing and browser retention across tables:**
+- [x] **Add focused-folder-first fast indexing and browser retention across tables:**
   enable safe C-first YAML parsing by default (`mb-j39d`) with a stdlib JSON fast path;
   scan and publish the opened folder first so <1,000-record folders paint immediately
   while sibling folders and cross-table references finish in the background; replace
@@ -806,7 +806,7 @@ Rebuilds `builtin_plugins/softschema/` cleanly on top of Phase 1’s Table platf
   `MetabrowserSurfaceStore` `suspend()`/`resume()` coherence so switching between tables
   or returning from a source file paints on the next frame with zero re-fetch when
   fresh.
-- [ ] **Fix SoftSchema schema projection and cross-table references:** resolve
+- [x] **Fix SoftSchema schema projection and cross-table references:** resolve
   `$defs`/`$ref` enums/types/titles/descriptions; map scalar arrays to
   `TableField(list=True)`; replace alphabetical schema order with authored-order,
   identity/label, and coverage column ordering and hide all-valid `$state` by default;
@@ -815,7 +815,7 @@ Rebuilds `builtin_plugins/softschema/` cleanly on top of Phase 1’s Table platf
   errors from informational `unbound` records; fix `NaN`/`±Infinity`, unbound
   all-null/mixed inference, large nested cells, root `source_wire`, and sort-index
   memory accounting.
-- [ ] **Deliver Collection Overview, SoftSchema Record View, and single-file
+- [x] **Deliver Collection Overview, SoftSchema Record View, and single-file
   awareness:** add `/api/plugin/softschema/describe` (`mb-75do`), rich multi-table
   Overview, layered SoftSchema Record View with `mountStructuredExcerpt` (`mb-tb49`),
   per-field errors, repairs, `$defs` sub-tables, and rendered Markdown body, plus subtle
@@ -826,7 +826,7 @@ Rebuilds `builtin_plugins/softschema/` cleanly on top of Phase 1’s Table platf
 
 Closes large-collection scaling, test coverage, and documentation drift.
 
-- [ ] **Durable staged SQLite collection index, clean invalidation, and bounded client
+- [x] **Durable staged SQLite collection index, clean invalidation, and bounded client
   paging:** replace the single-cell snapshot cache (fixing silent cache loss past
   `_SNAPSHOT_VALUE_MAX_BYTES`) with normalized per-table SQLite storage under
   `LOCAL_SQLITE_POOL` following [SQLite Architecture](../../architecture/arch-sqlite.md)
@@ -845,7 +845,7 @@ Closes large-collection scaling, test coverage, and documentation drift.
   and `pinned_index.py` teardown (`mb-sysg`); isolate large collection builds in a
   worker subprocess if concurrent `/api/file` profiling shows GIL interference; and add
   bounded page eviction and scroll-segment rebasing to `table-model.js` (`mb-gvew`).
-- [ ] **Close test, golden, and documentation gaps:** add committed diagnostic fixture
+- [x] **Close test, golden, and documentation gaps:** add committed diagnostic fixture
   `tests/fixtures/softschema-collection/` (`mb-vz0s`), comprehensive backend unit tests
   (all record states, Markdown/YAML/JSON, ignore-mode edge cases, sharded subdirs,
   snapshots past `_SNAPSHOT_VALUE_MAX_BYTES`, `via` grammar, folder manifests),

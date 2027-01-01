@@ -156,12 +156,12 @@ assets live on disk.
 Never let an upstream outage wipe mounted views, wedge interactive controls, or block
 local reads, search, and diffs.
 Surface connectivity health and live server activity through the header’s unified
-**Cloud Status** control (`#nav-network-btn`, right-aligned beside **Refresh**, while
-Info and the Metabrowser menu gear sit beside the root name on the left): a smooth
-MenuMeters-style stacked activity meter paired with a sculpted status-colored cloud
-glyph (online, degraded, passive offline, manual offline, or server disconnected) backed
-by memory-only `GET /api/health`. Clicking Cloud Status opens a scrollable popover
-(`#network-status-panel`) with the **Work offline** toggle, per-subsystem health
+**Cloud Status** control (`#nav-network-btn`, placed immediately right of the root name,
+while Info, **Refresh**, and the Metabrowser menu gear sit right-aligned in that order):
+a smooth MenuMeters-style stacked activity meter paired with a sculpted status-colored
+cloud glyph (online, degraded, passive offline, manual offline, or server disconnected)
+backed by memory-only `GET /api/health`. Clicking Cloud Status opens a scrollable
+popover (`#network-status-panel`) with the **Work offline** toggle, per-subsystem health
 summaries, and an embedded live JSONL event-log minibrowser (Timeline, Errors, By kind,
 Latency, and GitHub API) so transport diagnostics and slow operations stay one click
 away without cluttering content views.
@@ -211,7 +211,7 @@ See [Metabrowser Concepts](metabrowser-concepts.md).
 
 Give agents a documented CLI for the same tasks readers can do in the interface.
 Check that both clients agree on answers such as matching rows and changed files.
-Use `metab TARGET --present` to open the selected file, log, or review in the reader’s
+Use `metab open TARGET` to open the selected file, log, or review in the reader’s
 browser or Mac app. See [Agent Workflows](agent-workflows.md),
 [Presenting Targets](agent-presenting-targets.md), and the
 [Parity Registry](project/architecture/arch-parity-registry.md).

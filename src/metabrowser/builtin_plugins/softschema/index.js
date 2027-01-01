@@ -17,9 +17,12 @@ if (!mb) {
  * @typedef {{
  *   root: string,
  *   state: string,
+ *   phase?: "discovering" | "indexing" | "ready" | "failed",
  *   generation: string,
  *   complete: boolean,
  *   paths_checked: number,
+ *   records_processed?: number,
+ *   files_total?: number,
  *   cache_available?: boolean,
  *   summary: {problems: {code: string}[]} | null,
  *   tables: CollectionTable[],
@@ -182,6 +185,35 @@ function ensureSoftSchemaStyles(doc) {
     doc.head.append(link);
   });
   loadedStyles.set(doc, promise);
+}
+
+/**
+ * Format factual cold-scan progress for `.index-progress` without progressive loading prose.
+ * During `"discovering"`, reports `${paths_checked} paths checked`; during `"indexing"`
+ * once records are processing against a known file count, reports
+ * `${records_processed} of ${files_total} records`.
+ *
+ * @param {CollectionAnswer} answer
+ * @returns {string}
+ */
+export function coldProgressText(answer) {
+  const cold =
+    answer.state === "indexing" && (answer.summary === null || answer.tables.length === 0);
+  if (!cold) {
+    return "";
+  }
+  const phase = answer.phase ?? "discovering";
+  const processed = answer.records_processed ?? 0;
+  const total = answer.files_total ?? 0;
+  if (phase === "indexing" && total > 0 && processed > 0) {
+    return `${formatInt(processed)} of ${formatInt(total)} records`;
+  }
+  const checked = answer.paths_checked ?? 0;
+  if (checked > 0) {
+    const paths = checked === 1 ? "path" : "paths";
+    return `${formatInt(checked)} ${paths} checked`;
+  }
+  return "";
 }
 
 /** @param {string} value */
@@ -1496,9 +1528,7 @@ export function renderFolderTable(container, ctx) {
       const cold =
         answer.state === "indexing" && (answer.summary === null || answer.tables.length === 0);
       initial.hidden = !cold;
-      const checked = answer.paths_checked;
-      const paths = checked === 1 ? "path" : "paths";
-      const count = cold && checked > 0 ? `${formatInt(checked)} ${paths} checked` : "";
+      const count = coldProgressText(answer);
       progress.hidden = count === "";
       if (progress.textContent !== count) {
         progress.textContent = count;

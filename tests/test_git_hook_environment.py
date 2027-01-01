@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 
 from metabrowser.git.process import _REPO_PINNING_GIT_VARS
-from tests.required_tools import require_git
+from tests.required_tools import require_git, require_node
 from tests.test_gitignore_hierarchical import _git_verdicts, _init_fixture_repository
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,6 +50,51 @@ def _git_outside_any_hook(cwd: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True, env=env
     ).stdout.strip()
+
+
+def test_biome_fixes_every_matching_staged_path_and_only_those_paths(tmp_path: Path) -> None:
+    """Exercise Lefthook's argument expansion, Make, Biome, and stage_fixed together."""
+    node = require_node()
+    _git_outside_any_hook(tmp_path, "init", "-q", "-b", "main")
+    for filename in ("Makefile", "lefthook.yml", "biome.json"):
+        (tmp_path / filename).write_bytes((ROOT / filename).read_bytes())
+    (tmp_path / "node_modules").symlink_to(ROOT / "node_modules", target_is_directory=True)
+    (tmp_path / "tests/dom").mkdir(parents=True)
+    staged = ["tests/dom/a.js", "tests/dom/b.js", "tests/dom/with space.mjs"]
+    other = "tests/dom/unstaged.js"
+    (tmp_path / other).write_text("export const answer = 0;\n")
+    _git_outside_any_hook(tmp_path, "add", "--", other)
+    _git_outside_any_hook(tmp_path, "commit", "-qm", "baseline")
+    dirty = "export const answer=42"
+    for path in [*staged, other]:
+        (tmp_path / path).write_text(dirty)
+    _git_outside_any_hook(tmp_path, "add", "--", *staged)
+
+    env = {key: value for key, value in os.environ.items() if key not in _REPO_PINNING_GIT_VARS}
+    env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    run = subprocess.run(
+        [
+            node,
+            str(ROOT / "node_modules/.bin/lefthook"),
+            "run",
+            "pre-commit",
+            "--command",
+            "biome",
+            "--no-auto-install",
+            "--no-tty",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert _git_outside_any_hook(tmp_path, "diff", "--cached", "--name-only").splitlines() == staged
+    for path in staged:
+        indexed = _git_outside_any_hook(tmp_path, "show", f":{path}")
+        assert indexed == "export const answer = 42;", path
+    assert (tmp_path / other).read_text() == dirty
 
 
 @dataclass(frozen=True)

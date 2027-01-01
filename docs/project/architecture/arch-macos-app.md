@@ -1,9 +1,10 @@
 # Native macOS App Architecture
 
-**Status:** The AppKit and `WKWebView` shell runs from a source build.
-The native alpha was qualified against CLI 0.16.0 in #1036. The CLI can hand a target to
-the app with `metab --present`. A reply identifying the window that opened it, host
-mode, and updates are [planned](#planned).
+**Status:** The 0.2.0 alpha was qualified with CLI 0.19.0. See
+[Release Status](../../guide-installation.md#release-status) for the current download
+and the minimum CLI for source builds.
+The CLI hands a target to the app with `metab open TARGET`. A reply identifying the
+window that opened it, host mode and updates are [planned](#planned).
 App CI builds and tests the shell and rehearses packaging with an ad hoc signature.
 The [release runbook](../../../apps/macos/README.md#building-a-release) covers Developer
 ID signing and notarization.
@@ -30,11 +31,11 @@ Paths are under `apps/macos/`.
 | --- | --- |
 | `Sources/ShellCore/Supervision/` | Spawning a server, what it says as it starts, recognizing it as ready, checking its health, and stopping it |
 | `Sources/ShellCore/Runtime/` | Finding `metab`, settling which one runs, and the child environment |
-| `Sources/ShellCore/Setup/` | The version floor, the first-run discovery status, the doctor’s report for Check Setup…, file watches, the restart offer after an upgrade, and the launch notice |
+| `Sources/ShellCore/Setup/` | The version floor, the startup prompt model and policy (`StartupSetupPrompt`, `StartupPromptPolicy`), guided CLI setup (`SetupGuide`), the doctor’s report for Check Setup…, file watches, the restart offer after an upgrade, and the launch notice |
 | `Sources/ShellCore/Logs/`, `Folders/`, `Web/` | Server logs; folder identity, titles, files opened inside folders, GitHub links, their failures, and File > Open URL…, and the saved session; the navigation policy, web view configuration, background page discards, reloads, downloads, the host descriptor, Open links and the files they open, and the web panes’ sites, policy, state, popover layout, and data store |
-| `Sources/ShellCore/App/` | Which build is running (`AppIdentity`), and the title-bar mark |
+| `Sources/ShellCore/App/` | Which build is running (`AppIdentity`), project destination links (`ProjectLinks`), and the title-bar mark |
 | `Sources/ShellViews/` | `DropAwareWebView` and `WebContainerView`, a library of their own so that the WebKit gate’s driver builds the same views, and `TitleLineMenuItem`, the chooser’s menu item, which the tests reach here because `ShellCore` imports no AppKit |
-| `Sources/Metabrowser/` | The AppKit app: lifecycle, menus, folder sessions, windows, and the SwiftUI status and settings views |
+| `Sources/Metabrowser/` | The AppKit app: lifecycle, menus, folder sessions, windows, the startup CLI setup prompt window (`CLISetupPromptWindow`), and the SwiftUI status and five-tab settings views |
 | `webkit-gate/` | The WebKit measurement gate and its driver, which no product ships |
 
 `ShellCore` holds every decision that can be tested without a window, and imports no
@@ -58,12 +59,12 @@ before one exists, windows, menus, the Dock, and file events.
    repository, keyed by its canonical URL ([GitHub Links](#github-links)); `SessionRoot`
    names both.
 2. **Spawn.** `ServerSupervisor` runs `CLIServeLaunch`’s command,
-   `metab ROOT --no-open --exit-on-eof --host 127.0.0.1 --port N`, from its lane’s
+   `metab serve ROOT --no-open --exit-on-eof --host 127.0.0.1 --port N`, from its lane’s
    `LaunchLane.basePort` (`SessionRoot.lane`). `SpawnedProcess` starts it with
    `posix_spawn` in its own process group, with only the descriptors it names, default
    signal handling, and the folder as its working directory, so `.env` lookup matches
-   `metab .` in Terminal (a repository’s server runs in the home folder, as `metab URL`
-   in a new Terminal window does).
+   `metab serve .` in Terminal (a repository’s server runs in the home folder, as
+   `metab serve URL` in a new Terminal window does).
    Its stderr is the server log itself, so an app that stalls cannot block it on a full
    pipe; its stdout is a pipe the app reads for the announcement and appends to the log;
    and its stdin is a pipe the app holds open.
@@ -112,17 +113,18 @@ leaves nothing running.
 `ServerFleet` holds the open and still-stopping servers, and quitting waits for all of
 them, also on SIGTERM, SIGINT, or SIGHUP (`AppDelegate.installTerminationSignals`).
 
-`metab ROOT --present` reaches the app the way `open -a` does: it asks LaunchServices
-for the bundle and sends the paths or URL with `open -b`
+`metab open ROOT` reaches the app the way `open -a` does: it asks LaunchServices for the
+bundle and sends the paths or URL with `open -b`
 ([Presenting to the App](arch-cli.md#presenting-to-the-app)). A file named alone arrives
 alone, and `AppDelegate.request` places it with `OpenTarget.resolve` as it places any
 file; a file `--path` names arrives after its ROOT, in one `application(_:open:)` call,
 so `request` opens the root first and then places the file in the most specific open
 folder, which is that root unless a folder inside it holding the file is open.
 It sends only to a bundle at one of `APP_INSTALL_LOCATIONS` whose `Info.plist` names it
-Metabrowser and sets `MetabrowserOpensURLs` to true, so a build that cannot yet open a
-URL, a build registered where it was built, or another app receives nothing, and it
-learns nothing back.
+Metabrowser, sets `MetabrowserOpensURLs` to true, and declares a
+`CFBundleShortVersionString` meeting `MINIMUM_MACOS_APP_VERSION`, so a build that cannot
+yet open a URL, an older app build (`app_too_old`), a build registered where it was
+built, or another app receives nothing, and it learns nothing back.
 
 `ServerLaunch` is the seam for host mode: it owns the arguments, the stdin line, the
 readiness parser and URL, and what a window installs before loading
@@ -137,13 +139,13 @@ app, or an earlier session still stopping, writes a log of its own.
 
 ### GitHub Links
 
-A link reaches `application(_:open:)` from `open -b`, which is how `metab URL --present`
+A link reaches `application(_:open:)` from `open -b`, which is how `metab open URL`
 sends one; the app does not register for `https`, which browsers own.
 `AppDelegate.requestLink` takes an `https` link on a host of `metab`’s GitHub reducer
 (`GitHubLink`) and reads nothing else of it.
 Links wait in a `LinkQueue` and are resolved one at a time: each runs
-`metab LINK --present --dry-run --format json` (`PresentDryRun`), which clones and
-fetches nothing, and the app acts on the answer (`PresentAnswer`):
+`metab open LINK --dry-run --json` (`PresentDryRun`), which clones and fetches nothing,
+and the app acts on the answer (`PresentAnswer`):
 
 | Answer | What the app does |
 | --- | --- |
@@ -166,17 +168,17 @@ and the server, which resolves the link against its mirror, announces the right 
   (`SessionRoot.repository`), never the pin, which a page can switch while the server
   runs, as [Open Modes](arch-open-modes.md#what-keys-on-the-root) has it.
   One mirror serves a repository, as the owner decided on 2026-11-19: its server is
-  started on the repository itself, `metab ROOT`, never on a link, so a window shows the
-  repository and not the pull request or branch it was first opened for.
+  started on the repository itself, `metab serve ROOT`, never on a link, so a window
+  shows the repository and not the pull request or branch it was first opened for.
   Retry and Restart Server start it on the root again.
 - **Every link opens in that server.** Once the server is ready, the app sends the link
   to `POST /api/source/link` (`SourceLink`), the first link of a new session and every
   later one alike, and the front window goes to the `href` it answers
   (`FolderSession.open(link:)`). The route starts a refresh of the mirror, so a link
-  always brings the repository up to date, and then reads the link as `metab LINK` reads
-  it, against the mirror, which alone knows where a ref that holds a `/` ends: a pull
-  request opens at `/pull/<n>` on the tab it names and a commit at `/commit/<id>`, and
-  neither switches the pin; a branch, a folder, a file, or the repository serves the
+  always brings the repository up to date, and then reads the link as `metab serve LINK`
+  reads it, against the mirror, which alone knows where a ref that holds a `/` ends: a
+  pull request opens at `/pull/<n>` on the tab it names and a commit at `/commit/<id>`,
+  and neither switches the pin; a branch, a folder, a file, or the repository serves the
   revision the link names, under its ref, and opens at its `/view/` address.
   So a second pull request of a repository opens in the window and server already
   showing the first, and a window never shows a link’s page at another revision than the
@@ -210,7 +212,7 @@ and the server, which resolves the link against its mirror, announces the right 
   lookup queries it over loopback HTTP; otherwise it falls back to
   `metab api "/api/cache/sources?url=..." --root FOLDER --json` run in the app’s support
   folder. A published source whose `identity.display_url` is the root, with no problems,
-  is one `metab URL` serves from without cloning.
+  is one `metab serve URL` serves from without cloning.
   An answer it cannot read asks; `tests/test_macos_app_pins.py` holds the keys and the
   value the app reads to what the route prints.
   The confirmation names the repository and says that it clones and reads with the
@@ -289,7 +291,7 @@ and the server, which resolves the link against its mirror, announces the right 
   A network failure can come minutes into a first clone’s fetch (`timed_out`), which a
   retry would start again from zero while holding the repository launch gate; a rate
   limit asks for fewer requests; a server error is GitHub’s to fix; and without `gh`
-  nothing changes until Refresh in Settings > Setup, which restarts nothing.
+  nothing changes until Refresh in Settings > CLI Setup, which restarts nothing.
   The recheck runs the start again, since no route reports the sign-in yet, so each
   switch back to the app while a not-found failure stands costs GitHub that failure’s
   requests: the provider’s size check, when `gh` is found, and the probe of the origin,
@@ -309,8 +311,8 @@ and the server, which resolves the link against its mirror, announces the right 
   `PresentPlan.repositoryURL`, bypasses filesystem `RootAdmission` and `RootActivation`,
   and gates them through one batch `RepositoryCache.lookUp` check so evicted or missing
   caches are skipped cleanly and never trigger unasked cold clones.
-- **The version floor.** `RuntimeDiscovery.validate` probes `--present` with
-  `--exit-on-eof`, so a `metab` without it is too old at setup
+- **The version floor.** `RuntimeDiscovery.validate` runs
+  `metab --color never --version` and checks the result against the minimum
   ([The Version Floor](#the-version-floor)).
 
 #### File > Open URL…
@@ -339,7 +341,7 @@ only shows its state and passes on edits, Open, and Cancel.
   escapes: a space and a character outside ASCII that shows, as `metab`’s GitHub reducer
   encodes them (`_browser_encoded`), and an ASCII character a URL cannot hold raw, such
   as `"` or `{`, which `metab` takes raw and encodes in its handoff.
-  So a file named `Design Notes.md` or `café.md` opens as `metab URL` opens it.
+  So a file named `Design Notes.md` or `café.md` opens as `metab serve URL` opens it.
   A control character, a backslash, a `%` that begins no escape, and a character that
   may not show, such as U+3164 HANGUL FILLER, are refused, as `metab` refuses them.
   `LiveMetabTests` gives `metab` both the text as typed and the link the panel sends,
@@ -365,7 +367,7 @@ only shows its state and passes on edits, Open, and Cancel.
   for a way to tell that an open folder is a checkout of the URL’s repository:
   `GET /api/identity` and a folder’s dry run name no repository (`mb-bkk2`). Filling the
   field from the clipboard, which the owner made optional, is not built.
-- **Parity.** What a URL opens is `metab URL --present --dry-run --format json`, the
+- **Parity.** What a URL opens is `metab open URL --dry-run --json`, the
   [parity registry](arch-parity-registry.md)’s `app.present-resolution` row, whose
   golden pins each kind of link and each refusal code; the panel and its menu item are
   platform behavior, as the app’s other menus are.
@@ -413,13 +415,16 @@ orderly quit still ends with SIGKILL, and descendants in other process groups.
 
 ## Choosing a metab
 
-`RuntimeDiscovery.discover` runs on the first launch and from Settings > Setup >
-Refresh. It tries, in order, the path a previous setup saved, `METABROWSER_METAB`,
-`~/.local/bin/metab`, uv’s tool bin directory, the Homebrew prefixes, and last the login
-shell’s `PATH`, which runs only when the earlier places miss `metab`, `git`, or `gh`,
-because it runs the user’s shell startup files in the app’s name.
-Setup saves the runtime with the paths of `git` and `gh` (`RuntimeSettings`), so a later
-launch starts no process to find them.
+`RuntimeDiscovery.discover` runs on the first launch and on Refresh in Settings > CLI
+Setup or Plugins. It tries, in order, the path a previous setup saved,
+`METABROWSER_METAB`, `~/.local/bin/metab`, uv’s tool bin directory, the Homebrew
+prefixes, and last the login shell’s `PATH`, which runs only when the earlier places
+miss `metab`, `git`, or `gh`, because it runs the user’s shell startup files in the
+app’s name. CLI Setup saves the runtime and the paths of `git`, `gh` and `fdu`
+(`RuntimeSettings`). A later launch rechecks those paths and looks for new tools without
+a subprocess. A directory added solely for `fdu` must pass `ExecutableTrust`. Refreshing
+either pane also refreshes the plugin inventory, even if only the installed version of a
+tool changed.
 
 Checking a candidate executes it, so the app runs a `metab` it found by itself only if
 no other account can change it (`ExecutableTrust`): every directory and link from `/`,
@@ -436,10 +441,10 @@ When searches, rechecks, and choices overlap, the one started last wins
 (`RuntimeSelection`, `RuntimeOperations`).
 
 The server’s environment is built from an allowlist, never inherited
-(`ChildEnvironment`). `PATH` is the directories of the `git` and `gh` found at setup,
-then the system’s, since a Finder launch would otherwise give the server Apple’s `git`
-shim and no `gh`, and nothing from a Terminal launch’s `UV_*`, `VIRTUAL_ENV`, or
-`PYTHONPATH` passes.
+(`ChildEnvironment`). `PATH` starts with the directories of `git`, `gh` and `fdu` found
+at setup, then the system’s, since a Finder launch would otherwise give the server
+Apple’s `git` shim and no `gh`, and nothing from a Terminal launch’s `UV_*`,
+`VIRTUAL_ENV`, or `PYTHONPATH` passes.
 
 ### The Version Floor
 
@@ -447,6 +452,10 @@ shim and no `gh`, and nothing from a Terminal launch’s `UV_*`, `VIRTUAL_ENV`, 
 oldest `metab` the app runs.
 The app needs the [Open File bridge](#open-links-and-the-host-descriptor): the server
 marks files it can open and supplies the media type for a downloaded copy.
+Background font downloads use `metab font pull --all --builtins-only` so only unmodified
+bundled definitions can supply download URLs.
+`FontWarmup` skips manual offline mode and waits for `SystemReachability` to report a
+usable connection outside Low Data Mode.
 The app also uses `GET /api/identity`, `metab serve --exit-on-eof`, `metab open`,
 `metab recent`, and `--color`. A development build of the minimum counts as it, or no
 checkout would run, so the number alone does not prove the redesigned CLI, and
@@ -455,7 +464,7 @@ decides by its number; exit status 2 naming any required flag means a build that
 predates it, which is too old whatever its number; anything else rejects the `metab`
 with the probe’s last line.
 Below the floor, discovery tries the next place.
-Setup identifies incompatible runtimes and links to the README for installation and
+CLI Setup identifies incompatible runtimes and links to the README for installation and
 troubleshooting. `MetabRequirement.isReleased` determines whether the first-run status
 says the required version is pending on PyPI. The app’s `Info.plist` declares the floor
 as `MetabrowserMinimumMetab`, which the same test holds to `minimumRelease`, so the
@@ -465,6 +474,15 @@ Check Setup… with the app that runs it.
 During alpha, each app release uses the latest published CLI as its floor, as described
 in [Choosing a Version](../../dev-publishing.md#choosing-a-version).
 `accepts` compares the release segments, so a development build can meet the floor.
+
+Compatibility is checked symmetrically in the other direction as well:
+`MINIMUM_MACOS_APP_VERSION` in `src/metabrowser/cli/present.py` declares the oldest
+`CFBundleShortVersionString` compatible with the CLI’s handoff and app contract.
+`metab open` refuses an older bundle with `app_too_old` (falling back to a browser under
+`open_in: auto`), and `metab doctor` (`metab_check` in `src/metabrowser/cli/doctor.py`)
+flags it with a warning and a `Remedy` linking to GitHub Releases.
+`tests/test_macos_app_pins.py` pins `MINIMUM_MACOS_APP_VERSION` at or below
+`apps/macos/VERSION` so a CLI bump cannot lock out the app in the same checkout.
 
 The app notices an upgrade by the executable’s fingerprint (`FileFingerprint`: device,
 inode, size, modification time, and mode), compared every `SetupWatch.interval` and when
@@ -477,11 +495,27 @@ running servers’ environment before the app notices.
 
 ### First Run
 
-When a search finds no usable `metab`, Settings > Setup shows the required version, any
-discovery issues, and a link to the README (`SetupGuide` and `ProjectLinks`). The app
+When startup discovery finds no usable `metab`, `StartupSetupPrompt` classifies the
+outcomes into `.missing`, `.outdated`, or `.unavailable` (setting `suggestAppUpdate`
+when a candidate was rejected so GitHub Releases is surfaced alongside Settings), and
+`StartupPromptPolicy` governs presentation: it defers behind `LaunchLocationNotice` when
+launched from a disk image, suppresses re-popping while Settings is visible (including
+during in-Settings **Refresh**), closes on **Continue Setup** to open **Settings > CLI
+Setup**, and closes automatically when a runtime is adopted.
+`CLISetupPromptWindowController` (`CLISetupPromptWindow.swift`) renders the prompt in a
+non-modal `NSWindow` using `SettingsTypography`, selectable prose directing the user to
+**Continue Setup** into **Settings > CLI Setup** without duplicating the setup steps,
+and `ExternalLink` (`ProjectLinks.macosSetupGuide` and, when a candidate was rejected,
+`ProjectLinks.releases`).
+
+**Settings > CLI Setup** (`CLISetupView` and `SetupGuideView`) displays the required
+version, discovery notices, Astral `uv` install steps (`ProjectLinks.uvInstallation`),
+the copyable `uv tool install metabrowser@latest` command
+(`SetupGuide.metabInstallCommand`), and a **Copy Instructions for Agent** button backed
+by `SetupGuide.agentInstructions(app:)` (sanitized via `DoctorRun.display`). The app
 asks a uv that passes `ExecutableTrust` where `metab` will appear (`uv tool dir --bin`),
-watches there and every place discovery looks, and when `metab` appears searches again
-and opens the folders that were waiting.
+watches there and every place discovery looks, and when `metab` appears searches again,
+dismisses any open startup prompt, and opens the folders that were waiting.
 
 ### Check Setup…
 
@@ -573,8 +607,11 @@ Applications.
 - **Size.** `NewWindowFrame` sizes new windows to 92% of the screen’s visible height and
   cascades the next window from the window placed last.
 - **Settings.** One window (`SettingsWindowController`) whose `NSTabViewController`
-  shows Setup, Plugins, and Check Setup as toolbar tabs (`SettingsTab`), each a SwiftUI
-  pane in its own hosting controller.
+  shows five toolbar tabs (`SettingsTab`): **CLI Setup** (`CLISetupPane.swift`,
+  `terminal`), **General** (`GeneralPane.swift`, `gearshape`), **Folders**
+  (`FoldersPane.swift`, `folder`), **Plugins** (`PluginsPane.swift`,
+  `puzzlepiece.extension`), and **Check Setup** (`CheckSetupPane.swift`, `stethoscope`),
+  each a SwiftUI pane in its own hosting controller.
   AppKit owns the resizable viewport; the hosting controllers do not propagate their
   preferred content sizes.
   `SettingsWindowController.initialContentSize` and `minimumContentSize` define the
@@ -585,14 +622,17 @@ Applications.
   `PathText` keeps path values on one line with middle truncation while retaining the
   full displayed value for native selection, copying, help tags, and accessibility.
   It uses `DoctorRun.display` for invisible characters.
-  All informational text across Settings, status views, and dialogs remains selectable
-  ([Native macOS App](../../design-system.md#native-macos-app)). Settings… shows the tab
-  it showed last; Help > Check Setup… and a status view’s Setup… open their
-  corresponding tabs. The Plugins pane runs `metab plugins list --json`
-  (`PluginInventory`) when it first shows a runtime and on Refresh, and keeps the answer
-  while other tabs show (`PluginListModel`). `SettingsWindowTests` opens the window,
-  presses its tabs through accessibility, checks actual frame and scroll behavior, and
-  copies full paths and part of the setup report.
+  All informational text across Settings, the startup prompt, status views, and dialogs
+  remains selectable ([Native macOS App](../../design-system.md#native-macos-app)).
+  Settings… shows the tab it showed last (or **CLI Setup** on first launch); Help >
+  Check Setup… opens **Check Setup**, and the startup prompt’s **Continue** and a status
+  view’s **CLI Setup…** / **Open CLI Setup…** open **CLI Setup**. The Folders and
+  Plugins panes lazily share `PluginListModel`, which runs `metab plugins list --json`
+  (`PluginInventory`) when either pane first shows a runtime and on Refresh (leaving
+  **CLI Setup** free of plugin discovery) and keeps the answer while other tabs show.
+  `SettingsWindowTests` opens the window, presses all five tabs through accessibility,
+  checks typography, `ExternalLink` usage, actual frame and scroll behavior, and copies
+  full paths, install commands, agent instructions, and part of the setup report.
 - **Navigation.** `NavigationPolicy` keeps the server’s origin in the window.
   A clicked link to another `http`, `https`, or `mailto` URL opens in the default
   browser; the same URL reached by script, redirect, or history is cancelled, and so are
@@ -656,10 +696,10 @@ Applications.
   Every other background page gives up its web view, which ends its WebContent process,
   and reloads from the running server when a window shows it, keeping only its address.
 - **Files.** A file opens in the most specific open folder that contains it, or else in
-  its own folder, as `metab FILE` does (`OpenTarget`), at the view route `metab` spells
-  (`PageAddress.view`). A page requested while the server is not ready loads once it is
-  (`NextPage`). By design the open folder that takes a file never lies above the file’s
-  repository root, and a file with no such folder opens its open root
+  its own folder, as `metab serve FILE` does (`OpenTarget`), at the view route `metab`
+  spells (`PageAddress.view`). A page requested while the server is not ready loads once
+  it is (`NextPage`). By design the open folder that takes a file never lies above the
+  file’s repository root, and a file with no such folder opens its open root
   ([Open Modes](arch-open-modes.md#what-keys-on-the-root)).
 - **Recents.** File > Open Recent, and the folder chooser’s Recent section, list
   `metab`’s [recent targets](arch-recent-targets.md#the-macos-app).
@@ -741,7 +781,7 @@ in the pane (bead `mb-4wqh`, which replaced the in-window GitHub view first buil
   preview or sends the link to the default browser.
   Explicit browser links and modified clicks use the default browser.
 - **The inverse direction.** A github.com link handed to the app (`open -b`, File > Open
-  URL…, `metab --present`) resolves to the Metabrowser view of its repository
+  URL…, `metab open`) resolves to the Metabrowser view of its repository
   ([GitHub Links](#github-links)), never to the pane, and closes the popover of the page
   it shows in.
 - **The pane and its host.** `WebPane` is a view controller that holds the web view
@@ -1067,17 +1107,26 @@ The page is the one any browser opens, and the app handles what WebKit does diff
   behind the opaque `statusView` so WebKit keeps
   `document.visibilityState === "visible"` and runs `requestAnimationFrame`, layout, and
   paint before the cover lifts.
+  A commit link waits for Git discovery and the addressed commit or its error.
+  After reveal the app asks the committed page for its current label again because the
+  bridge ignores history messages from covered documents.
   At launch, `WebViewPrewarmer` stages one blank `DropAwareWebView` so WebKit’s XPC
   helper processes warm while `metab` starts, and `WebConfiguration` sets
   `preferences.inactiveSchedulingPolicy = .throttle` so detached background folder pages
   stay responsive at low CPU priority instead of suspending JS and layout.
-- **Sticky loopback ports per root.** `StickyPortStore` persists a deterministic FNV-1a
-  preferred port per `SessionRoot.key` inside dedicated per-lane sticky blocks above
-  `LaunchLane.cloningRepositories.ports` (`StickyPortStore.stickyRange(for:)`), spaced
-  by `StickyPortStore.stickySlotCount + CLIServeLaunch.portSearchCount` so even a full
-  port walk from any sticky slot stays disjoint from `8443`, every default lane, and
-  every other sticky block while preserving WebKit’s origin-keyed `localStorage` and
-  HTTP disk cache across relaunches.
+- **Sticky loopback ports per root.** `StickyPortStore` remembers the port a ready
+  server bound, indexed by SHA-256 of an installation salt and `SessionRoot.key`. Each
+  lane has 16 slots above `LaunchLane.cloningRepositories.ports`, spaced so a full port
+  walk stays disjoint from `8443`, every default lane and the other block.
+  When a lane fills, the next successful bind can replace its oldest inactive slot.
+  This gives WebKit an opportunity to reuse the HTTP cache across launches.
+  A port can change owners, so `SavedPage` and `FolderSession` identify a folder by its
+  root and each page has its own WebKit history.
+  The private `sticky-ports.json` holds one identifier per bound slot.
+  Launch drops the old file containing paths and prunes hints older than 30 days.
+  File > Open Recent > Clear Menu removes the file, rotates its salt and invalidates
+  pending bindings. With `METABROWSER_RECORD_RECENT=0` the app removes the file and keeps
+  hints in memory only.
 - **Printing** runs modally for the window, which `FolderPage.printPage` explains.
 
 ### Measured in WebKit

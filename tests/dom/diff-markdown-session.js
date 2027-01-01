@@ -802,7 +802,7 @@ function serialize(nodes) {
       const attributes = [...node.attributes]
         .map(([name, value]) => ` ${name}="${value}"`)
         .join("");
-      return ["img", "br", "hr"].includes(tag)
+      return ["img", "br", "hr", "wbr"].includes(tag)
         ? `<${tag}${attributes}>`
         : `<${tag}${attributes}>${serialize(node.childNodes)}</${tag}>`;
     })

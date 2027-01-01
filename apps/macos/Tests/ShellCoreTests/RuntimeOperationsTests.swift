@@ -47,7 +47,7 @@ private final class Operations {
             work: RuntimeOperations.Work(
                 discover: { await searches.discover() },
                 validate: { await validate($0, $1) },
-                tools: { Operations.tools }))
+                tools: { _ in Operations.tools }))
         validate = { [unowned self] path, source in
             validated.append(path)
             sources.append(source)
@@ -240,7 +240,7 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
         _ = subject.startSearch()
         let choice = subject.startChoice()
         #expect(!subject.needsSearch, "not while the choice runs")
-        _ = subject.finishChoice(choice, path: "/bin/ls", result: .rejected("not metab")) { Operations.tools }
+        _ = subject.finishChoice(choice, path: "/bin/ls", result: .rejected("not metab")) { _ in Operations.tools }
         #expect(subject.needsSearch)
         _ = subject.startSearch()
         #expect(!subject.needsSearch)
@@ -250,7 +250,7 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
         let subject = selection()
         _ = subject.startSearch()
         let choice = subject.startChoice()
-        _ = subject.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: "0.13.0")) { Operations.tools }
+        _ = subject.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: "0.13.0")) { _ in Operations.tools }
         #expect(!subject.needsSearch)
     }
 
@@ -259,7 +259,7 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
         let subject = selection(runtime("/opt/a/metab"))
         _ = subject.startSearch()
         let choice = subject.startChoice()
-        _ = subject.finishChoice(choice, path: "/bin/ls", result: .tooOld(version: "0.12.0")) { Operations.tools }
+        _ = subject.finishChoice(choice, path: "/bin/ls", result: .tooOld(version: "0.12.0")) { _ in Operations.tools }
         #expect(subject.needsSearch)
         #expect(subject.setup?.runtime.executable == "/opt/a/metab")
     }
@@ -267,7 +267,7 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
     @Test func aChoiceThatOvertookNoSearchOwesNone() {
         let subject = selection()
         let choice = subject.startChoice()
-        _ = subject.finishChoice(choice, path: "/bin/ls", result: .rejected("not metab")) { Operations.tools }
+        _ = subject.finishChoice(choice, path: "/bin/ls", result: .rejected("not metab")) { _ in Operations.tools }
         #expect(!subject.needsSearch)
     }
 
@@ -307,7 +307,7 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
             work: RuntimeOperations.Work(
                 discover: { await searches.discover() },
                 validate: { path, source in (nil, await RuntimeDiscovery.validate(path, env, source: source)) },
-                tools: { ToolPaths() }))
+                tools: { _ in ToolPaths() }))
         return (subject, searches)
     }
 
@@ -394,7 +394,7 @@ private let folder = URL(filePath: "/tmp/notes", directoryHint: .isDirectory)
                 work: RuntimeOperations.Work(
                     discover: { await searches.discover() },
                     validate: { path, source in (nil, await RuntimeDiscovery.validate(path, env, source: source)) },
-                    tools: { ToolPaths() }))
+                    tools: { _ in ToolPaths() }))
             self.operations = operations
             let launch = CLIServeLaunch()
             let root = URL(filePath: home + "/notes", directoryHint: .isDirectory)

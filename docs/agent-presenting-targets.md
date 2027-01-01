@@ -89,7 +89,7 @@ lists:
 | 0 | `server_starting` | The server runs but has not printed its address, or its address has not answered for the target, yet, as a first clone can take minutes; `.url` is null, and it opens the browser once the page answers. Read the address from the `Serving <root> at <url>` line in `.log` later, and stop it with `kill` and `.pid` |
 | 1 | `server_failed` | The server exited before it served, before or after it printed an address: `.reason` gives its last line and `.log` holds the rest. Serve it yourself to see the error |
 | 3 | A refusal’s code | The target cannot be presented: tell the user `.reason`, which names the fix |
-| 4 | `not_macos`, `app_not_found`, `app_not_installed`, `app_not_marked`, `app_cannot_select_folder`, `browser_off` | Nothing was sent: under `--open-in app`, or the user’s `open_in: app`, no app takes the target; with `browser_off`, a browser would, and the user’s `present_browser: false` turns that off. Serve it yourself, inside the sandbox, and pass `.reason` on when the user expected the app |
+| 4 | `not_macos`, `app_not_found`, `app_not_installed`, `app_not_marked`, `app_too_old`, `app_cannot_select_folder`, `browser_off` | Nothing was sent: under `--open-in app`, or the user’s `open_in: app`, no app takes the target; with `browser_off`, a browser would, and the user’s `present_browser: false` turns that off. Serve it yourself, inside the sandbox, and pass `.reason` on when the user expected the app |
 | 5 | `lookup_failed`, `open_failed` | LaunchServices could not be asked or did not take the target, which in an agent’s shell is most often its sandbox: see [When a Sandbox Blocks It](#when-a-sandbox-blocks-it) |
 | 2 | None: a usage error | Standard error names what `metab` could not read. Only `No such command 'open'` means the build predates the subcommand CLI, and then you serve instead; `No such option: --open-in` means it predates the browser, so serve for a browser; anything else is a mistake in the command, such as a target that begins with `-`, so fix it |
 | 1 | None: an `Error:` line | Standard error says why, such as an `open_in` setting that is not `auto`, `app`, or `browser`: fix what it names, or serve instead |
@@ -161,7 +161,7 @@ its code included, such as one `uv tool install` made, which keeps the command i
 `metab` in a folder you can write: a source checkout’s `.venv/bin/metab` runs the
 checkout’s own code, so in a checkout you work in, a rule naming it runs code you can
 change, unsandboxed.
-For a source build, the rule, and the app’s Settings > Setup > Choose metab…, name a
+For a source build, the rule, and the app’s Settings > CLI Setup > Choose metab…, name a
 separate checkout you never work in.
 Otherwise, rerun with `--open-in app` and the user’s approval each time, or serve the
 page.

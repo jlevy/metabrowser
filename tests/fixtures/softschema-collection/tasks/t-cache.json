@@ -1,0 +1,16 @@
+{
+  "softschema": {
+    "contract": "fixture.sample:Task/v1",
+    "schema": "../_schemas/task.schema.json",
+    "envelope": "task"
+  },
+  "task": {
+    "task_id": "task-ui",
+    "title": "Audit reference hover cards",
+    "priority": "medium",
+    "owner_id": "ent-grace",
+    "related_ids": ["ent-ada", "ent-helen"],
+    "tags": ["ui", "docs"],
+    "estimate_hours": 3
+  }
+}

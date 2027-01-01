@@ -94,7 +94,7 @@ const READ = `(() => {
     paneLeft: paneBox.left,
     contentRight: paneBox.left + pane.clientWidth,
     frameRight: document.querySelector(".preview-frame").getBoundingClientRect().right,
-    padding: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--content-padding-x")),
+    padding: parseFloat(getComputedStyle(pane).getPropertyValue("--content-padding-x")),
     frameLeft: document.querySelector(".preview-frame").getBoundingClientRect().left,
     chevron: box(document.getElementById("nav-collapse-toggle")),
     column,
@@ -243,13 +243,15 @@ const ROOT_GUTTER = `(() => {
   return null;
 })()`;
 
-/** The chevron centered in the gutter, whatever the gutter's step. */
+/** The chevron sits in the gutter, centered at narrow/medium widths and anchored beside the divider at wide widths. */
 function checkChevron(label, page) {
+  const buttonWidth = page.chevron.right - page.chevron.left;
+  const expectedLeft = Math.min(Math.max(0, (page.padding - buttonWidth) / 2), 12);
   const center = (page.chevron.left + page.chevron.right) / 2 - page.frameLeft;
   check(
-    `${label}: the chevron is centered in the gutter`,
-    near(center, page.padding / 2),
-    `${center}`,
+    `${label}: the chevron sits at its gutter anchor`,
+    near(center, expectedLeft + buttonWidth / 2),
+    `${center} vs ${expectedLeft + buttonWidth / 2} (padding=${page.padding})`,
   );
 }
 
@@ -396,8 +398,8 @@ try {
       phase(`hide ${label}`);
       check(`${label}: the pane is hidden`, hiding.page.collapsed);
       check(
-        `${label}: hiding the pane leaves the gutter`,
-        hiding.page.padding === shown.padding,
+        `${label}: hiding the pane widens or preserves the pane-responsive gutter`,
+        hiding.page.padding >= shown.padding - TOLERANCE_PX,
         `${shown.padding} then ${hiding.page.padding}`,
       );
       checkChevron(`${label} hidden`, hiding.page);
@@ -467,13 +469,22 @@ try {
   checkChevron("narrow hidden", narrow);
   const rootGutter = await chrome.evaluate(ROOT_GUTTER);
   check(
-    "narrow: the gutter is the stylesheet's root gutter",
-    rootGutter !== null && narrow.padding === rootGutter,
-    `${narrow.padding} against ${rootGutter}`,
+    "narrow: the stylesheet keeps a root fallback gutter",
+    rootGutter !== null && rootGutter > 0,
+    `${rootGutter}`,
   );
-  const steps = [narrow.padding, ...WIDE.map((width) => gutters.get(width))];
+  // A truly narrow pane (<= 667 px) drops below the 24 px baseline to the narrow floor.
+  await resize(640);
+  await chrome.waitFor(SETTLED, STEP_MS).catch(() => {});
+  const tight = await chrome.evaluate(READ);
   check(
-    "each wider window has a wider gutter",
+    "tight pane: the gutter tightens below the root baseline",
+    rootGutter !== null && tight.padding < rootGutter,
+    `${tight.padding} against ${rootGutter}`,
+  );
+  const steps = [tight.padding, narrow.padding, ...WIDE.map((width) => gutters.get(width))];
+  check(
+    "each wider pane has a wider gutter",
     steps.every((gutter, index) => index === 0 || gutter > steps[index - 1]),
     JSON.stringify(steps),
   );

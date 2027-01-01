@@ -18,9 +18,9 @@ both sides:
   the declared argument list, and a block holds exactly the declared keys and lines,
   with text the app only shows recorded as present and not word for word. Every value
   of ``metab``'s that the app copies is a line of the copies golden.
-- **The changelog.** A branch that changes what is declared, a golden, or a copied value
-  names the change in a changelog fragment, and no patch release's section holds one
-  that is not a fix.
+- **Release versioning.** ``check-release`` compares the declared surface and golden
+  directly against the previous ``v*`` tag and refuses a patch release when the
+  declared surface or any copied constant changed.
 
 Whether the app's code builds the declared argument lists and reads the recorded answers
 is not this check's: ``AppContractTests.swift`` runs the app's own builders and readers
@@ -43,7 +43,8 @@ aspect in the parity registry:
 - anything the app comes to rely on in a page except through its own script, which is
   listed under ``[files.script]``.
 
-    python -m devtools.check_app_contract check --against origin/main
+    python -m devtools.check_app_contract check
+    python -m devtools.check_app_contract check-release --version 0.19.0
     python -m devtools.check_app_contract report
     python -m devtools.check_app_contract accepts /path/to/metab
 
@@ -56,20 +57,32 @@ import argparse
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import tempfile
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, cast
 
-from devtools import app_contract, changelog, check_ci, swift_text
-from devtools.app_contract import Block, Contract, ContractError, Surface
+from devtools import app_contract, check_ci, swift_text
+from devtools.app_contract import (
+    Block,
+    Contract,
+    ContractDelta,
+    ContractError,
+    Surface,
+    contract_delta,
+    declared_surface,
+    previous_release_tag,
+    version_problems,
+)
 
 REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 APP: Final = "apps/macos"
-DECLARATION: Final = f"{APP}/metab-contract.toml"
+DECLARATION: Final = app_contract.DECLARATION_REL
 GOLDEN_DIR: Final = "tests/golden"
-GOLDEN: Final = f"{GOLDEN_DIR}/{app_contract.GOLDEN_NAME}"
-COPIES: Final = f"{GOLDEN_DIR}/{app_contract.COPIES_NAME}"
+GOLDEN: Final = app_contract.GOLDEN_REL
+COPIES: Final = app_contract.COPIES_REL
 # What `metab` answers and defines: a change to either is a change to the contract.
 GOLDENS: Final = (GOLDEN, COPIES)
 # The workflow that runs the app's tests, on a change to a path its filters name.
@@ -81,12 +94,6 @@ SPAWN_FILE: Final = "Sources/ShellCore/Supervision/ServerProcess.swift"
 # Where `MetabRequirement.requiredFlags`, the flags setup probes a `metab` with, is set.
 REQUIREMENT_FILE: Final = "Sources/ShellCore/Setup/MetabVersion.swift"
 PROBE_ID: Final = "version-probe"
-
-# A changelog entry that names a change to the contract, and one that names a fix: metab
-# answered the same surface wrongly. The first ships in a minor or major release; the
-# second may ship in a patch (docs/dev-publishing.md, "Choosing a Version").
-CHANGE_MARK: Final = "- **App contract:**"
-FIX_MARK: Final = "- **App contract fix:**"
 
 _FLAG: Final = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
 # A variable of metab's, or of the interpreter that runs it.
@@ -126,8 +133,6 @@ _REQUIRED_PROBE_ARGUMENTS: Final = re.compile(
     r"static\s+let\s+requiredProbeArguments\s*=\s*\[([^\]]*)\]"
 )
 _ROUTE_BLOCK: Final = re.compile(r"status: \d+\n\{")
-_RELEASE_HEADING: Final = re.compile(r"^## (\d+)\.(\d+)\.(\d+)\b.*$", re.MULTILINE)
-_SECTION_END: Final = re.compile(r"^#{1,2} ", re.MULTILINE)
 # A short `metab` command that starts no server answers in under a second.
 ACCEPTS_TIMEOUT_SECONDS: Final = 60
 # What each placeholder is filled with when a `metab` is asked whether it takes a
@@ -810,180 +815,20 @@ def workflow_problems(root: Path) -> list[str]:
     return problems
 
 
-# ── The changelog ───────────────────────────────────────────────────
-
-
-def release_problems(changelog_text: str) -> list[str]:
-    """Patch releases whose changelog section names a change to the contract.
-
-    A patch release changes nothing the app reads unless it is a fix, so its section may
-    hold an entry marked as a fix and none marked as a change.
-    """
-
-    problems: list[str] = []
-    for heading in _RELEASE_HEADING.finditer(changelog_text):
-        if int(heading[3]) == 0:
-            continue
-        rest = changelog_text[heading.end() :]
-        end = _SECTION_END.search(rest)
-        section = rest[: end.start()] if end else rest
-        marked = [line for line in section.splitlines() if line.startswith(CHANGE_MARK)]
-        if marked:
-            version = f"{heading[1]}.{heading[2]}.{heading[3]}"
-            problems.append(
-                f"CHANGELOG.md: {version} is a patch release, and its section holds "
-                f"{len(marked)} `{CHANGE_MARK}` "
-                f"{'entry' if len(marked) == 1 else 'entries'}. A change to what the macOS "
-                f"app reads ships in a minor or major release: release this as "
-                f"{heading[1]}.{int(heading[2]) + 1}.0, or mark an entry `{FIX_MARK}` if it "
-                "is a bug fix"
-            )
-    return problems
-
-
-def _git(root: Path, *args: str) -> str:
-    return changelog._git(root, *args)  # pyright: ignore[reportPrivateUsage]
-
-
-def _at(root: Path, revision: str, path: str) -> str | None:
-    """*path* as *revision* has it, or None when it does not."""
-
-    try:
-        return _git(root, "show", f"{revision}:{path}")
-    except changelog.ChangelogError:
-        return None
-
-
-def declared_surface(text: str | None, copies: str | None) -> object:
-    """What a declaration's *text* says the app depends on, with what the copies golden
-    *copies* records for each definition it names; None for no declaration or one that
-    does not parse.
-
-    It is what the app sends and reads, and each behavior, copied value, and thing
-    ``metab`` reads of the app, by what ``metab`` defines for it. Two declarations with
-    the same surface differ only in what a release need not name:
-
-    - the order entries are written in, and the order of keys, values, and lines in one;
-    - a note, the test that pins an entry, or which Swift file holds a reader;
-    - the label of a copy, which is the app's name for it, and where in ``metab`` a
-      definition lives: a constant that moves to another module, or is renamed, with the
-      same value is the same contract.
-
-    What a pin file must contain is part of it: that is the text of the page or the
-    transcript that the app depends on.
-    """
-
-    if text is None:
-        return None
-    try:
-        contract = app_contract.parse(text)
-    except ContractError:
-        return None
-    defined = app_contract.read_copies(copies or "")
-
-    def pinned(item: app_contract.Pinned) -> tuple[object, ...]:
-        # A copy is known by its values alone; any other entry by its id too.
-        values = tuple(sorted(defined.get(name, "") for name in item.values))
-        return (item.kind, "" if item.kind == "copy" else item.id, values, item.holds)
-
-    return (
-        frozenset(
-            (
-                surface.id,
-                surface.argv,
-                frozenset(surface.json),
-                frozenset((key, frozenset(values)) for key, values in surface.values.items()),
-                frozenset(surface.stdout),
-                frozenset(surface.stderr),
-                surface.shown,
-                surface.app_runs,
-                frozenset(surface.shown_keys),
-                frozenset(surface.opaque),
-            )
-            for surface in contract.surfaces
-        ),
-        frozenset((line.id, line.pattern.pattern) for line in contract.lines),
-        frozenset(variable.name for variable in contract.variables),
-        tuple(sorted(map(pinned, contract.pinned), key=repr)),
-    )
-
-
-def _branch_marks(root: Path, base: str) -> set[str]:
-    """The marks among the entries of the fragments this branch added or edited."""
-
-    marks: set[str] = set()
-    directory = root / changelog.FRAGMENTS
-    names = sorted(path.name for path in directory.glob("*.md")) if directory.is_dir() else []
-    for name in names:
-        relative = f"{changelog.FRAGMENTS}/{name}"
-        text = _read(root, relative)
-        if not changelog.is_fragment(relative) or text is None or text == _at(root, base, relative):
-            continue
-        try:
-            entries = changelog.parse_fragment(name, text).entries
-        except changelog.ChangelogError:
-            continue  # `changelog check` reports a fragment it cannot read
-        marks |= {
-            mark for mark in (CHANGE_MARK, FIX_MARK) for entry in entries if entry.startswith(mark)
-        }
-    return marks
-
-
-def change_problems(root: Path, against: str) -> list[str]:
-    """A branch that changes the contract and does not say so in a changelog fragment.
-
-    Something changed when it differs from the merge base of *against* and ``HEAD``, and
-    from *against* itself, which a merge of it in progress brings. A change to the
-    declared surface (:func:`declared_surface`), a copied value among it, is a change to
-    the contract, and a fragment the branch adds or edits must name it with
-    :data:`CHANGE_MARK`. A change to the golden alone is ``metab`` answering the same
-    surface differently, which is either that or a bug fix, so either mark names it.
-    """
-
-    try:
-        base = _git(root, "merge-base", against, "HEAD").strip()
-    except changelog.ChangelogError as error:
-        return [f"{error}\nThe app contract check compares with the merge base of {against}."]
-
-    def differs(now: Callable[[Callable[[str], str | None]], object]) -> bool:
-        here = now(lambda path: _read(root, path))
-        return here != now(lambda path: _at(root, base, path)) and here != now(
-            lambda path: _at(root, against, path)
-        )
-
-    surface = differs(lambda read: declared_surface(read(DECLARATION), read(COPIES)))
-    golden = differs(lambda read: read(GOLDEN))
-    marks = _branch_marks(root, base)
-    if not (surface or golden) or CHANGE_MARK in marks or (FIX_MARK in marks and not surface):
-        return []
-    where = f"since the merge base with {against} ({base[:12]})"
-    remedy = (
-        f"Name it in a changelog fragment, {changelog.FRAGMENTS}/<bead>.md, with an entry "
-        f"that starts `{CHANGE_MARK}`, which ships in a minor or major release of metab"
-    )
-    after = (
-        "Change the app in the same commit, and raise MetabRequirement.minimumRelease if the "
-        "app now needs the newer metab (docs/project/architecture/arch-app-contract.md)."
-    )
-    if surface:
-        fix = f" An entry marked `{FIX_MARK}` does not name it: a fix keeps what the app reads."
-        return [
-            f"{DECLARATION} declares a different surface {where}, or {COPIES} a different "
-            "value for one the app copies, so this branch changes what the macOS app "
-            f"depends on in metab. {remedy}."
-            f"{fix if FIX_MARK in marks else ''} {after}"
-        ]
-    return [
-        f"{GOLDEN} changed {where}, so metab answers the macOS app differently in something "
-        f"the app reads. {remedy}, or `{FIX_MARK}` when the old answer was a bug, which may "
-        f"ship in a patch. {after}"
-    ]
-
-
 # ── The whole check ─────────────────────────────────────────────────
 
+# Re-export stdlib release-version helpers from devtools.app_contract for callers/tests.
+__all__ = [
+    "ContractDelta",
+    "check",
+    "contract_delta",
+    "declared_surface",
+    "previous_release_tag",
+    "version_problems",
+]
 
-def check(root: Path = REPO_ROOT, against: str | None = None) -> list[str]:
+
+def check(root: Path = REPO_ROOT) -> list[str]:
     """Every problem with the contract under *root*."""
 
     try:
@@ -994,11 +839,6 @@ def check(root: Path = REPO_ROOT, against: str | None = None) -> list[str]:
     problems += golden_problems(contract, root)
     problems += copies_problems(contract, root)
     problems += workflow_problems(root)
-    text = _read(root, changelog.CHANGELOG)
-    if text is not None:
-        problems += release_problems(text)
-    if against is not None:
-        problems += change_problems(root, against)
     return problems
 
 
@@ -1071,7 +911,74 @@ def _subcommand_path(argv: tuple[str, ...]) -> str:
     return " ".join(words)
 
 
-def accepts(contract: Contract, executable: str) -> list[str]:
+@dataclass(frozen=True, slots=True)
+class RuntimeFloor:
+    minimum: str
+    released: bool
+
+
+def runtime_floor(source: str) -> RuntimeFloor:
+    """Read the two declarations that control the app's setup and upgrade paths."""
+    code = swift_text.code(source)
+    versions = re.findall(
+        r"^ *public static let minimumRelease = \[([0-9]+), ([0-9]+), ([0-9]+)\] *$", code, re.M
+    )
+    released = re.findall(r"^ *public static let isReleased = (true|false) *$", code, re.M)
+    if len(versions) != 1 or len(released) != 1:
+        raise ContractError(
+            f"cannot read MetabRequirement.minimumRelease and isReleased in {REQUIREMENT_FILE}"
+        )
+    return RuntimeFloor(".".join(versions[0]), released[0] == "true")
+
+
+def _published_metab(root: Path, directory: Path, version: str) -> str:
+    """Install the exact PyPI wheel in isolation, retaining the dependency cool-off."""
+    uv = ["uv", "--config-file", str(root / "uv.toml")]
+    subprocess.run([*uv, "venv", "--python", sys.executable, str(directory)], check=True)
+    bound = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    subprocess.run(
+        [
+            *uv,
+            "pip",
+            "install",
+            "--python",
+            str(directory / "bin/python"),
+            "--only-binary",
+            "metabrowser",
+            "--refresh-package",
+            "metabrowser",
+            "--exclude-newer-package",
+            f"metabrowser={bound}",
+            f"metabrowser=={version}",
+        ],
+        check=True,
+    )
+    return str(directory / "bin/metab")
+
+
+def qualify(
+    contract: Contract, root: Path, development: str, *, require_published: bool
+) -> list[str]:
+    """Exercise every command on the checkout and on the app's declared PyPI minimum."""
+    source = (root / APP / REQUIREMENT_FILE).read_text(encoding="utf-8")
+    floor = runtime_floor(source)
+    print(f"Checking the development CLI against minimum metab {floor.minimum}.")
+    problems = accepts(contract, development, minimum=floor.minimum)
+    if not floor.released and not require_published:
+        print(
+            f"Pending minimum metab {floor.minimum}. PyPI qualification is required before app release."
+        )
+        return problems
+    print(f"Checking published metab {floor.minimum}.")
+    with tempfile.TemporaryDirectory(prefix="app-contract-") as tmp:
+        published = _published_metab(root, Path(tmp) / "runtime", floor.minimum)
+        problems.extend(accepts(contract, published, minimum=floor.minimum, exact=True))
+    return problems
+
+
+def accepts(
+    contract: Contract, executable: str, *, minimum: str | None = None, exact: bool = False
+) -> list[str]:
     """The commands *executable* does not take, each with what it said.
 
     ``--version`` and ``--help`` are eager callbacks that run after Click validates the
@@ -1096,9 +1003,22 @@ def accepts(contract: Contract, executable: str) -> list[str]:
             refused.append(f"{surface.id}: could not run `{executable}`: {error}")
             continue
         if "--version" in argv:
-            ok = result.returncode == 0 and bool(
-                re.search(r"^metab \S", result.stdout, re.MULTILINE)
-            )
+            version = re.search(r"^metab (\S+)", result.stdout, re.MULTILINE)
+            ok = result.returncode == 0 and version is not None
+            if version and minimum:
+                reported = version[1]
+                release = re.fullmatch(
+                    r"([0-9]+\.[0-9]+\.[0-9]+)(?:\.dev[0-9]+(?:\+[a-z0-9.]+)?)?", reported
+                )
+                if (
+                    not release
+                    or (exact and reported != minimum)
+                    or tuple(map(int, release[1].split("."))) < tuple(map(int, minimum.split(".")))
+                ):
+                    refused.append(
+                        f"{executable} reports {reported}, expected {'exactly' if exact else 'at least'} {minimum}"
+                    )
+                    continue
         else:
             cmd_path = _subcommand_path(surface.argv)
             prefix = f"metab {cmd_path}" if cmd_path else "metab"
@@ -1122,7 +1042,7 @@ def accepts(contract: Contract, executable: str) -> list[str]:
 def referenced_files(contract: Contract) -> list[str]:
     """Every file the check reads besides the app's sources, by path from the root."""
 
-    files = {DECLARATION, *GOLDENS, APP_WORKFLOW, changelog.CHANGELOG, f"{APP}/{LIVE_TESTS}"}
+    files = {DECLARATION, *GOLDENS, APP_WORKFLOW, f"{APP}/{LIVE_TESTS}"}
     goldens: Iterable[str] = [
         *(surface.values_in for surface in contract.surfaces),
         *(line.golden for line in contract.lines),
@@ -1145,27 +1065,88 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
         description="Check the macOS app's contract with metab (apps/macos/metab-contract.toml).",
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    check_parser = commands.add_parser("check", help="compare the contract with both sides")
-    check_parser.add_argument(
-        "--against",
+    commands.add_parser("check", help="compare the contract with both sides")
+    release_parser = commands.add_parser(
+        "check-release",
+        help="validate a candidate release version against contract changes since the prior v* tag",
+    )
+    release_parser.add_argument(
+        "--version",
+        required=True,
+        help="candidate semantic version (X.Y.Z)",
+    )
+    release_parser.add_argument(
+        "--since",
+        metavar="TAG",
+        help="explicit baseline tag or commit (defaults to the previous v* tag)",
+    )
+    release_parser.add_argument(
+        "--head",
         metavar="REF",
-        help="also fail when the contract changed since the merge base with REF and no "
-        "changelog fragment names the change",
+        help="candidate git revision to inspect (defaults to working tree)",
+    )
+    release_parser.add_argument(
+        "--allow-contract-fix",
+        action="store_true",
+        help="permit a golden-only change on a patch release after confirming it is a bug fix",
     )
     commands.add_parser("report", help="print the inventory")
     accepts_parser = commands.add_parser(
         "accepts", help="ask a metab executable whether it takes every command the app runs"
     )
     accepts_parser.add_argument("metab", help="the path of a metab executable")
+    qualify_parser = commands.add_parser(
+        "qualify", help="test development and minimum metab commands"
+    )
+    qualify_parser.add_argument("metab", help="the development metab executable")
+    qualify_parser.add_argument(
+        "--require-published",
+        action="store_true",
+        help="also require a pending minimum on PyPI before marking it released",
+    )
     args = parser.parse_args(argv)
 
     if args.command == "check":
-        problems = check(root, args.against)
+        problems = check(root)
         if problems:
             print("App contract check failed:")
             print("\n".join(f"- {problem}" for problem in problems))
             return 1
         print("App contract check passed.")
+        return 0
+    if args.command == "check-release":
+        try:
+            delta, problems = app_contract.evaluate_release(
+                root,
+                args.version,
+                since=args.since,
+                head=args.head,
+                allow_contract_fix=args.allow_contract_fix,
+            )
+        except ContractError as error:
+            print(error, file=sys.stderr)
+            return 1
+        if problems:
+            print("App contract release check failed:")
+            print("\n".join(f"- {problem}" for problem in problems))
+            return 1
+        if delta is None:
+            print(f"App contract release check passed for {args.version} (no prior v* tag).")
+        elif delta.surface_changed:
+            print(
+                f"App contract release check passed for {args.version} "
+                f"(declared surface changed since {delta.since_tag}; minor/major release)."
+            )
+        elif delta.golden_changed:
+            print(
+                f"App contract release check passed for {args.version} "
+                f"(golden changed since {delta.since_tag}; declared surface unchanged)."
+            )
+        else:
+            print(
+                f"App contract release check passed for {args.version} "
+                f"(no contract changes since {delta.since_tag})."
+            )
         return 0
     try:
         contract = app_contract.load(root / DECLARATION)
@@ -1175,7 +1156,14 @@ def main(argv: Sequence[str] | None = None, root: Path = REPO_ROOT) -> int:
     if args.command == "report":
         print(report(contract, app_sources(root)), end="")
         return 0
-    refused = accepts(contract, args.metab)
+    if args.command == "qualify":
+        try:
+            refused = qualify(contract, root, args.metab, require_published=args.require_published)
+        except (ContractError, OSError, subprocess.CalledProcessError) as error:
+            print(f"App runtime qualification failed: {error}", file=sys.stderr)
+            return 1
+    else:
+        refused = accepts(contract, args.metab)
     if refused:
         print(f"{args.metab} does not take every command the macOS app runs:")
         print("\n".join(f"- {line}" for line in refused))

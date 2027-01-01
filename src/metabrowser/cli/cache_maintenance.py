@@ -40,6 +40,11 @@ from metabrowser.cache.maintenance_tree import (
     pinned_cache,
     require_atomic_rename,
 )
+from metabrowser.cache.mount_locality import (
+    CacheFilesystemReport,
+    FilesystemClassification,
+    inspect_cache_filesystem,
+)
 from metabrowser.cache.paths import (
     FONTS,
     LAYOUT_RECORD,
@@ -68,6 +73,7 @@ from metabrowser.cache.store_rename import (
     is_legacy_store_key,
 )
 from metabrowser.cache.wire import RecordProblem
+from metabrowser.fonts.cache import BLOBS_DIRNAME, font_store_lock
 from metabrowser.home import (
     CACHEDIR_TAG_CONTENT,
     CACHEDIR_TAG_PATH,
@@ -85,6 +91,8 @@ _AREAS: Final = (SOURCES, REPOSITORY_STORES, LEGACY_REPOSITORY_STORES, STAGING, 
 _TOP_LEVEL: Final = frozenset(
     (*_AREAS, LAYOUT_RECORD, CACHEDIR_TAG_PATH, "locks", CLEANUP, FINDER_METADATA)
 )
+_FONT_BLOBS: Final = (FONTS, BLOBS_DIRNAME)
+_FONT_BLOB_NAME: Final = re.compile(r"[0-9a-f]{64}\.woff2")
 _SOURCE: Final = "source"
 _STORE: Final = "store"
 _SOFTSCHEMA_DATABASE: Final = re.compile(r"[0-9a-f]{64}\.sqlite")
@@ -96,6 +104,7 @@ _SQLITE_HEADER: Final = b"SQLite format 3\x00"
 _SQLITE_SCHEMA_LIMIT: Final = 65_536
 _REFUSALS = (UnsafeCacheTreeError, PrivateStorageError, ListingLimitError, OSError)
 _CONSEQUENCES: Final = {
+    FONTS: "Downloaded fonts will need to be pulled again. Editable definitions are kept.",
     _SOURCE: "Removing a source loses its cached repository and pull-request metadata.",
     _STORE: (
         "Removing a store leaves its aliases dangling and can permanently lose offline "
@@ -152,11 +161,23 @@ class PendingResult(SizeResult):
     entries: list[TargetResult]
 
 
+class FilesystemResult(TypedDict):
+    resolved_path: str
+    mount_point: str | None
+    fs_type: str | None
+    sqlite_wal_safe: bool
+    classification: FilesystemClassification
+    reason: str
+    remedy: str | None
+    relocated_from: str | None
+
+
 class CacheResult(TypedDict):
     cache_root: str
     layout: str | None
     admission: str
     status: Status
+    filesystem: FilesystemResult
     entries: list[EntryResult]
     total: SizeResult
     matching: SizeResult
@@ -201,7 +222,7 @@ class _Target:
     def opaque_at(self) -> int | None:
         if self.original[0] == PLUGINS:
             return len(self.path) + 1
-        if self.original[0] == FONTS:
+        if self.original == (FONTS,):
             return len(self.path)
         return None
 
@@ -570,6 +591,8 @@ def _pending_target(name: str) -> _Target | None:
         return _Target((SOURCES, key), _SOURCE, key, pending=pending)
     if dot and reserved and kind == _STORE and is_store_key(key):
         return _Target((REPOSITORY_STORES, key), _STORE, key, pending=pending)
+    if dot and reserved and (kind, key) == _FONT_BLOBS:
+        return _Target(_FONT_BLOBS, FONTS, BLOBS_DIRNAME, pending=pending)
     if dot and reserved and kind == "area" and key in _AREAS and separator:
         return _Target((key,), key, key, pending=pending)
     return None
@@ -898,6 +921,12 @@ def _inventory(tree: CacheTree, root: _Root) -> _Inventory:
         if area in root.names:
             inventory.areas[area] = scan.measure(tree, _Target((area,), area, area))
     inventory.pending, inventory.pending_complete = _pending(tree, scan)
+    for item in inventory.pending:
+        if item.original == (FONTS,):
+            # Older cleaners detached editable files along with the binaries.
+            scan.diagnostics.append(
+                f"Kept {'/'.join(item.path)}. Check its installed directory for fontset edits."
+            )
     return inventory
 
 
@@ -937,8 +966,27 @@ def _area_size(inventory: _Inventory, area: str) -> SizeResult:
     return _size(_sum([target]) if target else Bytes())
 
 
+def _filesystem_result(home: Path, filesystem: CacheFilesystemReport | None) -> FilesystemResult:
+    report = filesystem if filesystem is not None else inspect_cache_filesystem(home)
+    return {
+        "resolved_path": str(report.resolved_path),
+        "mount_point": report.mount_point,
+        "fs_type": report.fs_type,
+        "sqlite_wal_safe": report.sqlite_wal_safe,
+        "classification": report.classification,
+        "reason": report.reason,
+        "remedy": report.remedy,
+        "relocated_from": str(report.relocated_from) if report.relocated_from is not None else None,
+    }
+
+
 def _result(
-    home: Path, inventory: _Inventory, rows: Sequence[_Candidate], status: Status
+    home: Path,
+    inventory: _Inventory,
+    rows: Sequence[_Candidate],
+    status: Status,
+    *,
+    filesystem: CacheFilesystemReport | None = None,
 ) -> CacheResult:
     root = inventory.root
     totals_known = (
@@ -954,6 +1002,7 @@ def _result(
         "cache_root": str(home),
         "layout": root.layout.format if root.layout else None,
         "admission": root.admission,
+        "filesystem": _filesystem_result(home, filesystem),
         "entries": [item.row for item in rows],
         "total": _size(total),
         "matching": _size(_sum([item.target for item in rows])),
@@ -976,7 +1025,11 @@ def _empty() -> _Inventory:
 
 
 def cache_inventory(
-    home: Path, *, cutoff: str | None = None, min_size: int | None = None
+    home: Path,
+    *,
+    cutoff: str | None = None,
+    min_size: int | None = None,
+    filesystem: CacheFilesystemReport | None = None,
 ) -> CacheResult:
     """Inventory a cache without opening it for use or creating files."""
 
@@ -990,7 +1043,7 @@ def cache_inventory(
                 raise
             inventory = _empty()
         rows, _ = _selected_rows(inventory, cutoff, min_size)
-        return _result(resolved, inventory, rows, "listed")
+        return _result(resolved, inventory, rows, "listed", filesystem=filesystem)
     except (StorageDirectoryError, *_REFUSALS) as error:
         raise CacheMaintenanceError(str(error)) from error
 
@@ -1019,24 +1072,27 @@ class _Plan:
 
 def _plan(tree: CacheTree | None, inventory: _Inventory, request: _Request) -> _Plan:
     rows = inventory.candidates
-    if request.fonts_only:
-        selected: list[_Target] = [item for item in inventory.pending if item.original == (FONTS,)]
-        fonts_target = inventory.areas.get(FONTS)
-        if (
-            fonts_target is not None
-            and tree is not None
-            and (fonts_target.measure is None or tree.names((FONTS,), absent_ok=False))
-        ):
-            selected.append(fonts_target)
-        return _Plan([], selected, [], [])
-    if request.whole:
-        selected = [*inventory.pending]
+    if request.fonts_only or request.whole:
+        selected = [
+            item
+            for item in inventory.pending
+            if item.original == _FONT_BLOBS or (request.whole and item.original[0] != FONTS)
+        ]
         if tree is not None:
             for area, target in inventory.areas.items():
-                if target.measure is None or tree.names((area,), absent_ok=False):
+                if area == FONTS:
+                    # The manifest records which installed copies can upgrade.
+                    # Retain that provenance, all edits, and the live lock files.
+                    if target.measure is None or tree.names(_FONT_BLOBS):
+                        selected.append(
+                            inventory.scan.measure(tree, _Target(_FONT_BLOBS, FONTS, BLOBS_DIRNAME))
+                        )
+                elif request.whole and (
+                    target.measure is None or tree.names((area,), absent_ok=False)
+                ):
                     selected.append(target)
         selected.sort(key=lambda item: (_AREAS.index(item.original[0]), item.path))
-        return _Plan(rows, selected, [], [])
+        return _Plan(rows if request.whole else [], selected, [], [])
     if request.threshold:
         rows, excluded = _selected_rows(inventory, request.cutoff, request.min_size)
         return _Plan(rows, [item.target for item in rows], [], excluded)
@@ -1067,18 +1123,24 @@ def _plan(tree: CacheTree | None, inventory: _Inventory, request: _Request) -> _
 
 
 def _cleanup_result(
-    home: Path, inventory: _Inventory, plan: _Plan, status: Status
+    home: Path,
+    inventory: _Inventory,
+    plan: _Plan,
+    status: Status,
+    *,
+    filesystem: CacheFilesystemReport | None = None,
 ) -> CleanupResult:
     kinds = {item.kind for item in plan.selected}
     consequences = [
         message
         for kind, message in _CONSEQUENCES.items()
         if kind in kinds
-        or (SOURCES if kind == _SOURCE else REPOSITORY_STORES) in kinds
+        or (kind == _SOURCE and SOURCES in kinds)
+        or (kind == _STORE and REPOSITORY_STORES in kinds)
         or (kind == _STORE and LEGACY_REPOSITORY_STORES in kinds)
     ]
     return {
-        **_result(home, inventory, plan.rows, status),
+        **_result(home, inventory, plan.rows, status, filesystem=filesystem),
         "selected": [item.result() for item in plan.selected],
         "removed": [],
         "remaining": [item.result() for item in plan.keep_published],
@@ -1116,6 +1178,10 @@ def _validate_plan(tree: CacheTree, inventory: _Inventory, request: _Request, pl
                 f"Cannot verify cache payload {'/'.join(target.path)!r}.{reason}"
             )
         tree.confirm_payload(target.path, target.measure.identity)
+        if target.original == _FONT_BLOBS:
+            for name in tree.names(target.path, absent_ok=False):
+                if not _FONT_BLOB_NAME.fullmatch(name) or tree.is_directory((*target.path, name)):
+                    raise CacheMaintenanceError(f"Cannot clean unrecognized font payload {name!r}.")
 
     if CLEANUP in inventory.root.names:
         tree.confirm_directory((CLEANUP,))
@@ -1156,9 +1222,15 @@ def _recheck_home(tree: CacheTree, resolved: Path) -> None:
 
 
 def _apply(
-    tree: CacheTree, resolved: Path, inventory: _Inventory, request: _Request, plan: _Plan
+    tree: CacheTree,
+    resolved: Path,
+    inventory: _Inventory,
+    request: _Request,
+    plan: _Plan,
+    *,
+    filesystem: CacheFilesystemReport | None = None,
 ) -> CleanupResult:
-    result = _cleanup_result(resolved, inventory, plan, "applied")
+    result = _cleanup_result(resolved, inventory, plan, "applied", filesystem=filesystem)
     admission = inventory.root.admission == "legacy" and request.admit_legacy
     _validate_plan(tree, inventory, request, plan)
     if not plan.selected and not admission:
@@ -1181,7 +1253,12 @@ def _apply(
             active = _Target(
                 target.original, target.kind, target.key, target.measure, pending, target.links
             )
-            tree.detach(target.original, pending, target.measure.identity)
+            if target.original == _FONT_BLOBS:
+                # Serialize the rename with publication, never the network fetch.
+                with font_store_lock(tree.home):
+                    tree.detach(target.original, pending, target.measure.identity)
+            else:
+                tree.detach(target.original, pending, target.measure.identity)
             remaining[index] = active
             active = None
         if admission:
@@ -1233,13 +1310,18 @@ def _apply(
 
 
 def _run_cleanup(
-    tree: CacheTree, resolved: Path, request: _Request, *, apply: bool
+    tree: CacheTree,
+    resolved: Path,
+    request: _Request,
+    *,
+    apply: bool,
+    filesystem: CacheFilesystemReport | None = None,
 ) -> CleanupResult:
     root = _root(tree)
     if not apply:
         inventory = _inventory(tree, root)
         plan = _plan(tree, inventory, request)
-        result = _cleanup_result(resolved, inventory, plan, "preview")
+        result = _cleanup_result(resolved, inventory, plan, "preview", filesystem=filesystem)
         if root.blocked:
             result["error"] = root.blocked
         else:
@@ -1252,7 +1334,9 @@ def _run_cleanup(
         raise CacheMaintenanceError(root.blocked)
     if root.admission == "empty":
         inventory = _empty()
-        return _cleanup_result(resolved, inventory, _plan(None, inventory, request), "applied")
+        return _cleanup_result(
+            resolved, inventory, _plan(None, inventory, request), "applied", filesystem=filesystem
+        )
     if root.admission == "legacy" and not request.admit_legacy and not request.fonts_only:
         raise CacheMaintenanceError(
             "Close older Metabrowser sessions and reopen a cached source with this release, "
@@ -1276,7 +1360,7 @@ def _run_cleanup(
             )
         inventory = _inventory(tree, locked_root)
         plan = _plan(tree, inventory, request)
-        return _apply(tree, resolved, inventory, request, plan)
+        return _apply(tree, resolved, inventory, request, plan, filesystem=filesystem)
 
 
 def cache_cleanup(
@@ -1290,6 +1374,7 @@ def cache_cleanup(
     fonts_only: bool = False,
     apply: bool = False,
     admit_legacy: bool = False,
+    filesystem: CacheFilesystemReport | None = None,
 ) -> CleanupResult:
     """Preview or apply an explicit offline selection under a cache-wide lease."""
 
@@ -1309,7 +1394,7 @@ def cache_cleanup(
         resolved = _validate_separation(home)
         try:
             with pinned_cache(home) as tree:
-                return _run_cleanup(tree, resolved, request, apply=apply)
+                return _run_cleanup(tree, resolved, request, apply=apply, filesystem=filesystem)
         except FileNotFoundError:
             # Missing cache homes are empty. A missing lease or selection in a live root
             # is an operational refusal and is never treated as an empty home.
@@ -1321,6 +1406,7 @@ def cache_cleanup(
                 inventory,
                 _plan(None, inventory, request),
                 "applied" if apply else "preview",
+                filesystem=filesystem,
             )
     except (StorageDirectoryError, *_REFUSALS) as error:
         raise CacheMaintenanceError(str(error)) from error

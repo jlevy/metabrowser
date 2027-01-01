@@ -44,8 +44,9 @@ checks what a user typed without parsing a URL itself.
 first, then the development build, or the one ``--app-bundle-id`` or
 :data:`BUNDLE_ID_ENV` names. Every handoff first passes :func:`app_refusal`: the bundle
 LaunchServices names is installed at one of :data:`APP_INSTALL_LOCATIONS`, is named
-:data:`APP_BUNDLE_NAME`, and declares :data:`OPENS_URLS_KEY`, the marker of a Metabrowser
-build that takes everything this mode sends. An app without the marker drops a URL while
+:data:`APP_BUNDLE_NAME`, declares :data:`OPENS_URLS_KEY`, the marker of a Metabrowser
+build that takes everything this mode sends, and declares a ``CFBundleShortVersionString``
+meeting :data:`MINIMUM_MACOS_APP_VERSION`. An app without the marker drops a URL while
 ``open`` still succeeds, an override naming another app must not receive a file it would
 run, and a bundle registered somewhere else, a build in a cloned repository among them,
 is not the app the user installed. ``auto`` goes to a browser when no app takes the
@@ -122,6 +123,16 @@ OPENS_URLS_KEY: Final = "MetabrowserOpensURLs"
 # `MetabRequirement.minimumRelease`, which `tests/test_macos_app_pins.py` holds it to.
 # `metab --doctor` reads it from the app it finds, to say whether this metab is new enough.
 MINIMUM_METAB_KEY: Final = "MetabrowserMinimumMetab"
+# The Info.plist key, a string such as `0.2.0`, that `apps/macos/scripts/build-app.sh`
+# stamps from `apps/macos/VERSION`.
+APP_VERSION_KEY: Final = "CFBundleShortVersionString"
+# The oldest macOS app `CFBundleShortVersionString` compatible with this CLI's handoff
+# and app contract. Checked by `app_refusal` (`metab open`) and `doctor.metab_check`
+# (`metab doctor`), and pinned `<= apps/macos/VERSION` by `tests/test_macos_app_pins.py`.
+# Bumped only on breaking CLI-to-app contract changes.
+MINIMUM_MACOS_APP_VERSION: Final = "0.2.0"
+# Where users download a current macOS app build when the installed app is too old.
+MACOS_RELEASES_URL: Final = "https://github.com/jlevy/metabrowser/releases"
 # The `CFBundleName` `apps/macos/scripts/build-app.sh` writes for both variants (`product`
 # in `common.sh`, which `tests/test_present.py` holds to this).
 APP_BUNDLE_NAME: Final = "Metabrowser"
@@ -154,6 +165,13 @@ OPEN_TIMEOUT_S: Final = 30.0
 # CFBundleIdentifier's alphabet, letters, digits, hyphens, and periods, in segments that
 # start with a letter or a digit, so no value can read as an option after `open -b`.
 _BUNDLE_ID: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9][A-Za-z0-9-]*)+$")
+# Leading dotted numeric segments of a version string, e.g. `0.2.0`, `0.2.0-dev`,
+# `0.2.0.dev1`, `0.13.0.dev214+8b0603f7`, rejecting malformed suffixes such as `0.2..0`
+# or embedded control characters.
+_RELEASE: Final = re.compile(r"^([0-9]+(?:\.[0-9]+)*)(?:(?:[-+]|[.]?[A-Za-z])[A-Za-z0-9._+-]*)?\Z")
+# A complete ASCII dotted numeric release (at least two segments, e.g. `0.2.0` or
+# `0.13.0`), never a development suffix or shell metacharacters.
+_MINIMUM_RELEASE: Final = re.compile(r"[0-9]+(?:\.[0-9]+)+")
 
 type PresentKind = Literal["folder", "file", "pull-request", "issue", "commit"]
 """What a target is: canonical object type tokens matching ``SelectionKind`` and
@@ -165,6 +183,7 @@ type AppRefusalCode = Literal[
     "app_not_found",
     "app_not_installed",
     "app_not_marked",
+    "app_too_old",
     "app_cannot_select_folder",
     "lookup_failed",
 ]
@@ -176,6 +195,7 @@ type DeliveryCode = Literal[
     "app_not_found",
     "app_not_installed",
     "app_not_marked",
+    "app_too_old",
     "app_cannot_select_folder",
     "lookup_failed",
     "open_failed",
@@ -199,6 +219,7 @@ type DecisionCode = Literal[
     "app_not_found",
     "app_not_installed",
     "app_not_marked",
+    "app_too_old",
     "app_cannot_select_folder",
     "lookup_failed",
     "browser_off",
@@ -215,6 +236,7 @@ DELIVERY_EXIT_CODES: Final[dict[DeliveryCode, int]] = {
     "app_not_found": PRESENT_NO_APP_EXIT_CODE,
     "app_not_installed": PRESENT_NO_APP_EXIT_CODE,
     "app_not_marked": PRESENT_NO_APP_EXIT_CODE,
+    "app_too_old": PRESENT_NO_APP_EXIT_CODE,
     "app_cannot_select_folder": PRESENT_NO_APP_EXIT_CODE,
     "lookup_failed": PRESENT_BLOCKED_EXIT_CODE,
     "open_failed": PRESENT_BLOCKED_EXIT_CODE,
@@ -719,14 +741,66 @@ def _any_location_allowed() -> bool:
     return os.environ.get(ANY_APP_LOCATION_ENV) == "1"
 
 
+def _release(version: str) -> tuple[int, ...] | None:
+    match = _RELEASE.match(version)
+    if match is None:
+        return None
+    try:
+        return tuple(int(part) for part in match.group(1).split("."))
+    except ValueError:
+        return None
+
+
+def _minimum_release(minimum: str) -> tuple[int, ...] | None:
+    if _MINIMUM_RELEASE.fullmatch(minimum) is None:
+        return None
+    try:
+        return tuple(int(part) for part in minimum.split("."))
+    except ValueError:
+        # Python rejects excessively long numeric components; they are invalid app
+        # metadata too, rather than a reason for Doctor or --present to fail.
+        return None
+
+
+def meets_release(version: str, minimum: str) -> bool | None:
+    """Whether *version*'s release numbers are *minimum*'s or later, missing ones zero.
+
+    As the app's ``MetabRequirement.accepts`` compares: a development build of the minimum,
+    ``0.13.0.devN`` or ``0.2.0-dev``, meets ``0.13.0`` or ``0.2.0``. ``None`` when
+    *version* names no release numbers or *minimum* is not a complete dotted numeric
+    release.
+    """
+
+    found, needed = _release(version), _minimum_release(minimum)
+    if found is None or needed is None:
+        return None
+    width = max(len(found), len(needed))
+    return found + (0,) * (width - len(found)) >= needed + (0,) * (width - len(needed))
+
+
+def _plist_version(info: dict[str, object], key: str) -> str | None:
+    value = info.get(key)
+    return value if isinstance(value, str) and value else None
+
+
+def read_app_version(bundle: Path) -> str | None:
+    """The app version declared by *bundle*'s ``CFBundleShortVersionString``, or ``None``."""
+
+    info = read_info_plist(bundle)
+    if info is None:
+        return None
+    return _plist_version(info, APP_VERSION_KEY)
+
+
 def app_refusal(bundle: Path, bundle_id: str) -> tuple[AppRefusalCode, str] | None:
     """Why the app at *bundle*, found for *bundle_id*, is sent nothing, or ``None``.
 
-    Every handoff, a file's or a URL's, needs all three: the bundle is installed
+    Every handoff, a file's or a URL's, needs all four: the bundle is installed
     (:func:`is_installed`, unless :data:`ANY_APP_LOCATION_ENV` is ``1``), its Info.plist
-    names it :data:`APP_BUNDLE_NAME`, and it declares :data:`OPENS_URLS_KEY` true. A
-    refusal names the bundle and what to install where, and never asks for anything to
-    be done with the bundle it refused, which may be one the user never installed.
+    names it :data:`APP_BUNDLE_NAME`, it declares :data:`OPENS_URLS_KEY` true, and its
+    :data:`APP_VERSION_KEY` meets :data:`MINIMUM_MACOS_APP_VERSION`. A refusal names the
+    bundle and what to install where, and never asks for anything to be done with the
+    bundle it refused, which may be one the user never installed.
     """
 
     if not _any_location_allowed() and not is_installed(bundle):
@@ -758,6 +832,29 @@ def app_refusal(bundle: Path, bundle_id: str) -> tuple[AppRefusalCode, str] | No
             "app_not_marked",
             f"the app at {_shown(bundle)} does not declare {OPENS_URLS_KEY}, so it is not a "
             "Metabrowser build that takes what --present sends; update it to a current build",
+        )
+    app_version = _plist_version(info, APP_VERSION_KEY)
+    if app_version is None:
+        return (
+            "app_too_old",
+            f"the app at {_shown(bundle)} does not declare {APP_VERSION_KEY}; this metab "
+            f"requires Metabrowser.app {MINIMUM_MACOS_APP_VERSION} or later "
+            f"({MACOS_RELEASES_URL})",
+        )
+    meets = meets_release(app_version, MINIMUM_MACOS_APP_VERSION)
+    if meets is None:
+        return (
+            "app_too_old",
+            f"the app at {_shown(bundle)} declares an unreadable version {_shown(app_version)}; "
+            f"this metab requires Metabrowser.app {MINIMUM_MACOS_APP_VERSION} or later "
+            f"({MACOS_RELEASES_URL})",
+        )
+    if not meets:
+        return (
+            "app_too_old",
+            f"the app at {_shown(bundle)} is version {_shown(app_version)}, older than "
+            f"{MINIMUM_MACOS_APP_VERSION}, the oldest Metabrowser.app compatible with this "
+            f"metab; update it from {MACOS_RELEASES_URL}",
         )
     return None
 
@@ -1431,6 +1528,8 @@ class DoctorOpenIn:
     """The app that takes a target, when one was looked for and found."""
     app_minimum_metab: str | None = None
     """The oldest ``metab`` that app runs, from its :data:`MINIMUM_METAB_KEY`, if it names one."""
+    app_version: str | None = None
+    """The macOS app's :data:`APP_VERSION_KEY`, when a Metabrowser bundle was found."""
 
     @property
     def line(self) -> str:
@@ -1471,11 +1570,16 @@ def doctor_open_in() -> DoctorOpenIn:
     app: dict[str, object] | None = None
     app_path: str | None = None
     minimum_metab: str | None = None
+    app_version: str | None = None
     if finding is not None:
-        if finding.refusal is None and finding.bundle_path is not None:
-            app_path = finding.bundle_path
-            declared = (read_info_plist(Path(app_path)) or {}).get(MINIMUM_METAB_KEY)
-            minimum_metab = declared if isinstance(declared, str) and declared else None
+        if finding.bundle_path is not None and (
+            finding.refusal is None or finding.refusal[0] == "app_too_old"
+        ):
+            info = read_info_plist(Path(finding.bundle_path)) or {}
+            minimum_metab = _plist_version(info, MINIMUM_METAB_KEY)
+            app_version = _plist_version(info, APP_VERSION_KEY)
+            if finding.refusal is None:
+                app_path = finding.bundle_path
         app = {
             "found": finding.refusal is None,
             "bundle_id": finding.bundle_id,
@@ -1483,6 +1587,7 @@ def doctor_open_in() -> DoctorOpenIn:
             "code": finding.refusal[0] if finding.refusal else "app_found",
             "reason": finding.refusal[1] if finding.refusal else "the app takes a target",
             "minimum_metab": minimum_metab,
+            "app_version": app_version,
         }
     no_app = (
         finding is not None
@@ -1535,6 +1640,7 @@ def doctor_open_in() -> DoctorOpenIn:
         tuple(unread),
         app_path=app_path,
         app_minimum_metab=minimum_metab,
+        app_version=app_version,
     )
 
 
@@ -1782,10 +1888,13 @@ __all__ = [
     "ANY_APP_LOCATION_ENV",
     "APP_BUNDLE_NAME",
     "APP_INSTALL_LOCATIONS",
+    "APP_VERSION_KEY",
     "BUNDLE_ID_ENV",
     "DEFAULT_BUNDLE_IDS",
     "DELIVERY_EXIT_CODES",
     "DEV_BUNDLE_ID",
+    "MACOS_RELEASES_URL",
+    "MINIMUM_MACOS_APP_VERSION",
     "MINIMUM_METAB_KEY",
     "OPENS_URLS_KEY",
     "RELEASE_BUNDLE_ID",
@@ -1793,26 +1902,29 @@ __all__ = [
     "SERVER_LOG_PREFIX",
     "AppFinding",
     "AppLookupError",
+    "AppRefusalCode",
     "Decision",
     "DecisionCode",
     "Delivery",
     "DeliveryCode",
     "Destination",
+    "DoctorOpenIn",
     "PresentKind",
     "Presentable",
     "Refusal",
+    "allow_browser",
     "app_refusal",
     "bundle_lookup",
     "decide",
-    "DoctorOpenIn",
     "doctor_open_in",
-    "allow_browser",
     "find_app",
-    "look_up_app",
     "install_locations",
     "is_installed",
+    "look_up_app",
+    "meets_release",
     "open_executable",
     "present_bundle_ids",
+    "read_app_version",
     "read_info_plist",
     "resolve_target",
     "run_present",

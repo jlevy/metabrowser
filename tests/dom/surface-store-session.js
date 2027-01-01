@@ -1041,7 +1041,6 @@ function testResumeScrollOrderingAndSyncOnce() {
       order.push(`beforeResume:bSaved=${entryB.scrollTop}`);
       pane.scrollTop = 0;
     },
-    showTab: () => {},
   });
   assert.equal(resumed, true);
   assert.equal(entryB.scrollTop, 720, "outgoing scrollTop captured before onBeforeResume");
