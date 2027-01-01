@@ -54,6 +54,31 @@ manuals_highlights:
   - [Agent Workflows, "../docs/agent-workflows.md", "Present targets, inspect data, and write review guides"]
   - [CLI Reference, "../docs/reference-cli.md", "Every subcommand, flag, setting, and exit code"]
   - [Plugin Quickstart, "../docs/plugin-quickstart.md", "Turn any format or dataset into a native view"]
+story:
+  heading: Why a New Browser?
+  paragraphs:
+    - >-
+      Finder hasn’t changed in decades. VS Code is clunky, and its plugins are uneven, old, and
+      hard to write. Codex, Claude, and Antigravity desktop apps are useful, but they lack basic
+      features you want for browsing.
+    - >-
+      The bottleneck is no longer building things. It’s having a good interface and a clear
+      understanding of what your agents are doing.
+    - >-
+      I built Metabrowser because I believe there should be a better way. It’s still new, but it’s
+      the main way I keep track of what my agents are working on. Extending it is as simple as
+      asking an agent to write a plugin in Python, HTML, and JavaScript, and it’s inherently CLI-
+      and agent-friendly. That’s why I called it a “meta” browser: it’s not so much an app as a
+      framework for building visualization experiences over lots of data. I hope you find it useful.
+colophon:
+  - >-
+    Built with 🤍 by [Josh](https://x.com/ojoshe) in San Francisco. I’d love to hear if you find
+    it useful or what you do with it.
+  - >-
+    Metabrowser is [AGPL](https://github.com/jlevy/metabrowser/blob/main/LICENSE) and built with
+    [KPress](https://github.com/jlevy/kpress), [fdu](https://github.com/jlevy/fdu), and
+    [tbd](https://github.com/jlevy/tbd). It’s free, and you can use it personally for anything you
+    like. Contact me for commercial licensing options (Twitter DMs are best).
 ---
 # Effortlessly browse millions of files and thousands of PRs.
 

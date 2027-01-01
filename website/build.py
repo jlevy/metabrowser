@@ -162,6 +162,9 @@ def _render_home_sections(
     command_prefix: str,
     copy_svg: str,
     manuals_highlights: list[list[str]],
+    story_heading: str,
+    story_paragraphs: list[str],
+    colophon: list[str],
 ) -> str:
     """Build reusable hairline card grids for features, repo examples, and manuals."""
     feature_cards: list[str] = []
@@ -200,6 +203,12 @@ def _render_home_sections(
             f'<span class="mb-card-body">{escape(summary)}</span>'
             "</a>"
         )
+    story_html = "".join(
+        f"<p>{_render_inline_markdown(paragraph)}</p>" for paragraph in story_paragraphs
+    )
+    colophon_paragraphs = "".join(
+        f"<p>{_render_inline_markdown(paragraph)}</p>" for paragraph in colophon
+    )
     return (
         '<section class="mb-section" id="features" aria-labelledby="features-heading">'
         '<h2 id="features-heading">Built for Speed, Scale, and Extensibility</h2>'
@@ -220,6 +229,14 @@ def _render_home_sections(
         "one source for GitHub, the CLI, the Mac app, and the web."
         "</p>"
         f'<div class="mb-card-grid mb-manual-grid">{"".join(manual_cards)}</div>'
+        "</section>"
+        '<section class="mb-section mb-story" id="why" aria-labelledby="why-heading">'
+        f'<h2 id="why-heading">{escape(story_heading)}</h2>'
+        f'<div class="mb-story-body">{story_html}</div>'
+        "</section>"
+        '<hr class="mb-colophon-rule">'
+        '<section class="mb-colophon" aria-label="Colophon">'
+        f"{colophon_paragraphs}"
         "</section>"
     )
 
@@ -353,6 +370,9 @@ def render(output: Path, media: Path | None) -> None:
                 launch.command,
                 glyphs["copy"],
                 settings["manuals_highlights"],
+                settings["story"]["heading"],
+                settings["story"]["paragraphs"],
+                settings["colophon"],
             ),
             profile="document",
         ),

@@ -534,6 +534,54 @@ html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
   line-height: 1.55;
 }
 
+.mb-story-body {
+  max-width: 62ch;
+  margin: 0 auto;
+  color: var(--text);
+  font-size: var(--document-body-font-size);
+  line-height: 1.65;
+}
+
+.mb-home-page .mb-story-body > p {
+  margin: 0 0 16px;
+}
+
+.mb-home-page .mb-story-body > p:last-child {
+  margin-bottom: 0;
+}
+
+.mb-colophon-rule {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 56px auto 36px;
+  max-width: 62ch;
+}
+
+.mb-colophon {
+  max-width: 62ch;
+  margin: 0 auto 48px;
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--body-font-size);
+  line-height: 1.6;
+}
+
+.mb-home-page .mb-colophon > p {
+  margin: 0 0 10px;
+}
+
+.mb-home-page .mb-colophon > p:last-child {
+  margin-bottom: 0;
+}
+
+.mb-colophon a {
+  text-decoration: none;
+}
+
+.mb-colophon a:hover {
+  text-decoration: underline;
+}
+
 :root :is(.mb-showcase, .mb-start, .mb-site-header) [hidden] {
   display: none;
 }
