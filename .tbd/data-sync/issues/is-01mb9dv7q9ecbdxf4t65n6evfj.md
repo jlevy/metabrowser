@@ -5,7 +5,7 @@ title: Unified single-preference text width across documents and pull requests (
 kind: epic
 status: in_progress
 priority: 2
-version: 9
+version: 10
 spec_path: docs/project/specs/active/plan-2027-01-01-unified-text-width-measure.md
 delegate: antigravity-82aa6aea@spud10.local
 labels: []
@@ -18,9 +18,10 @@ child_order_hints:
   - is-01mb9er9m7s4madknv07ag7rhx
   - is-01mb9gg02pzwx8nddvws1tde7w
   - is-01mb9gk67mwa6mf9eebw7pxqxx
+  - is-01mb9hv3x4eq18gh65m2mdb2d3
 hold: null
 hold_until: null
 created_at: 2027-01-01T20:07:49.224Z
-updated_at: 2027-01-01T20:55:51.263Z
+updated_at: 2027-01-01T21:17:39.619Z
 started_at: 2027-01-01T20:07:50.311Z
 ---
