@@ -51,7 +51,7 @@ story:
       motivation, architecture, and principles.
 colophon:
   - >-
-    Built with 🤍 by [Josh](https://x.com/ojoshe) in San Francisco.
+    Built with 🤍 by [ojoshe](https://x.com/ojoshe) in San Francisco.
   - >-
     I’d love to hear if you find it useful or what you do with it.
   - >-

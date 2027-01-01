@@ -221,6 +221,11 @@ body.mb-docs-body .kpress-site-footer {
   z-index: 1;
 }
 
+/* Offset KPress's floating narrow-viewport TOC toggle below the 45px sticky site header. */
+.kpress-toc-toggle {
+  top: calc(45px + 0.75rem);
+}
+
 .mb-doc-backdrop {
   position: fixed;
   inset: 0;

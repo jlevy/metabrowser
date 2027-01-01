@@ -856,7 +856,7 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
         home_html,
     )
     assert re.search(
-        r'<a href="https://x\.com/ojoshe"[^>]*><span class="mb-link-tail">Josh<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
+        r'<a href="https://x\.com/ojoshe"[^>]*><span class="mb-link-tail">ojoshe<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
         home_html,
     )
     # 4. Excluded chrome (wordmark, Overview/Docs tabs, feature demo tabs, #still, #download, #screenshot, #tour, settings menu) never receive directional arrows.
@@ -1169,7 +1169,7 @@ def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(tmp_path: Path) -> 
     assert "uvx metabrowser@latest serve ." in home_md
     for heading in (
         "## Try Metabrowser",
-        "## Overview",
+        "## How Does It Work?",
         "## Why a New Browser?",
         "## What It’s Built For",
         "## Try Metabrowser on a Large Public Repository",
@@ -1239,6 +1239,7 @@ def test_website_z_index_stacking_keeps_gear_menu_and_header_above_doc_actions(
 
     kpress_doc_actions_z = _rule_z_index(kpress_components_css, ".kpress-doc-actions")
     kpress_menu_z = _rule_z_index(kpress_components_css, ".kpress-menu")
+    kpress_tooltip_z = _rule_z_index(kpress_components_css, ".kpress-tooltip")
     in_card_doc_actions_z = _rule_z_index(site_css, ".kpress-long-text .kpress-doc-actions")
     header_z = _rule_z_index(site_css, ".mb-site-header")
     backdrop_z = _rule_z_index(site_css, ".mb-doc-backdrop")
@@ -1249,3 +1250,8 @@ def test_website_z_index_stacking_keeps_gear_menu_and_header_above_doc_actions(
     assert header_z > kpress_doc_actions_z
     assert settings_menu_z > kpress_doc_actions_z
     assert settings_menu_z > kpress_menu_z
+    assert settings_menu_z < kpress_tooltip_z
+    assert re.search(
+        r"\.kpress-toc-toggle\s*\{[^}]*top:\s*calc\(45px \+ 0\.75rem\);",
+        site_css,
+    )

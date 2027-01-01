@@ -105,12 +105,14 @@ _SCREENSHOTS = {
 }
 # KPress has already escaped code examples and normalized attributes to double quotes.
 _DESTINATION = re.compile(r'(<a\b[^>]*?\shref="|<img\b[^>]*?\ssrc=")([^"]*)"')
-# Match inline code spans before Markdown link destinations and non-footnote
-# link reference definitions; block code and HTML blocks are skipped via MarkdownIt.
+# Match backslash escapes and inline code spans (never crossing blank lines) before
+# Markdown link destinations and non-footnote reference definitions; block code and
+# HTML blocks are skipped via MarkdownIt, and destinations are gated against parsed AST targets.
 _MD_LINK = re.compile(
-    r"(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)"
+    r"(?P<escape>\\.)"
+    r"|(?<!`)(?P<ticks>`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)(?P=ticks)(?!`)"
     r"|(?P<prefix>(?<!\\)\]\([ \t\n]*|^ {0,3}\[(?!\^)[^\]\n]+\]:[ \t]*(?:\n[ \t]*)?)"
-    r"(?P<destination><[^<>\n]*>|[^\s()<>]+)",
+    r"(?P<destination><[^<>\n]*>|(?:[^\s()<>]|\([^\s()<>]*\))+)",
     re.MULTILINE | re.DOTALL,
 )
 
@@ -558,23 +560,48 @@ def rewrite_markdown(
     route = MANUALS.get(source, "index.html") if target_route is None else target_route
     directory = posixpath.dirname(route)
     parser = MarkdownIt("js-default", {"html": True})
-    tokens = parser.parse(markdown)
-    image_sources = {
-        child.attrGet("src")
-        for token in tokens
-        for child in token.children or ()
-        if child.type == "image"
-    }
+    env: dict[str, object] = {}
+    tokens = parser.parse(markdown, env)
+    image_sources: set[str] = set()
+    link_destinations: set[str] = set()
+    for token in tokens:
+        for child in token.children or ():
+            if child.type == "image":
+                src = child.attrGet("src")
+                if isinstance(src, str):
+                    image_sources.add(src)
+            elif child.type == "link_open":
+                href = child.attrGet("href")
+                if isinstance(href, str):
+                    link_destinations.add(href)
+    references = env.get("references")
+    if isinstance(references, dict):
+        for ref in cast(dict[object, object], references).values():
+            if isinstance(ref, dict):
+                href = cast(dict[object, object], ref).get("href")
+                if isinstance(href, str):
+                    link_destinations.add(href)
+
+    # Validate every AST-parsed image up front so unapproved images cannot bypass rewriting.
+    for src in image_sources:
+        img_path = resolve_embedded_path(src, source)
+        if img_path not in _SCREENSHOTS or (ROOT / img_path).resolve() != ROOT / img_path:
+            raise ValueError(f"Unapproved image in {source}: {src}")
+
+    parsed_destinations = image_sources | link_destinations
 
     def destination(match: re.Match[str]) -> str:
-        if match.group("ticks"):
+        if match.group("escape") or match.group("ticks"):
             return match.group()
         raw = match.group("destination")
         angle = raw.startswith("<")
         authored = raw[1:-1] if angle else raw
+        normalized = parser.normalizeLink(authored)
+        if normalized not in parsed_destinations:
+            return match.group()
         url = urlsplit(authored)
         path = resolve_embedded_path(authored, source)
-        if parser.normalizeLink(authored) in image_sources:
+        if normalized in image_sources:
             if path not in _SCREENSHOTS or (ROOT / path).resolve() != ROOT / path:
                 raise ValueError(f"Unapproved image in {source}: {authored}")
             image = ROOT / path

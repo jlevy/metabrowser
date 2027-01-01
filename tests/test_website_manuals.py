@@ -300,6 +300,7 @@ Inline `[Example](README.md)` stays untouched.
     for bad_target in (
         "../images/screenshot-draft.jpg",
         "../images/screenshot-files.jpg",
+        "../images/bad_(1).jpg",
         "../../images/screenshot-commits.jpg",
         "https://example.org/image.jpg",
     ):
@@ -309,6 +310,28 @@ Inline `[Example](README.md)` stays untouched.
                 "docs/README.md",
                 lambda *_: pytest.fail("published draft"),
             )
+
+    # Balanced parentheses in link paths, escaped/unmatched backticks, stray ](prose), and backslashes.
+    edge_doc = render_md(
+        "docs/guide-installation.md",
+        r"""[Parens](notes_(1).md#sec)
+\`not code\` [AfterEscaped](README.md)
+Unmatched `backtick
+
+[AfterBlankLine](README.md)
+Stray prose foo](other.md) stays literal.
+""",
+    )
+    assert (
+        "[Parens](https://github.com/jlevy/metabrowser/blob/main/docs/notes_%281%29.md#sec)"
+        in edge_doc
+    )
+    assert r"\`not code\` [AfterEscaped](index.md)" in edge_doc
+    assert "[AfterBlankLine](index.md)" in edge_doc
+    assert "Stray prose foo](other.md) stays literal." in edge_doc
+
+    with pytest.raises(ValueError, match="Invalid link"):
+        render_md("docs/guide-installation.md", r"[Backslash](..\outside.md)")
 
 
 def test_readme_intro_markdown_shares_single_source_with_html() -> None:
