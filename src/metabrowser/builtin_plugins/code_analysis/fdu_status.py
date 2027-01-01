@@ -37,6 +37,11 @@ from metabrowser.tool_install import (
     version_below_minimum,
 )
 
+# The Code Analysis plugin is in progress and disabled by default while the upcoming
+# code-analysis stack stabilizes its views and backend contracts. Flip this constant to
+# ``True`` to re-enable plugin discovery, routes, static assets, and the folder Code tab.
+CODE_ANALYSIS_ENABLED: Final[bool] = False
+
 # First fdu release shipping `fdu.report/14` per-row metrics (`--analyze=metrics`,
 # `--type-mix`) and `fdu.graph/1` (`--extract=graph --format=jsonl`).
 FDU_MINIMUM: Final[tuple[int, int, int]] = (0, 8, 0)
@@ -418,10 +423,19 @@ def fdu_status_sync() -> FduStatus:
 
 def plugin_availability() -> PluginAvailability:
     """Declarative ``[plugin] availability`` entry point for ``code-analysis``."""
+    if not CODE_ANALYSIS_ENABLED:
+        return PluginAvailability(
+            enabled=False,
+            doctor_state="info",
+            summary="Disabled while in progress",
+            check_id="fdu",
+            check_title="Code analysis (fdu)",
+        )
     return fdu_status_sync().to_availability()
 
 
 __all__ = [
+    "CODE_ANALYSIS_ENABLED",
     "FDU_CAPABILITY_TIMEOUT_S",
     "FDU_MINIMUM",
     "FDU_MINIMUM_LABEL",

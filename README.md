@@ -128,8 +128,8 @@ architecture and design rationale.
 - **Folder Overview, Treemap, and Activity** show recursive file counts, byte sizes, and
   a unified Git and GitHub event timeline.
   [Folder views](docs/reference-files.md#folders-overview-and-treemap)
-- **Code Analysis** measures code, comment, and blank lines by language and folder with
-  complexity and dependency views (optional
+- **Code Analysis** (in progress, disabled by default) measures code, comment, and blank
+  lines by language and folder with complexity and dependency views (optional
   [`fdu`](docs/guide-installation.md#code-analysis-setup-fdu)).
 - **JSON and YAML** provide Values, Tree, and Source views, including Markdown
   frontmatter and structured code blocks.

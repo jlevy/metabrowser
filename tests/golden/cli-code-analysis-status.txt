@@ -1,0 +1,117 @@
+# metab api /api/plugin/code-analysis/status -C folder --json
+exit: 0
+--- stdout ---
+{
+  "state": "ok",
+  "message": "fdu 0.8.1 is available; the Code Analysis tab is enabled.",
+  "fdu_path": "[FAKE_FDU]",
+  "fdu_version": "0.8.1",
+  "fdu_minimum": "0.8.0",
+  "graph_supported": true,
+  "graph_ignored_flag_supported": false,
+  "remedy": null
+}
+--- stderr ---
+# FAKE_FDU_STATUS=ok-graph-ignored metab api '/api/plugin/code-analysis/status?fresh=1' -C folder --json
+exit: 0
+--- stdout ---
+{
+  "state": "ok",
+  "message": "fdu 0.9.0 is available; the Code Analysis tab is enabled.",
+  "fdu_path": "[FAKE_FDU]",
+  "fdu_version": "0.9.0",
+  "fdu_minimum": "0.8.0",
+  "graph_supported": true,
+  "graph_ignored_flag_supported": true,
+  "remedy": null
+}
+--- stderr ---
+# FAKE_FDU_STATUS=too-old metab plugins show code-analysis --json
+exit: 0
+--- stdout ---
+{
+  "plugin": {
+    "name": "code-analysis",
+    "display_name": "Code Analysis",
+    "version": "0.0.1",
+    "sdk_version": "0.10",
+    "source": "builtin",
+    "enabled": false,
+    "availability_summary": "fdu 0.7.0 is older than 0.8.0; the Code Analysis tab is disabled.",
+    "remedy": {
+      "text": "Update fdu to 0.8.0 or later to enable Code Analysis.",
+      "command": null,
+      "url": "https://github.com/jlevy/fdu"
+    },
+    "static_root": "[BUILTIN]/code_analysis",
+    "requires": [],
+    "python_requires": [
+      "starlette"
+    ],
+    "kinds": [],
+    "views": [
+      {
+        "kind": "folder",
+        "id": "code",
+        "label": "Code",
+        "key": "e",
+        "default": false,
+        "container_class": "content-body folder-code-analysis-host",
+        "printable": false,
+        "print_profile": "plain",
+        "render_runtime": null,
+        "offer": "metabrowser.builtin_plugins.code_analysis.offer:offers_code_analysis",
+        "before": "treemap"
+      }
+    ],
+    "data_hooks": [
+      {
+        "route": "status",
+        "sidekick": "metabrowser.builtin_plugins.code_analysis.routes:status_handler",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "route": "report",
+        "sidekick": "metabrowser.builtin_plugins.code_analysis.routes:report_handler",
+        "methods": [
+          "GET"
+        ]
+      },
+      {
+        "route": "graph",
+        "sidekick": "metabrowser.builtin_plugins.code_analysis.routes:graph_handler",
+        "methods": [
+          "GET"
+        ]
+      }
+    ],
+    "disabled_data_hooks": [],
+    "table_sources": [],
+    "assets": [
+      "__init__.py",
+      "__pycache__/__init__.cpython-314.pyc",
+      "__pycache__/cache.cpython-314.pyc",
+      "__pycache__/fdu_runner.cpython-314.pyc",
+      "__pycache__/fdu_status.cpython-314.pyc",
+      "__pycache__/graph_model.cpython-314.pyc",
+      "__pycache__/offer.cpython-314.pyc",
+      "__pycache__/routes.cpython-314.pyc",
+      "cache.py",
+      "code-analysis-model.js",
+      "code-analysis-view.js",
+      "code-analysis.css",
+      "fdu_runner.py",
+      "fdu_status.py",
+      "graph_model.py",
+      "index.js",
+      "manifest.toml",
+      "offer.py",
+      "package.json",
+      "routes.py"
+    ]
+  },
+  "errors": []
+}
+--- stderr ---

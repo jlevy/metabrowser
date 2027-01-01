@@ -480,7 +480,13 @@ Without the extension, pull requests still open and show no stack labels.
 
 ## Code Analysis Setup (`fdu`)
 
-The built-in `code-analysis` plugin powers the folder **Code** tab (`E`) by running
+The built-in `code-analysis` plugin is currently in progress and disabled by default
+while its views and backend contracts stabilize (`CODE_ANALYSIS_ENABLED` in
+`src/metabrowser/builtin_plugins/code_analysis/fdu_status.py`). While disabled,
+`metab plugins list` and `metab doctor` report it as disabled without invoking `fdu`,
+and the folder **Code** tab stays hidden.
+
+When enabled, `code-analysis` powers the folder **Code** tab (`E`) by running
 [`fdu`](https://github.com/jlevy/fdu) 0.8.0 or later on `PATH`. Installing Metabrowser
 does not install `fdu`. If `fdu` is missing, too old, or fails its version check, the
 Code tab stays hidden.
