@@ -36,13 +36,10 @@ services:
         value: "true"
       - key: UV_PYTHON_DOWNLOADS
         value: automatic
-    routes:
-      - type: redirect
-        source: /index.html
-        destination: /
-      - type: redirect
-        source: /docs/index.html
-        destination: /docs/
+    # Render Static Sites serve existing index.html files directly and do not
+    # apply routes redirect rules to them. Canonical / and /docs/ URLs are
+    # enforced via relative directory links, <link rel="canonical">, and the
+    # inline <head> history.replaceState canonicalizer emitted by website/build.py.
     headers:
       - path: /*
         name: Cache-Control

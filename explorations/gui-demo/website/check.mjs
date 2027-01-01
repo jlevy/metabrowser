@@ -457,7 +457,7 @@ try {
     await assertLinkCardHoverNoUnderline(theme);
     await evaluate(`document.querySelector('${docs}').click()`);
     await waitFor(
-      `document.querySelector('${docs}.active') && !!document.querySelector('.mb-doc-sidebar .mb-doc-nav-item.active')`,
+      `document.querySelector('${main} a.tab-btn.active[aria-current="page"]')?.textContent?.trim() === "Docs" && !!document.querySelector('.mb-doc-sidebar .mb-doc-nav-item.active')`,
     );
     await evaluate(`document.querySelector('.mb-doc-sidebar a[href="installation.html"]').click()`);
     await waitFor(

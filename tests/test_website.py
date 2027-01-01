@@ -1,6 +1,7 @@
 """Offline invariants for the public site and its content-addressed files."""
 
 import json
+import posixpath
 import re
 from hashlib import sha256
 from html.parser import HTMLParser
@@ -56,19 +57,11 @@ def check_pages(root: Path) -> None:
         *(root / rel for rel in MANUALS.values()),
     }
     for path, page in pages.items():
-        html = path.read_text(encoding="utf-8")
-        for forbidden in (
-            'href="index.html"',
-            'href="../index.html"',
-            'href="docs/index.html"',
-            'href="../docs/index.html"',
-        ):
-            assert forbidden not in html, (path, forbidden)
         for value in page.urls:
             url = urlsplit(value)
             if url.scheme or url.netloc:
                 continue
-            assert not url.path.endswith("index.html"), (path, value)
+            assert posixpath.basename(url.path) != "index.html", (path, value)
             if url.path.startswith("/"):
                 rel = unquote(url.path.lstrip("/"))
                 target = (
@@ -472,6 +465,12 @@ def test_performance_seo_and_metadata_invariants(tmp_path: Path) -> None:
     assert 'content="#15171e"' in home_html
     assert 'name="twitter:creator" content="@ojoshe"' in home_html
     assert '<script type="speculationrules">' in home_html
+    for rel in ("index.html", "docs/index.html"):
+        page_html = (output / rel).read_text(encoding="utf-8")
+        head_html = page_html.split("</head>", 1)[0]
+        assert "location.pathname.endsWith('/index.html')" in head_html, rel
+        assert "history.replaceState" in head_html, rel
+        assert "location.protocol!=='file:'" in head_html, rel
 
     # All preloaded fonts exist and materialized KPress files are world-readable (0644+).
     for href in re.findall(r'<link rel="preload" as="font"[^>]+href="([^"]+)"', home_html):
@@ -642,9 +641,6 @@ def test_root_render_blueprint_declares_static_headers_domains_and_zero_secrets(
     assert headers[("/*", "X-Frame-Options")] == "SAMEORIGIN"
     assert "max-age=31536000" in headers[("/*", "Strict-Transport-Security")]
     assert headers[("/docs/*.md", "X-Robots-Tag")] == "noindex"
-    routes = service["routes"]
-    assert {"type": "redirect", "source": "/index.html", "destination": "/"} in routes
-    assert {"type": "redirect", "source": "/docs/index.html", "destination": "/docs/"} in routes
 
 
 def test_render_asset_cache_prunes_stale_assets_and_preserves_recent_ones(

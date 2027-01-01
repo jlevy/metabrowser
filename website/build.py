@@ -247,6 +247,15 @@ SPECULATION_RULES = (
     '{"prefetch":[{"where":{"href_matches":"/*"},"eagerness":"moderate"}]}'
     "</script>"
 )
+# Render Static Sites serve physical index.html files directly without applying
+# routes redirects, so normalize direct /index.html and /docs/index.html visits
+# before paint while preserving file:// local previews, queries, and fragments.
+CANONICAL_INDEX_SCRIPT = (
+    "<script>(function(){"
+    "if(location.protocol!=='file:'&&location.pathname.endsWith('/index.html'))"
+    "history.replaceState(null,'',location.pathname.slice(0,-10)+location.search+location.hash);"
+    "})();</script>"
+)
 ICO_SIZES = (16, 32)
 FAVICON_PNG_SIZE = 32
 APPLE_TOUCH_ICON_SIZE = 180
@@ -979,6 +988,7 @@ def render(output: Path, media: Path | None) -> None:
         head = (
             f'<meta name="description" content="{escape(description)}">\n'
             f'<link rel="canonical" href="{page_url}">\n'
+            f"{CANONICAL_INDEX_SCRIPT}\n"
             f"{alt_md}"
             f'<link rel="icon" href="{base}favicon.ico" sizes="32x32">\n'
             f'<link rel="icon" type="image/png" sizes="32x32" href="{base}{favicons.png_32}">\n'
