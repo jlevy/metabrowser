@@ -916,7 +916,8 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     )
     assert why_match is not None
     assert 'href="docs/design.html"' in why_match.group(1)
-    assert "Metabrowser System Design Principles" in why_match.group(1)
+    assert "Metabrowser System Design Principles" in re.sub(r"<[^>]+>", "", why_match.group(1))
+    assert 'data-dir="right"' in why_match.group(1)
 
     manuals_match = re.search(
         r'<section class="mb-section" id="manuals"[^>]*>(.*?)</section>',
@@ -925,7 +926,7 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     )
     assert manuals_match is not None
     assert 'href="docs/design.html"' in manuals_match.group(1)
-    assert "System Design Principles" in manuals_match.group(1)
+    assert "System Design Principles" in re.sub(r"<[^>]+>", "", manuals_match.group(1))
 
     doc_html = (output / "docs/design.html").read_text(encoding="utf-8")
     assert "Metabrowser System Design Principles" in doc_html

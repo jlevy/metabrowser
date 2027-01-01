@@ -21,7 +21,9 @@ later.
 
 ### Where Metabrowser Fits
 
-Metabrowser complements existing tools rather than replacing your editor or code host:
+Metabrowser is *not* an editor or an agent interface: it works with any coding agent
+environment, sits alongside the tools you already use, and effectively replaces browsing
+files in an IDE or on `github.com`:
 
 - **Finder** gives macOS users directory navigation, Quick Look previews, and file
   details. Metabrowser adds recent changes across the whole tree, recursive size and
@@ -132,13 +134,14 @@ views while keeping raw source text accessible and resolving local relative link
 the source. See [Browsing Files](reference-files.md) and the
 [Design System](design-system.md).
 
-### Extensible Views
+### Extensible Views and Agent-Friendly Architecture
 
-Let thin plugins register file or directory kinds and views over a stable SDK without
-reaching into shell internals.
-Plugins render with HTML and JavaScript, add optional Python hooks for parsing or
-queries, and reuse shared components (such as the table grid shared by SQLite and
-SoftSchema) so new artifacts gain rich navigation with minimal code.
+Metabrowser separates its Python data backend from a simple, high-performance JavaScript
+frontend over a stable SDK. Because both halves are decoupled and straightforward to
+work with, people and coding agents can easily add views for new file types, adapt the
+backend to browse remote or custom filesystems, or build custom text and graphical
+visualizations that inherit Metabrowser’s navigation, shared components (such as the
+table grid used by SQLite and SoftSchema), and CLI parity.
 See the [Plugin Quickstart](plugin-quickstart.md) and
 [Plugin SDK Reference](plugin-sdk-reference.md).
 
@@ -199,8 +202,9 @@ and the [Diff Pipeline](project/architecture/arch-diff-pipeline.md#hydration).
 ### Focused on Reading and Reviewing
 
 Agents and editors author the changes.
-Metabrowser is not another IDE: it avoids editor clutter so it can follow live workspace
-output or inspect pinned revisions cleanly.
+Metabrowser is neither an editor nor an agent interface: it avoids IDE and chat clutter
+so it can sit alongside whatever tools you use and give you clear visibility across live
+workspaces, remote hosts, and pinned revisions.
 See [Metabrowser Concepts](metabrowser-concepts.md).
 
 ### Full CLI Parity for Agents
