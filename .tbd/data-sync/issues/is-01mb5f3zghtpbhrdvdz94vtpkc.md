@@ -5,7 +5,7 @@ title: Metabrowser website and quick start at metabrowser.dev
 kind: epic
 status: in_progress
 priority: 2
-version: 16
+version: 17
 spec_path: docs/project/specs/active/plan-2026-12-30-metabrowser-website.md
 refs:
   - kind: pr
@@ -27,10 +27,11 @@ child_order_hints:
   - is-01mb6jxj22gvj10w2e1c2r1zq5
   - is-01mb6m55fbymt8wsbg2tsn1419
   - is-01mb7dbd63xfvnwzzgxrebctq7
+  - is-01mb7dvc5nwxav9ckzsh3qw2p1
 hold: null
 hold_until: null
 created_at: 2026-12-31T07:13:06.576Z
-updated_at: 2027-01-01T01:20:41.666Z
+updated_at: 2027-01-01T01:29:24.916Z
 started_at: 2026-12-31T07:13:34.425Z
 extensions:
   linear:
