@@ -120,6 +120,8 @@ def icons(package: Path) -> dict[str, str]:
         svg = svg.replace("${SA}", attrs).replace("${S}", stroke)
         if "${" in svg:
             raise ValueError(f"Unexpected interpolation in {name}")
+        if "aria-hidden=" not in svg:
+            svg = svg.replace("<svg ", '<svg aria-hidden="true" ', 1)
         result[name] = svg
     return result
 

@@ -12,7 +12,7 @@ import pytest
 import yaml
 
 from metabrowser.kpress_adapter import render_kpress_view
-from website import build, fetch_media, film
+from website import build, fetch_media, film, visuals
 from website.manuals import (
     MANUALS,
     REPO,
@@ -799,7 +799,10 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     published = published_macos_version()
     assert "mac-guide" not in home_html
     assert f"Apple silicon · v{published}" in home_html
-    assert 'id="mac-install-trigger"' in home_html
+    assert (
+        'id="mac-install-trigger" class="mb-link-btn" aria-haspopup="dialog" aria-controls="mac-install-dialog"'
+        in home_html
+    )
     mac_dialog_match = re.search(
         r'<dialog id="mac-install-dialog"[^>]*>(.*?)</dialog>',
         home_html,
@@ -807,12 +810,16 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     )
     assert mac_dialog_match is not None
     mac_dialog_html = mac_dialog_match.group(1)
+    assert '<h2 id="mac-install-dialog-title" class="mb-dialog-title">' in mac_dialog_html
     assert "First time" in mac_dialog_html
     assert "Updating an existing copy" in mac_dialog_html
     assert "⌘Q" in mac_dialog_html
-    assert re.search(r'<button[^>]*class="btn mb-dialog-close"[^>]*><svg ', mac_dialog_html)
+    assert re.search(
+        r'<button[^>]*class="btn mb-dialog-close"[^>]*><svg aria-hidden="true" ',
+        mac_dialog_html,
+    )
 
-    # Walkthrough modal has a Lucide x Close button.
+    # Walkthrough modal has a Lucide x Close button with aria-hidden="true".
     walkthrough_match = re.search(
         r'<dialog id="walkthrough-dialog"[^>]*>(.*?)</dialog>',
         home_html,
@@ -820,7 +827,8 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     )
     assert walkthrough_match is not None
     assert re.search(
-        r'<button[^>]*class="btn mb-dialog-close"[^>]*><svg ', walkthrough_match.group(1)
+        r'<button[^>]*class="btn mb-dialog-close"[^>]*><svg aria-hidden="true" ',
+        walkthrough_match.group(1),
     )
 
     # #tour renders outside .mb-showcase-foot in its own .mb-showcase-tour row.
@@ -832,14 +840,29 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     assert foot_match is not None
     foot_html, tour_row_html = foot_match.groups()
     assert 'id="play"' in foot_html
+    assert "aria-pressed" not in foot_html
     assert 'id="screenshot"' in foot_html
     assert 'id="tour"' not in foot_html
     assert 'id="tour"' in tour_row_html
 
+    # Every decorative SVG emitted by visuals.icons() carries aria-hidden="true".
+    glyphs = visuals.icons(build.APP)
+    assert glyphs and all(svg.startswith('<svg aria-hidden="true" ') for svg in glyphs.values())
+    home_page_match = re.search(
+        r'<div class="mb-home-page">(.*?)<footer class="kpress-site-footer"',
+        home_html,
+        flags=re.DOTALL,
+    )
+    assert home_page_match is not None
+    home_svgs = re.findall(r"<svg\b[^>]*>", home_page_match.group(1))
+    assert home_svgs and all('aria-hidden="true"' in tag for tag in home_svgs)
+
     # Lucide SVGs render inside Download, Play/Pause, Screenshot, and Full walkthrough controls.
-    assert re.search(r'<a id="download"[^>]*><svg [^>]+>.*?<path d="M12 15V3"', home_html)
-    assert re.search(r'<span class="mb-play-icon"[^>]*><svg ', foot_html)
-    assert re.search(r'<span class="mb-pause-icon"[^>]*><svg ', foot_html)
-    assert re.search(r'<a id="screenshot"[^>]*><svg ', foot_html)
-    assert re.search(r'<a id="tour"[^>]*><svg ', tour_row_html)
->>>>>>> a7796f2d1 (website: single-source README content, Mac install modal, showcase hierarchy, and Lucide icons (mb-y4mo))
+    assert re.search(
+        r'<a id="download"[^>]*><svg aria-hidden="true" [^>]+>.*?<path d="M12 15V3"',
+        home_html,
+    )
+    assert re.search(r'<span class="mb-play-icon"[^>]*><svg aria-hidden="true" ', foot_html)
+    assert re.search(r'<span class="mb-pause-icon"[^>]*><svg aria-hidden="true" ', foot_html)
+    assert re.search(r'<a id="screenshot"[^>]*><svg aria-hidden="true" ', foot_html)
+    assert re.search(r'<a id="tour"[^>]*><svg aria-hidden="true" ', tour_row_html)

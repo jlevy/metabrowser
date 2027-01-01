@@ -10,7 +10,7 @@
         <a id="download" class="btn mb-cta" href="$dmg">$download <span>Download for Mac</span></a>
       </div>
       <p class="mb-start-note">
-        <button type="button" id="mac-install-trigger" class="mb-link-btn">Install &amp; update steps</button>
+        <button type="button" id="mac-install-trigger" class="mb-link-btn" aria-haspopup="dialog" aria-controls="mac-install-dialog">Install &amp; update steps</button>
         · <a href="docs/installation.html#the-macos-app">Installation Guide</a>
         · <a href="$release_url" target="_blank" rel="noopener">Release notes &amp; checksums</a>
       </p>
@@ -32,7 +32,7 @@
   </div>
   <dialog id="mac-install-dialog" class="mb-dialog mb-mac-dialog" aria-labelledby="mac-install-dialog-title">
     <form method="dialog" class="mb-dialog-head">
-      <span id="mac-install-dialog-title" class="mb-dialog-title">Install or update Metabrowser for Mac</span>
+      <h2 id="mac-install-dialog-title" class="mb-dialog-title">Install or update Metabrowser for Mac</h2>
       <button type="submit" class="btn mb-dialog-close" autofocus aria-label="Close">$x <span>Close</span></button>
     </form>
     <div class="mb-dialog-body">
@@ -79,7 +79,7 @@ $story
   <div class="mb-showcase-foot">
     <div class="caption" aria-live="polite">$caption</div>
     <div class="actions">
-      <button type="button" id="play" class="btn mb-icon-btn-inline" data-state="paused" aria-pressed="false" aria-label="Play clip" hidden><span class="mb-play-icon" aria-hidden="true">$play</span><span class="mb-pause-icon" aria-hidden="true">$pause</span><span class="mb-btn-label">Play</span></button>
+      <button type="button" id="play" class="btn mb-icon-btn-inline" data-state="paused" aria-label="Play clip" hidden><span class="mb-play-icon" aria-hidden="true">$play</span><span class="mb-pause-icon" aria-hidden="true">$pause</span><span class="mb-btn-label">Play</span></button>
       <a id="screenshot" class="mb-action-link" href="$cover" target="_blank" rel="noopener">$image <span>Screenshot</span></a>
     </div>
   </div>

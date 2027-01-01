@@ -150,6 +150,19 @@ def test_readme_feature_cards_and_note_parse_and_rewrite_links() -> None:
     with pytest.raises(ValueError, match=r"Expected '\*\*Title\.\*\* Body'"):
         manuals.readme_feature_cards("## What It’s Built For\n\n- Missing bold lead.\n")
 
+    with pytest.raises(ValueError, match="single paragraph per bullet"):
+        manuals.readme_feature_cards(
+            "## What It’s Built For\n\n- **Title.** First.\n\n  Second paragraph.\n"
+        )
+
+    with pytest.raises(ValueError, match="Nested lists are not supported"):
+        manuals.readme_feature_cards("## What It’s Built For\n\n- **Title.** Body.\n  - Nested.\n")
+
+    with pytest.raises(ValueError, match="at most one trailing note paragraph"):
+        manuals.readme_built_for_note_html(
+            "## What It’s Built For\n\n- **Title.** Body.\n\nFirst note.\n\nSecond note.\n"
+        )
+
 
 def test_only_public_screenshots_can_be_published(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -323,15 +323,29 @@ def readme_feature_cards(
                 break
             list_depth -= 1
         elif in_list and list_depth == 1 and token.type == "list_item_open":
-            inline_content: str | None = None
+            inlines: list[str] = []
             cursor = index + 1
-            while cursor < len(tokens) and tokens[cursor].type != "list_item_close":
-                if tokens[cursor].type == "inline":
-                    inline_content = tokens[cursor].content.strip()
-                    break
+            item_depth = 1
+            while cursor < len(tokens) and item_depth > 0:
+                item_token = tokens[cursor]
+                if item_token.type == "list_item_open":
+                    item_depth += 1
+                elif item_token.type == "list_item_close":
+                    item_depth -= 1
+                elif item_token.type in {"bullet_list_open", "ordered_list_open"}:
+                    raise ValueError(
+                        "Nested lists are not supported inside README What It’s Built For bullets"
+                    )
+                elif item_token.type == "inline":
+                    inlines.append(item_token.content.strip())
                 cursor += 1
-            if not inline_content:
+            if not inlines:
                 raise ValueError("Empty bullet in README What It’s Built For")
+            if len(inlines) != 1:
+                raise ValueError(
+                    "Expected a single paragraph per bullet in README What It’s Built For"
+                )
+            inline_content = inlines[0]
             match = re.match(r"^\*\*(.+?)\*\*\s+(.*)$", inline_content, flags=re.DOTALL)
             if match is None:
                 raise ValueError(
@@ -367,7 +381,12 @@ def readme_built_for_note_html(
             paragraphs.append(tokens[index + 1].content.strip())
     if not paragraphs:
         return ""
-    tree = parse_markdown("\n\n".join(paragraphs), title="", trust_mode="sanitized")
+    if len(paragraphs) > 1:
+        raise ValueError(
+            "Expected at most one trailing note paragraph under README What It’s Built For, "
+            f"found {len(paragraphs)}"
+        )
+    tree = parse_markdown(paragraphs[0], title="", trust_mode="sanitized")
     rewritten = rewrite(
         tree,
         "README.md",

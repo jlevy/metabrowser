@@ -515,11 +515,28 @@ body.mb-home-body .kpress-site-footer {
   margin-left: auto;
 }
 
-.mb-icon-btn-inline,
 .mb-action-link {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+:root .mb-showcase .btn.mb-icon-btn-inline:not([hidden]),
+:root .mb-dialog .btn.mb-dialog-close:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+:root .mb-showcase .btn.mb-icon-btn-inline:not([hidden]) {
+  min-width: 5.8em;
+}
+
+.mb-play-icon:not([hidden]),
+.mb-pause-icon:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
 }
 
 .mb-icon-btn-inline svg,
@@ -555,7 +572,6 @@ body.mb-home-body .kpress-site-footer {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--text);
   text-decoration: none;
 }
 
@@ -588,15 +604,10 @@ body.mb-home-body .kpress-site-footer {
 }
 
 .mb-dialog-title {
+  margin: 0;
   font-size: var(--document-body-font-size);
   font-weight: var(--weight-bold);
   color: var(--text);
-}
-
-.mb-dialog-close {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
 }
 
 .mb-walkthrough-dialog {
@@ -611,6 +622,8 @@ body.mb-home-body .kpress-site-footer {
 
 .mb-mac-dialog {
   width: min(92vw, 520px);
+  max-height: 90dvh;
+  overflow-y: auto;
 }
 
 .mb-dialog-body {

@@ -161,8 +161,14 @@
 
   /** @param {HTMLDialogElement} modal */
   function wireBackdropClose(modal) {
+    let backdropDown = false;
+    modal.addEventListener("pointerdown", (event) => {
+      backdropDown = event.target === modal;
+    });
     modal.addEventListener("click", (event) => {
-      if (event.target !== modal) {
+      const startedOnBackdrop = backdropDown;
+      backdropDown = false;
+      if (!startedOnBackdrop || event.target !== modal) {
         return;
       }
       const rect = modal.getBoundingClientRect();
@@ -178,17 +184,11 @@
   }
 
   const macDialog = get("#mac-install-dialog", HTMLDialogElement);
+  const downloadLink = get("#download", HTMLAnchorElement);
+  const macTrigger = get("#mac-install-trigger", HTMLButtonElement);
+  /** @type {HTMLElement | null} */
+  let macDialogOpener = null;
   wireBackdropClose(macDialog);
-  get("#download", HTMLAnchorElement).onclick = () => {
-    if (!macDialog.open) {
-      macDialog.showModal();
-    }
-  };
-  get("#mac-install-trigger", HTMLButtonElement).onclick = () => {
-    if (!macDialog.open) {
-      macDialog.showModal();
-    }
-  };
   for (const button of document.querySelectorAll("button[data-copy-command]")) {
     if (!(button instanceof HTMLButtonElement)) {
       continue;
@@ -248,7 +248,6 @@
   /** @param {boolean} playing */
   function setPlayState(playing) {
     play.dataset.state = playing ? "playing" : "paused";
-    play.setAttribute("aria-pressed", String(playing));
     play.setAttribute("aria-label", playing ? "Pause clip" : "Play clip");
     playLabel.textContent = playing ? "Pause" : "Play";
   }
@@ -258,7 +257,7 @@
     if (!video) {
       return;
     }
-    if (paused || !visible || document.hidden || dialog.open) {
+    if (paused || !visible || document.hidden || dialog.open || macDialog.open) {
       video.pause();
       return;
     }
@@ -273,6 +272,31 @@
       setPlayState(false);
     });
   }
+
+  /** @param {HTMLElement} opener */
+  function openMacDialog(opener) {
+    macDialogOpener = opener;
+    if (!macDialog.open) {
+      macDialog.showModal();
+      sync();
+    }
+  }
+
+  downloadLink.onclick = (event) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    openMacDialog(downloadLink);
+  };
+  macTrigger.onclick = () => {
+    openMacDialog(macTrigger);
+  };
+  macDialog.onclose = () => {
+    sync();
+    const opener = macDialogOpener;
+    macDialogOpener = null;
+    opener?.focus();
+  };
 
   /** @param {HTMLAnchorElement} active */
   function select(active) {

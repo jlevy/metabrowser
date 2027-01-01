@@ -190,7 +190,36 @@ try {
         [".mb-site-header .tab-btn.active", "Public Sans"],
       ],
     );
-    const homeMetrics = await evaluate(`(() => {
+    const homeMetrics = await evaluate(`(async () => {
+      let loadCls = 0;
+      const loadObserver = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          if (!entry.hadRecentInput) {
+            loadCls += entry.value;
+          }
+        }
+      });
+      loadObserver.observe({ type: "layout-shift", buffered: true });
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      for (const entry of loadObserver.takeRecords()) {
+        if (!entry.hadRecentInput) {
+          loadCls += entry.value;
+        }
+      }
+      loadObserver.disconnect();
+
+      let interactionCls = 0;
+      const interactionObserver = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          if (!entry.hadRecentInput) {
+            interactionCls += entry.value;
+          }
+        }
+      });
+      interactionObserver.observe({ type: "layout-shift" });
+
       const siteHeaders = document.querySelectorAll("header.mb-site-header").length;
       const kpressSiteHeaders = document.querySelectorAll(".kpress-site-header").length;
       const frame = document.querySelector(".mb-showcase-frame").getBoundingClientRect();
@@ -206,20 +235,59 @@ try {
       const macHeightBefore = macCard.getBoundingClientRect().height;
       const cliHeightBefore = cliCard.getBoundingClientRect().height;
       const downloadLink = document.getElementById("download");
+      const macTrigger = document.getElementById("mac-install-trigger");
       const macDialog = document.getElementById("mac-install-dialog");
+      const walkthroughDialog = document.getElementById("walkthrough-dialog");
       // Prevent external GitHub DMG download navigation during local browser checks while
       // still exercising the real click handler on #download.
       const preventNav = (e) => e.preventDefault();
       downloadLink.addEventListener("click", preventNav);
+      downloadLink.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }),
+      );
+      const modifierClickSkippedDialog = !macDialog.open;
       downloadLink.click();
       downloadLink.removeEventListener("click", preventNav);
       const macHeightAfter = macCard.getBoundingClientRect().height;
       const dialogOpenedOnDownload = Boolean(macDialog?.open);
-      macDialog.querySelector(".mb-dialog-close").click();
+      const macCloseBtn = macDialog.querySelector(".mb-dialog-close");
+      const macCloseDisplay = getComputedStyle(macCloseBtn).display;
+      const firstClosed = new Promise((resolve) =>
+        macDialog.addEventListener("close", resolve, { once: true }),
+      );
+      macCloseBtn.click();
       const dialogClosedOnButton = !macDialog.open;
-      document.getElementById("mac-install-trigger").click();
+      await firstClosed;
+      const focusRestoredToDownload = document.activeElement === downloadLink;
+      macTrigger.click();
       const dialogOpenedOnTrigger = Boolean(macDialog?.open);
+      const secondClosed = new Promise((resolve) =>
+        macDialog.addEventListener("close", resolve, { once: true }),
+      );
       macDialog.close();
+      await secondClosed;
+      const focusRestoredToTrigger = document.activeElement === macTrigger;
+
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      for (const entry of interactionObserver.takeRecords()) {
+        if (!entry.hadRecentInput) {
+          interactionCls += entry.value;
+        }
+      }
+      interactionObserver.disconnect();
+
+      // Measure computed display on #play when visible and on #walkthrough-dialog Close button.
+      const playBtn = document.getElementById("play");
+      const wasPlayHidden = playBtn.hidden;
+      playBtn.hidden = false;
+      const playDisplay = getComputedStyle(playBtn).display;
+      playBtn.hidden = wasPlayHidden;
+      const walkthroughCloseDisplay = getComputedStyle(
+        walkthroughDialog.querySelector(".mb-dialog-close"),
+      ).display;
+
       const nestedAnchors = document.querySelectorAll("a a").length;
       const featureCards = document.querySelectorAll("#features .mb-feature-card");
       const introParagraphs = document.querySelectorAll("#overview .mb-intro-body > p").length;
@@ -234,10 +302,7 @@ try {
           document.querySelector("#walkthrough-dialog .mb-dialog-close svg"),
         ),
       };
-      const clsEntries = performance.getEntriesByType("layout-shift") || [];
-      const cls = clsEntries
-        .filter((entry) => !entry.hadRecentInput)
-        .reduce((sum, entry) => sum + entry.value, 0);
+
       return {
         siteHeaders,
         kpressSiteHeaders,
@@ -251,15 +316,22 @@ try {
         macHeightBefore,
         cliHeightBefore,
         macHeightAfter,
+        modifierClickSkippedDialog,
         dialogOpenedOnDownload,
         dialogClosedOnButton,
+        focusRestoredToDownload,
         dialogOpenedOnTrigger,
+        focusRestoredToTrigger,
+        playDisplay,
+        macCloseDisplay,
+        walkthroughCloseDisplay,
         nestedAnchors,
         featureCardCount: featureCards.length,
         featureCardAllDivs: [...featureCards].every((el) => el.tagName === "DIV"),
         introParagraphs,
         svgChecks,
-        cls,
+        loadCls,
+        interactionCls,
       };
     })()`);
     assert.equal(homeMetrics.siteHeaders, 1, `${theme} homepage must have one site header`);
@@ -296,6 +368,11 @@ try {
       `${theme} .mb-start-mac and .mb-start-cli must stay equal height (${homeMetrics.macHeightBefore} vs ${homeMetrics.cliHeightBefore})`,
     );
     assert.equal(
+      homeMetrics.modifierClickSkippedDialog,
+      true,
+      `${theme} Cmd-clicking Download for Mac must not hijack with #mac-install-dialog`,
+    );
+    assert.equal(
       homeMetrics.dialogOpenedOnDownload,
       true,
       `${theme} clicking Download for Mac must open #mac-install-dialog`,
@@ -306,9 +383,31 @@ try {
       `${theme} clicking Close must close #mac-install-dialog`,
     );
     assert.equal(
+      homeMetrics.focusRestoredToDownload,
+      true,
+      `${theme} closing #mac-install-dialog must restore focus to #download`,
+    );
+    assert.equal(
       homeMetrics.dialogOpenedOnTrigger,
       true,
       `${theme} clicking Install & update steps must open #mac-install-dialog`,
+    );
+    assert.equal(
+      homeMetrics.focusRestoredToTrigger,
+      true,
+      `${theme} closing #mac-install-dialog must restore focus to #mac-install-trigger`,
+    );
+    assert.ok(
+      ["flex", "inline-flex"].includes(homeMetrics.playDisplay),
+      `${theme} #play must render as flex/inline-flex (got ${homeMetrics.playDisplay})`,
+    );
+    assert.ok(
+      ["flex", "inline-flex"].includes(homeMetrics.macCloseDisplay),
+      `${theme} #mac-install-dialog Close button must render as flex/inline-flex (got ${homeMetrics.macCloseDisplay})`,
+    );
+    assert.ok(
+      ["flex", "inline-flex"].includes(homeMetrics.walkthroughCloseDisplay),
+      `${theme} #walkthrough-dialog Close button must render as flex/inline-flex (got ${homeMetrics.walkthroughCloseDisplay})`,
     );
     assert.equal(homeMetrics.nestedAnchors, 0, `${theme} homepage must have zero nested <a> tags`);
     assert.equal(
@@ -339,10 +438,14 @@ try {
       },
       `${theme} every showcase and modal control must render its Lucide SVG icon`,
     );
+    assert.ok(
+      homeMetrics.loadCls < 0.001,
+      `${theme} homepage load CLS must stay near zero (got ${homeMetrics.loadCls})`,
+    );
     assert.equal(
-      homeMetrics.cls,
+      homeMetrics.interactionCls,
       0,
-      `${theme} homepage must have CLS = 0 (got ${homeMetrics.cls})`,
+      `${theme} homepage interaction CLS must be 0 (got ${homeMetrics.interactionCls})`,
     );
     await assertLinkCardHoverNoUnderline(theme);
     await evaluate(`document.querySelector('${docs}').click()`);

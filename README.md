@@ -110,9 +110,9 @@ upgrade/rollback steps, or run `metab --help` / `metab docs installation` offlin
   inline.
 - **Built for people and coding agents.** Install the
   [Agent Skill](docs/guide-installation.md#the-agent-skill) so coding agents can inspect
-  files, structured data, diffs, and logs with full CLI parity, hand any page straight
-  into your window via `metab open`, and author
-  [Guided Reviews](docs/guide-working-with-agents.md).
+  files, structured data, diffs, and logs with full CLI parity, open any page in your
+  window via `metab open`, and follow
+  [working with agents](docs/guide-working-with-agents.md) to author reviews.
 - **Native macOS app, web browser, and plugins.** One local Python runtime serves both
   **Metabrowser.app** and any web browser, staying fast online and
   [graceful offline](docs/metabrowser-system-design.md#stay-fast-online-and-graceful-offline).
