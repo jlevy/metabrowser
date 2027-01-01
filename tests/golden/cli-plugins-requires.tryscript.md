@@ -71,14 +71,13 @@ assets in static_root:
 ```console
 $ metab doctor --plugins-dir ok 2>/dev/null
 metab doctor: open_in browser (environment); --present looks for no app
-metab doctor: 20 plugin(s) OK (1 disabled)
+metab doctor: 19 plugin(s) OK (1 disabled)
 plugin requirements:
   agents: requires structured
   delimited: requires table
   diff: requires structured, pdf, markdown
   event-log: requires agents
   folder: requires markdown
-  fsqlite: requires sqlite, table
   github: requires markdown, diff
   markdown: requires pdf
   softschema: requires markdown, structured, table
@@ -126,7 +125,6 @@ plugin requirements:
   diff: requires structured, pdf, markdown
   event-log: requires agents
   folder: requires markdown
-  fsqlite: requires sqlite, table
   github: requires markdown, diff
   markdown: requires pdf
   softschema: requires markdown, structured, table
@@ -154,7 +152,6 @@ plugin requirements:
   diff: requires structured, pdf, markdown
   event-log: requires agents
   folder: requires markdown
-  fsqlite: requires sqlite, table
   github: requires markdown, diff
   markdown: requires pdf
   softschema: requires markdown, structured, table

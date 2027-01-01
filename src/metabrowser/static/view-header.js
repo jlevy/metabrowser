@@ -263,8 +263,7 @@
       const isContainerChild =
         typeof containerData.container_inner === "string" &&
         containerData.container_inner.length > 0;
-      const isTableChild =
-        isContainerChild && (data.kind === "sqlite" || data.kind === "sqlite-store");
+      const isTableChild = isContainerChild && data.kind === "sqlite";
       // Keyed off the logical name, as a tree row's icon is; container-child tables use the
       // shared table/grid icon in their parent container's file-type color.
       const logicalName = getLogicalName({

@@ -136,11 +136,10 @@ def test_p_is_the_pulls_tab_in_every_kind_and_r_is_free() -> None:
 
 
 def test_i_is_the_issues_tab_in_every_kind_and_sqlite_info_uses_d() -> None:
-    """``I`` opens the Issues tab everywhere (OD-8); SQLite and fsqlite Info use ``D``."""
+    """``I`` opens the Issues tab everywhere (OD-8); SQLite Info uses ``D``."""
     assert RESERVED_SHELL_KEYS["i"].purpose == "Issues tab"
-    for kind in ("sqlite", "sqlite-store"):
-        info_views = [v for v in server._views_for_kind(kind) if v["id"] == "info"]
-        assert [v["key"] for v in info_views] == ["d"], kind
+    info_views = [v for v in server._views_for_kind("sqlite") if v["id"] == "info"]
+    assert [v["key"] for v in info_views] == ["d"]
     check = check_view_keys("sqlite", [{"id": "info", "key": "I"}])
     assert check.views == [{"id": "info"}]
     assert len(check.problems) == 1 and "Issues tab" in str(check.problems[0])

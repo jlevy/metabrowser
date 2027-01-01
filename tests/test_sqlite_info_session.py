@@ -80,7 +80,7 @@ def _stage(root: Path) -> None:
         "CREATE VIEW shout AS SELECT upper(v) AS v FROM t;"
         "CREATE TRIGGER t_touch AFTER UPDATE ON t BEGIN SELECT 1; END;"
         "PRAGMA user_version = 7;"
-        "PRAGMA application_id = 1179865420;"  # 0x4653514C, "FSQL": an fsqlite snapshot
+        "PRAGMA application_id = 1196444487;"  # 0x47504B47, "GPKG": GeoPackage
     )
     connection.close()
     scenarios.age(app)

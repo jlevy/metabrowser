@@ -1,0 +1,61 @@
+<section class="mb-start" id="get-started" aria-labelledby="try-heading">
+  <h2 id="try-heading">Try Metabrowser</h2>
+  <div class="mb-card-grid mb-start-grid">
+    <div class="mb-card mb-start-cell mb-start-mac">
+      <div class="mb-start-head">
+        <h3 class="mb-start-title">Native app for macOS</h3>
+        <span class="mb-start-meta">macOS $macos+ · Apple silicon</span>
+      </div>
+      <div class="mb-start-mac-row">
+        <a id="download" class="btn mb-cta" href="$dmg">Download for Mac</a>
+      </div>
+      <p class="mb-start-note">
+        First launch walks you through
+        <a href="docs/installation.html#the-macos-app">installing uv and the CLI</a>.
+      </p>
+      <div class="mac-guide" hidden>
+        Drag <strong>Metabrowser.app</strong> to Applications, open it, and choose
+        <strong>Continue Setup</strong>. Copy the commands or
+        <a href="docs/macos.html#what-the-app-shows-without-a-usable-metab">ask your agent</a> to run them.
+      </div>
+    </div>
+    <div class="mb-card mb-start-cell mb-start-cli">
+      <div class="mb-start-head">
+        <h3 class="mb-start-title">CLI + web for macOS, Windows, and Linux</h3>
+        <span class="mb-start-meta">Requires <a href="docs/installation.html#install-uv">uv</a></span>
+      </div>
+      <div class="mb-command-bar command">
+        <code>$command .</code>
+        <button type="button" class="btn mb-copy-btn" data-copy-command hidden>$copy <span aria-live="polite">Copy</span></button>
+      </div>
+      <p class="mb-start-note">
+        Browse your current folder in any web browser, or
+        <a href="#examples">try a public repository</a>.
+      </p>
+    </div>
+  </div>
+</section>
+
+$story
+
+<section class="mb-showcase gallery" aria-labelledby="showcase-heading">
+  <h2 id="showcase-heading">Selected Features</h2>
+  <div class="tab-bar tabs" aria-label="Feature demos">$tabs</div>
+  <div class="mb-showcase-frame">
+    <div class="screen" id="screen">
+      <a id="still" href="$cover" target="_blank" rel="noopener"><img src="$cover" width="1600" height="1094" alt="$caption" fetchpriority="high"></a>
+    </div>
+  </div>
+  <div class="mb-showcase-foot">
+    <div class="caption" aria-live="polite">$caption</div>
+    <div class="actions">
+      <button type="button" id="play" class="btn" hidden></button>
+      <a id="screenshot" href="$cover" target="_blank" rel="noopener">$image Screenshot</a>
+      <a id="tour" href="$tour">$tour_title</a>
+    </div>
+  </div>
+  <dialog aria-label="Full walkthrough">
+    <form method="dialog"><span>Metabrowser</span><button type="submit" class="btn" autofocus>Close</button></form>
+    <video controls playsinline preload="none" aria-label="Metabrowser walkthrough"></video>
+  </dialog>
+</section>

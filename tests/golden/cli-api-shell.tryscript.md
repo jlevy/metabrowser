@@ -844,30 +844,6 @@ status: 200
       "kind": "api"
     },
     {
-      "path": "/api/plugin/fsqlite/children",
-      "methods": [
-        "GET",
-        "HEAD"
-      ],
-      "kind": "api"
-    },
-    {
-      "path": "/api/plugin/fsqlite/info",
-      "methods": [
-        "GET",
-        "HEAD"
-      ],
-      "kind": "api"
-    },
-    {
-      "path": "/api/plugin/fsqlite/schema",
-      "methods": [
-        "GET",
-        "HEAD"
-      ],
-      "kind": "api"
-    },
-    {
       "path": "/api/plugin/github/activity",
       "methods": [
         "GET",
@@ -1574,7 +1550,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 148
+  "count": 145
 }
 ? 0
 ```

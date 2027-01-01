@@ -60,7 +60,6 @@ def test_shim_loads_every_builtin_plugin(shim_output: dict[str, Any]) -> None:
         "code_analysis",
         "delimited",
         "folder",
-        "fsqlite",
         "github",
         "html",
         "image",

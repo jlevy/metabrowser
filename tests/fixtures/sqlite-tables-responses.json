@@ -178,28 +178,20 @@
         "generation": "G",
         "tables": [
           {
-            "id": "applied_tx",
-            "label": "applied_tx",
-            "group": "internal",
-            "keyed": true,
-            "estimate": 0,
-            "path": "snapshot.db/applied_tx"
-          },
-          {
-            "id": "fsqlite_meta",
-            "label": "fsqlite_meta",
-            "group": "internal",
-            "keyed": true,
-            "estimate": 0,
-            "path": "snapshot.db/fsqlite_meta"
-          },
-          {
             "id": "items",
             "label": "items",
             "group": "tables",
             "keyed": true,
             "estimate": 1,
             "path": "snapshot.db/items"
+          },
+          {
+            "id": "sqlite_sequence",
+            "label": "sqlite_sequence",
+            "group": "internal",
+            "keyed": true,
+            "estimate": 1,
+            "path": "snapshot.db/sqlite_sequence"
           }
         ]
       }

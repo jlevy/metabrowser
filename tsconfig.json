@@ -13,6 +13,7 @@
     "strictNullChecks": true
   },
   "include": [
+    "website/site.js",
     "apps/macos/webkit-gate/probe.js",
     "src/metabrowser/static/**/*.d.ts",
     "src/metabrowser/static/**/*.js",

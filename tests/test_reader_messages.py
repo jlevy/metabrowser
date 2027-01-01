@@ -260,11 +260,6 @@ _WORKER_FALLBACK = (
 BROWSER_ALLOWLIST: dict[tuple[str, str, str], str] = {
     ("builtin_plugins/diff/diff-model.js", "exception-text", "validateManifest"): _VALIDATORS,
     ("builtin_plugins/diff/diff-model.js", "exception-text", "validateDocument"): _VALIDATORS,
-    ("builtin_plugins/fsqlite/store-model.js", "mechanics", "pendingText"): (
-        "an fsqlite store's transactions are envelopes in its own format, and the store's "
-        "Info view shows the store's state as content, as a database's Info view does "
-        '(docs/design-system-messages.md, "Where the Detail Goes")'
-    ),
     ("builtin_plugins/markdown/markdown-worker-client.js", "mechanics", "ensureWorker"): (
         _WORKER_FALLBACK
     ),

@@ -2198,9 +2198,6 @@ export function liveFailure(code, subject = "table") {
   if (code === "busy" || code === "source_busy") {
     return `The file is busy, so these are the ${held} last read; the ${noun} refreshes once it can.`;
   }
-  if (code === "snapshot_moved") {
-    return `This store moved to a newer snapshot, so these are the ${held} last read; the ${noun} refreshes once it can.`;
-  }
   if (code === "not_found") {
     return `This file is no longer there, so these are the ${held} last read.`;
   }

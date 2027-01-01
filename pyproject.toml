@@ -147,6 +147,8 @@ exclude = [
     "/vendor/",
     # The native macOS app (Swift) builds separately and never ships in the Python package.
     "/apps/",
+    # The stand-alone site ships separately on Render.
+    "/website/",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -279,7 +281,7 @@ ignore-words-list = "browseable,fo,rouge,ue,unparseable"
 # guard covers a direct codespell run, since devtools/lint.py already asks
 # git for the doc set and git honors .gitignore. vendor/ holds vendored
 # first-party submodules (vidtk, kpress), each a repository with its own checks.
-skip = "*/static/vendor/*,./attic/*,./vendor/*"
+skip = "*/static/vendor/*,./attic/*,./vendor/*,website/dist/*,./website/dist/*,*/website/dist/*"
 
 [tool.pytest.ini_options]
 python_files = ["test_*.py"]

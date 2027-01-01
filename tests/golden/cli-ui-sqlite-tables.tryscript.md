@@ -77,8 +77,7 @@ $ node tests/dom/sqlite-tables-session.js
       "items → /view/snapshot.db/items  about 1 row"
     ],
     "Internal tables": [
-      "applied_tx → /view/snapshot.db/applied_tx  about 0 rows",
-      "fsqlite_meta → /view/snapshot.db/fsqlite_meta  about 0 rows"
+      "sqlite_sequence → /view/snapshot.db/sqlite_sequence  about 1 row"
     ]
   },
   "schema of app.db": {

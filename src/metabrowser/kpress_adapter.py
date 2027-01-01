@@ -34,7 +34,7 @@ from html import escape
 from importlib.metadata import version as distribution_version
 from importlib.util import find_spec
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Literal, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, TypedDict, cast
 from urllib.parse import quote
 
 from metabrowser import encoded_assets
@@ -125,6 +125,29 @@ _TOC_COLLAPSE_DEPTH = 1
 TOC_MIN_HEADINGS: Final[int] = 5
 TOC_MIN_WORDS: Final[int] = 400
 
+
+class DocumentOptions(TypedDict):
+    host: str
+    show_doc_header: bool
+    toc_min_headings: int
+    toc_min_words: int
+    toc_collapse_depth: int
+    diagrams: Literal["mermaid"]
+
+
+def document_options() -> DocumentOptions:
+    """Reading policy shared by the dynamic view and standalone KPress pages."""
+    return DocumentOptions(
+        host="metabrowser",
+        show_doc_header=False,
+        toc_min_headings=TOC_MIN_HEADINGS,
+        toc_min_words=TOC_MIN_WORDS,
+        toc_collapse_depth=_TOC_COLLAPSE_DEPTH,
+        # Mermaid fences draw as diagrams and SVG fences stay highlighted code.
+        diagrams="mermaid",
+    )
+
+
 # These two package assets are unconditional browser-shell dependencies. Serve
 # resolves them before Uvicorn starts so their first requests do not pay the
 # deferred KPress import while inventory startup is competing for the CPU.
@@ -174,6 +197,7 @@ __all__ = [
     "TOC_MIN_WORDS",
     "build_export_request",
     "clear_render_cache",
+    "document_options",
     "document_stylesheets",
     "export_kpress_document",
     "get_kpress_static_asset",
@@ -329,8 +353,6 @@ def render_kpress_view(
     if plain_code or marked.placements:
         _install_fence_renderer()
     # Keep KPress’s cached plain and highlighted renders separate.
-    # KPress defaults to font_mode="custom", which uses vendored PT Serif /
-    # Source Sans reader faces. Host fonts apply only when font_mode="host".
     request = runtime.KPressRenderRequest(
         source_text=marked.source,
         source_path=source_path,
@@ -343,20 +365,11 @@ def render_kpress_view(
         frontmatter_error=frontmatter_error,
         profile=profile,
         include_theme_resolver=False,
-        host="metabrowser",
+        **document_options(),
         asset_url_prefix=kpress_asset_url_prefix()
         if asset_url_prefix is None
         else asset_url_prefix,
-        # metabrowser shows the file path in its own file-header, so suppress
-        # KPress's rendered <h1> doc header rather than hiding it with host CSS.
-        show_doc_header=False,
         include_toc=include_toc,
-        toc_min_headings=TOC_MIN_HEADINGS,
-        toc_min_words=TOC_MIN_WORDS,
-        toc_collapse_depth=_TOC_COLLAPSE_DEPTH,
-        # Mermaid fences draw as diagrams and ```svg fences stay highlighted code, as
-        # GitHub shows both, so a page reads here as it does there.
-        diagrams="mermaid",
     )
     ids = _FENCE_IDS.set(frozenset(p["id"] for p in marked.placements))
     plain = _PLAIN_CODE.set(plain_code)
