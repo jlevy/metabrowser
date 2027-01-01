@@ -2,7 +2,9 @@
 
 import argparse
 import json
+import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from html import escape, unescape
@@ -54,6 +56,68 @@ SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
 APP = ROOT / "src/metabrowser"
 HOME = "website/index.md"
+_CF_TOKEN_RE = re.compile(r"^[A-Za-z0-9]{16,64}$")
+_UUID_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+_GOATCOUNTER_CODE_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_DEFAULT_UMAMI_SRC = "https://cloud.umami.is/script.js"
+
+
+def analytics_head_html(env: Mapping[str, str] | None = None) -> str:
+    """Return an optional cookieless, deferred analytics script tag from build env vars.
+
+    Returns ``""`` when no analytics provider is configured so local builds, tests, and
+    checked-in source stay offline and free of third-party tokens.
+    """
+    source = os.environ if env is None else env
+    cf_token = source.get("METABROWSER_CF_ANALYTICS_TOKEN", "").strip()
+    umami_id = source.get("METABROWSER_UMAMI_WEBSITE_ID", "").strip()
+    goat_code = source.get("METABROWSER_GOATCOUNTER_CODE", "").strip()
+    configured = [
+        name
+        for name, val in (("cloudflare", cf_token), ("umami", umami_id), ("goatcounter", goat_code))
+        if val
+    ]
+    if not configured:
+        return ""
+    if len(configured) > 1:
+        raise ValueError(
+            f"Configure at most one analytics provider, found: {', '.join(configured)}"
+        )
+    if cf_token:
+        if not _CF_TOKEN_RE.fullmatch(cf_token):
+            raise ValueError("Invalid METABROWSER_CF_ANALYTICS_TOKEN format")
+        beacon = json.dumps({"token": cf_token})
+        return (
+            '<script defer src="https://static.cloudflareinsights.com/beacon.min.js" '
+            f"data-cf-beacon='{beacon}'></script>\n"
+        )
+    if umami_id:
+        if not _UUID_RE.fullmatch(umami_id):
+            raise ValueError("Invalid METABROWSER_UMAMI_WEBSITE_ID format (expected UUID)")
+        umami_src = (
+            source.get("METABROWSER_UMAMI_SRC", _DEFAULT_UMAMI_SRC).strip() or _DEFAULT_UMAMI_SRC
+        )
+        parsed = urlsplit(umami_src)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or any(ch.isspace() or ord(ch) < 0x20 for ch in umami_src)
+        ):
+            raise ValueError("METABROWSER_UMAMI_SRC must be an https:// URL without credentials")
+        return (
+            f'<script defer src="{escape(umami_src)}" '
+            f'data-website-id="{escape(umami_id)}"></script>\n'
+        )
+    if not _GOATCOUNTER_CODE_RE.fullmatch(goat_code):
+        raise ValueError("Invalid METABROWSER_GOATCOUNTER_CODE format")
+    return (
+        f'<script data-goatcounter="https://{goat_code}.goatcounter.com/count" '
+        'async src="https://gc.zgo.at/count.js"></script>\n'
+    )
 
 
 def releases_manifest(root: Path | None = None) -> dict[str, object]:
@@ -726,12 +790,23 @@ def render(output: Path, media: Path | None) -> None:
         )
         tour = release["base_url"] + release["assets"]["video"]["name"]
 
+    def _no_images(_name: str, _data: bytes) -> str:
+        raise ValueError("Unexpected image in homepage card")
+
     glyphs = visuals.icons(APP)
     intro_section = _render_intro_section(readme_intro_html(raw_readme))
-    story_section = _render_story_section(
-        settings["story"]["heading"],
-        settings["story"]["paragraphs"],
-    )
+    story_section = rewrite(
+        DocumentTree(
+            title="",
+            html=_render_story_section(
+                settings["story"]["heading"],
+                settings["story"]["paragraphs"],
+            ),
+            profile="document",
+        ),
+        HOME,
+        _no_images,
+    ).html
     release_url = f"{REPO}/releases/tag/macos-v{launch.version}"
     gallery = Template((SITE / "template.html").read_text(encoding="utf-8")).substitute(
         **glyphs,
@@ -748,9 +823,6 @@ def render(output: Path, media: Path | None) -> None:
         tour=escape(tour),
         tour_title="Full walkthrough" if media else "Watch the demo",
     )
-
-    def _no_images(_name: str, _data: bytes) -> str:
-        raise ValueError("Unexpected image in homepage card")
 
     features_section = _render_features_section(
         readme_feature_cards(raw_readme, _no_images),
@@ -829,6 +901,8 @@ def render(output: Path, media: Path | None) -> None:
         raise ValueError("Could not fingerprint KPress assets")
     directory = f"assets/kpress-{stamp[1:]}"
     manifest = AssetManifest()
+
+    analytics_snippet = analytics_head_html()
 
     def publish(source: str, route: str, markdown: str) -> None:
         nonlocal manifest
@@ -917,6 +991,7 @@ def render(output: Path, media: Path | None) -> None:
             f'<meta name="twitter:image:alt" content="{escape(og_alt)}">\n'
             f'<link rel="stylesheet" href="{base}{css}">\n'
             f'<script defer src="{base}{script}"></script>\n'
+            f"{analytics_snippet}"
             f"{SPECULATION_RULES}"
         )
 

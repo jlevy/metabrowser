@@ -19,7 +19,7 @@ demos:
 manuals_highlights:
   - [Quick Start, "../README.md#quick-start", "Install paths, built-in views, and scale overview"]
   - [Installation Guide, "../docs/guide-installation.md", "macOS app, uv/CLI setup, Git, gh, and agent skill"]
-  - [UI Walkthrough, "../docs/guide-ui-walkthrough.md", "Tour of Files, Commits, Pulls, and keyboard flow"]
+  - [System Design Principles, "../docs/metabrowser-system-design.md", "Motivation, offline-first architecture, and core design principles"]
   - [Working With Agents, "../docs/guide-working-with-agents.md", "Install the Agent Skill and collaborate with coding agents"]
   - [CLI Reference, "../docs/reference-cli.md", "Every subcommand, flag, setting, and exit code"]
   - [Plugin Quickstart, "../docs/plugin-quickstart.md", "Turn any format or dataset into a native view"]
@@ -39,6 +39,9 @@ story:
       asking an agent to write a plugin in Python, HTML, and JavaScript, and it’s inherently CLI-
       and agent-friendly. That’s why I called it a “meta” browser: it’s not so much an app as a
       framework for building visualization experiences over lots of data. I hope you find it useful.
+    - >-
+      Read [Metabrowser System Design Principles](../docs/metabrowser-system-design.md) for the full
+      motivation, architecture, and principles behind Metabrowser.
 colophon:
   - >-
     Built with 🤍 by [Josh](https://x.com/ojoshe) in San Francisco.

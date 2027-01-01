@@ -2,7 +2,7 @@
 
 There are two ways to install Metabrowser:
 
-1. **On macOS (recommended), [Native macOS App](#the-macos-app) and CLI:** Download the
+1. **On macOS (recommended), [The macOS App](#the-macos-app) and CLI:** Download the
    latest signed disk image (`Metabrowser-<version>-arm64.dmg`; Apple silicon / `arm64`
    only, no Intel Mac build) from [metabrowser.dev](https://metabrowser.dev) or
    [GitHub Releases](https://github.com/jlevy/metabrowser/releases), drag
@@ -14,7 +14,14 @@ There are two ways to install Metabrowser:
    `uv tool install metabrowser@latest` (or `uvx metabrowser@latest serve .`). On macOS
    you can add the native app later at any time.
 
-For coding agents, also see [The Agent Skill](#the-agent-skill).
+**Bidirectional discovery on macOS:** You can install `Metabrowser.app` and `metab` in
+either order. `Metabrowser.app` discovers an installed `metab` automatically on launch,
+and `metab open` discovers an installed `Metabrowser.app` and hands targets directly to
+it (or opens your web browser when the app is not installed).
+
+For coding agents, install the bundled [Agent Skill](#the-agent-skill) with
+`metab skill install --global` (or `--project` from a repository root; available in
+`metab` 0.22.0 or later, with a direct folder copy fallback for earlier releases).
 
 ## Release Status
 
@@ -43,21 +50,63 @@ See [The macOS App](#the-macos-app) for download and verification steps.
 ## The macOS App
 
 **Platform:** Apple silicon (`arm64`) Macs on macOS 26 or later (no Intel Mac build).
-On macOS, starting here is the easiest way to get both **Metabrowser.app** and the
-`metab` CLI:
+Starting here is the quickest way to install both **Metabrowser.app** and the `metab`
+CLI:
 
 1. Download **`Metabrowser-<version>-arm64.dmg`** from
-   [metabrowser.dev](https://metabrowser.dev) or the latest **`macOS App v*`** entry on
-   [GitHub Releases](https://github.com/jlevy/metabrowser/releases) (Developer ID signed
-   and Apple notarized).
-2. Open the disk image, drag **Metabrowser.app** into **Applications**, and launch it.
+   [metabrowser.dev](https://metabrowser.dev) or
+   [GitHub Releases](https://github.com/jlevy/metabrowser/releases).
+2. Open the disk image, drag **Metabrowser.app** into **Applications**, and open it.
 3. Follow the welcome **CLI Setup** prompt to install `uv` and `metab`. Once finished,
-   you have both the Mac app and `metab` in your terminal (`metab open` automatically
-   opens targets in the Mac app).
+   both the Mac app and `metab` discover each other automatically (`metab open` opens
+   targets directly in the Mac app).
+
+### Update the macOS App
+
+Choose **Metabrowser > Check for Updates…** in the app (available starting with the
+macOS app release paired with `metab` 0.22.0) or run `metab updates` in Terminal
+(`metab` 0.22.0 or later), or check
+[GitHub Releases](https://github.com/jlevy/metabrowser/releases) directly.
+When a newer macOS app release is available, update it first:
+
+1. Download the latest `Metabrowser-<version>-arm64.dmg` from
+   [metabrowser.dev](https://metabrowser.dev) or
+   [GitHub Releases](https://github.com/jlevy/metabrowser/releases) (or rebuild locally
+   with `make macos-dmg`).
+2. **Quit Metabrowser (`⌘Q`) first** before replacing the app bundle.
+3. Open the disk image, drag **Metabrowser.app** to **Applications**, and choose
+   **Replace**.
+4. Reopen **Metabrowser** from **Applications**.
+
+Signed upgrades preserve your settings, saved session windows, and macOS folder
+permissions. The [macOS build guide](../apps/macos/README.md) has build, test, and
+signing details.
+
+### Choose the Runtime and Open a Folder
+
+If a compatible `metab` is already installed, the app discovers it automatically on
+launch. If `metab` is missing, older than the app requires, or skipped during automatic
+discovery, the app opens a welcome setup prompt; click **Open CLI Setup** to open
+**Settings > CLI Setup**, which shows the installed `metab` version alongside what the
+app recommends, Astral uv installation instructions, a copyable
+`uv tool install metabrowser@latest` command, a **Copy Instructions for Agent** button,
+and **Refresh** (while also watching for `metab` to appear automatically).
+
+If the published CLI meets the app’s minimum, follow [Install metab](#install-metab) to
+install or update it where the app can find it.
+If your preview needs a newer runtime, choose **Metabrowser > Settings… > CLI Setup >
+Choose metab…** and select the checkout’s `.venv/bin/metab`. Use **File > Open Folder…**
+to open a folder. The app starts its server and displays its files in a window.
+
+If a folder fails to open, **Help > Check Setup…** checks the CLI, tools, and paths the
+app uses. If you installed or updated `metab` while the app was running, use **Settings
+\> CLI Setup > Refresh**, and restart any open folders the app offers to reload.
+See [Choosing a metab](guide-macos-app.md#choosing-a-metab) for discovery and trust
+checks and [Checking the Setup](guide-macos-app.md#checking-the-setup) for the report.
 
 ### Verify a Download
 
-Before opening a downloaded disk image, you can optionally verify its SHA-256 checksum,
+Before opening a downloaded disk image, you can optionally verify its SHA-256 digest,
 immutable GitHub Release asset signature, and GitHub build provenance attestation.
 Download both `Metabrowser-<version>-arm64.dmg` and its `.sha256` file from the same
 `macos-v*` release on [GitHub Releases](https://github.com/jlevy/metabrowser/releases),
@@ -77,52 +126,24 @@ Stop if any check fails.
 If Gatekeeper blocks a signed, notarized build, stop and check the release notes and
 download; keep quarantine intact.
 
-### Choose the Runtime and Open a Folder
-
-If a compatible `metab` is already installed, the app discovers it automatically on
-launch. If `metab` is missing, older than the app requires, or skipped during automatic
-discovery, the app opens a welcome CLI setup prompt; click **Continue Setup** to open
-**Settings > CLI Setup**, which provides Astral uv installation instructions, a copyable
-`uv tool install metabrowser@latest` command, a **Copy Instructions for Agent** button,
-and **Refresh** (while also watching for `metab` to appear automatically).
-
-If the published CLI meets the app’s minimum, follow [Install metab](#install-metab) to
-install or upgrade it where the app can find it.
-If your preview needs a newer runtime, choose **Metabrowser > Settings… > CLI Setup >
-Choose metab…** and select the checkout’s `.venv/bin/metab`. Use **File > Open Folder…**
-to open a folder. The app starts its server and displays its files in a window.
-
-If a folder fails to open, **Help > Check Setup…** checks the runtime, tools, and paths
-the app uses. If you installed or updated `metab` while the app was running, use
-**Settings > CLI Setup > Refresh**. Restart any folder servers the app offers to
-restart. See [Choosing a metab](guide-macos-app.md#choosing-a-metab) for discovery and
-trust checks and [Checking the Setup](guide-macos-app.md#checking-the-setup) for the
-report.
-
-To update the app, download a newer disk image from GitHub Releases or rebuild it from
-an updated checkout.
-A disk image you build with `make macos-dmg` is signed for the Mac that built it.
-Drag the app from the image to Applications and open it there.
-The [macOS build guide](../apps/macos/README.md) has the build, test, and signing
-details.
-
 ### Independent Updates and Compatibility
 
-The `metab` CLI and `Metabrowser.app` release separately and can be installed or
-upgraded in either order at any time:
+The `metab` CLI and `Metabrowser.app` release separately, discover each other
+automatically, and can be installed or updated in either order at any time:
 
-- **App newer than CLI:** the app’s startup CLI setup prompt and **Settings > CLI
-  Setup** (as well as `metab doctor`) report the required minimum `metab` version and
-  guide upgrading with `uv tool install metabrowser@latest`.
+- **App newer than CLI:** **Settings > CLI Setup**, **Metabrowser > Check for
+  Updates…**, the startup Welcome prompt, `metab updates`, and `metab doctor` report the
+  minimum `metab` version the app requires and guide updating with
+  `uv tool install metabrowser@latest`.
 - **CLI newer than app (compatible):** the app detects the updated `metab` executable
-  automatically, uses it for new windows, and offers **Restart Servers** for
-  already-open windows.
+  automatically, uses it for new windows, and offers **Restart Folder** (or **Restart
+  Folders**) for already-open windows.
 - **CLI newer than app (incompatible):** `metab open` refuses handoff to the older app
   bundle with `app_too_old` (falling back to your web browser when `open_in` is `auto`),
-  and `metab doctor` and **Help > Check Setup…** flag the older app bundle with a link
-  to [GitHub Releases](https://github.com/jlevy/metabrowser/releases).
-  If a newer `metab` fails validation on launch, the startup prompt and **Settings > CLI
-  Setup** link to GitHub Releases as well.
+  while `metab updates`, `metab doctor`, **Metabrowser > Check for Updates…**, and
+  **Help > Check Setup…** flag the older app bundle with a link to
+  [metabrowser.dev](https://metabrowser.dev) and
+  [GitHub Releases](https://github.com/jlevy/metabrowser/releases).
 
 ### Build the Preview From Source
 
@@ -198,8 +219,6 @@ uvx metabrowser@latest --version
 uvx metabrowser@latest serve ./path/to/directory
 ```
 
-These examples use the subcommands introduced in 0.19.0. If a release cutoff selects an
-earlier build, use `uvx metabrowser@latest --help` to check its syntax.
 For a reproducible local, CI, or agent run, replace `<version>` with the release you
 reviewed:
 
@@ -223,17 +242,16 @@ parser. To keep a free-threaded interpreter, use the plain install with its inte
 selector, such as `--python 3.14t`.
 
 The package installs both `metab` and `metabrowser`. The second name lets `uvx` run the
-package by name. To upgrade an accelerated install, keep the accelerator in the
-requirement (replacing `<version>` with a reviewed release if pinning):
+package by name. To update an accelerated install, keep the accelerator in the
+requirement:
 
 ```shell
-uv tool install --upgrade --python 3.14+gil 'metabrowser[yaml-accelerator]==<version>'
+uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'
 ```
 
-For a plain uv install, run `uv tool install metabrowser@latest` (or
-`uv tool install --upgrade 'metabrowser==<version>'` for a pinned release).
-For a pipx install, use `pipx upgrade metabrowser`. To repair a uv install, add
-`--reinstall` to the matching install command and check it with `metab doctor`.
+For a plain uv install, run `uv tool install metabrowser@latest`. For a pipx install,
+run `pipx upgrade metabrowser`. To repair a uv install, add `--reinstall` to the
+matching install command and check it with `metab doctor`.
 
 Metabrowser installs KPress, its Markdown renderer, at the exact version that
 `pyproject.toml` and `uv.lock` record.
@@ -280,41 +298,46 @@ uv --config-file uv.toml run --frozen metab serve ./path/to/directory
 
 ### Upgrade and Roll Back
 
-Before switching builds, record the executable selected in the app’s **Settings > CLI
-Setup** and run `metab --version` and `metab plugins list` in that environment.
-Keep the previous runtime available until you have checked the new one.
-If a plugin targets SDK 0.9, keep its environment on 0.19.0 until you can update the
-[plugin and host together](plugin-sdk-reference.md#the-sdk-version).
+Check whether a newer `Metabrowser.app` or `metab` release is available with
+`metab updates` (or **Metabrowser > Check for Updates…** in the macOS app).
+Before upgrading a production setup, note your current version with `metab --version`
+and any installed plugins with `metab plugins list`.
 
-Stop running servers, switch to the new CLI and check `metab doctor`. Try a repository
-you already cached, with its actual URL in place of the example.
+Update `metab` using the command that matches how you installed it:
+
+```shell
+# Plain uv install (recommended)
+uv tool install metabrowser@latest
+
+# Accelerated uv install
+uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'
+
+# pipx install
+pipx upgrade metabrowser
+```
+
+After updating, refresh any installed Agent Skill with `metab skill install --global`
+(or `--project`) and run `metab doctor`. If `Metabrowser.app` has folders open, restart
+them when prompted so they reload on the updated CLI. If you use third-party plugins,
+check [plugin SDK compatibility](plugin-sdk-reference.md#the-sdk-version) before
+upgrading across major SDK changes.
+
+To verify a cached repository offline after updating, run:
 
 ```shell
 METABROWSER_OFFLINE=1 metab serve https://github.com/owner/repo
 ```
 
-Check the pull requests and issues you viewed before, then restart offline and check
-again.
-A new GitHub cache format copies a compatible catalog and recent payloads on first
-use. The original store stays in place for a rollback.
-Other details may need a connection.
-Keep the cache until you have verified both builds.
-See
-[Configuration and Environment Variables](reference-cli.md#configuration-and-environment-variables).
+To roll back to a previous release, quit `Metabrowser.app`, stop any running servers,
+and reinstall the version you recorded (replacing `<version>` with that release number):
 
-To roll back, quit the app and stop any servers.
-Select your previous installation or restore it with the matching uv command below.
-Replace `<version>` with the CLI version you recorded before upgrading.
-For the 0.2.0 alpha’s tested pair, use 0.19.0.
-
-- For a plain install, run `uv tool install --reinstall 'metabrowser==<version>'`.
-- For an accelerated install, run
+- For a plain uv install, run `uv tool install --reinstall 'metabrowser==<version>'`.
+- For an accelerated uv install, run
   `uv tool install --reinstall --python 3.14+gil 'metabrowser[yaml-accelerator]==<version>'`.
 
-Restore the matching plugin versions, verify `metab --version` and `metab doctor`, and
-select that runtime in the matching app’s Settings with **Choose metab…**. If you have
-only the newer app, use `metab serve` in a browser until you can restore a compatible
-app. The app on `main` cannot launch a server with 0.19.0.
+Verify with `metab --version` and `metab doctor`, refresh your skill if needed, and
+ensure your installed `Metabrowser.app` supports that CLI version (or use `metab serve`
+in a web browser until you restore a matching app bundle).
 
 ## Diagnose Your Setup
 
@@ -481,66 +504,66 @@ Choose **File > Restart Server** in each open folder where you want Code Analysi
 
 ## The Agent Skill
 
-The repository ships one user-facing skill in the
-[Agent Skills](https://agentskills.io/specification) format at
-[`skills/metabrowser/`](../skills/metabrowser/). It is installed with the `skills` CLI
-rather than a `metab` subcommand:
+The Metabrowser Agent Skill teaches your coding agent (such as Claude Code, Codex, or
+other [Agent Skills](https://agentskills.io/specification)-compatible tools) how to show
+you files, diffs, agent logs, and pull requests directly in your Metabrowser window
+(`metab open`), inspect the same workspace data from the CLI with full parity, read
+bundled offline manuals (`metab docs`), and author or refresh Guided Reviews.
+
+The skill is bundled inside the `metabrowser` package (`metab` 0.22.0 or later), so you
+install and update it directly from `metab` with zero Node.js or third-party installer
+dependencies (on earlier `metab` releases, use the direct folder copy fallback below):
 
 ```shell
-npx skills add jlevy/metabrowser --skill metabrowser
+# Install globally across all repositories (~/.agents/skills/metabrowser)
+metab skill install --global
+
+# Or run from the repository root to install for one repository (.agents/skills/metabrowser)
+metab skill install --project
 ```
 
-That shorthand follows the repository’s default branch (`main`). For a version matching
-a specific CLI release, run the installer against `./skills/metabrowser` in a checkout
-of that release tag:
+Both scopes work, and re-running `metab skill install` after updating `metab` atomically
+replaces an unmodified managed copy so it stays matched to your installed CLI release
+(pass `--claude` if your agent harness also discovers skills under
+`~/.claude/skills/metabrowser` or `.claude/skills/metabrowser`, and always run
+`--project` commands from the repository root so install and uninstall target the same
+path).
+
+Useful skill commands:
 
 ```shell
-npx skills add ./skills/metabrowser --skill metabrowser
+metab skill status                # Check installed paths and whether they match this metab release
+metab skill show                  # Print the bundled SKILL.md to stdout
+metab skill uninstall --global    # Remove the global skill directory
+metab skill uninstall --project   # Run from the repository root to remove the project skill directory
 ```
 
-Refresh the skill separately after upgrading the CLI. If an agent still tries legacy
-flat flags such as `--present` or `--doctor` with 0.19.0 or later, check which skill
-copy it loaded; the current commands are `metab open` and `metab doctor`. Automation
-should pin the installer version and a source tag, reviewed under the
-[supply-chain policy](../SUPPLY-CHAIN-SECURITY.md) like any other dependency.
+`metab doctor` also checks whether any installed `metabrowser` skill copy is behind your
+current `metab` release and reminds you to refresh it.
 
 ### What Installing the Skill Does
 
-Running `npx skills add` prompts you to choose project-local or user-global scope and
-select which installed coding agents to configure (such as Claude Code, Codex, and other
-tools that support the Agent Skills specification).
-The installer copies two files from `skills/metabrowser/` into the selected agent’s
-skill discovery directory (for example, `.agents/skills/metabrowser/` in a project or
-`~/.agents/skills/metabrowser/` globally, plus any agent-specific links such as
-`.claude/skills/`):
+`metab skill install` writes two files from the bundled
+[`skills/metabrowser/`](../skills/metabrowser/) directory into
+`~/.agents/skills/metabrowser/` (with `--global`) or `.agents/skills/metabrowser/` (with
+`--project`):
 
 - `SKILL.md`: YAML frontmatter (`name`, `description`, `compatibility`) used for
   automatic skill discovery, plus invocation and task-routing instructions.
 - `agents/openai.yaml`: display metadata (`display_name`, `short_description`, and
   `default_prompt` using `$metabrowser`) for Codex and compatible clients.
 
-You can also install the skill without `npx` by copying `skills/metabrowser/` directly
-into your agent’s skills folder.
+Rather than duplicating CLI documentation in the skill file, `SKILL.md` routes agents to
+`metab --help` and the offline manuals bundled with your installed CLI
+(`metab docs <topic>`). At runtime, the skill prefers a local `metab` on `PATH` (faster
+and works offline) and falls back to `uvx metabrowser@latest`.
 
-Installing the skill does **not** install Metabrowser itself.
-At runtime, the skill prefers a local `metab` on `PATH` (faster and works offline) and
-falls back to `uvx metabrowser@latest`. It carries no pinned version so installed copies
-do not go stale between releases.
-Enforce the release cool-off in uv configuration instead, wherever the agent runs: set
-`exclude-newer` in the agent environment’s `uv.toml`, or set `UV_EXCLUDE_NEWER`, as the
-[supply-chain policy](../SUPPLY-CHAIN-SECURITY.md) requires.
-The skill is tested against the `metab` of its own commit: a skill installed from a
-release tag matches that release, whereas the skill on `main` can name a flag or route
-that no release has yet (which then needs a source checkout’s `.venv/bin/metab`, as
-[Install metab](#install-metab) describes).
-
-### What the Skill Supports
-
-Rather than duplicating CLI documentation in the skill file, `SKILL.md` acts as a router
-to `metab --help` and the offline manuals bundled with your installed CLI
-(`metab docs <topic>`). It covers presenting pages in the app or a browser, inspecting
-files and structured data with CLI parity, reading cached GitHub pull requests and
-stacks, authoring and refreshing Guided Reviews, and running diagnostics.
+**Fallback installation without `metab`:** If you need to install the skill before
+installing `metab`, you can copy `skills/metabrowser/` from a reviewed release tag into
+your agent’s skills folder directly.
+If your automation uses the third-party `npx skills` installer instead, pin both the
+installer package version and a reviewed release tag under the
+[supply-chain policy](../SUPPLY-CHAIN-SECURITY.md).
 
 See [What the Skill Covers](guide-working-with-agents.md#what-the-skill-covers) for the
 full workflow list and examples, and [Agent Workflows](agent-workflows.md) for the
@@ -548,18 +571,55 @@ routing manual the skill uses.
 
 ## Uninstall
 
-```shell
-uv tool uninstall metabrowser
-```
+Follow these steps in order so every optional cleanup action runs while the tool that
+performs it is still installed:
 
-That removes both commands.
-The cache of cloned repositories and pull-request records, and `config.yml`, stay in the
-directories [storage locations](reference-cli.md#storage-locations) names; delete them,
-with no server running, to remove those too.
-To remove the macOS app, quit it and move it to the Trash; **Help > Open Logs Folder**
-shows the logs it leaves, and it keeps its saved session in its folder under
-`~/Library/Application Support`. Remove the agent skill with the installer that added
-it.
+1. **Clear local WebKit data in the macOS app (optional, while Metabrowser is open):**
+   If you signed in to `github.com` inside **View on GitHub** popovers and want to clear
+   saved website data before removing the app, choose **Metabrowser > Clear Website
+   Data…** and click **Clear**.
+
+2. **Remove the macOS app:** Quit Metabrowser (`⌘Q`) and move
+   `/Applications/Metabrowser.app` to the Trash.
+   Optionally remove its local logs, saved session, and preferences:
+
+   ```shell
+   rm -rf ~/Library/Logs/Metabrowser ~/Library/Application\ Support/Metabrowser
+   defaults delete io.github.jlevy.metabrowser
+   ```
+
+3. **Remove the Agent Skill (if installed):** While `metab` is still installed (0.22.0
+   or later), remove any managed global or project skill copies (add `--claude` if you
+   installed the Claude Code companion link, and run `--project` from the repository
+   root):
+
+   ```shell
+   metab skill uninstall --global
+   # or from the repository root:
+   metab skill uninstall --project
+   ```
+
+   If you already uninstalled `metab` or copied the folder manually, delete
+   `~/.agents/skills/metabrowser` and any project `.agents/skills/metabrowser`
+   directories (plus `~/.claude/skills/metabrowser` or `.claude/skills/metabrowser` if
+   present).
+
+4. **Remove the `metab` CLI and cached data:** Stop any running `metab serve` processes.
+   Optionally clear cached repository mirrors with `metab cache clean --all --apply`,
+   then uninstall the CLI:
+
+   ```shell
+   uv tool uninstall metabrowser
+   # or, if installed with pipx:
+   pipx uninstall metabrowser
+   ```
+
+   Optionally remove any remaining cache, configuration, and state directories (see
+   [storage locations](reference-cli.md#storage-locations)):
+
+   ```shell
+   rm -rf ~/.cache/metabrowser ~/.config/metabrowser ~/.local/state/metabrowser
+   ```
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

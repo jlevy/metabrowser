@@ -116,7 +116,7 @@ $ awk '{$1 = $1; print}' manual-topics.txt
 Manuals (`metab docs <topic>`):
 installation [WORDS] Install the CLI, the Mac app, or the skill
 concepts [WORDS] Roots, sources, addresses, models, and views
-design [WORDS] Metabrowser system design and principles
+design [WORDS] Metabrowser system design principles
 cli [WORDS] Command-line modes, configuration, and exit status
 agent-workflows [WORDS] Choose an agent workflow
 present [WORDS] Open a page for someone in the app or a browser

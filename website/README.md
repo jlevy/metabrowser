@@ -100,6 +100,11 @@ so previously published hashed assets stay live across deploys.
 
 Publish only `website/dist/`: HTML revalidates (`Cache-Control: no-cache`) and
 content-hashed files under `/assets/*` carry long-lived `immutable` caching.
+Optional cookieless analytics are disabled by default (emitting zero third-party scripts
+when unset) and can be enabled at build time via one Render environment variable:
+`METABROWSER_CF_ANALYTICS_TOKEN` (Cloudflare Web Analytics),
+`METABROWSER_UMAMI_WEBSITE_ID` (with optional `METABROWSER_UMAMI_SRC`), or
+`METABROWSER_GOATCOUNTER_CODE` (GoatCounter).
 Validate `render.yaml` offline with `render blueprints validate render.yaml`. Never
 commit Render API keys, service/workspace IDs, deploy hooks, or live `.onrender.com`
 hostnames to this public repository (`devtools/public_hygiene.py` rejects them in CI).
