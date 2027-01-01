@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
@@ -31,6 +32,7 @@ from metabrowser.connectivity import (
     ConnectivityState,
     connectivity_coordinator,
     current_connectivity,
+    host_port_from_url,
     is_manual_offline,
 )
 from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
@@ -143,11 +145,31 @@ def _connectivity_block(coord: ConnectivityCoordinator | None) -> dict[str, Any]
     }
 
 
+def _transport_probe_level(
+    tracked_hosts: Mapping[str, Mapping[str, Any]] | None,
+    origin_url: str | None,
+) -> Literal["degraded", "offline"]:
+    """Consult tracked host state so a single unconfirmed transport timeout stays degraded."""
+
+    if not tracked_hosts or not origin_url:
+        return "offline"
+    host_port = host_port_from_url(origin_url)
+    if host_port is None:
+        return "offline"
+    entry = tracked_hosts.get(host_port[0])
+    if entry is None:
+        return "offline"
+    if entry.get("state") in {"offline", "manual_offline"}:
+        return "offline"
+    return "degraded"
+
+
 def _mirror_subsystem(
     mirror: MirrorSession,
     *,
     manual_offline: bool,
     recovered_at: str | None = None,
+    tracked_hosts: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> SubsystemHealth:
     sync = getattr(mirror, "_sync_connectivity", None)
     if callable(sync):
@@ -191,7 +213,16 @@ def _mirror_subsystem(
         level = "offline"
         summary = "Offline mode is on. Mirror updates are paused."
     elif probe_failed:
-        if mirror.last_probe_cause in TRANSPORT_CAUSES:
+        origin_url = (
+            getattr(mirror.mirror, "canonical_origin", None) or mirror.mirror.display.origin
+        )
+        if (
+            mirror.last_probe_cause in TRANSPORT_CAUSES
+            and _transport_probe_level(
+                tracked_hosts, origin_url if isinstance(origin_url, str) else None
+            )
+            == "offline"
+        ):
             level = "offline"
             summary = "Could not reach the repository origin. Showing the saved mirror."
         else:
@@ -225,6 +256,7 @@ def _checkout_store_subsystem(
     *,
     manual_offline: bool,
     recovered_at: str | None = None,
+    tracked_hosts: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> SubsystemHealth | None:
     snap = store.health_snapshot()
     if snap is None:
@@ -271,7 +303,16 @@ def _checkout_store_subsystem(
             level = "offline"
             summary = "Offline mode is on. Origin branch updates are paused."
         elif probe_failed:
-            if snap["last_probe_cause"] in TRANSPORT_CAUSES:
+            origin_state = store.state()
+            origin_url = (
+                origin_state["address"]
+                if origin_state is not None and isinstance(origin_state["address"], str)
+                else None
+            )
+            if (
+                snap["last_probe_cause"] in TRANSPORT_CAUSES
+                and _transport_probe_level(tracked_hosts, origin_url) == "offline"
+            ):
                 level = "offline"
                 summary = "Could not reach the repository origin. Showing saved origin branches."
             else:
@@ -448,18 +489,27 @@ async def _health_payload_with_clock(app: Any) -> tuple[dict[str, Any], int, int
     )
     mode = _server_mode(app)
 
+    tracked_hosts = cast("dict[str, dict[str, Any]]", connectivity.get("hosts", {}))
     subsystems: list[SubsystemHealth] = []
     mirror = mirror_session(app)
     if mirror is not None:
         subsystems.append(
-            _mirror_subsystem(mirror, manual_offline=manual_offline, recovered_at=recovered_at)
+            _mirror_subsystem(
+                mirror,
+                manual_offline=manual_offline,
+                recovered_at=recovered_at,
+                tracked_hosts=tracked_hosts,
+            )
         )
 
     if mode == "checkout":
         store = checkout_store(app)
         if store is not None:
             store_row = _checkout_store_subsystem(
-                store, manual_offline=manual_offline, recovered_at=recovered_at
+                store,
+                manual_offline=manual_offline,
+                recovered_at=recovered_at,
+                tracked_hosts=tracked_hosts,
             )
             if store_row is not None:
                 subsystems.append(store_row)

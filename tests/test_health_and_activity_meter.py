@@ -869,14 +869,9 @@ def test_r9_store_session_probe_telemetry_flips_health_immediately() -> None:
                 assert session.last_probe_outcome == "failed"
                 assert session.last_probe_cause == "dns_failed"
                 assert session.last_probe_at is not None
-                # Single unprobed transport failure enters degraded; a second confirms offline.
+                # Single unprobed transport failure enters degraded in both coordinator and mirror health.
                 assert coord.host_state("github.com").state == "degraded"
                 assert coord.host_state("github.com").cause == "dns_failed"
-                end_confirm = await session._probe("refs/remotes/origin/trunk", 15.0)  # pyright: ignore[reportPrivateUsage]
-                assert end_confirm == "failed"
-                assert coord.host_state("github.com").state == "offline"
-                assert coord.host_state("github.com").cause == "dns_failed"
-
                 fake_app = SimpleNamespace(
                     state=SimpleNamespace(
                         connectivity=coord,
@@ -886,6 +881,19 @@ def test_r9_store_session_probe_telemetry_flips_health_immediately() -> None:
                         inventory_runtime=None,
                     )
                 )
+                health_degraded = await health_payload(fake_app)
+                assert health_degraded["level"] == "degraded"
+                mirror_degraded = next(
+                    s for s in health_degraded["subsystems"] if s["id"] == "mirror"
+                )
+                assert mirror_degraded["level"] == "degraded"
+
+                # Second consecutive transport failure confirms offline in both coordinator and mirror.
+                end_confirm = await session._probe("refs/remotes/origin/trunk", 15.0)  # pyright: ignore[reportPrivateUsage]
+                assert end_confirm == "failed"
+                assert coord.host_state("github.com").state == "offline"
+                assert coord.host_state("github.com").cause == "dns_failed"
+
                 health = await health_payload(fake_app)
                 assert health["level"] == "offline"
                 assert health["mode"] == "mirror"

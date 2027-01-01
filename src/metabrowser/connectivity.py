@@ -192,6 +192,29 @@ def _sanitize_detail(detail: str | None) -> str | None:
     return cleaned
 
 
+def is_connectivity_recorded(exc: BaseException) -> bool:
+    """Whether *exc* or any exception in its ``__cause__``/``__context__`` chain already
+    recorded its failure on :class:`ConnectivityCoordinator`."""
+
+    seen: set[int] = set()
+    stack: list[BaseException] = [exc]
+    while stack:
+        current = stack.pop()
+        ident = id(current)
+        if ident in seen:
+            continue
+        seen.add(ident)
+        if bool(getattr(current, "connectivity_recorded", False)):
+            return True
+        cause = current.__cause__
+        if cause is not None:
+            stack.append(cause)
+        context = current.__context__
+        if context is not None and not current.__suppress_context__:
+            stack.append(context)
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class ConnectivityTransition:
     """One state transition retained in the coordinator's bounded diagnostic ring buffer."""
@@ -215,7 +238,7 @@ class ConnectivityTransition:
             "to_state": self.to_state,
             "cause": self.cause,
             "duration_s": self.duration_s,
-            "probe": self.probe,
+            "probe": dict(self.probe) if self.probe is not None else None,
             "detail": self.detail,
         }
 
@@ -475,47 +498,83 @@ class ConnectivityCoordinator:
         def _arm_on_loop() -> None:
             if loop.is_closed():
                 return
+            wake_to_notify: ConnectivityEvent | None = None
+            cancelled_on_wake: list[tuple[asyncio.AbstractEventLoop, asyncio.TimerHandle]] = []
             with self._lock:
-                if self._closed or self._manual_offline:
-                    return
-                entry = self._hosts.get(norm)
-                if entry is None or entry.state not in {"offline", "degraded"}:
-                    return
-                existing_now = self._canary_timers.get(key)
-                if existing_now is not None and not existing_now[1].cancelled():
-                    return
+                wall, wake = self._advance_clocks_locked()
+                if wake is not None:
+                    wake_to_notify = wake
+                    cancelled_on_wake = self._pop_canary_timers_locked()
+                elif not (self._closed or self._manual_offline):
+                    entry = self._hosts.get(norm)
+                    if (
+                        entry is not None
+                        and entry.state in {"offline", "degraded"}
+                        and entry.next_probe_at is not None
+                    ):
+                        existing_now = self._canary_timers.get(key)
+                        if existing_now is None or existing_now[1].cancelled():
+                            # Reconcile against the latest entry.next_probe_at under _lock so
+                            # worker-thread interleavings never arm a stale deadline.
+                            effective_deadline = entry.next_probe_at
+                            if abs(effective_deadline - deadline_wall) > 1e-6:
+                                effective_delay = max(0.0, effective_deadline - wall)
+                            else:
+                                effective_delay = bounded_delay
 
-                def _fire() -> None:
-                    reschedule: tuple[float, float] | None = None
-                    should_probe = False
-                    with self._lock:
-                        current = self._canary_timers.get(key)
-                        if current is not None and current[1] is handle:
-                            del self._canary_timers[key]
-                        if self._closed or self._manual_offline:
-                            return
-                        cur_entry = self._hosts.get(norm)
-                        if cur_entry is None or cur_entry.state not in {"offline", "degraded"}:
-                            return
-                        if (
-                            cur_entry.next_probe_at is not None
-                            and cur_entry.next_probe_at > deadline_wall + 1e-6
-                        ):
-                            reschedule = (
-                                cur_entry.next_probe_at,
-                                max(0.0, cur_entry.next_probe_at - deadline_wall),
-                            )
-                        else:
-                            should_probe = True
-                    if reschedule is not None:
-                        self._schedule_auto_canary(
-                            norm, deadline_wall=reschedule[0], delay_s=reschedule[1]
-                        )
-                    elif should_probe:
-                        self.schedule_canary_probes((norm,))
+                            def _fire() -> None:
+                                reschedule: tuple[float, float] | None = None
+                                should_probe = False
+                                fire_wake: ConnectivityEvent | None = None
+                                fire_cancelled: list[
+                                    tuple[asyncio.AbstractEventLoop, asyncio.TimerHandle]
+                                ] = []
+                                with self._lock:
+                                    current = self._canary_timers.get(key)
+                                    if current is None or current[1] is not handle:
+                                        return
+                                    del self._canary_timers[key]
+                                    fire_wall, wake_ev = self._advance_clocks_locked()
+                                    if wake_ev is not None:
+                                        fire_wake = wake_ev
+                                        fire_cancelled = self._pop_canary_timers_locked()
+                                    elif not (self._closed or self._manual_offline):
+                                        cur_entry = self._hosts.get(norm)
+                                        if (
+                                            cur_entry is not None
+                                            and cur_entry.state in {"offline", "degraded"}
+                                            and cur_entry.next_probe_at is not None
+                                        ):
+                                            now_ref = max(fire_wall, effective_deadline)
+                                            if cur_entry.next_probe_at > now_ref + 1e-6:
+                                                reschedule = (
+                                                    cur_entry.next_probe_at,
+                                                    max(0.0, cur_entry.next_probe_at - now_ref),
+                                                )
+                                            else:
+                                                should_probe = True
+                                if fire_cancelled:
+                                    self._cancel_timer_handles(fire_cancelled)
+                                if fire_wake is not None:
+                                    network_cause.forget_probes()
+                                    self._notify(fire_wake)
+                                    return
+                                if reschedule is not None:
+                                    self._schedule_auto_canary(
+                                        norm,
+                                        deadline_wall=reschedule[0],
+                                        delay_s=reschedule[1],
+                                    )
+                                elif should_probe:
+                                    self.schedule_canary_probes((norm,))
 
-                handle = loop.call_later(bounded_delay, _fire)
-                self._canary_timers[key] = (loop, handle, deadline_wall)
+                            handle = loop.call_later(effective_delay, _fire)
+                            self._canary_timers[key] = (loop, handle, effective_deadline)
+            if cancelled_on_wake:
+                self._cancel_timer_handles(cancelled_on_wake)
+            if wake_to_notify is not None:
+                network_cause.forget_probes()
+                self._notify(wake_to_notify)
 
         try:
             running = asyncio.get_running_loop()
@@ -926,14 +985,21 @@ class ConnectivityCoordinator:
                         if prev is not None and prev.failing_since is not None
                         else now_dt
                     )
-                    backoff = jittered_backoff(
-                        self._probe_backoff_initial_s,
-                        failures,
-                        cap_s=self._probe_backoff_cap_s,
-                        rng=self._jitter_rng,
-                    )
-                    next_probe_at = wall + backoff
-                    schedule_canary = (next_probe_at, backoff)
+                    # Only arm TCP/DNS recovery canaries for transport-layer failures or
+                    # offline hosts. HTTP-layer degraded causes (rate_limited, server_error)
+                    # already succeeded over TCP/TLS, so a TCP canary would falsely heal them.
+                    next_probe_at: float | None = None
+                    if target_state == "offline" or effective_cause in TRANSPORT_CAUSES:
+                        backoff = jittered_backoff(
+                            self._probe_backoff_initial_s,
+                            failures,
+                            cap_s=self._probe_backoff_cap_s,
+                            rng=self._jitter_rng,
+                        )
+                        next_probe_at = wall + backoff
+                        schedule_canary = (next_probe_at, backoff)
+                    else:
+                        cancelled.extend(self._pop_canary_timers_locked(norm))
 
                     if probe is not None:
                         next_last_probe: ProbeResult | None = probe
@@ -1181,7 +1247,7 @@ class ConnectivityCoordinator:
             now_dt = _utc_from_epoch(wall)
 
             if reason is not None:
-                self._hint_reason = reason
+                self._hint_reason = clean_reason
             if constrained is not None:
                 self._constrained = constrained
                 for name, entry in list(self._hosts.items()):
@@ -1386,21 +1452,29 @@ class ConnectivityCoordinator:
         (defaulting to ``(443, False)``).
         """
 
-        if self.manual_offline:
-            return 0
         try:
             asyncio.get_running_loop()
         except RuntimeError:
             return 0
-        with self._lock:
-            remembered = dict(self._host_probe_targets)
         normalized_hosts = list(dict.fromkeys(normalize_host(h) for h in hosts if h.strip()))
         cancelled: list[tuple[asyncio.AbstractEventLoop, asyncio.TimerHandle]] = []
         with self._lock:
+            if self._closed or self._manual_offline:
+                return 0
+            remembered = dict(self._host_probe_targets)
             for host in normalized_hosts:
                 cancelled.extend(self._pop_canary_timers_locked(host))
         if cancelled:
             self._cancel_timer_handles(cancelled)
+
+        def _on_canary_done(done: asyncio.Task[ProbeResult | None]) -> None:
+            self._canary_tasks.discard(done)
+            if done.cancelled():
+                return
+            exc = done.exception()
+            if exc is not None:
+                log.debug("background canary probe failed: %s", exc, exc_info=exc)
+
         scheduled = 0
         for host in normalized_hosts:
             saved_port, saved_proxy = remembered.get(host, (443, False))
@@ -1416,7 +1490,7 @@ class ConnectivityCoordinator:
                 name=f"metab-canary-probe:{host}:{target_port}",
             )
             self._canary_tasks.add(task)
-            task.add_done_callback(self._canary_tasks.discard)
+            task.add_done_callback(_on_canary_done)
             scheduled += 1
         return scheduled
 
@@ -1653,6 +1727,7 @@ __all__ = [
     "current_connectivity",
     "explicit_refresh_retry",
     "host_port_from_url",
+    "is_connectivity_recorded",
     "is_manual_offline",
     "is_offline_env",
     "jittered_backoff",

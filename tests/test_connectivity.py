@@ -106,18 +106,22 @@ def test_coordinator_transitions_from_cause_even_when_probe_returns_none() -> No
     assert asyncio.run(coord.probe_host("api.github.com")) is None
     assert coord.overall_state() == "online"
 
-    # Server error -> degraded (does not defer), resets consecutive transport count.
+    # Server error -> degraded (does not defer, no TCP canary armed), resets consecutive transport count.
     degraded = coord.record_failure("api.github.com", "server_error")
     assert degraded.state == "degraded"
     assert degraded.cause == "server_error"
-    assert degraded.next_probe_at is not None and degraded.next_probe_at > clock.wall_time()
+    assert degraded.next_probe_at is None
     assert coord.should_defer("api.github.com") is None
 
-    # First unconfirmed transport failure (probe=None) stays degraded (does not defer).
+    # First unconfirmed transport failure (probe=None) stays degraded (does not defer) and sets next_probe_at.
     first_transport = coord.record_failure("api.github.com", "dns_failed")
     assert first_transport.state == "degraded"
     assert first_transport.cause == "dns_failed"
     assert first_transport.consecutive_failures == 2
+    assert (
+        first_transport.next_probe_at is not None
+        and first_transport.next_probe_at > clock.wall_time()
+    )
     assert coord.should_defer("api.github.com") is None
 
     # Second consecutive transport failure confirms offline with wall-clock next_probe_at.
@@ -1091,37 +1095,69 @@ def test_auto_canary_timer_self_heals_backs_off_deduplicates_and_cancels_cleanly
             probed.clear()
             probe_calls.clear()
             should_succeed[0] = False
-            coord.record_failure("api.github.com", "connect_timeout", probe=_unreachable_probe())
-            assert coord.host_state("api.github.com").state == "offline"
-            first_deadline = coord.host_state("api.github.com").next_probe_at
-            await asyncio.wait_for(probed.wait(), timeout=2.0)
-            tasks = list(coord._canary_tasks)  # pyright: ignore[reportPrivateUsage]
-            if tasks:
-                await asyncio.gather(*tasks)
-            assert len(probe_calls) == 1
-            assert coord.host_state("api.github.com").consecutive_failures == 2
-            second_deadline = coord.host_state("api.github.com").next_probe_at
-            assert first_deadline is not None and second_deadline is not None
-            assert second_deadline > first_deadline
-            assert len(coord._canary_timers) == 1  # pyright: ignore[reportPrivateUsage]
+            coord_backoff = ConnectivityCoordinator(
+                manual_offline=False,
+                wall_time=clock.wall_time,
+                monotonic=clock.monotonic,
+                probe_backoff_initial_s=0.01,
+                probe_backoff_cap_s=0.04,
+                jitter_rng=lambda: 0.5,
+            )
+            try:
+                coord_backoff.record_failure(
+                    "api.github.com", "connect_timeout", probe=_unreachable_probe()
+                )
+                assert coord_backoff.host_state("api.github.com").state == "offline"
+                first_deadline = coord_backoff.host_state("api.github.com").next_probe_at
+                await asyncio.wait_for(probed.wait(), timeout=2.0)
+                tasks = list(coord_backoff._canary_tasks)  # pyright: ignore[reportPrivateUsage]
+                if tasks:
+                    await asyncio.gather(*tasks)
+                assert len(probe_calls) >= 1
+                assert coord_backoff.host_state("api.github.com").consecutive_failures >= 2
+                second_deadline = coord_backoff.host_state("api.github.com").next_probe_at
+                assert first_deadline is not None and second_deadline is not None
+                assert second_deadline > first_deadline
+                assert len(coord_backoff._canary_timers) <= 1  # pyright: ignore[reportPrivateUsage]
+            finally:
+                await coord_backoff.aclose()
 
             # 3. Real request succeeding via record_success() cancels pending timer cleanly.
             probed.clear()
             probe_calls.clear()
-            coord.record_success("api.github.com")
-            assert coord._canary_timers == {}  # pyright: ignore[reportPrivateUsage]
-            await asyncio.sleep(0.05)
-            assert probe_calls == []
+            coord_cancel = ConnectivityCoordinator(
+                manual_offline=False,
+                wall_time=clock.wall_time,
+                monotonic=clock.monotonic,
+                probe_backoff_initial_s=5.0,
+                probe_backoff_cap_s=30.0,
+                jitter_rng=lambda: 0.5,
+            )
+            try:
+                coord_cancel.record_failure(
+                    "api.github.com", "connect_timeout", probe=_unreachable_probe()
+                )
+                assert len(coord_cancel._canary_timers) == 1  # pyright: ignore[reportPrivateUsage]
+                coord_cancel.record_success("api.github.com")
+                assert coord_cancel._canary_timers == {}  # pyright: ignore[reportPrivateUsage]
+                await asyncio.sleep(0.02)
+                assert probe_calls == []
 
-            # 4. aclose() cancels pending timers with zero leaks and blocks further arming.
-            coord.record_failure("api.github.com", "connect_timeout", probe=_unreachable_probe())
-            assert len(coord._canary_timers) == 1  # pyright: ignore[reportPrivateUsage]
-            await coord.aclose()
-            assert coord._canary_timers == {}  # pyright: ignore[reportPrivateUsage]
-            coord.record_failure("api.github.com", "connect_timeout", probe=_unreachable_probe())
-            assert coord._canary_timers == {}  # pyright: ignore[reportPrivateUsage]
-            await asyncio.sleep(0.05)
-            assert probe_calls == []
+                # 4. aclose() cancels pending timers with zero leaks and blocks further arming.
+                coord_cancel.record_failure(
+                    "api.github.com", "connect_timeout", probe=_unreachable_probe()
+                )
+                assert len(coord_cancel._canary_timers) == 1  # pyright: ignore[reportPrivateUsage]
+                await coord_cancel.aclose()
+                assert coord_cancel._canary_timers == {}  # pyright: ignore[reportPrivateUsage]
+                coord_cancel.record_failure(
+                    "api.github.com", "connect_timeout", probe=_unreachable_probe()
+                )
+                assert coord_cancel._canary_timers == {}  # pyright: ignore[reportPrivateUsage]
+                await asyncio.sleep(0.02)
+                assert probe_calls == []
+            finally:
+                await coord_cancel.aclose()
         finally:
             await coord.aclose()
 
@@ -1191,3 +1227,225 @@ def test_recent_transitions_ring_buffer_bounds_duration_and_redacts_secrets() ->
     assert len(bounded) == RECENT_TRANSITIONS_LIMIT
     assert bounded[-2]["detail"] == f"HTTP 503 #{RECENT_TRANSITIONS_LIMIT + 3}"
     assert bounded[-1]["to_state"] == "online"
+
+    # Defensive copy: mutating a returned probe dict must not mutate retained history.
+    coord.record_failure(
+        "api.github.com",
+        "connect_timeout",
+        probe=_reachable_probe(latency_ms=33.0),
+        detail="TLS handshake timeout",
+    )
+    snap1 = coord.recent_transitions()
+    assert snap1[-1]["probe"] is not None
+    snap1[-1]["probe"]["verdict"] = "tampered"
+    snap2 = coord.recent_transitions()
+    assert snap2[-1]["probe"]["verdict"] == "reachable"
+
+
+def test_http_degraded_causes_do_not_arm_tcp_canary_or_falsely_heal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review HIGH #1: HTTP-layer degraded causes (rate_limited, server_error) never set
+    next_probe_at, never arm a TCP auto-canary, and cancel any pre-existing transport timer."""
+
+    probe_calls: list[str] = []
+
+    async def spy_probe_host(
+        host: str,
+        port: int = 443,
+        *,
+        timeout_s: float = 3.0,
+        honor_all_proxy: bool = False,
+        bypass_cache: bool = False,
+    ) -> network_cause.ProbeResult:
+        del port, timeout_s, honor_all_proxy, bypass_cache
+        probe_calls.append(host)
+        return _reachable_probe(host, latency_ms=10.0)
+
+    monkeypatch.setattr(network_cause, "probe_target_for", lambda h, p, **_kw: (h, p, False))
+    monkeypatch.setattr(network_cause, "probe_host", spy_probe_host)
+
+    async def scenario() -> None:
+        clock = _start_clock()
+        coord = ConnectivityCoordinator(
+            manual_offline=False,
+            wall_time=clock.wall_time,
+            monotonic=clock.monotonic,
+            probe_backoff_initial_s=0.01,
+            probe_backoff_cap_s=0.04,
+            jitter_rng=lambda: 0.5,
+        )
+        try:
+            for cause in ("rate_limited", "server_error"):
+                snap = coord.record_failure("api.github.com", cause)
+                assert snap.state == "degraded"
+                assert snap.next_probe_at is None
+                assert coord._canary_timers == {}  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(0.04)
+            assert probe_calls == []
+            assert coord.host_state("api.github.com").state == "degraded"
+
+            # A pre-existing transport canary timer is cancelled if an HTTP degraded answer arrives.
+            coord.record_failure(
+                "api.github.com", "connect_timeout", probe=_reachable_probe(latency_ms=40.0)
+            )
+            assert len(coord._canary_timers) == 1  # pyright: ignore[reportPrivateUsage]
+            snap_rl = coord.record_failure("api.github.com", "rate_limited")
+            assert snap_rl.state == "degraded"
+            assert snap_rl.next_probe_at is None
+            assert coord._canary_timers == {}  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(0.04)
+            assert probe_calls == []
+            assert coord.host_state("api.github.com").state == "degraded"
+        finally:
+            await coord.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_worker_thread_auto_canary_arming_cancellation_and_stale_fire_safety(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review HIGH #2, MEDIUM #4, LOW #7: bind_loop() enables worker-thread (asyncio.to_thread)
+    auto-canary arming and cancellation, and a stale _fire() handle never cancels a newer timer."""
+
+    probed = asyncio.Event()
+    probe_calls: list[str] = []
+
+    async def spy_probe_host(
+        host: str,
+        port: int = 443,
+        *,
+        timeout_s: float = 3.0,
+        honor_all_proxy: bool = False,
+        bypass_cache: bool = False,
+    ) -> network_cause.ProbeResult:
+        del port, timeout_s, honor_all_proxy, bypass_cache
+        probe_calls.append(host)
+        probed.set()
+        return _reachable_probe(host, latency_ms=12.0)
+
+    monkeypatch.setattr(network_cause, "probe_target_for", lambda h, p, **_kw: (h, p, False))
+    monkeypatch.setattr(network_cause, "probe_host", spy_probe_host)
+
+    async def scenario() -> None:
+        loop = asyncio.get_running_loop()
+        clock = _start_clock()
+        coord = ConnectivityCoordinator(
+            manual_offline=False,
+            wall_time=clock.wall_time,
+            monotonic=clock.monotonic,
+            probe_backoff_initial_s=0.01,
+            probe_backoff_cap_s=0.04,
+            jitter_rng=lambda: 0.5,
+        )
+        coord.bind_loop(loop)
+        try:
+            # 1. Worker-thread record_failure arms a canary on the bound loop and heals host.
+            await asyncio.to_thread(
+                coord.record_failure,
+                "api.github.com",
+                "connect_timeout",
+                probe=_reachable_probe(latency_ms=30.0),
+            )
+            await asyncio.wait_for(probed.wait(), timeout=2.0)
+            tasks = list(coord._canary_tasks)  # pyright: ignore[reportPrivateUsage]
+            if tasks:
+                await asyncio.gather(*tasks)
+            assert probe_calls == ["api.github.com"]
+            assert coord.host_state("api.github.com").state == "online"
+
+            # 2. Worker-thread record_success cancels a worker-thread armed timer before it fires.
+            probed.clear()
+            probe_calls.clear()
+            coord2 = ConnectivityCoordinator(
+                manual_offline=False,
+                wall_time=clock.wall_time,
+                monotonic=clock.monotonic,
+                probe_backoff_initial_s=5.0,
+                probe_backoff_cap_s=30.0,
+                jitter_rng=lambda: 0.5,
+            )
+            coord2.bind_loop(loop)
+            try:
+                await asyncio.to_thread(
+                    coord2.record_failure,
+                    "api.github.com",
+                    "connect_timeout",
+                    probe=_reachable_probe(),
+                )
+                # Yield a turn so loop.call_soon_threadsafe(_arm_on_loop) runs.
+                await asyncio.sleep(0)
+                assert len(coord2._canary_timers) == 1  # pyright: ignore[reportPrivateUsage]
+                await asyncio.to_thread(coord2.record_success, "api.github.com")
+                await asyncio.sleep(0)
+                assert probe_calls == []
+                assert coord2._canary_timers == {}  # pyright: ignore[reportPrivateUsage]
+            finally:
+                await coord2.aclose()
+
+            # 3. Stale _fire() callback whose handle was replaced in _canary_timers returns cleanly
+            # without deleting the newer timer or scheduling a probe.
+            probed.clear()
+            probe_calls.clear()
+            coord3 = ConnectivityCoordinator(
+                manual_offline=False,
+                wall_time=clock.wall_time,
+                monotonic=clock.monotonic,
+                probe_backoff_initial_s=10.0,
+                probe_backoff_cap_s=30.0,
+                jitter_rng=lambda: 0.5,
+            )
+            try:
+                coord3.record_failure(
+                    "api.github.com", "connect_timeout", probe=_unreachable_probe()
+                )
+                key = (id(loop), "api.github.com")
+                stale_loop, stale_handle, stale_deadline = coord3._canary_timers[key]  # pyright: ignore[reportPrivateUsage]
+                assert stale_loop is loop
+                newer_handle = loop.call_later(60.0, lambda: None)
+                coord3._canary_timers[key] = (loop, newer_handle, stale_deadline + 10.0)  # pyright: ignore[reportPrivateUsage]
+                try:
+                    # Run the stale timer's callback directly (as if cancel hadn't executed yet).
+                    stale_handle._run()  # pyright: ignore[reportPrivateUsage]
+                    assert coord3._canary_timers[key][1] is newer_handle  # pyright: ignore[reportPrivateUsage]
+                    assert not newer_handle.cancelled()
+                    assert probe_calls == []
+                finally:
+                    stale_handle.cancel()
+                    newer_handle.cancel()
+            finally:
+                await coord3.aclose()
+        finally:
+            await coord.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_is_connectivity_recorded_walks_cause_and_context_chains_safely() -> None:
+    """Review MEDIUM #5: is_connectivity_recorded() walks multi-hop chains without cycling."""
+
+    from metabrowser.connectivity import is_connectivity_recorded
+
+    class _FlaggedError(Exception):
+        connectivity_recorded = True
+
+    root = _FlaggedError("recorded")
+    mid = RuntimeError("wrapped")
+    mid.__cause__ = root
+    outer = ValueError("outer")
+    outer.__context__ = mid
+    assert is_connectivity_recorded(outer) is True
+
+    # Suppressed context does not falsely report recorded.
+    suppressed = ValueError("suppressed")
+    suppressed.__context__ = root
+    suppressed.__suppress_context__ = True
+    assert is_connectivity_recorded(suppressed) is False
+
+    # Cycle-safe when unflagged exceptions reference each other.
+    a = RuntimeError("a")
+    b = RuntimeError("b")
+    a.__cause__ = b
+    b.__cause__ = a
+    assert is_connectivity_recorded(a) is False

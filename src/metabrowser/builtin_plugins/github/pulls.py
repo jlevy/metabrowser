@@ -637,7 +637,10 @@ async def _read_graph_core(
         )
     except GhError as exc:
         raise PullDataError(
-            refresh_outcome_for_error(exc), str(exc), reset_at=exc.reset_at
+            refresh_outcome_for_error(exc),
+            str(exc),
+            reset_at=exc.reset_at,
+            connectivity_recorded=exc.connectivity_recorded,
         ) from exc
     try:
         viewer = login_of(as_dict(data["viewer"]))
