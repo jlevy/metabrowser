@@ -1,6 +1,7 @@
 """Offline invariants for the public site and its content-addressed files."""
 
 import json
+import posixpath
 import re
 from hashlib import sha256
 from html.parser import HTMLParser
@@ -60,13 +61,20 @@ def check_pages(root: Path) -> None:
             url = urlsplit(value)
             if url.scheme or url.netloc:
                 continue
+            assert posixpath.basename(url.path) != "index.html", (path, value)
             if url.path.startswith("/"):
                 rel = unquote(url.path.lstrip("/"))
                 target = (
                     root / (f"{rel}index.html" if not rel or rel.endswith("/") else rel)
                 ).resolve()
             else:
-                target = (path.parent / unquote(url.path)).resolve() if url.path else path
+                rel = unquote(url.path)
+                if not rel:
+                    target = path
+                elif rel.endswith("/"):
+                    target = (path.parent / rel / "index.html").resolve()
+                else:
+                    target = (path.parent / rel).resolve()
             assert target.is_relative_to(root) and target.is_file(), (path, value)
             if url.fragment and target in pages:
                 assert unquote(url.fragment) in pages[target].ids, (path, value)
@@ -457,6 +465,12 @@ def test_performance_seo_and_metadata_invariants(tmp_path: Path) -> None:
     assert 'content="#15171e"' in home_html
     assert 'name="twitter:creator" content="@ojoshe"' in home_html
     assert '<script type="speculationrules">' in home_html
+    for rel in ("index.html", "docs/index.html"):
+        page_html = (output / rel).read_text(encoding="utf-8")
+        head_html = page_html.split("</head>", 1)[0]
+        assert "location.pathname.endsWith('/index.html')" in head_html, rel
+        assert "history.replaceState" in head_html, rel
+        assert "location.protocol!=='file:'" in head_html, rel
 
     # All preloaded fonts exist and materialized KPress files are world-readable (0644+).
     for href in re.findall(r'<link rel="preload" as="font"[^>]+href="([^"]+)"', home_html):
@@ -838,24 +852,29 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     )
     # 4. Excluded chrome (wordmark, Overview/Docs tabs, feature demo tabs, #still, #download, #screenshot, #tour, settings menu) never receive directional arrows.
     assert re.search(
-        r'<a class="header-path wordmark" href="index\.html"><span><img[^>]+>Metabrowser</span></a>',
+        r'<a class="header-path wordmark" href="\./"><span><img[^>]+>Metabrowser</span></a>',
         home_html,
     )
-    assert (
-        '<a class="tab-btn active" href="index.html" aria-current="page">Overview</a>' in home_html
-    )
-    assert '<a class="tab-btn" href="docs/index.html">Docs</a>' in home_html
+    assert '<a class="tab-btn active" href="./" aria-current="page">Overview</a>' in home_html
+    assert '<a class="tab-btn" href="docs/">Docs</a>' in home_html
     assert not re.search(
         r'<a id="(?:download|still|screenshot|tour)"[^>]*>.*?mb-dir-arrow', home_html
     )
     # 5. Docs pages decorate external prose links with arrow-up-right and leave sidebar/TOC/MD badge clean.
     install_html = (output / "docs/installation.html").read_text(encoding="utf-8")
+    assert re.search(
+        r'<a class="header-path wordmark" href="\.\./"><span><img[^>]+>Metabrowser</span></a>',
+        install_html,
+    )
+    assert '<a class="tab-btn" href="../">Overview</a>' in install_html
+    assert '<a class="tab-btn active" href="./" aria-current="page">Docs</a>' in install_html
     sidebar_match = re.search(
         r'<aside class="mb-doc-sidebar" id="doc-sidebar"[^>]*>(.*?)</aside>',
         install_html,
         flags=re.DOTALL,
     )
     assert sidebar_match is not None and "mb-dir-arrow" not in sidebar_match.group(1)
+    assert '<a class="mb-doc-nav-item" href="./">Documentation Index</a>' in sidebar_match.group(1)
     assert re.search(
         r'<a href="https://docs\.astral\.sh/uv/[^"]*"[^>]*>.*?<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
         install_html,

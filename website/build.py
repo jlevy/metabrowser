@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import posixpath
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -48,6 +49,7 @@ from website.manuals import (
     readme_feature_cards,
     readme_intro_html,
     readme_sections,
+    relative_href,
     render_sidebar,
     rewrite,
 )
@@ -244,6 +246,15 @@ SPECULATION_RULES = (
     '<script type="speculationrules">'
     '{"prefetch":[{"where":{"href_matches":"/*"},"eagerness":"moderate"}]}'
     "</script>"
+)
+# Render Static Sites serve physical index.html files directly without applying
+# routes redirects, so normalize direct /index.html and /docs/index.html visits
+# before paint while preserving file:// local previews, queries, and fragments.
+CANONICAL_INDEX_SCRIPT = (
+    "<script>(function(){"
+    "if(location.protocol!=='file:'&&location.pathname.endsWith('/index.html'))"
+    "history.replaceState(null,'',location.pathname.slice(0,-10)+location.search+location.hash);"
+    "})();</script>"
 )
 ICO_SIZES = (16, 32)
 FAVICON_PNG_SIZE = 32
@@ -914,7 +925,9 @@ def render(output: Path, media: Path | None) -> None:
         nonlocal manifest
         home = source == HOME
         base = "" if home else "../"
-        start = "index.html" if home else "../index.html"
+        route_dir = posixpath.dirname(route)
+        start = relative_href("index.html", route_dir)
+        docs_href = relative_href(MANUALS["docs/README.md"], route_dir)
         drawer_btn = (
             ""
             if home
@@ -930,7 +943,7 @@ def render(output: Path, media: Path | None) -> None:
             icon=base + icon,
             home=start,
             repo=REPO,
-            docs=base + MANUALS["docs/README.md"],
+            docs=docs_href,
             header_class=" mb-home-header" if home else " mb-docs-header",
             drawer_btn=drawer_btn,
             start_state=" active" if home else "",
@@ -975,6 +988,7 @@ def render(output: Path, media: Path | None) -> None:
         head = (
             f'<meta name="description" content="{escape(description)}">\n'
             f'<link rel="canonical" href="{page_url}">\n'
+            f"{CANONICAL_INDEX_SCRIPT}\n"
             f"{alt_md}"
             f'<link rel="icon" href="{base}favicon.ico" sizes="32x32">\n'
             f'<link rel="icon" type="image/png" sizes="32x32" href="{base}{favicons.png_32}">\n'

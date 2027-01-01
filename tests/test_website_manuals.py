@@ -13,14 +13,24 @@ def test_links_resolve_from_the_source_and_travel_from_the_output() -> None:
         tree = parse_markdown(markdown, title="", trust_mode="sanitized")
         return manuals.rewrite(tree, source, lambda *_: pytest.fail("unexpected image")).html
 
-    home = render("website/index.md", "[Install](../docs/guide-installation.md#install-metab)")
+    home = render(
+        "website/index.md",
+        """
+[Install](../docs/guide-installation.md#install-metab)
+[Docs](../docs/README.md)
+[Home](index.md#examples)
+""",
+    )
     assert 'href="docs/installation.html#install-metab"' in home
+    assert 'href="docs/"' in home
+    assert 'href="./#examples"' in home
     quick_start = render("website/index.md", "[Quick Start](../README.md#quick-start)")
     assert 'href="docs/quick-start.html"' in quick_start
     page = render(
         "docs/guide-installation.md",
         """
 [Index](README.md?one=1&two=2#start-here)
+[Overview](../website/index.md#examples)
 [Same page](#install-metab)
 [Other](https://example.org/README.md)
 [Contributor guide](dev-workflow.md#python)
@@ -28,7 +38,10 @@ def test_links_resolve_from_the_source_and_travel_from_the_output() -> None:
 `[Example](README.md)`
 """,
     )
-    assert 'href="index.html?one=1&amp;two=2#start-here"' in page
+    assert 'href="./?one=1&amp;two=2#start-here"' in page
+    assert 'href="../#examples"' in page
+    assert 'href="index.html' not in page
+    assert 'href="../index.html' not in page
     assert 'href="#install-metab"' in page
     assert 'href="https://example.org/README.md"' in page
     assert (
@@ -36,6 +49,9 @@ def test_links_resolve_from_the_source_and_travel_from_the_output() -> None:
     )
     assert 'href="https://github.com/jlevy/metabrowser/tree/main/src/metabrowser"' in page
     assert "[Example](README.md)" in page
+    sidebar = manuals.render_sidebar("docs/installation.html")
+    assert 'href="./"' in sidebar
+    assert 'href="index.html"' not in sidebar
 
 
 def test_readme_manual_selects_source_sections() -> None:
