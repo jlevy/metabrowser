@@ -31,34 +31,37 @@ story:
       hard to write. Codex, Claude, and Antigravity desktop apps are useful, but they lack basic
       features you want for browsing.
     - >-
-      The bottleneck is no longer building things. It’s having a good interface and a clear
-      understanding of what your agents are doing.
+      The bottleneck is no longer building things. It’s having a clear interface to understand what
+      your agents are doing.
     - >-
-      I built Metabrowser because I believe there should be a better way. It’s the primary way I
-      keep track of what my agents are working on.
+      I built Metabrowser because there should be a better way. It’s the primary way I keep track
+      of what my agents are working on.
     - >-
-      Metabrowser is inherently both human- and agent-friendly, using the same codebase for its CLI
-      and its rich user interface. Extending it is as simple as asking an agent to write a plugin.
+      Metabrowser is inherently both human- and agent-friendly, using one codebase for its CLI and
+      its rich user interface. Extending it is as simple as asking an agent to write a plugin.
     - >-
-      That’s why I called it a “meta” browser: it’s not just an app, but a framework for you and
-      your agents to have effortless visual collaboration. I hope you find it useful.
+      With a decoupled Python backend and a simple, fast JavaScript frontend, you or your agents
+      can extend it for new file types, remote or custom filesystems, and text or graphical
+      visualizations.
+    - >-
+      That’s why I called it a “meta” browser: it’s not just an app, but a framework for effortless
+      visual collaboration with your agents. I hope you find it useful.
     - >-
       Read [Metabrowser System Design Principles](../docs/metabrowser-system-design.md) for the full
-      motivation, architecture, and principles behind Metabrowser.
+      motivation, architecture, and principles.
 colophon:
   - >-
     Built with 🤍 by [Josh](https://x.com/ojoshe) in San Francisco.
   - >-
     Metabrowser is 100% agent-written, mostly with Neon, with review and earlier components by
     Astra and Fable.
-  - >-
-    It is built on several other tools, especially [KPress](https://github.com/jlevy/kpress),
-    [fdu](https://github.com/jlevy/fdu), [tryscript](https://github.com/jlevy/tryscript), and
-    [tbd](https://github.com/jlevy/tbd). Tabular data support uses
-    [SoftSchema](https://github.com/jlevy/softschema).
-  - >-
-    Videos are made with [vidtk](https://github.com/jlevy/vidtk). Documentation follows
-    [Practical Prose](https://github.com/jlevy/practical-prose).
+  - - Typography with [KPress](https://github.com/jlevy/kpress)
+    - Codebase analysis with [fdu](https://github.com/jlevy/fdu)
+    - Videos made by [vidtk](https://github.com/jlevy/vidtk)
+    - Testing with [tryscript](https://github.com/jlevy/tryscript)
+    - Agentic workflows and code quality from [tbd](https://github.com/jlevy/tbd)
+    - Performance loops and tabular data with [SoftSchema](https://github.com/jlevy/softschema)
+    - Documentation follows [Practical Prose](https://github.com/jlevy/practical-prose) guidelines
   - >-
     I’d love to hear if you find it useful or what you do with it.
   - >-

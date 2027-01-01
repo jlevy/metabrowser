@@ -437,7 +437,7 @@ def _render_home_sections(
     command_prefix: str,
     copy_svg: str,
     manuals_highlights: list[list[str]],
-    colophon: list[str],
+    colophon: list[str | list[str]],
 ) -> str:
     """Build reusable hairline card grids for repo examples, manuals, and colophon."""
     example_cards: list[str] = []
@@ -467,9 +467,14 @@ def _render_home_sections(
             f'<span class="mb-card-body">{escape(summary)}</span>'
             "</a>"
         )
-    colophon_paragraphs = "".join(
-        f"<p>{_render_inline_markdown(paragraph)}</p>" for paragraph in colophon
-    )
+    colophon_blocks: list[str] = []
+    for item in colophon:
+        if isinstance(item, list):
+            lines_html = "<br>".join(_render_inline_markdown(line) for line in item)
+            colophon_blocks.append(f'<p class="mb-colophon-credits">{lines_html}</p>')
+        else:
+            colophon_blocks.append(f"<p>{_render_inline_markdown(item)}</p>")
+    colophon_paragraphs = "".join(colophon_blocks)
     return (
         '<section class="mb-section" id="examples" aria-labelledby="examples-heading">'
         '<h2 id="examples-heading">Try Metabrowser on a Large Public Repository</h2>'

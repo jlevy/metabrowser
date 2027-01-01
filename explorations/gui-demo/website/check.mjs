@@ -394,8 +394,8 @@ try {
     );
     assert.equal(
       homeMetrics.introParagraphs,
-      4,
-      `${theme} homepage must render 4 single-source README intro paragraphs`,
+      2,
+      `${theme} homepage must render 2 single-source README intro paragraphs`,
     );
     assert.deepEqual(
       homeMetrics.svgChecks,
@@ -576,6 +576,59 @@ try {
     await evaluate("document.querySelector('#settings-menu [data-font-choice=\"sans\"]').click()");
     await waitFor("document.documentElement.dataset.kpressProseFont === 'sans'");
     await evaluate("document.getElementById('settings-btn').click()");
+
+    // Verify medium-width docs layout (768px..959px, sidebar hidden, card shadow active):
+    // document card must keep clean symmetric padding on both sides, never flush left.
+    await send("Page.navigate", { url: new URL("docs/working-with-agents.html", url).href });
+    await waitFor("document.readyState === 'complete'");
+    for (const width of [840, 920]) {
+      await send("Emulation.setDeviceMetricsOverride", {
+        width,
+        height: 900,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
+      const med = await evaluate(`(() => {
+        const pane = document.querySelector(".mb-doc-pane");
+        const card = document.querySelector(".kpress-long-text");
+        const bar = document.querySelector(".mb-site-bar");
+        const barCs = getComputedStyle(bar);
+        const paneRect = pane.getBoundingClientRect();
+        const cardRect = card.getBoundingClientRect();
+        const cardShadow = getComputedStyle(card).boxShadow;
+        return {
+          width: window.innerWidth,
+          cardLeftGap: Math.round((cardRect.left - paneRect.left) * 100) / 100,
+          cardRightGap: Math.round((pane.clientWidth - (cardRect.right - paneRect.left)) * 100) / 100,
+          headerPadLeft: parseFloat(barCs.paddingLeft),
+          paneOverflow: pane.scrollWidth - pane.clientWidth,
+          cardShadow,
+        };
+      })()`);
+      assert.ok(
+        med.cardLeftGap >= med.headerPadLeft - 0.5,
+        `${theme} medium-width (${width}px) docs card must keep left padding >= header gutter: ${JSON.stringify(med)}`,
+      );
+      assert.ok(
+        med.cardRightGap >= med.headerPadLeft - 0.5,
+        `${theme} medium-width (${width}px) docs card must keep right padding >= header gutter: ${JSON.stringify(med)}`,
+      );
+      assert.ok(
+        Math.abs(med.cardLeftGap - med.cardRightGap) <= 2,
+        `${theme} medium-width (${width}px) docs card must stay centered with symmetric side gutters: ${JSON.stringify(med)}`,
+      );
+      assert.ok(
+        med.paneOverflow <= 0,
+        `${theme} medium-width (${width}px) docs pane must not overflow horizontally: ${JSON.stringify(med)}`,
+      );
+    }
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
     console.log(`${theme} passed`);
   }
 } finally {

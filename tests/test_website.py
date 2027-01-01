@@ -756,8 +756,8 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     assert intro_match is not None
     intro_html = intro_match.group(1)
     assert '<h2 id="overview-heading">How Does It Work?</h2>' in intro_html
-    assert intro_html.count("<p>") == 4
-    for term in ("Recent", "Treemap", "Activity", "Code", "<code>metab</code>"):
+    assert intro_html.count("<p>") == 2
+    for term in ("native macOS app", "coding agent", "<code>github.com</code>"):
         assert term in intro_html
 
     # Homepage section order: Try -> Overview -> Why a New Browser? -> Selected Features -> What It's Built For.

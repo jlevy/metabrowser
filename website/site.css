@@ -177,7 +177,8 @@ body.kpress-frame {
   margin: 0 auto;
 }
 
-body.mb-docs-body .mb-doc-pane > .kpress-doc {
+body.mb-docs-body .mb-doc-pane > .kpress-doc,
+body.mb-docs-body .mb-doc-pane > .kpress-doc:has(> .kpress-doc-layout > .kpress-toc) {
   padding-inline: 28px;
   padding-top: 32px;
 }
@@ -220,8 +221,9 @@ body.mb-docs-body .kpress-site-footer {
   body.mb-docs-nav-open .mb-doc-sidebar {
     transform: translateX(0);
   }
-  body.mb-docs-body .mb-doc-pane > .kpress-doc {
-    padding-inline: 18px;
+  body.mb-docs-body .mb-doc-pane > .kpress-doc,
+  body.mb-docs-body .mb-doc-pane > .kpress-doc:has(> .kpress-doc-layout > .kpress-toc) {
+    padding-inline: 20px;
   }
 }
 
@@ -678,6 +680,11 @@ html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
 
 .mb-home-page .mb-colophon > p {
   margin: 0 0 10px;
+}
+
+.mb-home-page .mb-colophon > p.mb-colophon-credits {
+  margin: 18px 0;
+  line-height: 1.8;
 }
 
 .mb-home-page .mb-colophon > p:last-child {
