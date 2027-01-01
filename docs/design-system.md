@@ -1890,11 +1890,12 @@ It is a split button, a [joined chip group](#control-families) of two parts:
   every other disclosure chevron in the shell.
   Both internal glyphs sit centered on the split button’s vertical midpoint with zero
   vertical translate because every SVG centers its own ink inside its `viewBox`. The
-  menu shows the full destination URL above **Copy Link** and **Open in Browser**. Copy
-  Link puts the address on the clipboard and says “Link copied”, or “Copy failed”, for a
-  moment in a status line under the button, where the menu was, which a screen reader
-  announces as a polite live region; Open in Browser is a link to the same address in a
-  new tab.
+  menu shows the full destination URL in `.menu-link-url`
+  ([URLs in Menus and Narrow Surfaces](#urls-in-menus-and-narrow-surfaces)) above **Copy
+  Link** and **Open in Browser**. Copy Link puts the address on the clipboard and says
+  “Link copied”, or “Copy failed”, for a moment in a status line under the button, where
+  the menu was, which a screen reader announces as a polite live region; Open in Browser
+  is a link to the same address in a new tab.
 
 Both parts take a chip’s hover fill and focus ring, from tokens in both themes.
 The menu is the shell’s `.menu` of `.menu-item` rows, opened under the button and always
@@ -6091,6 +6092,47 @@ and a plugin’s use the same markup:
 its rows’ inset, with its icon where it names a category, and names its group or its
 menu; `tests/test_browser_filter_ui.py` pins that the row, title, labelled row, foot,
 and heading all read the one token.
+
+### URLs in Menus and Narrow Surfaces
+
+**A URL or filesystem path shown inside a dropdown menu, popover, or narrow container
+wraps across lines at natural URL delimiters and never scrolls horizontally.**
+
+- **Shared CSS primitive (`.menu` and `.menu-link-url` in `static/styles.css`):** Every
+  `.menu` resets `white-space: normal`, so a dropdown anchored inside a
+  `white-space: nowrap` header slot (such as a pull request, issue, stack, or commit
+  title row) never inherits nowrap into its URL preview.
+  `.menu-link-url` owns the single wrapping contract for URL displays across
+  `.counterpart-menu`, `.git-ref-menu`, and `#root-details-panel`:
+  `white-space: normal`, `min-width: 0`, `max-width: 100%`, `word-break: normal`,
+  `overflow-wrap: anywhere`, `hyphens: none`, `overflow-x: hidden`, and vertical-only
+  bounding (`overflow-y: auto` with `max-block-size`). Neither the URL box nor its
+  enclosing menu surface may set shorthand `overflow: auto` or allow horizontal
+  scrolling. In `.git-ref-menu`, stacked kind and name layout belongs exclusively to
+  `.git-ref-menu-header` so the sibling URL destination stays in inline flow.
+- **Natural delimiter breakpoints (`<wbr>`):** Browser engines treat slash-separated
+  URLs as single unbroken tokens under `word-break: normal`, causing `overflow-wrap`
+  alone to break mid-segment.
+  Client surfaces populate `.menu-link-url` (and slashed ref or path labels such as
+  `.git-ref-menu-name` and `.root-details-location`) through
+  `MetabrowserFormatters.setBreakableUrlContent` (also exposed as
+  `metabrowser.setBreakableUrlContent` and `metabrowser.breakableUrlNodes` in
+  `static/formatters.js` and `static/plugin-sdk.js`). Server-rendered shell markup uses
+  the matching `format_breakable_url_html` helper in `src/metabrowser/table_breaks.py`.
+  Both insert empty `<wbr>` void elements after `/` or backslash (keeping consecutive
+  slashes such as `://` intact and avoiding orphan leading or trailing slashes) and
+  before `?`, `&`, or `#`. Because `<wbr>` carries no characters, `textContent`,
+  `innerText`, and clipboard copy preserve the exact original URL. When a single
+  unbroken token (such as a commit SHA) still exceeds the narrow menu width,
+  `overflow-wrap: anywhere` wraps it cleanly as a last-resort fallback with zero
+  horizontal overflow.
+
+`tests/test_design_vocabulary.py` pins the CSS zero-horizontal-scroll contract across
+all stylesheets, `tests/test_table_breaks.py` and `tests/dom/counterpart-session.js`
+verify exact `<wbr>` tokenization and `textContent` preservation, and
+`tests/test_menu_url_wrapping_chrome.py` verifies live slash wrapping, width bounds, and
+zero horizontal scroll in headless Chrome across pull request, commit, file, branch, and
+root details menus.
 
 ### Heading Tallies
 

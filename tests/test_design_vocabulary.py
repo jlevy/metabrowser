@@ -8026,3 +8026,51 @@ def test_control_tallies_share_one_spacing_and_ink_primitive() -> None:
     ):
         text = (REPO_ROOT / rel).read_text(encoding="utf-8")
         assert needle in text, f"{rel} missing unified control-tally wiring ({needle!r})"
+
+
+def test_menu_url_wrapping_contract_forbids_horizontal_scroll() -> None:
+    """Every menu/popover URL display shares one wrapping contract and never scrolls wide.
+
+    - `.menu` resets `white-space: normal` so menus anchored inside `white-space: nowrap`
+      title rows (pull requests, issues, stacks, commits) never inherit nowrap.
+    - `.counterpart-menu`, `.git-ref-menu`, `.root-details-panel`, and `.menu-link-url`
+      never set horizontal-scroll overflow (`overflow: auto|scroll`, `overflow-x: auto|scroll`).
+    - No stylesheet rule re-enables `white-space: nowrap` or flex layout on `.menu-link-url`
+      (which would defeat `<wbr>` inline wrapping).
+    """
+    shell_rules = _rules_of(STATIC / "styles.css")
+    merged: dict[str, dict[str, str]] = {}
+    for selector, decls in shell_rules:
+        merged.setdefault(selector, {}).update(decls)
+
+    assert merged[".menu"].get("white-space") == "normal"
+    for selector in (".menu-link-url", ".counterpart-menu", ".git-ref-menu", ".root-details-panel"):
+        decls = merged[selector]
+        assert decls.get("overflow-x") == "hidden", f"{selector} must set overflow-x: hidden"
+
+    for sheet in _stylesheets():
+        for selector, decls in _rules_of(sheet):
+            overflow_x = (decls.get("overflow") or "").split()[:1]
+            if any(
+                target in selector
+                for target in (
+                    ".menu-link-url",
+                    ".counterpart-menu",
+                    ".git-ref-menu",
+                    ".root-details-panel",
+                )
+            ):
+                assert not overflow_x or overflow_x[0] not in {"auto", "scroll"}, (
+                    f"{sheet.relative_to(REPO_ROOT)}: {selector} allows horizontal scroll via overflow"
+                )
+                assert decls.get("overflow-x") not in {"auto", "scroll"}, (
+                    f"{sheet.relative_to(REPO_ROOT)}: {selector} sets overflow-x: {decls.get('overflow-x')}"
+                )
+            if ".menu-link-url" not in selector:
+                continue
+            assert decls.get("white-space") != "nowrap", (
+                f"{sheet.relative_to(REPO_ROOT)}: {selector} disables wrapping"
+            )
+            assert decls.get("display") not in {"flex", "inline-flex"}, (
+                f"{sheet.relative_to(REPO_ROOT)}: {selector} uses flex on .menu-link-url (breaks <wbr>)"
+            )
