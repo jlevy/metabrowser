@@ -1023,6 +1023,14 @@ type MetabrowserFormatterRuntime = Readonly<{
     epochSeconds: number | null | undefined,
     options?: MetabrowserAgeLabelOptions,
   ): string;
+  /** Split a URL, path, or slashed ref into segments for `<wbr>` wrapping. */
+  breakableUrlParts(text: string): string[];
+  /** A URL, path, or slashed ref as nodes interleaved with `<wbr>` at natural breakpoints. */
+  breakableUrlNodes(doc: Document, text: string): Array<Node | string>;
+  /** `breakableUrlNodes` as escaped HTML with `<wbr>` between segments. */
+  breakableUrlHtml(text: string): string;
+  /** Populate an element with a wrap-friendly URL, path, or slashed ref using `<wbr>`. */
+  setBreakableUrlContent(element: Element, text: string, doc?: Document): void;
   countClass(value: number): "" | "count-large";
   /** What a change set's summary says, in a count summary's parts: "35 files changed · 2 A,
    *  3 D, 30 M · +1,234 −3,423", its file count and its brief change line, its text, and its
@@ -2663,6 +2671,11 @@ type MetabrowserSdk = {
     options?: MetabrowserAgeOptions,
   ): { label: string; className: string };
   formatTimestamp(secondsSinceEpoch: number): string;
+  /** A URL, path, or slashed ref as nodes interleaved with `<wbr>` at natural breakpoints
+   *  (docs/design-system.md, "URLs in Menus and Narrow Surfaces"). */
+  breakableUrlNodes(text: string): Array<Node | string>;
+  /** Populate an element with a wrap-friendly URL, path, or slashed ref using `<wbr>`. */
+  setBreakableUrlContent(element: Element, text: string): void;
   /** A commit's or pull request's title as nodes for its element: a conventional-commit
    *  prefix in `span.title-prefix`, at regular weight, then the rest. */
   titleNodes(title: string): Array<Node | string>;

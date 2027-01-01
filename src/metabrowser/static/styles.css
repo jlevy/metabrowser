@@ -2376,7 +2376,8 @@ body.standalone-page {
   inset-block-start: 100%;
   inset-inline: 8px;
   max-height: min(60vh, 28rem);
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .root-details-panel[hidden],
 .root-details-panel [hidden],
@@ -2394,6 +2395,16 @@ body.standalone-page {
 .root-details-info {
   display: grid;
   gap: 4px;
+}
+.root-details-info > * {
+  min-width: 0;
+}
+.root-details-location {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  hyphens: none;
 }
 .root-details-location,
 .root-details-source,
@@ -3042,12 +3053,30 @@ details[open] > summary.fold-expander::before {
   z-index: var(--z-overlay);
   display: flex;
   flex-direction: column;
+  /* Reset inherited `white-space: nowrap` from title rows and toolbars so menu
+     content primitives (such as `.menu-link-url`) always wrap cleanly by construction. */
+  white-space: normal;
 }
+/* Shared URL/path display primitive inside `.menu` and narrow popovers
+   (docs/design-system.md, "URLs in Menus and Narrow Surfaces"). Never inherits
+   `white-space: nowrap` and never scrolls horizontally: breaks cleanly at `<wbr>`
+   slash/query/fragment boundaries first (`word-break: normal`) with
+   `overflow-wrap: anywhere` as last-resort fallback for unbroken tokens such as
+   40-character commit SHAs, bounding extreme URLs vertically. */
 .menu-link-url {
+  min-width: 0;
+  max-width: 100%;
+  max-block-size: 6.5em;
   padding: 6px var(--menu-row-inset);
   color: var(--muted);
   font-size: var(--ui-small-font-size);
+  line-height: 1.35;
+  white-space: normal;
   overflow-wrap: anywhere;
+  word-break: normal;
+  hyphens: none;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .menu-item {
   display: flex;
@@ -6476,14 +6505,11 @@ a.tab-btn {
   max-inline-size: max(100%, 28ch);
   inset-block-start: calc(100% + 4px);
   inset-inline-start: 0;
+  overflow-x: hidden;
 }
 .counterpart-menu[data-align="end"] {
   inset-inline-start: auto;
   inset-inline-end: 0;
-}
-.counterpart-menu > .menu-link-url {
-  max-block-size: 5em;
-  overflow: auto;
 }
 .counterpart-menu[hidden] {
   display: none;
@@ -10930,19 +10956,21 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   inline-size: max-content;
   max-inline-size: min(36ch, calc(100vw - 12px));
   max-block-size: calc(100vh - 12px);
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
-.git-ref-menu > .menu-link-url {
+/* Only the stacked kind/name header uses flex-column; the sibling `.menu-link-url`
+   destination stays inline-flow so `<wbr>` segments wrap naturally across lines. */
+.git-ref-menu-header {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-block-size: 5em;
-  overflow: auto;
 }
 .git-ref-menu-kind {
   color: var(--muted);
 }
 .git-ref-menu-name {
+  min-width: 0;
   color: var(--text);
 }
 .git-ref-menu-status:not(:empty) {

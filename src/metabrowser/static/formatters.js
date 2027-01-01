@@ -497,12 +497,108 @@
     return { filesParts, line, estimated, text, label };
   }
 
+  /**
+   * Split a URL, filesystem path, or slashed ref into wrap-friendly segments for `<wbr>`
+   * insertion (docs/design-system.md, "URLs in Menus and Narrow Surfaces").
+   * Breaks cleanly after `/` or `\` (keeping consecutive slashes such as `://` together
+   * and never orphaning a leading or trailing slash) and before `?`, `&`, or `#`, while
+   * preserving exact characters when concatenated (`breakableUrlParts(text).join("") === text`).
+   *
+   * @param {string} text
+   * @returns {string[]}
+   */
+  function breakableUrlParts(text) {
+    const raw = String(text ?? "");
+    if (!raw) {
+      return [];
+    }
+    /** @type {string[]} */
+    const parts = [];
+    let start = 0;
+    for (let i = 0; i < raw.length; i += 1) {
+      const ch = raw[i];
+      if ((ch === "?" || ch === "&" || ch === "#") && i > start) {
+        parts.push(raw.slice(start, i));
+        start = i;
+        continue;
+      }
+      if (ch === "/" || ch === "\\") {
+        const next = raw[i + 1];
+        if (next === "/" || next === "\\" || i === 0 || i + 1 >= raw.length) {
+          continue;
+        }
+        parts.push(raw.slice(start, i + 1));
+        start = i + 1;
+      }
+    }
+    if (start < raw.length) {
+      parts.push(raw.slice(start));
+    }
+    return parts;
+  }
+
+  /**
+   * A URL, path, or slashed ref as nodes with zero-width `<wbr>` wrap opportunities so
+   * narrow menus and popovers break cleanly at natural URL delimiters while preserving
+   * exact `textContent` and clipboard copy text.
+   *
+   * @param {Document} doc
+   * @param {string} text
+   * @returns {Array<Node | string>}
+   */
+  function breakableUrlNodes(doc, text) {
+    const parts = breakableUrlParts(text);
+    if (parts.length <= 1) {
+      return parts;
+    }
+    /** @type {Array<Node | string>} */
+    const nodes = [];
+    for (let i = 0; i < parts.length; i += 1) {
+      if (i > 0) {
+        nodes.push(doc.createElement("wbr"));
+      }
+      nodes.push(parts[i]);
+    }
+    return nodes;
+  }
+
+  /**
+   * `breakableUrlNodes` as escaped HTML with `<wbr>` between segments.
+   *
+   * @param {string} text
+   * @returns {string}
+   */
+  function breakableUrlHtml(text) {
+    const parts = breakableUrlParts(text);
+    if (parts.length === 0) {
+      return "";
+    }
+    return parts.map(escaped).join("<wbr>");
+  }
+
+  /**
+   * Populate *element* with *text* and clean `<wbr>` break opportunities for URLs, paths,
+   * and slashed refs. Preserves exact `textContent` with zero added characters.
+   *
+   * @param {Element} element
+   * @param {string} text
+   * @param {Document} [doc]
+   */
+  function setBreakableUrlContent(element, text, doc) {
+    const owner = doc || element.ownerDocument;
+    element.replaceChildren(...breakableUrlNodes(owner, text));
+  }
+
   window.MetabrowserFormatters = Object.freeze({
     age,
     ageLabel,
     ageLabelHtml,
     ageParts,
     setAgeContent,
+    breakableUrlHtml,
+    breakableUrlNodes,
+    breakableUrlParts,
+    setBreakableUrlContent,
     changeLine,
     changeLineHtml,
     changeLineNodes,

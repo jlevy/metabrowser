@@ -113,7 +113,37 @@ $ node tests/dom/counterpart-session.js
             "id": "counterpart-url-1",
             "aria-hidden": "true",
             "children": [
-              "https://github.com/octo/demo/blob/0123456789abcdef0123456789abcdef01234567/README.md"
+              "https://",
+              {
+                "tag": "wbr",
+                "class": ""
+              },
+              "github.com/",
+              {
+                "tag": "wbr",
+                "class": ""
+              },
+              "octo/",
+              {
+                "tag": "wbr",
+                "class": ""
+              },
+              "demo/",
+              {
+                "tag": "wbr",
+                "class": ""
+              },
+              "blob/",
+              {
+                "tag": "wbr",
+                "class": ""
+              },
+              "0123456789abcdef0123456789abcdef01234567/",
+              {
+                "tag": "wbr",
+                "class": ""
+              },
+              "README.md"
             ]
           },
           {

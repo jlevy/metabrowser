@@ -11,8 +11,10 @@ from metabrowser.inert_html import harden
 from metabrowser.kpress_adapter import render_kpress_view
 from metabrowser.table_breaks import (
     MIN_BREAKABLE_TOKEN_LEN,
+    format_breakable_url_html,
     insert_table_cell_breaks,
     split_breakable_token,
+    split_breakable_url,
 )
 from tests.test_markdown_diff_projection import _patch  # pyright: ignore[reportPrivateUsage]
 
@@ -203,3 +205,55 @@ def test_rendered_markdown_diff_tables_receive_wbr_breaks() -> None:
     joined = "\n".join(str(block.get("html") or "") for block in blocks)
     assert "src/<wbr>metabrowser/<wbr>fonts/<wbr>new_<wbr>css.py" in joined
     assert "</wbr>" not in joined
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("", []),
+        ("main", ["main"]),
+        (
+            "https://github.com/octo/demo/pull/104/files",
+            ["https://", "github.com/", "octo/", "demo/", "pull/", "104/", "files"],
+        ),
+        (
+            "https://github.com/octo/demo/pull/104?w=1&tab=docs#diff-1",
+            [
+                "https://",
+                "github.com/",
+                "octo/",
+                "demo/",
+                "pull/",
+                "104",
+                "?w=1",
+                "&tab=docs",
+                "#diff-1",
+            ],
+        ),
+        (
+            "https://example.com/?a=1&b=2#top",
+            ["https://", "example.com/", "?a=1", "&b=2", "#top"],
+        ),
+        (
+            "http://127.0.0.1:8545/pull/104/docs",
+            ["http://", "127.0.0.1:8545/", "pull/", "104/", "docs"],
+        ),
+        ("/Users/demo/wrk/metabrowser/", ["/Users/", "demo/", "wrk/", "metabrowser/"]),
+        ("work/dropdown-url-wrapping", ["work/", "dropdown-url-wrapping"]),
+        (r"C:\Users\demo\repo", ["C:\\", "Users\\", "demo\\", "repo"]),
+    ],
+)
+def test_split_breakable_url_delimiters_and_exact_round_trip(raw: str, expected: list[str]) -> None:
+    parts = split_breakable_url(raw)
+    assert parts == expected
+    assert "".join(parts) == raw
+
+
+def test_format_breakable_url_html_escapes_and_preserves_plain_text() -> None:
+    raw = 'https://example.com/a/b?x=1&y="2"#<frag>'
+    formatted = format_breakable_url_html(raw)
+    assert formatted == (
+        "https://<wbr>example.com/<wbr>a/<wbr>b<wbr>?x=1<wbr>&amp;y=&quot;2&quot;<wbr>#&lt;frag&gt;"
+    )
+    assert format_breakable_url_html("") == ""
+    assert "</wbr>" not in formatted

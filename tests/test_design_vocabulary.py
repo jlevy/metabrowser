@@ -8026,3 +8026,81 @@ def test_control_tallies_share_one_spacing_and_ink_primitive() -> None:
     ):
         text = (REPO_ROOT / rel).read_text(encoding="utf-8")
         assert needle in text, f"{rel} missing unified control-tally wiring ({needle!r})"
+
+
+def test_menu_url_wrapping_contract_forbids_horizontal_scroll() -> None:
+    """Every menu/popover URL display shares one wrapping contract and never scrolls wide.
+
+    - `.menu` resets `white-space: normal` so menus anchored inside `white-space: nowrap`
+      title rows (pull requests, issues, stacks, commits) never inherit nowrap.
+    - `.menu-link-url` owns `white-space: normal`, `min-width: 0`, `max-width: 100%`,
+      `word-break: normal`, `overflow-wrap: anywhere`, `hyphens: none`, and
+      `overflow-x: hidden` with vertical-only `overflow-y: auto`.
+    - None of `.menu-link-url`, `.counterpart-menu`, `.git-ref-menu`, or
+      `.root-details-panel` sets shorthand `overflow: auto` or allows horizontal scroll.
+    - Every production `.menu-link-url` surface populates URLs via the shared `<wbr>` helper.
+    """
+    shell_rules = _rules_of(STATIC / "styles.css")
+    shell = dict(shell_rules)
+
+    assert shell[".menu"].get("white-space") == "normal"
+
+    url_rule = shell[".menu-link-url"]
+    assert url_rule.get("white-space") == "normal"
+    assert url_rule.get("min-width") == "0"
+    assert url_rule.get("max-width") == "100%"
+    assert url_rule.get("word-break") == "normal"
+    assert url_rule.get("overflow-wrap") == "anywhere"
+    assert url_rule.get("hyphens") == "none"
+    assert url_rule.get("overflow-x") == "hidden"
+    assert url_rule.get("overflow-y") == "auto"
+    assert "overflow" not in url_rule
+
+    for selector in (".counterpart-menu", ".git-ref-menu", ".root-details-panel"):
+        decls = shell[selector]
+        assert decls.get("overflow") != "auto", f"{selector} must not enable horizontal scroll"
+        assert decls.get("overflow-x") == "hidden", f"{selector} must set overflow-x: hidden"
+
+    # No rule in any stylesheet may re-enable horizontal scroll or nowrap on `.menu-link-url`,
+    # or force `.menu-link-url` into a flex column (which breaks `<wbr>` inline flow).
+    for sheet in _stylesheets():
+        for selector, decls in _rules_of(sheet):
+            if ".menu-link-url" not in selector:
+                continue
+            assert decls.get("overflow") not in {"auto", "scroll"}, (
+                f"{sheet.relative_to(REPO_ROOT)}: {selector} allows horizontal scroll"
+            )
+            assert decls.get("overflow-x") not in {"auto", "scroll"}, (
+                f"{sheet.relative_to(REPO_ROOT)}: {selector} sets overflow-x: {decls.get('overflow-x')}"
+            )
+            assert decls.get("white-space") != "nowrap", (
+                f"{sheet.relative_to(REPO_ROOT)}: {selector} disables wrapping"
+            )
+            assert decls.get("display") != "flex", (
+                f"{sheet.relative_to(REPO_ROOT)}: {selector} uses flex on .menu-link-url (breaks <wbr>)"
+            )
+
+    for rel, needle in (
+        (
+            "src/metabrowser/static/plugin-sdk-views.js",
+            "setBreakableUrlContent(destination, counterpart.url",
+        ),
+        (
+            "src/metabrowser/static/plugin-sdk-views.js",
+            "setBreakableUrlContent(destination, url",
+        ),
+        (
+            "src/metabrowser/static/plugin-sdk-views.js",
+            "setBreakableUrlContent(nameLine, data.label",
+        ),
+        (
+            "src/metabrowser/static/app.js",
+            "setBreakableUrlContent(location, mirrorLocation)",
+        ),
+        (
+            "src/metabrowser/server.py",
+            "format_breakable_url_html(root_repository_url)",
+        ),
+    ):
+        text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        assert needle in text, f"{rel} missing shared <wbr> URL helper call ({needle!r})"

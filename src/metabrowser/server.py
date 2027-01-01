@@ -309,6 +309,7 @@ from metabrowser.source_routes import (
 )
 from metabrowser.sse import api_stream
 from metabrowser.storage_lease import CacheUseScope, bind_cache_use, cache_use_scope
+from metabrowser.table_breaks import format_breakable_url_html
 from metabrowser.table_source import TableSourceDeclaration, install_table_sources
 from metabrowser.tree import (
     _IGNORE_CACHE,
@@ -1915,6 +1916,7 @@ async def index(
         # A mirror's served root is the repository's name, as a folder's is its path:
         # what the file header's prefix and this heading's tooltip call the root.
         initial_root = html_escape(status["name"] or pin_oid, quote=True)
+        initial_root_location_html = ""
         mirror_attrs = _mirror_heading_attrs(status)
         root_source_tip = html_escape(_mirror_tip(status) or "")
         # A mirror's root is a name rather than a path, so the heading cuts it at its end.
@@ -1930,7 +1932,9 @@ async def index(
         )
     else:
         initial_path = _initial_path_html()
-        initial_root = html_escape(_display_root_str(), quote=True)
+        raw_initial_root = _display_root_str()
+        initial_root = html_escape(raw_initial_root, quote=True)
+        initial_root_location_html = format_breakable_url_html(raw_initial_root)
         mirror_attrs = mirror_class = root_source_tip = ""
         # Read the checkout identity and the ref row in one worker dispatch.
         repository_context, working_head, commits_tab = await asyncio.to_thread(
@@ -1970,10 +1974,11 @@ async def index(
     root_repository_attr = root_repository_links = ""
     if root_repository_url is not None:
         safe_url = html_escape(root_repository_url, quote=True)
+        breakable_url = format_breakable_url_html(root_repository_url)
         root_repository_attr = f' data-repository-url="{safe_url}"'
         root_repository_links = f"""
             <div class="root-details-links">
-              <div class="menu-link-url" id="root-repository-url">{safe_url}</div>
+              <div class="menu-link-url" id="root-repository-url">{breakable_url}</div>
               <div class="root-details-actions" hidden></div>
             </div>"""
     root_checkout_meta = ""
@@ -3003,7 +3008,7 @@ async def index(
               <strong>{root_kind_label}</strong>
               <div class="root-details-local">
                 Local path
-                <div class="root-details-location">{"" if git_pin else initial_root}</div>
+                <div class="root-details-location">{"" if git_pin else initial_root_location_html}</div>
               </div>
               <div class="root-details-stats"></div>
               {root_checkout_meta}

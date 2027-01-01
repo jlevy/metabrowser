@@ -289,6 +289,26 @@ const menu = button.querySelector(".counterpart-menu");
 const status = button.querySelector(".counterpart-status");
 const [destination, copy, external] = menu.childNodes;
 assert.equal(destination.textContent, URL_OF_PAGE);
+assert.equal(
+  destination.childNodes.filter((node) => node instanceof Element && node.tagName === "WBR").length,
+  6,
+);
+assert.deepEqual(
+  [
+    ...sandbox.MetabrowserFormatters.breakableUrlParts(
+      "https://github.com/octo/demo/pull/104?w=1&tab=files#diff-1",
+    ),
+  ],
+  ["https://", "github.com/", "octo/", "demo/", "pull/", "104", "?w=1", "&tab=files", "#diff-1"],
+);
+assert.deepEqual(
+  [...sandbox.MetabrowserFormatters.breakableUrlParts("/Users/demo/repo/")],
+  ["/Users/", "demo/", "repo/"],
+);
+assert.equal(
+  sandbox.MetabrowserFormatters.breakableUrlHtml("https://example.com/?a=1&b=2#top"),
+  "https://<wbr>example.com/<wbr>?a=1<wbr>&amp;b=2<wbr>#top",
+);
 const markup = describe(button);
 for (const item of [copy, external]) {
   assert.equal(sandbox.MetabrowserPluginHost.ownsElement(item), true);
