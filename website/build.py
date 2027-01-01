@@ -10,6 +10,7 @@ from pathlib import Path
 from string import Template
 from tempfile import TemporaryDirectory
 
+import kpress
 import yaml
 from kpress.format import (
     AssetManifest,
@@ -156,14 +157,23 @@ def _render_inline_markdown(markdown: str) -> str:
     return html
 
 
+def _render_story_section(heading: str, paragraphs: list[str]) -> str:
+    """Render the brief editorial story section before Selected Features."""
+    story_html = "".join(f"<p>{_render_inline_markdown(paragraph)}</p>" for paragraph in paragraphs)
+    return (
+        '<section class="mb-section mb-story" id="why" aria-labelledby="why-heading">'
+        f'<h2 id="why-heading">{escape(heading)}</h2>'
+        f'<div class="mb-story-body">{story_html}</div>'
+        "</section>"
+    )
+
+
 def _render_home_sections(
     features: list[dict[str, str]],
     examples: list[dict[str, str]],
     command_prefix: str,
     copy_svg: str,
     manuals_highlights: list[list[str]],
-    story_heading: str,
-    story_paragraphs: list[str],
     colophon: list[str],
 ) -> str:
     """Build reusable hairline card grids for features, repo examples, and manuals."""
@@ -205,9 +215,6 @@ def _render_home_sections(
             f'<span class="mb-card-body">{escape(summary)}</span>'
             "</a>"
         )
-    story_html = "".join(
-        f"<p>{_render_inline_markdown(paragraph)}</p>" for paragraph in story_paragraphs
-    )
     colophon_paragraphs = "".join(
         f"<p>{_render_inline_markdown(paragraph)}</p>" for paragraph in colophon
     )
@@ -231,10 +238,6 @@ def _render_home_sections(
         "one source for GitHub, the CLI, the Mac app, and the web."
         "</p>"
         f'<div class="mb-card-grid mb-manual-grid">{"".join(manual_cards)}</div>'
-        "</section>"
-        '<section class="mb-section mb-story" id="why" aria-labelledby="why-heading">'
-        f'<h2 id="why-heading">{escape(story_heading)}</h2>'
-        f'<div class="mb-story-body">{story_html}</div>'
         "</section>"
         '<hr class="mb-colophon-rule">'
         '<section class="mb-colophon" aria-label="Colophon">'
@@ -348,11 +351,16 @@ def render(output: Path, media: Path | None) -> None:
         tour = release["base_url"] + release["assets"]["video"]["name"]
 
     glyphs = visuals.icons(APP)
+    story_section = _render_story_section(
+        settings["story"]["heading"],
+        settings["story"]["paragraphs"],
+    )
     gallery = Template((SITE / "template.html").read_text(encoding="utf-8")).substitute(
         **glyphs,
         dmg=escape(launch.dmg),
         macos=escape(launch.macos),
         command=escape(launch.command),
+        story=story_section,
         cover=posters["overview"],
         caption=escape(settings["demos"]["overview"][1]),
         tabs="".join(tabs),
@@ -372,8 +380,6 @@ def render(output: Path, media: Path | None) -> None:
                 launch.command,
                 glyphs["copy"],
                 settings["manuals_highlights"],
-                settings["story"]["heading"],
-                settings["story"]["paragraphs"],
                 settings["colophon"],
             ),
             profile="document",
@@ -391,7 +397,20 @@ def render(output: Path, media: Path | None) -> None:
     icon = asset(output, "metabrowser.png", (ROOT / "images/metabrowser-icon.png").read_bytes())
     og_image = _load_og_image(output)
     script = asset(output, "site.js", (SITE / "site.js").read_bytes())
-    notices = visuals.notices(APP) + "\n" + (SITE / "fonts/OFL.txt").read_text(encoding="utf-8")
+    kpress_licenses = Path(kpress.__file__).parent / "licenses"
+    kpress_notices = "\n\n".join(
+        path.read_text(encoding="utf-8").strip()
+        for path in sorted(kpress_licenses.glob("*.txt"))
+        if path.name != "katex.txt"
+    )
+    notices = (
+        visuals.notices(APP).strip()
+        + "\n\n"
+        + (SITE / "fonts/OFL.txt").read_text(encoding="utf-8").strip()
+        + "\n\n"
+        + kpress_notices
+        + "\n"
+    )
     credits = asset(output, "credits.txt", notices.encode())
     header = Template((SITE / "header.html").read_text(encoding="utf-8"))
 
@@ -531,6 +550,7 @@ def render(output: Path, media: Path | None) -> None:
                 f'<a href="{base}docs/installation.html">Installation</a>'
                 f'<a href="{base}docs/interface.html">UI Walkthrough</a>'
                 f'<a href="{REPO}">GitHub</a>'
+                f'<a href="{REPO}/blob/main/LICENSE">License</a>'
                 f'<a href="{base}{credits}">Credits</a>',
             ),
         )

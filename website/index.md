@@ -72,13 +72,14 @@ story:
       framework for building visualization experiences over lots of data. I hope you find it useful.
 colophon:
   - >-
-    Built with 🤍 by [Josh](https://x.com/ojoshe) in San Francisco. I’d love to hear if you find
-    it useful or what you do with it.
+    Built with 🤍 by [Josh](https://x.com/ojoshe) in San Francisco.
   - >-
-    Metabrowser is [AGPL](https://github.com/jlevy/metabrowser/blob/main/LICENSE) and built with
-    [KPress](https://github.com/jlevy/kpress), [fdu](https://github.com/jlevy/fdu), and
-    [tbd](https://github.com/jlevy/tbd). It’s free, and you can use it personally for anything you
-    like. Contact me for commercial licensing options (Twitter DMs are best).
+    I’d love to hear if you find it useful or what you do with it. It’s free to use under AGPL-3.0;
+    contact me if you need a separate commercial license (Twitter DMs are best).
+  - >-
+    Metabrowser is [AGPL-3.0](https://github.com/jlevy/metabrowser/blob/main/LICENSE), provided as
+    is without warranty, and built with [KPress](https://github.com/jlevy/kpress),
+    [fdu](https://github.com/jlevy/fdu), and [tbd](https://github.com/jlevy/tbd).
 ---
 # Effortlessly browse millions of files and thousands of PRs.
 

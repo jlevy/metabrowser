@@ -50,6 +50,7 @@ def test_readme_manual_selects_source_sections() -> None:
         "## Built-In Views\n\n### Tables\n\nView rows.\n\n"
         "## Other topic\n\nUnrelated material.\n\n"
         "## Scale\n\n[Benchmark](docs/benchmark-scale.md).\n\n"
+        "## Security\n\nLocal tool.\n\n"
         "## Documentation\n\nOther procedures.\n"
     )
     result = manuals.readme_sections(markdown)
@@ -59,6 +60,7 @@ def test_readme_manual_selects_source_sections() -> None:
         "## Next step\n\nRun the command."
     )
     assert "### Tables\n\nView rows." in result["Built-In Views"]
+    assert "Local tool." in result["Security"]
     assert all("Unrelated material." not in section for section in result.values())
 
 

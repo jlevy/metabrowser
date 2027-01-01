@@ -114,7 +114,7 @@ def readme_sections(markdown: str) -> dict[str, str]:
     """Keep the README's Markdown intact, omitting its embedded release demo."""
     lines = markdown.splitlines(keepends=True)
     tokens = MarkdownIt().parse(markdown)
-    wanted = ("Quick Start", "What It’s Built For", "Built-In Views", "Scale")
+    wanted = ("Quick Start", "What It’s Built For", "Built-In Views", "Scale", "Security")
     # Only real top-level headings and the demo marker end a section.
     # A heading or an HTML comment inside a fenced example is literal text.
     boundaries: list[tuple[int, str]] = []
