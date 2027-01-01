@@ -1006,7 +1006,11 @@ class ServedPull:
             self.last_probe_cause = cause
             self.last_probe_at = _stamp(now)
             self.last_probe_epoch = coord.recovery_epoch if coord is not None else 0
-            if coord is not None and cause is not None:
+            already_recorded = bool(
+                getattr(exc, "connectivity_recorded", False)
+                or getattr(exc.__cause__, "connectivity_recorded", False)
+            )
+            if coord is not None and cause is not None and not already_recorded:
                 coord.record_failure(network_cause.GITHUB_API_HOST, cause)
             if self.fetched_at == record.fetched_at:
                 self._probe_failed = now

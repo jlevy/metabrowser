@@ -106,17 +106,25 @@ def test_coordinator_transitions_from_cause_even_when_probe_returns_none() -> No
     assert asyncio.run(coord.probe_host("api.github.com")) is None
     assert coord.overall_state() == "online"
 
-    # Server error -> degraded (does not defer).
+    # Server error -> degraded (does not defer), resets consecutive transport count.
     degraded = coord.record_failure("api.github.com", "server_error")
     assert degraded.state == "degraded"
     assert degraded.cause == "server_error"
+    assert degraded.next_probe_at is not None and degraded.next_probe_at > clock.wall_time()
     assert coord.should_defer("api.github.com") is None
 
-    # Transport cause -> offline with wall-clock next_probe_at.
+    # First unconfirmed transport failure (probe=None) stays degraded (does not defer).
+    first_transport = coord.record_failure("api.github.com", "dns_failed")
+    assert first_transport.state == "degraded"
+    assert first_transport.cause == "dns_failed"
+    assert first_transport.consecutive_failures == 2
+    assert coord.should_defer("api.github.com") is None
+
+    # Second consecutive transport failure confirms offline with wall-clock next_probe_at.
     offline = coord.record_failure("api.github.com", "dns_failed")
     assert offline.state == "offline"
     assert offline.cause == "dns_failed"
-    assert offline.consecutive_failures == 2
+    assert offline.consecutive_failures == 3
     assert offline.next_probe_at is not None and offline.next_probe_at > clock.wall_time()
     assert coord.should_defer("api.github.com") is not None
 
@@ -129,7 +137,7 @@ def test_coordinator_transitions_from_cause_even_when_probe_returns_none() -> No
     assert still_online.state == "online"
     assert coord.record_failure("api.github.com", "auth_refused").state == "online"
 
-    # Subscribers saw state transitions and recovery; unsubscribe stops delivery.
+    # Subscribers saw state transitions (online->degraded, degraded->offline, recovered); unsubscribe stops delivery.
     assert [e.kind for e in events] == ["state_changed", "state_changed", "recovered"]
     unsub()
     unsub()  # idempotent
@@ -147,11 +155,19 @@ def test_half_open_single_canary_and_manual_offline_bypass_rules() -> None:
         probe_backoff_cap_s=30.0,
         jitter_rng=lambda: 0.5,
     )
+    # Single unprobed transport failure enters degraded first (does not defer).
+    first = coord.record_failure("github.com", "connect_timeout")
+    assert first.state == "degraded"
+    assert first.next_probe_at == pytest.approx(clock.wall_time() + 5.0)
+    assert coord.should_defer("github.com", retry=False) is None
+
+    # Second consecutive transport failure confirms offline with 10s backoff (2nd failure).
     failed = coord.record_failure("github.com", "connect_timeout")
-    assert failed.next_probe_at == pytest.approx(clock.wall_time() + 5.0)
+    assert failed.state == "offline"
+    assert failed.next_probe_at == pytest.approx(clock.wall_time() + 10.0)
 
     # Before next_probe_at: automatic calls defer; explicit retry bypasses auto-detected hold.
-    clock.advance(4.0)
+    clock.advance(9.0)
     assert coord.should_defer("github.com", retry=False) is not None
     assert coord.should_defer("github.com", retry=True) is None
 
@@ -345,6 +361,7 @@ def test_source_connectivity_route_all_modes_validation_canary_and_settings(
         with fault_injection(monkeypatch) as injector:
             injector.online()
             coord1.set_manual_offline(False)
+            coord1.record_failure("api.github.com", "dns_failed")
             coord1.record_failure("api.github.com", "dns_failed")
             assert coord1.host_state("api.github.com").state == "offline"
             recovered = client.post(
@@ -910,3 +927,267 @@ def test_a3_foreground_comparison_releases_network_slot_during_external_flock(
             await rc.aclose()
 
     asyncio.run(scenario())
+
+
+# ── Robustness Layer 1: mb-r99f, mb-b311, mb-w67y ────────────────────────────
+
+
+def _reachable_probe(
+    host: str = "api.github.com",
+    *,
+    latency_ms: float = 55.0,
+    at_wall: str = "2026-12-25T12:00:00Z",
+) -> network_cause.ProbeResult:
+    return network_cause.ProbeResult(
+        host=host,
+        port=443,
+        via_proxy=False,
+        verdict="reachable",
+        dns_ms=6.2,
+        attempts=(network_cause.Attempt("140.82.112.6", "connected", latency_ms),),
+        timeout_s=3.0,
+        control=None,
+        at=time.monotonic(),
+        at_wall=at_wall,
+    )
+
+
+def _unreachable_probe(
+    host: str = "api.github.com",
+    *,
+    verdict: network_cause.ProbeVerdict = "connect_timeout",
+    at_wall: str = "2026-12-25T12:00:00Z",
+) -> network_cause.ProbeResult:
+    attempts = (
+        ()
+        if verdict == "dns_failed"
+        else (network_cause.Attempt("20.172.24.160", "timeout", 2000.0),)
+    )
+    return network_cause.ProbeResult(
+        host=host,
+        port=443,
+        via_proxy=False,
+        verdict=verdict,
+        dns_ms=None if verdict == "dns_failed" else 5.0,
+        attempts=attempts,
+        timeout_s=2.0,
+        control=None,
+        at=time.monotonic(),
+        at_wall=at_wall,
+    )
+
+
+def test_reachable_probe_caps_transport_timeout_at_degraded_and_records_probe_summary() -> None:
+    """mb-r99f: A reachable TCP probe keeps a transport timeout at degraded (never offline),
+    even across repeated timeouts, while an unreachable probe transitions immediately to offline."""
+
+    clock = _start_clock()
+    coord = ConnectivityCoordinator(
+        manual_offline=False,
+        wall_time=clock.wall_time,
+        monotonic=clock.monotonic,
+        jitter_rng=lambda: 0.5,
+    )
+    reachable = _reachable_probe(latency_ms=55.0)
+    first = coord.record_failure(
+        "api.github.com", "connect_timeout", probe=reachable, detail="TLS handshake timeout"
+    )
+    assert first.state == "degraded"
+    assert first.cause == "connect_timeout"
+    assert first.consecutive_failures == 1
+    assert first.last_probe == reachable
+    assert coord.should_defer("api.github.com") is None
+
+    # Even a second timeout with a reachable probe stays degraded, NEVER offline.
+    second = coord.record_failure(
+        "api.github.com", "connect_timeout", probe=reachable, detail="TLS handshake timeout"
+    )
+    assert second.state == "degraded"
+    assert second.consecutive_failures == 2
+    assert coord.should_defer("api.github.com") is None
+
+    # Once a fresh probe proves the host is unreachable, it transitions to offline immediately.
+    unreachable = _unreachable_probe(verdict="connect_timeout")
+    third = coord.record_failure("api.github.com", "connect_timeout", probe=unreachable)
+    assert third.state == "offline"
+    assert coord.should_defer("api.github.com") is not None
+
+    # And on a fresh host, a single failed reachability probe confirms offline on failure #1.
+    other = coord.record_failure(
+        "git.example.com",
+        "dns_failed",
+        probe=_unreachable_probe("git.example.com", verdict="dns_failed"),
+    )
+    assert other.state == "offline"
+    assert other.consecutive_failures == 1
+
+
+def test_auto_canary_timer_self_heals_backs_off_deduplicates_and_cancels_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """mb-b311: record_failure() auto-schedules one bounded recovery canary timer per host,
+    heals automatically on success, backs off on continued failure, cancels on record_success()
+    and aclose(), and leaks zero timers."""
+
+    async def scenario() -> None:
+        # 1. Self-heal from degraded/offline automatically via bounded timer.
+        probed = asyncio.Event()
+        probe_calls: list[str] = []
+        should_succeed = [True]
+
+        async def fake_probe_host(
+            host: str,
+            port: int = 443,
+            *,
+            timeout_s: float = 3.0,
+            honor_all_proxy: bool = False,
+            bypass_cache: bool = False,
+        ) -> network_cause.ProbeResult:
+            del port, timeout_s, honor_all_proxy, bypass_cache
+            probe_calls.append(host)
+            probed.set()
+            if should_succeed[0]:
+                return _reachable_probe(host, latency_ms=18.5)
+            return _unreachable_probe(host, verdict="connect_timeout")
+
+        monkeypatch.setattr(network_cause, "probe_target_for", lambda h, p, **_kw: (h, p, False))
+        monkeypatch.setattr(network_cause, "probe_host", fake_probe_host)
+
+        clock = _start_clock()
+        coord = ConnectivityCoordinator(
+            manual_offline=False,
+            wall_time=clock.wall_time,
+            monotonic=clock.monotonic,
+            probe_backoff_initial_s=0.01,
+            probe_backoff_cap_s=0.04,
+            jitter_rng=lambda: 0.5,
+        )
+        try:
+            coord.record_failure(
+                "api.github.com",
+                "connect_timeout",
+                probe=_reachable_probe(latency_ms=42.0),
+                detail="TLS handshake timeout",
+            )
+            assert coord.host_state("api.github.com").state == "degraded"
+            assert len(coord._canary_timers) == 1  # pyright: ignore[reportPrivateUsage]
+
+            # A second failure while a timer is pending does NOT duplicate the timer.
+            coord.record_failure("api.github.com", "connect_timeout", probe=_reachable_probe())
+            assert len(coord._canary_timers) == 1  # pyright: ignore[reportPrivateUsage]
+
+            # Auto-canary fires and heals the host automatically back to online.
+            await asyncio.wait_for(probed.wait(), timeout=2.0)
+            # Wait for the canary task to complete record_success().
+            tasks = list(coord._canary_tasks)  # pyright: ignore[reportPrivateUsage]
+            if tasks:
+                await asyncio.gather(*tasks)
+            assert probe_calls == ["api.github.com"]
+            assert coord.host_state("api.github.com").state == "online"
+            assert coord.recovery_epoch == 1
+            assert coord._canary_timers == {}  # pyright: ignore[reportPrivateUsage]
+
+            # 2. Failed auto-canary reschedules with exponential backoff (still 1 timer).
+            probed.clear()
+            probe_calls.clear()
+            should_succeed[0] = False
+            coord.record_failure("api.github.com", "connect_timeout", probe=_unreachable_probe())
+            assert coord.host_state("api.github.com").state == "offline"
+            first_deadline = coord.host_state("api.github.com").next_probe_at
+            await asyncio.wait_for(probed.wait(), timeout=2.0)
+            tasks = list(coord._canary_tasks)  # pyright: ignore[reportPrivateUsage]
+            if tasks:
+                await asyncio.gather(*tasks)
+            assert len(probe_calls) == 1
+            assert coord.host_state("api.github.com").consecutive_failures == 2
+            second_deadline = coord.host_state("api.github.com").next_probe_at
+            assert first_deadline is not None and second_deadline is not None
+            assert second_deadline > first_deadline
+            assert len(coord._canary_timers) == 1  # pyright: ignore[reportPrivateUsage]
+
+            # 3. Real request succeeding via record_success() cancels pending timer cleanly.
+            probed.clear()
+            probe_calls.clear()
+            coord.record_success("api.github.com")
+            assert coord._canary_timers == {}  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(0.05)
+            assert probe_calls == []
+
+            # 4. aclose() cancels pending timers with zero leaks and blocks further arming.
+            coord.record_failure("api.github.com", "connect_timeout", probe=_unreachable_probe())
+            assert len(coord._canary_timers) == 1  # pyright: ignore[reportPrivateUsage]
+            await coord.aclose()
+            assert coord._canary_timers == {}  # pyright: ignore[reportPrivateUsage]
+            coord.record_failure("api.github.com", "connect_timeout", probe=_unreachable_probe())
+            assert coord._canary_timers == {}  # pyright: ignore[reportPrivateUsage]
+            await asyncio.sleep(0.05)
+            assert probe_calls == []
+        finally:
+            await coord.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_recent_transitions_ring_buffer_bounds_duration_and_redacts_secrets() -> None:
+    """mb-w67y: recent_transitions is bounded to RECENT_TRANSITIONS_LIMIT, computes recovery
+    duration_s, includes probe summaries, and redacts any secret/token text in detail."""
+
+    from metabrowser.connectivity import RECENT_TRANSITIONS_LIMIT, TRANSITION_DETAIL_MAX_CHARS
+
+    clock = _start_clock()
+    coord = ConnectivityCoordinator(
+        manual_offline=False,
+        wall_time=clock.wall_time,
+        monotonic=clock.monotonic,
+        jitter_rng=lambda: 0.5,
+    )
+    secret_detail = (
+        "TLS handshake timeout Authorization: Bearer ghp_1234567890abcdefghijklmnop1234567890 "
+        "https://alice:supersecret@api.github.com/user " + ("x" * 240)
+    )
+    coord.record_failure(
+        "api.github.com",
+        "connect_timeout",
+        probe=_reachable_probe(latency_ms=55.4),
+        detail=secret_detail,
+    )
+    clock.advance(12.5)
+    coord.record_success("api.github.com", probe=_reachable_probe(latency_ms=21.0))
+
+    transitions = coord.recent_transitions()
+    assert len(transitions) == 2
+    t_fail, t_recover = transitions
+    assert t_fail["host"] == "api.github.com"
+    assert t_fail["from_state"] == "online"
+    assert t_fail["to_state"] == "degraded"
+    assert t_fail["cause"] == "connect_timeout"
+    assert t_fail["duration_s"] is None
+    assert t_fail["probe"] == {
+        "target": "api.github.com:443",
+        "verdict": "reachable",
+        "reachable": True,
+        "latency_ms": 55.4,
+        "probed_at": "2026-12-25T12:00:00Z",
+    }
+    assert t_fail["detail"] is not None
+    assert len(t_fail["detail"]) <= TRANSITION_DETAIL_MAX_CHARS
+    assert "ghp_" not in t_fail["detail"]
+    assert "supersecret" not in t_fail["detail"]
+
+    assert t_recover["host"] == "api.github.com"
+    assert t_recover["from_state"] == "degraded"
+    assert t_recover["to_state"] == "online"
+    assert t_recover["duration_s"] == pytest.approx(12.5)
+    assert t_recover["probe"]["reachable"] is True
+    assert t_recover["probe"]["latency_ms"] == 21.0
+
+    # Ring buffer never exceeds RECENT_TRANSITIONS_LIMIT and keeps the newest entries.
+    for idx in range(RECENT_TRANSITIONS_LIMIT + 4):
+        clock.advance(1.0)
+        coord.record_failure("api.github.com", "server_error", detail=f"HTTP 503 #{idx}")
+        clock.advance(1.0)
+        coord.record_success("api.github.com")
+    bounded = coord.recent_transitions()
+    assert len(bounded) == RECENT_TRANSITIONS_LIMIT
+    assert bounded[-2]["detail"] == f"HTTP 503 #{RECENT_TRANSITIONS_LIMIT + 3}"
+    assert bounded[-1]["to_state"] == "online"

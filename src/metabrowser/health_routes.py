@@ -101,8 +101,9 @@ def _connectivity_block(coord: ConnectivityCoordinator | None) -> dict[str, Any]
             "constrained": False,
             "recovery_epoch": 0,
             "hosts": {},
+            "recent_transitions": [],
         }
-    snap = coord.snapshot()
+    snap = coord.health_snapshot()
     raw_hosts = cast("dict[str, dict[str, Any]]", snap.get("hosts", {}))
     hosts: dict[str, dict[str, Any]] = {}
     failing_causes: list[NetworkCause] = []
@@ -127,8 +128,10 @@ def _connectivity_block(coord: ConnectivityCoordinator | None) -> dict[str, Any]
             "last_ok_at": info["last_ok_at"],
             "failing_since": info["failing_since"],
             "next_probe_at": next_probe_at,
+            "probe": info.get("probe"),
         }
     top_cause = rank_causes(failing_causes) if failing_causes else None
+    recent_transitions = cast("list[dict[str, Any]]", snap.get("recent_transitions", []))
     return {
         "state": snap["state"],
         "cause": top_cause,
@@ -136,6 +139,7 @@ def _connectivity_block(coord: ConnectivityCoordinator | None) -> dict[str, Any]
         "constrained": bool(snap["constrained"]),
         "recovery_epoch": int(snap["recovery_epoch"]),
         "hosts": hosts,
+        "recent_transitions": recent_transitions,
     }
 
 

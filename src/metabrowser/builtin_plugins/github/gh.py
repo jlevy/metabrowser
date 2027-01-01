@@ -145,7 +145,11 @@ _SIGN_IN_MESSAGE: Final = (
 
 
 class GhError(Exception):
-    """``gh`` could not answer; ``state`` says why. The message never carries its output."""
+    """``gh`` could not answer; ``state`` says why. The message never carries its output.
+
+    ``connectivity_recorded`` is true when :class:`~metabrowser.connectivity.ConnectivityCoordinator`
+    already recorded this failure so callers that wrap :class:`GhError` do not double-count it.
+    """
 
     def __init__(
         self,
@@ -154,6 +158,7 @@ class GhError(Exception):
         state: GhFailureState = "gh_failed",
         reset_at: str | None = None,
         cause: network_cause.NetworkCause | None = None,
+        connectivity_recorded: bool = False,
     ) -> None:
         super().__init__(message)
         self.state: GhFailureState = state
@@ -161,6 +166,7 @@ class GhError(Exception):
         # What actually happened, in the vocabulary gh and Git share
         # (metabrowser.network_cause); ``state`` is what to do about it.
         self.cause: network_cause.NetworkCause | None = cause
+        self.connectivity_recorded: bool = connectivity_recorded
 
 
 class GhUnavailableError(GhError):
@@ -344,7 +350,21 @@ def _record_gh_success() -> None:
         coord.record_success(network_cause.GITHUB_API_HOST)
 
 
-def _record_gh_failure(exc: GhError, *, probe: network_cause.ProbeResult | None = None) -> None:
+def _failure_detail(completed: _Completed) -> str | None:
+    """Concise static diagnostic detail for recognizable stderr patterns (never raw stderr)."""
+
+    text = completed.stderr.decode("utf-8", errors="replace").lower()
+    if "tls handshake timeout" in text:
+        return "TLS handshake timeout"
+    return None
+
+
+def _record_gh_failure(
+    exc: GhError,
+    *,
+    probe: network_cause.ProbeResult | None = None,
+    detail: str | None = None,
+) -> None:
     coord = current_connectivity()
     if coord is None or coord.manual_offline:
         return
@@ -358,7 +378,14 @@ def _record_gh_failure(exc: GhError, *, probe: network_cause.ProbeResult | None 
         else (probe if probe is not None else network_cause.recent_probe())
     )
     cause = exc.cause or ("rate_limited" if exc.state == "rate_limited" else None)
-    coord.record_failure(network_cause.GITHUB_API_HOST, cause, probe=effective_probe)
+    effective_detail = detail if detail is not None else (str(exc) or None)
+    coord.record_failure(
+        network_cause.GITHUB_API_HOST,
+        cause,
+        probe=effective_probe,
+        detail=effective_detail,
+    )
+    exc.connectivity_recorded = True
 
 
 def _fast_retry_delay_s() -> float:
@@ -409,6 +436,7 @@ async def _run(
                 "Offline mode is active; outbound GitHub CLI calls are disabled.",
                 state="network_error",
                 cause="network_unreachable",
+                connectivity_recorded=True,
             )
         )
     exe = gh_executable()
@@ -781,11 +809,13 @@ async def run_gh(
 
     completed = await _run(args, timeout_s=timeout_s, max_bytes=max_bytes)
     if completed.returncode != 0:
+        recorded = False
         if not _is_local_command(args):
             diagnosed = _diagnosed_failure(completed.stderr.decode("utf-8", errors="replace"))
             if diagnosed is not None:
-                _record_gh_failure(diagnosed)
-        raise GhError(f"gh exited {completed.returncode}")
+                _record_gh_failure(diagnosed, detail=_failure_detail(completed))
+                recorded = diagnosed.connectivity_recorded
+        raise GhError(f"gh exited {completed.returncode}", connectivity_recorded=recorded)
     if not _is_local_command(args):
         _record_gh_success()
     return completed.stdout
@@ -1022,7 +1052,7 @@ async def gh_api(path: str, *, etag: str | None = None, now: datetime | None = N
             if attempt == 0 and _should_fast_retry(exc, elapsed_s=elapsed_s, graphql=False):
                 await asyncio.sleep(_fast_retry_delay_s())
                 continue
-            _record_gh_failure(exc)
+            _record_gh_failure(exc, detail=_failure_detail(completed))
             raise exc
         response = read.response
         moment = now or datetime.now(UTC)
@@ -1162,7 +1192,7 @@ async def gh_graphql(
             if attempt == 0 and _should_fast_retry(exc, elapsed_s=elapsed_s, graphql=True):
                 await asyncio.sleep(_fast_retry_delay_s())
                 continue
-            _record_gh_failure(exc)
+            _record_gh_failure(exc, detail=_failure_detail(completed))
             raise exc
         response = read.response
         moment = now or datetime.now(UTC)
@@ -1387,7 +1417,7 @@ async def gh_active_account(*, timeout_s: float = GH_TIMEOUT_S) -> GhAccount:
     if b"unknown flag" in completed.stderr:
         raise GhError(_TOO_OLD_MESSAGE, state="gh_too_old")
     exc = _failure_without_response(completed)
-    _record_gh_failure(exc)
+    _record_gh_failure(exc, detail=_failure_detail(completed))
     raise exc
 
 

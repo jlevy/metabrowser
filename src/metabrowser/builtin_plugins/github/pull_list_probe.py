@@ -456,7 +456,11 @@ class ListProbe:
             self.last_probe_cause = cause
             self.last_probe_at = utc_stamp(now)
             self.last_probe_epoch = coord.recovery_epoch if coord is not None else 0
-            if coord is not None and cause is not None:
+            already_recorded = bool(
+                getattr(exc, "connectivity_recorded", False)
+                or getattr(exc.__cause__, "connectivity_recorded", False)
+            )
+            if coord is not None and cause is not None and not already_recorded:
                 coord.record_failure(network_cause.GITHUB_API_HOST, cause)
             if isinstance(exc, PullDataError):
                 log.debug("probing the pull requests of %s failed: %s", repository.source, exc)

@@ -36,6 +36,7 @@ import os
 import random
 import threading
 import time
+from collections import deque
 from collections.abc import AsyncGenerator, Callable, Generator, Iterable, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -71,6 +72,17 @@ RECENT_OK_TTL_S: Final[float] = PROBE_INTERVAL_S
 PRECONNECT_PROBE_TIMEOUT_S: Final[float] = PROBE_TIMEOUT_S
 # ±15% jitter factor applied to exponential retry backoffs to avoid multi-window stampedes.
 BACKOFF_JITTER_FRACTION: Final[float] = 0.15
+# Consecutive unconfirmed transport failures required before declaring a host "offline"
+# when no failed reachability probe directly confirms unreachability. A single transient
+# timeout or TLS handshake hiccup enters "degraded" first so one blip never flashes red.
+OFFLINE_CONFIRMATION_FAILURES: Final[int] = 2
+# Maximum recent connectivity transitions retained in memory (chronological, oldest first)
+# for ``GET /api/health`` diagnostics. Bounds memory to a few kilobytes while preserving
+# enough history to explain recent blips and recoveries.
+RECENT_TRANSITIONS_LIMIT: Final[int] = 10
+# Character cap for sanitized transition detail strings (always passed through
+# :func:`~metabrowser.event_log.redact_secrets` before retention).
+TRANSITION_DETAIL_MAX_CHARS: Final[int] = 160
 
 # Causes that represent remote server degradation rather than complete transport loss.
 _DEGRADED_CAUSES: Final[frozenset[NetworkCause]] = frozenset({"server_error", "rate_limited"})
@@ -148,6 +160,66 @@ def _iso_utc(moment: datetime | None) -> str | None:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def summarize_probe(probe: ProbeResult | None) -> dict[str, Any] | None:
+    """Build a concise JSON-serializable reachability probe summary for ``/api/health`` and logs."""
+
+    if probe is None:
+        return None
+    latency_ms = probe.connect_ms
+    if latency_ms is None and probe.attempts:
+        latency_ms = min(a.ms for a in probe.attempts)
+    if latency_ms is None:
+        latency_ms = probe.dns_ms
+    return {
+        "target": probe.target,
+        "verdict": probe.verdict,
+        "reachable": probe.reachable,
+        "latency_ms": round(latency_ms, 1) if latency_ms is not None else None,
+        "probed_at": probe.at_wall,
+    }
+
+
+def _sanitize_detail(detail: str | None) -> str | None:
+    """Return a single-line, secret-redacted, length-bounded transition detail, or ``None``."""
+
+    if detail is None:
+        return None
+    cleaned = " ".join(event_log.redact_secrets(detail).split())
+    if not cleaned:
+        return None
+    if len(cleaned) > TRANSITION_DETAIL_MAX_CHARS:
+        return cleaned[: TRANSITION_DETAIL_MAX_CHARS - 1].rstrip() + "…"
+    return cleaned
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectivityTransition:
+    """One state transition retained in the coordinator's bounded diagnostic ring buffer."""
+
+    at: str
+    host: str | None
+    from_state: ConnectivityState
+    to_state: ConnectivityState
+    cause: NetworkCause | None = None
+    duration_s: float | None = None
+    probe: dict[str, Any] | None = None
+    detail: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize into a clean JSON-compatible dictionary."""
+
+        return {
+            "at": self.at,
+            "host": self.host,
+            "from_state": self.from_state,
+            "to_state": self.to_state,
+            "cause": self.cause,
+            "duration_s": self.duration_s,
+            "probe": self.probe,
+            "detail": self.detail,
+        }
+
+
 @dataclass(frozen=True, slots=True)
 class ConnectivityEvent:
     """Lightweight state-transition notification delivered to wake subscribers."""
@@ -157,6 +229,8 @@ class ConnectivityEvent:
     state: ConnectivityState
     recovery_epoch: int
     cause: NetworkCause | None = None
+    probe: dict[str, Any] | None = None
+    detail: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,12 +313,27 @@ class ConnectivityCoordinator:
         self._recovery_epoch: int = 0
         self._recovered_at: datetime | None = None
         self._hosts: dict[str, HostConnectivity] = {}
+        self._host_transport_failures: dict[str, int] = {}
         self._host_probe_targets: dict[str, tuple[int, bool]] = {}
+        self._recent_transitions: deque[ConnectivityTransition] = deque(
+            maxlen=RECENT_TRANSITIONS_LIMIT
+        )
         self._listeners: list[ConnectivityListener] = []
+        self._closed: bool = False
+        self._owner_loop: asyncio.AbstractEventLoop | None = None
+        self._canary_timers: dict[
+            tuple[int, str], tuple[asyncio.AbstractEventLoop, asyncio.TimerHandle, float]
+        ] = {}
 
         # Event-loop-only state: never accessed under ``self._lock``.
         self._in_flight_probes: dict[tuple[int, str, int], asyncio.Task[ProbeResult | None]] = {}
         self._canary_tasks: set[asyncio.Task[ProbeResult | None]] = set()
+
+    def bind_loop(self, loop: asyncio.AbstractEventLoop | None) -> None:
+        """Bind or clear the owning server event loop for worker-thread auto-canary timers."""
+
+        with self._lock:
+            self._owner_loop = loop
 
     # ── Clocks and wake-drift detection ────────────────────────────────────
 
@@ -286,17 +375,179 @@ class ConnectivityCoordinator:
             return wall, self._on_wake_locked(wall)
         return wall, None
 
+    def _record_transition_locked(
+        self,
+        *,
+        wall: float,
+        host: str | None,
+        from_state: ConnectivityState,
+        to_state: ConnectivityState,
+        cause: NetworkCause | None = None,
+        duration_s: float | None = None,
+        probe: dict[str, Any] | None = None,
+        detail: str | None = None,
+    ) -> None:
+        if from_state == to_state:
+            return
+        at = _iso_utc(_utc_from_epoch(wall)) or ""
+        self._recent_transitions.append(
+            ConnectivityTransition(
+                at=at,
+                host=host,
+                from_state=from_state,
+                to_state=to_state,
+                cause=cause,
+                duration_s=duration_s,
+                probe=probe,
+                detail=detail,
+            )
+        )
+
+    def _pop_canary_timers_locked(
+        self, host: str | None = None
+    ) -> list[tuple[asyncio.AbstractEventLoop, asyncio.TimerHandle]]:
+        popped: list[tuple[asyncio.AbstractEventLoop, asyncio.TimerHandle]] = []
+        for key in list(self._canary_timers):
+            if host is None or key[1] == host:
+                loop, handle, _deadline = self._canary_timers.pop(key)
+                popped.append((loop, handle))
+        return popped
+
+    @staticmethod
+    def _cancel_timer_handles(
+        handles: Iterable[tuple[asyncio.AbstractEventLoop, asyncio.TimerHandle]],
+    ) -> None:
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        for loop, handle in handles:
+            if loop.is_closed():
+                continue
+            if running is loop:
+                handle.cancel()
+            else:
+                with contextlib.suppress(RuntimeError):
+                    loop.call_soon_threadsafe(handle.cancel)
+
+    def cancel_canary_timers(self, host: str | None = None) -> int:
+        """Cancel pending auto-scheduled canary probe timers (for *host* or all hosts)."""
+
+        norm = normalize_host(host) if host is not None else None
+        with self._lock:
+            popped = self._pop_canary_timers_locked(norm)
+        self._cancel_timer_handles(popped)
+        return len(popped)
+
+    def _resolve_loop_for_timer(self) -> asyncio.AbstractEventLoop | None:
+        try:
+            loop = asyncio.get_running_loop()
+            if not loop.is_closed():
+                return loop
+        except RuntimeError:
+            pass
+        with self._lock:
+            owner = self._owner_loop
+        if owner is not None and not owner.is_closed():
+            return owner
+        return None
+
+    def _schedule_auto_canary(self, norm: str, *, deadline_wall: float, delay_s: float) -> bool:
+        """Schedule at most one bounded recovery canary timer for *norm* at *deadline_wall*."""
+
+        if self.manual_offline:
+            return False
+        loop = self._resolve_loop_for_timer()
+        if loop is None:
+            return False
+        key = (id(loop), norm)
+        with self._lock:
+            if self._closed or self._manual_offline:
+                return False
+            saved_port, saved_proxy = self._host_probe_targets.get(norm, (443, False))
+            existing = self._canary_timers.get(key)
+            if existing is not None and not existing[1].cancelled():
+                return False
+        if network_cause.probe_target_for(norm, saved_port, honor_all_proxy=saved_proxy) is None:
+            return False
+        bounded_delay = max(0.0, delay_s)
+
+        def _arm_on_loop() -> None:
+            if loop.is_closed():
+                return
+            with self._lock:
+                if self._closed or self._manual_offline:
+                    return
+                entry = self._hosts.get(norm)
+                if entry is None or entry.state not in {"offline", "degraded"}:
+                    return
+                existing_now = self._canary_timers.get(key)
+                if existing_now is not None and not existing_now[1].cancelled():
+                    return
+
+                def _fire() -> None:
+                    reschedule: tuple[float, float] | None = None
+                    should_probe = False
+                    with self._lock:
+                        current = self._canary_timers.get(key)
+                        if current is not None and current[1] is handle:
+                            del self._canary_timers[key]
+                        if self._closed or self._manual_offline:
+                            return
+                        cur_entry = self._hosts.get(norm)
+                        if cur_entry is None or cur_entry.state not in {"offline", "degraded"}:
+                            return
+                        if (
+                            cur_entry.next_probe_at is not None
+                            and cur_entry.next_probe_at > deadline_wall + 1e-6
+                        ):
+                            reschedule = (
+                                cur_entry.next_probe_at,
+                                max(0.0, cur_entry.next_probe_at - deadline_wall),
+                            )
+                        else:
+                            should_probe = True
+                    if reschedule is not None:
+                        self._schedule_auto_canary(
+                            norm, deadline_wall=reschedule[0], delay_s=reschedule[1]
+                        )
+                    elif should_probe:
+                        self.schedule_canary_probes((norm,))
+
+                handle = loop.call_later(bounded_delay, _fire)
+                self._canary_timers[key] = (loop, handle, deadline_wall)
+
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is loop:
+            _arm_on_loop()
+        else:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(_arm_on_loop)
+        return True
+
     def _on_wake_locked(self, wall: float) -> ConnectivityEvent | None:
         if self._manual_offline:
             return None
         now_dt = _utc_from_epoch(wall)
         self._recovery_epoch += 1
         self._recovered_at = now_dt
-        if self._hint == "offline":
+        was_hint_offline = self._hint == "offline"
+        if was_hint_offline:
             self._hint = None
             self._offline_hint_next_probe_at = None
+        recovered_any_host = False
         for name, entry in list(self._hosts.items()):
+            self._host_transport_failures.pop(name, None)
             if entry.state in {"offline", "degraded"} or entry.next_probe_at is not None:
+                prev_state = entry.state
+                duration_s = (
+                    round(max(0.0, wall - entry.failing_since.timestamp()), 1)
+                    if entry.failing_since is not None
+                    else None
+                )
                 self._hosts[name] = HostConnectivity(
                     host=name,
                     state="online",
@@ -310,6 +561,24 @@ class ConnectivityCoordinator:
                     recovered_at=now_dt,
                     constrained=self._constrained,
                 )
+                if prev_state in {"offline", "degraded"}:
+                    recovered_any_host = True
+                    self._record_transition_locked(
+                        wall=wall,
+                        host=name,
+                        from_state=prev_state,
+                        to_state="online",
+                        duration_s=duration_s,
+                        detail="system wake",
+                    )
+        if was_hint_offline and not recovered_any_host:
+            self._record_transition_locked(
+                wall=wall,
+                host=None,
+                from_state="offline",
+                to_state="online",
+                detail="system wake",
+            )
         return ConnectivityEvent(
             kind="wake",
             host=None,
@@ -320,14 +589,25 @@ class ConnectivityCoordinator:
     def _notify(self, event: ConnectivityEvent | None) -> None:
         if event is None:
             return
+        extra: dict[str, Any] = {}
+        if event.host is not None:
+            extra["host"] = event.host
+        if event.cause is not None:
+            extra["cause"] = event.cause
+        if event.probe is not None:
+            extra["probe_reachable"] = event.probe["reachable"]
+            extra["probe_verdict"] = event.probe["verdict"]
+            if event.probe.get("latency_ms") is not None:
+                extra["probe_latency_ms"] = event.probe["latency_ms"]
+        if event.detail is not None:
+            extra["detail"] = event.detail
         event_log.mark(
             "connectivity",
             "connectivity.transition",
             event=event.kind,
             state=event.state,
             recovery_epoch=event.recovery_epoch,
-            **({"host": event.host} if event.host is not None else {}),
-            **({"cause": event.cause} if event.cause is not None else {}),
+            **extra,
         )
         with self._lock:
             listeners = list(self._listeners)
@@ -342,6 +622,9 @@ class ConnectivityCoordinator:
 
         with self._lock:
             _wall, event = self._advance_clocks_locked()
+            cancelled = self._pop_canary_timers_locked() if event is not None else []
+        if cancelled:
+            self._cancel_timer_handles(cancelled)
         if event is not None:
             network_cause.forget_probes()
             self._notify(event)
@@ -364,7 +647,10 @@ class ConnectivityCoordinator:
     def recovery_epoch(self) -> int:
         with self._lock:
             _wall, wake = self._advance_clocks_locked()
+            cancelled = self._pop_canary_timers_locked() if wake is not None else []
             epoch = self._recovery_epoch
+        if cancelled:
+            self._cancel_timer_handles(cancelled)
         if wake is not None:
             network_cause.forget_probes()
             self._notify(wake)
@@ -391,7 +677,10 @@ class ConnectivityCoordinator:
 
         with self._lock:
             _wall, wake = self._advance_clocks_locked()
+            cancelled = self._pop_canary_timers_locked() if wake is not None else []
             state = self._overall_state_locked()
+        if cancelled:
+            self._cancel_timer_handles(cancelled)
         if wake is not None:
             network_cause.forget_probes()
             self._notify(wake)
@@ -437,7 +726,10 @@ class ConnectivityCoordinator:
         norm = normalize_host(host)
         with self._lock:
             _wall, wake = self._advance_clocks_locked()
+            cancelled = self._pop_canary_timers_locked() if wake is not None else []
             view = self._host_view_locked(norm)
+        if cancelled:
+            self._cancel_timer_handles(cancelled)
         if wake is not None:
             network_cause.forget_probes()
             self._notify(wake)
@@ -459,14 +751,24 @@ class ConnectivityCoordinator:
 
     # ── State mutations (record_success / record_failure / hints) ──────────
 
-    def record_success(self, host: str, *, probe: ProbeResult | None = None) -> HostConnectivity:
+    def record_success(
+        self,
+        host: str,
+        *,
+        probe: ProbeResult | None = None,
+        detail: str | None = None,
+    ) -> HostConnectivity:
         """Record a successful transport contact with *host*, immediately healing it."""
 
         norm = normalize_host(host)
+        probe_info = summarize_probe(probe)
+        clean_detail = _sanitize_detail(detail)
         with self._lock:
             wall, wake = self._advance_clocks_locked()
             now_dt = _utc_from_epoch(wall)
             prev = self._hosts.get(norm)
+            self._host_transport_failures.pop(norm, None)
+            cancelled = self._pop_canary_timers_locked(None if wake is not None else norm)
             was_failing = (
                 prev is not None
                 and (prev.state in {"offline", "degraded"} or prev.consecutive_failures > 0)
@@ -488,6 +790,11 @@ class ConnectivityCoordinator:
                 self._hosts[norm] = updated
                 event: ConnectivityEvent | None = None
             else:
+                prev_state: ConnectivityState = (
+                    prev.state
+                    if prev is not None
+                    else ("offline" if self._hint == "offline" else "online")
+                )
                 if self._hint == "offline":
                     self._hint = None
                     self._offline_hint_next_probe_at = None
@@ -509,16 +816,35 @@ class ConnectivityCoordinator:
                     constrained=self._constrained,
                 )
                 self._hosts[norm] = updated
+                if was_failing and prev_state in {"offline", "degraded"}:
+                    duration_s = (
+                        round(max(0.0, wall - prev.failing_since.timestamp()), 1)
+                        if prev is not None and prev.failing_since is not None
+                        else None
+                    )
+                    self._record_transition_locked(
+                        wall=wall,
+                        host=norm,
+                        from_state=prev_state,
+                        to_state="online",
+                        duration_s=duration_s,
+                        probe=probe_info,
+                        detail=clean_detail,
+                    )
                 event = (
                     ConnectivityEvent(
                         kind="recovered",
                         host=norm,
                         state="online",
                         recovery_epoch=self._recovery_epoch,
+                        probe=probe_info,
+                        detail=clean_detail,
                     )
                     if was_failing
                     else None
                 )
+        if cancelled:
+            self._cancel_timer_handles(cancelled)
         if wake is not None:
             network_cause.forget_probes()
             self._notify(wake)
@@ -531,18 +857,34 @@ class ConnectivityCoordinator:
         cause: NetworkCause | None,
         *,
         probe: ProbeResult | None = None,
+        detail: str | None = None,
     ) -> HostConnectivity:
         """Record a failed call or probe for *host* and transition state deterministically.
 
-        Works identically when *probe* is ``None`` (for example under
-        ``METABROWSER_NETWORK_PROBE=0``): :data:`TRANSPORT_CAUSES` transition to
-        ``"offline"`` and ``"server_error"`` / ``"rate_limited"`` transition to
-        ``"degraded"``.
+        Transition rules:
+        - A failed reachability probe (``probe is not None and not probe.reachable``)
+          confirms unreachability and transitions directly to ``"offline"``.
+        - A reachable probe (``probe is not None and probe.reachable``) proves the host
+          answers TCP/DNS and transitions at most to ``"degraded"``, never ``"offline"``.
+        - Without a probe (for example under ``METABROWSER_NETWORK_PROBE=0``), a single
+          transient transport failure enters ``"degraded"`` first; reaching
+          :data:`OFFLINE_CONFIRMATION_FAILURES` consecutive transport failures transitions
+          to ``"offline"``.
+        - ``"server_error"`` and ``"rate_limited"`` reset consecutive transport failures
+          and transition to ``"degraded"``.
+        - Entering ``"offline"`` or ``"degraded"`` sets a jittered ``next_probe_at`` and
+          auto-schedules at most one bounded background canary probe timer for *host*.
         """
 
         norm = normalize_host(host)
+        probe_info = summarize_probe(probe)
+        clean_detail = _sanitize_detail(detail)
+        schedule_canary: tuple[float, float] | None = None
+        cancelled: list[tuple[asyncio.AbstractEventLoop, asyncio.TimerHandle]] = []
         with self._lock:
             wall, wake = self._advance_clocks_locked()
+            if wake is not None:
+                cancelled = self._pop_canary_timers_locked()
             if self._manual_offline:
                 view = self._host_view_locked(norm)
                 event: ConnectivityEvent | None = None
@@ -555,39 +897,57 @@ class ConnectivityCoordinator:
                     view = self._host_view_locked(norm)
                     event = None
                 else:
+                    failures = (prev.consecutive_failures if prev is not None else 0) + 1
+                    is_transport = (probe is not None and not probe.reachable) or (
+                        effective_cause in TRANSPORT_CAUSES
+                    )
+                    prev_transport = self._host_transport_failures.get(norm, 0)
+                    transport_failures = (prev_transport + 1) if is_transport else 0
+                    self._host_transport_failures[norm] = transport_failures
+
                     if probe is not None and not probe.reachable:
                         target_state: ConnectivityState = "offline"
+                    elif probe is not None and probe.reachable:
+                        # Fresh probe confirmed TCP/DNS reachability: never declare offline.
+                        target_state = "degraded"
                     elif effective_cause in TRANSPORT_CAUSES:
-                        target_state = "offline"
+                        target_state = (
+                            "offline"
+                            if transport_failures >= OFFLINE_CONFIRMATION_FAILURES
+                            else "degraded"
+                        )
                     elif effective_cause in _DEGRADED_CAUSES or effective_cause is None:
                         target_state = "degraded"
                     else:
                         target_state = "degraded"
 
-                    failures = (prev.consecutive_failures if prev is not None else 0) + 1
                     failing_since = (
                         prev.failing_since
                         if prev is not None and prev.failing_since is not None
                         else now_dt
                     )
-                    next_probe_at: float | None = None
-                    if target_state == "offline":
-                        backoff = jittered_backoff(
-                            self._probe_backoff_initial_s,
-                            failures,
-                            cap_s=self._probe_backoff_cap_s,
-                            rng=self._jitter_rng,
-                        )
-                        next_probe_at = wall + backoff
+                    backoff = jittered_backoff(
+                        self._probe_backoff_initial_s,
+                        failures,
+                        cap_s=self._probe_backoff_cap_s,
+                        rng=self._jitter_rng,
+                    )
+                    next_probe_at = wall + backoff
+                    schedule_canary = (next_probe_at, backoff)
 
-                    prev_state = prev.state if prev is not None else "online"
+                    if probe is not None:
+                        next_last_probe: ProbeResult | None = probe
+                    elif effective_cause in _DEGRADED_CAUSES:
+                        next_last_probe = None
+                    else:
+                        next_last_probe = prev.last_probe if prev is not None else None
+
+                    prev_state: ConnectivityState = prev.state if prev is not None else "online"
                     updated = HostConnectivity(
                         host=norm,
                         state=target_state,
                         cause=effective_cause,
-                        last_probe=probe
-                        if probe is not None
-                        else (prev.last_probe if prev else None),
+                        last_probe=next_last_probe,
                         last_ok_at=prev.last_ok_at if prev is not None else None,
                         failing_since=failing_since,
                         consecutive_failures=failures,
@@ -598,6 +958,16 @@ class ConnectivityCoordinator:
                     )
                     self._hosts[norm] = updated
                     view = updated
+                    if target_state != prev_state:
+                        self._record_transition_locked(
+                            wall=wall,
+                            host=norm,
+                            from_state=prev_state,
+                            to_state=target_state,
+                            cause=effective_cause,
+                            probe=probe_info,
+                            detail=clean_detail,
+                        )
                     event = (
                         ConnectivityEvent(
                             kind="state_changed",
@@ -605,14 +975,22 @@ class ConnectivityCoordinator:
                             state=target_state,
                             recovery_epoch=self._recovery_epoch,
                             cause=effective_cause,
+                            probe=probe_info,
+                            detail=clean_detail,
                         )
                         if target_state != prev_state
                         else None
                     )
+        if cancelled:
+            self._cancel_timer_handles(cancelled)
         if wake is not None:
             network_cause.forget_probes()
             self._notify(wake)
         self._notify(event)
+        if schedule_canary is not None:
+            self._schedule_auto_canary(
+                norm, deadline_wall=schedule_canary[0], delay_s=schedule_canary[1]
+            )
         return view
 
     # ── Circuit breaker & pre-connect reachability gate ────────────────────
@@ -631,6 +1009,7 @@ class ConnectivityCoordinator:
         norm = normalize_host(host)
         with self._lock:
             wall, wake = self._advance_clocks_locked()
+            cancelled = self._pop_canary_timers_locked() if wake is not None else []
             deferred: HostConnectivity | None = None
             if self._manual_offline:
                 deferred = self._host_view_locked(norm)
@@ -661,6 +1040,8 @@ class ConnectivityCoordinator:
                         )
                         self._hosts[norm] = replace(entry, next_probe_at=wall + backoff)
                         deferred = None
+        if cancelled:
+            self._cancel_timer_handles(cancelled)
         if wake is not None:
             network_cause.forget_probes()
             self._notify(wake)
@@ -672,6 +1053,7 @@ class ConnectivityCoordinator:
         norm = normalize_host(host)
         with self._lock:
             wall, wake = self._advance_clocks_locked()
+            cancelled = self._pop_canary_timers_locked() if wake is not None else []
             entry = self._hosts.get(norm)
             needs = True
             if (
@@ -681,6 +1063,8 @@ class ConnectivityCoordinator:
                 and (wall - entry.last_ok_at.timestamp()) <= self._recent_ok_ttl_s
             ):
                 needs = False
+        if cancelled:
+            self._cancel_timer_handles(cancelled)
         if wake is not None:
             network_cause.forget_probes()
             self._notify(wake)
@@ -786,11 +1170,14 @@ class ConnectivityCoordinator:
 
         events: list[ConnectivityEvent] = []
         forget_probe_cache = False
+        cancelled: list[tuple[asyncio.AbstractEventLoop, asyncio.TimerHandle]] = []
+        clean_reason = _sanitize_detail(reason)
         with self._lock:
             wall, wake = self._advance_clocks_locked()
             if wake is not None:
                 events.append(wake)
                 forget_probe_cache = True
+                cancelled.extend(self._pop_canary_timers_locked())
             now_dt = _utc_from_epoch(wall)
 
             if reason is not None:
@@ -803,19 +1190,31 @@ class ConnectivityCoordinator:
 
             if manual_offline is not None:
                 was_manual = self._manual_offline
+                prev_overall = self._overall_state_locked()
                 self._manual_offline = manual_offline
                 if manual_offline and not was_manual:
+                    cancelled.extend(self._pop_canary_timers_locked())
+                    self._record_transition_locked(
+                        wall=wall,
+                        host=None,
+                        from_state=prev_overall,
+                        to_state="manual_offline",
+                        detail=clean_reason,
+                    )
                     events.append(
                         ConnectivityEvent(
                             kind="manual_offline",
                             host=None,
                             state="manual_offline",
                             recovery_epoch=self._recovery_epoch,
+                            detail=clean_reason,
                         )
                     )
                 elif not manual_offline and was_manual:
                     self._recovery_epoch += 1
                     self._recovered_at = now_dt
+                    self._host_transport_failures.clear()
+                    cancelled.extend(self._pop_canary_timers_locked())
                     if self._hint == "offline":
                         self._hint = None
                         self._offline_hint_next_probe_at = None
@@ -834,22 +1233,41 @@ class ConnectivityCoordinator:
                             constrained=self._constrained,
                         )
                     forget_probe_cache = True
+                    new_overall = self._overall_state_locked()
+                    self._record_transition_locked(
+                        wall=wall,
+                        host=None,
+                        from_state="manual_offline",
+                        to_state=new_overall,
+                        detail=clean_reason,
+                    )
                     events.append(
                         ConnectivityEvent(
                             kind="manual_offline",
                             host=None,
-                            state=self._overall_state_locked(),
+                            state=new_overall,
                             recovery_epoch=self._recovery_epoch,
+                            detail=clean_reason,
                         )
                     )
 
             if hint == "online":
+                prev_overall = self._overall_state_locked()
                 self._hint = "online"
                 self._offline_hint_next_probe_at = None
                 if not self._manual_offline:
                     self._recovery_epoch += 1
                     self._recovered_at = now_dt
+                    self._host_transport_failures.clear()
+                    cancelled.extend(self._pop_canary_timers_locked())
+                    recovered_any_host = False
                     for name, entry in list(self._hosts.items()):
+                        prev_state = entry.state
+                        duration_s = (
+                            round(max(0.0, wall - entry.failing_since.timestamp()), 1)
+                            if entry.failing_since is not None
+                            else None
+                        )
                         self._hosts[name] = HostConnectivity(
                             host=name,
                             state="online",
@@ -863,6 +1281,24 @@ class ConnectivityCoordinator:
                             recovered_at=now_dt,
                             constrained=self._constrained,
                         )
+                        if prev_state in {"offline", "degraded"}:
+                            recovered_any_host = True
+                            self._record_transition_locked(
+                                wall=wall,
+                                host=name,
+                                from_state=prev_state,
+                                to_state="online",
+                                duration_s=duration_s,
+                                detail=clean_reason,
+                            )
+                    if not recovered_any_host and prev_overall in {"offline", "degraded"}:
+                        self._record_transition_locked(
+                            wall=wall,
+                            host=None,
+                            from_state=prev_overall,
+                            to_state="online",
+                            detail=clean_reason,
+                        )
                     forget_probe_cache = True
                     events.append(
                         ConnectivityEvent(
@@ -870,15 +1306,18 @@ class ConnectivityCoordinator:
                             host=None,
                             state=self._overall_state_locked(),
                             recovery_epoch=self._recovery_epoch,
+                            detail=clean_reason,
                         )
                     )
             elif hint == "offline":
+                prev_overall = self._overall_state_locked()
                 self._hint = "offline"
                 next_at = wall + self._probe_backoff_initial_s
                 self._offline_hint_next_probe_at = next_at
                 if not self._manual_offline:
                     for name, entry in list(self._hosts.items()):
                         if entry.state != "offline":
+                            prev_state = entry.state
                             self._hosts[name] = replace(
                                 entry,
                                 state="offline",
@@ -887,16 +1326,34 @@ class ConnectivityCoordinator:
                                 next_probe_at=next_at,
                                 constrained=self._constrained,
                             )
+                            self._record_transition_locked(
+                                wall=wall,
+                                host=name,
+                                from_state=prev_state,
+                                to_state="offline",
+                                detail=clean_reason,
+                            )
+                    if not self._hosts and prev_overall != "offline":
+                        self._record_transition_locked(
+                            wall=wall,
+                            host=None,
+                            from_state=prev_overall,
+                            to_state="offline",
+                            detail=clean_reason,
+                        )
                     events.append(
                         ConnectivityEvent(
                             kind="hint",
                             host=None,
                             state=self._overall_state_locked(),
                             recovery_epoch=self._recovery_epoch,
+                            detail=clean_reason,
                         )
                     )
 
             snap = self._snapshot_locked(None)
+        if cancelled:
+            self._cancel_timer_handles(cancelled)
         if forget_probe_cache:
             network_cause.forget_probes()
         for event in events:
@@ -937,8 +1394,15 @@ class ConnectivityCoordinator:
             return 0
         with self._lock:
             remembered = dict(self._host_probe_targets)
+        normalized_hosts = list(dict.fromkeys(normalize_host(h) for h in hosts if h.strip()))
+        cancelled: list[tuple[asyncio.AbstractEventLoop, asyncio.TimerHandle]] = []
+        with self._lock:
+            for host in normalized_hosts:
+                cancelled.extend(self._pop_canary_timers_locked(host))
+        if cancelled:
+            self._cancel_timer_handles(cancelled)
         scheduled = 0
-        for host in dict.fromkeys(normalize_host(h) for h in hosts if h.strip()):
+        for host in normalized_hosts:
             saved_port, saved_proxy = remembered.get(host, (443, False))
             target_port = saved_port if port is None else port
             target_proxy = saved_proxy if honor_all_proxy is None else honor_all_proxy
@@ -955,6 +1419,52 @@ class ConnectivityCoordinator:
             task.add_done_callback(self._canary_tasks.discard)
             scheduled += 1
         return scheduled
+
+    def recent_transitions(self) -> list[dict[str, Any]]:
+        """Return the bounded chronological ring buffer of recent connectivity transitions."""
+
+        with self._lock:
+            _wall, wake = self._advance_clocks_locked()
+            cancelled = self._pop_canary_timers_locked() if wake is not None else []
+            items = [entry.to_dict() for entry in self._recent_transitions]
+        if cancelled:
+            self._cancel_timer_handles(cancelled)
+        if wake is not None:
+            network_cause.forget_probes()
+            self._notify(wake)
+        return items
+
+    def health_snapshot(self) -> dict[str, Any]:
+        """Return one lock-coherent connectivity snapshot for ``GET /api/health``.
+
+        Includes concise per-host ``probe`` summaries and the bounded ``recent_transitions``
+        ring buffer alongside the aggregate state fields.
+        """
+
+        with self._lock:
+            _wall, wake = self._advance_clocks_locked()
+            cancelled = self._pop_canary_timers_locked() if wake is not None else []
+            hosts_dict: dict[str, dict[str, Any]] = {}
+            for name in sorted(self._hosts):
+                view = self._host_view_locked(name)
+                row = view.to_dict()
+                row["probe"] = summarize_probe(view.last_probe)
+                hosts_dict[name] = row
+            snap: dict[str, Any] = {
+                "state": self._overall_state_locked(),
+                "manual_offline": self._manual_offline,
+                "constrained": self._constrained,
+                "recovery_epoch": self._recovery_epoch,
+                "recovered_at": _iso_utc(self._recovered_at),
+                "hosts": hosts_dict,
+                "recent_transitions": [entry.to_dict() for entry in self._recent_transitions],
+            }
+        if cancelled:
+            self._cancel_timer_handles(cancelled)
+        if wake is not None:
+            network_cause.forget_probes()
+            self._notify(wake)
+        return snap
 
     # ── Serialization & lifecycle ──────────────────────────────────────────
 
@@ -985,16 +1495,25 @@ class ConnectivityCoordinator:
 
         with self._lock:
             _wall, wake = self._advance_clocks_locked()
+            cancelled = self._pop_canary_timers_locked() if wake is not None else []
             snap = self._snapshot_locked(host)
+        if cancelled:
+            self._cancel_timer_handles(cancelled)
         if wake is not None:
             network_cause.forget_probes()
             self._notify(wake)
         return snap
 
     async def aclose(self) -> None:
-        """Cancel any pending background canary and shielded in-flight probes on this loop."""
+        """Cancel pending auto-canary timers, background canary probes, and in-flight probes."""
 
         loop_id = id(asyncio.get_running_loop())
+        with self._lock:
+            self._closed = True
+            self._owner_loop = None
+            cancelled_timers = self._pop_canary_timers_locked()
+        if cancelled_timers:
+            self._cancel_timer_handles(cancelled_timers)
         canary_tasks = list(self._canary_tasks)
         self._canary_tasks.clear()
         probe_keys = [key for key in list(self._in_flight_probes) if key[0] == loop_id]
@@ -1100,6 +1619,7 @@ async def lifespan_connectivity(
         if coordinator is not None
         else ConnectivityCoordinator(manual_offline=is_manual_offline())
     )
+    coord.bind_loop(asyncio.get_running_loop())
     app.state.connectivity = coord
     with bind_connectivity(coord):
         try:
@@ -1111,11 +1631,14 @@ async def lifespan_connectivity(
 
 __all__ = [
     "BACKOFF_JITTER_FRACTION",
+    "OFFLINE_CONFIRMATION_FAILURES",
     "OFFLINE_ENV",
     "PRECONNECT_PROBE_TIMEOUT_S",
     "PROBE_BACKOFF_CAP_S",
     "PROBE_BACKOFF_INITIAL_S",
     "RECENT_OK_TTL_S",
+    "RECENT_TRANSITIONS_LIMIT",
+    "TRANSITION_DETAIL_MAX_CHARS",
     "WAKE_DRIFT_S",
     "ConnectivityCoordinator",
     "ConnectivityEvent",
@@ -1123,6 +1646,7 @@ __all__ = [
     "ConnectivityHint",
     "ConnectivityListener",
     "ConnectivityState",
+    "ConnectivityTransition",
     "HostConnectivity",
     "bind_connectivity",
     "connectivity_coordinator",
@@ -1134,5 +1658,6 @@ __all__ = [
     "jittered_backoff",
     "lifespan_connectivity",
     "normalize_host",
+    "summarize_probe",
     "with_explicit_refresh_retry",
 ]
