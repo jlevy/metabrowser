@@ -1,0 +1,3 @@
+# Local editions of the videos. Retain the reviewed posters in Git.
+/media/
+/extras/

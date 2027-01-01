@@ -2176,7 +2176,7 @@ function containerForNode(node) {
 function renderContainerChildren(rows, options) {
   var level = options.level;
   var containerPlugin = options.containerPlugin || "";
-  var isTableContainer = containerPlugin === "sqlite" || containerPlugin === "fsqlite";
+  var isTableContainer = containerPlugin === "sqlite";
   var tableIcon = isTableContainer && ICON_SVG.grid ? ICON_SVG.grid : "";
   var parentIcon =
     isTableContainer && options.containerPath ? getFileIcon(options.containerPath) : null;

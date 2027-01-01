@@ -44,7 +44,7 @@ $ node tests/dom/sqlite-info-session.js
           "Free pages: 0  {sqlite-info-number}",
           "Encoding: UTF-8  {data-literal}",
           "User version: 7  {sqlite-info-number}",
-          "Application: fsqlite snapshot (0x4653514C)",
+          "Application: GeoPackage (0x47504B47)",
           "Schema: 1 index, 1 table, 1 trigger, 1 view"
         ],
         "Files": [

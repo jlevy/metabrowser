@@ -1,0 +1,46 @@
+{
+  "release_tag": "demos",
+  "base_url": "https://github.com/jlevy/metabrowser/releases/download/demos/",
+  "clips": {
+    "overview": {
+      "asset_name": "website-overview-1e915af543a9.mp4",
+      "size_bytes": 1393274,
+      "sha256": "1e915af543a90ad39a9614253507dc718720b47c54df5099c9ce7f0b43015be3"
+    },
+    "treemap": {
+      "asset_name": "website-treemap-260eaf6d4f97.mp4",
+      "size_bytes": 1740425,
+      "sha256": "260eaf6d4f977f488eb2635c255f99793536b241401b62a97eaf8a7c52fc05cf"
+    },
+    "pulls": {
+      "asset_name": "website-pulls-a1fdbc2dfc53.mp4",
+      "size_bytes": 2562035,
+      "sha256": "a1fdbc2dfc53997f4f5687939bab8300f1262081e3ddf34a8e45a39e18b7c71e"
+    },
+    "commits": {
+      "asset_name": "website-commits-f8bca1143a06.mp4",
+      "size_bytes": 1399698,
+      "sha256": "f8bca1143a06f880fb6336c323610e2b383945418d01d4c6e12146ef52022ee4"
+    },
+    "documents": {
+      "asset_name": "website-documents-d6ceec89adeb.mp4",
+      "size_bytes": 1670472,
+      "sha256": "d6ceec89adeb2bd325058e418d055ab83923d09f2410c5a98b05cf9eebcbab97"
+    },
+    "search": {
+      "asset_name": "website-search-e7ac0ad742a2.mp4",
+      "size_bytes": 1392765,
+      "sha256": "e7ac0ad742a23f1780fa6b49a4752ee2584725a18f9f986da1a50c674105c090"
+    },
+    "grouping": {
+      "asset_name": "website-grouping-5f3608ec54a3.mp4",
+      "size_bytes": 1326495,
+      "sha256": "5f3608ec54a3085014e85de9364029e81802eddda5ede8b6543658513ca21350"
+    },
+    "walkthrough": {
+      "asset_name": "website-walkthrough-d28baa0ee58c.mp4",
+      "size_bytes": 14006733,
+      "sha256": "d28baa0ee58cbb9aee417929f3321f0f6cba6ed879811fcbdaa19d4d4fec60d2"
+    }
+  }
+}

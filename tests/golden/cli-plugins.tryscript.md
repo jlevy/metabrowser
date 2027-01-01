@@ -38,7 +38,6 @@ delimited     builtin active delimited              table                       
 diff          builtin active diff                   structured,pdf,markdown     1     3
 event-log     builtin active event-log              agents                      5     4
 folder        builtin active -                      markdown                    5     -
-fsqlite       builtin active sqlite-store           sqlite,table                3     3
 github        builtin active -                      markdown,diff               5    47
 html          builtin active html                   -                           2     -
 image         builtin active -                      -                           1     -
@@ -264,38 +263,6 @@ $ metab plugins list --json
       ],
       "view_count": 5,
       "data_hooks": [],
-      "disabled_data_hooks": []
-    },
-    {
-      "name": "fsqlite",
-      "display_name": "fsqlite",
-      "version": "0.0.1",
-      "source": "builtin",
-      "enabled": true,
-      "availability_summary": null,
-      "remedy": null,
-      "static_root": "[BUILTIN]/fsqlite",
-      "kinds": [
-        "sqlite-store"
-      ],
-      "requires": [
-        "sqlite",
-        "table"
-      ],
-      "python_requires": [
-        "starlette"
-      ],
-      "views": [
-        "table",
-        "schema",
-        "info"
-      ],
-      "view_count": 3,
-      "data_hooks": [
-        "info",
-        "schema",
-        "children"
-      ],
       "disabled_data_hooks": []
     },
     {
@@ -880,14 +847,13 @@ recorded on its own: the answer is on stdout, and stderr is empty.
 ```console
 $ metab doctor 2>/dev/null
 metab doctor: open_in browser (environment); --present looks for no app
-metab doctor: 20 plugin(s) OK
+metab doctor: 19 plugin(s) OK
 plugin requirements:
   agents: requires structured
   delimited: requires table
   diff: requires structured, pdf, markdown
   event-log: requires agents
   folder: requires markdown
-  fsqlite: requires sqlite, table
   github: requires markdown, diff
   markdown: requires pdf
   softschema: requires markdown, structured, table
@@ -915,7 +881,7 @@ $ metab doctor >/dev/null
 $ metab doctor --json 2>/dev/null
 {
   "ok": true,
-  "plugin_count": 20,
+  "plugin_count": 19,
   "problems": [],
   "open_in": {
     "value": "browser",
