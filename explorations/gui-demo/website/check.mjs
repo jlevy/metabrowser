@@ -227,13 +227,72 @@ try {
     await waitFor(
       `document.querySelector('${docs}.active') && !!document.querySelector('.mb-doc-sidebar .mb-doc-nav-item.active')`,
     );
+    await evaluate(`document.querySelector('.mb-doc-sidebar a[href="installation.html"]').click()`);
+    await waitFor(
+      `!!document.querySelector('.mb-doc-sidebar a[href="installation.html"].active') && !!document.querySelector('.kpress-toc-title') && !!document.querySelector('.kpress-doc-actions-badge')`,
+    );
+    await evaluate("document.fonts.ready.then(() => true)");
+    await evaluate("Promise.all(document.getAnimations().map(a => a.finished))");
+    const docActions = await evaluate(`(() => {
+      const badges = [...document.querySelectorAll(".kpress-doc-actions-badge")].map((el) =>
+        el.textContent.trim(),
+      );
+      const mdLink = document.querySelector(".kpress-doc-actions-btn")?.getAttribute("href");
+      return { badges, mdLink };
+    })()`);
+    assert.deepEqual(
+      docActions,
+      { badges: ["MD"], mdLink: "installation.md" },
+      `${theme} /docs/ must show only the [MD] badge linking to the Markdown twin`,
+    );
     const docsMetrics = await evaluate(`(() => {
       const siteHeaders = document.querySelectorAll("header.mb-site-header").length;
       const kpressSiteHeaders = document.querySelectorAll(".kpress-site-header").length;
       const wordmark = document.querySelector(".mb-site-header .wordmark").getBoundingClientRect();
       const nav = document.querySelector(".mb-site-header nav").getBoundingClientRect();
+      const sidebar = document.querySelector(".mb-doc-sidebar");
       const paneShadow = getComputedStyle(document.querySelector(".mb-doc-pane")).boxShadow;
-      return { siteHeaders, kpressSiteHeaders, wordmarkX: wordmark.x, navRight: nav.right, paneShadow };
+      const sidebarBg = getComputedStyle(sidebar).backgroundColor;
+      const pageBg = getComputedStyle(document.body).backgroundColor;
+      const leftTitle = getComputedStyle(document.querySelector(".mb-doc-nav-title"));
+      const rightTitle = getComputedStyle(document.querySelector(".kpress-toc-title"));
+      const leftItem = getComputedStyle(document.querySelector(".mb-doc-nav-item:not(.active)"));
+      const rightItem = getComputedStyle(
+        document.querySelector(".kpress-toc-level-1 > a:not(.active)"),
+      );
+      return {
+        siteHeaders,
+        kpressSiteHeaders,
+        wordmarkX: wordmark.x,
+        navRight: nav.right,
+        paneShadow,
+        sidebarBg,
+        pageBg,
+        leftTitle: {
+          fontFamily: leftTitle.fontFamily,
+          fontSize: leftTitle.fontSize,
+          fontWeight: leftTitle.fontWeight,
+          color: leftTitle.color,
+        },
+        rightTitle: {
+          fontFamily: rightTitle.fontFamily,
+          fontSize: rightTitle.fontSize,
+          fontWeight: rightTitle.fontWeight,
+          color: rightTitle.color,
+        },
+        leftItem: {
+          fontFamily: leftItem.fontFamily,
+          fontSize: leftItem.fontSize,
+          fontWeight: leftItem.fontWeight,
+          color: leftItem.color,
+        },
+        rightItem: {
+          fontFamily: rightItem.fontFamily,
+          fontSize: rightItem.fontSize,
+          fontWeight: rightItem.fontWeight,
+          color: rightItem.color,
+        },
+      };
     })()`);
     assert.equal(docsMetrics.siteHeaders, 1, `${theme} docs must have one site header`);
     assert.equal(
@@ -241,10 +300,25 @@ try {
       0,
       `${theme} docs must not nest .kpress-site-header`,
     );
-    assert.notEqual(
+    assert.equal(
       docsMetrics.paneShadow,
       "none",
-      `${theme} docs pane must cast --shadow-pane-left onto the nav column`,
+      `${theme} docs pane must not cast a drop shadow onto the left nav`,
+    );
+    assert.equal(
+      docsMetrics.sidebarBg,
+      docsMetrics.pageBg,
+      `${theme} left docs nav must share the plain page background`,
+    );
+    assert.deepEqual(
+      docsMetrics.leftTitle,
+      docsMetrics.rightTitle,
+      `${theme} left nav headings must match right TOC headings`,
+    );
+    assert.deepEqual(
+      docsMetrics.leftItem,
+      docsMetrics.rightItem,
+      `${theme} left nav links must match right TOC links`,
     );
     assert.ok(
       Math.abs(docsMetrics.wordmarkX - homeMetrics.wordmarkX) < 0.5 &&

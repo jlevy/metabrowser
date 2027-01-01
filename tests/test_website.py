@@ -126,6 +126,10 @@ def test_offline_site_is_repeatable_and_self_contained(tmp_path: Path) -> None:
     assert '<meta property="og:type" content="website">' in home_html
     install_html = (first / "docs/installation.html").read_text(encoding="utf-8")
     assert '<meta property="og:type" content="article">' in install_html
+    assert '<link rel="alternate" type="text/markdown" href="installation.md">' in install_html
+    assert 'data-kpress-widget="doc-actions"' in install_html
+    assert '"print": false' in install_html
+    assert '"markdown": true' in install_html
     assert "mono-planetaire" not in install_html
     assert 'id="doc-sidebar"' in install_html
     assert 'data-font-choice="serif"' in install_html
@@ -133,6 +137,9 @@ def test_offline_site_is_repeatable_and_self_contained(tmp_path: Path) -> None:
         'class="mb-doc-nav-item active" href="installation.html" aria-current="page"'
         in install_html
     )
+    for rel in MANUALS.values():
+        md_twin = (first / rel).with_suffix(".md")
+        assert md_twin.is_file() and md_twin.read_text(encoding="utf-8").startswith("# "), md_twin
 
 
 def test_staging_a_recording_requires_the_whole_set(tmp_path: Path) -> None:

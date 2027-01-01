@@ -428,11 +428,18 @@ def render(output: Path, media: Path | None) -> None:
         canonical = route.removesuffix("index.html")
         page_url = f"https://metabrowser.dev/{canonical}"
         og_url = f"https://metabrowser.dev/{og_image}"
+        md_name = Path(route).with_suffix(".md").name
+        alt_md = (
+            ""
+            if home
+            else f'<link rel="alternate" type="text/markdown" href="{escape(md_name)}">\n'
+        )
         # KPress emits og:title, og:type, twitter:card, and twitter:title; emit
         # only the remaining canonical, Open Graph, and Twitter Card tags here.
         head = (
             f'<meta name="description" content="{escape(description)}">\n'
             f'<link rel="canonical" href="{page_url}">\n'
+            f"{alt_md}"
             f'<link rel="icon" type="image/png" href="{base}{icon}">\n'
             f'<link rel="apple-touch-icon" href="{base}{icon}">\n'
             '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">\n'
@@ -479,7 +486,18 @@ def render(output: Path, media: Path | None) -> None:
                 mono_font="system",
                 prose_font="sans",
                 content_card=not home,
-                widgets={"settings": "off"},
+                widgets=(
+                    {"settings": "off"}
+                    if home
+                    else {
+                        "settings": "off",
+                        "doc-actions": {
+                            "print": False,
+                            "markdown": True,
+                            "markdown_url": md_name,
+                        },
+                    }
+                ),
                 include_toc="off" if home else "auto",
                 asset_mode="linked",
                 asset_url_prefix=f"{base}{directory}/",
@@ -520,6 +538,8 @@ def render(output: Path, media: Path | None) -> None:
         target = output / route
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(html, encoding="utf-8")
+        if not home:
+            target.with_suffix(".md").write_text(markdown, encoding="utf-8")
 
     publish(HOME, "index.html", body.strip().replace("<!-- demos -->", "METABROWSER_GALLERY"))
     for path, route in MANUALS.items():
