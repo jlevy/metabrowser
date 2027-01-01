@@ -26,7 +26,7 @@ and the repository commit history for changes since the latest release.
 Published macOS app releases (`macOS App v*` on
 [GitHub Releases](https://github.com/jlevy/metabrowser/releases)) are Developer ID
 signed, Apple notarized, and stapled for offline Gatekeeper verification.
-On `main`, the app needs `metab` 0.20.0 or later.
+On `main`, the app needs `metab` 0.21.0 or later.
 See [The macOS App](#the-macos-app) for download and verification steps.
 
 ## Requirements
