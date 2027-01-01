@@ -88,13 +88,9 @@
   block-size: calc(var(--page-title-font-size) * var(--page-title-line-height));
   white-space: nowrap;
 }
-.github-pull-title-actions:not(
-  :has(
-    > .github-pull-stacks:not([hidden]),
-    > .view-header-end:not(:empty),
-    > .view-header-end[data-counterpart]:not([data-counterpart-state="none"])
-  )
-) {
+.github-pull-title-actions:not(:has(> .github-pull-stacks:not([hidden]))):not(
+  :has(> .view-header-end:not(:empty))
+):not(:has(> .view-header-end[data-counterpart]:not([data-counterpart-state="none"]))) {
   display: none;
 }
 /* Center View on GitHub on line 1's box (`--page-title-font-size * --page-title-line-height`),
