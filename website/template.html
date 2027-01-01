@@ -4,20 +4,15 @@
     <div class="mb-card mb-start-cell mb-start-mac">
       <div class="mb-start-head">
         <h3 class="mb-start-title">Native app for macOS</h3>
-        <span class="mb-start-meta">macOS $macos+ · Apple silicon</span>
+        <span class="mb-start-meta">macOS $macos+ · Apple silicon · v$version</span>
       </div>
       <div class="mb-start-mac-row">
-        <a id="download" class="btn mb-cta" href="$dmg">Download for Mac</a>
+        <a id="download" class="btn mb-cta" href="$dmg">$download <span>Download for Mac</span></a>
       </div>
       <p class="mb-start-note">
-        First launch walks you through
-        <a href="docs/installation.html#the-macos-app">installing uv and the CLI</a>.
+        <a href="docs/installation.html#the-macos-app">Installation guide</a>
+        · <a href="$release_url" target="_blank" rel="noopener">Release notes</a>
       </p>
-      <div class="mac-guide" hidden>
-        Drag <strong>Metabrowser.app</strong> to Applications, open it, and choose
-        <strong>Continue Setup</strong>. Copy the commands or
-        <a href="docs/macos.html#what-the-app-shows-without-a-usable-metab">ask your agent</a> to run them.
-      </div>
     </div>
     <div class="mb-card mb-start-cell mb-start-cli">
       <div class="mb-start-head">
@@ -29,12 +24,14 @@
         <button type="button" class="btn mb-copy-btn" data-copy-command hidden>$copy <span aria-live="polite">Copy</span></button>
       </div>
       <p class="mb-start-note">
-        Browse your current folder in any web browser, or
-        <a href="#examples">try a public repository</a>.
+        Browse your current folder, <a href="#examples">try a public repository</a>, or
+        <a href="docs/installation.html#install-metab">install permanently</a> with <code>uv tool install</code>.
       </p>
     </div>
   </div>
 </section>
+
+$intro
 
 $story
 
@@ -49,13 +46,18 @@ $story
   <div class="mb-showcase-foot">
     <div class="caption" aria-live="polite">$caption</div>
     <div class="actions">
-      <button type="button" id="play" class="btn" hidden></button>
-      <a id="screenshot" href="$cover" target="_blank" rel="noopener">$image Screenshot</a>
-      <a id="tour" href="$tour">$tour_title</a>
+      <button type="button" id="play" class="btn mb-icon-btn-inline" data-state="paused" aria-label="Play clip" hidden><span class="mb-play-icon" aria-hidden="true">$play</span><span class="mb-pause-icon" aria-hidden="true">$pause</span><span class="mb-btn-label">Play</span></button>
+      <a id="screenshot" class="mb-action-link" href="$cover" target="_blank" rel="noopener">$image <span>Screenshot</span></a>
     </div>
   </div>
-  <dialog aria-label="Full walkthrough">
-    <form method="dialog"><span>Metabrowser</span><button type="submit" class="btn" autofocus>Close</button></form>
+  <div class="mb-showcase-tour">
+    <a id="tour" class="btn mb-tour-btn" href="$tour">$film <span>$tour_title</span></a>
+  </div>
+  <dialog id="walkthrough-dialog" class="mb-dialog mb-walkthrough-dialog" aria-label="Full walkthrough">
+    <form method="dialog" class="mb-dialog-head">
+      <span class="mb-dialog-title">Metabrowser</span>
+      <button type="submit" class="btn mb-dialog-close" autofocus aria-label="Close">$x <span>Close</span></button>
+    </form>
     <video controls playsinline preload="none" aria-label="Metabrowser walkthrough"></video>
   </dialog>
 </section>

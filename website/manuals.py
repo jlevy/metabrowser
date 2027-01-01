@@ -1,5 +1,6 @@
 """Publish the CLI manuals from the same Markdown readers see on GitHub."""
 
+import json
 import posixpath
 import re
 from collections.abc import Callable
@@ -7,9 +8,10 @@ from dataclasses import dataclass, replace
 from html import escape, unescape
 from itertools import pairwise
 from pathlib import Path
+from typing import cast
 from urllib.parse import quote, urlsplit
 
-from kpress.format import DocumentTree
+from kpress.format import DocumentTree, parse_markdown
 from markdown_it import MarkdownIt
 
 from metabrowser.cli.help_topics import TOPICS
@@ -32,7 +34,7 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("Quick Start", "docs/quick-start.html"),
             ("Installation", "docs/installation.html"),
             ("UI Walkthrough", "docs/interface.html"),
-            ("The Mac App", "docs/macos.html"),
+            ("The macOS App", "docs/macos.html"),
             ("Working With Agents", "docs/working-with-agents.html"),
         ),
     ),
@@ -46,22 +48,22 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         ),
     ),
     (
-        "Features & Formats",
+        "Features and Formats",
         (
             ("CLI Reference", "docs/cli.html"),
-            ("Files & Live Updates", "docs/files.html"),
+            ("Files and Live Updates", "docs/files.html"),
             ("Git History", "docs/history.html"),
-            ("Pull Requests & Stacks", "docs/pull-requests.html"),
+            ("Pull Requests and Stacks", "docs/pull-requests.html"),
             ("Agent Sessions", "docs/sessions.html"),
             ("Guided Reviews", "docs/guided-review.html"),
             ("Keyboard Shortcuts", "docs/keyboard.html"),
         ),
     ),
     (
-        "Design & Concepts",
+        "Design and Concepts",
         (
             ("Concepts", "docs/concepts.html"),
-            ("System Design", "docs/design.html"),
+            ("System Design Principles", "docs/design.html"),
         ),
     ),
     (
@@ -87,7 +89,7 @@ MANUAL_DESCRIPTIONS: dict[str, str] = {
     "docs/pull-requests.html": "Browse cached GitHub pull requests, issues, diffs past GitHub.com limits, and stacked PR comparisons offline or live.",
     "docs/interface.html": "Visual tour of Metabrowser’s Files, Treemap, Activity, Commits, Pulls, Quick Search, and keyboard-driven reading flow.",
     "docs/guided-review.html": "Specification for Guided Reviews and stacked PR guides: YAML block format, step resolution, staleness checks, and CLI parity.",
-    "docs/files.html": "Explore large directories, live file-age grouping, treemaps, Markdown, JSON, YAML, CSV, Parquet, SQLite, and SoftSchema views.",
+    "docs/files.html": "Explore large directories, live file-age grouping, treemaps, Markdown, JSON, YAML, CSV, JSONL, SQLite, and SoftSchema views.",
     "docs/history.html": "Navigate multi-branch Git commit history, revision comparisons, file history, and syntax-highlighted split diffs locally.",
     "docs/sessions.html": "Browse Codex, Claude Code, and Gemini agent session logs, prompts, tool calls, and live file changes inside Metabrowser.",
     "docs/working-with-agents.html": "Install the Metabrowser Agent Skill and collaborate with coding agents to inspect workspaces, logs, and pull requests.",
@@ -218,55 +220,247 @@ def readme_sections(markdown: str) -> dict[str, str]:
 class QuickStart:
     dmg: str
     macos: str
+    version: str
     command: str
 
 
-def quick_start(readme: str, installation: str) -> QuickStart:
-    """Use the published pair in the manuals, even if the app in Git is newer."""
+@dataclass(frozen=True)
+class FeatureCard:
+    title: str
+    body_html: str
+
+
+@dataclass(frozen=True)
+class PublishedMacOSRelease:
+    """The promoted downloadable macOS release and the CLI version it requires."""
+
+    version: str
+    minimum_cli: str
+
+
+PUBLISHED_RELEASE_PATH = Path("apps/macos/PUBLISHED_RELEASE.json")
+
+
+def _reject_image(_name: str, _data: bytes) -> str:
+    raise ValueError("Unexpected image in README homepage section")
+
+
+def _unwrap_single_paragraph(html: str) -> str:
+    stripped = html.strip()
+    if stripped.startswith("<p>") and stripped.endswith("</p>") and stripped.count("<p>") == 1:
+        return stripped[3:-4]
+    return stripped
+
+
+def _extract_h2_section(markdown: str, heading: str) -> str:
+    """Return the raw Markdown body under one top-level ``## <heading>`` section."""
+    lines = markdown.splitlines(keepends=True)
+    tokens = MarkdownIt().parse(markdown)
+    boundaries: list[tuple[int, str]] = []
+    for index, token in enumerate(tokens):
+        if token.level or not token.map:
+            continue
+        if token.type == "heading_open" and token.tag in {"h1", "h2"}:
+            boundaries.append((token.map[0], tokens[index + 1].content))
+    boundaries.append((len(lines), ""))
+    matches = [
+        "".join(lines[start:end]).strip()
+        for (start, title), (end, _) in pairwise(boundaries)
+        if title == heading
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one README section titled {heading!r}, found {len(matches)}")
+    return matches[0]
+
+
+def readme_intro_html(
+    markdown: str,
+    save_image: Callable[[str, bytes], str] | None = None,
+) -> str:
+    """Parse the 2 opening orientation paragraphs before ``## Quick Start`` for index.html."""
+    tokens = MarkdownIt().parse(markdown)
+    paragraphs: list[str] = []
+    for index, token in enumerate(tokens):
+        if token.level:
+            continue
+        if token.type == "heading_open" and token.tag == "h2":
+            break
+        if token.type == "paragraph_open":
+            paragraphs.append(tokens[index + 1].content.strip())
+    if len(paragraphs) != 2:
+        raise ValueError(
+            f"Expected 2 opening orientation paragraphs in README.md, found {len(paragraphs)}"
+        )
+    tree = parse_markdown("\n\n".join(paragraphs), title="", trust_mode="sanitized")
+    rewritten = rewrite(
+        tree,
+        "README.md",
+        _reject_image if save_image is None else save_image,
+        target_route="index.html",
+    )
+    return rewritten.html.strip()
+
+
+def readme_feature_cards(
+    markdown: str,
+    save_image: Callable[[str, bytes], str] | None = None,
+) -> tuple[FeatureCard, ...]:
+    """Parse ``## What It’s Built For`` bullets into homepage cards with rewritten links."""
+    section = _extract_h2_section(markdown, "What It’s Built For")
+    tokens = MarkdownIt().parse(section)
+    cards: list[FeatureCard] = []
+    image_handler = _reject_image if save_image is None else save_image
+    in_list = False
+    list_depth = 0
+    for index, token in enumerate(tokens):
+        if token.type == "bullet_list_open":
+            list_depth += 1
+            if list_depth == 1:
+                in_list = True
+        elif token.type == "bullet_list_close":
+            if list_depth == 1:
+                in_list = False
+                break
+            list_depth -= 1
+        elif in_list and list_depth == 1 and token.type == "list_item_open":
+            inlines: list[str] = []
+            cursor = index + 1
+            item_depth = 1
+            while cursor < len(tokens) and item_depth > 0:
+                item_token = tokens[cursor]
+                if item_token.type == "list_item_open":
+                    item_depth += 1
+                elif item_token.type == "list_item_close":
+                    item_depth -= 1
+                elif item_token.type in {"bullet_list_open", "ordered_list_open"}:
+                    raise ValueError(
+                        "Nested lists are not supported inside README What It’s Built For bullets"
+                    )
+                elif item_token.type == "inline":
+                    inlines.append(item_token.content.strip())
+                cursor += 1
+            if not inlines:
+                raise ValueError("Empty bullet in README What It’s Built For")
+            if len(inlines) != 1:
+                raise ValueError(
+                    "Expected a single paragraph per bullet in README What It’s Built For"
+                )
+            inline_content = inlines[0]
+            match = re.match(r"^\*\*(.+?)\*\*\s+(.*)$", inline_content, flags=re.DOTALL)
+            if match is None:
+                raise ValueError(
+                    f"Expected '**Title.** Body' bullet in What It’s Built For: {inline_content!r}"
+                )
+            title = match.group(1).strip().rstrip(".")
+            body_md = match.group(2).strip()
+            tree = parse_markdown(body_md, title="", trust_mode="sanitized")
+            rewritten = rewrite(tree, "README.md", image_handler, target_route="index.html")
+            cards.append(
+                FeatureCard(title=title, body_html=_unwrap_single_paragraph(rewritten.html))
+            )
+    if not cards:
+        raise ValueError("No feature bullets found under README What It’s Built For")
+    return tuple(cards)
+
+
+def readme_built_for_note_html(
+    markdown: str,
+    save_image: Callable[[str, bytes], str] | None = None,
+) -> str:
+    """Return the trailing note paragraph under ``## What It’s Built For`` if present."""
+    section = _extract_h2_section(markdown, "What It’s Built For")
+    tokens = MarkdownIt().parse(section)
+    saw_list_close = False
+    paragraphs: list[str] = []
+    for index, token in enumerate(tokens):
+        if token.level:
+            continue
+        if token.type == "bullet_list_close":
+            saw_list_close = True
+        elif saw_list_close and token.type == "paragraph_open":
+            paragraphs.append(tokens[index + 1].content.strip())
+    if not paragraphs:
+        return ""
+    if len(paragraphs) > 1:
+        raise ValueError(
+            "Expected at most one trailing note paragraph under README What It’s Built For, "
+            f"found {len(paragraphs)}"
+        )
+    tree = parse_markdown(paragraphs[0], title="", trust_mode="sanitized")
+    rewritten = rewrite(
+        tree,
+        "README.md",
+        _reject_image if save_image is None else save_image,
+        target_route="index.html",
+    )
+    return _unwrap_single_paragraph(rewritten.html)
+
+
+def published_macos_release(root: Path | None = None) -> PublishedMacOSRelease:
+    """Read the promoted macOS app release record from ``apps/macos/PUBLISHED_RELEASE.json``."""
+    base = ROOT if root is None else root
+    raw: object = json.loads((base / PUBLISHED_RELEASE_PATH).read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"{PUBLISHED_RELEASE_PATH} must contain a JSON object")
+    mapping = cast(dict[str, object], raw)
+    version = mapping.get("version")
+    minimum_cli = mapping.get("minimum_cli")
+    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version.strip()):
+        raise ValueError(f"Invalid published macOS app version: {version!r}")
+    if not isinstance(minimum_cli, str) or not re.fullmatch(r"\d+\.\d+\.\d+", minimum_cli.strip()):
+        raise ValueError(f"Invalid published macOS minimum_cli: {minimum_cli!r}")
+    return PublishedMacOSRelease(version=version.strip(), minimum_cli=minimum_cli.strip())
+
+
+def published_macos_version(root: Path | None = None) -> str:
+    """Read the latest published macOS app version from ``apps/macos/PUBLISHED_RELEASE.json``."""
+    return published_macos_release(root).version
+
+
+def quick_start(
+    readme: str,
+    installation: str,
+    macos_version: str | None = None,
+) -> QuickStart:
+    """Build homepage quick-start targets from the published macOS version and shared manuals."""
     commands: list[str] = []
-    images: set[str] = set()
-    links: set[str] = set()
     for block in MarkdownIt().parse(readme):
         if block.type == "fence" and block.content.startswith("uvx "):
             commands.append(block.content.strip())
-        for child in block.children or ():
-            if child.type == "link_open":
-                links.add(str(child.attrGet("href")))
-            if child.type == "code_inline" and child.content.endswith(".dmg"):
-                images.add(child.content)
 
     if len(commands) != 1 or not re.fullmatch(r"uvx metabrowser@[\w.-]+ serve \.", commands[0]):
         raise ValueError(
             "Expected a single uvx browser command for the current folder in Quick Start"
         )
-    image = next(iter(images)) if len(images) == 1 else ""
-    release = re.fullmatch(r"Metabrowser-(\d+\.\d+\.\d+)-arm64\.dmg", image)
-    if not release:
-        raise ValueError("Expected one published Mac disk image in Quick Start")
-    tag = f"macos-v{release[1]}"
-    release_url = f"{REPO}/releases/tag/{tag}"
-    if release_url not in links:
-        raise ValueError("The Quick Start disk image and release link disagree")
+    version = (published_macos_version() if macos_version is None else macos_version).strip()
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError(f"Invalid published macOS app version: {version!r}")
+    tag = f"macos-v{version}"
+    image = f"Metabrowser-{version}-arm64.dmg"
     minimum = re.search(r"macOS (\d+) or later", readme)
     # Match complete literals. The separate example for ./path/to/directory
     # starts with the same command as the current-folder example.
     guide = " ".join(installation.split())
-    if not minimum or not all(
-        item in guide for item in (minimum[0], f"`{image}`", f"`{commands[0]}`", f"({release_url})")
-    ):
+    if not minimum or not all(item in guide for item in (minimum[0], f"`{commands[0]}`")):
         raise ValueError("The installation guide and README Quick Start must agree")
     return QuickStart(
         dmg=f"{REPO}/releases/download/{tag}/{image}",
         macos=minimum[1],
+        version=version,
         command=commands[0].removesuffix(" ."),
     )
 
 
 def rewrite(
-    tree: DocumentTree, source: str, save_image: Callable[[str, bytes], str]
+    tree: DocumentTree,
+    source: str,
+    save_image: Callable[[str, bytes], str],
+    *,
+    target_route: str | None = None,
 ) -> DocumentTree:
     """Resolve links in the checkout, then express them relative to the published page."""
-    directory = posixpath.dirname(MANUALS.get(source, "index.html"))
+    route = MANUALS.get(source, "index.html") if target_route is None else target_route
+    directory = posixpath.dirname(route)
 
     def destination(match: re.Match[str]) -> str:
         prefix, value = match.groups()

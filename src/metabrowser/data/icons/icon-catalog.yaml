@@ -1676,6 +1676,18 @@ icon_catalog:
     usages:
     - status-check-setup
     render_mode: symbol
+  - id: info.circle
+    table: status-check-setup
+    source: SF Symbol
+    loading_tier: native
+    meaning: A neutral runtime selection or restart notice in Settings > CLI Setup
+    defined_in:
+    - apps/macos/Sources/Metabrowser/CLISetupPane.swift
+    ink: SwiftUI’s `.secondary`
+    size: The pane’s body font
+    usages:
+    - status-check-setup
+    render_mode: symbol
   - id: exclamationmark.triangle.fill
     table: status-check-setup
     source: SF Symbol
@@ -1748,6 +1760,42 @@ icon_catalog:
     usages:
     - status-check-setup
     render_mode: symbol
+  - id: arrow.down.circle.fill
+    table: status-check-setup
+    source: SF Symbol
+    loading_tier: native
+    meaning: An available Metabrowser app update card in Settings > Updates
+    defined_in:
+    - apps/macos/Sources/Metabrowser/UpdatesPane.swift
+    ink: SwiftUI’s `.orange`
+    size: The card heading’s font
+    usages:
+    - status-check-setup
+    render_mode: symbol
+  - id: checkmark.circle.fill
+    table: status-check-setup
+    source: SF Symbol
+    loading_tier: native
+    meaning: Metabrowser and metab are up to date in Settings > Updates
+    defined_in:
+    - apps/macos/Sources/Metabrowser/UpdatesPane.swift
+    ink: SwiftUI’s `.green`
+    size: The status heading’s font
+    usages:
+    - status-check-setup
+    render_mode: symbol
+  - id: info.circle
+    table: status-check-setup
+    source: SF Symbol
+    loading_tier: native
+    meaning: Offline, partial, or informational notice in Settings > Updates
+    defined_in:
+    - apps/macos/Sources/Metabrowser/UpdatesPane.swift
+    ink: SwiftUI’s `.secondary`
+    size: The pane’s body font
+    usages:
+    - status-check-setup
+    render_mode: symbol
   - id: terminal
     table: status-settings-tabs
     source: SF Symbol
@@ -1801,6 +1849,18 @@ icon_catalog:
     source: SF Symbol
     loading_tier: native
     meaning: 'Settings > Check Setup: the setup report'
+    defined_in:
+    - apps/macos/Sources/Metabrowser/SettingsWindow.swift
+    ink: AppKit’s toolbar ink for a template image
+    size: AppKit’s preference-style toolbar item
+    usages:
+    - status-settings-tabs
+    render_mode: symbol
+  - id: arrow.triangle.2.circlepath
+    table: status-settings-tabs
+    source: SF Symbol
+    loading_tier: native
+    meaning: 'Settings > Updates: app and CLI version checks'
     defined_in:
     - apps/macos/Sources/Metabrowser/SettingsWindow.swift
     ink: AppKit’s toolbar ink for a template image

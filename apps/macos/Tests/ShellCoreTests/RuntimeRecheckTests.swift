@@ -290,15 +290,33 @@ import Testing
         #expect(RuntimeUpgrade.outdated([checkout], current: committed) == [])
     }
 
-    @Test func thePromptNamesTheVersionsWithoutACheckoutsDescription() {
+    @Test func thePromptUsesSingularAndPluralAndStripsDevSuffixes() {
         let checkout = Runtime(
-            executable: "/Volumes/Home/.local/bin/metab", version: "0.13.0.dev2+abc (+2 commits, abc)", source: .localBin)
-        let one = RuntimeUpgrade.prompt(outdated: [current.with(version: "0.12.1")], current: checkout)
-        #expect(one.title == "metab was updated to 0.13.0.dev2+abc")
-        #expect(one.message.hasPrefix("1 open folder runs a server started from metab 0.12.1."))
+            executable: "/Volumes/Home/.local/bin/metab", version: "0.21.0.dev14+bca77e9 (+14 commits, bca77e9)", source: .localBin)
+        let one = RuntimeUpgrade.prompt(outdated: [current.with(version: "0.20.0")], current: checkout)
+        #expect(one.title == "Restart open folder for metab 0.21.0?")
+        #expect(one.message == "1 open folder is still running an earlier version of metab. Restarting reloads its page with 0.21.0.")
+        #expect(one.primaryButton == "Restart Folder")
+        #expect(one.secondaryButton == "Later")
+        #expect(!one.title.contains("dev14"))
+        #expect(!one.message.contains("bca77e9"))
+
         let two = RuntimeUpgrade.prompt(
             outdated: [current.with(version: "0.12.1"), current.with(version: "0.12.2")], current: current)
-        #expect(two.message.hasPrefix("2 open folders run servers started from metab 0.12.1 and 0.12.2."))
+        #expect(two.title == "Restart open folders for metab 0.13.0?")
+        #expect(two.message == "2 open folders are still running an earlier version of metab. Restarting reloads their pages with 0.13.0.")
+        #expect(two.primaryButton == "Restart Folders")
+        #expect(two.secondaryButton == "Later")
+    }
+
+    @Test func differingFindsFoldersOnOtherExecutablesOrVersions() {
+        let running: [Runtime?] = [
+            nil,
+            Runtime(executable: "/Volumes/Home/.local/bin/metab", version: "0.13.0", source: .localBin),
+            Runtime(executable: "/Volumes/Home/.local/bin/metab", version: "0.12.1", source: .localBin),
+            Runtime(executable: "/src/.venv/bin/metab", version: "0.13.0", source: .chosen),
+        ]
+        #expect(RuntimeUpgrade.differing(running, current: current) == [2, 3])
     }
 }
 

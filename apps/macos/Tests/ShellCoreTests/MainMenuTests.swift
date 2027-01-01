@@ -117,4 +117,21 @@ struct MainMenuTests {
         }
         #expect(receiver.actions == [minimize, fullScreen])
     }
+
+    @Test func appMenuPlacesCheckForUpdatesDirectlyBelowSettings() throws {
+        let app = NSApplication.shared
+        let previousWindowMenu = app.windowsMenu
+        let previousHelpMenu = app.helpMenu
+        defer {
+            app.windowsMenu = previousWindowMenu
+            app.helpMenu = previousHelpMenu
+        }
+        let recentFolders = RecentFolders()
+        let menu = MainMenu.build(appName: "Metabrowser", recentFolders: recentFolders)
+        let appSubmenu = try #require(menu.item(withTitle: "Metabrowser")?.submenu)
+        let settingsIndex = try #require(appSubmenu.items.firstIndex { $0.title == "Settings…" })
+        let updatesItem = appSubmenu.items[settingsIndex + 1]
+        #expect(updatesItem.title == "Check for Updates…")
+        #expect(updatesItem.action == #selector(AppDelegate.checkForUpdates(_:)))
+    }
 }

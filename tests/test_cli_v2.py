@@ -91,6 +91,7 @@ def test_root_help_is_grouped_unboxed_and_compact() -> None:
         "recent",
         "plugins",
         "logs",
+        "skill",
         "doctor",
         "check",
         "docs",
@@ -116,6 +117,7 @@ def test_bare_root_and_bare_resource_groups_print_concise_help_exit_0() -> None:
         ("recent", "forget"),
         ("plugins", "show"),
         ("logs", "path"),
+        ("skill", "install"),
     ):
         result = _invoke([group])
         assert result.exit_code == 0, f"{group} exited {result.exit_code}: {result.output}"
@@ -776,6 +778,7 @@ def test_diff_runtime_failure_exits_1_not_2(tmp_path: Path) -> None:
         (["recent", "list", "--json"], ()),
         (["config", "show", "--json"], ("softschema", "metabrowser.cache")),
         (["logs", "list", "--json"], ()),
+        (["skill", "status", "--json"], ("softschema", "metabrowser.cache")),
         (["docs"], ()),
     ],
 )
