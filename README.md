@@ -147,10 +147,11 @@ files by default; adjust the
 ## Security
 
 > [!WARNING]
-> Metabrowser is a local tool for trusted users, not a public web server.
-> It listens only on your own machine by default; load only plugins you trust, and never
-> expose it to the internet.
-> See the [security policy](SECURITY.md).
+> **Never host Metabrowser as a public-facing website.** Metabrowser is not designed or
+> considered secure for public internet exposure.
+> It is for local browsing over secure channels only: locally on your own machine (it
+> binds to `127.0.0.1` by default) or through an SSH tunnel to trusted filesystems.
+> Load only plugins you trust, and see the [security policy](SECURITY.md).
 
 ## Contributing
 
