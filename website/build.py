@@ -37,8 +37,12 @@ from website.manuals import (
     MANUAL_DESCRIPTIONS,
     MANUALS,
     REPO,
+    FeatureCard,
     published_macos_release,
     quick_start,
+    readme_built_for_note_html,
+    readme_feature_cards,
+    readme_intro_html,
     readme_sections,
     render_sidebar,
     rewrite,
@@ -314,6 +318,15 @@ def _render_inline_markdown(markdown: str) -> str:
     return html
 
 
+def _render_intro_section(intro_html: str) -> str:
+    """Render the two README orientation paragraphs in the homepage overview flow."""
+    return (
+        '<section class="mb-section mb-intro" id="overview" aria-label="Overview">'
+        f'<div class="mb-intro-body">{intro_html}</div>'
+        "</section>"
+    )
+
+
 def _render_story_section(heading: str, paragraphs: list[str]) -> str:
     """Render the brief editorial story section before Selected Features."""
     story_html = "".join(f"<p>{_render_inline_markdown(paragraph)}</p>" for paragraph in paragraphs)
@@ -325,26 +338,41 @@ def _render_story_section(heading: str, paragraphs: list[str]) -> str:
     )
 
 
+def _render_features_section(
+    feature_cards: tuple[FeatureCard, ...],
+    built_for_note_html: str,
+) -> str:
+    """Render README.md's What It's Built For bullets as a 2x3 grid of non-nested cards."""
+    tiles: list[str] = []
+    for card in feature_cards:
+        tiles.append(
+            '<div class="mb-card mb-feature-card">'
+            f'<h3 class="mb-card-title">{escape(card.title)}</h3>'
+            f'<p class="mb-card-body">{card.body_html}</p>'
+            "</div>"
+        )
+    note = (
+        f'<p class="mb-editorial-note mb-features-note">{built_for_note_html}</p>'
+        if built_for_note_html
+        else ""
+    )
+    return (
+        '<section class="mb-section" id="features" aria-labelledby="features-heading">'
+        '<h2 id="features-heading">What It’s Built For</h2>'
+        f'<div class="mb-card-grid">{"".join(tiles)}</div>'
+        f"{note}"
+        "</section>"
+    )
+
+
 def _render_home_sections(
-    features: list[dict[str, str]],
     examples: list[dict[str, str]],
     command_prefix: str,
     copy_svg: str,
     manuals_highlights: list[list[str]],
     colophon: list[str],
 ) -> str:
-    """Build reusable hairline card grids for features, repo examples, and manuals."""
-    feature_cards: list[str] = []
-    for item in features:
-        body_html = _render_inline_markdown(item["body"])
-        if "<a " in body_html:
-            raise ValueError(f"Feature card body cannot contain nested links: {item['title']}")
-        feature_cards.append(
-            f'<a class="mb-card mb-link-card" href="{escape(item["href"])}">'
-            f'<span class="mb-card-title">{escape(item["title"])}</span>'
-            f'<span class="mb-card-body">{body_html}</span>'
-            "</a>"
-        )
+    """Build reusable hairline card grids for repo examples, manuals, and colophon."""
     example_cards: list[str] = []
     for item in examples:
         full_cmd = f"{command_prefix} {item['target']}"
@@ -376,10 +404,6 @@ def _render_home_sections(
         f"<p>{_render_inline_markdown(paragraph)}</p>" for paragraph in colophon
     )
     return (
-        '<section class="mb-section" id="features" aria-labelledby="features-heading">'
-        '<h2 id="features-heading">Built for Speed, Scale, and Extensibility</h2>'
-        f'<div class="mb-card-grid">{"".join(feature_cards)}</div>'
-        "</section>"
         '<section class="mb-section" id="examples" aria-labelledby="examples-heading">'
         '<h2 id="examples-heading">Try Metabrowser on a Large Public Repository</h2>'
         '<p class="mb-editorial-note">'
@@ -474,7 +498,8 @@ def render(output: Path, media: Path | None) -> None:
     _, front, body = source.split("---\n", 2)
     settings = yaml.safe_load(front)
     manuals = {path: (ROOT / path).read_text(encoding="utf-8") for path in MANUALS}
-    sections = readme_sections(manuals["README.md"])
+    raw_readme = manuals["README.md"]
+    sections = readme_sections(raw_readme)
     manuals["README.md"] = "\n\n".join(sections.values()) + "\n"
     launch = quick_start(sections["Quick Start"], manuals["docs/guide-installation.md"])
 
@@ -508,15 +533,20 @@ def render(output: Path, media: Path | None) -> None:
         tour = release["base_url"] + release["assets"]["video"]["name"]
 
     glyphs = visuals.icons(APP)
+    intro_section = _render_intro_section(readme_intro_html(raw_readme))
     story_section = _render_story_section(
         settings["story"]["heading"],
         settings["story"]["paragraphs"],
     )
+    release_url = f"{REPO}/releases/tag/macos-v{launch.version}"
     gallery = Template((SITE / "template.html").read_text(encoding="utf-8")).substitute(
         **glyphs,
         dmg=escape(launch.dmg),
         macos=escape(launch.macos),
+        version=escape(launch.version),
+        release_url=escape(release_url),
         command=escape(launch.command),
+        intro=intro_section,
         story=story_section,
         cover=posters["overview"],
         caption=escape(settings["demos"]["overview"][1]),
@@ -528,22 +558,28 @@ def render(output: Path, media: Path | None) -> None:
     def _no_images(_name: str, _data: bytes) -> str:
         raise ValueError("Unexpected image in homepage card")
 
-    home_sections = rewrite(
-        DocumentTree(
-            title="",
-            html=_render_home_sections(
-                settings["features"],
-                settings["examples"],
-                launch.command,
-                glyphs["copy"],
-                settings["manuals_highlights"],
-                settings["colophon"],
+    features_section = _render_features_section(
+        readme_feature_cards(raw_readme, _no_images),
+        readme_built_for_note_html(raw_readme, _no_images),
+    )
+    home_sections = (
+        features_section
+        + rewrite(
+            DocumentTree(
+                title="",
+                html=_render_home_sections(
+                    settings["examples"],
+                    launch.command,
+                    glyphs["copy"],
+                    settings["manuals_highlights"],
+                    settings["colophon"],
+                ),
+                profile="document",
             ),
-            profile="document",
-        ),
-        HOME,
-        _no_images,
-    ).html
+            HOME,
+            _no_images,
+        ).html
+    )
     font_css, face_paths = _compile_fonts(output)
     styles = (
         visuals.theme(APP)

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import cast
 from urllib.parse import quote, urlsplit
 
-from kpress.format import DocumentTree
+from kpress.format import DocumentTree, parse_markdown
 from markdown_it import MarkdownIt
 
 from metabrowser.cli.help_topics import TOPICS
@@ -220,7 +220,14 @@ def readme_sections(markdown: str) -> dict[str, str]:
 class QuickStart:
     dmg: str
     macos: str
+    version: str
     command: str
+
+
+@dataclass(frozen=True)
+class FeatureCard:
+    title: str
+    body_html: str
 
 
 @dataclass(frozen=True)
@@ -232,6 +239,142 @@ class PublishedMacOSRelease:
 
 
 PUBLISHED_RELEASE_PATH = Path("apps/macos/PUBLISHED_RELEASE.json")
+
+
+def _reject_image(_name: str, _data: bytes) -> str:
+    raise ValueError("Unexpected image in README homepage section")
+
+
+def _unwrap_single_paragraph(html: str) -> str:
+    stripped = html.strip()
+    if stripped.startswith("<p>") and stripped.endswith("</p>") and stripped.count("<p>") == 1:
+        return stripped[3:-4]
+    return stripped
+
+
+def _extract_h2_section(markdown: str, heading: str) -> str:
+    """Return the raw Markdown body under one top-level ``## <heading>`` section."""
+    lines = markdown.splitlines(keepends=True)
+    tokens = MarkdownIt().parse(markdown)
+    boundaries: list[tuple[int, str]] = []
+    for index, token in enumerate(tokens):
+        if token.level or not token.map:
+            continue
+        if token.type == "heading_open" and token.tag in {"h1", "h2"}:
+            boundaries.append((token.map[0], tokens[index + 1].content))
+    boundaries.append((len(lines), ""))
+    matches = [
+        "".join(lines[start:end]).strip()
+        for (start, title), (end, _) in pairwise(boundaries)
+        if title == heading
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one README section titled {heading!r}, found {len(matches)}")
+    return matches[0]
+
+
+def readme_intro_html(
+    markdown: str,
+    save_image: Callable[[str, bytes], str] | None = None,
+) -> str:
+    """Parse the 2 opening orientation paragraphs before ``## Quick Start`` for index.html."""
+    tokens = MarkdownIt().parse(markdown)
+    paragraphs: list[str] = []
+    for index, token in enumerate(tokens):
+        if token.level:
+            continue
+        if token.type == "heading_open" and token.tag == "h2":
+            break
+        if token.type == "paragraph_open":
+            paragraphs.append(tokens[index + 1].content.strip())
+    if len(paragraphs) != 2:
+        raise ValueError(
+            f"Expected 2 opening orientation paragraphs in README.md, found {len(paragraphs)}"
+        )
+    tree = parse_markdown("\n\n".join(paragraphs), title="", trust_mode="sanitized")
+    rewritten = rewrite(
+        tree,
+        "README.md",
+        _reject_image if save_image is None else save_image,
+        target_route="index.html",
+    )
+    return rewritten.html.strip()
+
+
+def readme_feature_cards(
+    markdown: str,
+    save_image: Callable[[str, bytes], str] | None = None,
+) -> tuple[FeatureCard, ...]:
+    """Parse ``## What It’s Built For`` bullets into homepage cards with rewritten links."""
+    section = _extract_h2_section(markdown, "What It’s Built For")
+    tokens = MarkdownIt().parse(section)
+    cards: list[FeatureCard] = []
+    image_handler = _reject_image if save_image is None else save_image
+    in_list = False
+    list_depth = 0
+    for index, token in enumerate(tokens):
+        if token.type == "bullet_list_open":
+            list_depth += 1
+            if list_depth == 1:
+                in_list = True
+        elif token.type == "bullet_list_close":
+            if list_depth == 1:
+                in_list = False
+                break
+            list_depth -= 1
+        elif in_list and list_depth == 1 and token.type == "list_item_open":
+            inline_content: str | None = None
+            cursor = index + 1
+            while cursor < len(tokens) and tokens[cursor].type != "list_item_close":
+                if tokens[cursor].type == "inline":
+                    inline_content = tokens[cursor].content.strip()
+                    break
+                cursor += 1
+            if not inline_content:
+                raise ValueError("Empty bullet in README What It’s Built For")
+            match = re.match(r"^\*\*(.+?)\*\*\s+(.*)$", inline_content, flags=re.DOTALL)
+            if match is None:
+                raise ValueError(
+                    f"Expected '**Title.** Body' bullet in What It’s Built For: {inline_content!r}"
+                )
+            title = match.group(1).strip().rstrip(".")
+            body_md = match.group(2).strip()
+            tree = parse_markdown(body_md, title="", trust_mode="sanitized")
+            rewritten = rewrite(tree, "README.md", image_handler, target_route="index.html")
+            cards.append(
+                FeatureCard(title=title, body_html=_unwrap_single_paragraph(rewritten.html))
+            )
+    if not cards:
+        raise ValueError("No feature bullets found under README What It’s Built For")
+    return tuple(cards)
+
+
+def readme_built_for_note_html(
+    markdown: str,
+    save_image: Callable[[str, bytes], str] | None = None,
+) -> str:
+    """Return the trailing note paragraph under ``## What It’s Built For`` if present."""
+    section = _extract_h2_section(markdown, "What It’s Built For")
+    tokens = MarkdownIt().parse(section)
+    saw_list_close = False
+    paragraphs: list[str] = []
+    for index, token in enumerate(tokens):
+        if token.level:
+            continue
+        if token.type == "bullet_list_close":
+            saw_list_close = True
+        elif saw_list_close and token.type == "paragraph_open":
+            paragraphs.append(tokens[index + 1].content.strip())
+    if not paragraphs:
+        return ""
+    tree = parse_markdown("\n\n".join(paragraphs), title="", trust_mode="sanitized")
+    rewritten = rewrite(
+        tree,
+        "README.md",
+        _reject_image if save_image is None else save_image,
+        target_route="index.html",
+    )
+    return _unwrap_single_paragraph(rewritten.html)
 
 
 def published_macos_release(root: Path | None = None) -> PublishedMacOSRelease:
@@ -284,15 +427,21 @@ def quick_start(
     return QuickStart(
         dmg=f"{REPO}/releases/download/{tag}/{image}",
         macos=minimum[1],
+        version=version,
         command=commands[0].removesuffix(" ."),
     )
 
 
 def rewrite(
-    tree: DocumentTree, source: str, save_image: Callable[[str, bytes], str]
+    tree: DocumentTree,
+    source: str,
+    save_image: Callable[[str, bytes], str],
+    *,
+    target_route: str | None = None,
 ) -> DocumentTree:
     """Resolve links in the checkout, then express them relative to the published page."""
-    directory = posixpath.dirname(MANUALS.get(source, "index.html"))
+    route = MANUALS.get(source, "index.html") if target_route is None else target_route
+    directory = posixpath.dirname(route)
 
     def destination(match: re.Match[str]) -> str:
         prefix, value = match.groups()

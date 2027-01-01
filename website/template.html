@@ -4,20 +4,16 @@
     <div class="mb-card mb-start-cell mb-start-mac">
       <div class="mb-start-head">
         <h3 class="mb-start-title">Native app for macOS</h3>
-        <span class="mb-start-meta">macOS $macos+ · Apple silicon</span>
+        <span class="mb-start-meta">macOS $macos+ · Apple silicon · v$version</span>
       </div>
       <div class="mb-start-mac-row">
-        <a id="download" class="btn mb-cta" href="$dmg">Download for Mac</a>
+        <a id="download" class="btn mb-cta" href="$dmg">$download <span>Download for Mac</span></a>
       </div>
       <p class="mb-start-note">
-        First launch walks you through
-        <a href="docs/installation.html#the-macos-app">installing uv and the CLI</a>.
+        <button type="button" id="mac-install-trigger" class="mb-link-btn">Install &amp; update steps</button>
+        · <a href="docs/installation.html#the-macos-app">Installation Guide</a>
+        · <a href="$release_url" target="_blank" rel="noopener">Release notes &amp; checksums</a>
       </p>
-      <div class="mac-guide" hidden>
-        Drag <strong>Metabrowser.app</strong> to Applications, open it, and choose
-        <strong>Continue Setup</strong>. Copy the commands or
-        <a href="docs/macos.html#what-the-app-shows-without-a-usable-metab">ask your agent</a> to run them.
-      </div>
     </div>
     <div class="mb-card mb-start-cell mb-start-cli">
       <div class="mb-start-head">
@@ -34,7 +30,41 @@
       </p>
     </div>
   </div>
+  <dialog id="mac-install-dialog" class="mb-dialog mb-mac-dialog" aria-labelledby="mac-install-dialog-title">
+    <form method="dialog" class="mb-dialog-head">
+      <span id="mac-install-dialog-title" class="mb-dialog-title">Install or update Metabrowser for Mac</span>
+      <button type="submit" class="btn mb-dialog-close" autofocus aria-label="Close">$x <span>Close</span></button>
+    </form>
+    <div class="mb-dialog-body">
+      <p class="mb-dialog-lead">
+        Metabrowser <strong>v$version</strong> for Apple silicon (macOS $macos+).
+        If your download did not start, <a href="$dmg">download the disk image directly</a>.
+      </p>
+      <div class="mb-dialog-section">
+        <h3>First time</h3>
+        <p>
+          Drag <strong>Metabrowser.app</strong> to <strong>Applications</strong>, open it, and
+          follow the setup prompt to install <code>uv</code> and <code>metab</code> (both the app
+          and CLI discover each other automatically).
+        </p>
+      </div>
+      <div class="mb-dialog-section">
+        <h3>Updating an existing copy</h3>
+        <p>
+          Quit Metabrowser (<kbd class="kbd">⌘Q</kbd>) first, drag the new app to
+          <strong>Applications</strong> and choose <strong>Replace</strong>, then reopen.
+        </p>
+      </div>
+      <p class="mb-dialog-foot">
+        Need checksums or troubleshooting? See the
+        <a href="docs/installation.html#the-macos-app">Installation Guide</a> or
+        <a href="$release_url" target="_blank" rel="noopener">GitHub Release notes</a>.
+      </p>
+    </div>
+  </dialog>
 </section>
+
+$intro
 
 $story
 
@@ -49,13 +79,18 @@ $story
   <div class="mb-showcase-foot">
     <div class="caption" aria-live="polite">$caption</div>
     <div class="actions">
-      <button type="button" id="play" class="btn" hidden></button>
-      <a id="screenshot" href="$cover" target="_blank" rel="noopener">$image Screenshot</a>
-      <a id="tour" href="$tour">$tour_title</a>
+      <button type="button" id="play" class="btn mb-icon-btn-inline" data-state="paused" aria-pressed="false" aria-label="Play clip" hidden><span class="mb-play-icon" aria-hidden="true">$play</span><span class="mb-pause-icon" aria-hidden="true">$pause</span><span class="mb-btn-label">Play</span></button>
+      <a id="screenshot" class="mb-action-link" href="$cover" target="_blank" rel="noopener">$image <span>Screenshot</span></a>
     </div>
   </div>
-  <dialog aria-label="Full walkthrough">
-    <form method="dialog"><span>Metabrowser</span><button type="submit" class="btn" autofocus>Close</button></form>
+  <div class="mb-showcase-tour">
+    <a id="tour" class="btn mb-tour-btn" href="$tour">$film <span>$tour_title</span></a>
+  </div>
+  <dialog id="walkthrough-dialog" class="mb-dialog mb-walkthrough-dialog" aria-label="Full walkthrough">
+    <form method="dialog" class="mb-dialog-head">
+      <span class="mb-dialog-title">Metabrowser</span>
+      <button type="submit" class="btn mb-dialog-close" autofocus aria-label="Close">$x <span>Close</span></button>
+    </form>
     <video controls playsinline preload="none" aria-label="Metabrowser walkthrough"></video>
   </dialog>
 </section>

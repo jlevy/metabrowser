@@ -13,7 +13,13 @@ import yaml
 
 from metabrowser.kpress_adapter import render_kpress_view
 from website import build, fetch_media, film
-from website.manuals import MANUALS, REPO, published_macos_release, published_macos_version
+from website.manuals import (
+    MANUALS,
+    REPO,
+    published_macos_release,
+    published_macos_version,
+    readme_feature_cards,
+)
 
 
 class Page(HTMLParser):
@@ -692,3 +698,148 @@ def test_releases_manifest_follows_promoted_record_not_dev_swift_minimum(tmp_pat
         "download_url": f"{REPO}/releases/download/macos-v0.3.3/Metabrowser-0.3.3-arm64.dmg",
         "release_url": f"{REPO}/releases/tag/macos-v0.3.3",
     }
+
+
+class _AnchorNestingCheck(HTMLParser):
+    """Verify no anchor tag is ever nested inside another anchor tag."""
+
+    def __init__(self, html: str) -> None:
+        super().__init__()
+        self._depth = 0
+        self.nested = False
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a":
+            if self._depth > 0:
+                self.nested = True
+            self._depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a" and self._depth > 0:
+            self._depth -= 1
+
+
+def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path) -> None:
+    # website/index.md must not duplicate features YAML; README.md is the single source.
+    index_source = (build.SITE / "index.md").read_text(encoding="utf-8")
+    _, front, _ = index_source.split("---\n", 2)
+    settings = yaml.safe_load(front)
+    assert "features" not in settings
+
+    # Zero em dashes across README.md and website source files.
+    for path in (
+        build.ROOT / "README.md",
+        build.SITE / "index.md",
+        build.SITE / "template.html",
+        build.SITE / "site.css",
+        build.SITE / "site.js",
+        build.SITE / "clips.yml",
+    ):
+        assert "\u2014" not in path.read_text(encoding="utf-8"), path
+
+    output = tmp_path / "site"
+    build.build(output)
+    home_html = (output / "index.html").read_text(encoding="utf-8")
+    assert "\u2014" not in home_html
+
+    # Zero nested <a> tags anywhere on the homepage.
+    assert not _AnchorNestingCheck(home_html).nested
+
+    # Single-source orientation intro from README.md renders inside #overview.
+    intro_match = re.search(
+        r'<section class="mb-section mb-intro" id="overview"[^>]*>(.*?)</section>',
+        home_html,
+        flags=re.DOTALL,
+    )
+    assert intro_match is not None
+    intro_html = intro_match.group(1)
+    assert intro_html.count("<p>") == 2
+    for term in ("Recent", "Treemap", "Activity", "Code", "<code>metab</code>"):
+        assert term in intro_html
+
+    # Homepage section order: Try -> Overview -> Why a New Browser? -> Selected Features -> What It's Built For.
+    pos_start = home_html.index('id="get-started"')
+    pos_overview = home_html.index('id="overview"')
+    pos_why = home_html.index('id="why"')
+    pos_showcase = home_html.index('id="showcase-heading"')
+    pos_features = home_html.index('id="features"')
+    assert pos_start < pos_overview < pos_why < pos_showcase < pos_features
+
+    # What It's Built For renders 6 <div class="mb-card mb-feature-card"> tiles from README.md
+    # with rewritten docs/*.html links.
+    raw_readme = (build.ROOT / "README.md").read_text(encoding="utf-8")
+    expected_cards = readme_feature_cards(raw_readme)
+    assert len(expected_cards) == 6
+    features_match = re.search(
+        r'<section class="mb-section" id="features"[^>]*>(.*?)</section>',
+        home_html,
+        flags=re.DOTALL,
+    )
+    assert features_match is not None
+    features_html = features_match.group(1)
+    assert "What It’s Built For" in features_html
+    assert features_html.count('<div class="mb-card mb-feature-card">') == 6
+    assert '<a class="mb-card' not in features_html
+    for card in expected_cards:
+        assert card.title in features_html
+    for expected_href in (
+        'href="docs/guided-review.html"',
+        'href="docs/files.html#reading-files"',
+        'href="docs/keyboard.html"',
+        'href="docs/installation.html#the-agent-skill"',
+        'href="docs/working-with-agents.html"',
+        'href="docs/design.html#stay-fast-online-and-graceful-offline"',
+        'href="docs/plugin-quickstart.html"',
+    ):
+        assert expected_href in features_html
+
+    # Fixed-height Mac download card: no .mac-guide, v{version} in meta, <dialog id="mac-install-dialog">.
+    published = published_macos_version()
+    assert "mac-guide" not in home_html
+    assert f"Apple silicon · v{published}" in home_html
+    assert 'id="mac-install-trigger"' in home_html
+    mac_dialog_match = re.search(
+        r'<dialog id="mac-install-dialog"[^>]*>(.*?)</dialog>',
+        home_html,
+        flags=re.DOTALL,
+    )
+    assert mac_dialog_match is not None
+    mac_dialog_html = mac_dialog_match.group(1)
+    assert "First time" in mac_dialog_html
+    assert "Updating an existing copy" in mac_dialog_html
+    assert "⌘Q" in mac_dialog_html
+    assert re.search(r'<button[^>]*class="btn mb-dialog-close"[^>]*><svg ', mac_dialog_html)
+
+    # Walkthrough modal has a Lucide x Close button.
+    walkthrough_match = re.search(
+        r'<dialog id="walkthrough-dialog"[^>]*>(.*?)</dialog>',
+        home_html,
+        flags=re.DOTALL,
+    )
+    assert walkthrough_match is not None
+    assert re.search(
+        r'<button[^>]*class="btn mb-dialog-close"[^>]*><svg ', walkthrough_match.group(1)
+    )
+
+    # #tour renders outside .mb-showcase-foot in its own .mb-showcase-tour row.
+    foot_match = re.search(
+        r'<div class="mb-showcase-foot">(.*?)</div>\s*<div class="mb-showcase-tour">(.*?)</div>',
+        home_html,
+        flags=re.DOTALL,
+    )
+    assert foot_match is not None
+    foot_html, tour_row_html = foot_match.groups()
+    assert 'id="play"' in foot_html
+    assert 'id="screenshot"' in foot_html
+    assert 'id="tour"' not in foot_html
+    assert 'id="tour"' in tour_row_html
+
+    # Lucide SVGs render inside Download, Play/Pause, Screenshot, and Full walkthrough controls.
+    assert re.search(r'<a id="download"[^>]*><svg [^>]+>.*?<path d="M12 15V3"', home_html)
+    assert re.search(r'<span class="mb-play-icon"[^>]*><svg ', foot_html)
+    assert re.search(r'<span class="mb-pause-icon"[^>]*><svg ', foot_html)
+    assert re.search(r'<a id="screenshot"[^>]*><svg ', foot_html)
+    assert re.search(r'<a id="tour"[^>]*><svg ', tour_row_html)
+>>>>>>> a7796f2d1 (website: single-source README content, Mac install modal, showcase hierarchy, and Lucide icons (mb-y4mo))

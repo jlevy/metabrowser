@@ -194,18 +194,72 @@ try {
       const siteHeaders = document.querySelectorAll("header.mb-site-header").length;
       const kpressSiteHeaders = document.querySelectorAll(".kpress-site-header").length;
       const frame = document.querySelector(".mb-showcase-frame").getBoundingClientRect();
-      const foot = document.querySelector(".mb-showcase-foot").getBoundingClientRect();
+      const footEl = document.querySelector(".mb-showcase-foot");
+      const foot = footEl.getBoundingClientRect();
+      const tourEl = document.getElementById("tour");
+      const tourRect = tourEl.getBoundingClientRect();
       const wordmark = document.querySelector(".mb-site-header .wordmark").getBoundingClientRect();
       const nav = document.querySelector(".mb-site-header nav").getBoundingClientRect();
       const settings = document.getElementById("settings-btn").getBoundingClientRect();
+      const macCard = document.querySelector(".mb-start-mac");
+      const cliCard = document.querySelector(".mb-start-cli");
+      const macHeightBefore = macCard.getBoundingClientRect().height;
+      const cliHeightBefore = cliCard.getBoundingClientRect().height;
+      const downloadLink = document.getElementById("download");
+      const macDialog = document.getElementById("mac-install-dialog");
+      // Prevent external GitHub DMG download navigation during local browser checks while
+      // still exercising the real click handler on #download.
+      const preventNav = (e) => e.preventDefault();
+      downloadLink.addEventListener("click", preventNav);
+      downloadLink.click();
+      downloadLink.removeEventListener("click", preventNav);
+      const macHeightAfter = macCard.getBoundingClientRect().height;
+      const dialogOpenedOnDownload = Boolean(macDialog?.open);
+      macDialog.querySelector(".mb-dialog-close").click();
+      const dialogClosedOnButton = !macDialog.open;
+      document.getElementById("mac-install-trigger").click();
+      const dialogOpenedOnTrigger = Boolean(macDialog?.open);
+      macDialog.close();
+      const nestedAnchors = document.querySelectorAll("a a").length;
+      const featureCards = document.querySelectorAll("#features .mb-feature-card");
+      const introParagraphs = document.querySelectorAll("#overview .mb-intro-body > p").length;
+      const svgChecks = {
+        download: Boolean(document.querySelector("#download svg")),
+        play: Boolean(document.querySelector("#play .mb-play-icon svg")),
+        pause: Boolean(document.querySelector("#play .mb-pause-icon svg")),
+        screenshot: Boolean(document.querySelector("#screenshot svg")),
+        tour: Boolean(document.querySelector("#tour svg")),
+        macClose: Boolean(document.querySelector("#mac-install-dialog .mb-dialog-close svg")),
+        walkthroughClose: Boolean(
+          document.querySelector("#walkthrough-dialog .mb-dialog-close svg"),
+        ),
+      };
+      const clsEntries = performance.getEntriesByType("layout-shift") || [];
+      const cls = clsEntries
+        .filter((entry) => !entry.hadRecentInput)
+        .reduce((sum, entry) => sum + entry.value, 0);
       return {
         siteHeaders,
         kpressSiteHeaders,
         captionGap: foot.top - frame.bottom,
+        tourInFoot: footEl.contains(tourEl),
+        tourBelowFoot: tourRect.top >= foot.bottom - 1,
         wordmarkX: wordmark.x,
         navRight: nav.right,
         settingsRight: settings.right,
         viewportWidth: window.innerWidth,
+        macHeightBefore,
+        cliHeightBefore,
+        macHeightAfter,
+        dialogOpenedOnDownload,
+        dialogClosedOnButton,
+        dialogOpenedOnTrigger,
+        nestedAnchors,
+        featureCardCount: featureCards.length,
+        featureCardAllDivs: [...featureCards].every((el) => el.tagName === "DIV"),
+        introParagraphs,
+        svgChecks,
+        cls,
       };
     })()`);
     assert.equal(homeMetrics.siteHeaders, 1, `${theme} homepage must have one site header`);
@@ -221,6 +275,74 @@ try {
     assert.ok(
       homeMetrics.captionGap >= 10,
       `${theme} showcase caption must be separated from frame (gap=${homeMetrics.captionGap}px)`,
+    );
+    assert.equal(
+      homeMetrics.tourInFoot,
+      false,
+      `${theme} #tour must render outside .mb-showcase-foot`,
+    );
+    assert.equal(
+      homeMetrics.tourBelowFoot,
+      true,
+      `${theme} #tour must sit below .mb-showcase-foot`,
+    );
+    assert.equal(
+      homeMetrics.macHeightBefore,
+      homeMetrics.macHeightAfter,
+      `${theme} .mb-start-mac height must not change on Download click (${homeMetrics.macHeightBefore} -> ${homeMetrics.macHeightAfter})`,
+    );
+    assert.ok(
+      Math.abs(homeMetrics.macHeightBefore - homeMetrics.cliHeightBefore) < 0.5,
+      `${theme} .mb-start-mac and .mb-start-cli must stay equal height (${homeMetrics.macHeightBefore} vs ${homeMetrics.cliHeightBefore})`,
+    );
+    assert.equal(
+      homeMetrics.dialogOpenedOnDownload,
+      true,
+      `${theme} clicking Download for Mac must open #mac-install-dialog`,
+    );
+    assert.equal(
+      homeMetrics.dialogClosedOnButton,
+      true,
+      `${theme} clicking Close must close #mac-install-dialog`,
+    );
+    assert.equal(
+      homeMetrics.dialogOpenedOnTrigger,
+      true,
+      `${theme} clicking Install & update steps must open #mac-install-dialog`,
+    );
+    assert.equal(homeMetrics.nestedAnchors, 0, `${theme} homepage must have zero nested <a> tags`);
+    assert.equal(
+      homeMetrics.featureCardCount,
+      6,
+      `${theme} homepage must render 6 single-source What It's Built For cards`,
+    );
+    assert.equal(
+      homeMetrics.featureCardAllDivs,
+      true,
+      `${theme} What It's Built For cards must be <div> tiles, never <a>`,
+    );
+    assert.equal(
+      homeMetrics.introParagraphs,
+      2,
+      `${theme} homepage must render 2 single-source README intro paragraphs`,
+    );
+    assert.deepEqual(
+      homeMetrics.svgChecks,
+      {
+        download: true,
+        play: true,
+        pause: true,
+        screenshot: true,
+        tour: true,
+        macClose: true,
+        walkthroughClose: true,
+      },
+      `${theme} every showcase and modal control must render its Lucide SVG icon`,
+    );
+    assert.equal(
+      homeMetrics.cls,
+      0,
+      `${theme} homepage must have CLS = 0 (got ${homeMetrics.cls})`,
     );
     await assertLinkCardHoverNoUnderline(theme);
     await evaluate(`document.querySelector('${docs}').click()`);
