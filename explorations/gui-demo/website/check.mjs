@@ -190,22 +190,149 @@ try {
         [".mb-site-header .tab-btn.active", "Public Sans"],
       ],
     );
-    const homeMetrics = await evaluate(`(() => {
+    const homeMetrics = await evaluate(`(async () => {
+      let loadCls = 0;
+      const loadObserver = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          if (!entry.hadRecentInput) {
+            loadCls += entry.value;
+          }
+        }
+      });
+      loadObserver.observe({ type: "layout-shift", buffered: true });
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      for (const entry of loadObserver.takeRecords()) {
+        if (!entry.hadRecentInput) {
+          loadCls += entry.value;
+        }
+      }
+      loadObserver.disconnect();
+
+      let interactionCls = 0;
+      const interactionObserver = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          if (!entry.hadRecentInput) {
+            interactionCls += entry.value;
+          }
+        }
+      });
+      interactionObserver.observe({ type: "layout-shift" });
+
       const siteHeaders = document.querySelectorAll("header.mb-site-header").length;
       const kpressSiteHeaders = document.querySelectorAll(".kpress-site-header").length;
       const frame = document.querySelector(".mb-showcase-frame").getBoundingClientRect();
-      const foot = document.querySelector(".mb-showcase-foot").getBoundingClientRect();
+      const footEl = document.querySelector(".mb-showcase-foot");
+      const foot = footEl.getBoundingClientRect();
+      const tourEl = document.getElementById("tour");
+      const tourRect = tourEl.getBoundingClientRect();
       const wordmark = document.querySelector(".mb-site-header .wordmark").getBoundingClientRect();
       const nav = document.querySelector(".mb-site-header nav").getBoundingClientRect();
       const settings = document.getElementById("settings-btn").getBoundingClientRect();
+      const macCard = document.querySelector(".mb-start-mac");
+      const cliCard = document.querySelector(".mb-start-cli");
+      const macHeightBefore = macCard.getBoundingClientRect().height;
+      const cliHeightBefore = cliCard.getBoundingClientRect().height;
+      const downloadLink = document.getElementById("download");
+      const walkthroughDialog = document.getElementById("walkthrough-dialog");
+      const hasMacDialog = Boolean(document.getElementById("mac-install-dialog"));
+      // Prevent external GitHub DMG download navigation during local browser checks while
+      // confirming clicking #download causes zero card height change or layout shift.
+      const preventNav = (e) => e.preventDefault();
+      downloadLink.addEventListener("click", preventNav);
+      downloadLink.click();
+      downloadLink.removeEventListener("click", preventNav);
+      const macHeightAfter = macCard.getBoundingClientRect().height;
+
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      for (const entry of interactionObserver.takeRecords()) {
+        if (!entry.hadRecentInput) {
+          interactionCls += entry.value;
+        }
+      }
+      interactionObserver.disconnect();
+
+      // Measure computed display on #play when visible and on #walkthrough-dialog Close button.
+      const playBtn = document.getElementById("play");
+      const wasPlayHidden = playBtn.hidden;
+      playBtn.hidden = false;
+      const playDisplay = getComputedStyle(playBtn).display;
+      playBtn.hidden = wasPlayHidden;
+      const walkthroughCloseDisplay = getComputedStyle(
+        walkthroughDialog.querySelector(".mb-dialog-close"),
+      ).display;
+
+      const nestedAnchors = document.querySelectorAll("a a").length;
+      const featureCards = document.querySelectorAll("#features .mb-feature-card");
+      const introParagraphs = document.querySelectorAll("#overview .mb-intro-body > p").length;
+      const svgChecks = {
+        download: Boolean(document.querySelector("#download svg")),
+        play: Boolean(document.querySelector("#play .mb-play-icon svg")),
+        pause: Boolean(document.querySelector("#play .mb-pause-icon svg")),
+        screenshot: Boolean(document.querySelector("#screenshot svg")),
+        tour: Boolean(document.querySelector("#tour svg")),
+        walkthroughClose: Boolean(
+          document.querySelector("#walkthrough-dialog .mb-dialog-close svg"),
+        ),
+      };
+      const dirArrows = {
+        right: document.querySelectorAll('.mb-dir-arrow[data-dir="right"]').length,
+        down: document.querySelectorAll('.mb-dir-arrow[data-dir="down"]').length,
+        external: document.querySelectorAll('.mb-dir-arrow[data-dir="external"]').length,
+        navGitHub: Boolean(
+          document.querySelector(
+            '.mb-site-header nav a[href*="github.com"] .mb-dir-arrow[data-dir="external"]',
+          ),
+        ),
+        excludedClean:
+          document.querySelectorAll(
+            ".wordmark .mb-dir-arrow, .tabs .mb-dir-arrow, #download .mb-dir-arrow, #still .mb-dir-arrow, #screenshot .mb-dir-arrow, #tour .mb-dir-arrow, #settings-menu .mb-dir-arrow",
+          ).length === 0,
+        manualCardsInTitle:
+          document.querySelectorAll("#manuals .mb-link-card .mb-card-title .mb-dir-arrow").length ===
+            document.querySelectorAll("#manuals .mb-link-card").length &&
+          document.querySelectorAll("#manuals .mb-link-card .mb-card-body .mb-dir-arrow").length ===
+            0,
+      };
+      const orphanedArrowsDesktop = [...document.querySelectorAll(".mb-dir-arrow")].filter(
+        (arrow) => {
+          const tail = arrow.closest(".mb-link-tail");
+          if (!tail) return true;
+          const ar = arrow.getBoundingClientRect();
+          const tr = tail.getBoundingClientRect();
+          if (ar.width === 0 || ar.height === 0) return true;
+          return ar.left <= tr.left || tr.height > ar.height * 2.4;
+        },
+      ).length;
+
       return {
         siteHeaders,
         kpressSiteHeaders,
         captionGap: foot.top - frame.bottom,
+        tourInFoot: footEl.contains(tourEl),
+        tourBelowFoot: tourRect.top >= foot.bottom - 1,
         wordmarkX: wordmark.x,
         navRight: nav.right,
         settingsRight: settings.right,
         viewportWidth: window.innerWidth,
+        macHeightBefore,
+        cliHeightBefore,
+        macHeightAfter,
+        hasMacDialog,
+        playDisplay,
+        walkthroughCloseDisplay,
+        nestedAnchors,
+        featureCardCount: featureCards.length,
+        featureCardAllDivs: [...featureCards].every((el) => el.tagName === "DIV"),
+        introParagraphs,
+        svgChecks,
+        dirArrows,
+        orphanedArrowsDesktop,
+        loadCls,
+        interactionCls,
       };
     })()`);
     assert.equal(homeMetrics.siteHeaders, 1, `${theme} homepage must have one site header`);
@@ -221,6 +348,111 @@ try {
     assert.ok(
       homeMetrics.captionGap >= 10,
       `${theme} showcase caption must be separated from frame (gap=${homeMetrics.captionGap}px)`,
+    );
+    assert.equal(
+      homeMetrics.tourInFoot,
+      false,
+      `${theme} #tour must render outside .mb-showcase-foot`,
+    );
+    assert.equal(
+      homeMetrics.tourBelowFoot,
+      true,
+      `${theme} #tour must sit below .mb-showcase-foot`,
+    );
+    assert.equal(
+      homeMetrics.macHeightBefore,
+      homeMetrics.macHeightAfter,
+      `${theme} .mb-start-mac height must not change on Download click (${homeMetrics.macHeightBefore} -> ${homeMetrics.macHeightAfter})`,
+    );
+    assert.ok(
+      Math.abs(homeMetrics.macHeightBefore - homeMetrics.cliHeightBefore) < 0.5,
+      `${theme} .mb-start-mac and .mb-start-cli must stay equal height (${homeMetrics.macHeightBefore} vs ${homeMetrics.cliHeightBefore})`,
+    );
+    assert.equal(
+      homeMetrics.hasMacDialog,
+      false,
+      `${theme} homepage must not render a mac-install-dialog popover`,
+    );
+    assert.ok(
+      ["flex", "inline-flex"].includes(homeMetrics.playDisplay),
+      `${theme} #play must render as flex/inline-flex (got ${homeMetrics.playDisplay})`,
+    );
+    assert.ok(
+      ["flex", "inline-flex"].includes(homeMetrics.walkthroughCloseDisplay),
+      `${theme} #walkthrough-dialog Close button must render as flex/inline-flex (got ${homeMetrics.walkthroughCloseDisplay})`,
+    );
+    assert.equal(homeMetrics.nestedAnchors, 0, `${theme} homepage must have zero nested <a> tags`);
+    assert.equal(
+      homeMetrics.featureCardCount,
+      6,
+      `${theme} homepage must render 6 single-source What It's Built For cards`,
+    );
+    assert.equal(
+      homeMetrics.featureCardAllDivs,
+      true,
+      `${theme} What It's Built For cards must be <div> tiles, never <a>`,
+    );
+    assert.equal(
+      homeMetrics.introParagraphs,
+      2,
+      `${theme} homepage must render 2 single-source README intro paragraphs`,
+    );
+    assert.deepEqual(
+      homeMetrics.svgChecks,
+      {
+        download: true,
+        play: true,
+        pause: true,
+        screenshot: true,
+        tour: true,
+        walkthroughClose: true,
+      },
+      `${theme} every showcase and modal control must render its Lucide SVG icon`,
+    );
+    assert.ok(
+      homeMetrics.dirArrows.right > 0 &&
+        homeMetrics.dirArrows.down > 0 &&
+        homeMetrics.dirArrows.external > 0 &&
+        homeMetrics.dirArrows.navGitHub &&
+        homeMetrics.dirArrows.excludedClean &&
+        homeMetrics.dirArrows.manualCardsInTitle,
+      `${theme} directional link arrows mismatch: ${JSON.stringify(homeMetrics.dirArrows)}`,
+    );
+    assert.equal(
+      homeMetrics.orphanedArrowsDesktop,
+      0,
+      `${theme} homepage must have zero orphaned directional arrows on desktop`,
+    );
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: 375,
+      height: 812,
+      deviceScaleFactor: 1,
+      mobile: true,
+    });
+    const orphanedArrowsPhone = await evaluate(`(() => {
+      return [...document.querySelectorAll(".mb-dir-arrow")].filter((arrow) => {
+        const tail = arrow.closest(".mb-link-tail");
+        if (!tail) return true;
+        const ar = arrow.getBoundingClientRect();
+        const tr = tail.getBoundingClientRect();
+        if (ar.width === 0 || ar.height === 0) return true;
+        return ar.left <= tr.left || tr.height > ar.height * 2.4;
+      }).length;
+    })()`);
+    await send("Emulation.clearDeviceMetricsOverride");
+    assert.equal(
+      orphanedArrowsPhone,
+      0,
+      `${theme} homepage must have zero orphaned directional arrows at 375px phone width`,
+    );
+    assert.ok(
+      homeMetrics.loadCls < 0.001,
+      `${theme} homepage load CLS must stay near zero (got ${homeMetrics.loadCls})`,
+    );
+    assert.equal(
+      homeMetrics.interactionCls,
+      0,
+      `${theme} homepage interaction CLS must be 0 (got ${homeMetrics.interactionCls})`,
     );
     await assertLinkCardHoverNoUnderline(theme);
     await evaluate(`document.querySelector('${docs}').click()`);

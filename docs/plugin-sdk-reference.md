@@ -1595,10 +1595,9 @@ the policy.
 
 #### Moving from SDK 0.9 to 0.10
 
-CLI 0.19.0 provides SDK 0.9. The 0.20.0 development builds require SDK 0.10. The host
-checks the manifest before loading the plugin, even when the plugin never calls the
-changed method. A 0.9 manifest fails on a 0.10 host, and a 0.10 manifest fails on a 0.9
-host.
+CLI 0.19.0 provides SDK 0.9. CLI 0.20.0 and later require SDK 0.10. The host checks the
+manifest before loading the plugin, even when the plugin never calls the changed method.
+A 0.9 manifest fails on a 0.10 host, and a 0.10 manifest fails on a 0.9 host.
 
 1. Keep a working 0.19.0 environment for users who still need the old plugin.
    In a separate environment, check the new host with `metab --version` and

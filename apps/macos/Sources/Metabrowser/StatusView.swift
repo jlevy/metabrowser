@@ -67,12 +67,12 @@ struct StatusView: View {
                 .padding(32)
             case .waitingForRuntime:
                 VStack(spacing: 12) {
-                    Text("Metabrowser opens \(folderName) once it has a metab it can run.")
+                    Text("Metabrowser needs the metab CLI before it can open \(folderName).")
                         .font(SettingsTypography.heading)
                     Button("Open CLI Setup…", action: showSettings)
                     ExternalLink(
-                        "Installation and troubleshooting on GitHub",
-                        destination: ProjectLinks.macosSetupGuide,
+                        "Installation and troubleshooting guide",
+                        destination: ProjectLinks.installationGuide,
                         font: SettingsTypography.bodyNSFont)
                 }
                 .padding(32)

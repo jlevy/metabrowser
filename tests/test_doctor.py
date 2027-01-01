@@ -158,10 +158,10 @@ def test_a_checkouts_project_is_named_on_its_own_line(pyproject: str, declares: 
 @pytest.mark.parametrize(
     ("method", "command"),
     [
-        ("uv_tool", "uv tool install --upgrade 'metabrowser>=0.13.0'"),
-        ("pipx", "pipx install --force 'metabrowser>=0.13.0'"),
+        ("uv_tool", "uv tool install metabrowser@latest"),
+        ("pipx", "pipx upgrade metabrowser"),
         ("checkout", "git pull && make install"),
-        ("environment", "uv tool install --upgrade 'metabrowser>=0.13.0'"),
+        ("environment", "uv tool install metabrowser@latest"),
     ],
 )
 def test_each_install_method_has_its_own_upgrade(method: str, command: str, tmp_path: Path) -> None:
@@ -195,7 +195,7 @@ def test_a_metab_older_than_the_apps_minimum_is_a_warning_with_its_upgrade(
     )
     assert ("app", f"{app} runs metab 0.13.0 or later") in check.details
     assert check.remedy == Remedy(
-        "Upgrade the uv tool install:", command="uv tool install --upgrade 'metabrowser>=0.13.0'"
+        "Update the uv tool install:", command="uv tool install metabrowser@latest"
     )
     assert check.problem is None, "a warning never changes the doctor's exit status"
 
@@ -944,8 +944,11 @@ def test_an_accelerated_uv_install_gets_one_upgrade_path_that_preserves_its_opti
     assert check.state == "warning"
     assert dict(check.details)["SoftSchema YAML parser"] == "c-first"
     assert check.remedy is not None
-    assert check.remedy.command is None
-    assert check.remedy.url is not None and check.remedy.url.endswith("#install-metab")
+    assert (
+        check.remedy.command
+        == "uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'"
+    )
+    assert check.remedy.url is None
 
 
 @pytest.mark.parametrize(
@@ -993,7 +996,7 @@ def test_a_valid_app_minimum_still_repairs_an_unparseable_running_version(
     )
     assert check.state == "warning"
     assert check.remedy is not None
-    assert check.remedy.command == "uv tool install --upgrade 'metabrowser>=0.13.0'"
+    assert check.remedy.command == "uv tool install metabrowser@latest"
 
 
 def test_a_handoff_problem_does_not_claim_that_a_local_folder_cannot_be_served(
@@ -1139,7 +1142,7 @@ def test_mutually_outdated_metab_and_app_preserves_metab_upgrade_and_notes_app_c
     assert check.state == "warning"
     assert check.summary.startswith("metab 0.18.0 is older than 0.19.0")
     assert check.remedy == Remedy(
-        "Upgrade the uv tool install:", command="uv tool install --upgrade 'metabrowser>=0.19.0'"
+        "Update the uv tool install:", command="uv tool install metabrowser@latest"
     )
     details = dict(check.details)
     assert (

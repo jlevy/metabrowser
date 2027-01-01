@@ -100,6 +100,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// About panel crashes on the next run-loop turn).
     private weak var aboutPanel: NSWindow?
     private let checkSetupModel = CheckSetupModel()
+    private let updatesModel = UpdatesModel()
+    private let welcomeStore = WelcomeStore()
+    private var hasStartedStartupUpdateCheck = false
+    private var suppressNextUpdatesAutoCheck = false
     private var signalSources: [any DispatchSourceSignal] = []
     private var showPanelAfterDiscovery = false
     private var showPanelAfterRestore = false
@@ -174,6 +178,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let setup = selection.setup {
             AppLog.app.info("using saved runtime \(setup.runtime.executable, privacy: .public)")
             openPendingFolders()
+        }
+        // Only run the startup update check once the saved runtime is verified launchable;
+        // an outdated or modified saved binary waits for `beginRecheck()` / `adopted(_:)`.
+        if let launchable = selection.launchableSetup {
+            beginStartupUpdateCheckIfNeeded(setup: launchable)
         }
         startWatching()
         startReachability()
@@ -283,14 +292,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let warmup = fontWarmupTask
         warmup?.cancel()
         fontWarmupTask = nil
+        let activeUpdate = updatesModel.cancelAndDrainTask()
         folderWindows.cancelRestore()
         folderWindows.saveForQuit()
-        guard warmup != nil || !sessions.isEmpty else { return .terminateNow }
+        guard warmup != nil || activeUpdate != nil || !sessions.isEmpty else { return .terminateNow }
         AppLog.app.info(
             "quitting: stopping \(self.sessions.openServers.count) server(s), \(self.sessions.stoppingCount) already stopping"
         )
         Task {
             await warmup?.value
+            await activeUpdate?.value
             await sessions.stopAll()
             AppLog.app.info("all servers stopped")
             NSApp.reply(toApplicationShouldTerminate: true)
@@ -1134,6 +1145,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func beginDiscovery() {
         guard !selection.isSearching else { return }
         runtimeModel.notice = nil
+        runtimeModel.noticeIsWarning = false
+        runtimeModel.differingOpenFoldersCount = 0
         operations.beginDiscovery()
     }
 
@@ -1162,19 +1175,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 showPanelAfterDiscovery = false
             case .choice(let path):
-                var notice =
-                    "Folders already open keep their server until you restart it with File > Restart Server or Retry."
+                updateDifferingOpenFoldersCount()
+                let versionLabel = RuntimeUpgrade.releaseVersion(found.runtime)
+                var notice = runtimeModel.differingOpenFoldersCount > 0
+                    ? "Selected metab \(versionLabel). Already-open folders keep their previous version until restarted."
+                    : "Selected metab \(versionLabel)."
+                var isWarning = false
                 // A chosen file runs as chosen; the check discovery would make is shown, not applied.
                 if let reason = ExecutableTrust.refusal(path) {
                     notice += " Metabrowser runs \(path) because you chose it, although \(reason)."
+                    isWarning = true
                 }
                 runtimeModel.notice = notice
+                runtimeModel.noticeIsWarning = isWarning
             case .recheck:
                 break
             }
         case (.search(let report), .notFound):
             // Folders already open keep their servers; new ones wait for a runtime.
             AppLog.app.error("no usable metab in \(report.tried.count) places")
+            updatesModel.invalidate()
             lastLoginPath = report.loginPath
             failEnteredRuntimeWait()
             await prepareGuide()
@@ -1183,7 +1203,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let prompt = StartupSetupPrompt(tried: report.tried, home: DiscoveryEnvironment.live(saved: nil).home)
             let action = startupPromptPolicy.discoveryNotFound(
                 prompt, isSettingsVisible: settingsWindow?.isWindowVisible == true)
+            welcomeStore.markWelcomed(appIdentity.version)
             handleStartupPromptAction(action)
+            beginStartupManifestOnlyCheckIfNeeded(tried: report.tried)
         case (.recheck(let path, let result), .notFound):
             AppLog.app.error(
                 "\(path, privacy: .public) is no longer usable (\(CLISetupView.describe(result), privacy: .public)); searching again"
@@ -1192,9 +1214,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             runtimeModel.notice = MetabRequirement.flagShortfall(version).map {
                 "\(path) is metab \(version), \($0), which Metabrowser needs."
             } ?? "\(path) is metab \(version), and Metabrowser needs \(MetabRequirement.minimum) or later."
+            runtimeModel.noticeIsWarning = true
+            runtimeModel.differingOpenFoldersCount = 0
             if !selection.needsRecheck && !selection.needsSearch { failEnteredRuntimeWait() }
         case (.choice(let path), .rejected(let rejected)):
             runtimeModel.notice = "\(path) is not a working metab: \(CLISetupView.describe(rejected))."
+            runtimeModel.noticeIsWarning = true
+            runtimeModel.differingOpenFoldersCount = 0
             if !selection.needsRecheck && !selection.needsSearch { failEnteredRuntimeWait() }
         case (.search, _):
             AppLog.app.info("a search finished after a newer choice; its result is dropped")
@@ -1216,6 +1242,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         warmFontsIfNeeded()
         runtimeModel.guide = nil
         handleStartupPromptAction(startupPromptPolicy.runtimeAdopted())
+        updatesModel.invalidate(setup: found)
+        if !hasStartedStartupUpdateCheck {
+            beginStartupUpdateCheckIfNeeded(setup: found)
+        } else {
+            runUpdatesCheck(refresh: false)
+        }
         if restoreAfterDiscovery {
             restoreAfterDiscovery = false
             restoreLastSession()
@@ -1223,6 +1255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openReleased(waiting)
         let held = folderSessions.filter(\.isWaitingForRuntime)
         offerRestart(for: found.runtime)
+        updateDifferingOpenFoldersCount()
         // A paused restore carries on in its own order, each root admitted again in its
         // turn; the folders the user opened or restarted meanwhile start one at a time.
         folderWindows.runtimeAccepted()
@@ -1265,6 +1298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The Settings window shows what `selection` holds, and the watch follows it.
     private func presentRuntime() {
         checkSetupModel.withholdUnless(selection.launchableSetup, app: appIdentity)
+        updatesModel.withholdUnless(selection.launchableSetup)
         runtimeModel.setup = selection.setup
         runtimeModel.isSearching = selection.isSearching
         runtimeModel.isChoosing = selection.isChoosing
@@ -1306,26 +1340,133 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 self.handleStartupPromptAction(self.startupPromptPolicy.userContinued())
             }
+            controller.onAction = { [weak self] target in
+                guard let self else { return }
+                switch target {
+                case .openCLISetup:
+                    self.handleStartupPromptAction(self.startupPromptPolicy.userContinued())
+                case .openWebsite(let url):
+                    NSWorkspace.shared.open(url)
+                    self.handleStartupPromptAction(self.startupPromptPolicy.userDismissed())
+                case .dismiss:
+                    self.handleStartupPromptAction(self.startupPromptPolicy.userDismissed())
+                }
+            }
             controller.onDismiss = { [weak self] in
                 guard let self else { return }
                 self.handleStartupPromptAction(self.startupPromptPolicy.userDismissed())
             }
             cliSetupPromptWindow = controller
         }
+        if prompt.situation == .welcome {
+            welcomeStore.markWelcomed(appIdentity.version)
+        }
         cliSetupPromptWindow?.show(prompt)
+    }
+
+    /// Runs a non-blocking background `metab updates --json` check once at launch (respecting
+    /// cache TTL and `METABROWSER_OFFLINE=1`), driving the unified Welcome / Update prompt.
+    private func beginStartupUpdateCheckIfNeeded(setup: RuntimeSetup) {
+        guard !hasStartedStartupUpdateCheck, !isQuitting else { return }
+        hasStartedStartupUpdateCheck = true
+        let isFirstLaunch = welcomeStore.isFirstLaunchOfVersion(appIdentity.version)
+        updatesModel.check(
+            app: appIdentity,
+            eligible: { [weak self] in self?.operations.launchableSetup() },
+            discovered: { [weak self] in self?.currentDiscoveredCLI() ?? .missing },
+            refresh: false,
+            inherited: ProcessInfo.processInfo.environment,
+            onComplete: { [weak self] report in
+                guard let self, !self.isQuitting, let report else { return }
+                if let prompt = StartupSetupPrompt.welcome(
+                    appVersion: appIdentity.version,
+                    report: report,
+                    isFirstLaunchOfVersion: isFirstLaunch
+                ) {
+                    let action = self.startupPromptPolicy.welcomeReady(
+                        prompt, isSettingsVisible: self.settingsWindow?.isWindowVisible == true)
+                    self.handleStartupPromptAction(action)
+                } else if isFirstLaunch {
+                    self.welcomeStore.markWelcomed(appIdentity.version)
+                }
+            })
+    }
+
+    /// Runs a non-blocking manifest-only check (`releases.json`) at startup when discovery
+    /// found no runnable CLI, without delaying local CLI setup or executing any rejected CLI.
+    private func beginStartupManifestOnlyCheckIfNeeded(tried: [CandidateOutcome]) {
+        guard !hasStartedStartupUpdateCheck, !isQuitting, selection.launchableSetup == nil else {
+            return
+        }
+        hasStartedStartupUpdateCheck = true
+        let discovered = DiscoveredCLI.classify(setup: nil, tried: tried)
+        updatesModel.check(
+            app: appIdentity,
+            eligible: { [weak self] in self?.operations.launchableSetup() },
+            discovered: { [weak self] in
+                guard let self else { return discovered }
+                return DiscoveredCLI.classify(setup: self.selection.launchableSetup, tried: self.selection.tried)
+            },
+            refresh: false,
+            inherited: ProcessInfo.processInfo.environment,
+            onComplete: { [weak self] report in
+                guard let self, !self.isQuitting, let report,
+                    self.selection.launchableSetup == nil
+                else { return }
+                if self.startupPromptPolicy.isPromptVisible,
+                    let current = self.cliSetupPromptWindow?.currentPrompt,
+                    let enriched = current.withAppUpdate(report)
+                {
+                    self.cliSetupPromptWindow?.show(enriched)
+                } else {
+                    self.startupPromptPolicy.updateDeferredPrompt { $0.withAppUpdate(report) }
+                }
+            })
+    }
+
+    private func currentDiscoveredCLI() -> DiscoveredCLI {
+        DiscoveredCLI.classify(setup: operations.launchableSetup(), tried: selection.tried)
+    }
+
+    private func updateDifferingOpenFoldersCount() {
+        let current = operations.launchableSetup()?.runtime ?? selection.setup?.runtime
+        let folders = folderSessions.filter { !$0.isWaitingForRuntime }
+        runtimeModel.differingOpenFoldersCount = RuntimeUpgrade.differing(
+            folders.map(\.startedRuntime), current: current).count
+    }
+
+    private func restartDifferingOpenFolders() {
+        guard let latest = operations.launchableSetup()?.runtime else { return }
+        let folders = folderSessions
+        let differing = RuntimeUpgrade.differing(folders.map(\.startedRuntime), current: latest)
+        differing.forEach { folders[$0].retry() }
+        runtimeModel.differingOpenFoldersCount = 0
+        if !runtimeModel.noticeIsWarning {
+            runtimeModel.notice = nil
+        } else if let notice = runtimeModel.notice {
+            runtimeModel.notice = notice.replacingOccurrences(
+                of: " Already-open folders keep their previous version until restarted.",
+                with: "")
+        }
     }
 
     private func showSettings(tab: SettingsTab?) {
         handleStartupPromptAction(startupPromptPolicy.settingsWillOpen())
+        updateDifferingOpenFoldersCount()
         if settingsWindow == nil {
             let window = SettingsWindowController(
                 runtime: runtimeModel,
                 runtimeActions: RuntimeActions(
                     refresh: { [weak self] in self?.beginDiscovery() },
-                    choose: { [weak self] in self?.chooseRuntime() }),
+                    choose: { [weak self] in self?.chooseRuntime() },
+                    restartOpenFolders: { [weak self] in self?.restartDifferingOpenFolders() }),
                 plugins: pluginList,
                 checkSetup: checkSetupModel,
                 checkSetupActions: CheckSetupActions(refresh: { [weak self] in self?.runCheckSetup() }),
+                updates: updatesModel,
+                updatesActions: UpdatesActions(
+                    checkAgain: { [weak self] in self?.runUpdatesCheck(refresh: true) },
+                    openWebsite: { NSWorkspace.shared.open($0) }),
                 folders: SettingsFolders(
                     cacheDirectory: appIdentity.cacheDirectory(),
                     logsDirectory: appIdentity.logsDirectory(),
@@ -1336,10 +1477,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Check Setup runs each time its pane comes on screen, unless a run is under way.
             window.onShow = { [weak self] shown in
                 if shown == .checkSetup { self?.runCheckSetup() }
+                if shown == .updates, self?.suppressNextUpdatesAutoCheck == false,
+                    self?.updatesModel.report == nil
+                {
+                    self?.runUpdatesCheck(refresh: false)
+                }
             }
             settingsWindow = window
         }
         settingsWindow?.show(tab)
+    }
+
+    /// Metabrowser > Check for Updates…: opens Settings directly to the Updates tab and
+    /// triggers a fresh check (`metab updates --json --refresh`).
+    @objc func checkForUpdates(_ sender: Any?) {
+        suppressNextUpdatesAutoCheck = true
+        showSettings(tab: .updates)
+        suppressNextUpdatesAutoCheck = false
+        runUpdatesCheck(refresh: true)
+    }
+
+    private func runUpdatesCheck(refresh: Bool) {
+        updatesModel.check(
+            app: appIdentity,
+            eligible: { [weak self] in self?.operations.launchableSetup() },
+            discovered: { [weak self] in self?.currentDiscoveredCLI() ?? .missing },
+            refresh: refresh,
+            inherited: ProcessInfo.processInfo.environment)
     }
 
     private func chooseRuntime() {
@@ -1362,6 +1526,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// (`RuntimeOperations.choose`).
     private func adoptChosen(_ path: String) async {
         runtimeModel.notice = nil
+        runtimeModel.noticeIsWarning = false
+        runtimeModel.differingOpenFoldersCount = 0
         await operations.choose(path)
     }
 
@@ -1495,8 +1661,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.messageText = prompt.title
         alert.informativeText = prompt.message
-        alert.addButton(withTitle: "Restart Servers")
-        alert.addButton(withTitle: "Not Now")
+        alert.addButton(withTitle: prompt.primaryButton)
+        alert.addButton(withTitle: prompt.secondaryButton)
         window.makeKeyAndOrderFront(nil)
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self else { return }

@@ -417,12 +417,16 @@ individual checks. The result and each row also name the state in words.
 | Icon | Source | Meaning | Defined in | Ink | Size |
 | --- | --- | --- | --- | --- | --- |
 | `exclamationmark.triangle.fill` | SF Symbol | A runtime selection notice in Settings > CLI Setup beside primary-ink prose | `apps/macos/Sources/Metabrowser/CLISetupPane.swift` | SwiftUI’s `.orange` | The pane’s body font |
+| `info.circle` | SF Symbol | A neutral runtime selection or restart notice in Settings > CLI Setup | `apps/macos/Sources/Metabrowser/CLISetupPane.swift` | SwiftUI’s `.secondary` | The pane’s body font |
 | `exclamationmark.triangle.fill` | SF Symbol | Plugin discovery problems heading in Settings > Plugins beside primary-ink prose | `apps/macos/Sources/Metabrowser/PluginsPane.swift` | SwiftUI’s `.orange` | The pane’s body font |
 | `checkmark.circle.fill` | SF Symbol | A successful check or a report with no problems | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.green` | The check row’s font or the verdict’s `.headline` |
 | `exclamationmark.triangle.fill` | SF Symbol | A warning about a setup capability | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.orange` | The check row’s font |
 | `xmark.octagon.fill` | SF Symbol | A reported setup problem or unreadable report | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.red` | The check row’s font or the verdict’s `.headline` |
 | `questionmark.circle` | SF Symbol | A check’s state is unfamiliar to this app | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.secondary` | The check row’s font |
 | `info.circle` | SF Symbol | No usable CLI is selected to run Doctor | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s label ink | The label’s font |
+| `arrow.down.circle.fill` | SF Symbol | An available Metabrowser app update card in Settings > Updates | `apps/macos/Sources/Metabrowser/UpdatesPane.swift` | SwiftUI’s `.orange` | The card heading’s font |
+| `checkmark.circle.fill` | SF Symbol | Metabrowser and metab are up to date in Settings > Updates | `apps/macos/Sources/Metabrowser/UpdatesPane.swift` | SwiftUI’s `.green` | The status heading’s font |
+| `info.circle` | SF Symbol | Offline, partial, or informational notice in Settings > Updates | `apps/macos/Sources/Metabrowser/UpdatesPane.swift` | SwiftUI’s `.secondary` | The pane’s body font |
 
 <!-- END GENERATED ICON TABLE: status-check-setup -->
 
@@ -438,6 +442,7 @@ The title carries the meaning; the symbol only marks the tab.
 | `folder` | SF Symbol | Settings > Folders | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
 | `puzzlepiece.extension` | SF Symbol | Settings > Plugins | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
 | `stethoscope` | SF Symbol | Settings > Check Setup: the setup report | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
+| `arrow.triangle.2.circlepath` | SF Symbol | Settings > Updates: app and CLI version checks | `apps/macos/Sources/Metabrowser/SettingsWindow.swift` | AppKit’s toolbar ink for a template image | AppKit’s preference-style toolbar item |
 
 <!-- END GENERATED ICON TABLE: status-settings-tabs -->
 

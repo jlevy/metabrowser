@@ -62,9 +62,14 @@ asked for.
 ### Versions
 
 `VERSION` holds the version, `MAJOR.MINOR.PATCH`, and nothing overrides it; a release is
-tagged `macos-v<VERSION>`. `CFBundleVersion` is the commit count of `HEAD`, so a shallow
-clone is refused unless `BUILD` is set.
-The app versions separately from the Python package, which it runs but does not contain.
+tagged `macos-v<VERSION>`. `PUBLISHED_RELEASE.json` holds the latest *published*
+notarized release (`version` and its `minimum_cli`) that `metabrowser.dev` links to and
+emits in `releases.json` (distinct from `VERSION` and development `MetabVersion.swift`
+so a prep PR never creates a broken download link or mismatched CLI floor before
+publication; see [Publishing](../../docs/dev-publishing.md#app-release-checklist)).
+`CFBundleVersion` is the commit count of `HEAD`, so a shallow clone is refused unless
+`BUILD` is set. The app versions separately from the Python package, which it runs but
+does not contain.
 
 ### Variants
 
