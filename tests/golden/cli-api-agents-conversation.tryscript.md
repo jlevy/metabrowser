@@ -711,7 +711,7 @@ status: 200
     "ended_at": 1799996400.0,
     "last_activity": 1799996400.0,
     "duration_seconds": 600.0,
-    "size_bytes": 40,
+    "size_bytes": 567,
     "records": 11,
     "replayed_records": 0,
     "turns": 2,

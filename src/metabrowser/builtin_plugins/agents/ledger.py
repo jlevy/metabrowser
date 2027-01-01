@@ -36,6 +36,10 @@ from pathlib import Path
 from typing import Final
 
 from metabrowser.plugin_api import (
+    ArtifactCompressionError,
+    ArtifactDecompressionLimitError,
+    ArtifactDecompressionTimeoutError,
+    ArtifactPath,
     PluginCacheUnavailableError,
     PluginSqliteStore,
     open_plugin_sqlite,
@@ -68,6 +72,8 @@ ANCHOR_BYTES: Final = 256
 # the hot lane or holds the GIL.
 DEFAULT_INGEST_SLICE_BYTES: Final = 2 * 1024 * 1024
 
+# Maximum decompressed bytes read when ingesting one compressed archive (.jsonl.gz / .jsonl.zst).
+ARCHIVE_MAX_DECOMPRESSED_BYTES: Final = 256 * 1024 * 1024
 # Chunk size used when skipping past an overlong (> MAX_LINE_BYTES) line to the next '\n'.
 _SKIP_CHUNK_BYTES: Final = 256 * 1024
 
@@ -181,6 +187,8 @@ class IngestResult:
     new_offset: int
     facts_written: int
     more: bool
+    failed: bool = False
+    disk_full: bool = False
 
 
 def _empty_ledger_bytes() -> bytes:
@@ -249,6 +257,29 @@ def _passes_prefilter(line: bytes) -> bool:
     return any(token in line for token in USAGE_PREFILTER_TOKENS)
 
 
+def is_malformed_metering_line(line: bytes, agent: Agent) -> bool:
+    """Return True when a prefiltered line was corrupt JSON or a broken metering record."""
+
+    try:
+        record = as_dict(json.loads(line))
+    except (ValueError, RecursionError):
+        return True
+    if record is None:
+        return True
+    rtype = record.get("type")
+    if rtype == "token_usage_record" or (
+        rtype == "assistant"
+        and not record.get("isApiErrorMessage")
+        and "usage" in (as_dict(record.get("message")) or {})
+    ):
+        return True
+    return (
+        agent == "antigravity"
+        and rtype in ("PLANNER_RESPONSE", "CHECKPOINT")
+        and ("input_tokens" in record or "output_tokens" in record)
+    )
+
+
 def _skip_past_overlong_line(fd: int, start: int, size: int) -> int:
     """Advance from *start* to the byte immediately after the next ``\\n``, or *size*."""
 
@@ -298,7 +329,7 @@ class AgentLedger:
 
     def __init__(self, store: PluginSqliteStore, agent: Agent, home: Path) -> None:
         self._store = store
-        self.agent = agent
+        self.agent: Agent = agent
         self.home = home
         self.path = store.path
         self._errors_lock = threading.Lock()
@@ -578,14 +609,26 @@ class AgentLedger:
         rel_path = _strict_home_relative(path, self.home)
         if rel_path is None:
             return IngestResult(
-                changed=False, reset=False, bytes_read=0, new_offset=0, facts_written=0, more=False
+                changed=False,
+                reset=False,
+                bytes_read=0,
+                new_offset=0,
+                facts_written=0,
+                more=False,
+                failed=True,
             )
         existing = self.get_source(rel_path)
         try:
             fd = open_regular(path)
         except OSError:
             return IngestResult(
-                changed=False, reset=False, bytes_read=0, new_offset=0, facts_written=0, more=False
+                changed=False,
+                reset=False,
+                bytes_read=0,
+                new_offset=0,
+                facts_written=0,
+                more=False,
+                failed=True,
             )
         try:
             info = os.fstat(fd)
@@ -726,6 +769,8 @@ class AgentLedger:
                         continue
                     delta = extract_line(raw_line)
                     if delta is None:
+                        if is_malformed_metering_line(raw_line, self.agent):
+                            invalid += 1
                         continue
                     if delta.facts:
                         facts.extend(delta.facts)
@@ -742,7 +787,7 @@ class AgentLedger:
         finally:
             os.close(fd)
 
-        ok = self._commit_source_slice(
+        ok, disk_full = self._commit_source_slice(
             rel_path=rel_path,
             dev=dev,
             ino=ino,
@@ -765,7 +810,170 @@ class AgentLedger:
             bytes_read=consumed,
             new_offset=new_offset,
             facts_written=len(facts) if ok else 0,
-            more=more,
+            more=more and ok,
+            failed=not ok,
+            disk_full=disk_full,
+        )
+
+    def ingest_archive_jsonl(
+        self,
+        path: Path,
+        extract_line: Callable[[bytes], UsageDelta | None],
+        *,
+        max_output_bytes: int = ARCHIVE_MAX_DECOMPRESSED_BYTES,
+        prefilter: bool = True,
+    ) -> IngestResult:
+        """Ingest a compressed ``.jsonl.gz`` or ``.jsonl.zst`` archive once per stat generation.
+
+        Uses :class:`ArtifactPath` bounded decompression on an ``open_regular`` file descriptor.
+        Unchanged archives (matching ``(dev, ino, size, mtime_ns)`` with ``byte_offset == size``)
+        return immediately without re-decompressing.
+        """
+
+        rel_path = _strict_home_relative(path, self.home)
+        if rel_path is None:
+            return IngestResult(
+                changed=False,
+                reset=False,
+                bytes_read=0,
+                new_offset=0,
+                facts_written=0,
+                more=False,
+                failed=True,
+            )
+        existing = self.get_source(rel_path)
+        try:
+            fd = open_regular(path)
+        except OSError:
+            return IngestResult(
+                changed=False,
+                reset=False,
+                bytes_read=0,
+                new_offset=0,
+                facts_written=0,
+                more=False,
+                failed=True,
+            )
+        facts: list[UsageFactRecord] = []
+        turn_models: list[tuple[str, str]] = []
+        rate_limits: list[RateLimitRecord] = []
+        invalid = 0
+        legacy = False
+        primary = False
+        limited = False
+        spent = 0
+        dev = ino = size = mtime_ns = 0
+        fd_owned = True
+        try:
+            info = os.fstat(fd)
+            dev, ino, size, mtime_ns = info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+            if (
+                existing is not None
+                and existing.dev == dev
+                and existing.ino == ino
+                and existing.size == size
+                and existing.mtime_ns == mtime_ns
+                and existing.byte_offset == size
+            ):
+                return IngestResult(
+                    changed=False,
+                    reset=False,
+                    bytes_read=0,
+                    new_offset=size,
+                    facts_written=0,
+                    more=False,
+                )
+            fd_owned = False
+            with os.fdopen(fd, "rb") as raw_handle:
+                artifact = ArtifactPath(path)
+                stream = (
+                    artifact.open_binary(
+                        source=raw_handle,
+                        max_output_bytes=max_output_bytes,
+                    )
+                    if artifact.is_compressed
+                    else raw_handle
+                )
+                with stream as handle:
+                    while True:
+                        line = handle.readline(MAX_LINE_BYTES + 1)
+                        if not line:
+                            break
+                        spent += len(line)
+                        oversize = len(line) > MAX_LINE_BYTES and not line.endswith(b"\n")
+                        while oversize:
+                            rest = handle.readline(MAX_LINE_BYTES)
+                            spent += len(rest)
+                            if spent > max_output_bytes:
+                                limited = True
+                                break
+                            oversize = bool(rest) and not rest.endswith(b"\n")
+                        if spent > max_output_bytes:
+                            limited = True
+                            break
+                        if len(line) > MAX_LINE_BYTES:
+                            invalid += 1
+                            continue
+                        raw_line = line.strip()
+                        if not raw_line:
+                            continue
+                        if prefilter and not _passes_prefilter(raw_line):
+                            continue
+                        delta = extract_line(raw_line)
+                        if delta is None:
+                            if is_malformed_metering_line(raw_line, self.agent):
+                                invalid += 1
+                            continue
+                        if delta.facts:
+                            facts.extend(delta.facts)
+                        if delta.turn_models:
+                            turn_models.extend(delta.turn_models)
+                        if delta.rate_limits:
+                            rate_limits.extend(delta.rate_limits)
+                        legacy = legacy or delta.legacy
+                        primary = primary or delta.primary
+        except ArtifactDecompressionLimitError:
+            limited = True
+        except (ArtifactCompressionError, ArtifactDecompressionTimeoutError, OSError, EOFError):
+            return IngestResult(
+                changed=False,
+                reset=False,
+                bytes_read=0,
+                new_offset=0,
+                facts_written=0,
+                more=False,
+                failed=True,
+            )
+        finally:
+            if fd_owned:
+                os.close(fd)
+
+        ok, disk_full = self._commit_source_slice(
+            rel_path=rel_path,
+            dev=dev,
+            ino=ino,
+            size=size,
+            mtime_ns=mtime_ns,
+            new_offset=size,
+            new_anchor=b"",
+            reset=existing is not None,
+            facts=facts,
+            turn_models=turn_models,
+            rate_limits=rate_limits,
+            invalid=invalid,
+            legacy=legacy,
+            primary=primary,
+            limited=limited,
+        )
+        return IngestResult(
+            changed=ok,
+            reset=existing is not None,
+            bytes_read=spent,
+            new_offset=size,
+            facts_written=len(facts) if ok else 0,
+            more=False,
+            failed=not ok,
+            disk_full=disk_full,
         )
 
     def replace_source_facts(
@@ -786,7 +994,7 @@ class AgentLedger:
         rel_path = _strict_home_relative(path, self.home)
         if rel_path is None:
             return False
-        return self._commit_source_slice(
+        ok, _disk_full = self._commit_source_slice(
             rel_path=rel_path,
             dev=dev,
             ino=ino,
@@ -803,6 +1011,7 @@ class AgentLedger:
             primary=bool(facts),
             limited=False,
         )
+        return ok
 
     def _commit_source_slice(
         self,
@@ -822,7 +1031,7 @@ class AgentLedger:
         legacy: bool,
         primary: bool,
         limited: bool,
-    ) -> bool:
+    ) -> tuple[bool, bool]:
         now = time.time()
 
         def _write(conn: sqlite3.Connection) -> None:
@@ -905,7 +1114,7 @@ class AgentLedger:
                     "cached_input, cache_write_input, reasoning_output, turn_id, revision) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0) "
                     "ON CONFLICT(source_id, response_id) DO UPDATE SET "
-                    "at = excluded.at, "
+                    "at = MIN(usage_facts.at, excluded.at), "
                     "model = COALESCE(excluded.model, usage_facts.model), "
                     "input_tokens = excluded.input_tokens, "
                     "output_tokens = excluded.output_tokens, "
@@ -915,7 +1124,9 @@ class AgentLedger:
                     "turn_id = COALESCE(excluded.turn_id, usage_facts.turn_id), "
                     "revision = CASE WHEN "
                     "usage_facts.input_tokens != excluded.input_tokens OR "
-                    "usage_facts.output_tokens != excluded.output_tokens "
+                    "usage_facts.output_tokens != excluded.output_tokens OR "
+                    "(usage_facts.model IS NOT NULL AND excluded.model IS NOT NULL AND "
+                    "usage_facts.model != excluded.model) "
                     "THEN usage_facts.revision + 1 ELSE usage_facts.revision END",
                     [
                         (
@@ -950,10 +1161,13 @@ class AgentLedger:
 
         try:
             self._store.write(_write)
+        except sqlite3.OperationalError as exc:
+            self._add_write_errors(1)
+            return False, getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL
         except (FutureLedgerFormatError, OSError, sqlite3.Error):
             self._add_write_errors(1)
-            return False
-        return True
+            return False, False
+        return True, False
 
     def query_usage_facts(
         self, since: float | None = None, until: float | None = None
@@ -1002,6 +1216,178 @@ class AgentLedger:
         except (FutureLedgerFormatError, OSError, sqlite3.Error):
             return []
 
+    def query_usage_facts_for_sources(
+        self,
+        rel_paths: Sequence[str],
+        *,
+        since: float | None = None,
+        until: float | None = None,
+    ) -> tuple[list[tuple[UsageFactRecord, int, str]], dict[str, int]]:
+        """Read usage facts, revision counts, and source rel_paths scoped strictly to *rel_paths*.
+
+        Returns ``(rows, source_stats)`` where each row is ``(fact, revision, rel_path)`` and
+        ``source_stats`` summarizes ``invalid``, ``legacy_only``, and ``limited`` across
+        the matched checkpoints.
+        """
+
+        if not rel_paths:
+            return [], {"invalid": 0, "legacy_only": 0, "limited": 0}
+        unique_paths = sorted(set(rel_paths))
+
+        def _query(
+            conn: sqlite3.Connection,
+        ) -> tuple[list[tuple[UsageFactRecord, int, str]], dict[str, int]]:
+            _check_schema(conn)
+            conn.execute("BEGIN")
+            # Chunk IN-lists below SQLite's variable limit.
+            source_map: dict[int, str] = {}
+            invalid = 0
+            legacy_only = 0
+            limited = 0
+            for start_i in range(0, len(unique_paths), 400):
+                batch = unique_paths[start_i : start_i + 400]
+                marks = ",".join("?" for _ in batch)
+                for row in conn.execute(
+                    f"SELECT source_id, rel_path, invalid, legacy, primary_seen, limited "
+                    f"FROM sources WHERE rel_path IN ({marks})",
+                    tuple(batch),
+                ).fetchall():
+                    source_map[int(row[0])] = str(row[1])
+                    invalid += int(row[2])
+                    if int(row[3]) and not int(row[4]):
+                        legacy_only += 1
+                    if int(row[5]):
+                        limited += 1
+            if not source_map:
+                return [], {"invalid": invalid, "legacy_only": legacy_only, "limited": limited}
+            source_ids = sorted(source_map)
+            facts_out: list[tuple[UsageFactRecord, int, str]] = []
+            for start_i in range(0, len(source_ids), 400):
+                batch_ids = source_ids[start_i : start_i + 400]
+                marks = ",".join("?" for _ in batch_ids)
+                clauses = [f"f.source_id IN ({marks})"]
+                args: list[object] = list(batch_ids)
+                if since is not None:
+                    clauses.append("f.at > ?")
+                    args.append(since)
+                if until is not None:
+                    clauses.append("f.at <= ?")
+                    args.append(until)
+                where = " AND ".join(clauses)
+                rows = conn.execute(
+                    "SELECT f.source_id, f.response_id, f.at, COALESCE(f.model, t.model), "
+                    "f.input_tokens, f.output_tokens, f.cached_input, "
+                    "f.cache_write_input, f.reasoning_output, f.turn_id, f.revision "
+                    "FROM usage_facts f "
+                    "LEFT JOIN turn_models t "
+                    "ON t.source_id = f.source_id AND t.turn_id = f.turn_id "
+                    f"WHERE {where} ORDER BY f.response_id ASC, f.at ASC",
+                    tuple(args),
+                ).fetchall()
+                for r in rows:
+                    facts_out.append(
+                        (
+                            UsageFactRecord(
+                                response_id=str(r[1]),
+                                at=float(r[2]),
+                                model=str(r[3]) if isinstance(r[3], str) else None,
+                                input_tokens=int(r[4]),
+                                output_tokens=int(r[5]),
+                                cached_input=int(r[6]) if isinstance(r[6], int) else None,
+                                cache_write_input=int(r[7]) if isinstance(r[7], int) else None,
+                                reasoning_output=int(r[8]) if isinstance(r[8], int) else None,
+                                turn_id=str(r[9]) if isinstance(r[9], str) else None,
+                            ),
+                            int(r[10]),
+                            source_map[int(r[0])],
+                        )
+                    )
+            return facts_out, {
+                "invalid": invalid,
+                "legacy_only": legacy_only,
+                "limited": limited,
+            }
+
+        try:
+            return self._store.read(_query)
+        except (FutureLedgerFormatError, OSError, sqlite3.Error):
+            return [], {"invalid": 0, "legacy_only": 0, "limited": 0}
+
+    def query_latest_rate_limits(
+        self,
+        *,
+        rel_paths: Sequence[str] | None = None,
+        since: float | None = None,
+        until: float | None = None,
+    ) -> list[RateLimitRecord]:
+        """Return the latest observed rate-limit sample per window in ``[since, until]``."""
+
+        if rel_paths is not None and not rel_paths:
+            return []
+        unique_paths = sorted(set(rel_paths)) if rel_paths is not None else None
+
+        def _query(conn: sqlite3.Connection) -> list[RateLimitRecord]:
+            _check_schema(conn)
+            conn.execute("BEGIN")
+            source_ids: list[int] | None = None
+            if unique_paths is not None:
+                source_ids = []
+                for start_i in range(0, len(unique_paths), 400):
+                    batch = unique_paths[start_i : start_i + 400]
+                    marks = ",".join("?" for _ in batch)
+                    source_ids.extend(
+                        int(r[0])
+                        for r in conn.execute(
+                            f"SELECT source_id FROM sources WHERE rel_path IN ({marks})",
+                            tuple(batch),
+                        ).fetchall()
+                    )
+                if not source_ids:
+                    return []
+            latest_by_window: dict[str, RateLimitRecord] = {}
+            id_batches: list[list[int] | None] = (
+                [source_ids[i : i + 400] for i in range(0, len(source_ids), 400)]
+                if source_ids is not None
+                else [None]
+            )
+            for batch_ids in id_batches:
+                clauses: list[str] = []
+                args: list[object] = []
+                if batch_ids is not None:
+                    marks = ",".join("?" for _ in batch_ids)
+                    clauses.append(f"source_id IN ({marks})")
+                    args.extend(batch_ids)
+                if since is not None:
+                    clauses.append("at >= ?")
+                    args.append(since)
+                if until is not None:
+                    clauses.append("at <= ?")
+                    args.append(until)
+                where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+                rows = conn.execute(
+                    "SELECT window, at, used_pct, reset_at FROM rate_limits"
+                    f"{where} ORDER BY at DESC",
+                    tuple(args),
+                ).fetchall()
+                for row in rows:
+                    win = str(row[0])
+                    at_val = float(row[1])
+                    prev = latest_by_window.get(win)
+                    if prev is not None and prev.at >= at_val:
+                        continue
+                    latest_by_window[win] = RateLimitRecord(
+                        at=at_val,
+                        window=win,
+                        used_pct=float(row[2]) if isinstance(row[2], (int, float)) else None,
+                        reset_at=float(row[3]) if isinstance(row[3], (int, float)) else None,
+                    )
+            return [latest_by_window[w] for w in sorted(latest_by_window)]
+
+        try:
+            return self._store.read(_query)
+        except (FutureLedgerFormatError, OSError, sqlite3.Error):
+            return []
+
     def source_counts(self) -> Mapping[str, int]:
         """Lightweight table counts for diagnostics and tests."""
 
@@ -1038,5 +1424,6 @@ __all__ = [
     "UsageDelta",
     "UsageFactRecord",
     "check_ledgers_compatibility",
+    "is_malformed_metering_line",
     "ledger_filename",
 ]

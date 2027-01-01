@@ -7,21 +7,25 @@ because both agents' schemas change faster than Metabrowser releases.
 
 from __future__ import annotations
 
-import contextlib
 import errno
-import gzip
 import json
 import os
 import re
 import sqlite3
 import stat
-import time
-import zlib
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
-from urllib.parse import quote
+
+from metabrowser.plugin_api import (
+    ArtifactCompressionError,
+    ArtifactPath,
+    GuestSqliteError,
+    GuestSqliteResult,
+    GuestSqliteStatement,
+    query_guest_sqlite,
+)
 
 from .model import DriftCollector
 
@@ -40,37 +44,13 @@ MAX_READ_BYTES: Final = 256 * 1024 * 1024
 # How much of each end of a file the fast pass reads for its first and last records.
 EDGE_BYTES: Final = 64 * 1024
 
-# A SQLite read waits at most this long for a writer's lock, in seconds, so a read never
-# holds a WAL checkpoint back for long.
-SQLITE_BUSY_SECONDS: Final = 1.0
-
-# Hardening limits applied to every guest SQLite connection before any query reads the
-# schema. Value max admits Codex's 1 MiB UTF-8 item cap with margin; opcode and wall-clock
-# budgets admit the largest measured Codex store (22k threads / 27k items) while stopping
-# adversarial schemas or runaway queries.
+# Hardening limits applied to every guest SQLite read executed in the isolated
+# ``metabrowser.sqlite_readers`` subprocess pool. Value max admits Codex's 1 MiB UTF-8
+# item cap with margin; opcode and wall-clock budgets admit the largest measured Codex
+# store (22k threads / 27k items) while stopping adversarial schemas or runaway queries.
 SQLITE_VALUE_MAX_BYTES: Final = 8 * 1024 * 1024
-_SQLITE_SQL_MAX_BYTES: Final = 100_000
-_SQLITE_COLUMN_LIMIT: Final = 2000
-_SQLITE_EXPR_DEPTH_LIMIT: Final = 1000
-_SQLITE_COMPOUND_SELECT_LIMIT: Final = 500
-_SQLITE_LIKE_PATTERN_LIMIT: Final = 50_000
-_SQLITE_PROGRESS_STEP: Final = 10_000
 _SQLITE_OPCODE_BUDGET: Final = 50_000_000
 _SQLITE_DEADLINE_SECONDS: Final = 15.0
-_SQLITE_ALLOWED_FUNCTIONS: Final = frozenset(
-    {
-        "substr",
-        "length",
-        "octet_length",
-        "coalesce",
-        "ifnull",
-        "lower",
-        "upper",
-        "typeof",
-        "count",
-    }
-)
-_SQLITE_ALLOWED_PRAGMAS: Final = frozenset({"table_info", "table_list", "index_list", "index_info"})
 _SQLITE_SIDECARS: Final = ("-wal", "-shm", "-journal")
 
 
@@ -182,8 +162,8 @@ class JsonlReader:
     """Iterate a JSONL file as (line number, object or ``None``), within a byte budget.
 
     ``None`` stands for a line that is not a JSON object. ``truncated`` is set when the
-    budget ended the read. A ``.gz`` file is decompressed on the fly and the budget counts
-    decompressed bytes.
+    budget ended the read. Compressed ``.gz`` and ``.zst`` files are decompressed on the
+    fly through :class:`ArtifactPath` and the budget counts decompressed bytes.
     """
 
     path: Path
@@ -196,9 +176,13 @@ class JsonlReader:
         try:
             fd = open_regular(self.path)
             with os.fdopen(fd, "rb") as raw_handle:
+                artifact = ArtifactPath(self.path)
                 stream = (
-                    gzip.GzipFile(fileobj=raw_handle, mode="rb")
-                    if self.path.suffix == ".gz"
+                    artifact.open_binary(
+                        source=raw_handle,
+                        max_output_bytes=self.budget,
+                    )
+                    if artifact.is_compressed
                     else raw_handle
                 )
                 with stream as handle:
@@ -225,7 +209,7 @@ class JsonlReader:
                         text = line.strip()
                         if text:
                             yield number, _decode_line(text)
-        except (OSError, EOFError, zlib.error):
+        except (OSError, EOFError, ArtifactCompressionError):
             self.truncated = True
 
 
@@ -277,57 +261,105 @@ def _decode(lines: list[bytes]) -> list[dict[str, object]]:
     return records
 
 
-def _decode_text(raw: bytes) -> str:
-    return raw.decode("utf-8", "replace")
+class GuestCursor:
+    """In-memory row cursor returned by :class:`GuestSqliteConnection`."""
+
+    __slots__ = ("_index", "_rows")
+
+    def __init__(self, rows: tuple[tuple[object, ...], ...]) -> None:
+        self._rows = rows
+        self._index = 0
+
+    def fetchone(self) -> tuple[object, ...] | None:
+        if self._index >= len(self._rows):
+            return None
+        row = self._rows[self._index]
+        self._index += 1
+        return row
+
+    def fetchall(self) -> list[tuple[object, ...]]:
+        remaining = list(self._rows[self._index :])
+        self._index = len(self._rows)
+        return remaining
+
+    def fetchmany(self, size: int = 1) -> list[tuple[object, ...]]:
+        end = min(len(self._rows), self._index + max(0, size))
+        chunk = list(self._rows[self._index : end])
+        self._index = end
+        return chunk
+
+    def __iter__(self) -> Iterator[tuple[object, ...]]:
+        while self._index < len(self._rows):
+            row = self._rows[self._index]
+            self._index += 1
+            yield row
+
+    def close(self) -> None:
+        self._index = len(self._rows)
 
 
-def _sqlite_authorizer(
-    action: int, arg1: str | None, arg2: str | None, _db: str | None, _inside: str | None
-) -> int:
-    """Admit only the read-only operations provider queries use."""
+class GuestSqliteConnection:
+    """Read-only handle over an external SQLite database executed in ``sqlite_readers``.
 
-    if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_TRANSACTION):
-        return sqlite3.SQLITE_OK
-    if action == sqlite3.SQLITE_PRAGMA:
-        return (
-            sqlite3.SQLITE_OK
-            if (arg1 or "").lower() in _SQLITE_ALLOWED_PRAGMAS
-            else sqlite3.SQLITE_DENY
+    Every statement runs in a short transaction inside an isolated ``python -I`` reader
+    subprocess through :func:`metabrowser.plugin_api.query_guest_sqlite`, so the server
+    process never holds an open SQLite handle or POSIX lock on another application's
+    database.
+    """
+
+    __slots__ = ("_deadline_seconds", "path")
+
+    def __init__(self, path: Path, *, deadline_seconds: float = _SQLITE_DEADLINE_SECONDS) -> None:
+        self.path = path
+        self._deadline_seconds = deadline_seconds
+
+    def batch(
+        self,
+        statements: Sequence[GuestSqliteStatement],
+        *,
+        deadline_seconds: float | None = None,
+        opcodes: int = _SQLITE_OPCODE_BUDGET,
+    ) -> tuple[GuestSqliteResult, ...]:
+        """Run *statements* inside one isolated read transaction."""
+        try:
+            return query_guest_sqlite(
+                self.path,
+                statements,
+                timeout_seconds=(
+                    self._deadline_seconds if deadline_seconds is None else deadline_seconds
+                ),
+                value_max_bytes=SQLITE_VALUE_MAX_BYTES,
+                opcodes=opcodes,
+            )
+        except GuestSqliteError as exc:
+            raise sqlite3.DatabaseError(f"{exc.state}: {exc.detail or exc}") from exc
+
+    def execute(
+        self,
+        sql: str,
+        parameters: Sequence[object] = (),
+        *,
+        max_rows: int | None = None,
+    ) -> GuestCursor:
+        """Execute one read-only SQL statement in the isolated reader pool."""
+        stmt = (
+            GuestSqliteStatement(sql, tuple(parameters), max_rows=max_rows)
+            if max_rows is not None
+            else GuestSqliteStatement(sql, tuple(parameters))
         )
-    if action == sqlite3.SQLITE_FUNCTION:
-        return (
-            sqlite3.SQLITE_OK
-            if (arg2 or "").lower() in _SQLITE_ALLOWED_FUNCTIONS
-            else sqlite3.SQLITE_DENY
-        )
-    return sqlite3.SQLITE_DENY
+        results = self.batch((stmt,))
+        return GuestCursor(results[0].rows if results else ())
 
-
-def _sqlite_progress_guard(deadline_seconds: float = _SQLITE_DEADLINE_SECONDS) -> Callable[[], int]:
-    """Interrupt a query once it exceeds the opcode budget or wall-clock deadline."""
-
-    deadline = time.monotonic() + deadline_seconds
-    opcodes = 0
-
-    def check() -> int:
-        nonlocal opcodes
-        opcodes += _SQLITE_PROGRESS_STEP
-        return 1 if opcodes > _SQLITE_OPCODE_BUDGET or time.monotonic() > deadline else 0
-
-    return check
+    def close(self) -> None:
+        """No-op: each query closes its isolated reader transaction before returning."""
 
 
 def refresh_progress(
-    conn: sqlite3.Connection, *, deadline_seconds: float = _SQLITE_DEADLINE_SECONDS
+    conn: GuestSqliteConnection, *, deadline_seconds: float = _SQLITE_DEADLINE_SECONDS
 ) -> None:
-    """Reset *conn*'s per-query opcode and wall-clock progress guard.
+    """Set *conn*'s per-query wall-clock deadline for subsequent isolated reader calls."""
 
-    Streaming callers invoke this around each query or ``fetchmany`` batch so Python work
-    between batches does not consume SQLite's query deadline while every individual step
-    stays bounded.
-    """
-
-    conn.set_progress_handler(_sqlite_progress_guard(deadline_seconds), _SQLITE_PROGRESS_STEP)
+    conn._deadline_seconds = deadline_seconds
 
 
 def _sidecar_stat(path: Path) -> tuple[bool, os.stat_result | None]:
@@ -342,24 +374,14 @@ def _sidecar_stat(path: Path) -> tuple[bool, os.stat_result | None]:
     return stat.S_ISREG(info.st_mode), info
 
 
-def open_readonly(path: Path, drift: DriftCollector | None = None) -> sqlite3.Connection | None:
-    """Open a SQLite database for reading without creating or changing any file.
+def open_readonly(path: Path, drift: DriftCollector | None = None) -> GuestSqliteConnection | None:
+    """Validate *path* and return an isolated read-only :class:`GuestSqliteConnection`.
 
     Refuses symlinks and non-regular files on the database and its sidecars (``-wal``,
-    ``-shm``, ``-journal``) before SQLite opens anything. Applies defensive connection
-    settings, a read-only authorizer, and an opcode/deadline progress handler before the
-    first query parses the schema.
-
-    Codex's databases are WAL. A read-only connection to an idle WAL database creates
-    ``-wal`` and ``-shm`` beside it, so those are used only when both already exist as
-    regular files and no non-empty rollback ``-journal`` is present, which means a writer
-    has the database open and ``mode=ro`` is the safe way to see its latest commits. When
-    neither exists no process has it open and ``immutable=1`` reads the file as it is and
-    touches nothing.
-
-    Text is decoded tolerantly, so one undecodable value cannot fail a query. Returns
-    ``None`` when the file is absent or cannot be opened; an open that fails or refuses an
-    indirect path is a read error in *drift*.
+    ``-shm``, ``-journal``), and refuses any non-empty rollback ``-journal`` before
+    dispatching queries to the ``metabrowser.sqlite_readers`` subprocess pool. Returns
+    ``None`` when the file is absent or cannot be opened; an open that refuses an
+    indirect path or live journal is a read error in *drift*.
     """
 
     try:
@@ -388,77 +410,54 @@ def open_readonly(path: Path, drift: DriftCollector | None = None) -> sqlite3.Co
 
     journal = sidecars["-journal"]
     if journal is not None and journal.st_size > 0:
-        # A non-empty rollback journal means a writer is active or crashed mid-transaction;
-        # opening with `immutable=1` would ignore the journal and read torn pages.
         if drift is not None:
             drift.read_error(f"open.{path.name}")
         return None
-    wal = sidecars["-wal"]
-    shm = sidecars["-shm"]
-    live = wal is not None and shm is not None and shm.st_size > 0
-    mode = "mode=ro" if live else "mode=ro&immutable=1"
-    conn: sqlite3.Connection | None = None
-    try:
-        conn = sqlite3.connect(
-            f"file:{quote(str(path))}?{mode}", uri=True, timeout=SQLITE_BUSY_SECONDS
-        )
-        conn.text_factory = _decode_text
-        conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, SQLITE_VALUE_MAX_BYTES)
-        conn.setlimit(sqlite3.SQLITE_LIMIT_SQL_LENGTH, _SQLITE_SQL_MAX_BYTES)
-        conn.setlimit(sqlite3.SQLITE_LIMIT_COLUMN, _SQLITE_COLUMN_LIMIT)
-        conn.setlimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH, _SQLITE_EXPR_DEPTH_LIMIT)
-        conn.setlimit(sqlite3.SQLITE_LIMIT_ATTACHED, 0)
-        conn.setlimit(sqlite3.SQLITE_LIMIT_COMPOUND_SELECT, _SQLITE_COMPOUND_SELECT_LIMIT)
-        conn.setlimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, _SQLITE_LIKE_PATTERN_LIMIT)
-        conn.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
-        conn.execute("PRAGMA query_only = 1")
-        conn.execute("PRAGMA trusted_schema = OFF")
-        conn.execute("PRAGMA cell_size_check = ON")
-        conn.execute("PRAGMA mmap_size = 0")
-        with contextlib.suppress(sqlite3.DatabaseError):
-            conn.execute("PRAGMA cache_size = -2000")
-        conn.execute("PRAGMA temp_store = MEMORY")
-        conn.set_authorizer(_sqlite_authorizer)
-        refresh_progress(conn)
-        return conn
-    except sqlite3.Error:
-        if conn is not None:
-            conn.close()
-        if drift is not None:
-            drift.read_error(f"open.{path.name}")
-        return None
+    return GuestSqliteConnection(path)
 
 
 def table_columns(
-    conn: sqlite3.Connection, table: str, *, strict: bool = False
+    conn: GuestSqliteConnection, table: str, *, strict: bool = False
 ) -> frozenset[str] | None:
     """The columns of *table* from ``PRAGMA table_info``, or ``None`` if it is absent.
 
     Verifies *table* is a real base table in ``main`` (never a view, virtual table, or
-    shadow table) via ``PRAGMA table_list`` first. A failed read is ``None`` too, unless
-    *strict*, which lets the error through.
+    shadow table) via ``PRAGMA table_list`` first. Both pragmas execute in one isolated
+    reader transaction. A failed read is ``None`` too, unless *strict*, which lets the
+    error through.
     """
 
+    quoted_table = table.replace('"', '""')
     try:
-        refresh_progress(conn)
-        listed = conn.execute("PRAGMA table_list").fetchall()
-        is_base_table = any(
-            row[0] == "main" and row[1] == table and row[2] == "table"  # pyright: ignore[reportAny]
-            for row in listed
+        results = conn.batch(
+            (
+                GuestSqliteStatement("PRAGMA table_list"),
+                GuestSqliteStatement(
+                    f'PRAGMA table_info("{quoted_table}")', continue_on_error=True
+                ),
+            )
         )
-        if not is_base_table:
-            return None
-        rows = conn.execute(f'PRAGMA table_info("{table}")').fetchall()
     except sqlite3.Error:
         if strict:
             raise
         return None
-    names = frozenset(str(row[1]) for row in rows)  # pyright: ignore[reportAny]
+    listed = results[0].rows
+    is_base_table = any(
+        len(row) >= 3 and row[0] == "main" and row[1] == table and row[2] == "table"
+        for row in listed
+    )
+    if not is_base_table:
+        return None
+    if not results[1].ok:
+        if strict:
+            raise sqlite3.DatabaseError(results[1].error or "PRAGMA table_info failed")
+        return None
+    names = frozenset(str(row[1]) for row in results[1].rows if len(row) >= 2)
     return names or None
 
 
 def check_table(
-    conn: sqlite3.Connection,
+    conn: GuestSqliteConnection,
     db: str,
     table: str,
     expected: frozenset[str],

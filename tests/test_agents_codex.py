@@ -58,8 +58,12 @@ def test_discover_tree_title_time_and_size(home: Home) -> None:
     assert t1.last_activity == syn.NOW - 3600
     assert t1.started_at == syn.NOW - 3600 - 600
     assert (t1.cwd, t1.git_branch, t1.models) == ("/work/gamma", "main", ("gpt-test-1",))
-    assert t1.size_bytes == 40
-    assert found[syn.T4].size_bytes == 50 + 70  # both segments
+    day = home.path / "sessions/2026/11/18"
+    assert t1.size_bytes == (day / f"rollout-2026-11-18T00-00-00-{syn.T1}.jsonl.zst").stat().st_size
+    assert found[syn.T4].size_bytes == (
+        (day / f"rollout-2026-11-18T02-00-00-{syn.T4}.jsonl.zst").stat().st_size
+        + (day / f"rollout-2026-11-18T03-00-00-{syn.T4}_{syn.H4}.jsonl.zst").stat().st_size
+    )
     assert found[syn.T2].size_bytes == 0
     assert all(s.status == "unknown" and s.records is None for s in found.values())
 
@@ -286,16 +290,17 @@ def test_a_failed_catalog_read_is_drift_not_an_empty_catalog(tmp_path: Path) -> 
 class _FailingItems:
     """A connection whose `thread_items` read fails after the schema checks."""
 
-    def __init__(self, conn: sqlite3.Connection) -> None:
+    def __init__(self, conn: codex.GuestSqliteConnection) -> None:
         self._conn = conn
+        self._deadline_seconds = conn._deadline_seconds
 
-    def execute(self, sql: str, *args: object) -> sqlite3.Cursor:
+    def batch(self, statements: object, **kwargs: object) -> object:
+        return self._conn.batch(statements, **kwargs)  # pyright: ignore[reportArgumentType]
+
+    def execute(self, sql: str, *args: object) -> object:
         if "FROM thread_items" in sql:
             raise sqlite3.OperationalError("database is locked")
         return self._conn.execute(sql, *args)  # pyright: ignore[reportArgumentType]
-
-    def set_progress_handler(self, *args: object) -> None:
-        self._conn.set_progress_handler(*args)  # pyright: ignore[reportArgumentType]
 
     def close(self) -> None:
         self._conn.close()
@@ -565,11 +570,10 @@ def test_history_stream_refreshes_progress_deadline_between_batches(
     from metabrowser.builtin_plugins.agents import readers
 
     monkeypatch.setattr(codex, "_FETCH", 1)
-    monkeypatch.setattr(readers, "_SQLITE_DEADLINE_SECONDS", 0.04)
-    monkeypatch.setattr(readers, "_SQLITE_PROGRESS_STEP", 1)
+    monkeypatch.setattr(readers, "_SQLITE_DEADLINE_SECONDS", 0.35)
     seen: list[int] = []
     for event in codex.stream(home, syn.T1):
         seen.append(event.ordinal)
-        if len(seen) <= 3:
-            time.sleep(0.05)
+        if len(seen) <= 4:
+            time.sleep(0.12)
     assert len(seen) == 12

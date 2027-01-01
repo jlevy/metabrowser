@@ -407,6 +407,7 @@ def extract_usage_document(path: Path) -> UsageDelta | None:
     if data is None:
         return None
     fallback_at = parse_timestamp(data.get("lastUpdated")) or mtime
+    chat_scope = as_str(data.get("sessionId")) or path.stem
     facts: list[UsageFactRecord] = []
     for index, raw_msg in enumerate(as_list(data.get("messages")), start=1):
         msg = as_dict(raw_msg)
@@ -426,7 +427,8 @@ def extract_usage_document(path: Path) -> UsageDelta | None:
         thoughts = _token_count(tokens.get("thoughts"))
         raw_model = as_str(msg.get("model"))
         model = clip(raw_model, 160) if raw_model else None
-        response_id = as_str(msg.get("id")) or f"msg:{index}"
+        raw_id = as_str(msg.get("id")) or f"msg:{index}"
+        response_id = f"{chat_scope}:{raw_id}"
         facts.append(
             UsageFactRecord(
                 response_id=response_id,

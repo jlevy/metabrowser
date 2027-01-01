@@ -167,6 +167,17 @@ export function openSessionLink(mb, event, root) {
 }
 
 /**
+ * HTML attributes that turn any anchor into a session opener.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {string} path
+ */
+export function sessionLinkAttributes(mb, path) {
+  const href = mb.escapeHtml(mb.navigation.href({ path }));
+  return `href="${href}" data-agents-open="${mb.escapeHtml(path)}"`;
+}
+
+/**
  * An anchor to a session's file, or its title alone when it has no file.
  *
  * @param {MetabrowserPublicSdk} mb
@@ -179,8 +190,7 @@ export function sessionLinkHtml(mb, title, path, className = "agents-session-lin
   if (!path) {
     return `<span class="${className} agents-no-file">${text}</span>`;
   }
-  const href = mb.escapeHtml(mb.navigation.href({ path }));
-  return `<a class="${className}" href="${href}" data-agents-open="${mb.escapeHtml(path)}">${text}</a>`;
+  return `<a class="${className}" ${sessionLinkAttributes(mb, path)}>${text}</a>`;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

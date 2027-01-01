@@ -461,7 +461,10 @@ def test_ledger_incremental_append_anchor_rotation_and_all_provider_extractors(
     )
     gem_delta = gemini.extract_usage_document(gem_chat)
     assert gem_delta is not None and len(gem_delta.facts) == 1
-    assert (gem_delta.facts[0].response_id, gem_delta.facts[0].reasoning_output) == ("m1", 30)
+    assert (gem_delta.facts[0].response_id, gem_delta.facts[0].reasoning_output) == (
+        "session-test:m1",
+        30,
+    )
 
 
 # -- Codex incremental discover_since and interrupted status across providers -------------

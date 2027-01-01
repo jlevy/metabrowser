@@ -52,7 +52,7 @@ status: 200
       "sessions": 5,
       "summarized": 5,
       "running": 0,
-      "size_bytes": 4620,
+      "size_bytes": 5148,
       "oldest_activity": 1799913610.0,
       "newest_activity": 1799917201.0,
       "discover_limit_reached": false
@@ -64,7 +64,7 @@ status: 200
       "sessions": 8,
       "summarized": 8,
       "running": 2,
-      "size_bytes": 3022,
+      "size_bytes": 5022,
       "oldest_activity": 1799910000.0,
       "newest_activity": 1799999970.0,
       "discover_limit_reached": false
@@ -74,7 +74,7 @@ status: 200
     "sessions": 13,
     "summarized": 13,
     "running": 2,
-    "size_bytes": 7642,
+    "size_bytes": 10170,
     "by_agent": {
       "claude": 5,
       "codex": 8
@@ -92,12 +92,12 @@ status: 200
       {
         "lower": 0,
         "upper": 1024,
-        "count": 11
+        "count": 10
       },
       {
         "lower": 1024,
         "upper": 4096,
-        "count": 2
+        "count": 3
       },
       {
         "lower": 4096,
@@ -236,7 +236,7 @@ status: 200
   "total": 13,
   "available": 13,
   "totals": {
-    "size_bytes": 7642,
+    "size_bytes": 10170,
     "running": 2
   },
   "facets": {
@@ -252,9 +252,9 @@ status: 200
     },
     "status": {
       "running": 2,
-      "finished": 4,
+      "finished": 5,
       "failed": 2,
-      "unknown": 5
+      "unknown": 4
     },
     "project": [
       [
@@ -263,7 +263,7 @@ status: 200
       ],
       [
         "/work/alpha",
-        1
+        2
       ],
       [
         "/work/beta",
@@ -276,15 +276,15 @@ status: 200
         7
       ],
       [
+        "claude-test-1",
+        2
+      ],
+      [
         "claude-sub-1",
         1
       ],
       [
         "claude-sub-2",
-        1
-      ],
-      [
-        "claude-test-1",
         1
       ],
       [
@@ -363,7 +363,7 @@ status: 200
       "sessions": 8,
       "summarized": 8,
       "running": 2,
-      "size_bytes": 3022,
+      "size_bytes": 5022,
       "oldest_activity": 1799910000.0,
       "newest_activity": 1799999970.0,
       "discover_limit_reached": false
@@ -373,7 +373,7 @@ status: 200
     "sessions": 8,
     "summarized": 8,
     "running": 2,
-    "size_bytes": 3022,
+    "size_bytes": 5022,
     "by_agent": {
       "codex": 8
     },
@@ -389,12 +389,12 @@ status: 200
       {
         "lower": 0,
         "upper": 1024,
-        "count": 7
+        "count": 6
       },
       {
         "lower": 1024,
         "upper": 4096,
-        "count": 1
+        "count": 2
       },
       {
         "lower": 4096,
@@ -549,9 +549,9 @@ status: 200
     },
     "status": {
       "running": 2,
-      "finished": 4,
+      "finished": 5,
       "failed": 2,
-      "unknown": 5
+      "unknown": 4
     },
     "project": [
       [
@@ -560,7 +560,7 @@ status: 200
       ],
       [
         "/work/alpha",
-        1
+        2
       ],
       [
         "/work/beta",
@@ -573,15 +573,15 @@ status: 200
         7
       ],
       [
+        "claude-test-1",
+        2
+      ],
+      [
         "claude-sub-1",
         1
       ],
       [
         "claude-sub-2",
-        1
-      ],
-      [
-        "claude-test-1",
         1
       ],
       [
@@ -718,9 +718,9 @@ status: 200
     },
     "status": {
       "running": 2,
-      "finished": 4,
+      "finished": 5,
       "failed": 2,
-      "unknown": 5
+      "unknown": 4
     },
     "project": [
       [
@@ -729,7 +729,7 @@ status: 200
       ],
       [
         "/work/alpha",
-        1
+        2
       ],
       [
         "/work/beta",
@@ -742,15 +742,15 @@ status: 200
         7
       ],
       [
+        "claude-test-1",
+        2
+      ],
+      [
         "claude-sub-1",
         1
       ],
       [
         "claude-sub-2",
-        1
-      ],
-      [
-        "claude-test-1",
         1
       ],
       [
@@ -863,7 +863,7 @@ status: 200
   "total": 13,
   "available": 13,
   "totals": {
-    "size_bytes": 7642,
+    "size_bytes": 10170,
     "running": 2
   },
   "facets": {
@@ -879,9 +879,9 @@ status: 200
     },
     "status": {
       "running": 2,
-      "finished": 4,
+      "finished": 5,
       "failed": 2,
-      "unknown": 5
+      "unknown": 4
     },
     "project": [
       [
@@ -890,7 +890,7 @@ status: 200
       ],
       [
         "/work/alpha",
-        1
+        2
       ],
       [
         "/work/beta",
@@ -903,15 +903,15 @@ status: 200
         7
       ],
       [
+        "claude-test-1",
+        2
+      ],
+      [
         "claude-sub-1",
         1
       ],
       [
         "claude-sub-2",
-        1
-      ],
-      [
-        "claude-test-1",
         1
       ],
       [
@@ -1029,7 +1029,7 @@ status: 200
   "total": 13,
   "available": 13,
   "totals": {
-    "size_bytes": 7642,
+    "size_bytes": 10170,
     "running": 2
   },
   "facets": {
@@ -1045,9 +1045,9 @@ status: 200
     },
     "status": {
       "running": 2,
-      "finished": 4,
+      "finished": 5,
       "failed": 2,
-      "unknown": 5
+      "unknown": 4
     },
     "project": [
       [
@@ -1056,7 +1056,7 @@ status: 200
       ],
       [
         "/work/alpha",
-        1
+        2
       ],
       [
         "/work/beta",
@@ -1069,15 +1069,15 @@ status: 200
         7
       ],
       [
+        "claude-test-1",
+        2
+      ],
+      [
         "claude-sub-1",
         1
       ],
       [
         "claude-sub-2",
-        1
-      ],
-      [
-        "claude-test-1",
         1
       ],
       [
@@ -1110,57 +1110,58 @@ status: 200
   },
   "sessions": [
     {
-      "agent": "claude",
-      "session_id": "22222222-2222-4222-8222-222222222222",
-      "home": ".claude",
-      "title": null,
+      "agent": "codex",
+      "session_id": "00000000-0000-4000-8000-000000000004",
+      "home": ".codex",
+      "title": "title 4",
       "parent_id": null,
       "child_ids": [],
-      "origin": "scheduled",
-      "project": "/work/beta",
-      "git_branch": "dev",
-      "started_at": 1799917200.0,
-      "ended_at": 1799917201.0,
-      "last_activity": 1799917201.0,
-      "duration_seconds": 1.0,
-      "size_bytes": 471,
-      "records": 2,
+      "origin": "human",
+      "project": "/work/gamma",
+      "git_branch": "main",
+      "started_at": 1799997600.0,
+      "ended_at": 1799998200.0,
+      "last_activity": 1799998200.0,
+      "duration_seconds": 600.0,
+      "size_bytes": 1084,
+      "records": 4,
       "replayed_records": 0,
-      "turns": 1,
-      "models": [],
-      "status": "failed",
-      "summarized": true,
-      "source_paths": [
-        ".claude/projects/-work-alpha/22222222-2222-4222-8222-222222222222.jsonl"
-      ]
-    },
-    {
-      "agent": "claude",
-      "session_id": "agent-aaa",
-      "home": ".claude",
-      "title": "Explore code",
-      "parent_id": "11111111-1111-4111-8111-111111111111",
-      "child_ids": [
-        "agent-bbb"
-      ],
-      "origin": "subagent",
-      "project": null,
-      "git_branch": null,
-      "started_at": 1799913621.0,
-      "ended_at": 1799913625.0,
-      "last_activity": 1799913626.0,
-      "duration_seconds": 4.0,
-      "size_bytes": 467,
-      "records": 2,
-      "replayed_records": 0,
-      "turns": 1,
+      "turns": 2,
       "models": [
-        "claude-sub-1"
+        "gpt-test-2"
       ],
       "status": "finished",
       "summarized": true,
       "source_paths": [
-        ".claude/projects/-work-alpha/11111111-1111-4111-8111-111111111111/subagents/agent-aaa.jsonl"
+        ".codex/sessions/2026/11/18/rollout-2026-11-18T02-00-00-00000000-0000-4000-8000-000000000004.jsonl.zst",
+        ".codex/sessions/2026/11/18/rollout-2026-11-18T03-00-00-00000000-0000-4000-8000-000000000004_00000000-0000-4000-8000-0000000000a4.jsonl.zst"
+      ]
+    },
+    {
+      "agent": "claude",
+      "session_id": "33333333-3333-4333-8333-333333333333",
+      "home": ".claude",
+      "title": null,
+      "parent_id": null,
+      "child_ids": [],
+      "origin": "human",
+      "project": "/work/alpha",
+      "git_branch": null,
+      "started_at": 1799913605.0,
+      "ended_at": 1799913609.0,
+      "last_activity": 1799913610.0,
+      "duration_seconds": 4.0,
+      "size_bytes": 628,
+      "records": 2,
+      "replayed_records": 0,
+      "turns": 1,
+      "models": [
+        "claude-test-1"
+      ],
+      "status": "finished",
+      "summarized": true,
+      "source_paths": [
+        ".claude/projects/-work-alpha/33333333-3333-4333-8333-333333333333.jsonl.zst"
       ]
     }
   ]
@@ -1210,9 +1211,9 @@ status: 200
     },
     "status": {
       "running": 2,
-      "finished": 4,
+      "finished": 5,
       "failed": 2,
-      "unknown": 5
+      "unknown": 4
     },
     "project": [
       [
@@ -1221,7 +1222,7 @@ status: 200
       ],
       [
         "/work/alpha",
-        1
+        2
       ],
       [
         "/work/beta",
@@ -1234,15 +1235,15 @@ status: 200
         7
       ],
       [
+        "claude-test-1",
+        2
+      ],
+      [
         "claude-sub-1",
         1
       ],
       [
         "claude-sub-2",
-        1
-      ],
-      [
-        "claude-test-1",
         1
       ],
       [
@@ -1333,7 +1334,7 @@ status: 200
   "total": 13,
   "available": 13,
   "totals": {
-    "size_bytes": 7642,
+    "size_bytes": 10170,
     "running": 2
   },
   "facets": {
@@ -1349,9 +1350,9 @@ status: 200
     },
     "status": {
       "running": 2,
-      "finished": 4,
+      "finished": 5,
       "failed": 2,
-      "unknown": 5
+      "unknown": 4
     },
     "project": [
       [
@@ -1360,7 +1361,7 @@ status: 200
       ],
       [
         "/work/alpha",
-        1
+        2
       ],
       [
         "/work/beta",
@@ -1373,15 +1374,15 @@ status: 200
         7
       ],
       [
+        "claude-test-1",
+        2
+      ],
+      [
         "claude-sub-1",
         1
       ],
       [
         "claude-sub-2",
-        1
-      ],
-      [
-        "claude-test-1",
         1
       ],
       [

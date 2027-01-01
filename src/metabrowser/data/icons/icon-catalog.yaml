@@ -2691,6 +2691,80 @@ icon_catalog:
     usages:
     - ui-chrome-and-actions
     render_mode: text
+  - id: server
+    table: ui-chrome-and-actions
+    source: Plugin
+    loading_tier: on-demand
+    meaning: Remote model server endpoint in the token speedometer flow indicator
+    defined_in:
+    - builtin_plugins/agents/usage-meter.js
+    ink: '`--muted`'
+    size: '`1.5` times `--icon-glyph` in `.agents-meter-flow`'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: server
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 2.0
+      width: 20.0
+      height: 20.0
+  - id: laptop
+    table: ui-chrome-and-actions
+    source: Plugin
+    loading_tier: on-demand
+    meaning: Local computer endpoint in the token speedometer flow indicator
+    defined_in:
+    - builtin_plugins/agents/usage-meter.js
+    ink: '`--muted`'
+    size: '`1.5` times `--icon-glyph` in `.agents-meter-flow`'
+    usages:
+    - ui-chrome-and-actions
+    upstream:
+      family: lucide
+      id: laptop
+    view_box: 0 0 24 24
+    render_mode: stroke
+    stroke_width: 2.0
+    ink_bounds:
+      x: 2.0
+      y: 4.0
+      width: 20.0
+      height: 16.0
+  - id: ↑
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: Input tokens sent to the model server in the token speedometer flow indicator,
+      lane scale, and latest completion readout
+    defined_in:
+    - builtin_plugins/agents/usage-meter.js
+    ink: '`--mb-distribution-color` in `.agents-flow-arrows`; `--muted` in lane scales
+      and completion readouts'
+    size: '`--body-font-size` in `.agents-flow-arrows`; `--label-font-size` in lane
+      scales'
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
+  - id: ↓
+    table: ui-chrome-and-actions
+    source: Text
+    loading_tier: on-demand
+    meaning: Output tokens received from the model server in the token speedometer
+      flow indicator, lane scale, and latest completion readout
+    defined_in:
+    - builtin_plugins/agents/usage-meter.js
+    ink: '`--mb-distribution-color` in `.agents-flow-arrows`; `--muted` in lane scales
+      and completion readouts'
+    size: '`--body-font-size` in `.agents-flow-arrows`; `--label-font-size` in lane
+      scales'
+    usages:
+    - ui-chrome-and-actions
+    render_mode: text
   - id: →
     table: ui-chrome-and-actions
     source: Text

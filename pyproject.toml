@@ -38,6 +38,7 @@ keywords = ["browser", "jsonl", "logs", "markdown", "developer-tools"]
 # ---- Main dependencies ----
 
 dependencies = [
+    "backports.zstd>=1.9.0; python_version < '3.14'",
     "cachetools>=7.1.4",
     "frontmatter-format>=0.5.1",
     "funlog>=0.2.1",

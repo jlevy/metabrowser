@@ -13,9 +13,11 @@ their plain counterparts while preserving their on-disk identity.
 from __future__ import annotations
 
 import gzip
+import importlib
 import io
 import mimetypes
 import os
+import sys
 import time
 import zlib
 from dataclasses import dataclass
@@ -29,7 +31,8 @@ from metabrowser.content_errors import ContentReadError
 GZIP_SUFFIX: str = ".gz"
 GZIP_PARTIAL_SUFFIX: str = GZIP_SUFFIX + ".partial"
 ZLIB_SUFFIX: str = ".zlib"
-COMPRESSED_SUFFIXES: frozenset[str] = frozenset({GZIP_SUFFIX, ZLIB_SUFFIX})
+ZSTD_SUFFIX: str = ".zst"
+COMPRESSED_SUFFIXES: frozenset[str] = frozenset({GZIP_SUFFIX, ZLIB_SUFFIX, ZSTD_SUFFIX})
 
 # Shared resource defaults bound every supported decompressor even when a small
 # input expands adversarially.
@@ -378,12 +381,152 @@ def _zlib_uncompressed_size(path: Path) -> int:
     return _zlib_uncompressed_size_cached(str(path), stat_result.st_mtime_ns, stat_result.st_size)
 
 
+def _zstd_module() -> Any:
+    """Return the PEP 784 zstd module (stdlib on >=3.14, backports.zstd on <3.14)."""
+    if sys.version_info >= (3, 14):
+        from compression import zstd as mod
+
+        return mod
+    return importlib.import_module("backports.zstd")
+
+
+def compress_zstd(data: bytes) -> bytes:
+    """Compress *data* into one Zstandard frame using the active PEP 784 module."""
+    return cast(bytes, _zstd_module().compress(data))
+
+
+class _BoundedZstdReader(io.RawIOBase):
+    """Limit zstd output and decompression CPU without buffering its payload."""
+
+    def __init__(
+        self,
+        source: IO[bytes],
+        error_type: type[BaseException],
+        max_output_bytes: int,
+        max_cpu_seconds: float,
+        *,
+        owned_source: io.IOBase | None = None,
+    ) -> None:
+        super().__init__()
+        if max_output_bytes <= 0:
+            source.close()
+            if owned_source is not None:
+                owned_source.close()
+            raise ValueError("decompressed output bound must be positive")
+        if max_cpu_seconds <= 0:
+            source.close()
+            if owned_source is not None:
+                owned_source.close()
+            raise ValueError("decompression CPU bound must be positive")
+        self._source = source
+        self._error_type = error_type
+        self._owned_source = owned_source
+        self._max_output_bytes = max_output_bytes
+        self._max_cpu_seconds = max_cpu_seconds
+        self._bytes_read = 0
+        self._cpu_seconds = 0.0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return False
+
+    def _read_decoded(self, size: int) -> bytes:
+        started_at = time.thread_time()
+        try:
+            try:
+                return self._source.read(size)
+            except (self._error_type, EOFError) as exc:
+                raise ArtifactCompressionError(f"invalid zstd stream: {exc}") from exc
+        finally:
+            self._cpu_seconds += time.thread_time() - started_at
+            if self._cpu_seconds > self._max_cpu_seconds:
+                raise ArtifactDecompressionTimeoutError(
+                    f"zstd decompression exceeded {self._max_cpu_seconds:g} CPU seconds"
+                )
+
+    def readinto(self, buffer: Any) -> int:
+        if self.closed:
+            raise ValueError("I/O operation on closed compressed stream")
+        target = memoryview(buffer).cast("B")
+        if not target:
+            return 0
+        remaining = self._max_output_bytes - self._bytes_read
+        if remaining <= 0:
+            if self._read_decoded(1):
+                raise ArtifactDecompressionLimitError(
+                    f"decompressed content exceeds {self._max_output_bytes} bytes"
+                )
+            return 0
+        chunk = self._read_decoded(min(len(target), remaining))
+        count = len(chunk)
+        target[:count] = chunk
+        self._bytes_read += count
+        return count
+
+    def close(self) -> None:
+        try:
+            self._source.close()
+        finally:
+            try:
+                if self._owned_source is not None:
+                    self._owned_source.close()
+            finally:
+                super().close()
+
+
+def _open_zstd_binary(
+    path: Path | IO[bytes],
+    *,
+    max_compressed_bytes: int = ARTIFACT_MAX_COMPRESSED_BYTES,
+    max_output_bytes: int = ARTIFACT_MAX_DECOMPRESSED_BYTES,
+    max_cpu_seconds: float = ARTIFACT_MAX_CPU_SECONDS,
+) -> IO[bytes]:
+    zstd_mod = _zstd_module()
+    compressed_source = _BoundedCompressedReader(path, max_compressed_bytes)
+    try:
+        decoded_source = cast(
+            IO[bytes],
+            cast(object, zstd_mod.ZstdFile(compressed_source, mode="rb")),
+        )
+        return cast(
+            IO[bytes],
+            _BoundedZstdReader(
+                decoded_source,
+                cast(type[BaseException], zstd_mod.ZstdError),
+                max_output_bytes,
+                max_cpu_seconds,
+                owned_source=compressed_source,
+            ),
+        )
+    except Exception:
+        compressed_source.close()
+        raise
+
+
+@lru_cache(maxsize=_COMPRESSED_SIZE_CACHE_ENTRIES)
+def _zstd_uncompressed_size_cached(path_str: str, mtime_ns: int, disk_size: int) -> int:
+    del mtime_ns, disk_size
+    total = 0
+    with _open_zstd_binary(Path(path_str)) as source:
+        while chunk := source.read(_DECOMPRESSED_CHUNK_BYTES):
+            total += len(chunk)
+    return total
+
+
+def _zstd_uncompressed_size(path: Path) -> int:
+    """Validate and count every zstd frame under the global resource bounds."""
+    stat_result = path.stat()
+    return _zstd_uncompressed_size_cached(str(path), stat_result.st_mtime_ns, stat_result.st_size)
+
+
 @dataclass(frozen=True)
 class ArtifactPath:
     """A path the browser may open as compressed or plain.
 
-    Frozen: equality and hashing key off ``disk_path`` only. Zlib logical size
-    requires a bounded validation scan and is cached by path fingerprint.
+    Frozen: equality and hashing key off ``disk_path`` only. Compressed logical
+    sizes require a bounded validation scan and are cached by path fingerprint.
     """
 
     disk_path: Path
@@ -395,6 +538,10 @@ class ArtifactPath:
     @property
     def is_zlib(self) -> bool:
         return self.disk_path.suffix.lower() == ZLIB_SUFFIX
+
+    @property
+    def is_zstd(self) -> bool:
+        return self.disk_path.suffix.lower() == ZSTD_SUFFIX
 
     @property
     def is_compressed(self) -> bool:
@@ -425,6 +572,8 @@ class ArtifactPath:
             return _gzip_uncompressed_size(self.disk_path)
         if self.is_zlib:
             return _zlib_uncompressed_size(self.disk_path)
+        if self.is_zstd:
+            return _zstd_uncompressed_size(self.disk_path)
         return self.disk_size
 
     @property
@@ -434,6 +583,8 @@ class ArtifactPath:
             return "gzip"
         if self.is_zlib:
             return "zlib"
+        if self.is_zstd:
+            return "zstd"
         return None
 
     @property
@@ -478,6 +629,13 @@ class ArtifactPath:
             )
         if self.is_zlib:
             return _open_zlib_binary(
+                self.disk_path if source is None else source,
+                max_compressed_bytes=max_compressed_bytes,
+                max_output_bytes=max_output_bytes,
+                max_cpu_seconds=max_cpu_seconds,
+            )
+        if self.is_zstd:
+            return _open_zstd_binary(
                 self.disk_path if source is None else source,
                 max_compressed_bytes=max_compressed_bytes,
                 max_output_bytes=max_output_bytes,

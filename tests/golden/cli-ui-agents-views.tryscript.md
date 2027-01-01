@@ -290,10 +290,10 @@ $ node tests/dom/agents-views-session.js
   },
   "markup": {
     "no value a session holds reaches the row as markup": true,
-    "a session row's first line holds the agent, the title link, and the age last": true,
+    "a session row's first line holds the title, muted provider, and age last inside a whole-row link": true,
     "its second line is the status, the project, and the model, parted by the design's separator": true,
     "a row with neither leaves the line empty and no stray separator": true,
-    "a title with no file is plain text in the row": true,
+    "a title with no file is a non-link div item": true,
     "the list names itself": true,
     "the sorted column says so": true,
     "an unsorted column offers its sort": true,

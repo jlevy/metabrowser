@@ -44,6 +44,7 @@ from .model import (
 )
 from .readers import (
     SQLITE_VALUE_MAX_BYTES,
+    GuestSqliteConnection,
     JsonlReader,
     as_dict,
     as_int,
@@ -163,7 +164,7 @@ def _select_list(columns: Iterable[str]) -> str:
 
 
 def _query(
-    conn: sqlite3.Connection,
+    conn: GuestSqliteConnection,
     sql: str,
     args: tuple[object, ...] = (),
     drift: DriftCollector | None = None,
@@ -637,11 +638,15 @@ def extract_usage_line(raw: bytes) -> UsageDelta | None:
     if response_id is None:
         return None
     cache_read = _token_count(record.get("cache_read_tokens"))
-    cached = cache_read if cache_read is not None and cache_read <= inp else None
     cache_write = _token_count(record.get("cache_write_tokens"))
-    if cache_write is not None and cache_write > inp - (cached or 0):
-        cache_write = None
-    reasoning = _token_count(record.get("thinking_tokens") or record.get("reasoning_tokens"))
+    # Antigravity records `input_tokens` as uncached prompt tokens with `cache_read_tokens`
+    # and `cache_write_tokens` reported separately, matching Claude's and urollup's
+    # inclusive input token conservation (`uncached + cache_read + cache_write`).
+    total_input = inp + (cache_read or 0) + (cache_write or 0)
+    raw_reasoning = record.get("thinking_tokens")
+    if raw_reasoning is None:
+        raw_reasoning = record.get("reasoning_tokens")
+    reasoning = _token_count(raw_reasoning)
     if reasoning is not None and reasoning > out:
         reasoning = None
     raw_model = as_str(record.get("model"))
@@ -650,9 +655,9 @@ def extract_usage_line(raw: bytes) -> UsageDelta | None:
         response_id=response_id,
         at=at,
         model=model,
-        input_tokens=inp,
+        input_tokens=total_input,
         output_tokens=out,
-        cached_input=cached,
+        cached_input=cache_read,
         cache_write_input=cache_write,
         reasoning_output=reasoning,
     )

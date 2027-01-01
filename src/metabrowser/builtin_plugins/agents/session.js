@@ -1,9 +1,9 @@
 // The Session view opens a recognized transcript as a Conversation, with an Events view.
 //
-// A view of an `agent-log` file (Claude Code, Codex, or Antigravity JSONL transcript) and of
-// an `agent-thread` file (compressed Codex rollout backed by its history store, or a Gemini CLI
-// single-document JSON chat). The data comes from the `session`, `conversation`, and `records`
-// routes by the file's own path, so a command line reaches the same answers with `metab --api`.
+// A view of an `agent-log` file (Claude Code, Codex, or Antigravity JSONL transcript,
+// plain or compressed) and of an `agent-thread` file (a Gemini CLI single-document JSON chat).
+// The data comes from the `session`, `conversation`, and `records` routes by the file's own
+// path, so a command line reaches the same answers with `metab --api`.
 //
 // A file that is in no agent home (an exported transcript, or one from a Git revision) has
 // no session in the catalog. The page then falls back to the plain Log view when available.

@@ -67,12 +67,32 @@ def test_subagents_are_children_and_nested_spawns_link_by_parent_agent(home: Hom
     assert b.parent_id == syn.AGENT_A
 
 
-def test_compressed_transcript_is_listed_from_stat_only(home: Home) -> None:
+def test_compressed_transcript_is_summarized_and_streamed(home: Home) -> None:
     s3 = _by_id(home)[syn.S3]
-    assert s3.size_bytes == 100
+    zst_path = home.path / "projects/-work-alpha" / f"{syn.S3}.jsonl.zst"
+    assert s3.size_bytes == zst_path.stat().st_size
+    # Fast-pass discovery stays stat-only for compressed archives.
     assert (s3.cwd, s3.started_at, s3.title) == (None, None, None)
-    assert claude.summarize(home, s3) == (s3, claude.summarize(home, s3)[1])
-    assert list(claude.stream(home, syn.S3)) == []
+    summary, drift = claude.summarize(home, s3)
+    assert (summary.records, summary.turns, summary.status) == (2, 1, "finished")
+    assert summary.cwd == "/work/alpha"
+    assert summary.models == ("claude-test-1",)
+    assert not drift.truncated
+    events = list(claude.stream(home, syn.S3))
+    assert [e.kind for e in events] == ["prompt", "text", "metering"]
+
+
+def test_damaged_compressed_transcript_fails_closed(tmp_path: Path) -> None:
+    project = tmp_path / "projects" / "-p"
+    project.mkdir(parents=True)
+    damaged = project / "bad-session.jsonl.zst"
+    damaged.write_bytes(b"\x28\xb5\x2f\xfd" + b"x" * 96)
+    home = Home("claude", tmp_path)
+    discovered = _by_id(home)["bad-session"]
+    summary, drift = claude.summarize(home, discovered)
+    assert summary == discovered
+    assert drift.truncated is True
+    assert list(claude.stream(home, "bad-session")) == []
 
 
 def test_summarize_main_session(home: Home) -> None:

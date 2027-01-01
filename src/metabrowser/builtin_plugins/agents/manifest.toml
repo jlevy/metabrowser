@@ -44,15 +44,6 @@ id = "agent-log"
 match = { ext = ".jsonl", adapter = "pi" }
 priority = 0
 
-# A Codex rollout that Codex has compressed with zstd. Metabrowser reads no zstd, so the
-# file's kind is claimed by its path, and its views read the thread's history store
-# through the `session` and `records` routes instead (agents/codex.py).
-[[kind]]
-id = "agent-thread"
-binary = true
-match = { path_glob = "**/sessions/**/rollout-*.jsonl.zst" }
-priority = 0
-
 # A Gemini CLI single-document JSON chat (`~/.gemini/tmp/<slug>/chats/session-*.json`).
 # Claimed above generic `structured` JSON so opening a chat opens its Session and Log
 # views through the `session` and `records` routes (agents/gemini.py).
@@ -164,3 +155,13 @@ methods = ["GET"]
 route = "watch"
 sidekick = "metabrowser.builtin_plugins.agents.routes:watch_handler"
 methods = ["POST"]
+
+[[data_hook]]
+route = "usage"
+sidekick = "metabrowser.builtin_plugins.agents.routes:usage_handler"
+methods = ["GET"]
+
+[[data_hook]]
+route = "turn-activity"
+sidekick = "metabrowser.builtin_plugins.agents.routes:turn_activity_handler"
+methods = ["GET"]

@@ -554,7 +554,7 @@ class SessionMonitor:
         """
 
         provider = PROVIDERS[home.agent]
-        if path.name.endswith(".zst") or not is_within(path, home.path):
+        if not is_within(path, home.path):
             return False, 0
         if provider.is_transcript_path is not None and not provider.is_transcript_path(home, path):
             return False, 0
@@ -571,11 +571,16 @@ class SessionMonitor:
             return disk_grew, 0
 
         if provider.extract_usage_line is not None:
-            res = (
-                ledger.ingest_jsonl_append(path, provider.extract_usage_line, max_bytes=max_bytes)
-                if max_bytes is not None
-                else ledger.ingest_jsonl_append(path, provider.extract_usage_line)
-            )
+            if path.name.endswith((".jsonl.zst", ".jsonl.gz")):
+                res = ledger.ingest_archive_jsonl(path, provider.extract_usage_line)
+            else:
+                res = (
+                    ledger.ingest_jsonl_append(
+                        path, provider.extract_usage_line, max_bytes=max_bytes
+                    )
+                    if max_bytes is not None
+                    else ledger.ingest_jsonl_append(path, provider.extract_usage_line)
+                )
             if not res.changed and not res.more:
                 _lru_put(self._cold_skipped, key, sig)
             else:
@@ -639,7 +644,7 @@ class SessionMonitor:
                 if processed >= max_files or self._epoch_changed(epoch):
                     break
                 path = Path(raw_path)
-                if path.name.endswith(".zst") or not is_within(path, home.path):
+                if not is_within(path, home.path):
                     continue
                 sig = self._stat_signature(path)
                 if sig is None:
