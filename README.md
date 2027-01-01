@@ -11,15 +11,6 @@ It is *not* an editor or an agent interface.
 It works with any coding agent environment, sits alongside the tools you already use,
 and replaces browsing files in an IDE or on `github.com`.
 
-Start with Recent to see what just changed, Treemap to see what takes up space, Activity
-to follow Git and GitHub events, and Code to inspect language and folder metrics.
-Coding agents query the same workspace through the `metab` CLI and hand any file, diff,
-or pull request straight into your window.
-
-With a decoupled Python backend and a simple, fast JavaScript frontend, you or your
-agents can extend it for new file types, remote or custom filesystems, and text or
-graphical visualizations.
-
 ## Quick Start
 
 Choose one of two install paths (both share the `metab` CLI and update independently):
