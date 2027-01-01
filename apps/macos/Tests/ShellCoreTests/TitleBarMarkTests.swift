@@ -4,11 +4,12 @@ import Testing
 @testable import ShellCore
 
 @Suite struct ProjectLinksTests {
-    @Test func theMarkLeadsToTheRepositoryOnGitHub() {
+    @Test func theRepositoryLinkIsCanonicalOnGitHub() {
         #expect(ProjectLinks.repository.absoluteString == "https://github.com/jlevy/metabrowser")
         #expect(ProjectLinks.repository.scheme == "https")
         #expect(ProjectLinks.repository.host() == "github.com")
-        #expect(ProjectLinks.repositoryLabel == "Metabrowser on GitHub")
+        #expect(PresentPlan.repositoryURL(ProjectLinks.repository.absoluteString) == ProjectLinks.repository)
+        #expect(ProjectLinks.markMenuLabel == "Metabrowser")
     }
 
     @Test func theCreditLeadsToTheAuthorsPage() {
@@ -17,11 +18,25 @@ import Testing
         #expect(ProjectLinks.author.scheme == "https")
     }
 
-    @Test func theOtherLinksAreUnderTheRepository() {
-        #expect(ProjectLinks.readme.absoluteString == "https://github.com/jlevy/metabrowser#readme")
+    @Test func theProjectMenuItemsExposeWebsiteDocsAndCloudMirrorInOrder() {
+        #expect(ProjectMenuItem.allCases == [.website, .documentation, .code])
+        #expect(
+            ProjectMenuItem.allCases.map(\.title) == [
+                "Metabrowser Website",
+                "Metabrowser Documentation",
+                "Metabrowser Code",
+            ])
+        #expect(ProjectMenuItem.website.action == .openExternalURL(URL(string: "https://metabrowser.dev/")!))
+        #expect(ProjectMenuItem.documentation.action == .openExternalURL(URL(string: "https://metabrowser.dev/docs/")!))
+        #expect(
+            ProjectMenuItem.code.action
+                == .openRepositoryMirror(URL(string: "https://github.com/jlevy/metabrowser")!))
+    }
+
+    @Test func theWebsiteDocsAndSetupLinksMatchTheirDestinations() {
         #expect(ProjectLinks.installationGuide.absoluteString
             == "https://metabrowser.dev/docs/installation.html")
-        #expect(ProjectLinks.website.absoluteString == "https://metabrowser.dev")
+        #expect(ProjectLinks.website.absoluteString == "https://metabrowser.dev/")
         #expect(ProjectLinks.docs.absoluteString == "https://metabrowser.dev/docs/")
         #expect(ProjectLinks.setupHelp.absoluteString
             == "https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup")

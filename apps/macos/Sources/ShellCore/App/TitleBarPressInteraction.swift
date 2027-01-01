@@ -3,7 +3,7 @@ import CoreGraphics
 /// What a title-bar control that opens something on a click does with the pointer: when
 /// it lights, and whether a press opens or drags the window. Two controls use it, and
 /// feed it AppKit's events and carry out the effects it returns: the mark
-/// (`TitleBarMarkButton`), which opens the project's page, and the title
+/// (`TitleBarMarkButton`), which opens the project menu, and the title
 /// (`TitleBarTitleView`), which opens the folder chooser.
 ///
 /// - A press that is released inside the control's highlight opens, once.

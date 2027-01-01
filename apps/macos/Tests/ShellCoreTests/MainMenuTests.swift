@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import ShellCore
 import Testing
 @testable import Metabrowser
 
@@ -133,5 +134,135 @@ struct MainMenuTests {
         let updatesItem = appSubmenu.items[settingsIndex + 1]
         #expect(updatesItem.title == "Check for Updates…")
         #expect(updatesItem.action == #selector(AppDelegate.checkForUpdates(_:)))
+    }
+
+    @Test func helpMenuAndTitleBarMarkDropdownShareTheSameProjectItems() throws {
+        let app = NSApplication.shared
+        let previousWindowMenu = app.windowsMenu
+        let previousHelpMenu = app.helpMenu
+        defer {
+            app.windowsMenu = previousWindowMenu
+            app.helpMenu = previousHelpMenu
+        }
+        let recentFolders = RecentFolders()
+        let menu = MainMenu.build(appName: "Metabrowser", recentFolders: recentFolders)
+        let helpMenu = try #require(app.helpMenu)
+        #expect(menu.item(withTitle: "Help")?.submenu === helpMenu)
+
+        let expectedCount = ProjectMenuItem.allCases.count
+        let helpProjectItems = Array(helpMenu.items.prefix(expectedCount))
+        #expect(helpMenu.items.count == expectedCount + 4)
+        #expect(helpMenu.items[expectedCount].isSeparatorItem)
+        #expect(
+            helpMenu.items.dropFirst(expectedCount + 1).map(\.title) == [
+                "Check Setup…",
+                "Open Logs Folder",
+                "Open Event Log",
+            ])
+
+        let markController = TitleBarMarkController()
+        let button = markController.button
+        #expect(button.toolTip == ProjectLinks.markMenuLabel)
+        #expect(button.accessibilityRole() == .popUpButton)
+        #expect(button.accessibilityLabel() == ProjectLinks.markMenuLabel)
+        #expect(button.isAccessibilitySelectorAllowed(#selector(NSView.accessibilityPerformPress)))
+        #expect(button.isAccessibilitySelectorAllowed(#selector(NSView.accessibilityPerformShowMenu)))
+
+        var presentedMenu: NSMenu?
+        var wasOpenDuringPresent = false
+        button.presentMenu = { dropdown, _, _ in
+            wasOpenDuringPresent = button.isMenuOpen
+            presentedMenu = dropdown
+        }
+        button.showMenu()
+        #expect(wasOpenDuringPresent)
+        #expect(!button.isMenuOpen)
+
+        let dropdownItems = try #require(presentedMenu).items
+        #expect(dropdownItems.count == expectedCount)
+        #expect(helpProjectItems.map(\.title) == ProjectMenuItem.allCases.map(\.title))
+        #expect(dropdownItems.map(\.title) == helpProjectItems.map(\.title))
+        #expect(dropdownItems.map(\.action) == helpProjectItems.map(\.action))
+        #expect(
+            dropdownItems.compactMap { $0.representedObject as? ProjectMenuItem }
+                == ProjectMenuItem.allCases)
+        #expect(
+            helpProjectItems.compactMap { $0.representedObject as? ProjectMenuItem }
+                == ProjectMenuItem.allCases)
+        #expect(dropdownItems.allSatisfy { $0.target == nil })
+        #expect(helpProjectItems.allSatisfy { $0.target == nil })
+    }
+
+    @Test func titleBarMarkClickOpensMenuWhileDragMovesWindowInstead() throws {
+        let markController = TitleBarMarkController()
+        let button = markController.button
+        button.layoutSubtreeIfNeeded()
+        let center = NSPoint(x: button.bounds.midX, y: button.bounds.midY)
+
+        var menuOpenCount = 0
+        var dragCount = 0
+        button.presentMenu = { _, _, _ in menuOpenCount += 1 }
+        button.dragWindow = { _ in dragCount += 1 }
+
+        let down = try mouseEvent(.leftMouseDown, at: center)
+        let up = try mouseEvent(.leftMouseUp, at: center)
+        button.mouseDown(with: down)
+        button.mouseUp(with: up)
+        #expect(menuOpenCount == 1)
+        #expect(dragCount == 0)
+
+        let dragStart = try mouseEvent(.leftMouseDown, at: center)
+        let dragged = try mouseEvent(
+            .leftMouseDragged,
+            at: NSPoint(x: center.x + TitleBarPressInteraction.dragDistance + 1, y: center.y))
+        let dragEnd = try mouseEvent(.leftMouseUp, at: center)
+        button.mouseDown(with: dragStart)
+        button.mouseDragged(with: dragged)
+        button.mouseUp(with: dragEnd)
+        #expect(menuOpenCount == 1)
+        #expect(dragCount == 1)
+    }
+
+    @Test func projectMenuItemsDispatchExternalURLsAndCloudMirrorThroughAppDelegate() throws {
+        let app = NSApplication.shared
+        let previousWindowMenu = app.windowsMenu
+        let previousHelpMenu = app.helpMenu
+        defer {
+            app.windowsMenu = previousWindowMenu
+            app.helpMenu = previousHelpMenu
+        }
+        let recentFolders = RecentFolders()
+        _ = MainMenu.build(appName: "Metabrowser", recentFolders: recentFolders)
+        let helpMenu = try #require(app.helpMenu)
+        let helpItems = Array(helpMenu.items.prefix(ProjectMenuItem.allCases.count))
+        let dropdownItems = MainMenu.projectMenu().items
+
+        let delegate = AppDelegate()
+        var openedExternal: [URL] = []
+        var openedMirrors: [URL] = []
+        delegate.openExternalURL = { openedExternal.append($0) }
+        delegate.onOpenRepositoryMirror = { openedMirrors.append($0) }
+
+        for sourceItems in [helpItems, dropdownItems] {
+            openedExternal.removeAll()
+            openedMirrors.removeAll()
+            for item in sourceItems {
+                let action = try #require(item.action)
+                #expect(app.sendAction(action, to: delegate, from: item))
+            }
+            #expect(openedExternal == [
+                URL(string: "https://metabrowser.dev/")!,
+                URL(string: "https://metabrowser.dev/docs/")!,
+            ])
+            #expect(openedMirrors == [
+                URL(string: "https://github.com/jlevy/metabrowser")!,
+            ])
+        }
+    }
+
+    private func mouseEvent(_ type: NSEvent.EventType, at location: NSPoint) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(
+            with: type, location: location, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
     }
 }

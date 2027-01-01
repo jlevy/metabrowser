@@ -35,7 +35,9 @@ Local files need no GitHub account; Git history and public clones need Git, whil
 private GitHub URLs and fresh pull-request data also need a signed-in `gh`. Follow
 [Git and GitHub Setup](guide-installation.md#git-and-github-setup), then use **Settings
 \> CLI Setup > Refresh** and **Help > Check Setup…** to check what the app finds.
-**Help > Metabrowser Documentation** opens the project’s starting guide.
+**Help > Metabrowser Website** and **Help > Metabrowser Documentation** open the project
+website and documentation in your default browser, and **Help > Metabrowser Code** opens
+`jlevy/metabrowser` as a cloud mirror window inside Metabrowser.
 
 ## Opening Folders and Files
 
@@ -277,12 +279,14 @@ the app, and so does `open -b io.github.jlevy.metabrowser URL`
 
 The menus add what a browser would: File > Restart Server, Open in Default Browser, Open
 Server Log (each folder has its own log), and Print; View > Back, Forward, Reload Page,
-and zoom, which the app remembers; Edit > Find; and Help > Metabrowser Documentation,
-Check Setup…, Open Logs Folder, and Open Event Log, which opens Metabrowser’s own
-[event log](dev-realtime-debugging.md#browsing-the-log), the record of what the servers
-it runs did and how long each took, at its newest segment in a window on the log’s own
-folder, which Open Recent does not list.
-The mark at the title bar’s trailing end opens the project on GitHub.
+and zoom, which the app remembers; Edit > Find; and Help > Metabrowser Website,
+Metabrowser Documentation, Metabrowser Code (which opens `jlevy/metabrowser` as a cloud
+mirror window in the app), Check Setup…, Open Logs Folder, and Open Event Log, which
+opens Metabrowser’s own [event log](dev-realtime-debugging.md#browsing-the-log), the
+record of what the servers it runs did and how long each took, at its newest segment in
+a window on the log’s own folder, which Open Recent does not list.
+The mark at the title bar’s trailing end opens a menu with those same three Metabrowser
+items.
 
 Back and Forward sit in a fixed position to the right of the project chooser slot so
 they never shift as folder or repository names change length; long names truncate with
