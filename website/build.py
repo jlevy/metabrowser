@@ -232,7 +232,10 @@ def build(output: Path, media: Path | None = None, *, retain_previous: bool = Fa
 
 OG_WIDTH = 1200
 OG_HEIGHT = 630
-DEFAULT_DESCRIPTION = "Fast local browser for files, Git history, and offline PRs."
+DEFAULT_DESCRIPTION = (
+    "Effortlessly review thousands of PRs and millions of files. "
+    "Web and native macOS app with fast offline caching."
+)
 TWITTER_CREATOR = "@ojoshe"
 DARK_THEME_COLOR = "#15171e"
 EARLY_FONT_OVERRIDE_STYLE = (
@@ -322,17 +325,27 @@ def _verify_svg(data: bytes, label: str) -> None:
 
 
 def _extract_description(markdown: str, *, limit: int = 180) -> str:
-    """Derive a clean plain-text page description from the first real prose paragraph."""
+    """Derive a clean plain-text page description from opening prose paragraphs."""
     html = parse_markdown(markdown, title="", trust_mode="sanitized").html
+    paragraphs: list[str] = []
     for match in re.finditer(r"<p>(.*?)</p>", html, flags=re.DOTALL):
         plain = re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", "", match.group(1)))).strip()
         if len(plain) < 20 or plain == "METABROWSER_GALLERY":
             continue
-        if len(plain) <= limit:
-            return plain
-        cut = plain[:limit].rsplit(" ", 1)[0].rstrip(".,;:-\u2014")
-        return f"{cut}…"
-    return DEFAULT_DESCRIPTION
+        paragraphs.append(plain)
+    if not paragraphs:
+        return DEFAULT_DESCRIPTION
+    combined = paragraphs[0]
+    for extra in paragraphs[1:]:
+        candidate = f"{combined} {extra}"
+        if len(candidate) <= limit:
+            combined = candidate
+        else:
+            break
+    if len(combined) <= limit:
+        return combined
+    cut = combined[:limit].rsplit(" ", 1)[0].rstrip(".,;:-\u2014")
+    return f"{cut}…"
 
 
 def _load_og_image(output: Path) -> str:
@@ -655,9 +668,10 @@ def _render_llms_txt(uvx_cli: str) -> str:
     sections: list[str] = [
         "# Metabrowser",
         (
-            "> Fast local browser for files, structured data, Git history, and offline GitHub "
-            "pull requests. Runs as a native macOS app or in any web browser from one Python CLI "
-            "(`metab`)."
+            "> Effortlessly review thousands of PRs and millions of files. Understand massive "
+            "GitHub repos and see what your hundreds of agents are changing on local or remote "
+            "filesystems. Web and native macOS app with fast offline caching, backed by one "
+            "Python CLI (`metab`)."
         ),
         f"Base URL: {base_url}",
         (
@@ -1335,10 +1349,8 @@ def render(output: Path, media: Path | None) -> None:
             target.with_suffix(".md").write_text(rewritten_md, encoding="utf-8")
 
     home_subtitle = "\n".join(
-        line.strip()
-        for line in body.split("<!-- demos -->", 1)[0].strip().splitlines()[1:]
-        if line.strip()
-    )
+        line.strip() for line in body.split("<!-- demos -->", 1)[0].strip().splitlines()[1:]
+    ).strip()
     publish(HOME, "index.html", body.strip().replace("<!-- demos -->", "METABROWSER_GALLERY"))
     (output / "index.md").write_text(
         _render_home_markdown(

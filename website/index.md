@@ -69,10 +69,12 @@ colophon:
     is without warranty. Contact me if you are interested in a commercial license (Twitter DMs are
     best).
 ---
-# Effortlessly browse millions of files and thousands of PRs.
+# Effortlessly review thousands of PRs and millions of files.
 
-See what dozens or hundreds of agents are changing on local or remote filesystems.
-Works offline, extends in two files, and runs in a native macOS app or any web browser.
+Understand massive GitHub repos.
+See what your hundreds of agents are changing on local or remote filesystems.
+
+Web and native macOS app with fast offline caching.
 
 <!-- demos -->
 

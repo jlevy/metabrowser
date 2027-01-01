@@ -1161,8 +1161,36 @@ def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(tmp_path: Path) -> 
 
     # Homepage /index.md structure, single-source content, and colophon ordering.
     home_md = (output / "index.md").read_text(encoding="utf-8")
+    home_html = (output / "index.html").read_text(encoding="utf-8")
+    expected_headline = "Effortlessly review thousands of PRs and millions of files"
+    expected_desc = (
+        "Understand massive GitHub repos. See what your hundreds of agents are changing on "
+        "local or remote filesystems. Web and native macOS app with fast offline caching."
+    )
     published = published_macos_version()
-    assert home_md.startswith("# Metabrowser: ")
+    assert f"<title>Metabrowser: {expected_headline}.</title>" in home_html
+    hero_match = re.search(r'<section class="mb-hero">(.*?)</section>', home_html, flags=re.DOTALL)
+    assert hero_match is not None
+    hero_html = hero_match.group(1)
+    assert re.search(rf"<h1\b[^>]*>{re.escape(expected_headline)}\.</h1>", hero_html)
+    assert hero_html.count("<p>") == 2
+    assert (
+        "<p>Understand massive GitHub repos.\n"
+        "See what your hundreds of agents are changing on local or remote filesystems.</p>"
+        in hero_html
+        or "<p>Understand massive GitHub repos. "
+        "See what your hundreds of agents are changing on local or remote filesystems.</p>"
+        in hero_html
+    )
+    assert "<p>Web and native macOS app with fast offline caching.</p>" in hero_html
+    assert f'<meta name="description" content="{expected_desc}">' in home_html
+    assert f'<meta property="og:description" content="{expected_desc}">' in home_html
+    assert f'<meta name="twitter:description" content="{expected_desc}">' in home_html
+    assert (
+        f'<meta property="og:image:alt" content="Metabrowser: {expected_headline}.">' in home_html
+    )
+    assert home_md.startswith(f"# Metabrowser: {expected_headline}\n")
+    assert "\n\nWeb and native macOS app with fast offline caching.\n\n" in home_md
     assert "[llms.txt](llms.txt)" in home_md
     assert "uvx metabrowser@latest docs" in home_md
     assert f"Metabrowser-{published}-arm64.dmg" in home_md
@@ -1182,7 +1210,6 @@ def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(tmp_path: Path) -> 
             assert f"({Path(route).with_suffix('.md').as_posix()})" in home_md
 
     # Colophon order and copy match in both index.html and index.md.
-    home_html = (output / "index.html").read_text(encoding="utf-8")
     for surface_name, text in (("index.html", home_html), ("index.md", home_md)):
         pos_built = text.index("Built with 🤍 by ")
         pos_hear = text.index("I’d love to hear if you find it useful or what you do with it.")
@@ -1192,7 +1219,7 @@ def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(tmp_path: Path) -> 
     # /llms.txt conforms to llmstxt.org and indexes every manual + CLI docs guidance.
     llms_text = llms_path.read_text(encoding="utf-8")
     assert "\u2014" not in llms_text
-    assert llms_text.startswith("# Metabrowser\n\n> ")
+    assert llms_text.startswith(f"# Metabrowser\n\n> {expected_headline}.")
     assert "Base URL: https://metabrowser.dev" in llms_text
     assert "https://metabrowser.dev/index.md" in llms_text
     assert "uvx metabrowser@latest docs" in llms_text
