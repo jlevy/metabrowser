@@ -223,6 +223,71 @@ struct MainMenuTests {
         #expect(dragCount == 1)
     }
 
+    /// Regression test: right-click and Control-click open the menu without going through
+    /// `interaction.released(inside:)`, so `showMenu()` itself must clear hover and press
+    /// state before tracking so the highlight never stays stuck lit after the menu closes.
+    @Test func titleBarMarkSecondaryAndControlClicksClearHoverAndPressAfterMenuDismisses() throws {
+        let markController = TitleBarMarkController()
+        let button = markController.button
+        button.layoutSubtreeIfNeeded()
+        let center = NSPoint(x: button.bounds.midX, y: button.bounds.midY)
+
+        var presentedStates: [(open: Bool, hovered: Bool, pressed: Bool)] = []
+        button.presentMenu = { _, _, _ in
+            presentedStates.append((button.isMenuOpen, button.isHovered, button.isPressed))
+        }
+
+        let enter = try enterEvent(at: center)
+        button.mouseEntered(with: enter)
+        #expect(button.isHovered)
+        button.rightMouseDown(with: try mouseEvent(.rightMouseDown, at: center))
+        #expect(presentedStates.count == 1)
+        #expect(presentedStates[0].open && !presentedStates[0].hovered && !presentedStates[0].pressed)
+        #expect(!button.isHovered && !button.isPressed && !button.isMenuOpen)
+
+        button.mouseEntered(with: enter)
+        #expect(button.isHovered)
+        button.mouseDown(with: try mouseEvent(.leftMouseDown, at: center, modifiers: [.control]))
+        #expect(presentedStates.count == 2)
+        #expect(presentedStates[1].open && !presentedStates[1].hovered && !presentedStates[1].pressed)
+        #expect(!button.isHovered && !button.isPressed && !button.isMenuOpen)
+    }
+
+    /// Regression test: the dropdown anchor mirrors cleanly between LTR and RTL so the
+    /// menu stays aligned with the mark's trailing edge inside the window frame.
+    @Test func titleBarMarkMenuAnchorAlignsTrailingEdgeInsideWindowInLTRAndRTL() throws {
+        let markController = TitleBarMarkController()
+        let button = markController.button
+        button.layoutSubtreeIfNeeded()
+
+        button.makeMenu = {
+            let menu = MainMenu.projectMenu()
+            menu.minimumWidth = 180
+            return menu
+        }
+
+        var captured: [(menuWidth: CGFloat, anchor: NSPoint)] = []
+        button.presentMenu = { menu, point, _ in
+            captured.append((menu.size.width, point))
+        }
+
+        button.userInterfaceLayoutDirection = .leftToRight
+        let ltrHighlight = button.placement.highlight
+        button.showMenu()
+        let ltr = try #require(captured.last)
+        #expect(ltr.menuWidth >= 180)
+        #expect(ltr.anchor.y == ltrHighlight.minY - 2)
+        #expect(ltr.anchor.x == ltrHighlight.maxX - ltr.menuWidth)
+
+        button.userInterfaceLayoutDirection = .rightToLeft
+        let rtlHighlight = button.placement.highlight
+        button.showMenu()
+        let rtl = try #require(captured.last)
+        #expect(rtl.menuWidth >= 180)
+        #expect(rtl.anchor.y == rtlHighlight.minY - 2)
+        #expect(rtl.anchor.x == rtlHighlight.minX + rtl.menuWidth)
+    }
+
     @Test func projectMenuItemsDispatchExternalURLsAndCloudMirrorThroughAppDelegate() throws {
         let app = NSApplication.shared
         let previousWindowMenu = app.windowsMenu
@@ -260,9 +325,17 @@ struct MainMenuTests {
         }
     }
 
-    private func mouseEvent(_ type: NSEvent.EventType, at location: NSPoint) throws -> NSEvent {
+    private func mouseEvent(
+        _ type: NSEvent.EventType, at location: NSPoint, modifiers: NSEvent.ModifierFlags = []
+    ) throws -> NSEvent {
         try #require(NSEvent.mouseEvent(
-            with: type, location: location, modifierFlags: [], timestamp: 0,
+            with: type, location: location, modifierFlags: modifiers, timestamp: 0,
             windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+    }
+
+    private func enterEvent(at location: NSPoint) throws -> NSEvent {
+        try #require(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: location, modifierFlags: [], timestamp: 0,
+            windowNumber: 0, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
     }
 }

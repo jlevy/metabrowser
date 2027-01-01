@@ -20,7 +20,7 @@ import CoreGraphics
 ///   not given would neither drag the window nor open.
 public nonisolated struct TitleBarPressInteraction: Equatable, Sendable {
     public enum Effect: Equatable, Sendable {
-        /// Open what the control opens: the project's page, or the chooser.
+        /// Open what the control opens: the project menu, or the chooser.
         case open
         /// Drag the window from the press.
         case drag

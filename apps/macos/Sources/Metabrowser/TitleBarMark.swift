@@ -74,7 +74,7 @@ final class TitleBarMarkButton: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("unused") }
 
-    private var placement: TitleBarMarkLayout {
+    var placement: TitleBarMarkLayout {
         TitleBarMarkLayout(
             markAspectRatio: TitleBarMarkImageView.aspectRatio, barHeight: bounds.height,
             rightToLeft: userInterfaceLayoutDirection == .rightToLeft)
@@ -185,6 +185,8 @@ final class TitleBarMarkButton: NSView {
     /// the window frame rather than extending past its trailing edge.
     func showMenu() {
         guard !isMenuOpen else { return }
+        interaction.deactivated()
+        pressEvent = nil
         let menu = makeMenu()
         isMenuOpen = true
         defer { isMenuOpen = false }
@@ -193,7 +195,7 @@ final class TitleBarMarkButton: NSView {
         let menuWidth = menu.size.width
         let x: CGFloat =
             if isRTL {
-                highlight.minX
+                menuWidth > 0 ? highlight.minX + menuWidth : highlight.minX
             } else if menuWidth > 0 {
                 highlight.maxX - menuWidth
             } else {
