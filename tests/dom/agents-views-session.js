@@ -349,6 +349,84 @@ async function main() {
     assert(answers.length === 0 && !poll.state().running, "it ends on a complete summary");
     poll.dispose();
   }
+  {
+    // Push-driven header revalidation (`createCoalescedRefresh`): coalesces 1 Hz bursts
+    // into at most one request per cooldown window plus a trailing refresh after writes stop.
+    const clock = createClock();
+    const runs = [];
+    let holdResolve = null;
+    const refresh = poller.createCoalescedRefresh({
+      ...clock,
+      cooldownMs: 3000,
+      run: async (signal) => {
+        runs.push(`run@${clock.now() - 1_000_000}`);
+        if (holdResolve === "hold") {
+          await new Promise((resolve) => {
+            holdResolve = resolve;
+          });
+        }
+        if (signal.aborted) {
+          runs.push("aborted");
+        }
+      },
+    });
+    // Initial header load marks data fresh, suppressing immediate burst until cooldown elapses.
+    refresh.markFresh();
+    refresh.trigger();
+    refresh.trigger();
+    await clock.advance(1000);
+    refresh.trigger();
+    assert(runs.length === 0, "triggers during initial cooldown coalesce to a single trailing run");
+    await clock.advance(2000);
+    assert(
+      runs.length === 1 && runs[0] === "run@3000",
+      "trailing refresh fires once cooldown ends",
+    );
+
+    // Trigger arriving while a refresh is in flight never aborts it, and schedules one trailing run.
+    await clock.advance(3000);
+    holdResolve = "hold";
+    refresh.trigger();
+    await settle();
+    assert(refresh.state().inFlight, "immediate run starts after cooldown");
+    refresh.trigger();
+    assert(
+      runs.filter((entry) => entry === "aborted").length === 0,
+      "in-flight refresh is not aborted",
+    );
+    holdResolve();
+    await settle();
+    await clock.advance(3000);
+    assert(runs.length === 3, "trailing refresh runs once after in-flight completes + cooldown");
+
+    // Hidden view defers pending triggers until visibility returns, then flushes cleanly.
+    clock.setVisible(false);
+    await clock.advance(5000);
+    refresh.trigger();
+    await settle();
+    assert(runs.length === 3, "hidden view runs no header refresh");
+    assert(refresh.state().pending, "trigger while hidden stays pending");
+    clock.setVisible(true);
+    await settle();
+    assert(runs.length === 4, "visibility restoration flushes pending header refresh");
+
+    // markFresh resets an armed trailing timer to a full cooldown window.
+    await clock.advance(1000);
+    refresh.trigger();
+    assert(refresh.state().timerScheduled, "trigger during cooldown arms timer");
+    refresh.markFresh();
+    await clock.advance(2000);
+    assert(runs.length === 4, "markFresh resets prior armed timer to full cooldown");
+    await clock.advance(1000);
+    assert(runs.length === 5, "trailing refresh runs once refreshed cooldown finishes");
+
+    refresh.dispose();
+    assert(clock.pendingTimers() === 0, "disposed refresh leaves no timer");
+    polling["coalesced header refresh throttles bursts without dropping trailing updates"] = {
+      runs,
+      timersAfterDispose: clock.pendingTimers(),
+    };
+  }
   transcript.poll = polling;
 
   // -- what the home derives -------------------------------------------------------------

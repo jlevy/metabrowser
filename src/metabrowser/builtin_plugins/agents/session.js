@@ -11,13 +11,20 @@
 // and the page shows a shape-only progress placeholder until the answer arrives.
 
 import { durationText, progressView } from "./home-model.js";
-import { browserClock, createPoller, PROGRESS_POLL_MS, retrying } from "./poller.js";
+import {
+  browserClock,
+  createCoalescedRefresh,
+  createPoller,
+  PROGRESS_POLL_MS,
+  retrying,
+} from "./poller.js";
 import { statusBadge } from "./session-rows.js";
 import {
   agentLabel,
   createWatchLease,
   ensureConversationStyles,
   ensureViewStyles,
+  fetchSessionConditional,
   joinGroups,
   openSessionLink,
   readConversation,
@@ -49,6 +56,12 @@ export const EVENTS_PAGE = 200;
 
 /** The route's refusal that means the catalog has not listed its sessions yet: ask again. */
 export const CATALOG_INCOMPLETE = "catalog_incomplete";
+
+/** Minimum interval between push-driven `/api/plugin/agents/session` header revalidations
+ * while a transcript is actively streaming (measured on a 200-child Antigravity session
+ * whose header payload is ~110 KB; coalesces 1 Hz `file_changed` bursts into at most one
+ * conditional `If-None-Match` refresh every 3 s plus one trailing refresh once writes pause). */
+export const HEADER_REFRESH_COOLDOWN_MS = 3_000;
 
 /**
  * Measured catalog progress text while waiting for the catalog's first pass, or `""` when
@@ -232,11 +245,13 @@ export function mountSession(container, ctx, mb, withHeader) {
   const path = ctx.path ?? "";
   const modeId = `agents-mode-${++sessionModeNumber}`;
   const controller = new AbortController();
+  const openingController = new AbortController();
   const clock = browserClock();
   const menuId = `agents-kind-menu-${++nextMenuId}`;
   const fc = mb.filterControls;
   let disposed = false;
   let suspended = false;
+  let fallbackActive = false;
   /** @type {(() => void) | null} */
   let fallbackDispose = null;
   /** @type {string | null} */
@@ -244,27 +259,30 @@ export function mountSession(container, ctx, mb, withHeader) {
   let menuOpen = false;
   let cursor = 0;
   let generation = 0;
-  let headerGeneration = 0;
+  /** @type {string | null} */
+  let headerEtag = null;
   /** @type {AbortController | null} */
   let eventsFlight = null;
-  /** @type {AbortController | null} */
-  let headerFlight = null;
   /** @type {(() => void) | null} */
   let unbindFilter = null;
   /** @type {Awaited<ReturnType<typeof import("./conversation.js").mountConversation>> | null} */
   let conversation = null;
   let showConversation = false;
   let automaticConversation = false;
+  let userSelectedMode = false;
   let conversationLoading = false;
   /** @type {Set<() => void>} */
   const visibilityListeners = new Set();
 
   // Session already has the file address. Fetch its first bounded conversation page in parallel
   // with the header and presentation assets so Conversation paints immediately when selected.
-  let openingPage =
+  // Retain the promise separately so `begin()` can inspect whether direct reading succeeded
+  // during `CATALOG_INCOMPLETE` without re-passing it to `mountConversation`.
+  const openingPagePromise =
     withHeader && path
-      ? readConversation(mb, { path }, controller.signal).catch(() => null)
+      ? readConversation(mb, { path }, openingController.signal).catch(() => null)
       : undefined;
+  let openingPage = openingPagePromise;
   if (withHeader && path) {
     void ensureConversationStyles(container.ownerDocument);
     void import("./conversation.js").catch(() => {});
@@ -512,20 +530,27 @@ export function mountSession(container, ctx, mb, withHeader) {
     }
   }
 
+  function hideConversationForStatus() {
+    conversation?.dispose();
+    conversation = null;
+    showConversation = false;
+    root.classList?.remove("agents-session-reading-conversation");
+    conversationHost.hidden = true;
+    eventsHost.hidden = false;
+    modes?.setAttribute("hidden", "");
+  }
+
   /**
    * The file is no session of a catalog: show the plain Log an agent-log file has, or say so.
    *
    * @param {string} message
    */
   async function fallback(message) {
+    fallbackActive = true;
+    openingController.abort();
     watchLease?.dispose();
-    conversation?.dispose();
-    conversation = null;
-    showConversation = false;
-    root.classList.remove("agents-session-reading-conversation");
-    conversationHost.hidden = true;
-    eventsHost.hidden = false;
-    modes?.setAttribute("hidden", "");
+    headerRefresh.dispose();
+    hideConversationForStatus();
     const raw = ctx.raw;
     if (
       raw &&
@@ -582,14 +607,17 @@ export function mountSession(container, ctx, mb, withHeader) {
 
   /** @param {boolean} show @param {boolean} [automatic] */
   async function selectMode(show, automatic = false) {
+    if (disposed || fallbackActive) {
+      return;
+    }
     showConversation = show;
     automaticConversation = automatic;
-    root.classList.toggle("agents-session-reading-conversation", show);
+    root.classList?.toggle("agents-session-reading-conversation", show);
     conversationHost.hidden = !show;
     eventsHost.hidden = show;
-    for (const btn of modes?.querySelectorAll("button") ?? []) {
+    for (const btn of modes?.querySelectorAll?.("button") ?? []) {
       const selected = (btn.dataset.agentsMode === "conversation") === show;
-      btn.classList.toggle("active", selected);
+      btn.classList?.toggle("active", selected);
       btn.setAttribute("aria-selected", String(selected));
       btn.tabIndex = selected ? 0 : -1;
     }
@@ -608,7 +636,7 @@ export function mountSession(container, ctx, mb, withHeader) {
     conversationHost.replaceChildren(mb.createLoadingProgress("missing", "Opening conversation"));
     try {
       const { mountConversation } = await import("./conversation.js");
-      if (disposed) {
+      if (disposed || fallbackActive) {
         return;
       }
       conversationHost.replaceChildren();
@@ -620,13 +648,19 @@ export function mountSession(container, ctx, mb, withHeader) {
         mb,
         path,
         () => {
-          if (automaticConversation && showConversation) {
-            void selectMode(false);
+          if (
+            !disposed &&
+            !fallbackActive &&
+            automaticConversation &&
+            showConversation &&
+            !userSelectedMode
+          ) {
+            void selectMode(false, true);
           }
         },
         firstPage,
       );
-      if (disposed) {
+      if (disposed || fallbackActive) {
         mounted.dispose();
         return;
       }
@@ -636,9 +670,9 @@ export function mountSession(container, ctx, mb, withHeader) {
       }
       conversation.setShown(showConversation);
     } catch {
-      if (!disposed) {
-        if (automaticConversation) {
-          await selectMode(false);
+      if (!disposed && !fallbackActive) {
+        if (automaticConversation && !userSelectedMode) {
+          await selectMode(false, true);
         } else {
           conversationHost.textContent =
             "The Conversation view could not be loaded. Select Conversation to retry.";
@@ -657,7 +691,7 @@ export function mountSession(container, ctx, mb, withHeader) {
    *   so the poll below asks again.
    */
   async function begin(pollSignal) {
-    if (disposed || controller.signal.aborted || pollSignal?.aborted) {
+    if (disposed || fallbackActive || controller.signal.aborted || pollSignal?.aborted) {
       return false;
     }
     const signal = pollSignal
@@ -665,41 +699,55 @@ export function mountSession(container, ctx, mb, withHeader) {
       : controller.signal;
     if (withHeader && !headerShown) {
       try {
-        const answer =
-          /** @type {{session: SessionDetail, parent: SessionDetail | null, children: ReadonlyArray<SessionDetail>, children_total: number, now: number}} */ (
-            /** @type {unknown} */ (
-              await mb.fetchPluginData("agents", "session", { path }, { signal })
-            )
-          );
-        if (disposed) {
+        const res = await fetchSessionConditional(mb, path, { etag: headerEtag, signal });
+        if (disposed || fallbackActive) {
           return false;
         }
+        headerEtag = res.etag;
+        if (!res.modified || !res.data) {
+          return false;
+        }
+        const answer =
+          /** @type {{session: SessionDetail, parent: SessionDetail | null, children: ReadonlyArray<SessionDetail>, children_total: number, now: number}} */ (
+            res.data
+          );
         paintHeader(answer);
         headerShown = true;
+        headerRefresh.markFresh();
         modes?.removeAttribute("hidden");
         if (sessionFile(answer.session)) {
-          if (!conversation && !filterPainted) {
+          if (!userSelectedMode && !showConversation) {
             await selectMode(true, true);
-            return false;
           }
-          if (showConversation) {
-            return false;
-          }
+          return false;
+        }
+        if (automaticConversation && showConversation && !userSelectedMode) {
+          await selectMode(false, true);
+          return false;
         }
       } catch (error) {
-        if (disposed || controller.signal.aborted || pollSignal?.aborted) {
+        if (disposed || fallbackActive || controller.signal.aborted || pollSignal?.aborted) {
           return false;
         }
         const failed = refusal(error);
         if (failed.code === CATALOG_INCOMPLETE) {
-          if (!conversation && !conversationLoading && openingPage) {
-            const preview = await openingPage;
-            if (!disposed && preview && preview.source.kind !== "unavailable") {
+          const preview = openingPagePromise ? await openingPagePromise : null;
+          if (disposed || fallbackActive || controller.signal.aborted || pollSignal?.aborted) {
+            return false;
+          }
+          if (preview && preview.source.kind !== "unavailable") {
+            modes?.removeAttribute("hidden");
+            if (!userSelectedMode && !showConversation) {
               openingPage = Promise.resolve(preview);
-              modes?.removeAttribute("hidden");
               await selectMode(true, true);
-              return true;
             }
+            return true;
+          }
+          // Direct conversation reading was not available (for example a compressed `.zst`
+          // rollout waiting on the catalog's first pass): show the catalog progress row in
+          // the visible host rather than a hidden slot or premature Retry screen.
+          if (!userSelectedMode) {
+            hideConversationForStatus();
           }
           if (!showConversation) {
             showWaiting(failed.progress);
@@ -709,10 +757,16 @@ export function mountSession(container, ctx, mb, withHeader) {
         if (failed.code && NOT_A_SESSION.includes(failed.code)) {
           await fallback("This file is not in an agent home, so there is no session to show.");
         } else {
+          if (!headerShown) {
+            hideConversationForStatus();
+          }
           showFailure(failed.message);
         }
         return false;
       }
+    }
+    if (showConversation || filterPainted) {
+      return false;
     }
     return beginEvents();
   }
@@ -743,11 +797,32 @@ export function mountSession(container, ctx, mb, withHeader) {
     run: retrying(begin),
   });
 
+  const headerRefresh = createCoalescedRefresh({
+    ...clock,
+    cooldownMs: HEADER_REFRESH_COOLDOWN_MS,
+    isVisible: () => !disposed && !fallbackActive && withHeader && headerShown && isVisible(),
+    subscribeVisibility,
+    run: async (signal) => {
+      const res = await fetchSessionConditional(mb, path, { etag: headerEtag, signal });
+      if (disposed || fallbackActive || signal.aborted) {
+        return;
+      }
+      headerEtag = res.etag;
+      if (res.modified && res.data) {
+        const typed =
+          /** @type {{session: SessionDetail, parent: SessionDetail | null, children: ReadonlyArray<SessionDetail>, children_total: number, now: number}} */ (
+            res.data
+          );
+        paintHeader(typed);
+      }
+    },
+  });
+
   const watchLease = path
     ? createWatchLease({ scope: "session", path }, { isVisible, subscribeVisibility })
     : null;
   const unsubEvents = mb.subscribePluginEvents?.("agents", "update", (payload) => {
-    if (disposed || !isVisible()) {
+    if (disposed || fallbackActive) {
       return;
     }
     const detail =
@@ -770,28 +845,20 @@ export function mountSession(container, ctx, mb, withHeader) {
       return;
     }
     if (catalogWait.state().running) {
-      catalogWait.nudge();
+      if (isVisible()) {
+        catalogWait.nudge();
+      }
     } else if (withHeader && headerShown) {
-      headerFlight?.abort();
-      const flight = new AbortController();
-      headerFlight = flight;
-      const token = ++headerGeneration;
-      void mb
-        .fetchPluginData("agents", "session", { path }, { signal: flight.signal })
-        .then((answer) => {
-          if (!disposed && token === headerGeneration && !flight.signal.aborted) {
-            const typed =
-              /** @type {{session: SessionDetail, parent: SessionDetail | null, children: ReadonlyArray<SessionDetail>, children_total: number, now: number}} */ (
-                /** @type {unknown} */ (answer)
-              );
-            paintHeader(typed);
-          }
-        })
-        .catch(() => {});
+      // Trigger even when temporarily hidden so `createCoalescedRefresh` records `pending`
+      // and flushes once the tab becomes visible again without polling while hidden.
+      headerRefresh.trigger();
     }
   });
 
   modes?.addEventListener("keydown", (event) => {
+    if (fallbackActive) {
+      return;
+    }
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
       return;
     }
@@ -801,6 +868,7 @@ export function mountSession(container, ctx, mb, withHeader) {
     }
     event.preventDefault();
     event.stopPropagation();
+    userSelectedMode = true;
     void selectMode(key === "Home" || (key !== "End" && !showConversation));
     const selected = modes.querySelector("button.active");
     if (selected instanceof HTMLButtonElement) {
@@ -813,7 +881,14 @@ export function mountSession(container, ctx, mb, withHeader) {
     if (disposed) {
       return;
     }
-    if (await begin()) {
+    // Mount Conversation in parallel with `GET /api/plugin/agents/session` so first paint
+    // never waits serially on the session header lookup. Non-session files cancel cleanly
+    // in `fallback()`.
+    const [incomplete] = await Promise.all([
+      begin(),
+      withHeader && path ? selectMode(true, true) : Promise.resolve(),
+    ]);
+    if (incomplete && !disposed && !fallbackActive) {
       catalogWait.start();
     }
   })();
@@ -823,9 +898,13 @@ export function mountSession(container, ctx, mb, withHeader) {
     if (openSessionLink(mb, event, container)) {
       return;
     }
+    if (fallbackActive) {
+      return;
+    }
     const target = /** @type {Element | null} */ (event.target);
     const mode = target?.closest?.("[data-agents-mode]");
     if (mode) {
+      userSelectedMode = true;
       void selectMode(mode.getAttribute("data-agents-mode") === "conversation");
     }
   }
@@ -854,9 +933,10 @@ export function mountSession(container, ctx, mb, withHeader) {
         return;
       }
       disposed = true;
+      openingController.abort();
       watchLease?.dispose();
       unsubEvents?.();
-      headerFlight?.abort();
+      headerRefresh.dispose();
       eventsFlight?.abort();
       controller.abort();
       catalogWait.dispose();

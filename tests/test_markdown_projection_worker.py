@@ -10,6 +10,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -528,3 +529,229 @@ def test_the_child_answers_structured_projections_as_a_thread_would() -> None:
             worker.stop()
 
     asyncio.run(run())
+
+
+def _inert_fragment(text: str, *, path: str = "session.jsonl") -> worker_module.InertRender:
+    key = worker_module.text_identity(text)
+    return worker_module.InertRender(
+        source_text=text,
+        source_path=path,
+        identity=key,
+        kind="markdown",
+        view="document",
+        ext=".md",
+        mtime_hash=key,
+        size=len(text.encode("utf-8")),
+        include_toc="off",
+        allow_images=False,
+    )
+
+
+@_needs_child
+def test_render_inert_batch_uses_single_ipc_frame_and_deduplicates_keys() -> None:
+    texts = [
+        "**First** turn",
+        "Second turn with `code`",
+        "**First** turn",
+        "Third *italic* turn",
+        "Second turn with `code`",
+        "Fourth turn ![pic](https://example.com/a.png)",
+    ]
+    reqs = [_inert_fragment(text) for text in texts]
+    # Protocol-level check through serve() directly.
+    wire = worker_module._encode_render_batch(reqs[:2], "/kpress-static/")  # pyright: ignore[reportPrivateUsage]
+    sink = io.BytesIO()
+    serve(io.BytesIO(worker_module._frame(wire)), sink)  # pyright: ignore[reportPrivateUsage]
+    ready, answer = _frames(sink.getvalue())
+    assert ready == {"ready": True}
+    results = answer["results"]
+    assert isinstance(results, list) and len(results) == 2
+
+    async def run() -> None:
+        worker = ProjectionWorker()
+        exchanges = 0
+        original_exchange = worker._exchange_render  # pyright: ignore[reportPrivateUsage]
+
+        async def counted_exchange(
+            process: asyncio.subprocess.Process, frame: bytes
+        ) -> bytes | Literal["deadline", "exited", "unreached"]:
+            nonlocal exchanges
+            exchanges += 1
+            return await original_exchange(process, frame)
+
+        worker._exchange_render = counted_exchange  # type: ignore[method-assign]  # pyright: ignore[reportPrivateUsage]
+        try:
+            rendered = await worker.render_inert_batch(reqs)
+            assert exchanges == 1, f"expected 1 IPC frame for 6-item batch, saw {exchanges}"
+            assert len(rendered) == len(reqs)
+            assert "<strong>First</strong>" in rendered[0]["html"]
+            assert rendered[2]["html"] == rendered[0]["html"]
+            assert rendered[4]["html"] == rendered[1]["html"]
+            assert "<code>code</code>" in rendered[1]["html"]
+            assert "<img" not in rendered[5]["html"]
+            assert all(item.get("inert") is True for item in rendered)
+        finally:
+            await worker.aclose()
+
+    asyncio.run(run())
+
+
+@_needs_child
+def test_render_inert_batch_isolates_hostile_fragment_without_refusing_innocent_siblings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Mock child that answers normal items immediately and hangs on any item whose decoded
+    # source contains "HOSTILE_SLEEP", proving batch-timeout isolation refuses ONLY the
+    # hostile fragment and leaves innocent siblings unrefused and renderable.
+    script = (
+        "import base64, json, sys, time\n"
+        "def send(obj):\n"
+        "    data = json.dumps(obj).encode()\n"
+        "    sys.stdout.buffer.write(len(data).to_bytes(4, 'big') + data)\n"
+        "    sys.stdout.buffer.flush()\n"
+        "def render_one(item):\n"
+        "    src = base64.b64decode(item['source']).decode('utf-8')\n"
+        "    if 'HOSTILE_SLEEP' in src:\n"
+        "        time.sleep(5)\n"
+        "    return {'rendered': {'html': f'<p>{src}</p>', 'inert': True, 'assets': {'assets': []}}}\n"
+        "send({'ready': True})\n"
+        "while len(hdr := sys.stdin.buffer.read(4)) == 4:\n"
+        "    req = json.loads(sys.stdin.buffer.read(int.from_bytes(hdr, 'big')))\n"
+        "    if req.get('op') == 'render_batch':\n"
+        "        send({'results': [render_one(i) for i in req['items']]})\n"
+        "    else:\n"
+        "        send(render_one(req))\n"
+    )
+    monkeypatch.setattr(worker_module, "_RENDER_DEADLINE_S", 0.25)
+
+    async def run() -> None:
+        worker = ProjectionWorker(command=(sys.executable, "-c", script))
+        ok1 = _inert_fragment("innocent-one")
+        hostile = _inert_fragment("HOSTILE_SLEEP")
+        ok2 = _inert_fragment("innocent-two")
+        try:
+            with pytest.raises(worker_module.InertRenderRefused) as exc_info:
+                await worker.render_inert_batch([ok1, hostile, ok2])
+            assert exc_info.value.code == "render_deadline"
+            assert worker.refusal(hostile) is not None
+            assert worker.refusal(ok1) is None, "innocent sibling must not inherit refusal"
+            assert worker.refusal(ok2) is None, "innocent sibling must not inherit refusal"
+            recovered = await worker.render_inert_batch([ok1, ok2])
+            assert [item["html"] for item in recovered] == [
+                "<p>innocent-one</p>",
+                "<p>innocent-two</p>",
+            ]
+        finally:
+            await worker.aclose()
+
+    asyncio.run(run())
+
+
+def test_start_for_pages_prewarms_safely_from_worker_thread_only_when_serving_pages(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    starts: list[tuple[bool, asyncio.AbstractEventLoop]] = []
+
+    class _FakeWorker:
+        def __init__(self) -> None:
+            self._loop: asyncio.AbstractEventLoop | None = None
+            self._ready = False
+            self._starting: object | None = None
+
+        def start(self, *, renders: bool = False) -> None:
+            loop = asyncio.get_running_loop()
+            self._loop = loop
+            self._ready = True
+            starts.append((renders, loop))
+
+    fake = _FakeWorker()
+    monkeypatch.setattr(worker_module, "shared_worker", lambda: fake)
+    monkeypatch.setattr(worker_module._SERVING, "pages", False)  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(worker_module._SERVING, "loop", None)  # pyright: ignore[reportPrivateUsage]
+
+    async def run() -> None:
+        loop = asyncio.get_running_loop()
+        worker_module.bind_serving_loop(loop)
+        try:
+            await asyncio.to_thread(worker_module.start_for_pages)
+            await asyncio.sleep(0)
+            assert starts == [], "one-shot mode must not spawn the Markdown child"
+
+            monkeypatch.setattr(worker_module._SERVING, "pages", True)  # pyright: ignore[reportPrivateUsage]
+            await asyncio.to_thread(worker_module.start_for_pages)
+            await asyncio.sleep(0)
+            assert starts == [(True, loop)], "serving pages schedules pre-warm on the serving loop"
+
+            # Already warm on the serving loop: skips redundant call_soon_threadsafe wakeups.
+            await asyncio.to_thread(worker_module.start_for_pages)
+            await asyncio.sleep(0)
+            assert len(starts) == 1
+
+            # Calling from a foreign event loop never clobbers _SERVING.loop or spawns on the foreign loop.
+            fake._ready = False
+            await asyncio.to_thread(lambda: asyncio.run(_call_start_for_pages()))
+            await asyncio.sleep(0)
+            assert worker_module._SERVING.loop is loop  # pyright: ignore[reportPrivateUsage]
+            assert starts == [(True, loop), (True, loop)]
+
+            # Shutdown race: callback queued before bind_serving_loop(None) must not spawn after unbind.
+            fake._ready = False
+            loop.call_soon(worker_module._start_renders_on_loop, loop)  # pyright: ignore[reportPrivateUsage]
+            worker_module.bind_serving_loop(None)
+            await asyncio.sleep(0)
+            assert len(starts) == 2
+        finally:
+            worker_module.bind_serving_loop(None)
+
+    asyncio.run(run())
+
+
+async def _call_start_for_pages() -> None:
+    worker_module.start_for_pages()
+
+
+@_needs_child
+def test_render_inert_batch_deduplicates_concurrent_flights_and_cancels_cleanly_on_aclose() -> None:
+    reqs = [_inert_fragment("**A**"), _inert_fragment("**B**")]
+
+    async def run() -> None:
+        worker = ProjectionWorker()
+        exchanges = 0
+        orig_exchange = worker._exchange_render  # pyright: ignore[reportPrivateUsage]
+
+        async def slow_exchange(
+            process: asyncio.subprocess.Process, frame: bytes
+        ) -> bytes | Literal["deadline", "exited", "unreached"]:
+            nonlocal exchanges
+            exchanges += 1
+            await asyncio.sleep(0.05)
+            return await orig_exchange(process, frame)
+
+        worker._exchange_render = slow_exchange  # type: ignore[method-assign]  # pyright: ignore[reportPrivateUsage]
+        try:
+            a, b = await asyncio.gather(
+                worker.render_inert_batch(reqs),
+                worker.render_inert_batch(reqs),
+            )
+            assert exchanges == 1, "concurrent identical batch calls must share one IPC flight"
+            assert a == b
+        finally:
+            await worker.aclose()
+
+        # Verify aclose() cancels an in-flight batch before it can spawn a new child.
+        closing_worker = ProjectionWorker(command=(sys.executable, "-c", _SILENT))
+        batch_task = asyncio.create_task(closing_worker.render_inert_batch(reqs))
+        await asyncio.sleep(0.05)
+        await closing_worker.aclose()
+        with pytest.raises(worker_module.InertRenderRefused) as exc_info:
+            await batch_task
+        assert exc_info.value.code == "renderer_unavailable"
+        assert closing_worker._process is None  # pyright: ignore[reportPrivateUsage]
+        assert closing_worker._batch_flights == {}  # pyright: ignore[reportPrivateUsage]
+
+    asyncio.run(run())
+
+
+def test_batch_route_deadline_covers_initial_batch_child_restart_and_isolation() -> None:
+    deadline = worker_module.batch_route_deadline_seconds(10.0)
+    assert deadline > (2.0 * worker_module._RENDER_DEADLINE_S + worker_module._START_WAIT_S)  # pyright: ignore[reportPrivateUsage]

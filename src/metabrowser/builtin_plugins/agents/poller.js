@@ -252,6 +252,160 @@ export function createPoller(options) {
 }
 
 /**
+ * Coalesce bursty push-driven refreshes (such as `agents:update` session header updates)
+ * so at most one refresh runs per `cooldownMs`, never aborting an in-flight request,
+ * always scheduling one trailing refresh when events arrive during cooldown or flight,
+ * and retaining pending updates across temporary hide/show transitions.
+ *
+ * @param {{
+ *   cooldownMs: number,
+ *   run: (signal: AbortSignal) => Promise<void>,
+ *   isVisible: () => boolean,
+ *   subscribeVisibility?: (listener: () => void) => () => void,
+ *   setTimer: (callback: () => void, ms: number) => unknown,
+ *   clearTimer: (handle: unknown) => void,
+ *   now: () => number,
+ *   onError?: (error: unknown) => void,
+ * }} options
+ */
+export function createCoalescedRefresh(options) {
+  const { cooldownMs, run, isVisible, subscribeVisibility, setTimer, clearTimer, now } = options;
+  let disposed = false;
+  let lastRunAt = Number.NEGATIVE_INFINITY;
+  let pending = false;
+  /** @type {unknown} */
+  let timer = null;
+  /** @type {AbortController | null} */
+  let flight = null;
+  /** @type {(() => void) | null} */
+  let unsubscribe = null;
+
+  function clear() {
+    if (timer !== null) {
+      clearTimer(timer);
+      timer = null;
+    }
+  }
+
+  function remainingMs() {
+    const elapsed = now() - lastRunAt;
+    if (elapsed >= cooldownMs) {
+      return 0;
+    }
+    return Math.min(cooldownMs, Math.max(0, cooldownMs - elapsed));
+  }
+
+  /** @param {number} delayMs */
+  function schedule(delayMs) {
+    if (disposed || timer !== null) {
+      return;
+    }
+    timer = setTimer(flush, Math.min(cooldownMs, Math.max(0, delayMs)));
+  }
+
+  async function flush() {
+    timer = null;
+    if (disposed) {
+      pending = false;
+      return;
+    }
+    if (!isVisible()) {
+      // Keep `pending` set so visibility restoration runs the deferred refresh.
+      pending = true;
+      return;
+    }
+    if (flight) {
+      pending = true;
+      return;
+    }
+    pending = false;
+    const controller = new AbortController();
+    flight = controller;
+    try {
+      await run(controller.signal);
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        options.onError?.(error);
+      }
+    } finally {
+      if (flight === controller) {
+        flight = null;
+      }
+      lastRunAt = now();
+    }
+    if (!disposed && pending && isVisible()) {
+      schedule(cooldownMs);
+    }
+  }
+
+  function onVisibility() {
+    if (disposed || !pending || !isVisible() || flight) {
+      return;
+    }
+    const wait = remainingMs();
+    if (wait === 0) {
+      clear();
+      void flush();
+    } else {
+      schedule(wait);
+    }
+  }
+
+  if (subscribeVisibility) {
+    unsubscribe = subscribeVisibility(onVisibility);
+  }
+
+  return {
+    /** Record that an external initial load just painted fresh data. */
+    markFresh() {
+      lastRunAt = now();
+      clear();
+      if (!disposed && pending && isVisible() && !flight) {
+        schedule(cooldownMs);
+      }
+    },
+    /** Request a refresh, coalescing within `cooldownMs` and across in-flight runs. */
+    trigger() {
+      if (disposed) {
+        return;
+      }
+      if (!isVisible()) {
+        pending = true;
+        return;
+      }
+      if (flight) {
+        pending = true;
+        return;
+      }
+      const wait = remainingMs();
+      if (wait === 0) {
+        clear();
+        void flush();
+        return;
+      }
+      pending = true;
+      schedule(wait);
+    },
+    dispose() {
+      disposed = true;
+      pending = false;
+      clear();
+      flight?.abort();
+      flight = null;
+      unsubscribe?.();
+      unsubscribe = null;
+    },
+    state() {
+      return {
+        inFlight: flight !== null,
+        pending,
+        timerScheduled: timer !== null,
+      };
+    },
+  };
+}
+
+/**
  * The browser's own time, visibility, and timer for a poller.
  *
  * @returns {Pick<PollerOptions, "isVisible" | "subscribeVisibility" | "setTimer" | "clearTimer" | "now">}

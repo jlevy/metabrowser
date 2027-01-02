@@ -437,12 +437,40 @@ async function main() {
         picked[1] === "1. Step one",
       `expected unique non-structured assistant/plan prose, got ${JSON.stringify(picked)}`,
     );
+    const ten = Array.from({ length: 10 }, (_, idx) => `turn-${idx + 1}`);
+    const splitSmall = cs.splitPrerenderProse(picked);
+    const splitStart = cs.splitPrerenderProse(ten, cs.TAIL_PRERENDER_MAX_FRAGMENTS, "start");
+    const splitEnd = cs.splitPrerenderProse(ten, cs.TAIL_PRERENDER_MAX_FRAGMENTS, "end");
+    assert(
+      splitSmall.immediate.length === 2 && splitSmall.deferred.length === 0,
+      "pages within limit prerender completely before first paint",
+    );
+    assert(
+      splitStart.immediate.length === cs.TAIL_PRERENDER_MAX_FRAGMENTS &&
+        splitStart.immediate[0] === "turn-1" &&
+        splitStart.immediate.at(-1) === "turn-8" &&
+        splitStart.deferred.join(",") === "turn-9,turn-10",
+      "opening loads prerender visible top turns immediately and defer lower off-screen turns",
+    );
+    assert(
+      splitEnd.immediate.length === cs.TAIL_PRERENDER_MAX_FRAGMENTS &&
+        splitEnd.immediate[0] === "turn-3" &&
+        splitEnd.immediate.at(-1) === "turn-10" &&
+        splitEnd.deferred.join(",") === "turn-1,turn-2",
+      "before/after loads prerender the boundary tail immediately and defer earlier turns",
+    );
     transcript.structuredMessage = {
       plain,
       fenced,
       prose,
       scalar,
       prerenderableProse: picked,
+      tailSplit: {
+        limit: cs.TAIL_PRERENDER_MAX_FRAGMENTS,
+        small: splitSmall,
+        start: splitStart,
+        end: splitEnd,
+      },
     };
   }
 

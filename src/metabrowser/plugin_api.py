@@ -288,6 +288,17 @@ def publish_plugin_event(
     return _publish(plugin, topic, payload, app=app)
 
 
+def prewarm_markdown_worker() -> None:
+    """Start the shared inert-Markdown child ahead of fragment renders when serving pages.
+
+    Non-blocking and safe to call from synchronous plugin data-hook threads. A no-op
+    outside ``metab serve`` so one-shot ``metab api`` commands never spawn the child.
+    """
+    from metabrowser.diff.markdown_projection_worker import start_for_pages
+
+    start_for_pages()
+
+
 def build_scoped_etag(identity: str) -> str:
     """Build a strong RFC 7232 ETag scoped to this build and *identity*."""
     from metabrowser.http_caching import build_scoped_etag as _build
@@ -540,6 +551,7 @@ __all__ = [
     "jsonl_parse_max_bytes",
     "lookup_agent_charts",
     "plugin_cache_directory",
+    "prewarm_markdown_worker",
     "publish_plugin_event",
     "query_guest_sqlite",
     "read_content_window",

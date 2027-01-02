@@ -152,6 +152,7 @@ PLUGIN_API_EXPORTS = {
     "matches_if_none_match",
     "open_plugin_sqlite",
     "plugin_cache_directory",
+    "prewarm_markdown_worker",
     "publish_plugin_event",
     "query_guest_sqlite",
     "registered_log_adapters",

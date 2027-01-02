@@ -129,6 +129,37 @@ export async function readConversation(mb, query, signal) {
 }
 
 /**
+ * Fetch `/api/plugin/agents/session` conditionally through the plugin SDK with
+ * `If-None-Match` so unchanged snapshots return `304 Not Modified` with zero JSON decode
+ * and zero header repaint while honoring mocked `mb.fetchPluginData` seams.
+ *
+ * @template T
+ * @param {MetabrowserPublicSdk} mb
+ * @param {string} path
+ * @param {{etag?: string | null, signal?: AbortSignal}} [options]
+ * @returns {Promise<{modified: true, etag: string | null, data: T} | {modified: false, etag: string | null, data: null}>}
+ */
+export async function fetchSessionConditional(mb, path, options) {
+  if (typeof mb.fetchPluginDataConditional === "function") {
+    const res = await mb.fetchPluginDataConditional("agents", "session", { path }, options);
+    if (!res.modified) {
+      return { modified: false, etag: res.etag, data: null };
+    }
+    return {
+      modified: true,
+      etag: res.etag,
+      data: /** @type {T} */ (/** @type {unknown} */ (res.data)),
+    };
+  }
+  const data = /** @type {T} */ (
+    /** @type {unknown} */ (
+      await mb.fetchPluginData("agents", "session", { path }, { signal: options?.signal })
+    )
+  );
+  return { modified: true, etag: null, data };
+}
+
+/**
  * The home's, the list's, and the session page's rules (`agents-views.css`), and the color
  * tokens their event badges and tallies use (`agent-log.css`).
  *

@@ -481,6 +481,13 @@ def _encode_render(request: InertRender, asset_url_prefix: str) -> dict[str, Any
     }
 
 
+def _encode_render_batch(requests: Sequence[InertRender], asset_url_prefix: str) -> dict[str, Any]:
+    return {
+        "op": "render_batch",
+        "items": [_encode_render(request, asset_url_prefix) for request in requests],
+    }
+
+
 def _decode(answer: dict[str, Any]) -> PreparedMarkdownDiff:
     """A Markdown projection's answer."""
 
@@ -578,6 +585,26 @@ def _render(request: dict[str, Any]) -> dict[str, Any]:
     return {"rendered": inert}
 
 
+def _render_batch(request: dict[str, Any]) -> dict[str, Any]:
+    """Render a batch of inert fragments in one IPC round-trip.
+
+    Each item runs through :func:`_render` independently so one invalid or
+    failing fragment never corrupts sibling answers in the same frame.
+    """
+
+    items = request.get("items")
+    if not isinstance(items, list):
+        return {"error": "invalid", "message": "render_batch requires an items list"}
+    return {
+        "results": [
+            _render(cast("dict[str, Any]", item))
+            if isinstance(item, dict)
+            else {"error": "invalid", "message": "render_batch item must be an object"}
+            for item in items
+        ]
+    }
+
+
 def _project_structured(request: dict[str, Any]) -> dict[str, Any]:
     from metabrowser.diff.structured_projection import project_structured_diff
 
@@ -594,6 +621,8 @@ def _answer(request: dict[str, Any]) -> dict[str, Any]:
     op = request.get("op")
     if op == "render":
         return _render(request)
+    if op == "render_batch":
+        return _render_batch(request)
     if op == "structured":
         return _project_structured(request)
     return _project(request)
@@ -724,6 +753,7 @@ if _register is not None:
 @dataclass(slots=True)
 class _Serving:
     pages: bool = False
+    loop: asyncio.AbstractEventLoop | None = None
 
 
 # Whether this process serves pages, as ``metab`` serving a folder or a pin does, rather
@@ -744,11 +774,59 @@ def serving_pages() -> bool:
     return _SERVING.pages
 
 
-def start_for_pages() -> None:
-    """Start the child ahead of the documents a page will ask for, on this event loop,
-    when this process serves pages; a one-shot command never pays for it."""
+def bind_serving_loop(loop: asyncio.AbstractEventLoop | None) -> None:
+    """Record the server's running event loop so synchronous worker threads can pre-warm
+    the child safely via :func:`start_for_pages`."""
 
-    if _SERVING.pages:
+    _SERVING.loop = loop
+
+
+def batch_route_deadline_seconds(floor_s: float = 10.0) -> float:
+    """Route-level deadline for one batched fragment render.
+
+    Provides enough headroom for one single-IPC batch attempt (``_RENDER_DEADLINE_S``),
+    a child replacement (up to ``_START_WAIT_S``), and one isolated single-item render
+    (``_RENDER_DEADLINE_S``) so a hostile fragment inside a batch always earns and
+    records a ``render_deadline`` refusal verdict (HTTP 422) instead of being cut off by
+    a shorter route timeout (HTTP 504).
+    """
+
+    return max(floor_s, 2.0 * _RENDER_DEADLINE_S + _START_WAIT_S + 2.0)
+
+
+def _start_renders_on_loop(expected_loop: asyncio.AbstractEventLoop) -> None:
+    if _SERVING.pages and _SERVING.loop is expected_loop and _running_loop() is expected_loop:
+        shared_worker().start(renders=True)
+
+
+def start_for_pages() -> None:
+    """Start the child ahead of the documents a page will ask for, on the serving event
+    loop, when this process serves pages; a one-shot command never pays for it.
+
+    Safe to call from synchronous plugin data-hook threads once :func:`bind_serving_loop`
+    has recorded the server's event loop, and safe when called from an unrelated event loop
+    without disturbing the serving loop's child.
+    """
+
+    if not _SERVING.pages:
+        return
+    running = _running_loop()
+    serving_loop = _SERVING.loop
+    if serving_loop is not None:
+        worker = shared_worker()
+        if running is serving_loop:
+            if not (
+                worker._loop is serving_loop and (worker._ready or worker._starting is not None)
+            ):
+                worker.start(renders=True)
+            return
+        if not serving_loop.is_closed():
+            if worker._loop is serving_loop and (worker._ready or worker._starting is not None):
+                return
+            with contextlib.suppress(RuntimeError):
+                serving_loop.call_soon_threadsafe(_start_renders_on_loop, serving_loop)
+        return
+    if running is not None:
         shared_worker().start(renders=True)
 
 
@@ -869,6 +947,7 @@ class _Failed:
 
 
 type _Outcome = dict[str, Any] | _Failed
+type _BatchOutcome = list[dict[str, Any]] | _Failed | Literal["isolate"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -883,6 +962,14 @@ class _Flight:
     """One render and the requests waiting for it."""
 
     task: asyncio.Task[_Outcome]
+    waiters: int = 0
+
+
+@dataclass(slots=True)
+class _BatchFlight:
+    """One batched fragment render and the requests waiting for it."""
+
+    task: asyncio.Task[_BatchOutcome]
     waiters: int = 0
 
 
@@ -916,6 +1003,7 @@ class ProjectionWorker:
         # Refusals kept, by document, with when each was kept (time.monotonic).
         self._verdicts: OrderedDict[tuple[str, ...], tuple[RefusalCode, float]] = OrderedDict()
         self._flights: dict[tuple[object, ...], _Flight] = {}
+        self._batch_flights: dict[tuple[object, ...], _BatchFlight] = {}
         # Children killed that may not have been reaped yet, with the loop each belongs
         # to, which alone can wait for it (:meth:`aclose`).
         self._dying: dict[asyncio.subprocess.Process, asyncio.AbstractEventLoop] = {}
@@ -960,6 +1048,7 @@ class ProjectionWorker:
                 self._tails = {}
             self._loop, self._lock = loop, _ChildLock()
             self._flights = {}
+            self._batch_flights = {}
         return self._lock
 
     def start(self, *, renders: bool = False) -> None:
@@ -1126,8 +1215,12 @@ class ProjectionWorker:
 
         loop = _running_loop()
         if self._loop is loop:
-            flights = [flight.task for flight in self._flights.values()]
+            flights: list[asyncio.Task[Any]] = [
+                *(flight.task for flight in self._flights.values()),
+                *(batch.task for batch in self._batch_flights.values()),
+            ]
             self._flights = {}
+            self._batch_flights = {}
             for task in flights:
                 task.cancel()
             if flights:
@@ -1350,7 +1443,14 @@ class ProjectionWorker:
         self._verdicts.move_to_end(key)
         return InertRenderRefused(code, remembered=True)
 
-    async def render_inert(self, request: InertRender) -> dict[str, Any]:
+    def _active_render_count(self) -> int:
+        return sum(not each.task.done() for each in self._flights.values()) + sum(
+            not each.task.done() for each in self._batch_flights.values()
+        )
+
+    async def render_inert(
+        self, request: InertRender, *, asset_url_prefix: str | None = None
+    ) -> dict[str, Any]:
         """*request* rendered and hardened in the child, within the deadline.
 
         Raises :class:`InertRenderRefused` when the render ran past the deadline, the
@@ -1369,17 +1469,19 @@ class ProjectionWorker:
         self._bind(loop)
         # Ahead of the lock, so the start overlaps the frame's encoding.
         self.start(renders=True)
-        key = request.flight_key
+        key = (*request.flight_key, asset_url_prefix)
         flight = self._flights.get(key)
         if flight is None:
-            if sum(not each.task.done() for each in self._flights.values()) >= _MAX_RENDERS:
+            if self._active_render_count() >= _MAX_RENDERS:
                 LOG.warning(
                     "Refused rendering %r: %d other documents are being rendered",
                     _named(request),
                     _MAX_RENDERS,
                 )
                 raise InertRenderRefused("renderer_busy")
-            flight = _Flight(loop.create_task(self._render_flight(request)))
+            flight = _Flight(
+                loop.create_task(self._render_flight(request, asset_url_prefix=asset_url_prefix))
+            )
             flights = self._flights
             flights[key] = flight
 
@@ -1408,6 +1510,197 @@ class ProjectionWorker:
             raise outcome.error()
         return outcome
 
+    @staticmethod
+    def _accept_batch_item(request: InertRender, answer: object) -> _Outcome | None:
+        """Validate one item inside a ``render_batch`` answer; ``None`` means malformed."""
+
+        if not isinstance(answer, dict):
+            return None
+        mapping = cast("dict[str, Any]", answer)
+        error = mapping.get("error")
+        if error == "invalid":
+            return _Failed("invalid", message=str(mapping.get("message")))
+        if error is not None:
+            return _Failed("render", message=str(mapping.get("message")))
+        rendered = mapping.get("rendered")
+        if isinstance(rendered, dict):
+            rendered_map = cast("dict[str, Any]", rendered)
+            if isinstance(rendered_map.get("html"), str) and (
+                request.link_base is not None or rendered_map.get("inert") is True
+            ):
+                return rendered_map
+        return None
+
+    async def render_inert_batch(
+        self, requests: Sequence[InertRender], *, asset_url_prefix: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Render *requests* in one IPC round-trip, isolating any deadline or crash per item.
+
+        Duplicate ``flight_key`` entries inside *requests* are rendered once and fanned back
+        out in order, and concurrent identical batch requests share one in-flight task.
+        If the batch hits a deadline, exits unexpectedly, or returns a malformed answer,
+        no refusal verdict is blamed on the innocent siblings: the child is replaced and
+        each unique item runs through :meth:`render_inert` individually so only a
+        genuinely hostile fragment is refused and remembered.
+        """
+
+        if not requests:
+            return []
+        if len(requests) == 1:
+            return [await self.render_inert(requests[0], asset_url_prefix=asset_url_prefix)]
+        for request in requests:
+            refused = self.refusal(request)
+            if refused is not None:
+                raise refused
+
+        unique: list[InertRender] = []
+        key_to_idx: dict[tuple[object, ...], int] = {}
+        order: list[int] = []
+        for request in requests:
+            key = request.flight_key
+            idx = key_to_idx.get(key)
+            if idx is None:
+                idx = len(unique)
+                key_to_idx[key] = idx
+                unique.append(request)
+            order.append(idx)
+
+        if len(unique) == 1:
+            single = await self.render_inert(unique[0], asset_url_prefix=asset_url_prefix)
+            return [single for _ in requests]
+
+        loop = asyncio.get_running_loop()
+        self._bind(loop)
+        self.start(renders=True)
+        batch_key: tuple[object, ...] = (
+            asset_url_prefix,
+            *(req.flight_key for req in unique),
+        )
+        flight = self._batch_flights.get(batch_key)
+        if flight is None:
+            if self._active_render_count() >= _MAX_RENDERS:
+                LOG.warning(
+                    "Refused rendering fragment batch (%d items): %d other renders are in flight",
+                    len(unique),
+                    _MAX_RENDERS,
+                )
+                raise InertRenderRefused("renderer_busy")
+            flight = _BatchFlight(
+                loop.create_task(
+                    self._render_batch_flight(unique, asset_url_prefix=asset_url_prefix)
+                )
+            )
+            batch_flights = self._batch_flights
+            batch_flights[batch_key] = flight
+
+            def landed(_task: asyncio.Task[_BatchOutcome], flight: _BatchFlight = flight) -> None:
+                if batch_flights.get(batch_key) is flight:
+                    del batch_flights[batch_key]
+
+            flight.task.add_done_callback(landed)
+
+        flight.waiters += 1
+        try:
+            outcome = await asyncio.shield(flight.task)
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if flight.task.cancelled() and (current is None or current.cancelling() == 0):
+                # Ended by server shutdown (`aclose()`), never isolate after close.
+                raise InertRenderRefused("renderer_unavailable") from None
+            raise
+        finally:
+            flight.waiters -= 1
+            if flight.waiters == 0 and not flight.task.done():
+                flight.task.cancel()
+                if self._batch_flights.get(batch_key) is flight:
+                    del self._batch_flights[batch_key]
+
+        if isinstance(outcome, _Failed):
+            raise outcome.error()
+        if outcome == "isolate":
+            # Batch slot is now released; run each unique fragment through single-item
+            # `render_inert` so only a truly hostile input earns a refusal verdict.
+            isolated = [
+                await self.render_inert(req, asset_url_prefix=asset_url_prefix) for req in unique
+            ]
+            return [isolated[idx] for idx in order]
+        return [outcome[idx] for idx in order]
+
+    async def _render_batch_flight(
+        self, unique: list[InertRender], *, asset_url_prefix: str | None = None
+    ) -> _BatchOutcome:
+        prefix = (
+            asset_url_prefix
+            if asset_url_prefix is not None
+            else await asyncio.to_thread(kpress_adapter.kpress_asset_url_prefix)
+        )
+        frame = await asyncio.to_thread(lambda: _frame(_encode_render_batch(unique, prefix)))
+        if len(frame) > _MAX_REQUEST_FRAME:
+            return "isolate"
+        lock = self._bind(asyncio.get_running_loop())
+        async with lock.hold("render"):
+            for request in unique:
+                refused = self.refusal(request)
+                if refused is not None:
+                    return _Failed("refused", refused.code, remembered=True)
+            process = await self._ready_child()
+            if process is None:
+                return _Failed("refused", "renderer_unavailable")
+            outcome = await self._exchange_render(process, frame)
+            if isinstance(outcome, bytes):
+                self._touch()
+                try:
+                    answer: object = await asyncio.to_thread(json.loads, outcome)
+                except ValueError:
+                    answer = None
+                if (
+                    isinstance(answer, dict)
+                    and isinstance(results := cast("dict[str, Any]", answer).get("results"), list)
+                    and len(results) == len(unique)
+                ):
+                    parsed: list[dict[str, Any]] = []
+                    malformed = False
+                    for req, item_answer in zip(unique, results, strict=True):
+                        accepted = self._accept_batch_item(req, item_answer)
+                        if accepted is None:
+                            malformed = True
+                            break
+                        if isinstance(accepted, _Failed):
+                            return accepted
+                        parsed.append(accepted)
+                    if not malformed:
+                        return parsed
+                self._kill(process)
+                said = await self._said(process)
+                LOG.warning(
+                    "The Markdown child returned a malformed %d-item batch answer; isolating%s",
+                    len(unique),
+                    said,
+                )
+                self._replace()
+                return "isolate"
+            if self._process is not process:
+                return _Failed("refused", "renderer_unavailable")
+            memory = outcome == "exited" and await _rss_exit(process)
+            self._kill(process)
+            said = await self._said(process)
+            if memory:
+                LOG.warning(
+                    "Markdown child reached its memory budget on a %d-item batch%s",
+                    len(unique),
+                    said,
+                )
+                self._replace()
+                return _Failed("refused", "renderer_unavailable")
+            LOG.info(
+                "The Markdown child ended (%s) on a %d-item batch; isolating per item%s",
+                outcome,
+                len(unique),
+                said,
+            )
+            self._replace()
+            return "isolate"
+
     async def _ready_child(self) -> asyncio.subprocess.Process | None:
         """The ready child on this loop, started and waited for when there is none."""
 
@@ -1425,16 +1718,21 @@ class ProjectionWorker:
             ready = False
         return self._process if ready else None
 
-    async def _render_flight(self, request: InertRender) -> _Outcome:
+    async def _render_flight(
+        self, request: InertRender, *, asset_url_prefix: str | None = None
+    ) -> _Outcome:
         # The server's asset prefix, so the child names the assets this server serves.
         # With the GIL the thread still holds the interpreter while it encodes the front
         # matter, as the loader did while it parsed it: up to 47 ms of CPU for the largest
         # front matter the loader accepts (one-key mappings of an empty mapping, 2.8 MB of
         # frame; 2026-11-18, machine as for `flight_key`). Parsing front matter in the
         # child instead (bead mb-2y6a) would spare both.
-        frame = await asyncio.to_thread(
-            lambda: _frame(_encode_render(request, kpress_adapter.kpress_asset_url_prefix()))
+        prefix = (
+            asset_url_prefix
+            if asset_url_prefix is not None
+            else await asyncio.to_thread(kpress_adapter.kpress_asset_url_prefix)
         )
+        frame = await asyncio.to_thread(lambda: _frame(_encode_render(request, prefix)))
         lock = self._bind(asyncio.get_running_loop())
         async with lock.hold("render"):
             # Another request may have refused the same document while this one waited.
