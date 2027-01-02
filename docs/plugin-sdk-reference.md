@@ -796,10 +796,12 @@ Useful helpers include:
   Dispose the handle when the host unmounts.
 - `render(template, data)` for auto-escaped Mustache templates, and `escapeHtml(value)`
   for carefully constructed HTML strings;
-- `wrapWithCopy(html)` for a standard copy-button frame, and `ownDelegate(element)` with
-  `delegateOwnerAttribute()` to stamp a copy control built without it: the shared copy
-  listener ignores an unstamped `data-mb-copy`, because a trusted folder’s Markdown can
-  write the same markup;
+- `wrapWithCopy(html)` for a standard copy-button frame,
+  `createCopyButton(doc, label, readText, signal)` for an async on-demand copy button
+  that starts `Clipboard.write` inside the click gesture and aborts on disposal, and
+  `ownDelegate(element)` with `delegateOwnerAttribute()` to stamp a copy control built
+  without it: the shared copy listener ignores an unstamped `data-mb-copy`, because a
+  trusted folder’s Markdown can write the same markup;
 - `decorateExternalLink(anchor, {icon, position})` for the shared external GitHub
   treatment: the GitHub mark, or neutral entity glyphs for an issue or pull-request
   address whose state is unknown.
