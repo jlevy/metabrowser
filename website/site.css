@@ -15,16 +15,6 @@ body.kpress-frame {
   overflow: hidden;
 }
 
-@view-transition {
-  navigation: auto;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  @view-transition {
-    navigation: none;
-  }
-}
-
 .mb-site-header {
   flex-shrink: 0;
   background: var(--bg);
@@ -34,7 +24,6 @@ body.kpress-frame {
   position: relative;
   /* Sit above KPress floating chrome (.kpress-toc at 200, .kpress-doc-actions at 250). */
   z-index: 260;
-  view-transition-name: mb-site-header;
 }
 
 /* Keep the site's gear popover above the header, mobile manuals drawer, and KPress's
