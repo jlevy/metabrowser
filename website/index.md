@@ -18,7 +18,7 @@ demos:
   grouping: [Grouping, "Group files by age to track live changes, or by type to inspect what a tree holds."]
 manuals_highlights:
   - [Quick Start, "../README.md#quick-start", "Install paths, built-in views, and scale overview"]
-  - [Installation Guide, "../docs/guide-installation.md", "macOS app, uv and CLI setup, Git, gh, and the Agent Skill"]
+  - [Installation Guide, "../docs/guide-installation.md", "Three-part setup (metab, optional gh, Agent Skill), macOS app, and metab doctor"]
   - [System Design Principles, "../docs/metabrowser-system-design.md", "Motivation, offline-first architecture, and core design principles"]
   - [Working with Agents, "../docs/guide-working-with-agents.md", "Install the Agent Skill and collaborate with coding agents"]
   - [CLI Reference, "../docs/reference-cli.md", "Every subcommand, flag, setting, and exit code"]

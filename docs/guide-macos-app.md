@@ -29,12 +29,22 @@ Once the app is open:
 
 `Metabrowser.app` and the `metab` CLI discover each other automatically regardless of
 install order: you can install `metab` beforehand or open the app first and follow its
-guided setup in **Settings > CLI Setup**. Git and GitHub CLI are separate tools, not
-bundled with the app.
-Local files need no GitHub account; Git history and public clones need Git, while
-private GitHub URLs and fresh pull-request data also need a signed-in `gh`. Follow
-[Git and GitHub Setup](guide-installation.md#git-and-github-setup), then use **Settings
-\> CLI Setup > Refresh** and **Help > Check Setup…** to check what the app finds.
+guided setup in **Settings > CLI Setup (`⌘,`)**, which covers all three setup parts in
+one place:
+
+1. **`metab` CLI (required):** Installed via `uv`; local folders and local Git history
+   work immediately once connected.
+2. **GitHub CLI (`gh`) (optional for local files; required for GitHub features):** Local
+   folders and local Git history work completely fine without `gh`. Install and sign in
+   with `gh auth login --hostname github.com` for GitHub pull requests, issues, private
+   repositories, and cloud mirrors.
+3. **Agent Skill (optional, for coding agents):** Install with
+   `metab skill install --global` so coding agents can inspect workspaces and open
+   targets in Metabrowser.
+
+Follow [Git and GitHub Setup](guide-installation.md#git-and-github-setup) when setting
+up GitHub features, then use **Settings > CLI Setup > Refresh** or **Help > Check
+Setup…** (`metab doctor`) to inspect all three parts.
 **Help > Metabrowser Website** and **Help > Metabrowser Documentation** open the project
 website and documentation in your default browser, and **Help > Metabrowser Code** opens
 `jlevy/metabrowser` as a cloud mirror window inside Metabrowser.
@@ -63,7 +73,7 @@ shows it; each of those windows shows the folder open in the background that you
 at last, or closes if there is none.
 While a dialog or panel is open on one of those windows, it does nothing.
 If a server stops answering or fails to start, the window says so and offers Retry, Open
-Server Log, and **CLI Setup…**.
+Server Log, **CLI Setup…**, and **Check Setup…**.
 
 Opening a folder in Desktop, Documents, Downloads, iCloud Drive, or on another volume
 asks once for access, in Metabrowser’s name, because the app starts the server that
@@ -192,22 +202,22 @@ the app, and so does `open -b io.github.jlevy.metabrowser URL`
   bound on a clone, and gives up on one that stops; the window then offers Retry.
   Folders you open meanwhile start at once; another repository waits for the clone, and
   its window says so.
-- **When GitHub is the problem,** the window of a repository that could not be cloned
-  says which problem it is.
-  The repository was not found, which is also how GitHub answers when GitHub CLI (`gh`)
-  is signed out, its account cannot read a private repository, or its sign-in lacks the
-  `repo` scope; so a signed-out `gh` shows as not found, until Metabrowser checks the
-  sign-in itself. Or the repository was not found and Metabrowser did not find GitHub CLI
-  either, so it could offer GitHub no sign-in; or the connection to GitHub failed; or
-  GitHub answered but is limiting requests, or answered with an error.
-  It shows `metab`’s message and the commands that fix the problem or show what it is,
-  each with Copy, and Copy Message copies all of it, to paste into a message or a note.
-  When the repository was not found and GitHub CLI was, run the commands in Terminal and
-  switch back: Metabrowser tries again by itself, as Retry does, and the window says so.
+- **When GitHub is the problem,** the window of a repository or pull request that could
+  not be opened identifies the cause: GitHub CLI (`gh`) is missing, `gh` is older than
+  `metab` requires, `gh` is signed out (or lacks the `repo` scope or repository access),
+  the repository was not found, the connection to GitHub failed, or GitHub limited
+  requests or answered with an error.
+  Local folders and local Git history keep working without `gh`. The window shows
+  `metab`’s message and copyable fix commands (such as installing or upgrading `gh`, or
+  running `gh auth login --hostname github.com`), **Copy Message** to copy all of it,
+  and buttons to open **CLI Setup…** or **Check Setup…** (`metab doctor`). When `gh` is
+  installed and the failure requires signing in, run the commands in Terminal and switch
+  back: Metabrowser tries again automatically, as Retry does, and the window says so.
   Any other failure waits for Retry, since trying again on every switch could restart a
   long clone from the beginning or ask GitHub again while it asks for fewer requests.
-  After installing GitHub CLI, choose Refresh in Settings > CLI Setup first, so that
-  Metabrowser finds it, then Retry.
+  After installing or upgrading `gh`, click **Refresh** in **Settings > CLI Setup** (or
+  **Run Doctor Again** in **Check Setup**, which re-resolves tool paths) and then
+  **Retry**.
 - **A link `metab` refuses**, such as an issues page, shows `metab`’s message, which
   says what to do. A link to another site, an `http` link, and a link with a user name, a
   password, or a port other than 443 show the app’s own message.
@@ -459,23 +469,23 @@ filename. Select a path and use **Edit > Copy** to copy it without truncation, o
 to read the full path.
 Invisible characters are shown safely.
 
-- **CLI Setup:** the selected `metab`, its version alongside the version this app
-  recommends, its path, how it was found, and the `git`, `gh`, and optional `fdu` tools
-  it hands each server.
-  It flags immediately offline if `metab` is behind what this app recommends, and
-  surfaces update banners whenever a newer `Metabrowser.app` or `metab` release is
-  available. When no usable `metab` is selected, it shows tailored setup steps for your
-  state, Astral uv installation instructions, a copyable
-  `uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'` command, a
-  **Copy Instructions for Agent** button, and the directory Metabrowser watches
-  automatically; once `metab` is connected, the update commands and agent handoff stay
-  close at hand. **Refresh** in either **CLI Setup** or **Plugins** searches for `metab`,
-  Git, `gh`, and `fdu` again.
+- **CLI Setup:** the unified three-part setup hub covering **(1) `metab` CLI** (required
+  for the app: installed version alongside what this app recommends, `uv` detection,
+  path, how it was found, copyable
+  `uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'` command,
+  watched tool directory, and update banners), **(2) GitHub CLI (`gh`)** (optional for
+  local folders and local Git history; live status showing ready, missing, outdated, or
+  signed out with copyable install, upgrade, or `gh auth login --hostname github.com`
+  commands, alongside `git` and optional `fdu` tool paths), and **(3) Agent and Skill
+  Setup** (optional: live status of the bundled Agent Skill with copyable
+  `metab skill install --global` command and **Copy Instructions for Agent**). Click
+  **Check Setup…** to open the full `metab doctor` report, **Refresh** (in either **CLI
+  Setup** or **Plugins**) to re-scan for `metab`, Git, `gh`, `fdu`, and skill status,
+  **Choose metab…** to select an executable (confirming with a neutral notice for a
+  trusted binary and offering **Restart Open Folders** when open windows run a different
+  version), and **Places looked** to list every location checked.
   After installing `fdu`, check its path here and choose **File > Restart Server** in
   each open folder where you want to use Code Analysis.
-  **Choose metab…** selects an executable (confirming with a neutral notice for a
-  trusted binary and offering **Restart Open Folders** when open windows run a different
-  version), and **Places looked** lists every location checked.
 - **General:** everyday window and link preferences under **Windows & Links**: **Reopen
   the last session’s folders when Metabrowser opens**
   ([The Last Session](#the-last-session)) and **External URL clicks open as preview
@@ -539,15 +549,19 @@ which can take seconds.
 
 ## Checking the Setup
 
-**Help > Check Setup…** runs `metab doctor --json` with the executable and tools the app
+**Help > Check Setup…** (also reachable from **Settings > CLI Setup**, failure screens,
+and the Welcome prompt) runs `metab doctor --json` with the executable and tools the app
 uses for its servers.
-The tab shows the selected `metab` path, version, and command.
+The tab shows the selected `metab` path, version, and command, inspecting all three
+setup parts (`metab`, Git and `gh`, and the Agent Skill) alongside optional tools.
 Use the results to see which capabilities are available, which need attention, and what
 to do next. The report preserves `metab doctor`’s structured remedy for each check,
 including a link to [GitHub Releases](https://github.com/jlevy/metabrowser/releases)
 when the running app is older than the selected `metab` requires and links to the
 [installation guide](guide-installation.md) for CLI setup.
-**Run Doctor Again** repeats the checks after a fix or a CLI change.
+**Run Doctor Again** re-resolves tool paths and repeats the checks after a fix or a CLI
+change, so a newly installed or upgraded `gh` is detected immediately without restarting
+the app.
 
 If you want help from an agent, use **Copy Report** and include the action that failed.
 The report identifies the app and `metab` CLI and shows the command and results.
@@ -565,24 +579,25 @@ background update check (`metab updates --json`, respecting cache settings and
 
 - **First launch of a new app version (everything current):** Metabrowser opens a brief
   **Welcome to Metabrowser `<version>`** window confirming that both the app and `metab`
-  are up to date (or ready to use when offline), and noting where to find `metab` CLI
-  and configuration setup (**Settings…**, `⌘,`) and links to the website and
-  documentation (**Help** menu).
+  are up to date (or ready to use when offline), pointing to **Settings > CLI Setup
+  (`⌘,`)** for the three-part setup (`metab`, optional `gh`, and the Agent Skill) and
+  **Check Setup…** (`metab doctor`) for diagnostics, and listing links to the website
+  and documentation (**Help** menu).
   Subsequent launches open your folders quietly with no interruption.
 - **When setup or an update is needed:** Whether on first launch or a later launch,
   Metabrowser shows a non-modal prompt with a situation-specific headline (missing
   `metab`, outdated `metab`, unreadable `metab`, untrusted location, or a newer
   `Metabrowser.app` release) and prioritized paragraphs: native app updates appear first
   with an **Open metabrowser.dev** button and quit-and-replace guidance, followed by CLI
-  setup or update guidance with an **Open CLI Setup** button (or **Not Now** to
-  dismiss).
+  setup or update guidance with **Open CLI Setup** and **Check Setup…** buttons (or
+  **Not Now** to dismiss).
 
-Click **Open CLI Setup** to open **Settings > CLI Setup**, which shows the version this
-app requires, why discovery skipped or rejected any candidates it found, Astral uv
-installation commands, the copyable
-`uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'` command, and
-**Copy Instructions for Agent** to copy self-contained setup and verification
-instructions for a coding agent.
+Click **Open CLI Setup** to open **Settings > CLI Setup**, which shows all three setup
+parts (`metab`, optional `gh`, and the Agent Skill), detects whether `uv` is already
+installed, explains why discovery skipped or rejected any candidates it found, provides
+the copyable `uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'`
+command, and offers **Copy Instructions for Agent** to copy self-contained setup and
+verification instructions for a coding agent.
 After installing or updating `metab`, click **Refresh** or use **Choose metab…** to
 select your installation.
 

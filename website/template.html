@@ -13,11 +13,20 @@
         <a href="docs/installation.html#the-macos-app">Installation guide</a>
         · <a href="$release_url" target="_blank" rel="noopener">Release notes</a>
       </p>
+      <div class="mb-start-reqs">
+        <p class="mb-start-reqs-label">Setup</p>
+        <p class="mb-start-reqs-text">
+          The app walks you through
+          <a href="docs/installation.html#install-metab">installing the <code>metab</code> CLI</a>
+          and
+          <a href="docs/installation.html#git-and-github-setup">installing <code>gh</code> (GitHub CLI)</a>
+          for GitHub support (optional for local files).
+        </p>
+      </div>
     </div>
     <div class="mb-card mb-start-cell mb-start-cli">
       <div class="mb-start-head">
         <h3 class="mb-start-title">CLI + web for macOS, Windows, and Linux</h3>
-        <span class="mb-start-meta">Requires <a href="docs/installation.html#install-uv">uv</a></span>
       </div>
       <div class="mb-command-bar command">
         <code>$command .</code>
@@ -27,7 +36,38 @@
         Browse your current folder, <a href="#examples">try a public repository</a>, or
         <a href="docs/installation.html#install-metab">install permanently</a> with <code>uv tool install</code>.
       </p>
+      <div class="mb-start-reqs">
+        <p class="mb-start-reqs-label">Requirements</p>
+        <ul class="mb-start-reqs-list">
+          <li><a href="docs/installation.html#install-uv">Install uv</a></li>
+          <li><a href="docs/installation.html#git-and-github-setup">Install <code>gh</code> (GitHub CLI)</a> for GitHub support (optional for local files)</li>
+        </ul>
+      </div>
     </div>
+  </div>
+  <div class="mb-setup-summary" aria-label="Three-part setup overview">
+    <ol class="mb-setup-steps">
+      <li>
+        <strong>1. <code>metab</code> CLI</strong> (required): Install with
+        <a href="docs/installation.html#install-metab">uv</a>. Local folders and Git history work
+        immediately.
+      </li>
+      <li>
+        <strong>2. GitHub CLI (<code>gh</code>)</strong> (optional): Local files work without
+        <code>gh</code>. Install and run <code>gh auth login</code> for
+        <a href="docs/installation.html#git-and-github-setup">GitHub PRs, issues, and private repos</a>.
+      </li>
+      <li>
+        <strong>3. Agent Skill</strong> (optional): Run <code>metab skill install --global</code>
+        so <a href="docs/working-with-agents.html">coding agents</a> can inspect workspaces and open
+        targets.
+      </li>
+    </ol>
+    <p class="mb-setup-doctor">
+      Run <code>metab doctor</code> (or <strong>Help &gt; Check Setup…</strong> /
+      <strong>Settings &gt; CLI Setup</strong> in the macOS app) anytime to
+      <a href="docs/installation.html#diagnose-your-setup">check all three</a>.
+    </p>
   </div>
 </section>
 

@@ -981,9 +981,9 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(built_site: Pa
         r'<a href="#examples">try a public <span class="mb-link-tail">repository<span class="mb-dir-arrow" data-dir="down"><svg aria-hidden="true" ',
         home_html,
     )
-    # 2. Internal cross-page links (uv, install permanently, feature cards, manual cards) use arrow-right.
+    # 2. Internal cross-page links (Install uv, install permanently, feature cards, manual cards) use arrow-right.
     assert re.search(
-        r'<a href="docs/installation\.html#install-uv"><span class="mb-link-tail">uv<span class="mb-dir-arrow" data-dir="right"><svg aria-hidden="true" ',
+        r'<a href="docs/installation\.html#install-uv">Install <span class="mb-link-tail">uv<span class="mb-dir-arrow" data-dir="right"><svg aria-hidden="true" ',
         home_html,
     )
     assert re.search(
@@ -1332,6 +1332,19 @@ def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(
     assert "uvx metabrowser@latest docs" in home_md
     assert f"Metabrowser-{published}-arm64.dmg" in home_md
     assert "uvx metabrowser@latest open ." in home_md
+    home_text = re.sub(r"<[^>]+>", "", home_html)
+    for surface_name, text in (("index.html", home_text), ("index.md", home_md)):
+        for snippet in (
+            "Install uv",
+            "gh auth login",
+            "metab skill install --global",
+            "metab doctor",
+        ):
+            assert snippet in text, (surface_name, snippet)
+    assert 'class="mb-start-reqs"' in home_html
+    assert "Requires <a" not in home_html
+    assert 'class="mb-setup-summary"' in home_html
+    assert "### Three-Part Setup Overview" in home_md
     for heading in (
         "## Try Metabrowser",
         "## How Does It Work?",
