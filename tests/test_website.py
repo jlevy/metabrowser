@@ -1492,3 +1492,162 @@ def test_website_z_index_stacking_keeps_gear_menu_and_header_above_doc_actions(
         r"\.kpress-toc-toggle\s*\{[^}]*top:\s*calc\(45px \+ 0\.75rem\);",
         site_css,
     )
+
+
+class _AnchorAttrCollector(HTMLParser):
+    """Collect anchor attributes within an HTML fragment."""
+
+    def __init__(self, fragment: str) -> None:
+        super().__init__()
+        self.anchors: list[dict[str, str]] = []
+        self.feed(fragment)
+        self.close()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a":
+            self.anchors.append({k: v or "" for k, v in attrs})
+
+
+def test_docs_and_repo_hierarchy_sidebar_active_state_and_breadcrumbs(
+    parsed_built_site: _ParsedBuiltSite,
+) -> None:
+    """Every /docs/ and /repo/ page highlights exactly one active item in #doc-sidebar,
+    and every /repo/ page renders a valid hierarchy breadcrumb whose links resolve.
+    """
+    output = parsed_built_site.root
+    assert (output / "repo/index.html").is_file()
+    assert (output / "repo/index.md").is_file()
+
+    doc_and_repo_pages = [
+        path
+        for path in sorted(parsed_built_site.pages)
+        if path.is_relative_to(output / "docs") or path.is_relative_to(output / "repo")
+    ]
+    assert len(doc_and_repo_pages) > len(MANUALS)
+
+    for html_path in doc_and_repo_pages:
+        rel = html_path.relative_to(output).as_posix()
+        text = html_path.read_text(encoding="utf-8")
+        sidebar_match = re.search(
+            r'<aside class="mb-doc-sidebar" id="doc-sidebar"[^>]*>(.*?)</aside>',
+            text,
+            flags=re.DOTALL,
+        )
+        assert sidebar_match is not None, rel
+        sidebar_html = sidebar_match.group(1)
+        assert "mb-dir-arrow" not in sidebar_html, rel
+
+        anchors = _AnchorAttrCollector(sidebar_html).anchors
+        active_items = [
+            a
+            for a in anchors
+            if "mb-doc-nav-item" in a.get("class", "").split()
+            and "active" in a.get("class", "").split()
+        ]
+        current_items = [a for a in anchors if a.get("aria-current") == "page"]
+        assert len(active_items) == 1, (rel, active_items)
+        assert current_items == active_items, (rel, current_items, active_items)
+
+        is_repo = rel.startswith("repo/")
+        if not is_repo:
+            assert "mb-doc-nav-group-repo" not in sidebar_html, rel
+            assert "mb-doc-breadcrumb" not in text, rel
+            continue
+
+        assert "mb-doc-nav-group-repo" in sidebar_html, rel
+        assert '<div class="mb-doc-nav-title">Repository</div>' in sidebar_html, rel
+
+        crumb_matches = re.findall(
+            r'<nav class="mb-doc-breadcrumb kpress-no-print" aria-label="Breadcrumb">(.*?)</nav>',
+            text,
+            flags=re.DOTALL,
+        )
+        assert len(crumb_matches) == 1, rel
+        crumb_html = crumb_matches[0]
+        assert "mb-dir-arrow" not in crumb_html, rel
+        assert '<li aria-current="page">' in crumb_html, rel
+        crumb_anchors = _AnchorAttrCollector(crumb_html).anchors
+        assert crumb_anchors, rel
+        for anchor in crumb_anchors:
+            href = anchor.get("href", "")
+            assert href and posixpath.basename(urlsplit(href).path) != "index.html", (rel, href)
+            target_path = urlsplit(href).path
+            target = (
+                (html_path.parent / unquote(target_path) / "index.html").resolve()
+                if target_path.endswith("/")
+                else (html_path.parent / unquote(target_path)).resolve()
+            )
+            assert target.is_relative_to(output) and target.is_file(), (rel, href, target)
+
+    # Concrete hierarchy checks on /repo/, /repo/docs/benchmark-scale.html, and deep architecture doc.
+    repo_index_html = (output / "repo/index.html").read_text(encoding="utf-8")
+    assert (
+        '<a class="mb-doc-nav-item active" href="./" aria-current="page">Repository Mirror</a>'
+        in repo_index_html
+    )
+    assert '<li><a href="../docs/">Docs</a></li>' in repo_index_html
+
+    bench_html = (output / "repo/docs/benchmark-scale.html").read_text(encoding="utf-8")
+    assert '<a class="mb-doc-nav-item" href="../">Repository Mirror</a>' in bench_html
+    assert (
+        '<span class="mb-doc-nav-label">Scale Benchmark</span>'
+        '<span class="mb-doc-nav-path">docs/benchmark-scale.md</span>'
+    ) in bench_html
+    assert (
+        '<li><a href="../../docs/">Docs</a></li>'
+        '<li><a href="../">Repository</a></li>'
+        '<li><a href="../../docs/">docs</a></li>'
+        '<li aria-current="page"><span class="mb-doc-breadcrumb-current">benchmark-scale.md</span></li>'
+    ) in bench_html
+
+    arch_html = (output / "repo/docs/project/architecture/arch-plugin-system.html").read_text(
+        encoding="utf-8"
+    )
+    assert (
+        '<a class="mb-doc-nav-item mb-doc-nav-item-parent" href="../README.html">docs/project/</a>'
+        in arch_html
+    )
+    assert '<li><a href="../README.html">project</a></li>' in arch_html
+    assert '<li><span class="mb-doc-breadcrumb-segment">architecture</span></li>' in arch_html
+
+
+def test_website_toc_threshold_covers_all_curated_manuals_and_omits_no_scroll_stubs(
+    parsed_built_site: _ParsedBuiltSite,
+) -> None:
+    """Every curated manual and scrollable mirrored doc renders a right-hand TOC, while
+    single-screen no-scroll stubs omit it and preserve the reserved rail slot.
+    """
+    output = parsed_built_site.root
+    for rel in MANUALS.values():
+        html = (output / rel).read_text(encoding="utf-8")
+        assert '<nav class="kpress-toc ' in html, f"Expected TOC on curated manual {rel}"
+        assert ">On This Page</a>" in html, f"Expected 'On This Page' TOC heading on {rel}"
+        assert 'aria-label="On this page"' in html, rel
+
+    # Scrollable mirrored docs receive a TOC.
+    for rel in ("repo/index.html", "repo/docs/benchmark-scale.html"):
+        html = (output / rel).read_text(encoding="utf-8")
+        assert '<nav class="kpress-toc ' in html, f"Expected TOC on mirrored doc {rel}"
+        assert ">On This Page</a>" in html, rel
+
+    # Single-screen no-scroll stubs and compact directory indexes omit the TOC while holding the rail.
+    for rel in (
+        "repo/docs/command-line.html",
+        "repo/explorations/performance-loop/report.html",
+        "repo/docs/project/qa/index.html",
+    ):
+        html = (output / rel).read_text(encoding="utf-8")
+        assert '<nav class="kpress-toc ' not in html, f"Unexpected TOC on tiny page {rel}"
+        assert 'data-kpress-toc-rail="reserved"' in html, rel
+
+    # Plugin Quickstart points to real mirrored built-in plugin examples and renders a multi-item TOC.
+    quickstart_html = (output / "docs/plugin-quickstart.html").read_text(encoding="utf-8")
+    for expected_href in (
+        'href="../repo/src/metabrowser/builtin_plugins/html/"',
+        'href="../raw/src/metabrowser/builtin_plugins/html/manifest.toml"',
+        'href="../repo/src/metabrowser/builtin_plugins/delimited/"',
+        'href="../raw/src/metabrowser/builtin_plugins/delimited/source.py"',
+        'href="../repo/src/metabrowser/builtin_plugins/binary/"',
+        'href="../raw/src/metabrowser/builtin_plugins/binary/sidekick.py"',
+    ):
+        assert expected_href in quickstart_html, expected_href

@@ -238,6 +238,104 @@ body.mb-docs-body .kpress-site-footer {
   width: min(calc(100% - 56px), var(--doc-measure));
 }
 
+/* Contextual Repository group in the left rail on mirrored /repo/ pages. */
+.mb-doc-nav-group-repo {
+  margin-top: 1.5rem;
+}
+
+.mb-doc-nav-item-parent {
+  font-family: var(--font-mono);
+  font-size: var(--ui-small-font-size);
+  overflow-wrap: anywhere;
+}
+
+.mb-doc-nav-item-repo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.14rem;
+}
+
+.mb-doc-nav-label {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.mb-doc-nav-label-mono {
+  font-family: var(--font-mono);
+  font-size: var(--ui-small-font-size);
+}
+
+.mb-doc-nav-path {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: var(--label-font-size);
+  line-height: 1.3;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* Lightweight hierarchy breadcrumb above mirrored /repo/ articles. */
+.kpress-prose .mb-doc-breadcrumb {
+  margin: 0 0 1rem;
+  padding-right: 3rem;
+  font-family: var(--font-sans);
+  font-size: var(--ui-small-font-size);
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.kpress-prose .mb-doc-breadcrumb-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.15rem 0;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.kpress-prose .mb-doc-breadcrumb-list li {
+  display: inline-flex;
+  align-items: baseline;
+  margin: 0;
+  padding: 0;
+}
+
+.kpress-prose .mb-doc-breadcrumb-list li + li::before {
+  content: "/";
+  margin: 0 0.42rem;
+  color: var(--border);
+  user-select: none;
+}
+
+.kpress-prose .mb-doc-breadcrumb a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.kpress-prose .mb-doc-breadcrumb a:hover {
+  color: var(--link);
+  text-decoration: underline;
+}
+
+.kpress-prose .mb-doc-breadcrumb-segment {
+  color: var(--muted);
+}
+
+.kpress-prose .mb-doc-breadcrumb-current {
+  font-family: var(--font-mono);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* Keep the top of breadcrumb cards aligned with h1-first cards without double top padding. */
+@container kpress-doc (min-width: 48rem) {
+  .kpress[data-kpress-card="on"]
+    .kpress-long-text:has(.kpress-doc-actions):has(> .mb-doc-breadcrumb:first-child) {
+    padding-block-start: 2rem;
+  }
+}
+
 /* KPress sets z-index: 250 on .kpress-doc-actions for fixed viewport placement and keeps
    that z-index when relocating into .kpress-long-text as position: absolute, which paints
    the [md] badge above the site header, mobile drawer, and #settings-menu. Keep the
@@ -917,6 +1015,10 @@ body.mb-home-body .kpress-site-footer {
 /* Upright h2s whenever the docs reading font is Sans (matching design-system.md). */
 html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
   font-style: normal;
+}
+
+.kpress-prose .mb-doc-breadcrumb + h1 {
+  margin-top: 0;
 }
 
 .mb-manual-grid {

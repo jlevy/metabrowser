@@ -1,9 +1,15 @@
 # Plugin Quickstart
 
+Build a custom Metabrowser view plugin in two files, verify it from the command line,
+and inspect built-in plugins for larger patterns.
+
+## How a Plugin Works
+
 A Metabrowser plugin is a directory with a `manifest.toml` and an `index.js`. The
 manifest declares file kinds, preview views, optional assets, and optional Python data
-hooks. The JavaScript entry point registers renderers with the browser SDK. Every
-built-in view is a plugin of this shape;
+hooks or table sources.
+The JavaScript entry point registers renderers with the browser SDK
+(`window.metabrowser`). Every built-in view is a plugin of this shape;
 [Plugin System](project/architecture/arch-plugin-system.md) describes how the host loads
 them and walks through adding a file type.
 
@@ -14,6 +20,9 @@ the progress API and the matching dependency and SDK declaration.
 ## Minimal Plugin
 
 This plugin gives a Markdown file with a `hello` frontmatter field a **Hello** view.
+
+### 1. Define `manifest.toml`
+
 In an empty working directory, create a folder for plugins and another for the files you
 want to browse. The shell example uses `jq` to read the SDK version from the installed
 Markdown plugin.
@@ -41,6 +50,8 @@ default = true
 EOF
 ```
 
+### 2. Add the `index.js` Renderer
+
 Save this renderer as `plugins/hello/index.js`.
 
 ```javascript
@@ -57,6 +68,8 @@ Save this renderer as `plugins/hello/index.js`.
   });
 })();
 ```
+
+### 3. Verify and Preview Locally
 
 Create a matching file and check which view the host selected.
 
@@ -76,10 +89,41 @@ in the **Hello** tab.
 Plugin discovery happens at startup, so restart the server after changing a manifest or
 entry point.
 
-For manifest fields, renderer methods, and Python hooks, see the
-[Plugin SDK Reference](plugin-sdk-reference.md).
-Use its [testing checklist](plugin-sdk-reference.md#testing-checklist) before sharing a
-plugin.
+## Built-In Plugin Examples
+
+The repository’s built-in plugins use the same manifest and SDK contract as external
+plugins. These three are compact starting points for common shapes:
+
+- **Browser views with cleanup (`html`):**
+  [`builtin_plugins/html/`](../src/metabrowser/builtin_plugins/html/) matches `.html`
+  and `.htm` in [`manifest.toml`](../src/metabrowser/builtin_plugins/html/manifest.toml)
+  and registers two views (`preview` and `source`) in
+  [`index.js`](../src/metabrowser/builtin_plugins/html/index.js), returning a
+  `dispose()` handle for the sandboxed preview frame and delegating source text to
+  `mb.renderSourceView`.
+- **Table source and plugin dependency (`delimited`):**
+  [`builtin_plugins/delimited/`](../src/metabrowser/builtin_plugins/delimited/) declares
+  `requires = ["table"]` and a Python `[[table_source]]` adapter in
+  [`manifest.toml`](../src/metabrowser/builtin_plugins/delimited/manifest.toml), parses
+  `.csv`, `.tsv`, and `.psv` files in
+  [`source.py`](../src/metabrowser/builtin_plugins/delimited/source.py), and mounts the
+  shared table view via `mb.plugins.load("table")` in
+  [`index.js`](../src/metabrowser/builtin_plugins/delimited/index.js).
+- **Python data hook (`binary`):**
+  [`builtin_plugins/binary/`](../src/metabrowser/builtin_plugins/binary/) exposes a
+  bounded `chunk` route via `[[data_hook]]` in
+  [`manifest.toml`](../src/metabrowser/builtin_plugins/binary/manifest.toml) backed by
+  [`sidekick.py`](../src/metabrowser/builtin_plugins/binary/sidekick.py) and loads its
+  ES module view from [`index.js`](../src/metabrowser/builtin_plugins/binary/index.js).
+
+## Next Steps
+
+- Read the [Plugin SDK Reference](plugin-sdk-reference.md) for all manifest fields,
+  renderer methods, table sources, and Python hooks.
+- Run the [testing checklist](plugin-sdk-reference.md#testing-checklist) before sharing
+  a plugin.
+- See [Adding a Programming Language](plugin-adding-a-language.md) when you only need
+  source syntax highlighting and file-type recognition for a language.
 
 <!-- This document follows common-doc-guidelines.md.
 See github.com/jlevy/practical-prose and review guidelines before editing.

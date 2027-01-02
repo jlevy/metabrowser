@@ -47,6 +47,8 @@ from website.manuals import (
     MANUALS,
     NAV_GROUPS,
     REPO,
+    REPO_INDEX_ROUTE,
+    REPO_INDEX_SOURCE,
     FeatureCard,
     QuickStart,
     RepoMirrorPlan,
@@ -64,6 +66,8 @@ from website.manuals import (
     readme_sections,
     relative_href,
     render_directory_index_markdown,
+    render_repo_breadcrumb,
+    render_repo_index_markdown,
     render_sidebar,
     render_stub_markdown,
     rewrite,
@@ -293,6 +297,17 @@ APPLE_TOUCH_ICON_SIZE = 180
 MANIFEST_ICON_SMALL_SIZE = 192
 MANIFEST_ICON_LARGE_SIZE = 512
 
+# Measured across all 21 curated manuals and 334 mirrored /repo/ pages via
+# kpress.format.parse_markdown (2027-01-02):
+# - Every curated manual has >= 443 words and >= 2 TOC headings (21/21 receive a TOC).
+# - Scrollable mirrored docs such as docs/benchmark-scale.md (3 headings, 454 words)
+#   and file-rollup-format/README.md (2 headings, 335 words) receive a TOC.
+# - Single-screen no-scroll pages stay uncluttered: repo stubs (1 heading, 64 words),
+#   docs redirect stubs (30-38 words), short vidtk scenarios (55-118 words), and
+#   compact directory indexes (11-73 words) omit the TOC while holding the rail slot.
+WEBSITE_TOC_MIN_HEADINGS = 2
+WEBSITE_TOC_MIN_WORDS = 150
+
 
 @dataclass(frozen=True)
 class _FaviconBundle:
@@ -451,6 +466,9 @@ def _render_doc_page(
         broken = insert_table_cell_breaks(tree.html)
         return replace(tree, html=broken) if broken is not tree.html else tree
 
+    doc_options = document_options()
+    doc_options["toc_min_headings"] = WEBSITE_TOC_MIN_HEADINGS
+    doc_options["toc_min_words"] = WEBSITE_TOC_MIN_WORDS
     page = render_page(
         DocumentInput(
             title=page_title,
@@ -460,7 +478,7 @@ def _render_doc_page(
             trust_mode="sanitized",
         ),
         RenderOptions(
-            **document_options(),
+            **doc_options,
             mono_font="system",
             prose_font="sans",
             content_card=True,
@@ -473,6 +491,7 @@ def _render_doc_page(
                 },
             },
             include_toc="auto",
+            toc_rail="reserved",
             asset_mode="linked",
             asset_url_prefix=f"{base}{ctx.kpress_dir}/",
             head_extra_html=head,
@@ -504,7 +523,10 @@ def _render_doc_page(
         '<meta property="og:type" content="article">',
         1,
     )
-    html = _wrap_doc_shell(html, nav, render_sidebar(route))
+    sidebar = render_sidebar(route, source=source, title=title, mirror_plan=ctx.mirror_plan)
+    breadcrumb = render_repo_breadcrumb(route, source, mirror_plan=ctx.mirror_plan)
+    html = _relabel_website_toc(html)
+    html = _wrap_doc_shell(html, nav, sidebar, breadcrumb=breadcrumb)
     menu_html = _render_settings_menu(ctx.glyphs, include_reading_font=True)
     html = html.replace("</body>", f"  {menu_html}\n</body>", 1)
     html = _decorate_directional_links(html, ctx.glyphs, docs_external_only=True)
@@ -1060,7 +1082,9 @@ _VOID_HTML_TAGS = frozenset(
 )
 _EXCLUDED_LINK_CONTAINER_TAGS = frozenset({"pre", "script", "style", "svg"})
 _EXCLUDED_LINK_CONTAINER_IDS = frozenset({"doc-sidebar", "settings-menu"})
-_EXCLUDED_LINK_CONTAINER_CLASSES = frozenset({"kpress-toc", "kpress-doc-actions", "tabs"})
+_EXCLUDED_LINK_CONTAINER_CLASSES = frozenset(
+    {"kpress-toc", "kpress-doc-actions", "mb-doc-breadcrumb", "tabs"}
+)
 _EXCLUDED_LINK_IDS = frozenset({"download", "still", "screenshot", "tour"})
 _EXCLUDED_LINK_CLASSES = frozenset(
     {
@@ -1253,7 +1277,30 @@ def _wrap_home_shell(html: str, nav: str, home_page_html: str) -> str:
     )
 
 
-def _wrap_doc_shell(html: str, nav: str, sidebar: str) -> str:
+def _relabel_website_toc(html: str) -> str:
+    """Relabel KPress's right-hand outline from 'Contents' to 'On This Page' on docs pages."""
+    if '<nav class="kpress-toc ' not in html:
+        return html
+    updated = html.replace(
+        '<a href="#" class="kpress-toc-title toc-link toc-title" data-kpress-toc-top>Contents</a>',
+        '<a href="#" class="kpress-toc-title toc-link toc-title" data-kpress-toc-top>On This Page</a>',
+        1,
+    )
+    if updated == html:
+        raise ValueError("Unexpected KPress TOC title markup; could not relabel to 'On This Page'")
+    updated = updated.replace(
+        '<nav class="kpress-toc kpress-no-print" aria-label="Table of contents"',
+        '<nav class="kpress-toc kpress-no-print" aria-label="On this page"',
+        1,
+    )
+    return updated.replace(
+        'data-kpress-toc-toggle aria-expanded="false" aria-label="Table of contents" title="Table of contents"',
+        'data-kpress-toc-toggle aria-expanded="false" aria-label="On this page" title="On this page"',
+        1,
+    )
+
+
+def _wrap_doc_shell(html: str, nav: str, sidebar: str, *, breadcrumb: str = "") -> str:
     """Mount the static two-pane Metabrowser document browser around KPress's viewport."""
     body_tag = '<body class="kpress-frame" data-kpress-frame>'
     main_tag = '<main class="kpress-page-main kpress-viewport" data-kpress-viewport>'
@@ -1267,6 +1314,15 @@ def _wrap_doc_shell(html: str, nav: str, sidebar: str) -> str:
         '    <main class="kpress-page-main kpress-viewport mb-doc-pane" data-kpress-viewport>',
         1,
     )
+    if breadcrumb:
+        html, replaced = re.subn(
+            r'(<div class="kpress-prose\b[^>]*>)',
+            lambda match: f"{match.group(1)}{breadcrumb}",
+            html,
+            count=1,
+        )
+        if replaced != 1:
+            raise ValueError("Unexpected KPress prose container structure")
     return html.replace(close_body, "  </div>\n</body>", 1)
 
 
@@ -1641,6 +1697,8 @@ def render(output: Path, media: Path | None, *, include_mirrors: bool = True) ->
         (path, route, manuals[path], False) for path, route in MANUALS.items()
     ]
     if mirror_plan is not None:
+        repo_index_md = render_repo_index_markdown(mirror_plan, root=ROOT)
+        doc_jobs.append((REPO_INDEX_SOURCE, REPO_INDEX_ROUTE, repo_index_md, True))
         for rel, route in mirror_plan.markdown_files.items():
             doc_jobs.append((rel, route, (ROOT / rel).read_text(encoding="utf-8"), True))
         for rel, stub in mirror_plan.stub_files.items():
