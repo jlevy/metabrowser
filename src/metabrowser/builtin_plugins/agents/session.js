@@ -534,7 +534,7 @@ export function mountSession(container, ctx, mb, withHeader) {
     conversation?.dispose();
     conversation = null;
     showConversation = false;
-    root.classList.remove("agents-session-reading-conversation");
+    root.classList?.remove("agents-session-reading-conversation");
     conversationHost.hidden = true;
     eventsHost.hidden = false;
     modes?.setAttribute("hidden", "");
@@ -612,12 +612,12 @@ export function mountSession(container, ctx, mb, withHeader) {
     }
     showConversation = show;
     automaticConversation = automatic;
-    root.classList.toggle("agents-session-reading-conversation", show);
+    root.classList?.toggle("agents-session-reading-conversation", show);
     conversationHost.hidden = !show;
     eventsHost.hidden = show;
-    for (const btn of modes?.querySelectorAll("button") ?? []) {
+    for (const btn of modes?.querySelectorAll?.("button") ?? []) {
       const selected = (btn.dataset.agentsMode === "conversation") === show;
-      btn.classList.toggle("active", selected);
+      btn.classList?.toggle("active", selected);
       btn.setAttribute("aria-selected", String(selected));
       btn.tabIndex = selected ? 0 : -1;
     }
@@ -856,7 +856,10 @@ export function mountSession(container, ctx, mb, withHeader) {
   });
 
   modes?.addEventListener("keydown", (event) => {
-    if (fallbackActive || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+    if (fallbackActive) {
+      return;
+    }
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
       return;
     }
     const key = event.key;

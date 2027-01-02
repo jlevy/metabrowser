@@ -343,9 +343,14 @@ function makeNode(tag = "div") {
 }
 
 const styleLoads = [];
+let holdStyleLoads = true;
 const head = {
   append(link) {
-    styleLoads.push(() => link.dispatch("load"));
+    if (holdStyleLoads) {
+      styleLoads.push(() => link.dispatch("load"));
+    } else {
+      queueMicrotask(() => link.dispatch("load"));
+    }
   },
 };
 globalThis.document = {
@@ -416,6 +421,7 @@ const h2 = listMod.mountSessionList(
 );
 h1.dispose();
 h2.dispose();
+holdStyleLoads = false;
 for (const fire of styleLoads) fire();
 await h1.ready;
 await h2.ready;
