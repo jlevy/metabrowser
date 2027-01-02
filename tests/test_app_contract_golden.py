@@ -486,6 +486,43 @@ def test_golden_app_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     with sandbox.monkeypatch.context() as patched:
         patched.setenv("PATH", _path_without_fdu(os.environ.get("PATH", "")))
         plugins_block = run("plugins")
+    backends_state = sandbox.root / "backends-state"
+    backends_state.mkdir(mode=0o700)
+    backends_folder = sandbox.root / "backends-folder"
+    (backends_folder / ".metabrowser").mkdir(parents=True)
+    (backends_folder / ".metabrowser" / "backends.toml").write_text(
+        "schema_version = 1\n\n"
+        "[[backend]]\n"
+        'id = "approved-demo"\n'
+        'name = "Approved Demo"\n'
+        'description = "Approved local backend"\n'
+        'command = ["/usr/bin/env", "true"]\n\n'
+        "[[backend]]\n"
+        'id = "pending-demo"\n'
+        'name = "Pending Demo"\n'
+        'description = "Pending local backend"\n'
+        'command = ["/usr/bin/env", "true"]\n',
+        encoding="utf-8",
+    )
+    from metabrowser.backends.discovery import discover_backends
+    from metabrowser.backends.registry import TrustRegistry
+
+    bk_checkout, bk_candidates = discover_backends(backends_folder)
+    bk_registry = TrustRegistry(state_dir=backends_state)
+    bk_registry.approve(
+        bk_checkout,
+        next(cand for cand in bk_candidates if cand.backend_id == "approved-demo"),
+    )
+    backends_empty_block = run(
+        "backends-list/empty",
+        {"root": served},
+        env={"METABROWSER_STATE_DIR": str(backends_state)},
+    )
+    backends_discovered_block = run(
+        "backends-list/discovered",
+        {"root": str(backends_folder)},
+        env={"METABROWSER_STATE_DIR": str(backends_state)},
+    )
     blocks = [
         # Setup: what a `metab` the app can run answers, and what one built before a
         # flag answers.
@@ -493,6 +530,8 @@ def test_golden_app_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         run("version"),
         run("unknown-option", status=2),
         plugins_block,
+        backends_empty_block,
+        backends_discovered_block,
         # File > Open Recent. Every server the app starts is told not to record
         # (`RecentTargets.serverRecords`), and the list is still empty after one.
         run("serve/folder", folder, env={recent_targets.RECORD_ENV: "0"}),

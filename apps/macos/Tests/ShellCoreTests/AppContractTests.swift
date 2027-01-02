@@ -137,6 +137,7 @@ nonisolated enum ContractGolden {
     /// and one it loses must be taken out, so the two lists cannot drift.
     private static let read: Set<String> = [
         "version-probe", "version", "unknown-option", "plugins",
+        "backends-list/empty", "backends-list/discovered",
         "serve/folder", "serve/repository-cloned", "serve/repository-cached",
         "serve-path/file",
         "recent-list/empty", "recent-list/after-an-open", "recent-list/listed", "recent-list/problem",
@@ -249,6 +250,42 @@ nonisolated enum ContractGolden {
         #expect(available.plugins.map(\.name) == ["agents"])
         #expect(available.plugins.first?.requires == nil)
         #expect(available.errors == ["A plugin was rejected"])
+    }
+
+    @Test func settingsReadsBackendDiscoveryAndTrustStatus() throws {
+        let setup = RuntimeSetup(
+            runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .chosen),
+            tools: ToolPaths(git: "/opt/git/bin/git"))
+        let empty = try block("backends-list/empty")
+        let emptySpec = BackendInventory.spec(
+            setup: setup, root: ContractGolden.served, inherited: ["HOME": "/Volumes/Home"])
+        #expect(emptySpec.executable == setup.runtime.executable)
+        #expect(emptySpec.arguments == empty.words)
+        guard case .inventory(let emptyInventory) = BackendInventory.answer(empty.result) else {
+            Issue.record("could not decode empty backend inventory")
+            return
+        }
+        #expect(emptyInventory.backends.isEmpty)
+        #expect(emptyInventory.count == 0)
+        #expect(!emptyInventory.isLinkedWorktree)
+
+        let discovered = try block("backends-list/discovered")
+        let folder = ContractGolden.sandbox + "/backends-folder"
+        #expect(BackendInventory.arguments(root: folder) == discovered.words)
+        guard case .inventory(let inventory) = BackendInventory.answer(discovered.result) else {
+            Issue.record("could not decode discovered backend inventory")
+            return
+        }
+        #expect(inventory.count == 2)
+        let approved = try #require(inventory.backends.first { $0.id == "approved-demo" })
+        #expect(approved.isApproved)
+        #expect(!approved.needsApproval)
+        #expect(approved.launchDigest == ContractGolden.opaque)
+        #expect(approved.approvedDigest == ContractGolden.opaque)
+        let pending = try #require(inventory.backends.first { $0.id == "pending-demo" })
+        #expect(!pending.isApproved)
+        #expect(pending.needsApproval)
+        #expect(pending.approvedDigest == nil)
     }
 
     // MARK: - Servers

@@ -182,6 +182,7 @@ _SUBCOMMAND_VALUE_OPTIONS = frozenset(
         "--token-env",
         "--token-file",
         "--id",
+        "--env",
         "--color",
         "--cache-dir",
         "--config-dir",

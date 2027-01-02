@@ -260,6 +260,63 @@ exit: 0
 --- stderr ---
 --- contract ---
 plugins
+# METABROWSER_STATE_DIR=<ROOT>/backends-state metab backends list --root <ROOT>/served --json
+exit: 0
+--- stdout ---
+{
+  "root": "<ROOT>/served",
+  "primary_checkout": "<ROOT>/served",
+  "is_linked_worktree": false,
+  "backends": [],
+  "count": 0
+}
+--- stderr ---
+--- contract ---
+backends-list/empty
+# METABROWSER_STATE_DIR=<ROOT>/backends-state metab backends list --root <ROOT>/backends-folder --json
+exit: 0
+--- stdout ---
+{
+  "root": "<ROOT>/backends-folder",
+  "primary_checkout": "<ROOT>/backends-folder",
+  "is_linked_worktree": false,
+  "backends": [
+    {
+      "id": "approved-demo",
+      "name": "<text>",
+      "description": "<text>",
+      "source": "manifest",
+      "exec_cwd": "<ROOT>/backends-folder",
+      "served_root": "<ROOT>/backends-folder",
+      "launch_digest": "<opaque>",
+      "status": "ready",
+      "error": null,
+      "inherited_from_primary": false,
+      "trust_status": "approved",
+      "approved_digest": "<opaque>",
+      "decision": "approved"
+    },
+    {
+      "id": "pending-demo",
+      "name": "<text>",
+      "description": "<text>",
+      "source": "manifest",
+      "exec_cwd": "<ROOT>/backends-folder",
+      "served_root": "<ROOT>/backends-folder",
+      "launch_digest": "<opaque>",
+      "status": "ready",
+      "error": null,
+      "inherited_from_primary": false,
+      "trust_status": "unapproved",
+      "approved_digest": null,
+      "decision": null
+    }
+  ],
+  "count": 2
+}
+--- stderr ---
+--- contract ---
+backends-list/discovered
 # METABROWSER_RECORD_RECENT=0 metab serve <ROOT>/served --no-open --exit-on-eof --host 127.0.0.1 --port 8411
 exit: 0
 --- stdout ---

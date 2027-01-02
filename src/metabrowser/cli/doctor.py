@@ -152,7 +152,9 @@ STORAGE_OVERRIDES: Final = frozenset({"XDG_CONFIG_HOME", "METABROWSER_CACHE_DIR"
 # launchd's environment (`launchctl setenv`). A terminal's `export` reaches no app, so a
 # doctor run there cannot tell what the app has, but the doctor the app runs sees the
 # app's own, which its servers use too.
-LAUNCH_STORAGE_OVERRIDES: Final = frozenset({"METABROWSER_CONFIG_DIR"})
+LAUNCH_STORAGE_OVERRIDES: Final = frozenset(
+    {"METABROWSER_CONFIG_DIR", "METABROWSER_STATE_DIR", "XDG_STATE_HOME"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -646,7 +648,13 @@ def _directory_source(override: str, xdg: str) -> str:
 
 
 def _servers_directory(
-    directory: Path, source: str, app_path: str | None, *, cache: bool, from_app: bool = False
+    directory: Path,
+    source: str,
+    app_path: str | None,
+    *,
+    cache: bool = False,
+    state: bool = False,
+    from_app: bool = False,
 ) -> str | None:
     """The directory the app's servers use instead of *directory*, when they differ.
 
@@ -659,18 +667,19 @@ def _servers_directory(
     """
 
     from metabrowser.cache.mount_locality import resolve_cache_location
-    from metabrowser.home import StorageDirectoryError, configuration_directory
+    from metabrowser.home import StorageDirectoryError, configuration_directory, state_directory
 
     if source == "default" or app_path is None:
         return None
     dropped = STORAGE_OVERRIDES if from_app else STORAGE_OVERRIDES | LAUNCH_STORAGE_OVERRIDES
     environ = {name: value for name, value in os.environ.items() if name not in dropped}
     try:
-        theirs = (
-            resolve_cache_location(environ, emit_warning=False).active.path
-            if cache
-            else configuration_directory(environ)
-        )
+        if state:
+            theirs = state_directory(environ)
+        elif cache:
+            theirs = resolve_cache_location(environ, emit_warning=False).active.path
+        else:
+            theirs = configuration_directory(environ)
     except StorageDirectoryError:
         return None
     return None if theirs == directory else _shown(theirs)
@@ -1308,7 +1317,7 @@ def fonts_check() -> Check:
     )
 
 
-def event_log_check() -> Check:
+def event_log_check(*, app_path: str | None = None, from_app: bool = False) -> Check:
     """The event log: what this environment's policy allows and what saved storage exists.
 
     An environment that turns it off is a warning, since no latency or failure is then
@@ -1326,7 +1335,7 @@ def event_log_check() -> Check:
     heading = "Event log"
     source = _directory_source("METABROWSER_STATE_DIR", "XDG_STATE_HOME")
     try:
-        _, directory = event_log.log_directory()
+        state_dir, directory = event_log.log_directory()
     except StorageDirectoryError as exc:
         summary = f"the state directory, which holds the event log, does not resolve: {exc}"
         return Check(
@@ -1385,13 +1394,16 @@ def event_log_check() -> Check:
                 "this process's environment and saved storage; does not observe a running server",
             )
         )
-        return Check(
-            "event_log",
-            heading,
-            "ok",
-            "this environment allows event logging and saved storage exists here; "
-            "Doctor does not check whether a live server is recording",
-            tuple(details),
+        return _overridden(
+            Check(
+                "event_log",
+                heading,
+                "ok",
+                "this environment allows event logging and saved storage exists here; "
+                "Doctor does not check whether a live server is recording",
+                tuple(details),
+            ),
+            _servers_directory(state_dir, source, app_path, state=True, from_app=from_app),
         )
     blocked = _not_creatable(directory)
     if blocked is not None:
@@ -1420,7 +1432,10 @@ def event_log_check() -> Check:
         )
     )
     summary = "this environment allows event logging; no saved event-log directory exists yet"
-    return Check("event_log", heading, "ok", summary, tuple(details))
+    return _overridden(
+        Check("event_log", heading, "ok", summary, tuple(details)),
+        _servers_directory(state_dir, source, app_path, state=True, from_app=from_app),
+    )
 
 
 def _cache_space(check: Check, free: int | None) -> Check:
@@ -1607,7 +1622,7 @@ def doctor_checks(
         cache_check(app_path=app_path),
         cache_filesystem_check(),
         fonts_check(),
-        event_log_check(),
+        event_log_check(app_path=app_path, from_app=running is not None),
         *((skill,) if skill is not None else ()),
         *extra_checks,
     )

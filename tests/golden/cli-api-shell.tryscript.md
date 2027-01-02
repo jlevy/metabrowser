@@ -432,10 +432,31 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/backends/{backend_id}/disable",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/backends/{backend_id}/enable",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/backends/{backend_id}/log",
       "methods": [
         "GET",
         "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/backends/{backend_id}/restart",
+      "methods": [
+        "POST"
       ],
       "kind": "api"
     },
@@ -1575,7 +1596,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 148
+  "count": 151
 }
 ? 0
 ```

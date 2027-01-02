@@ -6138,6 +6138,7 @@ async def raw_file(request: Request) -> Response:
 
 from metabrowser.backends.control import ControlServer
 from metabrowser.backends.routes import BACKEND_ROUTES, REMOTE_PLUGIN_HOOK_ROUTE
+from metabrowser.backends.supervisor import BackendSupervisor
 from metabrowser.plugin_loader.classify import (
     CONTENT_PREDICATE_MAX_BYTES,
     CompiledKindRule,
@@ -7328,7 +7329,14 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, Any]]:
     event_log.watch_loop(asyncio.get_running_loop())
     manager: BackendManager = getattr(app.state, "backend_manager", _BACKEND_MANAGER)
     app.state.backend_manager = manager
+    supervisor = BackendSupervisor(
+        manager,
+        root_provider=_inventory_root_provider,
+        state_dir=getattr(app.state, "control_state_dir", None),
+    )
+    app.state.backend_supervisor = supervisor
     control_server: ControlServer | None = None
+    approved_startup_task: asyncio.Task[list[str]] | None = None
     async with (
         _runtime_cache_use() as cache_use,
         lifespan_connectivity(app) as connectivity,
@@ -7360,12 +7368,72 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, Any]]:
             )
             if is_trusted_worktree:
                 await manager.attach_startup_backends()
+                if (
+                    getattr(app.state, "auto_start_approved_backends", False)
+                    and served_root is not None
+                ):
+                    approved_startup_task = asyncio.create_task(
+                        supervisor.start_approved_for_root(served_root),
+                        name="metabrowser-approved-backends-start",
+                    )
                 if getattr(app.state, "enable_control_listener", False) and served_root is not None:
+
+                    async def _handle_control_revoke(
+                        body: dict[str, Any],
+                    ) -> tuple[int, dict[str, Any]]:
+                        bid = body.get("backend_id")
+                        if not isinstance(bid, str) or not bid:
+                            return 400, {"error": "backend_id string is required"}
+                        stopped = await supervisor.stop_backend(bid)
+                        return 200, {
+                            "revoked": bid,
+                            "stopped": stopped,
+                            "generation": manager.generation,
+                            "overlay_digest": manager.worktree_snapshot.overlay_digest,
+                        }
+
+                    async def _handle_control_enable(
+                        body: dict[str, Any],
+                    ) -> tuple[int, dict[str, Any]]:
+                        bid = body.get("backend_id")
+                        if not isinstance(bid, str) or not bid:
+                            return 400, {"error": "backend_id string is required"}
+                        digest = body.get("launch_digest")
+                        try:
+                            entry = await supervisor.enable_approved(
+                                bid,
+                                expected_digest=digest if isinstance(digest, str) else None,
+                            )
+                        except PermissionError as exc:
+                            return 403, {
+                                "error": f"Backend '{bid}' is not approved to start.",
+                                "detail": str(exc),
+                            }
+                        except LookupError as exc:
+                            return 404, {
+                                "error": f"Backend '{bid}' was not found for this checkout.",
+                                "detail": str(exc),
+                            }
+                        except Exception as exc:
+                            return 502, {
+                                "error": f"Could not start backend '{bid}'.",
+                                "detail": str(exc),
+                            }
+                        return 200, {
+                            "backend": entry,
+                            "generation": manager.generation,
+                            "overlay_digest": manager.worktree_snapshot.overlay_digest,
+                        }
+
                     control_server = ControlServer(
                         manager,
                         root=served_root,
                         server_url=str(getattr(app.state, "server_url", "")),
                         state_dir=getattr(app.state, "control_state_dir", None),
+                        extra_post_handlers={
+                            "/_control/revoke": _handle_control_revoke,
+                            "/_control/enable": _handle_control_enable,
+                        },
                     )
                     app.state.control_server = control_server
                     await control_server.start()
@@ -7378,9 +7446,15 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, Any]]:
             yield {"cache_use": cache_use, "connectivity": connectivity}
         finally:
             try:
+                if approved_startup_task is not None and not approved_startup_task.done():
+                    approved_startup_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await approved_startup_task
                 if control_server is not None:
                     await control_server.aclose()
                     app.state.control_server = None
+                await supervisor.aclose()
+                app.state.backend_supervisor = None
                 await manager.aclose()
                 prep_tasks = [
                     task for task in (history_preparation, pulse_preparation) if task is not None
