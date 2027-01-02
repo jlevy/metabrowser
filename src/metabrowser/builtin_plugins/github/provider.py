@@ -177,7 +177,7 @@ def _status_hint(status: GithubStatus | None) -> str | None:
         return None
     doctor_clause = "run metab doctor for full setup guidance"
     if status.state == "gh_missing":
-        install_step = f" ({status.fix})" if status.fix else ""
+        install_step = f": {status.fix}" if status.fix else ""
         return (
             f"if it is private, install GitHub CLI (gh){install_step} and sign in with "
             f"{SIGN_IN_COMMAND}; {doctor_clause}"

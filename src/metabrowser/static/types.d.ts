@@ -2962,7 +2962,7 @@ type MetabrowserSdk = {
   describeGithubSetupGuidance(
     outcome: string,
     status?: GithubSetupStatus | null,
-    options?: { inMacosApp?: boolean },
+    options?: { inMacosApp?: boolean; canRetry?: boolean },
   ): GithubSetupGuidance;
   failureDetailsQuery(at: string | null): MetabrowserEventDetailsQuery;
   partialNoticeHtml(

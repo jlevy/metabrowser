@@ -1308,6 +1308,8 @@ def test_doctor_cli_end_to_end_across_gh_and_skill_states(
     assert payload["github"]["remedy"]["url"] == INSTALL_PAGE
     if sys.platform == "darwin":
         assert payload["github"]["remedy"]["command"] == "brew install gh"
+    else:
+        assert payload["github"]["remedy"]["command"] is None
     skill_row = next(c for c in payload["checks"] if c["id"] == "skill")
     assert skill_row["state"] == "info"
     assert skill_row["remedy"]["command"] == "metab skill install --global"

@@ -844,8 +844,9 @@ def _failure_without_response(completed: _Completed) -> GhError:
 
     if completed.returncode == _GH_EXIT_AUTH:
         return _noted(GhError(_SIGN_IN_MESSAGE, state="not_logged_in", cause="not_signed_in"))
-    if b"unknown flag" in completed.stderr:
-        return _noted(GhError(_TOO_OLD_MESSAGE, state="gh_too_old"))
+    stderr_lower = completed.stderr.lower()
+    if b"unknown flag" in stderr_lower or b"unknown shorthand flag" in stderr_lower:
+        return _noted(GhError(_TOO_OLD_API_MESSAGE, state="gh_too_old"))
     diagnostic = completed.stderr.decode("utf-8", errors="replace")
     return _diagnosed_failure(diagnostic) or GhError(
         f"gh exited {completed.returncode} without an HTTP response"
@@ -1295,6 +1296,7 @@ class GhAccount:
 _SCOPE = re.compile(r"^[a-z][a-z0-9_]{0,39}(?::[a-z][a-z0-9_]{0,39})?$")
 _MAX_SCOPES: Final = 64
 _TOKEN_SOURCE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+_TOO_OLD_API_MESSAGE: Final = "installed gh rejected a required flag; update gh to 2.81.0 or later"
 _TOO_OLD_MESSAGE: Final = (
     "This GitHub CLI cannot report the active account. Update gh from "
     "https://cli.github.com/, then run gh auth status --hostname github.com."

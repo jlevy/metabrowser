@@ -887,12 +887,91 @@ globalThis.window = {
     const enrichedText = statusBar.element.childNodes[4].textContent;
     assert.match(enrichedText, /2\.65\.0/);
     assert.match(enrichedText, /brew upgrade gh/);
+    // Command text is rendered once inside <code>, never duplicated back-to-back in summary.
+    assert.equal(
+      enrichedText.split("brew upgrade gh").length - 1,
+      1,
+      "command must not be duplicated back-to-back",
+    );
 
     assert.equal((await sdk.fetchGithubSetupStatus())?.gh_version, "2.65.0");
     assert.equal(statusCalls, 1, "subsequent call within TTL uses cache");
 
+    // Pre-aborted caller returns null immediately without firing fetch or clearing cache.
+    const preAborted = new AbortController();
+    preAborted.abort();
+    assert.equal(await sdk.fetchGithubSetupStatus({ signal: preAborted.signal }), null);
+    assert.equal(statusCalls, 1);
+
+    // Single-flight abort isolation: Caller A aborting resolves A to null without poisoning Caller B.
+    sdk.forgetGithubSetupStatus();
+    let resolveIsolatedFetch;
+    let isolatedCalls = 0;
+    sandbox.fetch = async () => {
+      isolatedCalls += 1;
+      return new Promise((resolve) => {
+        resolveIsolatedFetch = () =>
+          resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              state: "ok",
+              gh_version: "2.98.0",
+              gh_minimum: "2.81.0",
+              account: "octocat",
+              token_source: "keyring",
+              fix: null,
+              remedy: null,
+            }),
+          });
+      });
+    };
+    const acA = new AbortController();
+    const pA = sdk.fetchGithubSetupStatus({ signal: acA.signal });
+    const pB = sdk.fetchGithubSetupStatus();
+    assert.equal(isolatedCalls, 1, "Caller A and Caller B share one single-flight POST");
+    acA.abort();
+    assert.equal(await pA, null, "aborted Caller A resolves to null immediately");
+    resolveIsolatedFetch();
+    assert.equal((await pB)?.state, "ok", "Caller B still receives the live status");
+    assert.equal(sdk.peekGithubSetupStatus()?.state, "ok", "live status is still cached");
+
     statusBar.update(null);
     assert.equal(statusBar.element.childNodes.length, 4);
+
+    // When live status resolves to `state === "ok"` on a `gh_missing` banner (whose initial
+    // action was an external Install link), reveal the Retry button, hide the stale link,
+    // and wire Retry to options.activate().
+    let retryClicks = 0;
+    const okBar = sdk.mountOperationalStatus(new FakeElement("div"), {
+      scope: "github.pulls.ok",
+      activate() {
+        retryClicks += 1;
+      },
+      restoreFocus() {},
+    });
+    okBar.update({
+      state: "failed",
+      text: "GitHub CLI is not installed.",
+      busy: false,
+      retrying: false,
+      action: { kind: "link", label: "Install GitHub CLI", href: "https://cli.github.com/" },
+      details: null,
+      setupOutcome: "gh_missing",
+    });
+    const retryBtn = okBar.element.childNodes[1];
+    const installLink = okBar.element.childNodes[2];
+    assert.equal(retryBtn.hidden, false, "live ok status must reveal Retry button");
+    assert.equal(retryBtn.textContent, "Retry");
+    assert.equal(retryBtn.getAttribute("aria-disabled"), "false");
+    assert.equal(installLink.hidden, true, "live ok status must hide stale Install link");
+    retryBtn.listeners.get("click")?.({ type: "click" });
+    assert.equal(retryClicks, 1, "revealed Retry button triggers options.activate()");
+    assert.match(
+      sdk.describeGithubSetupGuidance("gh_missing", { state: "ok" }, { canRetry: false }).summary,
+      /Refresh to load GitHub data/,
+    );
+    okBar.dispose();
 
     // Safe fallback when status endpoint returns HTTP 500.
     sdk.forgetGithubSetupStatus();
@@ -911,6 +990,12 @@ globalThis.window = {
     assert.match(
       statusBar.element.childNodes[4].textContent,
       /gh auth login --hostname github\.com/,
+    );
+    assert.equal(
+      statusBar.element.childNodes[4].textContent.split("gh auth login --hostname github.com")
+        .length - 1,
+      1,
+      "fallback sign-in command must not be duplicated back-to-back",
     );
     assert.match(statusBar.element.childNodes[4].textContent, /Local files and Git work fine/i);
     statusBar.dispose();

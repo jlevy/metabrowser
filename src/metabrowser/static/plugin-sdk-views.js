@@ -5800,6 +5800,37 @@
   }
 
   /**
+   * Race a shared single-flight promise against one caller's optional `AbortSignal` so one
+   * caller aborting resolves to `null` locally without aborting or poisoning concurrent callers.
+   *
+   * @param {Promise<MetabrowserGithubSetupStatus | null>} promise
+   * @param {AbortSignal | undefined} signal
+   * @returns {Promise<MetabrowserGithubSetupStatus | null>}
+   */
+  function raceGithubStatusWithSignal(promise, signal) {
+    if (!signal) {
+      return promise;
+    }
+    if (signal.aborted) {
+      return Promise.resolve(null);
+    }
+    return new Promise((resolve) => {
+      const onAbort = () => resolve(null);
+      signal.addEventListener("abort", onAbort, { once: true });
+      void promise.then(
+        (value) => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(value);
+        },
+        () => {
+          signal.removeEventListener("abort", onAbort);
+          resolve(null);
+        },
+      );
+    });
+  }
+
+  /**
    * Lazily query `POST /api/plugin/github/status` (bounded, deduplicated, single-flight,
    * non-blocking, safe fallback to `null` if unavailable).
    *
@@ -5807,6 +5838,9 @@
    * @returns {Promise<MetabrowserGithubSetupStatus | null>}
    */
   async function fetchGithubSetupStatus(options = {}) {
+    if (options.signal?.aborted) {
+      return null;
+    }
     const fresh = options.fresh === true;
     if (!fresh) {
       const cached = peekGithubSetupStatus();
@@ -5814,7 +5848,7 @@
         return cached;
       }
       if (inflightGithubStatus !== null) {
-        return inflightGithubStatus;
+        return raceGithubStatusWithSignal(inflightGithubStatus, options.signal);
       }
     } else {
       forgetGithubSetupStatus();
@@ -5825,17 +5859,13 @@
     const gen = githubStatusGeneration;
     /** @type {Promise<MetabrowserGithubSetupStatus | null>} */
     const run = (async () => {
+      // Govern the shared single-flight fetch strictly by GITHUB_STATUS_TIMEOUT_MS so an
+      // individual caller's AbortSignal cannot cancel a request shared with other callers.
       const controller = typeof AbortController === "function" ? new AbortController() : null;
       const timer =
         controller !== null
           ? global.setTimeout(() => controller.abort(), GITHUB_STATUS_TIMEOUT_MS)
           : null;
-      const onExternalAbort = () => controller?.abort();
-      if (options.signal?.aborted) {
-        controller?.abort();
-      } else {
-        options.signal?.addEventListener("abort", onExternalAbort, { once: true });
-      }
       try {
         const response = await global.fetch(GITHUB_STATUS_ROUTE, {
           method: "POST",
@@ -5862,7 +5892,6 @@
         if (timer !== null) {
           global.clearTimeout(timer);
         }
-        options.signal?.removeEventListener("abort", onExternalAbort);
       }
     })();
     inflightGithubStatus = run;
@@ -5871,7 +5900,7 @@
         inflightGithubStatus = null;
       }
     });
-    return run;
+    return raceGithubStatusWithSignal(run, options.signal);
   }
 
   /** @returns {boolean} */
@@ -5895,11 +5924,12 @@
    *
    * @param {string} outcome
    * @param {MetabrowserGithubSetupStatus | null} [status]
-   * @param {{ inMacosApp?: boolean }} [options]
+   * @param {{ inMacosApp?: boolean, canRetry?: boolean }} [options]
    * @returns {MetabrowserGithubSetupGuidance}
    */
   function describeGithubSetupGuidance(outcome, status = null, options = {}) {
     const inApp = options.inMacosApp ?? isMacosAppHost();
+    const canRetry = options.canRetry !== false;
     const reassurance = "Local files and Git work fine without gh.";
     const doctorHint = inApp
       ? "Open Help → Check Setup… or run metab doctor for full setup diagnostics."
@@ -5914,7 +5944,9 @@
 
     if (effectiveState === "ok") {
       return Object.freeze({
-        summary: "GitHub CLI is signed in and ready. Click Retry to load GitHub data.",
+        summary: canRetry
+          ? "GitHub CLI is signed in and ready. Click Retry to load GitHub data."
+          : "GitHub CLI is signed in and ready. Refresh to load GitHub data.",
         command: null,
         url: null,
         urlLabel: null,
@@ -5924,7 +5956,7 @@
     }
     if (effectiveState === "gh_missing") {
       const summary = remedyCmd
-        ? `Install GitHub CLI with ${remedyCmd} or from cli.github.com, then sign in with gh auth login --hostname github.com.`
+        ? "Install GitHub CLI (then sign in with gh auth login --hostname github.com):"
         : "Install GitHub CLI from cli.github.com, then sign in with gh auth login --hostname github.com.";
       return Object.freeze({
         summary,
@@ -5940,7 +5972,7 @@
         ? `GitHub CLI ${ghVersion} is older than ${ghMinimum}.`
         : `GitHub CLI needs ${ghMinimum} or later.`;
       const summary = remedyCmd
-        ? `${versionLine} Update with ${remedyCmd}.`
+        ? `${versionLine} Update GitHub CLI:`
         : `${versionLine} Update from cli.github.com.`;
       const url = remedyUrl ?? (remedyCmd ? null : "https://cli.github.com/");
       return Object.freeze({
@@ -5965,7 +5997,8 @@
       }
       const cmd = remedyCmd ?? "gh auth refresh --hostname github.com --scopes repo";
       return Object.freeze({
-        summary: `GitHub CLI’s token lacks the repo scope (public repositories only). Run ${cmd} to access private repositories.`,
+        summary:
+          "GitHub CLI’s token lacks the repo scope (public repositories only). Grant repo access:",
         command: cmd,
         url: null,
         urlLabel: null,
@@ -5986,7 +6019,7 @@
       }
       const cmd = remedyCmd ?? "gh auth login --hostname github.com";
       return Object.freeze({
-        summary: `Sign in with ${cmd}, then click Retry.`,
+        summary: "Sign in to GitHub CLI, then click Retry:",
         command: cmd,
         url: null,
         urlLabel: null,
@@ -6036,6 +6069,7 @@
     /** @type {HTMLDivElement | null} */
     let setupBox = null;
     let setupRequestToken = 0;
+    let setupReadyRetry = false;
     let disposed = false;
     /** @type {MetabrowserOperationalStatus | null} */
     let current = null;
@@ -6050,23 +6084,47 @@
       host.append(element);
     }
     retry.addEventListener("click", () => {
-      if (!disposed && current?.action?.kind === "activate" && current.action.disabled === false) {
-        if (current.setupOutcome) {
+      const actionEnabled =
+        current?.action?.kind === "activate" && current.action.disabled === false;
+      if (!disposed && (actionEnabled || setupReadyRetry)) {
+        if (current?.setupOutcome) {
           forgetGithubSetupStatus();
         }
-        options.activate();
+        options.activate?.();
       }
     });
 
     /**
      * Render enriched setup guidance inside `.operational-status-setup` without ever
-     * attaching extra DOM nodes on non-setup operational statuses.
+     * attaching extra DOM nodes on non-setup operational statuses. When the live status
+     * reports `state === "ok"` (e.g. `gh` was just installed or updated), swap any stale
+     * Install/Update link for a live `Retry` button so the reader can reload immediately.
      *
      * @param {string} setupOutcome
      * @param {MetabrowserGithubSetupStatus | null} status
      */
     function paintSetupGuidance(setupOutcome, status) {
-      const guidance = describeGithubSetupGuidance(setupOutcome, status);
+      const hasActivate = typeof options.activate === "function";
+      const guidance = describeGithubSetupGuidance(setupOutcome, status, {
+        canRetry: hasActivate,
+      });
+      if (
+        status?.state === "ok" &&
+        hasActivate &&
+        current?.busy !== true &&
+        current?.action?.kind !== "activate"
+      ) {
+        setupReadyRetry = true;
+        retry.hidden = false;
+        if (retry.textContent !== "Retry") {
+          retry.textContent = "Retry";
+        }
+        retry.setAttribute("aria-disabled", "false");
+        link.hidden = true;
+        link.removeAttribute("href");
+      } else {
+        setupReadyRetry = false;
+      }
       if (setupBox === null) {
         setupBox = document.createElement("div");
         setupBox.className = "operational-status-setup";
@@ -6096,6 +6154,7 @@
 
     function clearSetupGuidance() {
       setupRequestToken += 1;
+      setupReadyRetry = false;
       if (setupBox !== null) {
         setupBox.remove();
         setupBox = null;

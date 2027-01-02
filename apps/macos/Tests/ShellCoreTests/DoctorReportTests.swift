@@ -47,13 +47,16 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
             report.rows.map(\.id)
                 == [
                     "plugins", "open_in", "metab", "git", "config", "cache", "cache_filesystem",
-                    "fonts", "event_log", "fdu", "github",
+                    "fonts", "event_log", "skill", "fdu", "github",
                 ])
-        // Code Analysis (`fdu`) is disabled by default while in progress, so its row is `.info`
-        // while every other check on a clean setup is `.ok`.
+        // Code Analysis (`fdu`) is disabled by default while in progress, and no managed Agent
+        // skill is installed on a fresh sandbox, so both rows are `.info` while every other check
+        // on a clean setup is `.ok`.
         let fdu = try #require(report.rows.first { $0.id == "fdu" })
         #expect(fdu.state == .info)
-        #expect(report.rows.filter { $0.id != "fdu" }.allSatisfy { $0.state == .ok })
+        let skill = try #require(report.rows.first { $0.id == "skill" })
+        #expect(skill.state == .info)
+        #expect(report.rows.filter { $0.id != "fdu" && $0.id != "skill" }.allSatisfy { $0.state == .ok })
         #expect(report.attentionRows.isEmpty)
         // A check the app has no special word for is one more row, from the structured entry.
         let eventLog = try #require(report.rows.first { $0.id == "event_log" })

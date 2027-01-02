@@ -473,18 +473,27 @@ def test_github_is_the_one_built_in_provider() -> None:
     assert [type(provider).__name__ for provider in installed_providers()] == ["GithubProvider"]
 
 
-def test_gh_failure_without_response_classifies_unknown_flag_as_gh_too_old() -> None:
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        b"unknown flag: --hostname\n",
+        b"Unknown flag: --include\n",
+        b"unknown shorthand flag: 'H' in -H\n",
+    ],
+)
+def test_gh_failure_without_response_classifies_unknown_flag_as_gh_too_old(stderr: bytes) -> None:
     """Ancient ``gh`` binaries rejecting ``gh api`` flags surface ``gh_too_old`` upgrade
     guidance rather than generic ``gh_failed``."""
 
     completed = gh_module._Completed(  # pyright: ignore[reportPrivateUsage]
         returncode=1,
         stdout=b"",
-        stderr=b"unknown flag: --hostname\n",
+        stderr=stderr,
     )
     exc = gh_module._failure_without_response(completed)  # pyright: ignore[reportPrivateUsage]
     assert exc.state == "gh_too_old"
-    assert "Update gh" in str(exc)
+    assert "update gh" in str(exc).lower()
+    assert "cannot report the active account" not in str(exc)
 
 
 @pytest.mark.parametrize(
