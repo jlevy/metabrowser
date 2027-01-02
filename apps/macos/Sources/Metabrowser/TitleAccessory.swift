@@ -67,9 +67,10 @@ final class TitleBarTitleView: NSView {
     /// surface's end, which reaches as far past the chevron as it does before the title.
     private static let chevronGap: CGFloat = 4
     private static let chevronTrailing: CGFloat = textInset
-    /// The hover surface's height, a toolbar button's on macOS 26.5 in a title bar of
-    /// `frame.height` 28; its corners use `NativeChromeStyle.cornerRadius`.
-    static let hoverHeight: CGFloat = 22
+    /// The hover surface's height, shared across every interactive title-bar control
+    /// (`NativeChromeStyle.titleBarControlHeight`); its corners use
+    /// `NativeChromeStyle.cornerRadius`.
+    static let hoverHeight: CGFloat = NativeChromeStyle.titleBarControlHeight
 
     private static let systemTitleFont = NSFont.titleBarFont(ofSize: 0)
     private static let kpressTitleFont = NativeInterfaceFont.font(
@@ -170,6 +171,7 @@ final class TitleBarTitleView: NSView {
         addSubview(chevron)
         hoverPlateController = ChromeHoverPlateController(
             in: self, cornerRadius: NativeChromeStyle.cornerRadius)
+        focusRingType = .none
         syncHoverPlate(animated: false)
         // This view is the title's accessibility element: a pop-up button whose value is
         // the title, once it opens the chooser, and until then static text that reads it.
@@ -433,6 +435,9 @@ final class TitleBarTitleView: NSView {
     override func cursorUpdate(with event: NSEvent) {
         hoverPlateController.updateCursor(interactive: chooser != nil)
     }
+
+    override var acceptsFirstResponder: Bool { false }
+    override func becomeFirstResponder() -> Bool { false }
 
     /// A plain title moves the window like the system title; a chooser's title drags it
     /// itself, once a press has moved far enough not to be a click.

@@ -15,6 +15,13 @@ public nonisolated enum NativeChromeStyle {
     /// macOS 26.5).
     public static let cornerRadius: CGFloat = 6
 
+    /// Unified hover-plate height for every interactive title-bar control
+    /// (`TitleBarTitleView`, `NavigationArrow`, `NavigationIconButton`,
+    /// `NavigationURLButton`, and `TitleBarMarkButton`) and compact bar icon buttons
+    /// (`WebPane`, `FindBar`), matching a toolbar button's height in macOS 26.5's
+    /// 32-point title bar.
+    public static let titleBarControlHeight: CGFloat = 22
+
     /// Continuous corner radius matching AppKit's `.small` `.rounded` push button bezel
     /// (measured on macOS 26.5).
     public static let smallControlCornerRadius: CGFloat = 5

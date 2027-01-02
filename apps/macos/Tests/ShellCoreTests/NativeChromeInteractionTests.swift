@@ -90,6 +90,82 @@ import Testing
         #expect(TitleBarMarkLayout.highlightCornerRadius == NativeChromeStyle.cornerRadius)
     }
 
+    @Test func titleBarHoverPlatesShareHeightAndVerticalAlignmentByConstruction() throws {
+        for barHeight: CGFloat in [28, 32] {
+            let mark = TitleBarMarkController().button
+            mark.frame = NSRect(x: 0, y: 0, width: mark.frame.width, height: barHeight)
+            let bar = NavigationTitleBar(trailingView: mark)
+            bar.frame = NSRect(x: 0, y: 0, width: 640, height: barHeight)
+            bar.chooser.chooser = { NSMenu() }
+            bar.chooser.show(
+                WindowTitle(FolderIdentity.localFolder(URL(filePath: "/tmp/metabrowser"))),
+                representing: URL(filePath: "/tmp/metabrowser"))
+            bar.update(
+                FolderNavigationState(url: URL(string: "http://127.0.0.1:8457/view/")!, back: true, forward: true))
+            mark.layoutSubtreeIfNeeded()
+            bar.layoutSubtreeIfNeeded()
+
+            let chooserPlateInBar = bar.chooser.convert(bar.chooser.hoverPlateController.plateView.frame, to: bar)
+            let markPlate = mark.hoverPlateController.plateView.frame
+            let expectedMinY = (barHeight - NativeChromeStyle.titleBarControlHeight) / 2
+            let expectedMidY = barHeight / 2
+
+            let plateRects: [(String, NSRect)] = [
+                ("chooser", chooserPlateInBar),
+                ("back", bar.back.frame),
+                ("forward", bar.forward.frame),
+                ("copy", bar.copy.frame),
+                ("openInBrowser", bar.openInBrowser.frame),
+                ("mark", markPlate),
+            ]
+            for (name, rect) in plateRects {
+                #expect(
+                    rect.height == NativeChromeStyle.titleBarControlHeight,
+                    "\(name) hover plate height should match NativeChromeStyle.titleBarControlHeight")
+                #expect(abs(rect.minY - expectedMinY) <= 0.5, "\(name) hover plate minY should align")
+                #expect(abs(rect.midY - expectedMidY) <= 0.5, "\(name) hover plate midY should align")
+            }
+            #expect(markPlate.height == bar.openInBrowser.frame.height)
+            #expect(markPlate.minY == bar.openInBrowser.frame.minY)
+            #expect(markPlate.maxY == bar.openInBrowser.frame.maxY)
+            #expect(bar.copy.frame.width == NativeChromeStyle.titleBarControlHeight)
+        }
+    }
+
+    @Test func titleBarControlsRefuseFirstResponderAndSuppressFocusRings() throws {
+        let mark = TitleBarMarkController().button
+        let bar = NavigationTitleBar(trailingView: mark)
+        bar.chooser.chooser = { NSMenu() }
+        bar.update(
+            FolderNavigationState(url: URL(string: "http://127.0.0.1:8457/view/")!, back: true, forward: true))
+
+        // Every frameless ChromeButton refuses first responder and suppresses focus rings.
+        let findBar = FindBar()
+        let chromeButtons: [ChromeButton] = [
+            bar.back, bar.forward, bar.copy, bar.openInBrowser,
+            findBar.previousButton, findBar.nextButton,
+        ]
+        for button in chromeButtons {
+            #expect(button.refusesFirstResponder)
+            #expect(button.focusRingType == .none)
+            #expect(!button.acceptsFirstResponder)
+            #expect(!button.becomeFirstResponder())
+        }
+        let allTitleBarControls: [NSView] = [
+            bar.chooser, bar.back, bar.forward, bar.copy, bar.openInBrowser, mark,
+        ]
+        for control in allTitleBarControls {
+            #expect(!control.acceptsFirstResponder)
+            #expect(!control.becomeFirstResponder())
+            #expect(control.focusRingType == .none)
+        }
+
+        // Regular dialog/form push buttons keep standard AppKit focusability.
+        let dialogPush = ChromePushButton(title: "Save", target: nil, action: nil)
+        #expect(!dialogPush.refusesFirstResponder)
+        #expect(dialogPush.focusRingType == .default)
+    }
+
     @Test func hoverPlateAnimationsSurviveDoubleSyncHighlightDisableMenuCloseAndMidFlightReversal() throws {
         let button = ChromeButton(frame: NSRect(x: 0, y: 0, width: 28, height: 22))
         button.hoverPlate.reduceMotionOverride = false
@@ -539,5 +615,13 @@ import Testing
         #expect(
             adHocHoverOffenders.isEmpty,
             "Route title-bar hover fills through ChromeButton/ChromeHoverPlateController in \(adHocHoverOffenders.map(\.lastPathComponent))")
+
+        let titleBarFocusTheftPattern = try Regex(#"\bmakeFirstResponder\s*\("#)
+        let focusTheftOffenders = titleBarFiles.filter { file in
+            codeLines(of: file).contains(titleBarFocusTheftPattern)
+        }
+        #expect(
+            focusTheftOffenders.isEmpty,
+            "Title-bar controls must never steal keyboard focus via makeFirstResponder in \(focusTheftOffenders.map(\.lastPathComponent))")
     }
 }

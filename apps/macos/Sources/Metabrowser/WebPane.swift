@@ -180,7 +180,9 @@ final class WebPane: NSViewController, NSMenuItemValidation {
         button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage()
         button.imagePosition = .imageOnly
         button.controlSize = .small
-        button.minimumIntrinsicSize = NSSize(width: 22, height: 22)
+        button.minimumIntrinsicSize = NSSize(
+            width: NativeChromeStyle.titleBarControlHeight,
+            height: NativeChromeStyle.titleBarControlHeight)
         button.toolTip = label
         button.setAccessibilityLabel(label)
         button.syncChromeState(animated: false)
