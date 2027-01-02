@@ -2526,47 +2526,102 @@ try {
   // C2: Verify embedded `.event-log-kind` badges inside multi-part `.event-log-row-head`
   // disclosure buttons stay square (`0px`), carry no clickable-chip `::after` hover layer,
   // and draw no duplicate focus ring when the row button receives keyboard focus.
+  // Wait for Timeline + Local rows to settle and pause the 250 ms live monitor across the
+  // CDP pseudo-state audit so an async live refresh cannot detach `nodeId` between
+  // `DOM.querySelector` and `CSS.forcePseudoState`.
   await send("DOM.enable");
   await send("CSS.enable");
-  await evaluate(`(async () => {
-    const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  await evaluate(`(() => {
     const panel = document.getElementById("network-status-panel");
     const localChip = panel.querySelector(".event-log-traffic-chip-local");
     if (localChip?.getAttribute("aria-pressed") !== "true") {
       localChip?.click();
-      await raf();
     }
   })()`);
-  const rowHeadDoc = await send("DOM.getDocument", { depth: 0 });
-  const rowHeadQuery = await send("DOM.querySelector", {
-    nodeId: rowHeadDoc.root.nodeId,
-    selector: "#network-status-panel .event-log-row-head",
-  });
+  await waitFor(`(() => {
+    const panel = document.getElementById("network-status-panel");
+    if (!panel || panel.hidden) return false;
+    if (panel.querySelector(".network-status-event-log .loading-progress")) return false;
+    return panel.querySelector(".event-log-row-head") !== null;
+  })()`);
+  /**
+   * Apply CDP `CSS.forcePseudoState` to a live node matched by *selectors* (first match wins),
+   * run *readFn*, and always clear forced pseudo-states in `finally`. Retries cleanly if an
+   * in-flight render detaches the node between `DOM.querySelector` and `CSS.forcePseudoState`.
+   *
+   * @param {string[]} selectors
+   * @param {string[]} forcedPseudoClasses
+   * @param {(matchedSelector: string) => Promise<unknown>} readFn
+   */
+  const withForcedPseudoState = async (selectors, forcedPseudoClasses, readFn) => {
+    const isMissingNode = (err) =>
+      typeof err?.message === "string" && err.message.includes("Could not find node");
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const docResp = await send("DOM.getDocument", { depth: 0 });
+      let nodeId = 0;
+      let matchedSelector = "";
+      for (const selector of selectors) {
+        const found = await send("DOM.querySelector", {
+          nodeId: docResp.root.nodeId,
+          selector,
+        });
+        if (found.nodeId) {
+          nodeId = found.nodeId;
+          matchedSelector = selector;
+          break;
+        }
+      }
+      if (!nodeId) {
+        return null;
+      }
+      try {
+        await send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses });
+      } catch (err) {
+        if (isMissingNode(err) && attempt < 2) {
+          await sleep(50);
+          continue;
+        }
+        throw err;
+      }
+      try {
+        return await readFn(matchedSelector);
+      } finally {
+        await send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] }).catch((err) => {
+          if (!isMissingNode(err)) {
+            throw err;
+          }
+        });
+      }
+    }
+    return null;
+  };
   let eventLogKindAudit = null;
-  if (rowHeadQuery.nodeId) {
-    await send("CSS.forcePseudoState", {
-      nodeId: rowHeadQuery.nodeId,
-      forcedPseudoClasses: ["hover", "focus", "focus-visible"],
-    });
-    eventLogKindAudit = await evaluate(`(() => {
-      const panel = document.getElementById("network-status-panel");
-      const head = panel.querySelector(".event-log-row-head");
-      const kind = head?.querySelector(".event-log-kind");
-      if (!head || !kind) return null;
-      const headCs = getComputedStyle(head);
-      const kindCs = getComputedStyle(kind);
-      const afterCs = getComputedStyle(kind, "::after");
-      return {
-        borderRadius: kindCs.borderRadius,
-        afterContent: afterCs.content,
-        kindOutlineStyle: kindCs.outlineStyle,
-        headOutlineStyle: headCs.outlineStyle,
-      };
-    })()`);
-    await send("CSS.forcePseudoState", {
-      nodeId: rowHeadQuery.nodeId,
-      forcedPseudoClasses: [],
-    });
+  await evaluate(`window.MetabrowserNetworkStatus?.monitor?.stop()`);
+  try {
+    eventLogKindAudit = await withForcedPseudoState(
+      [
+        '#network-status-panel .event-log-row:not([data-tone="unfinished"]) .event-log-row-head',
+        "#network-status-panel .event-log-row-head",
+      ],
+      ["hover", "focus", "focus-visible"],
+      (matchedSelector) =>
+        evaluate(`(() => {
+          const head = document.querySelector(${JSON.stringify(matchedSelector)});
+          const kind = head?.querySelector(".event-log-kind");
+          if (!head || !kind) return null;
+          const headCs = getComputedStyle(head);
+          const kindCs = getComputedStyle(kind);
+          const afterCs = getComputedStyle(kind, "::after");
+          return {
+            borderRadius: kindCs.borderRadius,
+            afterContent: afterCs.content,
+            kindOutlineStyle: kindCs.outlineStyle,
+            headOutlineStyle: headCs.outlineStyle,
+          };
+        })()`),
+    );
+  } finally {
+    await evaluate(`window.MetabrowserNetworkStatus?.monitor?.start()`);
   }
   check(
     "static .event-log-kind inside multi-part .event-log-row-head stays square (0px) with no clickable-chip hover overlay or duplicate focus ring",
