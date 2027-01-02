@@ -65,7 +65,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     let fingerprint = FileFingerprint.of(path)
                     return (fingerprint, await RuntimeDiscovery.validate(path, .live(saved: nil), source: source))
                 },
-                tools: { RuntimeDiscovery.resolveTools(in: .live(saved: nil), keeping: $0) }))
+                tools: { [weak self] in
+                    RuntimeDiscovery.resolveTools(
+                        in: .live(saved: nil), loginPath: self?.lastLoginPath, keeping: $0)
+                }))
         operations.onChange = { [weak self] in self?.presentRuntime() }
         operations.onStart = { start in
             if case .recheck(let path) = start {
@@ -1182,7 +1185,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             adopted(found, opening: finish.released)
             if let request = waitingEnteredLink { checkEnteredLink(request) }
             switch finish.operation {
-            case .search:
+            case .search(let report):
+                if let loginPath = report.loginPath { lastLoginPath = loginPath }
                 // Refresh also invalidates a cached inventory if the same paths
                 // now contain a newly installed or upgraded tool.
                 if pluginList.setup != nil { pluginList.refresh(found) }
@@ -1208,11 +1212,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .recheck:
                 break
             }
+            if Self.shouldRefreshDoctorOnAdoption(
+                isSettingsVisible: settingsWindow?.isWindowVisible == true,
+                selectedTab: settingsWindow?.selected)
+            {
+                runCheckSetup()
+            }
         case (.search(let report), .notFound):
             // Folders already open keep their servers; new ones wait for a runtime.
             AppLog.app.error("no usable metab in \(report.tried.count) places")
             updatesModel.invalidate()
-            lastLoginPath = report.loginPath
+            if let loginPath = report.loginPath { lastLoginPath = loginPath }
             failEnteredRuntimeWait()
             await prepareGuide()
             // A runtime may have been adopted while `prepareGuide()` awaited `uv`.
@@ -1357,11 +1367,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return }
                 self.handleStartupPromptAction(self.startupPromptPolicy.userContinued())
             }
+            controller.onOpenCheckSetup = { [weak self] in
+                guard let self else { return }
+                self.handleStartupPromptAction(self.startupPromptPolicy.userDismissed())
+                self.showCheckSetup(nil)
+            }
             controller.onAction = { [weak self] target in
                 guard let self else { return }
                 switch target {
                 case .openCLISetup:
                     self.handleStartupPromptAction(self.startupPromptPolicy.userContinued())
+                case .openCheckSetup:
+                    self.handleStartupPromptAction(self.startupPromptPolicy.userDismissed())
+                    self.showCheckSetup(nil)
                 case .openWebsite(let url):
                     NSWorkspace.shared.open(url)
                     self.handleStartupPromptAction(self.startupPromptPolicy.userDismissed())
@@ -1492,12 +1510,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     openLogsFolder: { [weak self] in self?.openLogsFolder(nil) }),
                 app: appIdentity)
             // Check Setup runs each time its pane comes on screen, unless a run is under way.
+            // CLI Setup triggers one shared non-blocking Doctor run when no answer is cached yet.
             window.onShow = { [weak self] shown in
-                if shown == .checkSetup { self?.runCheckSetup() }
-                if shown == .updates, self?.suppressNextUpdatesAutoCheck == false,
-                    self?.updatesModel.report == nil
+                guard let self else { return }
+                if shown == .checkSetup { self.runCheckSetup() }
+                if shown == .cliSetup, self.checkSetupModel.answer == nil, !self.checkSetupModel.isRunning {
+                    self.runCheckSetup()
+                }
+                if shown == .updates, self.suppressNextUpdatesAutoCheck == false,
+                    self.updatesModel.report == nil
                 {
-                    self?.runUpdatesCheck(refresh: false)
+                    self.runUpdatesCheck(refresh: false)
                 }
             }
             settingsWindow = window
@@ -1554,7 +1577,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showSettings(tab: .checkSetup)
     }
 
+    /// Whether adopting a runtime (via Refresh, Choose metab…, or in-place recheck) should
+    /// immediately re-run Doctor to refresh `CLI Setup` Sections 2 & 3 or `Check Setup`.
+    static func shouldRefreshDoctorOnAdoption(
+        isSettingsVisible: Bool, selectedTab: SettingsTab?
+    ) -> Bool {
+        guard isSettingsVisible, let selectedTab else { return false }
+        return selectedTab == .cliSetup || selectedTab == .checkSetup
+    }
+
     private func runCheckSetup() {
+        guard !isQuitting else { return }
+        operations.refreshTools()
         checkSetupModel.refresh(
             app: appIdentity, inherited: ProcessInfo.processInfo.environment, appBundle: Bundle.main.bundlePath,
             eligible: { [weak self] in
@@ -1646,8 +1680,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // A runtime that arrived meanwhile, or a newer request, makes this one moot.
         guard request == guideRequests, selection.setup == nil else { return }
+        let tools = RuntimeDiscovery.resolveTools(in: env, loginPath: lastLoginPath)
         runtimeModel.guide = SetupGuide(
-            tried: selection.tried, binDirectory: uv.binDirectory, home: env.home, refusedUv: uv.refused)
+            tried: selection.tried, binDirectory: uv.binDirectory, home: env.home, refusedUv: uv.refused,
+            uvInstalled: uv.run != nil, uvPath: uv.run, ghPath: tools.gh)
         rewatch()
     }
 

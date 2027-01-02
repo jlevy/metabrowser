@@ -83,7 +83,16 @@ import Testing
         #expect(prompt.headline == "Could not verify metab")
         #expect(prompt.leadText.contains("GitHub Releases"))
         #expect(prompt.detailText == "~/.local/bin/metab could not be used: unexpected output.")
+        #expect(prompt.auxiliaryAction == StartupSetupPrompt.ActionButton(title: "Check Setup…", target: .openCheckSetup))
         #expect(prompt.releasesURL == ProjectLinks.releases)
+    }
+
+    @Test func welcomeGuidancePointsToThreePartCLISetupAndCheckSetup() {
+        let joined = StartupSetupPrompt.welcomeGuidanceNotes.joined(separator: " ")
+        #expect(joined.contains("Settings… > CLI Setup (⌘,)"))
+        #expect(joined.contains("GitHub CLI (gh)"))
+        #expect(joined.contains("Agent Skill"))
+        #expect(joined.contains("Help > Check Setup…"))
     }
 
     @Test func sanitizesControlAndBidiCharactersInCandidateMetadata() {

@@ -7,7 +7,6 @@ import SwiftUI
 /// is selected.
 struct SetupGuideView: View {
     let guide: SetupGuide
-    let app: AppIdentity
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -39,47 +38,61 @@ struct SetupGuideView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("1. Install uv").font(SettingsTypography.body).bold()
-                Text(
-                    "The metab CLI is a Python package installed via uv, Astral’s fast Python tool manager. If you don’t have uv yet, install it in your terminal:"
-                )
-                .font(SettingsTypography.body)
-                .fixedSize(horizontal: false, vertical: true)
-                CopyableCommand(text: SetupGuide.uvInstallCommand)
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text("For more about uv and install options, visit:")
-                        .font(SettingsTypography.body).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    ExternalLink(
-                        "docs.astral.sh/uv",
-                        destination: ProjectLinks.uvInstallation)
+                if guide.uvInstalled {
+                    Label {
+                        Text("uv is installed").font(SettingsTypography.body).bold()
+                    } icon: {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    }
+                    if let uvPath = guide.uvPath {
+                        PathText(path: uvPath, font: SettingsTypography.bodyNSFont)
+                    }
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text("Skip straight to installing metab below. More about uv:")
+                            .font(SettingsTypography.body).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        ExternalLink(
+                            "docs.astral.sh/uv",
+                            destination: ProjectLinks.uvInstallation)
+                    }
+                } else {
+                    Text("Install uv").font(SettingsTypography.body).bold()
+                    Text(
+                        "The metab CLI is a Python package installed via uv, Astral’s fast Python tool manager. If you don’t have uv yet, install it in your terminal:"
+                    )
+                    .font(SettingsTypography.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                    CopyableCommand(text: SetupGuide.uvInstallCommand)
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text("For more about uv and install options, visit:")
+                            .font(SettingsTypography.body).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        ExternalLink(
+                            "docs.astral.sh/uv",
+                            destination: ProjectLinks.uvInstallation)
+                    }
                 }
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("2. Install or update metab").font(SettingsTypography.body).bold()
-                Text("Install or update the Metabrowser CLI in your terminal:")
+                Text("Install or update metab").font(SettingsTypography.body).bold()
+                Text("Run this command in your terminal:")
                     .font(SettingsTypography.body)
                     .fixedSize(horizontal: false, vertical: true)
                 CopyableCommand(text: SetupGuide.metabInstallCommand)
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("3. Discover the CLI").font(SettingsTypography.body).bold()
                 Text(
                     "After installing, click Refresh below to discover metab, or wait a moment while Metabrowser watches for it automatically."
                 )
-                .font(SettingsTypography.body)
+                .font(SettingsTypography.body).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Watching for metab in:").font(SettingsTypography.body).foregroundStyle(.secondary)
                     PathText(path: guide.binDirectory, font: SettingsTypography.bodyNSFont)
                 }
             }
-
-            Divider()
-
-            AgentInstructionsSection(instructions: guide.agentInstructions(app: app))
         }
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -94,9 +107,9 @@ struct AgentInstructionsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Using a coding agent?").font(SettingsTypography.heading)
+            Text("Instructions for a Coding Agent").font(SettingsTypography.body).bold()
             Text(
-                "Give these instructions to a coding agent (such as Claude Code, Codex, or Antigravity) to set up metab for the Mac app and use Metabrowser from the CLI (native app or web browser):"
+                "Give these instructions to a coding agent (such as Claude Code, Codex, or Antigravity) to set up metab, optional GitHub CLI (gh), and the Agent Skill:"
             )
             .font(SettingsTypography.body).foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)

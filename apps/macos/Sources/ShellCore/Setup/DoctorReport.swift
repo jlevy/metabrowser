@@ -95,19 +95,92 @@ public nonisolated struct DoctorReport: Equatable, Sendable {
         }
     }
 
+    /// Typed GitHub CLI status state decoded from Doctor's `github.state`.
+    public enum GitHubState: Equatable, Sendable {
+        case ok
+        case ghMissing
+        case ghTooOld
+        case notLoggedIn
+        case missingScope
+        case networkError
+        case other(String)
+
+        public init(_ named: String) {
+            switch named {
+            case "ok": self = .ok
+            case "gh_missing": self = .ghMissing
+            case "gh_too_old": self = .ghTooOld
+            case "not_logged_in": self = .notLoggedIn
+            case "missing_scope": self = .missingScope
+            case "network_error", "offline": self = .networkError
+            default: self = .other(named)
+            }
+        }
+
+        public var rawValue: String {
+            switch self {
+            case .ok: "ok"
+            case .ghMissing: "gh_missing"
+            case .ghTooOld: "gh_too_old"
+            case .notLoggedIn: "not_logged_in"
+            case .missingScope: "missing_scope"
+            case .networkError: "network_error"
+            case .other(let named): named
+            }
+        }
+    }
+
+    /// Structured GitHub CLI status decoded from Doctor's `github` object so both Check
+    /// Setup and the 3-part Settings > CLI Setup hub read live `gh` health without parsing
+    /// display prose.
+    public struct GitHubSummary: Equatable, Sendable {
+        public var state: GitHubState
+        public var message: String
+        public var ghPath: String?
+        public var ghVersion: String?
+        public var ghMinimum: String?
+        public var account: String?
+        public var remedy: Remedy?
+
+        public init(
+            state: GitHubState,
+            message: String,
+            ghPath: String? = nil,
+            ghVersion: String? = nil,
+            ghMinimum: String? = nil,
+            account: String? = nil,
+            remedy: Remedy? = nil
+        ) {
+            self.state = state
+            self.message = message
+            self.ghPath = ghPath
+            self.ghVersion = ghVersion
+            self.ghMinimum = ghMinimum
+            self.account = account
+            self.remedy = remedy
+        }
+    }
+
     /// Doctor found no problem. Individual warnings and provider limitations may remain.
     public var ok: Bool
     public var rows: [Row]
     /// False for a `metab` whose doctor reports no setup checks: one built before them.
     public var hasChecks: Bool
+    /// Structured GitHub CLI status from Doctor's `github` object, when decoded.
+    public var github: GitHubSummary?
 
     /// Rows that need the user's attention (excludes `.ok` and neutral `.info` rows).
     public var attentionRows: [Row] { rows.filter(\.state.needsAttention) }
 
-    public init(ok: Bool, rows: [Row], hasChecks: Bool) {
+    /// The `skill` check row when emitted by `metab doctor --json` (absent on older builds
+    /// before Phase 1 emitted an `info` row when uninstalled).
+    public var skillRow: Row? { rows.first { $0.id == "skill" } }
+
+    public init(ok: Bool, rows: [Row], hasChecks: Bool, github: GitHubSummary? = nil) {
         self.ok = ok
         self.rows = rows
         self.hasChecks = hasChecks
+        self.github = github
     }
 
     /// The report as text, for Copy Report: `lines` first, such as which app and which
@@ -369,12 +442,22 @@ public nonisolated enum DoctorRun {
                 id: "problems", title: "Problems", state: .problem, summary: "\(problems.count) problem(s)",
                 details: problems.map { DoctorReport.Detail(name: "problem", value: $0) }))
         }
+        var githubSummary: DoctorReport.GitHubSummary?
         switch wire.github {
-        case .read(let github): rows.append(gitHubRow(github))
+        case .read(let github):
+            rows.append(gitHubRow(github))
+            githubSummary = DoctorReport.GitHubSummary(
+                state: DoctorReport.GitHubState(github.state),
+                message: github.message,
+                ghPath: github.ghPath,
+                ghVersion: github.ghVersion,
+                ghMinimum: github.ghMinimum,
+                account: github.account,
+                remedy: github.remedy.map(remedyOf))
         case .unreadable: rows.append(unreadableRow(id: "github", title: "GitHub CLI"))
         case nil: break
         }
-        return DoctorReport(ok: wire.ok, rows: rows, hasChecks: wire.checks != nil)
+        return DoctorReport(ok: wire.ok, rows: rows, hasChecks: wire.checks != nil, github: githubSummary)
     }
 
     private static func checkRow(_ check: Check) -> DoctorReport.Row {
@@ -410,10 +493,10 @@ public nonisolated enum DoctorRun {
         }
         if let account = github.account { details.append(DoctorReport.Detail(name: "account", value: account)) }
         let state: DoctorReport.State
-        switch github.state {
-        case "ok": state = .ok
-        case "offline", "network_error": state = .info
-        default: state = .warning
+        switch DoctorReport.GitHubState(github.state) {
+        case .ok: state = .ok
+        case .networkError: state = .info
+        case .ghMissing, .ghTooOld, .notLoggedIn, .missingScope, .other: state = .warning
         }
         return DoctorReport.Row(
             id: "github", title: "GitHub CLI", state: state,

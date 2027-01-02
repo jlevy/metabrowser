@@ -157,6 +157,7 @@ struct UpdatesActions {
     var checkAgain: () -> Void
     var openWebsite: (URL) -> Void
     var openCLISetup: () -> Void = {}
+    var openCheckSetup: () -> Void = {}
 }
 
 /// Settings > Updates: shows native app and `metab` CLI versions, prioritized update cards
@@ -209,6 +210,7 @@ struct UpdatesView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                NativePushButton(title: "Check Setup…", action: actions.openCheckSetup)
                 ExternalLink("metabrowser.dev", destination: ProjectLinks.website, font: SettingsTypography.bodyNSFont)
             }
         }

@@ -418,6 +418,7 @@ individual checks. The result and each row also name the state in words.
 | --- | --- | --- | --- | --- | --- |
 | `exclamationmark.triangle.fill` | SF Symbol | A runtime selection notice in Settings > CLI Setup beside primary-ink prose | `apps/macos/Sources/Metabrowser/CLISetupPane.swift` | SwiftUI’s `.orange` | The pane’s body font |
 | `info.circle` | SF Symbol | A neutral runtime selection or restart notice in Settings > CLI Setup | `apps/macos/Sources/Metabrowser/CLISetupPane.swift` | SwiftUI’s `.secondary` | The pane’s body font |
+| `checkmark.circle.fill` | SF Symbol | uv is already installed in Settings > CLI Setup’s missing-metab guide | `apps/macos/Sources/Metabrowser/SetupGuideView.swift` | SwiftUI’s `.green` | The pane’s body font |
 | `exclamationmark.triangle.fill` | SF Symbol | Plugin discovery problems heading in Settings > Plugins beside primary-ink prose | `apps/macos/Sources/Metabrowser/PluginsPane.swift` | SwiftUI’s `.orange` | The pane’s body font |
 | `checkmark.circle.fill` | SF Symbol | A successful check or a report with no problems | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.green` | The check row’s font or the verdict’s `.headline` |
 | `exclamationmark.triangle.fill` | SF Symbol | A warning about a setup capability | `apps/macos/Sources/Metabrowser/CheckSetupPane.swift` | SwiftUI’s `.orange` | The check row’s font |

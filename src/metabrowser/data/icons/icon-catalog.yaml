@@ -1688,6 +1688,18 @@ icon_catalog:
     usages:
     - status-check-setup
     render_mode: symbol
+  - id: checkmark.circle.fill
+    table: status-check-setup
+    source: SF Symbol
+    loading_tier: native
+    meaning: uv is already installed in Settings > CLI Setup’s missing-metab guide
+    defined_in:
+    - apps/macos/Sources/Metabrowser/SetupGuideView.swift
+    ink: SwiftUI’s `.green`
+    size: The pane’s body font
+    usages:
+    - status-check-setup
+    render_mode: symbol
   - id: exclamationmark.triangle.fill
     table: status-check-setup
     source: SF Symbol

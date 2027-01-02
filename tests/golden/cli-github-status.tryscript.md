@@ -408,6 +408,24 @@ $ FAKE_GH_STATUS=offline metab doctor --json 2>/dev/null
 ? 0
 ```
 
+## Test: status route with no gh on PATH
+
+```console
+$ PATH=/nonexistent "$(command -v metab)" api /api/plugin/github/status -C statusroot --data empty.json
+api: /api/plugin/github/status
+status: 200
+{
+  "host": "github.com",
+  "state": "gh_missing",
+...
+  "gh_path": null,
+  "gh_version": null,
+  "gh_minimum": "2.81.0",
+...
+}
+? 0
+```
+
 ## Test: --doctor with no gh on PATH
 
 ```console

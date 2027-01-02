@@ -390,4 +390,166 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
         let fallbackRow = try #require(noRemedy.rows.first { $0.id == "metab" })
         #expect(fallbackRow.remedy?.url == ProjectLinks.installationGuide)
     }
+
+    @Test func decodesGitHubStatesAndStructuredSummaryAcrossAllGhConditions() throws {
+        // gh_missing without brew command (pre-Phase-1) vs with brew install gh (post-Phase-1)
+        let missingUrlOnly = try report(lines("""
+            {
+              "ok": true,
+              "checks": [],
+              "github": {
+                "state": "gh_missing",
+                "message": "Metabrowser could not find GitHub CLI (gh).",
+                "remedy": {"text": "Install GitHub CLI.", "command": null, "url": "https://cli.github.com/"},
+                "gh_path": null,
+                "gh_version": null,
+                "gh_minimum": "2.81.0",
+                "account": null
+              }
+            }
+            """))
+        #expect(missingUrlOnly.github?.state == .ghMissing)
+        #expect(missingUrlOnly.github?.state.rawValue == "gh_missing")
+        #expect(missingUrlOnly.github?.remedy?.command == nil)
+        #expect(missingUrlOnly.github?.remedy?.url == ProjectLinks.ghInstallation)
+        #expect(missingUrlOnly.rows.first { $0.id == "github" }?.state == .warning)
+
+        let missingWithBrew = try report(lines("""
+            {
+              "ok": true,
+              "checks": [],
+              "github": {
+                "state": "gh_missing",
+                "message": "Metabrowser could not find GitHub CLI (gh).",
+                "remedy": {"text": "Install GitHub CLI.", "command": "brew install gh", "url": "https://cli.github.com/"},
+                "gh_path": null,
+                "gh_version": null,
+                "gh_minimum": "2.81.0",
+                "account": null
+              }
+            }
+            """))
+        #expect(missingWithBrew.github?.remedy?.command == "brew install gh")
+        #expect(missingWithBrew.github?.remedy?.url == ProjectLinks.ghInstallation)
+
+        // gh_too_old
+        let tooOld = try report(lines("""
+            {
+              "ok": true,
+              "checks": [],
+              "github": {
+                "state": "gh_too_old",
+                "message": "GitHub CLI 2.80.0 cannot report the signed-in account; needs gh 2.81.0 or later.",
+                "remedy": {"text": "Update GitHub CLI.", "command": "brew upgrade gh", "url": null},
+                "gh_path": "/opt/homebrew/bin/gh",
+                "gh_version": "2.80.0",
+                "gh_minimum": "2.81.0",
+                "account": null
+              }
+            }
+            """))
+        #expect(tooOld.github == DoctorReport.GitHubSummary(
+            state: .ghTooOld,
+            message: "GitHub CLI 2.80.0 cannot report the signed-in account; needs gh 2.81.0 or later.",
+            ghPath: "/opt/homebrew/bin/gh",
+            ghVersion: "2.80.0",
+            ghMinimum: "2.81.0",
+            account: nil,
+            remedy: .init(text: "Update GitHub CLI.", command: "brew upgrade gh")))
+
+        // not_logged_in and missing_scope
+        let loggedOut = try report(lines("""
+            {
+              "ok": true,
+              "checks": [],
+              "github": {
+                "state": "not_logged_in",
+                "message": "GitHub CLI is not signed in to github.com.",
+                "remedy": {"text": "Sign in to GitHub CLI.", "command": "gh auth login --hostname github.com", "url": null},
+                "gh_path": "/opt/homebrew/bin/gh",
+                "gh_version": "2.98.0",
+                "gh_minimum": "2.81.0",
+                "account": null
+              }
+            }
+            """))
+        #expect(loggedOut.github?.state == .notLoggedIn)
+        #expect(loggedOut.github?.remedy?.command == "gh auth login --hostname github.com")
+
+        let missingScope = try report(lines("""
+            {
+              "ok": true,
+              "checks": [],
+              "github": {
+                "state": "missing_scope",
+                "message": "Token lacks the repo scope.",
+                "remedy": {"text": "Give gh's token the repo scope.", "command": "gh auth refresh --hostname github.com --scopes repo", "url": null},
+                "gh_path": "/opt/homebrew/bin/gh",
+                "gh_version": "2.98.0",
+                "gh_minimum": "2.81.0",
+                "account": "octo-reader"
+              }
+            }
+            """))
+        #expect(missingScope.github?.state == .missingScope)
+        #expect(missingScope.github?.account == "octo-reader")
+        #expect(missingScope.github?.remedy?.command == "gh auth refresh --hostname github.com --scopes repo")
+    }
+
+    @Test func skillCheckRowsMapInfoOkAndWarningWithInfoExcludedFromAttention() throws {
+        let infoSkill = try report(lines("""
+            {
+              "ok": true,
+              "checks": [
+                {
+                  "id": "skill",
+                  "title": "Agent skill",
+                  "state": "info",
+                  "summary": "No managed agent skill is installed.",
+                  "details": [],
+                  "remedy": {"text": "Install the bundled agent skill:", "command": "metab skill install --global", "url": null}
+                }
+              ]
+            }
+            """))
+        #expect(infoSkill.skillRow?.state == .info)
+        #expect(infoSkill.skillRow?.remedy?.command == "metab skill install --global")
+        #expect(infoSkill.attentionRows.isEmpty, "calm optional skill info row must not appear in attentionRows")
+
+        let okSkill = try report(lines("""
+            {
+              "ok": true,
+              "checks": [
+                {
+                  "id": "skill",
+                  "title": "Agent skill",
+                  "state": "ok",
+                  "summary": "installed agent skill (global) matches metab 0.22.0",
+                  "details": [],
+                  "remedy": null
+                }
+              ]
+            }
+            """))
+        #expect(okSkill.skillRow?.state == .ok)
+        #expect(okSkill.attentionRows.isEmpty)
+
+        let outdatedSkill = try report(lines("""
+            {
+              "ok": true,
+              "checks": [
+                {
+                  "id": "skill",
+                  "title": "Agent skill",
+                  "state": "warning",
+                  "summary": "installed agent skill (global) differs from metab 0.22.0",
+                  "details": [],
+                  "remedy": {"text": "Update the installed agent skill:", "command": "metab skill install --global", "url": null}
+                }
+              ]
+            }
+            """))
+        #expect(outdatedSkill.skillRow?.state == .warning)
+        #expect(outdatedSkill.attentionRows.map(\.id) == ["skill"])
+    }
 }

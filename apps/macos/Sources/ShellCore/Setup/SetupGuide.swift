@@ -4,6 +4,11 @@ import Foundation
 public nonisolated struct SetupGuide: Equatable, Sendable {
     public static let uvInstallCommand = "curl -LsSf https://astral.sh/uv/install.sh | sh"
     public static let metabInstallCommand = "uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'"
+    public static let ghInstallCommand = "brew install gh"
+    public static let ghUpgradeCommand = "brew upgrade gh"
+    public static let ghLoginCommand = "gh auth login --hostname github.com"
+    public static let ghRefreshScopeCommand = "gh auth refresh --hostname github.com --scopes repo"
+    public static let skillInstallCommand = "metab skill install --global"
 
     public var binDirectory: String
     public var home: String
@@ -11,16 +16,26 @@ public nonisolated struct SetupGuide: Equatable, Sendable {
     public var tried: [CandidateOutcome]
     public var minimumIsReleased: Bool
     public var situation: StartupSetupPrompt.Situation
+    /// Whether `UvToolDirectory.survey` found a trusted `uv` binary already on this Mac.
+    public var uvInstalled: Bool
+    /// Path to the trusted `uv` binary when found.
+    public var uvPath: String?
+    /// Path to `gh` when resolved before `metab` is installed.
+    public var ghPath: String?
 
     public init(
         tried: [CandidateOutcome], binDirectory: String, home: String,
-        minimumIsReleased: Bool = MetabRequirement.isReleased, refusedUv: [UvRefusal] = []
+        minimumIsReleased: Bool = MetabRequirement.isReleased, refusedUv: [UvRefusal] = [],
+        uvInstalled: Bool = false, uvPath: String? = nil, ghPath: String? = nil
     ) {
         self.binDirectory = binDirectory
         self.home = home
         self.tried = tried
         self.minimumIsReleased = minimumIsReleased
         self.situation = StartupSetupPrompt.classify(tried: tried, home: home)
+        self.uvInstalled = uvInstalled
+        self.uvPath = uvPath
+        self.ghPath = ghPath
         notices = tried.compactMap { outcome in
             let path = FolderIdentity.abbreviatingHome(outcome.path, home: home)
             switch outcome.result {
@@ -60,13 +75,16 @@ public nonisolated struct SetupGuide: Equatable, Sendable {
     public var lead: String {
         switch situation {
         case .missing, .welcome:
-            "Metabrowser needs the metab CLI (version \(MetabRequirement.minimum) or later) to browse folders and GitHub repositories. Install uv and metab below to get started."
+            if uvInstalled {
+                return "Metabrowser needs the metab CLI (version \(MetabRequirement.minimum) or later) to browse folders and GitHub repositories. uv is already installed; install metab below to get started."
+            }
+            return "Metabrowser needs the metab CLI (version \(MetabRequirement.minimum) or later) to browse folders and GitHub repositories. Install uv and metab below to get started."
         case .outdated:
-            "This version of Metabrowser requires metab \(MetabRequirement.minimum) or later. Run the update command below in your terminal, then click Refresh."
+            return "This version of Metabrowser requires metab \(MetabRequirement.minimum) or later. Run the update command below in your terminal, then click Refresh."
         case .untrusted:
-            "Automatic discovery skipped an installed metab in a shared folder. Click Choose metab… below if you trust it, or install a private copy with uv."
+            return "Automatic discovery skipped an installed metab in a shared folder. Click Choose metab… below if you trust it, or install a private copy with uv."
         case .unavailable:
-            "Metabrowser could not run the installed metab CLI. Reinstall or update metab below, or pick a working copy with Choose metab…."
+            return "Metabrowser could not run the installed metab CLI. Reinstall or update metab below, or pick a working copy with Choose metab…."
         }
     }
 
@@ -120,8 +138,7 @@ public nonisolated struct SetupGuide: Equatable, Sendable {
         }
 
         lines += [
-            "1. Install uv if needed: \(ProjectLinks.uvInstallation.absoluteString)",
-            "2. Install or update Metabrowser CLI: \(metabInstallCommand)",
+            "1. Install or update metab (required): install uv if needed (\(ProjectLinks.uvInstallation.absoluteString)), then run `\(metabInstallCommand)`.",
         ]
         if !minimumIsReleased {
             lines.append(
@@ -129,7 +146,9 @@ public nonisolated struct SetupGuide: Equatable, Sendable {
             )
         }
         lines += [
-            "3. Run `metab --help` for info (`metab doctor` checks setup; `metab docs` lists manuals), then click Refresh in Settings > CLI Setup.",
+            "2. Optional GitHub CLI (local files and Git work without gh): install gh (`\(ghInstallCommand)` or \(ProjectLinks.ghInstallation.absoluteString)) and sign in (`\(ghLoginCommand)`).",
+            "3. Optional Agent Skill: install with `\(skillInstallCommand)` (or `--project` / `--claude`).",
+            "4. Verify with `metab doctor` (`metab --help` for usage; `metab docs` lists manuals), then click Refresh in Settings > CLI Setup.",
             "Usage: `metab open <target>` opens folders, files, or GitHub URLs in the native app when discovered or in a browser (`--open-in auto|app|browser`; `metab serve` starts a local web server).",
         ]
 

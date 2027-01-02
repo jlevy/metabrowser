@@ -39,6 +39,7 @@ struct StatusView: View {
     let retry: () -> Void
     let openServerLog: () -> Void
     let showSettings: () -> Void
+    var openCheckSetup: () -> Void = {}
 
     var body: some View {
         ZStack {
@@ -52,7 +53,7 @@ struct StatusView: View {
                 FailureView(
                     folderName: folderName, folderPath: folderPath, failure: failure, retry: retry,
                     openServerLog: openServerLog, showSettings: showSettings,
-                    finderRecovery: status.finderRecovery)
+                    openCheckSetup: openCheckSetup, finderRecovery: status.finderRecovery)
             case .waitingForSelection:
                 VStack(spacing: 12) {
                     Text("Metabrowser opens \(folderName) when you bring it forward.")
@@ -161,6 +162,7 @@ private struct FailureView: View {
     let retry: () -> Void
     let openServerLog: () -> Void
     let showSettings: () -> Void
+    let openCheckSetup: () -> Void
     let finderRecovery: DiagnosticRecovery?
 
     var body: some View {
@@ -181,7 +183,7 @@ private struct FailureView: View {
                     .symbolRenderingMode(.multicolor)
                 Text(failure.summary)
                 ExternalLink(
-                    "Installation and troubleshooting on GitHub",
+                    "Installation and troubleshooting guide",
                     destination: ProjectLinks.macosSetupGuide,
                     font: SettingsTypography.bodyNSFont)
                 if !failure.recentOutput.isEmpty {
@@ -192,17 +194,21 @@ private struct FailureView: View {
                     }
                 }
             }
-            HStack {
-                NativePushButton(title: "Retry", keyEquivalent: "\r", isProminent: true, action: retry)
-                if let gitHub = failure.gitHub {
-                    NativePushButton(title: "Copy Message") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(gitHub.copiedText(location: folderPath), forType: .string)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    NativePushButton(title: "Retry", keyEquivalent: "\r", isProminent: true, action: retry)
+                    if let gitHub = failure.gitHub {
+                        NativePushButton(title: "Copy Message") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(gitHub.copiedText(location: folderPath), forType: .string)
+                        }
                     }
+                    NativePushButton(title: "Open Server Log", action: openServerLog)
                 }
-                NativePushButton(title: "Open Server Log", action: openServerLog)
-                Spacer()
-                NativePushButton(title: "CLI Setup…", action: showSettings)
+                HStack(spacing: 8) {
+                    NativePushButton(title: "CLI Setup…", action: showSettings)
+                    NativePushButton(title: "Check Setup…", action: openCheckSetup)
+                }
             }
             if let finderRecovery {
                 Text("You can reveal this diagnostic in Finder while repairing metab.")

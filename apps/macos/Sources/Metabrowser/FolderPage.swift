@@ -103,7 +103,8 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
             folderName: session.folderName, folderPath: session.location, status: status,
             retry: { [weak session] in session?.retry() },
             openServerLog: { [weak session] in session?.openLog() },
-            showSettings: { (NSApp.delegate as? AppDelegate)?.showRuntimeSettings() }))
+            showSettings: { (NSApp.delegate as? AppDelegate)?.showRuntimeSettings() },
+            openCheckSetup: { (NSApp.delegate as? AppDelegate)?.showCheckSetup(nil) }))
         container = WebContainerView(webView: webView, statusView: statusView)
         super.init(nibName: nil, bundle: nil)
 

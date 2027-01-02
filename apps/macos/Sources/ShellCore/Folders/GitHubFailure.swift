@@ -10,24 +10,29 @@ import Foundation
 ///     Error: https://github.com/owner/repo was not found, or it is private and could not be read (not_found_or_private); if it is private, sign in with gh auth login to an account that can read it; nothing was published
 ///
 /// The app reads the state and nothing else of the message, which it shows as written.
-/// `kinds` also maps two of the GitHub plugin's states (`GhFailureState` in
-/// `builtin_plugins/github/gh.py`), `not_logged_in` and `gh_missing`, though no start ends
-/// with them today: the plugin's messages name no state, and none reaches a start's
-/// `Error:` line. They wait for the GitHub status check (`mb-si2g`), which decides how a
-/// start reports them. `tests/test_macos_app_pins.py` holds the states in `kinds` to
-/// `metab`'s, and the sample lines in `GitHubFailureTests` to what `metab` prints.
+/// `kinds` maps both clone failure states (`RemoteFailureState` in `cache/origin.py`) and
+/// the GitHub provider's blocking sign-in states (`GhFailureState` in
+/// `builtin_plugins/github/gh.py`: `not_logged_in`, `gh_missing`, and `gh_too_old`), which
+/// reach a start's `Error:` line via `GithubSignInRequiredError` in
+/// `builtin_plugins/github/provider.py` before cloning an uncached pull request.
+/// `tests/test_macos_app_pins.py` holds the states in `kinds` to `metab`'s, and the sample
+/// lines in `GitHubFailureTests` to what `metab` prints.
 ///
 /// GitHub answers alike for a repository that does not exist and for a private one the
 /// credential cannot read, so a clone cannot tell a missing repository from a `gh` that is
 /// signed out, signed in to another account, or signed in without the `repo` scope:
-/// `notFound` covers all four, and its steps show which it is.
+/// `notFound` covers all four, and its steps show which it is. When `metab` knows `gh` is
+/// missing or older than its minimum, the private-repository hint names that cause so the
+/// window classifies it as `notFoundWithoutGitHubCLI` or `gitHubCLITooOld`.
 public nonisolated struct GitHubFailure: Equatable, Sendable {
     public enum Kind: Equatable, Sendable, CaseIterable {
-        /// GitHub CLI is not signed in to github.com (`not_logged_in`). No start names it
-        /// yet: a signed-out `gh` shows as `notFound` (`mb-si2g`).
+        /// GitHub CLI is not signed in to github.com (`not_logged_in`).
         case notSignedIn
-        /// `metab` found no GitHub CLI (`gh_missing`). No start names it yet either.
+        /// `metab` found no GitHub CLI (`gh_missing`).
         case noGitHubCLI
+        /// `metab` found a GitHub CLI older than its minimum (`gh_too_old`, or
+        /// `not_found_or_private` with the hint to update `gh`).
+        case gitHubCLITooOld
         /// The repository does not exist, or the account GitHub CLI uses cannot read it
         /// (`not_found_or_private`).
         case notFound
@@ -48,8 +53,8 @@ public nonisolated struct GitHubFailure: Equatable, Sendable {
         /// can fix. Each recheck runs the start again, and a not-found answer comes from
         /// the provider's size check or the probe of the origin, before any object is
         /// fetched, so these cost little to retry. The rest are not:
-        /// - `noGitHubCLI` and `notFoundWithoutGitHubCLI` fail the same way until
-        ///   Refresh in Settings > CLI Setup finds the installed `gh`, which restarts nothing.
+        /// - `noGitHubCLI`, `gitHubCLITooOld`, and `notFoundWithoutGitHubCLI` fail the same
+        ///   way until `gh` is installed or upgraded and refreshed in Settings > CLI Setup.
         /// - `network` can end a first clone minutes into its fetch (`timed_out`), and a
         ///   retry fetches again from zero, holding the repository launch gate.
         /// - `rateLimited` would send GitHub another request while it asks for fewer, and
@@ -57,7 +62,8 @@ public nonisolated struct GitHubFailure: Equatable, Sendable {
         public var rechecksOnActivation: Bool {
             switch self {
             case .notSignedIn, .notFound: true
-            case .noGitHubCLI, .notFoundWithoutGitHubCLI, .network, .rateLimited, .serverError: false
+            case .noGitHubCLI, .gitHubCLITooOld, .notFoundWithoutGitHubCLI, .network, .rateLimited, .serverError:
+                false
             }
         }
 
@@ -68,7 +74,8 @@ public nonisolated struct GitHubFailure: Equatable, Sendable {
         public var rechecksOnReconnect: Bool {
             switch self {
             case .network, .serverError: true
-            case .notSignedIn, .noGitHubCLI, .notFound, .notFoundWithoutGitHubCLI, .rateLimited: false
+            case .notSignedIn, .noGitHubCLI, .gitHubCLITooOld, .notFound, .notFoundWithoutGitHubCLI, .rateLimited:
+                false
             }
         }
     }
@@ -92,6 +99,7 @@ public nonisolated struct GitHubFailure: Equatable, Sendable {
     static let kinds: [String: Kind] = [
         "not_logged_in": .notSignedIn,
         "gh_missing": .noGitHubCLI,
+        "gh_too_old": .gitHubCLITooOld,
         "not_found_or_private": .notFound,
         "network_unreachable": .network,
         "connection_interrupted": .network,
@@ -106,6 +114,9 @@ public nonisolated struct GitHubFailure: Equatable, Sendable {
     /// What `metab` adds to `not_found_or_private` when it found no `gh` to ask for a
     /// credential (`GithubProvider.credential_hint`).
     static let installHint = "install GitHub CLI (gh)"
+    /// What `metab` adds to `not_found_or_private` when `gh` is older than `GH_MINIMUM`
+    /// (`_status_hint` in `builtin_plugins/github/provider.py`).
+    static let upgradeHint = "update GitHub CLI (gh)"
     static let errorPrefix = "Error: "
 
     /// The failure that ends `output`, the server's newest lines, when it is GitHub's.
@@ -117,7 +128,13 @@ public nonisolated struct GitHubFailure: Equatable, Sendable {
         guard let last = output.last, last.hasPrefix(errorPrefix) else { return nil }
         let message = String(last.dropFirst(errorPrefix.count))
         guard let state = state(in: message), var kind = kinds[state] else { return nil }
-        if kind == .notFound, message.contains(installHint) { kind = .notFoundWithoutGitHubCLI }
+        if kind == .notFound {
+            if message.contains(installHint) {
+                kind = .notFoundWithoutGitHubCLI
+            } else if message.contains(upgradeHint) {
+                kind = .gitHubCLITooOld
+            }
+        }
         return GitHubFailure(kind: kind, state: state, message: message, repository: repository)
     }
 
@@ -143,6 +160,7 @@ public nonisolated struct GitHubFailure: Equatable, Sendable {
         switch kind {
         case .notSignedIn: "GitHub CLI is not signed in"
         case .noGitHubCLI: "Metabrowser did not find GitHub CLI"
+        case .gitHubCLITooOld: "GitHub CLI needs an update"
         case .notFound: "Not found, or this account cannot read it"
         case .notFoundWithoutGitHubCLI: "Not found, or private, and Metabrowser did not find GitHub CLI"
         case .network: "The connection to GitHub failed"
@@ -158,6 +176,8 @@ public nonisolated struct GitHubFailure: Equatable, Sendable {
             "Metabrowser clones and reads repositories with your GitHub CLI (gh) sign-in. Sign in in Terminal."
         case .noGitHubCLI:
             "Without GitHub CLI (gh), Metabrowser reads only public repositories. Install it from https://cli.github.com and sign in, then click CLI Setup… below and choose Refresh so Metabrowser finds it, and Retry."
+        case .gitHubCLITooOld:
+            "Metabrowser needs a newer GitHub CLI (gh) to read pull requests and private repositories. Upgrade gh with Homebrew or from https://cli.github.com, then click CLI Setup… or Check Setup… below to verify, and Retry."
         case .notFound:
             "GitHub answers the same way for a repository that does not exist and for a private one it will not show: GitHub CLI is not signed in, its account cannot read the repository, or its sign-in lacks the repo scope."
         case .notFoundWithoutGitHubCLI:
@@ -189,6 +209,12 @@ public nonisolated struct GitHubFailure: Equatable, Sendable {
             return [signIn]
         case .noGitHubCLI, .notFoundWithoutGitHubCLI:
             return [Step(purpose: "Once GitHub CLI is installed, sign in to GitHub:", command: signIn.command)]
+        case .gitHubCLITooOld:
+            return [
+                Step(
+                    purpose: "Upgrade GitHub CLI with Homebrew (or download from https://cli.github.com):",
+                    command: SetupGuide.ghUpgradeCommand),
+            ]
         case .notFound:
             return [
                 Step(

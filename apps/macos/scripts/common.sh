@@ -468,9 +468,10 @@ stop_listed() {
   [[ -z "$($list)" ]] || check_fail "$what still running after SIGKILL: $($list | tr '\n' ' ')"
 }
 
-# Stops a setup check where the app would find a metab, or, for "$1" no-metab, a uv, in
-# one of the directories "$2" lists, one per line. Each line is one directory, however
-# it is spelled: spaces and glob characters are part of its name.
+# Stops a setup check where the app would find a metab, a uv (for no-metab), or a gh (for
+# no-gh, old-gh, and logged-out-gh) in one of the directories "$2" lists, one per line.
+# Each line is one directory, however it is spelled: spaces and glob characters are part
+# of its name.
 refuse_ambient() {
   local scenario="$1" dir
   while IFS= read -r dir; do
@@ -478,6 +479,9 @@ refuse_ambient() {
     [[ ! -e "$dir/metab" ]] || die "$dir/metab would be found before the scratch HOME's; these checks need a Mac without it"
     if [[ "$scenario" == no-metab && -e "$dir/uv" ]]; then
       die "$dir/uv would be found, so no-metab could not start without uv; run it on a Mac without uv outside ~/.local/bin, or run old-metab"
+    fi
+    if [[ "$scenario" == no-gh || "$scenario" == old-gh || "$scenario" == logged-out-gh ]] && [[ -e "$dir/gh" ]]; then
+      die "$dir/gh would be found before the scratch HOME's; $scenario needs a Mac without gh outside ~/.local/bin"
     fi
   done <<<"$2"
 }
