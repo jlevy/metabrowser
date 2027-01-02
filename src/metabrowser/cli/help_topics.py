@@ -43,7 +43,6 @@ TOPICS = (
         "Read changes and publish a review guide",
     ),
     Topic("pull-requests", "reference-plugin-github.md", "Pull-request and stack comparisons"),
-    Topic("interface", "guide-ui-walkthrough.md", "Walk through Files, Commits, and Pulls"),
     Topic(
         "guided-review",
         "spec-guided-pull-requests.md",

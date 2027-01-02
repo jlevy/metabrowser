@@ -198,10 +198,11 @@ def test_only_public_screenshots_can_be_published(
 
     private = images / "screenshot-draft.jpg"
     private.write_bytes(b"draft")
-    (images / "screenshot-files.jpg").symlink_to(private)
+    (images / "screenshot-commits.jpg").unlink()
+    (images / "screenshot-commits.jpg").symlink_to(private)
     for target in (
         "../images/screenshot-draft.jpg",
-        "../images/screenshot-files.jpg",
+        "../images/screenshot-commits.jpg",
         "../../images/screenshot-commits.jpg",
         "https://example.org/image.jpg",
     ):
@@ -278,7 +279,6 @@ Inline `[Example](README.md)` stays untouched.
     (images / "screenshot-commits.jpg").write_bytes(b"public")
     private = images / "screenshot-draft.jpg"
     private.write_bytes(b"draft")
-    (images / "screenshot-files.jpg").symlink_to(private)
 
     rewritten_img = manuals.rewrite_markdown(
         "![Commits](../images/screenshot-commits.jpg)",
@@ -291,9 +291,11 @@ Inline `[Example](README.md)` stays untouched.
     )
     assert rewritten_img == "![Commits](../assets/commits-123.jpg)"
 
+    (images / "screenshot-commits.jpg").unlink()
+    (images / "screenshot-commits.jpg").symlink_to(private)
     for bad_target in (
         "../images/screenshot-draft.jpg",
-        "../images/screenshot-files.jpg",
+        "../images/screenshot-commits.jpg",
         "../images/bad_(1).jpg",
         "../../images/screenshot-commits.jpg",
         "https://example.org/image.jpg",
