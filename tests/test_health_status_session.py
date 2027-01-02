@@ -566,7 +566,9 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOnline"]["badgeSizers"] == [
         "Online",
         "Degraded",
+        "GitHub slow",
         "Offline",
+        "GitHub offline",
         "No server",
         "Reconnecting",
     ]
@@ -820,6 +822,109 @@ def test_full_logs_overlay_tracks_lazy_tab_click_and_keyboard_navigation(
     assert step["selectedAfterKeys"] == ["By kind"]
     assert step["popoverCategoriesInitial"] == ["api", "git_sync"]
     assert step["popoverCategoriesAfterOverlaySync"] == ["api", "git_sync", "local"]
+
+
+def test_diagnostics_strip_distinguishes_local_vs_remote_runs_check_now_and_shows_recent_recovery(
+    steps: dict[str, dict[str, Any]],
+) -> None:
+    step = steps[
+        "diagnostics strip distinguishes local vs remote host failures, runs Check now, and shows subtle recent recovery"
+    ]
+    hosts = step["hostDescriptions"]
+    assert hosts["localServerDown"]["label"] == "No server"
+    assert "local Metabrowser server" in hosts["localServerDown"]["summary"]
+    assert hosts["githubOffline"]["label"] == "GitHub offline"
+    assert "api.github.com" in hosts["githubOffline"]["summary"]
+    assert "connection timed out" in hosts["githubOffline"]["summary"]
+    assert hosts["githubSlowDegraded"]["label"] == "GitHub slow"
+    assert "api.github.com" in hosts["githubSlowDegraded"]["summary"]
+    assert "TLS handshake timeout" in hosts["githubSlowDegraded"]["summary"]
+    assert hosts["nonGithubOffline"]["label"] == "Offline"
+    assert "gitlab.example.com" in hosts["nonGithubOffline"]["summary"]
+    assert "DNS lookup failed" in hosts["nonGithubOffline"]["summary"]
+
+    helpers = step["helperChecks"]
+    assert helpers == {
+        "causeTls": "TLS handshake failed",
+        "causeTimeout": "connection timed out",
+        "probeReachable": "Probe: reachable in 18 ms",
+        "probeUnreachable": "Probe: unreachable (connection timed out)",
+        "countdownFuture": "Next check in 8s",
+        "countdownDue": "Check due now",
+        "staleRecoveryIsNull": True,
+        "manualRecoveryIsNull": True,
+        "userCheckRecoveryFallsBackToOutageDetail": (
+            "Recovered 2m ago after 20s degraded (api.github.com · TLS handshake timeout)"
+        ),
+        "staleEpisodeDetailNotLeaked": None,
+    }
+
+    assert step["healthyClean"] == {
+        "hidden": True,
+        "childCount": 0,
+        "hasCheckBtn": False,
+        "intervalCount": 0,
+    }
+
+    degraded = step["degradedState"]
+    assert degraded["hidden"] is False
+    assert degraded["mode"] == "active"
+    assert degraded["badgeLabel"] == "GitHub slow"
+    assert "api.github.com:" in degraded["hostLine"]
+    assert "TLS handshake timeout" in degraded["hostLine"]
+    assert degraded["probeLine"] == "Probe: reachable in 18 ms"
+    assert degraded["countdownBeforeTick"] == "Next check in 8s"
+    assert degraded["intervalActive"] is True
+    assert step["countdownAfterTick"] == "Next check in 5s"
+    assert step["countdownReopen"] == {
+        "intervalCountWhileClosed": 0,
+        "countdownOnReopen": "Next check in 3s",
+        "intervalCountOnReopenFuture": 1,
+        "countdownWhenAlreadyDue": "Check due now",
+        "intervalCountWhenAlreadyDue": 0,
+    }
+
+    assert step["checkNowInFlight"] == {
+        "sameButtonNode": True,
+        "focusPreserved": True,
+        "disabled": True,
+        "ariaBusy": "true",
+        "refreshingClass": True,
+        "text": "Check now",
+        "postedCount": 1,
+        "postedBody": {"hint": "online", "reason": "user_check"},
+    }
+
+    recovered = step["recoveredState"]
+    assert recovered["hidden"] is False
+    assert recovered["mode"] == "recovered"
+    assert recovered["badgeLabel"] == "Online"
+    assert recovered["hasCheckBtn"] is False
+    assert (
+        recovered["summaryText"]
+        == "Recovered 2m ago after 14s degraded (api.github.com · TLS handshake timeout)"
+    )
+    assert recovered["transitionCount"] == 2
+    assert recovered["intervalCountAfterRecovery"] == 0
+
+    assert step["disconnectedState"] == {
+        "badgeLabel": "No server",
+        "hostRowCount": 0,
+        "hasCheckBtn": True,
+        "intervalCount": 0,
+    }
+
+    errors_tab = step["errorsTabCheck"]
+    assert errors_tab["headings"][0] == "Connectivity and probes · 4"
+    assert errors_tab["headings"][1] == "Failures by cause · 1"
+    assert [item["tone"] for item in errors_tab["connItems"]] == ["ok", "ok", "failed", "failed"]
+    assert "online (recovered)" in errors_tab["connItems"][0]["text"]
+    assert "probe reachable in 18 ms" in errors_tab["connItems"][0]["text"]
+    assert "Probe api.github.com:443 · reachable in 18 ms" in errors_tab["connItems"][1]["text"]
+    assert "TLS handshake timeout" in errors_tab["connItems"][2]["text"]
+    assert "unreachable (connect timeout)" in errors_tab["connItems"][3]["text"]
+    assert "other sites reachable" in errors_tab["connItems"][3]["text"]
+    assert errors_tab["notFailuresLine"] == "Not failures: 2 expected ref checks."
 
 
 def test_stack_page_honors_manual_offline_in_header_and_health_provider() -> None:
