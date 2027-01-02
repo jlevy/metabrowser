@@ -371,6 +371,7 @@ export function mountSession(container, ctx, mb, withHeader) {
         total: progress.total,
         unit: "session",
         verb: "checked",
+        showUnit: true,
       });
       if (catalogCount.parentNode !== notice) {
         notice.replaceChildren(catalogCount);

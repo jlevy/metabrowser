@@ -418,3 +418,302 @@ def test_ledger_write_failure_breaks_without_spinning(
     finally:
         catalog.reset()
         usage_history.reset()
+
+
+def test_ledger_query_handles_thousands_of_facts_and_surfaces_query_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Multi-thousand-row WAL usage_facts queries must never trip DEFAULT_READ_OPCODES
+    (100k) and silently return 0 responses, and an actual read failure must surface
+    history_state='error' rather than reporting zero tokens."""
+
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "cache"))
+    root = (tmp_path / "many").resolve()
+    ag_home = root / ".gemini" / "antigravity"
+    (ag_home / "conversations").mkdir(parents=True)
+    logs = ag_home / "brain" / "11111111-1111-4111-8111-bbbbbbbbbbb1" / ".system_generated" / "logs"
+    logs.mkdir(parents=True)
+    transcript = logs / "transcript_full.jsonl"
+    # 3,500 rows cleanly exceeds local_sqlite.DEFAULT_READ_OPCODES (100k) under the old query.
+    n_rows = 3500
+    lines = [
+        json.dumps(
+            {
+                "step_index": i + 1,
+                "type": "PLANNER_RESPONSE",
+                "source": "MODEL",
+                "status": "DONE",
+                "created_at": syn.iso(syn.T0 + 10 + i),
+                "model": "gemini-2.5-pro",
+                "input_tokens": 10,
+                "output_tokens": 2,
+            }
+        )
+        for i in range(n_rows)
+    ]
+    transcript.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    os.utime(transcript, (syn.T0 + 10 + n_rows, syn.T0 + 10 + n_rows))
+
+    catalog.reset()
+    usage_history.reset()
+    server._set_root_dir(root)
+    try:
+        client = TestClient(server.app)
+        resp = client.get(f"/api/plugin/agents/usage?range=24h&sync=1&now={syn.NOW}")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["coverage"]["history_state"] == "ready"
+        assert body["totals"]["responses"] == n_rows
+        assert body["totals"]["input"] == n_rows * 10
+        assert body["totals"]["output"] == n_rows * 2
+
+        # When the WAL read itself hits SQLITE_INTERRUPT (low read_opcodes) or another
+        # sqlite3.Error, query_usage_facts_for_sources reports query_failed=1 and the route
+        # surfaces history_state='error', never silently 'ready' with 0 responses.
+        from metabrowser.builtin_plugins.agents import ledger as ledger_mod
+
+        # Validate PluginSqliteStore.read(read_opcodes=...) bounds directly.
+        from metabrowser.builtin_plugins.agents.model import Home
+        from metabrowser.plugin_sqlite import MAX_PLUGIN_SQLITE_READ_OPCODES
+
+        opened = ledger_mod.AgentLedger.open("antigravity", ag_home)
+        assert opened is not None
+        try:
+            for bad in (0, -5, True, MAX_PLUGIN_SQLITE_READ_OPCODES + 1):
+                with pytest.raises(ValueError):
+                    opened._store.read(
+                        lambda conn: conn.execute("SELECT 1").fetchone(), read_opcodes=bad
+                    )  # pyright: ignore[reportPrivateUsage]
+            # Real SQLITE_INTERRUPT via artificially tiny opcode budget.
+            monkeypatch.setattr(ledger_mod, "BULK_READ_OPCODES", 5)
+            rel_home = transcript.relative_to(ag_home).as_posix()
+            rows, stats = opened.query_usage_facts_for_sources(
+                [rel_home], since=syn.T0, until=syn.NOW
+            )
+            assert rows == []
+            assert stats["query_failed"] == 1
+        finally:
+            opened.close()
+
+        usage_history.reset()
+        err_resp = client.get(f"/api/plugin/agents/usage?range=24h&sync=1&now={syn.NOW}")
+        assert err_resp.status_code == 200
+        assert err_resp.json()["coverage"]["history_state"] == "error"
+
+        # Verify warm-checkpoint fast path still produces exact totals when BULK_READ_OPCODES
+        # is restored (all_source_checkpoints fast-skip).
+        monkeypatch.setattr(ledger_mod, "BULK_READ_OPCODES", MAX_PLUGIN_SQLITE_READ_OPCODES)
+        usage_history.reset()
+        warm_resp = client.get(f"/api/plugin/agents/usage?range=24h&sync=1&now={syn.NOW}")
+        assert warm_resp.status_code == 200
+        warm_body = warm_resp.json()
+        assert warm_body["coverage"]["history_state"] == "ready"
+        assert warm_body["totals"]["responses"] == n_rows
+        assert Home("antigravity", ag_home).agent == "antigravity"
+    finally:
+        catalog.reset()
+        usage_history.reset()
+
+
+def test_ledger_trailing_partial_line_larger_than_slice_does_not_corrupt_offset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A valid JSONL line larger than DEFAULT_INGEST_SLICE_BYTES (512 KiB) flushed without
+    its final newline must leave byte_offset unchanged so completing the line on the next
+    write captures the fact with zero data loss."""
+
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "cache"))
+    root = (tmp_path / "bigpartial").resolve()
+    ag_home = root / ".gemini" / "antigravity"
+    logs = ag_home / "brain" / "11111111-1111-4111-8111-ddddddddddd1" / ".system_generated" / "logs"
+    logs.mkdir(parents=True)
+    transcript = logs / "transcript_full.jsonl"
+
+    from metabrowser.builtin_plugins.agents import antigravity as ag_mod
+    from metabrowser.builtin_plugins.agents.ledger import DEFAULT_INGEST_SLICE_BYTES, AgentLedger
+
+    # Build one valid record exceeding 512 KiB (600 KiB payload) and write it without '\n'.
+    pad = "x" * (DEFAULT_INGEST_SLICE_BYTES + 90_000)
+    full_line = json.dumps(
+        {
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "source": "MODEL",
+            "status": "DONE",
+            "created_at": syn.iso(syn.NOW - 5),
+            "model": "gemini-2.5-pro",
+            "content": pad,
+            "input_tokens": 321,
+            "output_tokens": 45,
+        }
+    ).encode("utf-8")
+    assert len(full_line) > DEFAULT_INGEST_SLICE_BYTES
+    transcript.write_bytes(full_line)
+
+    ledger = AgentLedger.open("antigravity", ag_home)
+    assert ledger is not None
+    try:
+        res1 = ledger.ingest_jsonl_append(transcript, ag_mod.extract_usage_line)
+        assert not res1.failed
+        assert not res1.more
+        assert res1.new_offset == 0
+        assert res1.facts_written == 0
+
+        # Complete the line with '\n' on the second write -> full fact ingested cleanly!
+        with transcript.open("ab") as fh:
+            fh.write(b"\n")
+        res2 = ledger.ingest_jsonl_append(transcript, ag_mod.extract_usage_line)
+        assert not res2.failed
+        assert res2.facts_written == 1
+        assert res2.new_offset == len(full_line) + 1
+        rel = transcript.relative_to(ag_home).as_posix()
+        rows, stats = ledger.query_usage_facts_for_sources([rel])
+        assert stats["invalid"] == 0
+        assert len(rows) == 1
+        assert rows[0][0].input_tokens == 321
+        assert rows[0][0].output_tokens == 45
+    finally:
+        ledger.close()
+
+
+def test_incremental_live_tail_appends_and_resets_on_truncation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """usage_sources._jsonl_tail incrementally parses appended bytes via the verified
+    256-byte tail anchor, completes trailing partial lines, resets on same-size/shorter
+    rewrites, sets cut=True on cap eviction, and backfills Codex turn_context models."""
+
+    root = (tmp_path / "inc").resolve()
+    ag_home = root / ".gemini" / "antigravity"
+    (ag_home / "conversations").mkdir(parents=True)
+    logs = ag_home / "brain" / "11111111-1111-4111-8111-ccccccccccc1" / ".system_generated" / "logs"
+    logs.mkdir(parents=True)
+    transcript = logs / "transcript_full.jsonl"
+    rec1 = json.dumps(
+        {
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "created_at": syn.iso(syn.NOW - 30),
+            "model": "gemini-2.5-pro",
+            "input_tokens": 100,
+            "output_tokens": 20,
+        }
+    )
+    rec2 = json.dumps(
+        {
+            "step_index": 2,
+            "type": "PLANNER_RESPONSE",
+            "created_at": syn.iso(syn.NOW - 20),
+            "model": "gemini-2.5-pro",
+            "input_tokens": 200,
+            "output_tokens": 40,
+        }
+    )
+    rec3_full = json.dumps(
+        {
+            "step_index": 3,
+            "type": "PLANNER_RESPONSE",
+            "created_at": syn.iso(syn.NOW - 15),
+            "model": "gemini-2.5-pro",
+            "input_tokens": 300,
+            "output_tokens": 60,
+        }
+    )
+    rec_rewritten = json.dumps(
+        {
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "created_at": syn.iso(syn.NOW - 10),
+            "model": "gemini-2.5-pro",
+            "input_tokens": 50,
+            "output_tokens": 10,
+        }
+    )
+    transcript.write_text(rec1 + "\n", encoding="utf-8")
+
+    server._set_root_dir(root)
+    usage_sources._reset()
+    from metabrowser.builtin_plugins.agents.model import Home
+
+    home = Home("antigravity", ag_home)
+    rel = transcript.relative_to(root).as_posix()
+
+    t1 = usage_sources._jsonl_tail(home, rel, None)
+    assert len(t1.facts) == 1
+    assert t1.facts[0].response.input == 100
+
+    # Append a second line plus the first half of a third line (no '\n' yet).
+    split_at = len(rec3_full) // 2
+    with transcript.open("ab") as fh:
+        fh.write((rec2 + "\n" + rec3_full[:split_at]).encode("utf-8"))
+    t2 = usage_sources._jsonl_tail(home, rel, None)
+    assert [f.response.input for f in t2.facts] == [100, 200]
+
+    # Finish writing the third line + '\n' -> incremental read captures record 3 cleanly!
+    with transcript.open("ab") as fh:
+        fh.write((rec3_full[split_at:] + "\n").encode("utf-8"))
+    t2b = usage_sources._jsonl_tail(home, rel, None)
+    assert [f.response.input for f in t2b.facts] == [100, 200, 300]
+
+    # Same-or-larger rewrite changing anchor bytes -> anchor mismatch forces full rescan!
+    replacement = (rec_rewritten + "\n") * 4
+    assert len(replacement) >= transcript.stat().st_size
+    transcript.write_text(replacement, encoding="utf-8")
+    t3 = usage_sources._jsonl_tail(home, rel, None)
+    assert [f.response.input for f in t3.facts] == [50, 50, 50, 50]
+
+    # Truncate/rewrite with shorter content -> resets cleanly.
+    transcript.write_text(rec_rewritten + "\n", encoding="utf-8")
+    t4 = usage_sources._jsonl_tail(home, rel, None)
+    assert [f.response.input for f in t4.facts] == [50]
+
+    # Eviction beyond MAX_LIVE_TAIL_FACTS must flip cut=True.
+    monkeypatch.setattr(usage_sources, "MAX_LIVE_TAIL_FACTS", 2)
+    with transcript.open("ab") as fh:
+        fh.write((rec2 + "\n" + rec3_full + "\n").encode("utf-8"))
+    t5 = usage_sources._jsonl_tail(home, rel, None)
+    assert len(t5.facts) == 2
+    assert t5.cut is True
+
+    # Codex incremental append backfills earlier model=None facts when turn_context arrives.
+    codex_home = root / ".codex"
+    codex_dir = codex_home / "sessions" / "2026" / "12" / "31"
+    codex_dir.mkdir(parents=True)
+    rollout = codex_dir / "rollout-2026-12-31T10-00-00-11111111-1111-4111-8111-eeeeeeeeeee1.jsonl"
+    rollout.write_text(
+        json.dumps(
+            {
+                "type": "token_usage_record",
+                "timestamp": syn.iso(syn.NOW - 12),
+                "payload": {
+                    "response_id": "resp-late-model",
+                    "thread_id": "t-late",
+                    "turn_id": "turn-late",
+                    "usage": {"input_tokens": 90, "output_tokens": 15},
+                },
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    codex_rel = rollout.relative_to(root).as_posix()
+    c_home = Home("codex", codex_home)
+    ct1 = usage_sources._jsonl_tail(c_home, codex_rel, None)
+    assert len(ct1.facts) == 1
+    assert ct1.facts[0].response.model is None
+    with rollout.open("ab") as fh:
+        fh.write(
+            (
+                json.dumps(
+                    {
+                        "type": "turn_context",
+                        "timestamp": syn.iso(syn.NOW - 10),
+                        "payload": {"turn_id": "turn-late", "model": "gpt-5"},
+                    }
+                )
+                + "\n"
+            ).encode("utf-8")
+        )
+    ct2 = usage_sources._jsonl_tail(c_home, codex_rel, None)
+    assert len(ct2.facts) == 1
+    assert ct2.facts[0].response.model == "gpt-5"

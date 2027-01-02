@@ -14,7 +14,8 @@ and guarded by a monotonic worker epoch) runs two priority-tiered lanes:
   bytes (:meth:`.ledger.AgentLedger.ingest_jsonl_append` for JSONL providers, or adaptive
   single-document replacement for Gemini CLI chats) and triggering catalog refreshes only
   when observed files actually grow on disk.
-- **Cold lane** (interleaved after hot work, yielding the GIL via ``time.sleep(0)``):
+- **Cold lane** (interleaved after hot work, yielding the GIL via
+  :func:`.catalog.cooperative_pause`):
   incrementally backfills unindexed historical transcript slices into the WAL ledger
   within :data:`COLD_FILES_PER_TICK` and :data:`COLD_SLICE_BYTES`, skipping unchanged
   unparseable or trailing-partial files so backfill never livelocks and interactive routes
@@ -668,7 +669,7 @@ class SessionMonitor:
                 processed += 1
                 total_facts += facts
                 # Cooperatively yield the GIL so interactive HTTP routes stay snappy.
-                time.sleep(0)
+                catalogs.cooperative_pause(skip=catalogs.SYNC_SLOT.locked())
         return processed, total_facts
 
 

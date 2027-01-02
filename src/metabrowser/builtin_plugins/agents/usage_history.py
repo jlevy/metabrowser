@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+import stat
 import threading
 import time
 from collections import Counter, deque
@@ -56,6 +57,13 @@ _LOG = logging.getLogger(__name__)
 REFRESH_SECONDS: Final = 30
 # Checkpoint at each file so choosing this range again can resume after its last viewer leaves.
 IDLE_SECONDS: Final = 90
+# Incremental chart publish cadence during long cold historical scans. Adaptive cooldown
+# (`max(PUBLISH_INTERVAL_SECONDS, last_publish_cost * 4)`) caps publish CPU to ~20% of wall
+# time so large 100k+ row rollups never enter an O(N^2) per-file republish loop.
+PUBLISH_INTERVAL_SECONDS: Final = 1.0
+# How many already-fresh warm files (whose lstat matches the WAL ledger checkpoint) are
+# validated in one cooperative scheduler turn without per-file SQLite opens or sleeps.
+WARM_SKIP_BATCH: Final = 64
 # Ranges eligible for optional background urollup pricing enrichment when requested.
 PRICING_RANGES: Final[frozenset[str]] = frozenset({"7d", "30d", "90d", "all"})
 
@@ -103,6 +111,7 @@ class Job:
     seen: set[str] = field(default_factory=set)
     touched: float = field(default_factory=time.monotonic)
     completed: float | None = None
+    sync_waiters: int = 0
     finished: threading.Event = field(default_factory=threading.Event)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -252,9 +261,11 @@ def _add_discovered(
 
 
 def _ingest_source_into_ledger(
-    ledger: AgentLedger, source: _Source, stop: threading.Event
-) -> Counter[str]:
-    """Ingest one authorized source into *ledger* using append or single-pass archive reads."""
+    ledger: AgentLedger,
+    source: _Source,
+    is_abandoned: Callable[[], bool],
+) -> Generator[None, None, Counter[str]]:
+    """Ingest one authorized source into *ledger*, yielding between 512 KiB append slices."""
 
     counters: Counter[str] = Counter()
     provider = PROVIDERS[source.home.agent]
@@ -314,7 +325,7 @@ def _ingest_source_into_ledger(
         return counters
 
     while True:
-        if stop.is_set():
+        if is_abandoned():
             raise _Interrupted
         res = ledger.ingest_jsonl_append(source.path, extract)
         if res.disk_full:
@@ -325,6 +336,9 @@ def _ingest_source_into_ledger(
             return counters
         if not res.more:
             break
+        # Yield after every 512 KiB slice so one huge multi-megabyte transcript never
+        # monopolizes the scheduler or starves foreground HTTP routes on the GIL.
+        yield
     counters["sampled_files"] = 1
     return counters
 
@@ -439,6 +453,8 @@ def _reduce_from_selections(
                 rows, stats = ledger.query_usage_facts_for_sources(
                     sel.rel_paths, since=start, until=now
                 )
+                if stats.get("query_failed"):
+                    raise RuntimeError("WAL ledger usage query failed")
                 for fact, revision, rel_path in rows:
                     scope_key = observation_scope_key(home, home.path / rel_path)
                     observations.append(
@@ -496,10 +512,14 @@ def _scan(job: Job) -> Generator[None]:
     initial: list[Snapshot] = []
     ledgers: dict[Home, AgentLedger | None] = {}
     selections: dict[Home, _HomeSelection] = {}
+    checkpoints: dict[Home, dict[str, tuple[int, int, int, int, int]]] = {}
     for snap in job.snapshots:
         home_cat = catalog.catalog_for(snap.home, generation)
-        ledgers[snap.home] = home_cat.open_ledger()
+        ledger = home_cat.open_ledger()
+        ledgers[snap.home] = ledger
         selections[snap.home] = _HomeSelection(snap.home)
+        if ledger is not None:
+            checkpoints[snap.home] = ledger.all_source_checkpoints()
         if snap.fast_at is None and snap.home.agent != "codex":
             waiting[snap.home] = home_cat
         else:
@@ -512,10 +532,17 @@ def _scan(job: Job) -> Generator[None]:
     job.snapshots = ()
     sources = deque(_candidates(job, initial))
     initial.clear()
-    base_counts = Counter(job.counts)
     in_memory_extra: Counter[str] = Counter()
+    last_publish = 0.0
+    last_publish_cost = 0.0
+    published_processed = -1
+
+    def _is_abandoned() -> bool:
+        return job.stop.is_set() or (time.monotonic() - job.touched > IDLE_SECONDS)
 
     def _publish() -> None:
+        nonlocal last_publish, last_publish_cost, published_processed
+        t0 = time.monotonic()
         reduced, ledger_stats = _reduce_from_selections(selections, ledgers, job.period, job.now)
         with job.lock:
             job.result = reduced
@@ -529,13 +556,19 @@ def _scan(job: Job) -> Generator[None]:
             job.counts["large_archives"] = (
                 ledger_stats["large_archives"] + in_memory_extra["large_archives"]
             )
+            published_processed = job.processed
+        finished_at = time.monotonic()
+        last_publish = finished_at
+        last_publish_cost = max(0.0, finished_at - t0)
 
+    warm_streak = 0
     while sources or waiting:
-        if job.stop.is_set() or time.monotonic() - job.touched > IDLE_SECONDS:
+        if _is_abandoned():
             raise _Interrupted
         if waiting:
             _add_discovered(job, waiting, sources)
         if not sources:
+            warm_streak = 0
             yield
             continue
         source = sources.popleft()
@@ -543,11 +576,27 @@ def _scan(job: Job) -> Generator[None]:
         ledger = ledgers.get(source.home)
         sel = selections[source.home]
         counters: Counter[str] = Counter()
+        fast_warm_hit = False
         try:
             if ledger is not None:
-                counters = _ingest_source_into_ledger(ledger, source, job.stop)
-                if counters["sampled_files"]:
-                    sel.rel_paths.append(source.home_rel)
+                cp = checkpoints.get(source.home, {}).get(source.home_rel)
+                if cp is not None:
+                    try:
+                        st = os.lstat(source.path)
+                    except OSError:
+                        st = None
+                    if (
+                        st is not None
+                        and stat.S_ISREG(st.st_mode)
+                        and (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_size) == cp
+                    ):
+                        fast_warm_hit = True
+                        counters["sampled_files"] = 1
+                        sel.rel_paths.append(source.home_rel)
+                if not fast_warm_hit:
+                    counters = yield from _ingest_source_into_ledger(ledger, source, _is_abandoned)
+                    if counters["sampled_files"]:
+                        sel.rel_paths.append(source.home_rel)
             else:
                 counters = _read_source_in_memory(source, sel, job.stop)
                 in_memory_extra["invalid_records"] += counters["invalid_records"]
@@ -568,14 +617,27 @@ def _scan(job: Job) -> Generator[None]:
             job.counts["index_full"] += counters["index_full"]
             if counters["sampled_files"] and len(job.seen) < source_limit:
                 job.seen.add(source.served_rel)
+            sync_waiting = job.sync_waiters > 0
 
-        publish = i & (i - 1) == 0 or i == job.total
-        if publish:
-            _publish()
+        if fast_warm_hit:
+            warm_streak += 1
+            if warm_streak < WARM_SKIP_BATCH and sources:
+                continue
+            warm_streak = 0
+        else:
+            warm_streak = 0
+
+        # Skip intermediate publishes for sync=1 callers (nobody reads partial snapshots) and
+        # enforce an adaptive cooldown so large 100k+ row rollups stay bounded in CPU share.
+        if not sync_waiting and sources:
+            now_mono = time.monotonic()
+            cooldown = max(PUBLISH_INTERVAL_SECONDS, last_publish_cost * 4.0)
+            if i == 1 or (now_mono - last_publish) >= cooldown:
+                _publish()
         yield
 
-    # Always publish final state (including empty ranges or waiting-only transitions).
-    if job.total == 0 or base_counts != job.counts:
+    # Publish the exact final state once if not already published at job.processed.
+    if published_processed != job.processed:
         _publish()
     if job.include_pricing and job.period in PRICING_RANGES and not job.stop.is_set():
         pricing = _compute_optional_pricing(job)
@@ -606,6 +668,8 @@ class Scheduler:
         running: set[tuple[Home, str]],
         allowed: Allowed,
         counts: Counter[str],
+        *,
+        sync: bool = False,
     ) -> Job:
         with self.lock:
             key = (folder, period, include_pricing, now if fixed else None)
@@ -613,6 +677,9 @@ class Scheduler:
             if job and (
                 job.completed is None or time.monotonic() - job.completed < REFRESH_SECONDS
             ):
+                if sync:
+                    with job.lock:
+                        job.sync_waiters += 1
                 return job
             if job and job.completed is None:
                 job.stop.set()
@@ -625,6 +692,7 @@ class Scheduler:
                 running=running,
                 allowed=allowed,
                 counts=counts,
+                sync_waiters=1 if sync else 0,
             )
             self.jobs[key] = job
             for old, entry in list(self.jobs.items()):
@@ -677,6 +745,14 @@ class Scheduler:
                 else:
                     with self.lock:
                         self.queue.append((job, scan))
+                        queued_jobs = [j for j, _ in self.queue]
+                    sync_waiting = False
+                    for qj in queued_jobs:
+                        with qj.lock:
+                            if qj.sync_waiters > 0:
+                                sync_waiting = True
+                                break
+                    catalog.cooperative_pause(skip=sync_waiting)
         finally:
             with self.lock:
                 self.started = False
@@ -712,11 +788,25 @@ def query(
         if root not in _schedulers or _schedulers[root].stop.is_set():
             _schedulers[root] = Scheduler(root)
         scheduler = _schedulers[root]
+    sync = wait > 0
     job = scheduler.request(
-        folder, period, now, fixed, include_pricing, snapshots, running, allowed, counts
+        folder,
+        period,
+        now,
+        fixed,
+        include_pricing,
+        snapshots,
+        running,
+        allowed,
+        counts,
+        sync=sync,
     )
-    if wait > 0:
-        job.finished.wait(wait)
+    if sync:
+        try:
+            job.finished.wait(wait)
+        finally:
+            with job.lock:
+                job.sync_waiters = max(0, job.sync_waiters - 1)
     return job.wire()
 
 
