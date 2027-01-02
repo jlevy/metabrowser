@@ -5,8 +5,8 @@ base:
     - linear
     - Feature
   priority: 1
-  slot: in_progress
-  status: in_progress
+  slot: done
+  status: closed
   title: Plugin sources, process isolation, and out-of-process plugin environments
 bead_id: is-01m78ftefp9ks9100ebsm7sm29
 external_id: 2c899caa-16c3-454c-acd8-d66b8a42baf7
@@ -14,7 +14,7 @@ external_key: OS-613
 external_url: https://linear.app/finterm-ai/issue/OS-613/plugin-sources-process-isolation-and-out-of-process-plugin
 refinement_slot: in_progress
 refinement_state_id: 3d68307f-c21e-4fa1-a9e4-6e9b4f5f6e69
-remote_updated_at: 2026-11-28T23:37:53.345Z
+remote_updated_at: 2027-01-02T04:35:47.710Z
 state: linked
-synced_at: 2026-11-28T23:37:53.556Z
+synced_at: 2027-01-02T04:35:47.952Z
 type: lk
