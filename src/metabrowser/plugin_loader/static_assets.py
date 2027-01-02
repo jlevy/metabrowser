@@ -275,6 +275,8 @@ def _make_data_hook_handler(
     if not matching:
         raise ValueError(f"plugin '{plugin.name}' has no data hook for route '{route}'")
     spec = matching[0]
+    if spec.sidekick is None:
+        raise ValueError(f"plugin '{plugin.name}' data hook '{route}' has no Python sidekick")
     sidekick = _resolve_sidekick(spec.sidekick)
 
     def _plugin_error_response(detail: str) -> JSONResponse:

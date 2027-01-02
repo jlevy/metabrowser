@@ -6466,6 +6466,7 @@ def _table_source_declarations() -> list[TableSourceDeclaration]:
                 directory_offer=spec.directory_offer,
             )
             for spec in plugin.manifest.table_source
+            if spec.adapter is not None
         )
     return out
 

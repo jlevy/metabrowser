@@ -421,7 +421,7 @@ def show_plugin(
     disabled_hooks = _disabled_data_hooks(plugin)
     for h in active_hooks:
         methods = ",".join(h.methods)
-        out.text(f"  - {safe(h.route)} [{methods}] -> {safe(h.sidekick)}")
+        out.text(f"  - {safe(h.route)} [{methods}] -> {safe(h.sidekick or '(remote)')}")
     if disabled_hooks:
         routes = ", ".join(safe(h.route) for h in disabled_hooks)
         out.text(f"  (disabled for operator-directory plugins: {routes})")
@@ -431,7 +431,7 @@ def show_plugin(
         out.text("")
         out.text(pal.title("table sources:"))
         for spec in plugin.manifest.table_source:
-            out.text(f"  - {safe(spec.kind)} -> {safe(spec.adapter)}")
+            out.text(f"  - {safe(spec.kind)} -> {safe(spec.adapter or '(wire)')}")
     out.text("")
     out.text(pal.title("assets in static_root:"))
     for asset in _plugin_assets(plugin):
@@ -519,6 +519,8 @@ def _table_source_problems(plugin: LoadedPlugin) -> list[str]:
         ]
     problems: list[str] = []
     for spec in plugin.manifest.table_source:
+        if not spec.adapter:
+            continue
         module_name, _, attr = spec.adapter.partition(":")
         try:
             module = importlib.import_module(module_name)
@@ -608,6 +610,8 @@ def doctor_plugins(
             )
             continue
         for hook in p.manifest.data_hook:
+            if not hook.sidekick:
+                continue
             module_name, _, attr = hook.sidekick.partition(":")
             try:
                 mod = importlib.import_module(module_name)

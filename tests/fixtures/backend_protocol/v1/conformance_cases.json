@@ -1,0 +1,56 @@
+{
+  "protocol": "mb-backend/v1",
+  "version": "1.0.0",
+  "description": "Language-neutral conformance fixture vectors for mb-backend/v1 backends.",
+  "required_checks": [
+    {
+      "id": "auth_missing_rejected_401",
+      "request": {"method": "GET", "path": "/_mb/health", "auth": "none"},
+      "expect": {"status": 401}
+    },
+    {
+      "id": "auth_wrong_token_rejected_401",
+      "request": {"method": "GET", "path": "/_mb/health", "auth": "wrong"},
+      "expect": {"status": 401}
+    },
+    {
+      "id": "health_handshake",
+      "request": {"method": "GET", "path": "/_mb/health", "auth": "valid"},
+      "expect": {
+        "status": 200,
+        "required_json_keys": ["protocol", "backend_id", "instance_id", "status", "plugins"]
+      }
+    },
+    {
+      "id": "manifest_envelope",
+      "request": {"method": "GET", "path": "/_mb/manifest", "auth": "valid"},
+      "expect": {
+        "status": 200,
+        "required_json_keys": ["protocol", "generation", "plugins"]
+      }
+    },
+    {
+      "id": "static_traversal_rejected",
+      "request": {"method": "GET", "path": "/_mb/static/<plugin>/..%2Fmanifest.toml", "auth": "valid"},
+      "expect": {"status_in": [400, 403, 404]}
+    }
+  ],
+  "optional_capabilities": {
+    "log_adapter": {
+      "endpoint": "POST /_mb/log-adapter/<plugin>/<adapter>/parse",
+      "request_keys": ["lines", "flush", "session_id", "seq", "close"],
+      "response_keys": ["events"],
+      "expired_session_status": 410
+    },
+    "table_source": {
+      "endpoints": [
+        "GET /_mb/table/<plugin>/<kind>/tables",
+        "GET /_mb/table/<plugin>/<kind>/schema",
+        "GET /_mb/table/<plugin>/<kind>/rows",
+        "GET /_mb/table/<plugin>/<kind>/record",
+        "GET /_mb/table/<plugin>/<kind>/card"
+      ],
+      "refusal_cases": ["stale_cursor", "invalid_query", "unknown_table"]
+    }
+  }
+}

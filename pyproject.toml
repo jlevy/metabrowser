@@ -149,6 +149,8 @@ exclude = [
     "/apps/",
     # The stand-alone site ships separately on Render.
     "/website/",
+    # Optional standalone helper packages (for example metabrowser-backend) publish independently.
+    "/packages/",
 ]
 
 [tool.hatch.build.targets.wheel]

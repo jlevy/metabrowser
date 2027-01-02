@@ -386,7 +386,7 @@ def merge_views(
 
 
 class DataHookSpec(BaseModel):
-    """One ``[[data_hook]]`` block — declares a Python sidekick handler."""
+    """One ``[[data_hook]]`` block — declares a Python sidekick or remote HTTP handler."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -394,11 +394,12 @@ class DataHookSpec(BaseModel):
         ...,
         description=("Route segment under /api/plugin/<plugin>/<route>. Must not contain slashes."),
     )
-    sidekick: str = Field(
-        ...,
+    sidekick: str | None = Field(
+        default=None,
         description=(
             "Python callable in ``module.path:callable`` form, e.g. "
-            "``my_plugin.sidekick:viz_model_handler``. Imported once at startup."
+            "``my_plugin.sidekick:viz_model_handler``. Required for in-process "
+            "built-in and entry-point plugins; forbidden for remote backend manifests."
         ),
     )
     methods: list[Literal["GET", "POST"]] = Field(
@@ -410,10 +411,9 @@ class DataHookSpec(BaseModel):
 class TableSourceSpec(BaseModel):
     """One ``[[table_source]]`` block — the adapter that serves a kind as tables.
 
-    The built-in ``table`` plugin owns the routes; this declares which Python adapter
-    answers them for files of one of this plugin's own kinds
-    (:mod:`metabrowser.table_source`). Like a data hook, it runs only from a built-in or
-    an installed distribution.
+    The built-in ``table`` plugin owns the routes; this declares either which Python
+    adapter answers them (for built-in or installed plugins) or ``wire = true`` (for a
+    remote ``mb-backend/v1`` backend answering ``/_mb/table/<plugin>/<kind>/*``).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -422,12 +422,16 @@ class TableSourceSpec(BaseModel):
         ...,
         description="A [[kind]].id this plugin declares, or a core-owned kind (folder, unknown-jsonl).",
     )
-    adapter: str = Field(
-        ...,
+    adapter: str | None = Field(
+        default=None,
         description=(
             "Python callable in ``module.path:callable`` form that takes a TableHandle and "
-            "returns a TableSource. Recorded as text and imported on first use."
+            "returns a TableSource. Required when ``wire`` is false; forbidden for remote backends."
         ),
+    )
+    wire: bool = Field(
+        default=False,
+        description="When true, route table queries over mb-backend/v1 instead of an in-process adapter.",
     )
     offer: str | None = Field(
         default=None,
@@ -574,12 +578,13 @@ class PluginManifest(BaseModel):
         default_factory=list, description="Table source adapters for this plugin's kinds."
     )
 
-    def validate_consistency(self) -> list[str]:
+    def validate_consistency(self, *, remote: bool = False) -> list[str]:
         """Return a list of human-readable validation problems.
 
         Empty list means the manifest is internally consistent.
         Cross-plugin checks (kind-id collisions across plugins) live in the
-        loader, not here.
+        loader, not here. When *remote* is true, all in-process Python callable
+        fields are forbidden and data hooks/table sources bind over ``mb-backend/v1``.
         """
         problems: list[str] = []
 
@@ -593,6 +598,16 @@ class PluginManifest(BaseModel):
                 f"{PLUGIN_SDK_VERSION!r}; update the plugin for the current SDK "
                 "and set sdk_version accordingly"
             )
+
+        if remote:
+            if self.plugin.register_module is not None:
+                problems.append(
+                    f"remote plugin '{self.plugin.name}' cannot declare [plugin].register"
+                )
+            if self.plugin.availability is not None:
+                problems.append(
+                    f"remote plugin '{self.plugin.name}' cannot declare [plugin].availability"
+                )
 
         # A plugin that requires itself is the shortest cycle; discovery refuses longer
         # ones, which need every manifest to see.
@@ -614,12 +629,37 @@ class PluginManifest(BaseModel):
         local_kinds = {kr.id for kr in self.kind}
         source_kinds: set[str] = set()
         for spec in self.table_source:
-            if spec.kind == "folder" and (spec.offer is None) == (spec.directory_offer is None):
-                problems.append("a folder table source requires exactly one offer")
-            elif spec.kind != "folder" and (
-                spec.offer is not None or spec.directory_offer is not None
-            ):
-                problems.append("only a folder table source can declare an offer")
+            if remote:
+                if not spec.wire:
+                    problems.append(f"remote table_source '{spec.kind}' must set wire = true")
+                if spec.adapter is not None:
+                    problems.append(
+                        f"remote table_source '{spec.kind}' cannot declare Python adapter"
+                    )
+                if spec.offer is not None or spec.directory_offer is not None:
+                    problems.append(
+                        f"remote table_source '{spec.kind}' cannot declare Python offer callables"
+                    )
+                if spec.kind == "folder":
+                    problems.append(
+                        "remote table_source cannot bind core 'folder' without declarative offers"
+                    )
+            else:
+                if spec.wire:
+                    problems.append(
+                        f"local table_source '{spec.kind}' cannot set wire = true; declare adapter"
+                    )
+                if spec.kind == "folder" and (spec.offer is None) == (spec.directory_offer is None):
+                    problems.append("a folder table source requires exactly one offer")
+                elif spec.kind != "folder" and (
+                    spec.offer is not None or spec.directory_offer is not None
+                ):
+                    problems.append("only a folder table source can declare an offer")
+                if spec.adapter is None or ":" not in spec.adapter:
+                    problems.append(
+                        f"table_source '{spec.kind}' has malformed adapter "
+                        f"'{spec.adapter}'; expected module.path:callable"
+                    )
             if spec.kind not in local_kinds and spec.kind not in _CORE_TABLE_SOURCE_KINDS:
                 problems.append(
                     f"table_source kind '{spec.kind}' is not a [[kind]] this plugin declares"
@@ -627,11 +667,6 @@ class PluginManifest(BaseModel):
             if spec.kind in source_kinds:
                 problems.append(f"table_source kind '{spec.kind}' is declared more than once")
             source_kinds.add(spec.kind)
-            if ":" not in spec.adapter:
-                problems.append(
-                    f"table_source '{spec.kind}' has malformed adapter "
-                    f"'{spec.adapter}'; expected module.path:callable"
-                )
         if self.table_source and TABLE_PLUGIN not in self.plugin.requires:
             problems.append(
                 f"plugin '{self.plugin.name}' declares a [[table_source]] but does not "
@@ -735,11 +770,15 @@ class PluginManifest(BaseModel):
         hook_route_counts: dict[str, int] = {}
         for dh in self.data_hook:
             hook_route_counts[dh.route] = hook_route_counts.get(dh.route, 0) + 1
-            if ":" not in dh.sidekick:
-                problems.append(
-                    f"data_hook '{dh.route}' has malformed sidekick "
-                    f"'{dh.sidekick}'; expected module.path:callable"
-                )
+            if remote:
+                if dh.sidekick is not None:
+                    problems.append(f"remote data_hook '{dh.route}' cannot declare Python sidekick")
+            else:
+                if dh.sidekick is None or ":" not in dh.sidekick:
+                    problems.append(
+                        f"data_hook '{dh.route}' has malformed sidekick "
+                        f"'{dh.sidekick}'; expected module.path:callable"
+                    )
             if "/" in dh.route:
                 problems.append(
                     f"data_hook route '{dh.route}' contains '/'; routes are single segments"
