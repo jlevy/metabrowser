@@ -284,6 +284,18 @@ body.mb-docs-body .kpress-site-footer {
   display: block;
   width: 64px;
   height: 64px;
+  margin: 0 0 14px;
+}
+
+.mb-hero-wordmark {
+  font-family: var(--font-sans);
+  font-size: 1.5rem;
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.2em;
+  padding-left: 0.2em;
+  text-transform: uppercase;
+  line-height: 1;
+  color: var(--text);
   margin: 0 0 22px;
 }
 
@@ -299,7 +311,7 @@ body.mb-docs-body .kpress-site-footer {
   margin: 0 0 18px;
 }
 
-.mb-hero > h1 + p {
+.mb-hero > p {
   font-family: var(--font-sans);
   font-size: 1.125rem;
   line-height: 1.5;
@@ -307,6 +319,10 @@ body.mb-docs-body .kpress-site-footer {
   max-width: 56ch;
   text-wrap: balance;
   margin: 0;
+}
+
+.mb-hero > p + p {
+  margin-top: 10px;
 }
 
 .mb-start > h2,

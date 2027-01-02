@@ -2,10 +2,14 @@
 
 <h1 align="center">Metabrowser</h1>
 
+<p align="center"><strong>Effortlessly review thousands of PRs and millions of
+files.</strong></p>
+
 <p align="center"><a href="https://metabrowser.dev">metabrowser.dev</a></p>
 
-Metabrowser is a fast, local browser for files, structured data, Git history, and GitHub
-pull requests. It runs as a native macOS app or in any web browser.
+Metabrowser is a fast, local browser for GitHub pull requests, Git history, files, and
+structured data, with offline caching for massive repositories and agent workspaces.
+It runs as a native macOS app or in any web browser.
 
 It is *not* an editor or an agent interface.
 It works with any coding agent environment, sits alongside the tools you already use,
