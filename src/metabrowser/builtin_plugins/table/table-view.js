@@ -4072,7 +4072,8 @@ export function mountTable(container, ctx, host = {}) {
     }
     closeMenu(false);
     const menu = el("div", {
-      class: "menu table-menu table-sibling-menu",
+      class: "menu table-menu",
+      "data-menu": "sibling",
       role: "menu",
       "aria-label": "Tables in this file",
     });

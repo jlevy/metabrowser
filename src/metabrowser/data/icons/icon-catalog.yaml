@@ -2643,9 +2643,10 @@ icon_catalog:
     table: ui-chrome-and-actions
     source: Text
     loading_tier: eager
-    meaning: A chosen value in a filter chip’s menu
+    meaning: A chosen value in a filter chip’s or sibling table’s menu
     defined_in:
     - static/filter-controls.js
+    - builtin_plugins/table/table-view.js
     ink: '`--link`, in `.chip-menu-check`'
     size: The text’s, in a fixed column
     usages:

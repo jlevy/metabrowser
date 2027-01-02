@@ -5531,7 +5531,7 @@ async function subtables({ recordSteps = true } = {}) {
   const switcher = find(coldView.container, hasClass("table-sibling-switcher"));
   assert.equal(text(switcher).replace(/▾$/, "").trim(), "data / facts");
   click(switcher);
-  const siblingMenu = find(coldView.container, hasClass("table-sibling-menu"));
+  const siblingMenu = find(coldView.container, (node) => node.dataset?.menu === "sibling");
   const options = findAll(siblingMenu, hasClass("table-sibling-option"));
   assert.equal(options.length, 2);
   assert.equal(options[0].getAttribute("aria-current"), "page");
