@@ -37,6 +37,14 @@ warmup:
   steps:
     - key: P
       wait: pulls.landed
+    - click: pulls.filter(all)
+      wait: pulls.filter.on(all)
+    - scroll: { over: nav.pane, by: 740, duration: 0.2, move_pointer: false }
+    - click: pulls.stack.overview(1416)
+      wait: stack.ready
+    - click: pulls.number(1425)
+      wait: pull.header(1425)
+    - scroll: { over: nav.pane, by: -740, duration: 0.2, move_pointer: false }
     - key: "#"
       wait: palette.ready
     - type: "974"
@@ -83,10 +91,31 @@ steps:
     key: P
     wait: pulls.landed
     callout:
-      title: Pull requests and stacks
-      body: Press P to browse cached GitHub PRs, stacks, and file summaries offline.
+      title: Pull requests and native stacks
+      body: Press P to browse cached GitHub PRs and full native GitHub stacked PRs.
       seconds: 2.2
-    hold: 2.1
+    hold: 1.4
+  - click: pulls.filter(all)
+    wait: pulls.filter.on(all)
+    hold: 0.7
+  - scroll: { over: nav.pane, by: 740, duration: 0.9, move_pointer: false }
+    hold: 0.4
+  - chapter: Stacked PRs
+    click: pulls.stack.overview(1416)
+    wait: stack.ready
+    callout:
+      title: Native GitHub stacked PRs
+      body: Open Stack Overview to inspect every layer in a stack and its combined diff.
+      seconds: 2.3
+    hold: 1.2
+  - click: stack.members.toggle
+    wait: stack.members.open
+    hold: 1.0
+  - scroll: { over: preview.pane, by: 420, duration: 0.85, move_pointer: false }
+    hold: 0.8
+  - click: pulls.number(1425)
+    wait: pull.header(1425)
+    hold: 1.0
   - chapter: Quick Search
     key: "#"
     wait: palette.ready

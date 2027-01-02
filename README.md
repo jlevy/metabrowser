@@ -83,9 +83,9 @@ See the [Installation Guide](docs/guide-installation.md) for checksum verificati
 upgrade/rollback steps, or run `metab --help` / `metab docs installation` offline.
 
 <!-- vidtk:metabrowser-demo -->
-<picture><source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.png"><source srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.webp" type="image/webp"><img src="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.png" alt="Metabrowser: browse files, docs, pull requests, and commits"></picture>
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-2623848fff40.png"><source srcset="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-2623848fff40.webp" type="image/webp"><img src="https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-2623848fff40.png" alt="Metabrowser: browse files, docs, pull requests, and commits"></picture>
 
-[Watch the demo as an MP4 video](https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-b46005626ca4.mp4)
+[Watch the demo as an MP4 video](https://github.com/jlevy/metabrowser/releases/download/demos/metabrowser-demo-2623848fff40.mp4)
 
 <!-- /vidtk:metabrowser-demo -->
 
@@ -105,7 +105,7 @@ upgrade/rollback steps, or run `metab --help` / `metab docs installation` offlin
   trace multi-branch Git history, and read 100,000-line split diffs past
   [GitHub.com’s display limits](https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits#diff-limits).
   Follow [Guided Reviews](docs/spec-guided-pull-requests.md) across single pull requests
-  and multi-PR stacks, online or offline.
+  and entire stacks, online or offline.
 - **Documents, code, and structured data.** Read rendered Markdown with wide tables,
   LaTeX math, Mermaid diagrams, and a docked outline via KPress.
   Switch across syntax-highlighted code, JSON, YAML, CSV, JSONL, SQLite, and agent
