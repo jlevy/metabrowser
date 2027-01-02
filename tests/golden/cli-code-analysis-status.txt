@@ -99,9 +99,11 @@ exit: 0
     "assets": [
       "__init__.py",
       "cache.py",
+      "canvas-motion.js",
       "code-analysis-model.js",
       "code-analysis-view.js",
       "code-analysis.css",
+      "cycle-inspector.js",
       "fdu_runner.py",
       "fdu_status.py",
       "git_history.py",
@@ -110,7 +112,8 @@ exit: 0
       "manifest.toml",
       "offer.py",
       "package.json",
-      "routes.py"
+      "routes.py",
+      "viz-canvas.js"
     ]
   },
   "errors": []

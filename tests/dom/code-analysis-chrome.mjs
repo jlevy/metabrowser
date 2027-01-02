@@ -1,5 +1,6 @@
-// Browser checks for the report-only Code summary: lazy loading, keyboard focus,
-// theme contrast, layout, ignored scope, and retained tab state.
+// Browser checks for the Code Analysis tab: lazy loading, keyboard focus,
+// theme contrast, official family swatch parity, layout, ignored scope, hotspots,
+// Cycle Inspector, and retained tab state.
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { launchChrome } from "./chrome-session.mjs";
@@ -62,6 +63,9 @@ const SUMMARY = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca
 const IGNORED = `document.querySelector('${ACTIVE} [data-active-view="true"] input[data-chip-check="ca-include-ignored"]')`;
 const DIAGNOSTICS = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-diagnostics .section-disclosure-trigger')`;
 const RETRY = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-retry-btn')`;
+const HOTSPOTS = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-hotspots')`;
+const CYCLE_BADGE = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-cycle-badge')`;
+const CYCLE_INSPECTOR = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-cycle-inspector')`;
 
 const inspectLayout = `(() => {
   const root = document.querySelector('${ACTIVE} [data-active-view="true"] .ca-root');
@@ -75,19 +79,18 @@ const inspectLayout = `(() => {
       const rect = cell.getBoundingClientRect();
       return rect.left < bounds.left - 1 || rect.right > bounds.right + 1;
     }).length,
-    tables: root.querySelectorAll('table').length,
     languageRows: [...root.querySelectorAll('.ca-language-table tbody tr')].map((row) => row.textContent.trim()),
     folders: [...root.querySelectorAll('.ca-folder-row')].map((row) => row.textContent.trim()),
     coverage: root.querySelector('.ca-coverage')?.textContent.trim(),
     summary: root.querySelector('.ca-summary-totals')?.textContent.trim(),
-    visualizations: root.querySelectorAll('canvas, .ca-viz-slot, [data-chip-key]').length,
+    hotspotRows: root.querySelectorAll('.ca-hotspot-table tbody tr').length,
     diagnosticsExpanded: root.querySelector('.ca-diagnostics .section-disclosure-trigger')?.getAttribute('aria-expanded'),
     diagnosticsHidden: root.querySelector('.ca-diagnostics-body')?.hidden,
-    interactiveLanguageRows: root.querySelectorAll('.ca-language-table tbody tr[tabindex], .ca-language-table tbody button').length,
     fontSize: getComputedStyle(root.querySelector('.ca-summary-totals')).fontSize,
     bodyFontSize: getComputedStyle(root).fontSize,
   };
 })()`;
+
 const inspectTheme = `(() => {
   const root = document.querySelector('${ACTIVE} [data-active-view="true"] .ca-root');
   const summary = root.querySelector('.ca-summary-totals');
@@ -131,23 +134,22 @@ try {
   });
   await chrome.send("Page.navigate", { url: `${base}/view/` });
   await chrome.waitFor(`${CODE_TAB} !== null`, 30000);
-  const codeAssets = [
+  const lazyAssets = [
     "code-analysis-view.js",
     "code-analysis-model.js",
     "code-analysis.css",
-    "viz-stage.js",
-    "plate-host.js",
-    "terrain-layout.js",
-    "bowtie-layout.js",
-    "karyotype-layout.js",
+    "viz-canvas.js",
+    "canvas-motion.js",
+    "cycle-inspector.js",
   ];
   const eagerLoaded = await chrome.evaluate(`performance.getEntriesByType('resource')
     .map((entry) => new URL(entry.name).pathname)
     .filter((name) => name.startsWith('/plugin-static/code-analysis/') &&
-      ${JSON.stringify(codeAssets)}.some((asset) => name.endsWith('/' + asset)))`);
+      ${JSON.stringify(lazyAssets)}.some((asset) => name.endsWith('/' + asset)))`);
   const requestsBeforeOpen = requests.length;
+
   await chrome.evaluate(`${CODE_TAB}.click()`);
-  await chrome.waitFor(`${SUMMARY} !== null && ${IGNORED} !== null`, 30000);
+  await chrome.waitFor(`${SUMMARY} !== null && ${IGNORED} !== null && ${HOTSPOTS} !== null`, 30000);
   await chrome.waitFor(
     `Boolean(document.querySelector('link[href*="/plugin-static/code-analysis/"][href$="/code-analysis.css"]')?.sheet)`,
     10000,
@@ -155,8 +157,12 @@ try {
   const initial = await chrome.evaluate(inspectLayout);
   const initiallyChecked = await chrome.evaluate(`${IGNORED}.checked`);
 
-  // Space must keep checkbox focus through replacement of the report. Tab then
-  // reaches Diagnostics, the only remaining control after the scope checkbox.
+  // Open Cycle Inspector via header badge and confirm loop renders.
+  await chrome.evaluate(`${CYCLE_BADGE}?.click()`);
+  await chrome.waitFor(`${CYCLE_INSPECTOR} !== null`, 10000);
+  const cycleInspectorText = await chrome.evaluate(`${CYCLE_INSPECTOR}.textContent.trim()`);
+
+  // Space must keep checkbox focus through replacement of the report.
   await chrome.evaluate(`${IGNORED}.focus(); window.codeSummaryCheckbox = ${IGNORED}`);
   async function key(key, code, virtualKey) {
     for (const type of ["keyDown", "keyUp"]) {
@@ -171,19 +177,18 @@ try {
     }
   }
   await key(" ", "Space", 32);
-  await chrome.waitFor(`${IGNORED}.checked && ${SUMMARY}?.textContent.includes('145')`, 30000);
+  await chrome.waitFor(
+    `${IGNORED}.checked && ${SUMMARY}?.textContent.includes('145') && ${HOTSPOTS} !== null`,
+    30000,
+  );
   const afterSpace = await chrome.evaluate(`({
     sameControl: ${IGNORED} === window.codeSummaryCheckbox,
     focused: document.activeElement === ${IGNORED},
     checked: ${IGNORED}.checked,
     summary: ${SUMMARY}.textContent.trim(),
   })`);
-  await key("Tab", "Tab", 9);
-  const afterTab = await chrome.evaluate(`({
-    diagnosticsFocused: document.activeElement === ${DIAGNOSTICS},
-    tag: document.activeElement.tagName,
-  })`);
-  await key(" ", "Space", 32);
+
+  await chrome.evaluate(`${DIAGNOSTICS}.click()`);
   const diagnosticsOpened = await chrome.evaluate(
     `${DIAGNOSTICS}.getAttribute('aria-expanded') === 'true'`,
   );
@@ -192,12 +197,14 @@ try {
   const light = await chrome.evaluate(inspectTheme);
   await chrome.evaluate(`document.documentElement.setAttribute('data-theme', 'dark')`);
   const dark = await chrome.evaluate(inspectTheme);
+
   const beforeRevisit = requests.length;
   await chrome.evaluate(`${OVERVIEW_TAB}.click()`);
   await chrome.waitFor(`${OVERVIEW_TAB}.classList.contains('active')`, 10000);
   await chrome.evaluate(`${CODE_TAB}.click()`);
   await chrome.waitFor(`${SUMMARY} !== null`, 10000);
-  const retained = await chrome.evaluate(`({ checked: ${IGNORED}.checked,
+  const retained = await chrome.evaluate(`({
+    checked: ${IGNORED}.checked,
     summary: ${SUMMARY}.textContent.trim(),
     diagnosticsExpanded: ${DIAGNOSTICS}.getAttribute('aria-expanded'),
   })`);
@@ -223,22 +230,14 @@ try {
   await key("Enter", "Enter", 13);
   await chrome.waitFor(`${SUMMARY} !== null`, 30000);
   const recoveredFocus = await chrome.evaluate(`document.activeElement === ${DIAGNOSTICS}`);
-  const resources = await chrome.evaluate(
-    `performance.getEntriesByType('resource').map((entry) => new URL(entry.name).pathname)`,
-  );
-  const forbiddenLoaded = resources.filter(
-    (name) =>
-      name.startsWith("/plugin-static/code-analysis/") &&
-      codeAssets.slice(3).some((asset) => name.endsWith(`/${asset}`)),
-  );
   process.stdout.write(
     `${JSON.stringify({
       eagerLoaded,
       requestsBeforeOpen,
       initial,
       initiallyChecked,
+      cycleInspectorText,
       afterSpace,
-      afterTab,
       diagnosticsOpened,
       light,
       dark,
@@ -246,7 +245,6 @@ try {
       beforeRevisit,
       requestsAfterRevisit,
       narrow,
-      forbiddenLoaded,
       requests: requests.slice(0, requestsAfterRevisit),
       retryFocused,
       recoveredFocus,

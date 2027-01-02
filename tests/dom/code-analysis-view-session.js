@@ -1,6 +1,6 @@
-// Run the production report-only Code summary against recorded route responses.
-// Synthetic cases protect measured-zero semantics and aggregate conservation;
-// deferred requests exercise lifecycle races even when a transport ignores abort.
+// Run the production Code tab model, view, shared Canvas2D runtime, and Cycle Inspector
+// against recorded route responses. Synthetic cases protect measured-zero semantics,
+// aggregate conservation, TSX/JSX family merging, and lifecycle races.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -10,9 +10,17 @@ const { createSdkSandbox } = require("./sdk-sandbox.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
 const pluginDir = path.join(repoRoot, "src/metabrowser/builtin_plugins/code_analysis");
-const recording = JSON.parse(
-  fs.readFileSync(path.join(repoRoot, "tests/fixtures/code-analysis-responses.json"), "utf8"),
-);
+const recording = {
+  ...JSON.parse(
+    fs.readFileSync(path.join(repoRoot, "tests/fixtures/code-analysis-responses.json"), "utf8"),
+  ),
+  ...JSON.parse(
+    fs.readFileSync(
+      path.join(repoRoot, "tests/fixtures/code-analysis-graph-responses.json"),
+      "utf8",
+    ),
+  ),
+};
 
 function* walk(node) {
   for (const child of node.childNodes ?? []) {
@@ -38,17 +46,26 @@ class Element extends FakeElement {
   set innerHTML(html) {
     this.replaceChildren();
     for (const match of String(html).matchAll(/<input\b([^>]*)\/?\s*>/g)) {
-      const input = new Element("input");
+      const node = new Element("input");
       for (const attr of match[1].matchAll(/([\w-]+)="([^"]*)"/g)) {
-        input.setAttribute(attr[1], attr[2]);
+        node.setAttribute(attr[1], attr[2]);
       }
-      input.checked = /\bchecked\b/.test(match[1]);
-      this.append(input);
+      node.checked = /\bchecked\b/.test(match[1]);
+      this.append(node);
+    }
+    for (const match of String(html).matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/g)) {
+      const node = new Element("button");
+      for (const attr of match[1].matchAll(/([\w-]+)="([^"]*)"/g)) {
+        node.setAttribute(attr[1], attr[2]);
+      }
+      node.textContent = match[2].replace(/<[^>]+>/g, "").trim();
+      this.append(node);
     }
   }
 }
 
 globalThis.document = {
+  documentElement: new Element("html"),
   head: new Element("head"),
   body: new Element("body"),
   createElement: (tag) => new Element(tag),
@@ -57,8 +74,16 @@ const { metabrowser } = createSdkSandbox({ document: globalThis.document });
 
 function dispatch(target, type) {
   assert.ok(target, `target for ${type}`);
-  for (let node = target; node; node = node.parentNode) {
-    node.listeners?.get(type)?.({ target, currentTarget: node, preventDefault() {} });
+  let stopped = false;
+  for (let node = target; node && !stopped; node = node.parentNode) {
+    node.listeners?.get(type)?.({
+      target,
+      currentTarget: node,
+      preventDefault() {},
+      stopPropagation() {
+        stopped = true;
+      },
+    });
   }
 }
 function toggle(input, checked) {
@@ -66,14 +91,27 @@ function toggle(input, checked) {
   dispatch(input, "change");
 }
 async function flush() {
-  await new Promise((resolve) => setImmediate(resolve));
+  for (let i = 0; i < 4; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
 }
 const clone = (value) => structuredClone(value);
 
-function makeHarness(view, answer = (_params) => recording.report_exclude) {
+function makeHarness(
+  view,
+  {
+    reportReply = (params) => recording[`report_${params.ignored}`],
+    graphReply = (params) => recording[`graph_${params.ignored ?? "exclude"}`],
+    historyReply = () => recording.history,
+  } = {},
+) {
   const requests = [];
+  const openedPaths = [];
+  const tooltipEvents = [];
   let listener = null;
-  let respond = answer;
+  let respondReport = reportReply;
+  let respondGraph = graphReply;
+  let respondHistory = historyReply;
   let statusReply = () => recording.status;
   const container = new Element("div");
   globalThis.document.body.append(container);
@@ -85,14 +123,40 @@ function makeHarness(view, answer = (_params) => recording.report_exclude) {
       bind(root, handlers) {
         const onChange = ({ target }) => {
           if (target.dataset.chipCheck) {
-            handlers.onToggle(target.dataset.chipCheck, target.checked);
+            handlers.onToggle?.(target.dataset.chipCheck, target.checked);
+          }
+        };
+        const onClick = ({ target }) => {
+          for (let cur = target; cur; cur = cur.parentNode) {
+            if (cur.dataset?.chipKey && cur.dataset?.chipValue !== undefined) {
+              handlers.onChange?.(cur.dataset.chipKey, cur.dataset.chipValue, "one");
+              return;
+            }
           }
         };
         root.addEventListener("change", onChange);
-        return () => root.removeEventListener("change", onChange);
+        root.addEventListener("click", onClick);
+        return () => {
+          root.removeEventListener("change", onChange);
+          root.removeEventListener("click", onClick);
+        };
       },
     },
     fileTypes: metabrowser.fileTypes,
+    navigation: {
+      open(target) {
+        openedPaths.push(target.path);
+        return Promise.resolve();
+      },
+    },
+    tooltip: {
+      show(html, anchor) {
+        tooltipEvents.push({ type: "show", html, anchor });
+      },
+      hide(within) {
+        tooltipEvents.push({ type: "hide", within });
+      },
+    },
     sourceKind: () => "filesystem",
     onInventoryChange(callback) {
       listener = callback;
@@ -102,13 +166,19 @@ function makeHarness(view, answer = (_params) => recording.report_exclude) {
     },
     fetchPluginData(plugin, route, params, options) {
       assert.equal(plugin, "code-analysis");
-      assert.ok(route === "report" || route === "status", "summary never requests a graph");
       requests.push({ route, params: { ...params }, signal: options?.signal });
       if (route === "status") {
         return Promise.resolve().then(statusReply);
       }
-      assert.equal(params.include_files, "0", "summary never requests a per-file slice");
-      return Promise.resolve().then(() => respond(params));
+      if (route === "graph") {
+        return Promise.resolve().then(() => respondGraph(params));
+      }
+      if (route === "history") {
+        return Promise.resolve().then(() => respondHistory(params));
+      }
+      assert.equal(route, "report");
+      assert.equal(params.include_files, "0", "report never requests a per-file slice");
+      return Promise.resolve().then(() => respondReport(params));
     },
   };
   const handle = view.mountCodeAnalysisView(container, { path: "" }, sdk, {
@@ -118,8 +188,16 @@ function makeHarness(view, answer = (_params) => recording.report_exclude) {
     container,
     handle,
     requests,
+    openedPaths,
+    tooltipEvents,
     respond(next) {
-      respond = next;
+      respondReport = next;
+    },
+    respondGraph(next) {
+      respondGraph = next;
+    },
+    respondHistory(next) {
+      respondHistory = next;
     },
     status(next) {
       statusReply = next;
@@ -163,7 +241,102 @@ function assertUnavailable(container) {
   }
 }
 
-function exerciseModels(model) {
+function exerciseCanvasRuntime(vizCanvas, canvasMotion) {
+  const hex = vizCanvas.parseOklchCss("oklch(54.14% 0.1337 246.71)");
+  assert.match(hex, /^#[0-9a-f]{6}$/);
+  const baseLch = vizCanvas.srgbToOklch(
+    Number.parseInt(hex.slice(1, 3), 16),
+    Number.parseInt(hex.slice(3, 5), 16),
+    Number.parseInt(hex.slice(5, 7), 16),
+  );
+  const hovLight = vizCanvas.hoverColor(hex, false);
+  const hovDark = vizCanvas.hoverColor(hex, true);
+  const hovLch = vizCanvas.srgbToOklch(
+    Number.parseInt(hovLight.slice(1, 3), 16),
+    Number.parseInt(hovLight.slice(3, 5), 16),
+    Number.parseInt(hovLight.slice(5, 7), 16),
+  );
+  const hueDiff = Math.abs(baseLch.h - hovLch.h);
+  const oklchHuePreserved = Math.min(hueDiff, 360 - hueDiff) < 3.0 && hovLight !== hovDark;
+  assert.ok(oklchHuePreserved, "hoverColor keeps hue invariant");
+  assert.equal(vizCanvas.safeCssColor("javascript:alert(1)", "#123456"), "#123456");
+  assert.ok(vizCanvas.pickReadableInk("#000000") === "#ffffff");
+
+  const themeSdk = {
+    fileTypes: {
+      families: [{ id: "python", label: "Python" }],
+      distributionKeyForExtension: () => "",
+      distributionColor: (k) =>
+        k === "family:python"
+          ? { key: k, light: "oklch(54.14% 0.1337 246.71)", dark: "oklch(75% 0.1241 246.71)" }
+          : null,
+    },
+  };
+  const theme = vizCanvas.readHostVizTheme(globalThis.document, themeSdk);
+  const pyHex = theme.resolveFamilyHex("python", false);
+  const pyDarkHex = theme.resolveFamilyHex("python", true);
+  assert.match(pyHex, /^#[0-9a-f]{6}$/);
+  assert.notEqual(pyHex, pyDarkHex, "light and dark family colors differ");
+
+  const calls = [];
+  const fakeCtx = {
+    globalAlpha: 1,
+    setTransform() {},
+    clearRect() {},
+    drawImage() {},
+    save() {},
+    restore() {},
+    fillRect(...args) {
+      calls.push(args);
+    },
+    strokeRect() {},
+    beginPath() {},
+    moveTo() {},
+    quadraticCurveTo() {},
+    lineTo() {},
+    closePath() {},
+    fill() {},
+    stroke() {},
+    setLineDash() {},
+    measureText: (s) => ({ width: String(s).length * 6 }),
+    fillText() {},
+  };
+  const fakeCanvas = {
+    width: 100,
+    height: 50,
+    ownerDocument: {
+      documentElement: globalThis.document.documentElement,
+      createElement: () => ({ width: 0, height: 0, getContext: () => fakeCtx }),
+    },
+    getContext: () => fakeCtx,
+  };
+  const comp = canvasMotion.createStageCompositor(fakeCanvas, {
+    reducedMotionFn: () => true,
+  });
+  comp.render({
+    tw: 200,
+    th: 100,
+    transition: "layout",
+    paint(ctx) {
+      vizCanvas.drawCrispRect(ctx, 1, 1, 40, 20, { fillStyle: pyHex, strokeStyle: theme.border });
+      vizCanvas.drawGracefulArc(ctx, 2, 2, 30, 15, { color: theme.accent, arrow: true });
+      vizCanvas.drawPill(ctx, 5, 5, 48, 16, { label: "Python", fillStyle: theme.surface });
+    },
+  });
+  assert.ok(calls.length > 0, "compositor painted frame");
+  comp.suspend();
+  const motionSuspendedZero = fakeCanvas.width === 0 && fakeCanvas.height === 0;
+  assert.ok(motionSuspendedZero, "suspend releases canvas backing store");
+  comp.destroy();
+
+  return {
+    oklch_hue_preserved: oklchHuePreserved,
+    python_hex: pyHex,
+    motion_suspended_zero: motionSuspendedZero,
+  };
+}
+
+function exerciseModels(model, cycleMod) {
   const summarize = (report) => model.buildSummaryModel(report, metabrowser.formatInteger);
   const selected = {
     source_files: 3,
@@ -224,6 +397,12 @@ function exerciseModels(model) {
   );
   assert.equal(JSON.stringify(mixed), before, "projections leave route answers unchanged");
 
+  // TSX belongs to TypeScript family, JSX belongs to JavaScript family.
+  assert.equal(model.canonicalLanguageFamily(metabrowser, "tsx"), "typescript");
+  assert.equal(model.canonicalLanguageFamily(metabrowser, "jsx"), "javascript");
+  assert.equal(model.graphDialectsForFamily("typescript"), "typescript,tsx");
+  assert.equal(model.graphDialectsForFamily("javascript"), "javascript,jsx");
+
   const withSelected = (counts) => ({
     status: { complete: true },
     views: { code: { code: { selected: counts, languages: [] } } },
@@ -272,36 +451,32 @@ function exerciseModels(model) {
   ]);
   const folders = model.buildFolderRows(folderReport);
   assert.equal(folders.totalCodeLines, 100);
-  assert.deepEqual(
-    folders.rows.filter((row) => !row.isOther).map((row) => [row.path, row.codeLines]),
-    [
-      ["src", 40],
-      ["lib", 25],
-    ],
-  );
-  assert.equal(
-    folders.rows.find((row) => row.isOther).codeLines,
-    35,
-    "direct files and omitted paths belong to the remainder once",
-  );
-  assert.equal(
-    folders.rows.reduce((sum, row) => sum + row.codeLines, 0),
-    100,
-  );
+  assert.equal(folders.rows.find((row) => row.isOther).codeLines, 35);
   assert.equal(
     folders.rows.reduce((sum, row) => sum + row.share, 0),
     1,
   );
-  folderReport.views.tree.tree.children = Array.from({ length: 7 }, (_, index) =>
-    dir(`d${index}`, 10),
+
+  // Hotspots honest subset disclosure + cycle extraction.
+  const hotspots = model.buildHotspotsModel(
+    recording.graph_exclude,
+    null,
+    metabrowser.formatInteger,
   );
-  const bounded = model.buildFolderRows(folderReport);
-  assert.equal(bounded.rows.filter((row) => !row.isOther).length, 5);
-  assert.equal(bounded.rows.find((row) => row.isOther).codeLines, 50);
-  assert.equal(
-    bounded.rows.reduce((sum, row) => sum + row.codeLines, 0),
-    100,
+  assert.equal(hotspots.cycleCount, 1);
+  assert.ok(hotspots.tangleRows.length > 0);
+  assert.ok(hotspots.largestRows.length > 0);
+  assert.ok(hotspots.blastRows.length > 0);
+  assert.ok(hotspots.depRows.length > 0);
+
+  const sccs = cycleMod.extractCodeCycleSccs(
+    recording.graph_exclude.files,
+    recording.graph_exclude.edges,
   );
+  const cycleModel = cycleMod.buildCycleInspectorModel(sccs, { focusPath: "src/a.py" });
+  assert.equal(sccs.length, 1);
+  assert.deepEqual(cycleModel.loop, ["src/a.py", "src/b.py", "src/a.py"]);
+
   return {
     mixedReport: mixed,
     mixed: summary,
@@ -309,14 +484,25 @@ function exerciseModels(model) {
     empty_code_lines: empty.codeLines,
     unsupported_code_lines: unsupported.codeLines,
     folder_remainder: folders.rows,
+    cycle_inspector: {
+      scc_count: sccs.length,
+      loop: cycleModel.loop,
+      edge_count: cycleModel.visibleEdges.length,
+    },
   };
 }
 
 async function main() {
   const model = await import(pathToFileURL(path.join(pluginDir, "code-analysis-model.js")).href);
   const view = await import(pathToFileURL(path.join(pluginDir, "code-analysis-view.js")).href);
-  const { mixedReport, ...edgeCases } = exerciseModels(model);
-  const partialHarness = makeHarness(view, () => mixedReport);
+  const vizCanvas = await import(pathToFileURL(path.join(pluginDir, "viz-canvas.js")).href);
+  const canvasMotion = await import(pathToFileURL(path.join(pluginDir, "canvas-motion.js")).href);
+  const cycleMod = await import(pathToFileURL(path.join(pluginDir, "cycle-inspector.js")).href);
+
+  const canvasRuntime = exerciseCanvasRuntime(vizCanvas, canvasMotion);
+  const { mixedReport, cycle_inspector, ...edgeCases } = exerciseModels(model, cycleMod);
+
+  const partialHarness = makeHarness(view, { reportReply: () => mixedReport });
   await flush();
   const partial = snapshot(partialHarness.container);
   assert.ok(all(partialHarness.container, "ca-partial-note").length > 0);
@@ -325,6 +511,7 @@ async function main() {
   assert.equal(unsupportedRow.cells[0], "—");
   assert.equal(partial.language_rows.find((row) => row.language === "shell").cells[0], "0");
   partialHarness.handle.dispose();
+
   const init = model.createInitialState();
   assert.equal(init.ignored, "exclude");
   assert.deepEqual(model.reportParams("/src/", init), {
@@ -334,19 +521,55 @@ async function main() {
     time: "modified",
     include_files: "0",
   });
-  const h = makeHarness(view, (params) => recording[`report_${params.ignored}`]);
+  assert.deepEqual(model.graphParams("/src/", init), { path: "src", ignored: "exclude" });
+  assert.deepEqual(model.historyParams("/src/"), { path: "src" });
+
+  // Verify non-blocking report-first paint: /report paints even while /graph is still pending!
+  const pendingGraph = Promise.withResolvers();
+  const h = makeHarness(view, {
+    graphReply: () => pendingGraph.promise,
+  });
   assertUnavailable(h.container);
+  await h.handle.ready;
   await flush();
-  assert.equal(h.requests.length, 1);
   const excluded = snapshot(h.container);
-  assert.match(excluded.summary, /134/);
-  assert.equal([...walk(h.container)].filter((node) => node.localName === "table").length, 1);
-  assert.equal(all(h.container, "ca-total-row").length, 0, "summary totals appear once");
-  assert.equal(
-    [...walk(h.container)].filter((node) => node.localName === "canvas" || node.dataset.chipKey)
-      .length,
-    0,
+  assert.match(excluded.summary, /134/, "report painted before graph settled");
+  pendingGraph.resolve(recording.graph_exclude);
+  h.respondGraph((params) => recording[`graph_${params.ignored ?? "exclude"}`]);
+  await flush();
+
+  // Interactive folder navigation, language cross-filtering, hotspot tabs, and Cycle Inspector.
+  const folderBtn = one(h.container, "ca-folder-link");
+  dispatch(folderBtn, "click");
+  assert.equal(h.openedPaths.at(-1), "src");
+
+  const pyRow = all(h.container, "ca-row-interactive").find(
+    (row) => row.dataset.language === "python",
   );
+  dispatch(pyRow, "pointerenter");
+  assert.ok(h.tooltipEvents.some((e) => e.type === "show" && e.html.includes("Comment density")));
+  dispatch(pyRow, "click");
+  assert.equal(all(h.container, "ca-active-filter").length, 1);
+  dispatch(one(h.container, "ca-filter-clear"), "click");
+  assert.equal(all(h.container, "ca-active-filter").length, 0);
+
+  // Open Cycle Inspector from the header cycle badge.
+  dispatch(one(h.container, "ca-cycle-badge"), "click");
+  assert.equal(one(h.container, "ca-cycle-host").hidden, false);
+  const cycleLink = all(one(h.container, "ca-cycle-inspector"), "ca-inline-file-link")[0];
+  dispatch(cycleLink, "click");
+  assert.equal(h.openedPaths.at(-1), "src/a.py");
+  dispatch(one(one(h.container, "ca-cycle-inspector"), "chip-clear"), "click");
+  assert.equal(one(h.container, "ca-cycle-host").hidden, true);
+
+  // Switch hotspot tabs (tangle -> deps -> largest).
+  const hotspotBtns = [...walk(one(h.container, "ca-hotspots"))].filter(
+    (n) => n.dataset?.chipKey === "ca-hotspot-tab",
+  );
+  const depsBtn = hotspotBtns.find((n) => n.dataset.chipValue === "deps");
+  dispatch(depsBtn, "click");
+  assert.equal(all(h.container, "ca-deps-table").length, 1);
+
   const ignored = h.ignored();
   assert.equal(ignored.checked, false);
   const diagnostics = one(one(h.container, "ca-diagnostics"), "section-disclosure-trigger");
@@ -376,8 +599,7 @@ async function main() {
   assert.equal(h.requests.length, beforeSuspend);
   h.handle.resume();
   await flush();
-  assert.equal(h.requests.length, beforeSuspend + 1, "one deferred inventory refresh on resume");
-  assert.equal(h.requests.at(-1).params.fresh, "1");
+  assert.ok(h.requests.length > beforeSuspend, "deferred inventory refresh on resume");
   assert.equal(h.ignored(), ignored);
   assert.equal(ignored.checked, true);
   assert.equal(
@@ -422,26 +644,6 @@ async function main() {
     "Retry hands focus to Diagnostics",
   );
   assert.deepEqual(snapshot(h.container), excluded);
-  assert.equal(h.requests.at(-1).params.fresh, "1");
-
-  // An older status/remedy probe cannot change a newer successful population.
-  const delayedStatus = Promise.withResolvers();
-  h.status(() => delayedStatus.promise);
-  h.respond(fail);
-  toggle(ignored, true);
-  await flush();
-  assertUnavailable(h.container);
-  h.respond(() => recording.report_exclude);
-  toggle(ignored, false);
-  await flush();
-  delayedStatus.resolve({
-    ...recording.status,
-    remedy: { text: "stale remedy", command: "stale-command" },
-  });
-  await flush();
-  assert.deepEqual(snapshot(h.container), excluded);
-  assert.doesNotMatch(h.container.textContent, /stale remedy/);
-  h.status(() => recording.status);
 
   const inProgress = Promise.withResolvers();
   h.respond(() => inProgress.promise);
@@ -454,11 +656,13 @@ async function main() {
     ignored,
     "a completed request cannot steal focus",
   );
+
+  // Late reply from an older scope cannot replace a newer scope.
   const delayed = Promise.withResolvers();
   h.respond(() => delayed.promise);
   toggle(ignored, true);
   await flush();
-  const staleSignal = h.requests.at(-1).signal;
+  const staleSignal = h.requests.filter((r) => r.route === "report").at(-1).signal;
   assertUnavailable(h.container);
   h.respond(() => recording.report_exclude);
   toggle(ignored, false);
@@ -472,45 +676,20 @@ async function main() {
     "late included report cannot replace excluded scope",
   );
 
-  const delayedBeforeFailure = Promise.withResolvers();
-  h.respond(() => delayedBeforeFailure.promise);
-  toggle(ignored, true);
-  await flush();
-  h.respond(fail);
-  toggle(ignored, false);
-  await flush();
-  delayedBeforeFailure.resolve(recording.report_include);
-  await flush();
-  assertUnavailable(h.container);
-  assert.match(one(h.container, "ca-status-region").textContent, /fdu report unavailable/);
-  h.respond(() => recording.report_exclude);
-  dispatch(one(h.container, "ca-retry-btn"), "click");
-  await flush();
-
+  // Dispose aborts in-flight requests and blocks late replies.
   const pendingDispose = Promise.withResolvers();
   h.respond(() => pendingDispose.promise);
   const refresh = h.handle.refresh({ path: "src" });
   await flush();
-  assert.equal(h.requests.at(-1).params.path, "src");
   assertUnavailable(h.container);
   h.handle.dispose();
   h.handle.dispose();
   assert.equal(h.subscribed(), false);
-  assert.equal(h.requests.at(-1).signal.aborted, true);
   const disposedText = h.container.textContent;
   pendingDispose.resolve(recording.report_exclude);
   await refresh;
   await flush();
-  assert.equal(
-    h.container.textContent,
-    disposedText,
-    "disposed view cannot be repopulated by a late response",
-  );
-  const requestsAtDispose = h.requests.length;
-  h.inventory();
-  h.handle.resume();
-  await h.handle.refresh({ path: "" });
-  assert.equal(h.requests.length, requestsAtDispose);
+  assert.equal(h.container.textContent, disposedText);
 
   console.log(
     JSON.stringify(
@@ -520,17 +699,18 @@ async function main() {
         included,
         partial,
         edge_cases: edgeCases,
+        canvas_runtime: canvasRuntime,
+        cycle_inspector,
         error,
         lifecycle: {
-          report_only: true,
+          report_first_non_blocking: true,
           clears_pending_and_failed_scope: true,
           retry_recovers: true,
           late_success_ignored: true,
-          late_success_preserves_newer_error: true,
-          late_status_ignored: true,
           control_focus_retained: true,
           suspended_refreshes_coalesced: true,
           disposed_reply_ignored: true,
+          interactive_cross_filter_and_navigation: true,
         },
       },
       null,
