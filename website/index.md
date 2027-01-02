@@ -72,7 +72,7 @@ colophon:
 # Effortlessly review millions of files and thousands of PRs.
 
 Understand massive GitHub repos.
-See what your hundreds of agents are changing on local or remote filesystems.
+See what hundreds of agents are changing on local or remote filesystems.
 
 Web and native macOS app with fast offline caching.
 

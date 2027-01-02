@@ -1182,7 +1182,7 @@ def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(tmp_path: Path) -> 
     home_html = (output / "index.html").read_text(encoding="utf-8")
     expected_headline = "Effortlessly review millions of files and thousands of PRs"
     expected_desc = (
-        "Understand massive GitHub repos. See what your hundreds of agents are changing on "
+        "Understand massive GitHub repos. See what hundreds of agents are changing on "
         "local or remote filesystems. Web and native macOS app with fast offline caching."
     )
     published = published_macos_version()
@@ -1197,10 +1197,10 @@ def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(tmp_path: Path) -> 
     assert hero_html.count("<p>") == 2
     assert (
         "<p>Understand massive GitHub repos.\n"
-        "See what your hundreds of agents are changing on local or remote filesystems.</p>"
+        "See what hundreds of agents are changing on local or remote filesystems.</p>"
         in hero_html
         or "<p>Understand massive GitHub repos. "
-        "See what your hundreds of agents are changing on local or remote filesystems.</p>"
+        "See what hundreds of agents are changing on local or remote filesystems.</p>"
         in hero_html
     )
     assert "<p>Web and native macOS app with fast offline caching.</p>" in hero_html

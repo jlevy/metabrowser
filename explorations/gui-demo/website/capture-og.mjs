@@ -1,5 +1,5 @@
 // Render the 1200x630 Open Graph social share PNG directly in Chrome using the
-// site's own self-hosted Public fontset, design tokens, logo, and Overview still.
+// site's own self-hosted Public fontset, design tokens, logo, and Treemap still.
 //
 // Usage:
 //   node explorations/gui-demo/website/capture-og.mjs http://127.0.0.1:PORT/ website/posters/og-image.png
@@ -50,9 +50,9 @@ try {
   await evaluate(`(async () => {
     const icon = document.querySelector(".mb-hero-logo")?.getAttribute("src") ?? "";
     const tagline = document.querySelector(".mb-hero > h1")?.textContent?.trim() ?? "";
-    const still = document.querySelector("#still img")?.getAttribute("src") ?? "";
+    const still = document.querySelector("#demo-treemap")?.getAttribute("href") ?? "";
     if (!icon || !tagline || !still) {
-      throw new Error("Missing hero logo, tagline, or overview still on live site");
+      throw new Error("Missing hero logo, tagline, or treemap still on live site");
     }
     const style = document.createElement("style");
     style.textContent = \`
@@ -73,7 +73,7 @@ try {
       .og-canvas {
         width: 1200px;
         height: 630px;
-        padding: 24px 56px 0;
+        padding: 42px 56px 0;
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -84,29 +84,29 @@ try {
         display: flex;
         flex-direction: column;
         align-items: center;
-        margin-bottom: 22px;
+        margin-bottom: 26px;
       }
       .og-brand img {
         display: block;
-        width: 60px;
-        height: 60px;
-        margin-bottom: 12px;
+        width: 64px;
+        height: 64px;
+        margin-bottom: 18px;
         filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.1));
       }
       .og-brand-name {
         font-family: var(--font-sans);
         font-size: 26px;
         font-weight: var(--weight-bold);
-        letter-spacing: 0.2em;
-        padding-left: 0.2em;
+        letter-spacing: 0.14em;
+        padding-left: 0.14em;
         text-transform: uppercase;
         color: var(--text);
         line-height: 1;
-        margin-bottom: 12px;
+        margin-bottom: 18px;
       }
       .og-tagline {
         font-family: var(--kpress-host-font-serif);
-        font-size: 31px;
+        font-size: 35px;
         font-weight: var(--mb-prose-body-weight, 400);
         letter-spacing: -0.02em;
         line-height: 1.2;
@@ -116,7 +116,7 @@ try {
         margin: 0;
       }
       .og-frame {
-        width: 1088px;
+        width: 920px;
         flex: 1 1 auto;
         min-height: 0;
         border: 1px solid #d5dbe2;
@@ -141,8 +141,8 @@ try {
     brand.className = "og-brand";
     const logoImg = document.createElement("img");
     logoImg.src = icon;
-    logoImg.width = 60;
-    logoImg.height = 60;
+    logoImg.width = 64;
+    logoImg.height = 64;
     logoImg.alt = "";
     const brandName = document.createElement("span");
     brandName.className = "og-brand-name";

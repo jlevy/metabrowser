@@ -73,7 +73,7 @@ body.kpress-frame {
   font-size: calc(var(--mark) * 0.65);
   font-weight: var(--weight-bold);
   line-height: 1;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.09em;
   font-variant-caps: all-small-caps;
   white-space: nowrap;
   text-decoration: none;
@@ -284,19 +284,19 @@ body.mb-docs-body .kpress-site-footer {
   display: block;
   width: 64px;
   height: 64px;
-  margin: 0 0 14px;
+  margin: 0 0 22px;
 }
 
 .mb-hero-wordmark {
   font-family: var(--font-sans);
   font-size: 1.5rem;
   font-weight: var(--weight-bold);
-  letter-spacing: 0.2em;
-  padding-left: 0.2em;
+  letter-spacing: 0.14em;
+  padding-left: 0.14em;
   text-transform: uppercase;
   line-height: 1;
   color: var(--text);
-  margin: 0 0 22px;
+  margin: 0 0 20px;
 }
 
 .mb-hero > h1 {
@@ -798,7 +798,7 @@ a:focus-visible .mb-dir-arrow {
   }
   :root .mb-site-header .header-path.wordmark {
     --mark: 20px;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
   }
   .mb-site-nav-group {
     gap: 4px;

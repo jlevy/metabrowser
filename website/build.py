@@ -669,7 +669,7 @@ def _render_llms_txt(uvx_cli: str) -> str:
         "# Metabrowser",
         (
             "> Effortlessly review millions of files and thousands of PRs. Understand massive "
-            "GitHub repos and see what your hundreds of agents are changing on local or remote "
+            "GitHub repos and see what hundreds of agents are changing on local or remote "
             "filesystems. Web and native macOS app with fast offline caching, backed by one "
             "Python CLI (`metab`)."
         ),
