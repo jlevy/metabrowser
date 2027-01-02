@@ -77,13 +77,13 @@ import Testing
         #expect(abs(layout.trailingGap - 14.186) < 0.001)
     }
 
-    @Test func theSquareHighlightSurroundsTheMarkClearOfTheEdge() {
+    @Test func theRoundedHighlightSurroundsTheMarkClearOfTheEdge() {
         let layout = TitleBarMarkLayout(markAspectRatio: aspectRatio, barHeight: barHeight)
         #expect(layout.highlight.contains(layout.mark))
-        // Three points past the ink on every side, with square corners, as the web page's
-        // hover on the folder's heading.
+        // Three points past the ink on every side, sharing the unified title-bar corner
+        // radius (`NativeChromeStyle.cornerRadius`).
         #expect(layout.highlight == layout.mark.insetBy(dx: -3, dy: -3))
-        #expect(TitleBarMarkLayout.highlightCornerRadius == 0)
+        #expect(TitleBarMarkLayout.highlightCornerRadius == NativeChromeStyle.cornerRadius)
         // It never reaches the window's trailing edge: 11.19 points short of it.
         #expect(abs(layout.highlightTrailingGap - 11.186) < 0.001)
         #expect(layout.highlight.minX >= 0 && layout.highlight.maxX <= layout.width)

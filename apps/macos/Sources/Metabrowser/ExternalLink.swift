@@ -1,4 +1,6 @@
 import AppKit
+import QuartzCore
+import ShellCore
 import SwiftUI
 
 /// External browser link for native SwiftUI surfaces: system link color, trailing
@@ -10,6 +12,7 @@ import SwiftUI
 /// pointing-hand cursor, outward-arrow indicator, and reliable tooltips inside scrolled
 /// selectable panes.
 struct ExternalLink: NSViewRepresentable {
+    @Environment(\.isEnabled) private var isEnabled
     let title: String
     let destination: URL
     var font: NSFont = SettingsTypography.bodyNSFont
@@ -21,10 +24,13 @@ struct ExternalLink: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> ExternalLinkButton {
-        ExternalLinkButton(title: title, destination: destination, font: font)
+        let button = ExternalLinkButton(title: title, destination: destination, font: font)
+        button.isEnabled = isEnabled
+        return button
     }
 
     func updateNSView(_ button: ExternalLinkButton, context: Context) {
+        button.isEnabled = isEnabled
         button.configure(title: title, destination: destination, font: font)
     }
 
@@ -41,14 +47,33 @@ final class ExternalLinkButton: NSButton {
     private var linkFont: NSFont
     private var trackingArea: NSTrackingArea?
     private var deactivationObservers: [NSObjectProtocol] = []
+    private var lastState: NativeChromeStyle.ControlState = .idle
     /// Destination opener; tests override this to verify clicks without launching a browser.
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
     private(set) var isHovered = false {
         didSet {
             guard isHovered != oldValue else { return }
-            renderAppearance()
+            renderAppearance(animated: true)
         }
+    }
+
+    override var isEnabled: Bool {
+        didSet {
+            if !isEnabled { isHovered = false }
+            if isEnabled != oldValue {
+                window?.invalidateCursorRects(for: self)
+            }
+            renderAppearance(animated: true)
+        }
+    }
+
+    var chromeControlState: NativeChromeStyle.ControlState {
+        NativeChromeStyle.controlState(enabled: isEnabled, hovered: isHovered, pressed: isHighlighted)
+    }
+
+    var showsPointingHandCursor: Bool {
+        NativeChromeStyle.showsPointingHandCursor(enabled: isEnabled)
     }
 
     init(title: String, destination: URL, font: NSFont) {
@@ -56,6 +81,7 @@ final class ExternalLinkButton: NSButton {
         self.destination = destination
         linkFont = font
         super.init(frame: .zero)
+        wantsLayer = true
         isBordered = false
         setButtonType(.momentaryChange)
         imagePosition = .imageTrailing
@@ -82,32 +108,61 @@ final class ExternalLinkButton: NSButton {
         setAccessibilityTitle(title)
         setAccessibilityLabel(title)
         setAccessibilityHelp(destination.absoluteString)
-        renderAppearance()
+        renderAppearance(animated: false)
         invalidateIntrinsicContentSize()
     }
 
     func setHovered(_ hovered: Bool) {
-        isHovered = hovered
+        isHovered = isEnabled && hovered
     }
 
     @objc private func openDestination(_ sender: Any?) {
         openURL(destination)
     }
 
-    private func renderAppearance() {
-        let ink = NSColor.linkColor
+    private func renderAppearance(animated: Bool) {
+        let state = chromeControlState
+        let previous = lastState
+        lastState = state
+
+        let ink: NSColor = state == .disabled ? .tertiaryLabelColor : .linkColor
         contentTintColor = ink
-        let underline = (isHovered || isHighlighted) ? NSUnderlineStyle.single.rawValue : 0
+        let underline = NativeChromeStyle.showsHoverPlate(for: state) ? NSUnderlineStyle.single.rawValue : 0
         attributedTitle = NSAttributedString(string: linkTitle, attributes: [
             .font: linkFont,
             .foregroundColor: ink,
             .underlineStyle: underline,
         ])
+
+        let targetOpacity: Float = state == .pressed ? 0.76 : 1.0
+        guard let layer else { return }
+        let duration = animated
+            ? NativeChromeStyle.transitionDuration(
+                from: previous,
+                to: state,
+                reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            : 0
+        let startOpacity = layer.presentation()?.opacity ?? layer.opacity
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if duration == 0 { layer.removeAnimation(forKey: "externalLinkOpacity") }
+        layer.opacity = targetOpacity
+        CATransaction.commit()
+        if duration > 0, startOpacity != targetOpacity {
+            let animation = CABasicAnimation(keyPath: "opacity")
+            animation.fromValue = startOpacity
+            animation.toValue = targetOpacity
+            animation.duration = duration
+            animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(animation, forKey: "externalLinkOpacity")
+        }
     }
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        addCursorRect(bounds, cursor: .pointingHand)
+        if showsPointingHandCursor {
+            addCursorRect(bounds, cursor: .pointingHand)
+        }
     }
 
     override func updateTrackingAreas() {
@@ -123,6 +178,7 @@ final class ExternalLinkButton: NSButton {
     }
 
     override func mouseEntered(with event: NSEvent) {
+        guard isEnabled else { return }
         isHovered = true
     }
 
@@ -131,25 +187,29 @@ final class ExternalLinkButton: NSButton {
     }
 
     override func cursorUpdate(with event: NSEvent) {
-        NSCursor.pointingHand.set()
+        if showsPointingHandCursor {
+            NSCursor.pointingHand.set()
+        } else {
+            NSCursor.arrow.set()
+        }
     }
 
     override func highlight(_ flag: Bool) {
         super.highlight(flag)
         if !flag {
-            if let window {
+            if let window, window.isKeyWindow, isEnabled {
                 let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
                 isHovered = bounds.contains(local)
             } else {
                 isHovered = false
             }
         }
-        renderAppearance()
+        renderAppearance(animated: true)
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        renderAppearance()
+        renderAppearance(animated: false)
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -175,5 +235,6 @@ final class ExternalLinkButton: NSButton {
             center.addObserver(
                 forName: NSApplication.didResignActiveNotification, object: NSApp, queue: .main, using: clearHover),
         ]
+        window.invalidateCursorRects(for: self)
     }
 }

@@ -7288,6 +7288,24 @@ adds rules specific to macOS chrome and native views:
   (`preferredWidth(maxWidth:)`) so empty space between a short name and Back stays
   outside the non-draggable control and drags or zooms the window like the rest of the
   title bar.
+- **Unified hover plates, transitions, and pointing-hand cursors:** Every interactive
+  control across the native macOS shell shares one interaction contract
+  (`NativeChromeStyle` in `ShellCore` and `ChromeHoverPlate` / `ChromeButton` /
+  `ChromePushButton` / `ChromeHoverPlateController` in `ShellViews`). Every clickable
+  title-bar control (folder chooser, Back/Forward arrows, copy-link icon, internal URL
+  button, and trailing `MB` mark dropdown), `WebPane` header button, and `FindBar` step
+  arrow draws the same continuous rounded hover plate (`NativeChromeStyle.cornerRadius`)
+  with smooth ease-out hover and press transitions
+  (`NativeChromeStyle.hoverTransitionDuration` / `pressTransitionDuration`) that
+  collapse to instant changes when macOS Reduce Motion is active.
+  Every Settings, Setup, Doctor, Updates, Welcome, Status, and dialog push button routes
+  through `NativePushButton` / `ChromePushButton`, and SwiftUI toggles and disclosures
+  apply `.nativePointerCursor()`. Enabled interactive controls show
+  `NSCursor.pointingHand` via leak-free AppKit `resetCursorRects()` and `.cursorUpdate`
+  tracking (invalidated whenever `isEnabled` changes), while disabled controls never
+  show a hover plate and keep the standard arrow cursor.
+  `NativeChromeInteractionTests` enforces these primitives structurally across
+  `apps/macos/Sources/`.
 - **External links:** Native SwiftUI links that open a URL in the default browser use
   `ExternalLink` (`apps/macos/Sources/Metabrowser/ExternalLink.swift`, backed by
   AppKit’s `ExternalLinkButton`) rather than a bare SwiftUI `Link`: system link color,

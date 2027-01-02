@@ -263,7 +263,7 @@ private final class NavigationPulseTarget: NSObject {
         #expect(bar.back.contentTintColor == .controlAccentColor)
         bar.resetTransientUI()
         #expect(!bar.back.isPulsing)
-        #expect(bar.back.contentTintColor == nil)
+        #expect(bar.back.contentTintColor == .secondaryLabelColor)
     }
 
     @Test func nativeFindBarFieldEditorDoesNotCountAsNavigationBarFocus() async throws {
@@ -323,9 +323,20 @@ private final class NavigationPulseTarget: NSObject {
         #expect(bar.forward.toolTip == "Forward (⌘→ or ⌘]) · Hold for history")
         #expect(bar.copy.toolTip == "Copy local URL")
         #expect(bar.openInBrowser.toolTip == "Open in default browser")
+        #expect(bar.back.contentTintColor == .secondaryLabelColor)
+        #expect(bar.forward.contentTintColor == .secondaryLabelColor)
         #expect(bar.copy.contentTintColor == .secondaryLabelColor)
         #expect(bar.openInBrowser.addressLabel.textColor == .secondaryLabelColor)
         #expect(bar.openInBrowser.arrowView.contentTintColor == .secondaryLabelColor)
+
+        bar.back.mouseEntered(with: NSEvent())
+        #expect(bar.back.isHovered)
+        #expect(bar.back.contentTintColor == .labelColor)
+        #expect(bar.back.hoverPlate.targetColor.alpha > 0)
+        bar.back.mouseExited(with: NSEvent())
+        #expect(!bar.back.isHovered)
+        #expect(bar.back.contentTintColor == .secondaryLabelColor)
+        #expect(bar.back.hoverPlate.targetColor.alpha == 0)
 
         bar.copy.mouseEntered(with: NSEvent())
         #expect(bar.copy.isHovered)

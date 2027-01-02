@@ -378,7 +378,11 @@ extension BrowserWindowController {
         }
         let originalPage = page
         historyMenu = menu
-        defer { historyMenu = nil }
+        arrow.isMenuOpen = true
+        defer {
+            arrow.isMenuOpen = false
+            historyMenu = nil
+        }
         let selected = menu.popUp(
             positioning: nil, at: NSPoint(x: arrow.bounds.minX, y: arrow.bounds.minY), in: arrow)
         if fromKeyboard, !selected, originalPage === page, window?.isKeyWindow == true {

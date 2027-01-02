@@ -1,5 +1,6 @@
 import AppKit
 import ShellCore
+import ShellViews
 
 /// The window title: the folder's short name, bold, and the folder chooser it opens.
 ///
@@ -66,10 +67,9 @@ final class TitleBarTitleView: NSView {
     /// surface's end, which reaches as far past the chevron as it does before the title.
     private static let chevronGap: CGFloat = 4
     private static let chevronTrailing: CGFloat = textInset
-    /// The hover surface's height and corners, a toolbar button's on macOS 26.5 in a
-    /// title bar of `frame.height` 28.
+    /// The hover surface's height, a toolbar button's on macOS 26.5 in a title bar of
+    /// `frame.height` 28; its corners use `NativeChromeStyle.cornerRadius`.
     static let hoverHeight: CGFloat = 22
-    private static let hoverCornerRadius: CGFloat = 6
 
     private static let systemTitleFont = NSFont.titleBarFont(ofSize: 0)
     private static let kpressTitleFont = NativeInterfaceFont.font(
@@ -98,18 +98,19 @@ final class TitleBarTitleView: NSView {
     private let scratch = NSTextField(labelWithString: "")
     private var title: WindowTitle?
     private var url: URL?
-    private var trackingArea: NSTrackingArea?
+    private(set) var hoverPlateController: ChromeHoverPlateController!
     private var interaction = TitleBarPressInteraction() {
         didSet {
             if interaction.isHovered != oldValue.isHovered || interaction.isPressed != oldValue.isPressed {
-                needsDisplay = true
+                syncHoverPlate(animated: true)
                 render()
             }
         }
     }
     private var chooserIsOpen = false {
         didSet {
-            needsDisplay = true
+            guard chooserIsOpen != oldValue else { return }
+            syncHoverPlate(animated: true)
             render()
         }
     }
@@ -120,12 +121,29 @@ final class TitleBarTitleView: NSView {
     var chooser: (() -> NSMenu?)? {
         didSet {
             chevron.isHidden = chooser == nil
+            if chooser == nil {
+                interaction.deactivated()
+                pressEvent = nil
+            }
             setAccessibilityRole(chooser == nil ? .staticText : .popUpButton)
             updateWidth()
             if !sizesToTitle { superview?.needsLayout = true }
             needsLayout = true
+            window?.invalidateCursorRects(for: self)
+            syncHoverPlate(animated: true)
         }
     }
+
+    var isHovered: Bool { chooser != nil && interaction.isHovered }
+    var chromeControlState: NativeChromeStyle.ControlState {
+        NativeChromeStyle.controlState(
+            enabled: chooser != nil,
+            hovered: interaction.isHovered,
+            pressed: interaction.isPressed,
+            menuOpen: chooserIsOpen)
+    }
+    var showsPointingHandCursor: Bool { NativeChromeStyle.showsPointingHandCursor(enabled: chooser != nil) }
+    var hoverPlate: ChromeHoverPlate { hoverPlateController.plate }
     /// Shows the path menu: pops it up under the title.
     var presentPathMenu: (NSMenu, NSPoint, NSView) -> Void = { menu, point, view in
         menu.popUp(positioning: menu.items.first, at: point, in: view)
@@ -150,6 +168,9 @@ final class TitleBarTitleView: NSView {
         chevron.image = Self.chevronImage
         chevron.isHidden = true
         addSubview(chevron)
+        hoverPlateController = ChromeHoverPlateController(
+            in: self, cornerRadius: NativeChromeStyle.cornerRadius)
+        syncHoverPlate(animated: false)
         // This view is the title's accessibility element: a pop-up button whose value is
         // the title, once it opens the chooser, and until then static text that reads it.
         // The label, its cell, and the chevron are not elements.
@@ -255,8 +276,10 @@ final class TitleBarTitleView: NSView {
         }
         label.frame = text
         chevron.frame = mark
+        hoverPlateController.setFrame(hoverRect)
         render()
         updateTrackingAreas()
+        window?.invalidateCursorRects(for: self)
     }
 
     /// The hover surface: from the view's leading edge to the chevron's reach past it, at
@@ -321,20 +344,9 @@ final class TitleBarTitleView: NSView {
                 ? .labelColor : .secondaryLabelColor
     }
 
-    /// The system's fill for a control under the pointer, deeper while pressed, resolved in
-    /// the plain light or dark appearance as the mark's is (`TitleBarMarkButton.draw`): the
-    /// title bar's own vibrant appearance gives fills meant for a visual effect view.
-    override func draw(_ dirtyRect: NSRect) {
-        guard chooser != nil, interaction.isHovered || interaction.isPressed || chooserIsOpen else { return }
-        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        var fill = NSColor.secondarySystemFill
-        let pressed = interaction.isPressed
-        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
-            let system: NSColor = pressed ? .systemFill : .secondarySystemFill
-            fill = NSColor(cgColor: system.cgColor) ?? fill
-        }
-        fill.setFill()
-        NSBezierPath(roundedRect: hoverRect, xRadius: Self.hoverCornerRadius, yRadius: Self.hoverCornerRadius).fill()
+    private func syncHoverPlate(animated: Bool) {
+        hoverPlateController.apply(
+            state: chromeControlState, appearance: effectiveAppearance, animated: animated)
     }
 
     private func measure(_ text: String) -> NSSize {
@@ -354,6 +366,7 @@ final class TitleBarTitleView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
+        hoverPlateController.refreshAppearance(effectiveAppearance)
         render()
     }
 
@@ -362,6 +375,8 @@ final class TitleBarTitleView: NSView {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         NotificationCenter.default.removeObserver(self)
+        interaction.deactivated()
+        pressEvent = nil
     }
 
     override func viewDidMoveToWindow() {
@@ -381,6 +396,8 @@ final class TitleBarTitleView: NSView {
         updateWidth()
         if !sizesToTitle { superview?.needsLayout = true }
         needsLayout = true
+        window.invalidateCursorRects(for: self)
+        syncHoverPlate(animated: false)
     }
 
     /// The tracking area stops reporting when the window resigns key, so the hover would
@@ -398,19 +415,24 @@ final class TitleBarTitleView: NSView {
 
     // MARK: - Mouse
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        trackingArea = nil
-        guard chooser != nil else { return }
-        let area = NSTrackingArea(
-            rect: hoverRect, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self, userInfo: nil)
-        addTrackingArea(area)
-        trackingArea = area
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        hoverPlateController.addCursorRect(in: self, rect: hoverRect, interactive: chooser != nil)
     }
 
-    override func mouseEntered(with event: NSEvent) { interaction.pointerEntered() }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        hoverPlateController.updateTrackingArea(in: self, rect: hoverRect, interactive: chooser != nil)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard chooser != nil else { return }
+        interaction.pointerEntered()
+    }
     override func mouseExited(with event: NSEvent) { interaction.pointerExited() }
+    override func cursorUpdate(with event: NSEvent) {
+        hoverPlateController.updateCursor(interactive: chooser != nil)
+    }
 
     /// A plain title moves the window like the system title; a chooser's title drags it
     /// itself, once a press has moved far enough not to be a click.
@@ -463,6 +485,8 @@ final class TitleBarTitleView: NSView {
     /// Opens the chooser under the hover surface, its leading corner at the surface's.
     private func showChooser() {
         guard !chooserIsOpen, let menu = chooser?() else { return }
+        interaction.deactivated()
+        pressEvent = nil
         chooserIsOpen = true
         defer { chooserIsOpen = false }
         let hover = hoverRect
@@ -479,6 +503,8 @@ final class TitleBarTitleView: NSView {
     /// that one with the next folder down selected.
     private func showPathMenu() {
         guard let url else { return }
+        interaction.deactivated()
+        pressEvent = nil
         let folders = WindowTitle.pathMenuFolders(for: url.path(percentEncoded: false))
         // The first row is the root, so it carries its kind's mark; each row above it is an
         // ordinary folder, which is no root's mark.
