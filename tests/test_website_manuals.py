@@ -35,6 +35,8 @@ def test_links_resolve_from_the_source_and_travel_from_the_output() -> None:
 [Other](https://example.org/README.md)
 [Contributor guide](dev-workflow.md#python)
 [Source](../src/metabrowser/)
+[Skill](https://github.com/jlevy/metabrowser/blob/main/skills/metabrowser/SKILL.md)
+[License](https://github.com/jlevy/metabrowser/blob/main/LICENSE)
 `[Example](README.md)`
 """,
     )
@@ -44,10 +46,10 @@ def test_links_resolve_from_the_source_and_travel_from_the_output() -> None:
     assert 'href="../index.html' not in page
     assert 'href="#install-metab"' in page
     assert 'href="https://example.org/README.md"' in page
-    assert (
-        'href="https://github.com/jlevy/metabrowser/blob/main/docs/dev-workflow.md#python"' in page
-    )
-    assert 'href="https://github.com/jlevy/metabrowser/tree/main/src/metabrowser"' in page
+    assert 'href="../repo/docs/dev-workflow.html#python"' in page
+    assert 'href="../repo/src/metabrowser/"' in page
+    assert 'href="skill.html"' in page
+    assert 'href="../raw/LICENSE"' in page
     assert "[Example](README.md)" in page
     sidebar = manuals.render_sidebar("docs/installation.html")
     assert 'href="./"' in sidebar
@@ -152,10 +154,7 @@ def test_readme_feature_cards_and_note_parse_and_rewrite_links() -> None:
     assert len(cards) == 2
     assert cards[0].title == "Fast browsing"
     assert 'href="docs/files.html#reading-files"' in cards[0].body_html
-    assert (
-        'href="https://github.com/jlevy/metabrowser/blob/main/docs/benchmark-scale.md"'
-        in cards[0].body_html
-    )
+    assert 'href="repo/docs/benchmark-scale.html"' in cards[0].body_html
     assert cards[1].title == "Keyboard flow"
     assert 'href="docs/keyboard.html"' in cards[1].body_html
 
@@ -260,11 +259,8 @@ Inline `[Example](README.md)` stays untouched.
     assert "[Same page](#install-metab)" in doc
     assert "[External](https://example.org/README.md)" in doc
     assert "[Mail](mailto:docs@example.org)" in doc
-    assert (
-        "[Contributor guide](https://github.com/jlevy/metabrowser/blob/main/docs/dev-workflow.md#python)"
-        in doc
-    )
-    assert "[Source](https://github.com/jlevy/metabrowser/tree/main/src/metabrowser)" in doc
+    assert "[Contributor guide](../repo/docs/dev-workflow.md#python)" in doc
+    assert "[Source](../repo/src/metabrowser/index.md)" in doc
     assert "[idx]: index.md#manuals" in doc
     assert "[^1]: README.md is prose, not a link definition." in doc
     assert "Inline `[Example](README.md)` stays untouched." in doc
@@ -320,16 +316,153 @@ Unmatched `backtick
 Stray prose foo](other.md) stays literal.
 """,
     )
-    assert (
-        "[Parens](https://github.com/jlevy/metabrowser/blob/main/docs/notes_%281%29.md#sec)"
-        in edge_doc
-    )
+    assert "[Parens](../repo/docs/notes_%281%29.md#sec)" in edge_doc
     assert r"\`not code\` [AfterEscaped](index.md)" in edge_doc
     assert "[AfterBlankLine](index.md)" in edge_doc
     assert "Stray prose foo](other.md) stays literal." in edge_doc
 
     with pytest.raises(ValueError, match="Invalid link"):
         render_md("docs/guide-installation.md", r"[Backslash](..\outside.md)")
+
+
+def test_yaml_frontmatter_and_skill_rewrite_preserve_frontmatter() -> None:
+    skill = (
+        "---\n"
+        "name: metabrowser\n"
+        "description: Demo skill.\n"
+        "---\n"
+        "# Metabrowser\n\n"
+        "See [Changelog](https://github.com/jlevy/metabrowser/blob/main/CHANGELOG.md) "
+        "and [Install](https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#install-metab).\n"
+    )
+    assert manuals.strip_yaml_frontmatter(skill).startswith("# Metabrowser\n")
+    assert manuals.extract_markdown_title(skill, fallback="fallback") == "Metabrowser"
+    fm_only = "---\ntitle: Experiment 46.\n---\nBody without H1.\n"
+    assert manuals.extract_markdown_title(fm_only, fallback="fallback") == "Experiment 46"
+    assert manuals.extract_markdown_title("Plain prose.\n", fallback="repo/x.md") == "repo/x.md"
+
+    rewritten_md = manuals.rewrite_markdown(
+        skill,
+        manuals.SKILL_SOURCE,
+        lambda *_: pytest.fail("unexpected image"),
+        target_route="docs/skill.html",
+    )
+    assert rewritten_md.startswith("---\nname: metabrowser\ndescription: Demo skill.\n---\n")
+    assert "[Changelog](../repo/CHANGELOG.md)" in rewritten_md
+    assert "[Install](installation.md#install-metab)" in rewritten_md
+
+
+def test_discover_repo_mirrors_enforces_checked_in_boundary(tmp_path: Path) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "src").mkdir()
+    (tmp_path / "LICENSE").write_text("AGPL", encoding="utf-8")
+    (tmp_path / "docs/extra.md").write_text(
+        "# Extra\n\nSee [Code](../src/tool.py) and [Dir](../src/).\n", encoding="utf-8"
+    )
+    (tmp_path / "src/tool.py").write_text("print(1)\n", encoding="utf-8")
+    (tmp_path / "untracked.md").write_text("# Secret\n", encoding="utf-8")
+
+    tracked = frozenset({"LICENSE", "docs/extra.md", "src/tool.py"})
+    plan = manuals.discover_repo_mirrors(
+        {
+            "website/index.md": "[License](../LICENSE) [Extra](../docs/extra.md)",
+        },
+        root=tmp_path,
+        tracked=tracked,
+    )
+    assert plan.markdown_files == {"docs/extra.md": "repo/docs/extra.html"}
+    assert plan.raw_files == {"LICENSE": "raw/LICENSE", "src/tool.py": "raw/src/tool.py"}
+    assert plan.directories == {"src": "repo/src/index.html"}
+    dir_md = manuals.render_directory_index_markdown("src", plan)
+    assert "- [tool.py](tool.py)" in dir_md
+
+    with pytest.raises(ValueError, match="Broken or untracked repository link"):
+        manuals.discover_repo_mirrors(
+            {"website/index.md": "[Secret](../untracked.md)"},
+            root=tmp_path,
+            tracked=tracked,
+        )
+
+
+def test_discover_repo_mirrors_bounds_unsafe_raw_oversized_md_and_route_collisions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "assets_src").mkdir()
+    (tmp_path / "docs/big.md").write_text(
+        "# Huge\n\n[ShouldNotCrawl](never.md)\n" + ("x" * 2048), encoding="utf-8"
+    )
+    (tmp_path / "docs/never.md").write_text("# Never\n", encoding="utf-8")
+    (tmp_path / "assets_src/page.html").write_text("<script>alert(1)</script>", encoding="utf-8")
+    (tmp_path / "assets_src/icon.svg").write_text("<svg></svg>", encoding="utf-8")
+    (tmp_path / "assets_src/sample.env").write_text("KEY=1\n", encoding="utf-8")
+    (tmp_path / "assets_src/data.jsonl").write_text('{"a":1}\n', encoding="utf-8")
+    (tmp_path / "assets_src/bin.dat").write_bytes(b"\xff\xfe\x00\x01")
+    (tmp_path / "assets_src/huge.txt").write_text("y" * 2048, encoding="utf-8")
+    (tmp_path / "assets_src/ok.py").write_text("x = 1\n", encoding="utf-8")
+
+    monkeypatch.setattr(manuals, "MAX_MIRROR_MARKDOWN_BYTES", 512)
+    monkeypatch.setattr(manuals, "MAX_MIRROR_RAW_BYTES", 512)
+    tracked = frozenset(
+        {
+            "docs/big.md",
+            "docs/never.md",
+            "assets_src/page.html",
+            "assets_src/icon.svg",
+            "assets_src/sample.env",
+            "assets_src/data.jsonl",
+            "assets_src/bin.dat",
+            "assets_src/huge.txt",
+            "assets_src/ok.py",
+        }
+    )
+    seed = (
+        "[Big](../docs/big.md#sec) "
+        "[Html](../assets_src/page.html) "
+        "[Svg](../assets_src/icon.svg) "
+        "[Env](../assets_src/sample.env) "
+        "[Jsonl](../assets_src/data.jsonl) "
+        "[Bin](../assets_src/bin.dat) "
+        "[Huge](../assets_src/huge.txt) "
+        "[Ok](../assets_src/ok.py)"
+    )
+    plan = manuals.discover_repo_mirrors({"website/index.md": seed}, root=tmp_path, tracked=tracked)
+    assert plan.raw_files == {"assets_src/ok.py": "raw/assets_src/ok.py"}
+    assert "docs/never.md" not in plan.markdown_files
+    assert set(plan.stub_files) == {
+        "docs/big.md",
+        "assets_src/page.html",
+        "assets_src/icon.svg",
+        "assets_src/sample.env",
+        "assets_src/data.jsonl",
+        "assets_src/bin.dat",
+        "assets_src/huge.txt",
+    }
+    assert plan.stub_files["docs/big.md"].html_route == "repo/docs/big.html"
+    assert plan.stub_files["assets_src/page.html"].html_route == "repo/assets_src/page.html.html"
+    stub_md = manuals.render_stub_markdown("docs/big.md", plan.stub_files["docs/big.md"])
+    assert "uvx metabrowser@latest open https://github.com/jlevy/metabrowser" in stub_md
+    assert "/blob/main/" not in stub_md
+
+    # Links to stubbed pages drop #fragments cleanly so stubs never emit dangling anchors.
+    rewritten = manuals.rewrite_markdown(
+        "[Big](../docs/big.md#sec)",
+        "website/index.md",
+        lambda *_: pytest.fail("unexpected image"),
+        target_route="index.html",
+        mirror_plan=plan,
+    )
+    assert rewritten == "[Big](repo/docs/big.md)"
+
+    # Directory + foo/index.md route collision must fail closed.
+    (tmp_path / "collide").mkdir()
+    (tmp_path / "collide/index.md").write_text("# Collide\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Published route collision"):
+        manuals.discover_repo_mirrors(
+            {"website/index.md": "[Dir](../collide/) [Idx](../collide/index.md)"},
+            root=tmp_path,
+            tracked=frozenset({"collide/index.md"}),
+        )
 
 
 def test_readme_intro_markdown_shares_single_source_with_html() -> None:

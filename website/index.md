@@ -11,7 +11,7 @@ examples:
 demos:
   overview: [Overview, "Walk entire trees to tally folder sizes, file counts, commit activity, and file mix at a glance."]
   treemap: [Treemap, "Compare directory usage by file count or bytes across huge trees with instant redraws."]
-  pulls: [Pull requests, "Scan over a thousand cached PRs offline, with Guided Review and split diffs."]
+  pulls: [Pull requests, "Scan cached PRs and native GitHub PR stacks offline, with Guided Review and split diffs."]
   commits: [Commits, "Trace multi-branch Git history and open syntax-highlighted split diffs."]
   documents: [Documents, "Read Markdown with wide tables, LaTeX math, Mermaid diagrams, and a docked outline."]
   search: [Quick Search, "Press T to jump to any file or # to open a pull request from anywhere."]
@@ -65,7 +65,7 @@ colophon:
     - Documentation follows [Practical Prose](https://github.com/jlevy/practical-prose) guidelines
   - >-
     Metabrowser is free to use under
-    [AGPL-3.0-or-later](https://github.com/jlevy/metabrowser/blob/main/LICENSE) and is provided as
+    [AGPL-3.0-or-later](../LICENSE) and is provided as
     is without warranty. Contact me if you are interested in a commercial license (Twitter DMs are
     best).
 ---
