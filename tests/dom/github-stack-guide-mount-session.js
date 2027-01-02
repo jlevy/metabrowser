@@ -1009,7 +1009,10 @@ async function run() {
         glyph: glyph === null ? null : `${glyph.dataset.verdict} (${glyph.dataset.tone})`,
         status_before_number:
           suffix?.querySelector(".github-pull-stack-member-readiness") !== null &&
-          suffix?.children.at(-1)?.classes.has("github-pull-stack-member-number") === true,
+          suffix?.children
+            .filter((node) => node instanceof Element)
+            .at(-1)
+            ?.classes.has("github-pull-stack-member-number") === true,
       };
     });
   const before = memberRows();

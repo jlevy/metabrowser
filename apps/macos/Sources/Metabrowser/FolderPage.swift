@@ -477,8 +477,8 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
 
     @objc func navigateBack(_ sender: Any?) { moveInHistory(.back) }
     @objc func navigateForward(_ sender: Any?) { moveInHistory(.forward) }
-    @objc func showBackHistory(_ sender: Any?) { host?.showHistory(.back, fromKeyboard: true) }
-    @objc func showForwardHistory(_ sender: Any?) { host?.showHistory(.forward, fromKeyboard: true) }
+    @objc func showBackHistory(_ sender: Any?) { host?.showHistory(.back) }
+    @objc func showForwardHistory(_ sender: Any?) { host?.showHistory(.forward) }
     @objc func copyCurrentURL(_ sender: Any?) { host?.copyCurrentURL() }
 
     /// Command-R, in every state the page can be in (`PageReload`).

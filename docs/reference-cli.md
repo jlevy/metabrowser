@@ -90,7 +90,7 @@ To inspect or serve Metabrowser’s [own event log](#metabrowsers-own-event-log)
 | 1 | A refusal or failure; `metab api` when the route answers outside 2xx; `metab diff` when a comparison cannot be computed; `metab open` when the server it started exited first; `metab cache clean` when an apply is incomplete |
 | 2 | A usage error, such as an unknown command or option |
 | 3 | `metab open`: TARGET cannot be presented, and the refusal says why |
-| 4 | `metab open`: no app takes the target under `open_in` `app`, or a browser would and `present_browser` is false, so nothing was sent; the report’s `code` says why |
+| 4 | `metab open`: no app takes the target under `open_in` `app`, browser delivery in non-interactive or structured mode needs `--detach`, or `present_browser` is false, so nothing was sent; the report’s `code` says why |
 | 5 | `metab open`: LaunchServices could not be asked or did not take the target, as in a sandbox |
 | 129, 130 | Stopped by a terminal hangup or Ctrl-C |
 | 143 | Stopped by `SIGTERM` while cloning |
@@ -678,19 +678,26 @@ its step as a `remedy` of the same shape; the
 metab open ./notes                          # a folder
 metab open ./notes/report.md                # a file, in the folder metab serves
 metab open https://github.com/owner/repo/pull/123
-metab open ./notes --open-in browser        # in a browser, never the app
+metab open ./notes --open-in browser        # in a browser, never the app (foreground on TTY)
+metab open ./notes --detach --json          # explicit detached browser fallback for scripts/agents
 metab open ./notes --dry-run --json         # where it would go, sending nothing
 ```
 
 `metab open` opens one folder, file, or GitHub URL in the
-[Metabrowser macOS app](guide-macos-app.md) or in a browser, and reports what it did.
+[Metabrowser macOS app](guide-macos-app.md) or in a browser, and states concisely what
+it is doing and why.
 It reads TARGET as every command does, and `--path` selects a file or folder inside a
 local TARGET as `metab serve` reads it.
 For the app it clones nothing, fetches nothing, and starts no server: the app runs
 `metab` on what it receives, as it does for a folder opened in Finder.
-For a browser it starts `metab serve TARGET`, which does.
+For a browser, an interactive terminal runs `metab serve TARGET` directly in the
+foreground (giving live clone progress, Ctrl-C shutdown, and native Windows support);
+passing `--detach` starts a detached background server and prints its URL, PID, and log.
+Non-interactive or structured (`--json`/`--yaml`) runs without `--detach` refuse cleanly
+with `detach_required` rather than spawning an implicit background daemon.
 Unlike `metab serve`, `metab open` refuses `--path` with a URL (`path_with_url`): open
 the URL of the file or folder itself.
+`--detach` with `--open-in app` is a usage error (status 2).
 
 ### Choosing the App or a Browser
 
@@ -793,11 +800,12 @@ $ metab open https://github.com/owner/repo/pull/123/files --dry-run --json
   `tests/golden/cli-present.tryscript.md` shows these and most others, `--path` with a
   URL among them.
 - **`decision`:** null with a refusal; otherwise where the target would go,
-  `delivers_to`, `app`, `browser`, or `none`, under the preference `open_in` read from
-  `open_in_source`, `flag`, `environment`, `config`, or `default`. `code` is
-  `app_found`, `browser_preferred`, `browser_fallback` (no app takes the target under
-  `auto`, and `fallback` says why), `preference_unreadable`, or the delivery code below
-  that sends it nowhere.
+  `delivers_to` (`app`, `browser_foreground`, `browser_detached`, or `none`), under the
+  preference `open_in` read from `open_in_source`, `flag`, `environment`, `config`, or
+  `default`. `code` is `app_found`, `browser_preferred`, `browser_fallback` (no app
+  takes the target under `auto`, and `fallback` says why), `detach_required` (browser
+  delivery in non-interactive or structured mode without `--detach`),
+  `preference_unreadable`, or the delivery code below that sends it nowhere.
   The status of a dry run says only whether TARGET resolved, so a preference that cannot
   be read, which the app’s check never uses, is a decision and not a failure.
 
@@ -896,15 +904,24 @@ the agent names, unless `present_browser` is false
 
 ### Opening in a Browser
 
-Under `browser`, and under `auto` when no app takes the target, `metab open` starts
-`metab serve TARGET`, with its `--path`, as a server of its own: in a session of its
-own, with its output in a log file in the temporary folder, so it outlives the command
-and the terminal. It waits for the server’s `Serving <root> at <url>` line, and then for
-that address to answer `GET /api/identity` as a server of the target’s root, and reports
-it. The second wait is what says this server started: two servers started together can
-both find the same port free and print it, and the second to bind exits.
-The server opens the page in your browser once it answers, as `metab serve TARGET` in a
-terminal does, and serves until it is stopped:
+Under `browser`, and under `auto` when no app takes the target, `metab open` never
+spawns an implicit background server:
+
+- **Interactive terminal (text output, without `--detach`):** prints why it is opening
+  in a browser and runs `metab serve TARGET` (with `--path` and `--offline`) directly in
+  the foreground until Ctrl-C, with live clone progress and native Windows support.
+- **Explicit `--detach`:** starts `metab serve TARGET`, with its `--path` and
+  `--offline`, in a session of its own with output in a log file in the temporary
+  folder, waits for its `Serving <root> at <url>` line and for `GET /api/identity` to
+  answer as the target’s root, and reports the address, process ID, and log.
+  The second wait confirms this server started: two servers started together can both
+  find the same port free and print it, and the second to bind exits.
+  With `--open-in auto` (the default), `--detach` still hands off to an installed
+  `Metabrowser.app` first and starts a detached server only when no app takes the
+  target.
+- **Non-interactive or structured (`--json`/`--yaml`) without `--detach`:** refuses
+  cleanly with `detach_required` (status 4), naming `metab open --detach` and
+  `metab serve` without starting any process.
 
 ```json
 {
@@ -919,23 +936,24 @@ terminal does, and serves until it is stopped:
   "target": {"kind": "folder", "root": "/path/to/notes", "page": "/view/", "handoff": ["/path/to/notes"], "refusal": null},
   "confirmed": false,
   "code": "server_started",
-  "reason": "a metab server for the target runs detached at http://127.0.0.1:8411/view/ ...",
-  "fallback": {"code": "app_not_found", "reason": "LaunchServices knows no app ..."}
+  "reason": "Metabrowser.app not found; started detached local server (--detach) at http://127.0.0.1:8411/view/ ...",
+  "fallback": {"code": "app_not_found", "reason": "Metabrowser.app ..."}
 }
 ```
 
 | Code | Meaning |
 | --- | --- |
-| `server_started` | The server printed `url`, which answers as a server of the target, and opens it in a browser once the page answers; nothing confirms a browser shows it |
-| `server_starting` | The server runs, but has not printed its address, or its address has not answered as the target’s, in the time `metab open` waits, as a first clone can take minutes; `url` is null, the server opens the page once it answers, and `log` will hold the address |
-| `server_failed` | The server exited first, before or after it printed an address, or could not start; `reason` names its last line and `log` holds the rest, and the status is 1 |
+| `server_started` | The detached server printed `url`, which answers as a server of the target, and opens it in a browser once the page answers; nothing confirms a browser shows it |
+| `server_starting` | The detached server runs, but has not printed its address, or its address has not answered as the target’s, in the time `metab open` waits, as a first clone can take minutes; `url` is null, the server opens the page once it answers, and `log` will hold the address |
+| `server_failed` | The detached server exited first, before or after it printed an address, or could not start; `reason` names its last line and `log` holds the rest, and the status is 1 |
+| `detach_required` | Browser delivery was chosen in non-interactive or structured (`--json`/`--yaml`) mode without `--detach`, so no server was started; pass `--detach` or run `metab serve` under your own process manager, status 4 |
 
-`pid` is the server’s process ID: `kill PID` stops it.
+`pid` is the detached server’s process ID: `kill PID` stops it.
 `fallback`, under `auto`, is the code and reason that no app took the target.
-`server_announce_timeout_s` in `cli/present.py` is how long `metab open` waits, with the
-measurement that set it.
-Each `metab open` starts a server of its own; to show another page under the same root,
-open it on that server’s address rather than opening again.
+`server_announce_timeout_s` in `cli/present.py` is how long `metab open --detach` waits,
+with the measurement that set it.
+Each `metab open --detach` starts a server of its own; to show another page under the
+same root, open it on that server’s address rather than opening again.
 
 ### Turning Browser Delivery Off
 

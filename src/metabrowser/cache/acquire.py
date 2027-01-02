@@ -308,7 +308,12 @@ def _remote_state_for_cause(cause: NetworkCause | None) -> RemoteFailureState:
     return "network_unreachable"
 
 
-def _classified(source: GitSource, exc: GitCommandError) -> RemoteAccessError | None:
+def _classified(
+    source: GitSource,
+    exc: GitCommandError,
+    *,
+    connectivity_recorded: bool = False,
+) -> RemoteAccessError | None:
     """A typed failure for an https origin whose error text Git classifies.
 
     Only https: a ``file://`` failure's text names local paths, which could match.
@@ -317,7 +322,13 @@ def _classified(source: GitSource, exc: GitCommandError) -> RemoteAccessError | 
     if source.transport != "https":
         return None
     state = classify_remote_failure(exc.stderr_summary)
-    return None if state is None else RemoteAccessError(state, source.normalized)
+    return (
+        None
+        if state is None
+        else RemoteAccessError(
+            state, source.normalized, connectivity_recorded=connectivity_recorded
+        )
+    )
 
 
 class RefCaseCollisionError(ValidationFailedError):
@@ -542,23 +553,30 @@ async def acquire_into_staging(
                 timeout_s=probe_timeout_s,
             )
         except GitTimeoutError as exc:
+            recorded = False
             if coord is not None and host_port is not None:
                 coord.record_failure(host_port[0], "connect_timeout")
+                recorded = True
             if source.transport != "https":
                 raise
             raise RemoteAccessError(
                 "timed_out",
                 source.normalized,
                 detail=f"no answer within {REMOTE_PROBE_TIMEOUT_S:g} s",
+                connectivity_recorded=recorded,
             ) from exc
         except GitCommandError as exc:
+            recorded = False
             if coord is not None and host_port is not None:
                 cause = classify(exc.stderr_summary)
                 if cause is not None:
                     coord.record_failure(host_port[0], cause)
+                    recorded = True
             # ls-remote itself failed: the path is missing, is not a repository, or
             # cannot be read. A readable source without HEAD is refused below.
-            raise _classified(source, exc) or RemoteUnavailableError(
+            raise _classified(
+                source, exc, connectivity_recorded=recorded
+            ) or RemoteUnavailableError(
                 "the source could not be read as a Git repository; nothing was published"
             ) from exc
         if coord is not None and host_port is not None:
@@ -635,16 +653,18 @@ async def acquire_into_staging(
                 on_progress=on_progress,
             )
         except GitCommandError as exc:
+            recorded = False
             if coord is not None and host_port is not None:
                 cause = classify(exc.stderr_summary)
                 if cause is not None:
                     coord.record_failure(host_port[0], cause)
+                    recorded = True
             if _PARTIAL_CLONE_SOURCE.search(exc.stderr_summary):
                 raise PartialCloneSourceError(
                     "the source is a partial clone missing objects; clone it fully first"
                 ) from exc
             await _refuse_case_collisions(git_dir, fetched_ref_names(exc.stdout), cause=exc)
-            raise _classified(source, exc) or FetchFailedError(
+            raise _classified(source, exc, connectivity_recorded=recorded) or FetchFailedError(
                 "the fetch into staging failed"
             ) from exc
         if coord is not None and host_port is not None:

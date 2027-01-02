@@ -766,7 +766,7 @@ try {
       window.__contribProfImgBefore = document.querySelector(".folder-contributors-profile-identity img");
     })()`);
     const gitCallsBefore = recordedUrls.filter((u) => u.includes("/api/git/contributors")).length;
-    await press("1");
+    await d.evaluate(`document.getElementById("nav-refresh")?.click()`);
     assert.ok(
       await d.waitFor(
         `(() => {

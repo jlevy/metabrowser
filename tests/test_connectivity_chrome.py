@@ -6,17 +6,17 @@ Serves two isolated live ``metab`` instances in parallel — a local Git checkou
 one headless Chrome page via ``tests/dom/connectivity-chrome.mjs`` across three scenarios:
 
 1. Header control geometry & ordering (left group ``#header-home`` ->
-   ``#nav-network-btn``; right-aligned group ``#root-details`` -> ``#nav-refresh`` ->
-   ``#settings-control``), calm 8-bar completed-history header
-   thumbnail (no live bar, no divider, zero height transitions) placed left of the
-   sculpted 3-puff cumulus status-colored Cloud icon (zero ``.nav-network-state-dot``),
-   stacked OKLCH segments, pointer-only hover tooltip (``MetabrowserTooltip.show``)
-   holding steady across 250 ms and never opening on keyboard ``focus``, plus Light and
-   Dark theme computed WCAG contrast for all 5 Cloud icon states and all ``--meter-*``
-   bar and bandwidth tokens.
+   ``#root-details``; right-aligned group ``#nav-network-btn`` ->
+   ``#settings-control``, with no ``#nav-refresh`` in ``.app-header``), calm 8-bar
+   completed-history header thumbnail (no live bar, no divider, zero height transitions)
+   placed left of the sculpted 3-puff cumulus status-colored Cloud icon (zero
+   ``.nav-network-state-dot``), stacked OKLCH segments, pointer-only hover tooltip
+   (``MetabrowserTooltip.show``) holding steady across 250 ms and never opening on
+   keyboard ``focus``, plus Light and Dark theme computed WCAG contrast for all 5 Cloud
+   icon states and all ``--meter-*`` bar and bandwidth tokens.
 2. Body-portaled Cloud Status popover (``#network-status-panel``) with narrow sidebar
-   clamping (210 px), status badge + ``Work offline`` paired cleanly at the top (no
-   redundant ``Check now`` button), ``Timeline`` first tab, full-width 24-bar meter (10 s
+   clamping (210 px), status badge + ``Work offline`` + ``Refresh`` (``#nav-refresh``)
+   paired cleanly at the top (no redundant ``Check now`` button), ``Timeline`` first tab, full-width 24-bar meter (10 s
    default buckets: 23 gliding history bars + 1 unboxed regular live bar separated by a
    clean gap), 4-swatch legend with a fixed-width active/idle pill below the bars,
    explicit ``4m`` totals on the left + colored ``↑``/``↓`` 10 s live speed on the right,

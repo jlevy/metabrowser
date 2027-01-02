@@ -8,25 +8,28 @@ route could not say whether it read, rendered, waited on git, or compressed (res
 from __future__ import annotations
 
 import asyncio
+import gzip
 import hashlib
 import inspect
 import logging
 import re
 import subprocess
 import textwrap
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
 import pytest
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
-from starlette.middleware.gzip import GZipMiddleware
+from starlette.middleware.gzip import GZipMiddleware, IdentityResponder
 from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
 from metabrowser import server, server_timing
+from tests.loop_gate import held_until
 from tests.required_tools import require_git
 
 METRIC = re.compile(r"([a-z]+);dur=([0-9.]+)")
@@ -176,6 +179,194 @@ def test_the_timed_gzip_dispatch_is_still_starlettes() -> None:
     assert hashlib.sha256(source.encode()).hexdigest() == (
         "dd918c3ca1c924822a8badba2d98c7ba328eedb1af95ca5151d94a64bd321283"
     )
+    responder_source = textwrap.dedent(inspect.getsource(IdentityResponder.send_with_compression))
+    assert hashlib.sha256(responder_source.encode()).hexdigest() == (
+        "475bb784dc800dde1b81c528a62ab73b455c8147da520d891b7382c746ed0511"
+    )
+
+
+def test_large_single_shot_body_offloads_gzip_and_small_stays_inline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bodies >= GZIP_OFFLOAD_MIN_BYTES compress in a worker thread; smaller ones stay inline."""
+
+    seen_threads: list[tuple[int, int]] = []
+    loop_thread: list[int] = []
+    real_compress = gzip.compress
+
+    def recording_compress(
+        data: bytes, compresslevel: int = 9, *, mtime: float | None = None
+    ) -> bytes:
+        seen_threads.append((len(data), threading.get_ident()))
+        if mtime is None:
+            return real_compress(data, compresslevel=compresslevel)
+        return real_compress(data, compresslevel=compresslevel, mtime=mtime)
+
+    monkeypatch.setattr(server_timing.gzip, "compress", recording_compress)
+
+    small_payload = b"small-payload " * 200  # ~2.8 KiB (< 64 KiB)
+    large_payload = b"large-payload-entry " * 4000  # ~80 KiB (>= 64 KiB)
+    assert len(small_payload) < server_timing.GZIP_OFFLOAD_MIN_BYTES
+    assert len(large_payload) >= server_timing.GZIP_OFFLOAD_MIN_BYTES
+
+    async def small(_request: Request) -> Response:
+        loop_thread.append(threading.get_ident())
+        return Response(small_payload, media_type="text/plain")
+
+    async def large(_request: Request) -> Response:
+        loop_thread.append(threading.get_ident())
+        return Response(large_payload, media_type="text/plain")
+
+    app = Starlette(
+        routes=[Route("/small", small), Route("/large", large)],
+        middleware=[
+            Middleware(server._SlowRequestLogMiddleware, threshold_ms=0, verbose=True),
+            Middleware(server_timing.TimedGZipMiddleware, minimum_size=16, compresslevel=6),
+        ],
+    )
+    client = TestClient(app)
+    r_small = client.get("/small", headers={"accept-encoding": "gzip"})
+    r_large = client.get("/large", headers={"accept-encoding": "gzip"})
+
+    assert r_small.status_code == 200 and r_small.content == small_payload
+    assert r_small.headers["content-encoding"] == "gzip"
+    assert "encode" in _metrics(r_small.headers["server-timing"])
+
+    assert r_large.status_code == 200 and r_large.content == large_payload
+    assert r_large.headers["content-encoding"] == "gzip"
+    assert "Accept-Encoding" in r_large.headers["vary"]
+    assert "encode" in _metrics(r_large.headers["server-timing"])
+
+    assert len(seen_threads) == 2
+    assert seen_threads[0][1] == loop_thread[0], "small body should stay inline on the event loop"
+    assert seen_threads[1][1] != loop_thread[1], "large body should offload to a worker thread"
+
+
+def test_streaming_cancellation_mid_offload_does_not_block_event_loop_or_race_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancelling a streamed response while a worker thread compresses never stalls the loop
+    and hands stream teardown to the worker thread cleanly."""
+
+    entered = threading.Event()
+    release = threading.Event()
+    closed = threading.Event()
+    real_write = server_timing._TimedGZipResponder._write_streaming_chunk
+    real_close = server_timing._TimedGZipResponder._close_streams
+
+    def slow_write(
+        self: server_timing._TimedGZipResponder,
+        gzip_buffer: object,
+        gzip_file: object,
+        body: bytes,
+        *,
+        more_body: bool,
+    ) -> bytes:
+        entered.set()
+        release.wait(timeout=5.0)
+        return real_write(self, gzip_buffer, gzip_file, body, more_body=more_body)  # type: ignore[arg-type]
+
+    def tracking_close(self: server_timing._TimedGZipResponder) -> None:
+        real_close(self)
+        closed.set()
+
+    monkeypatch.setattr(server_timing._TimedGZipResponder, "_write_streaming_chunk", slow_write)
+    monkeypatch.setattr(server_timing._TimedGZipResponder, "_close_streams", tracking_close)
+
+    async def scenario() -> None:
+        chunk = b"stream-chunk " * 6000  # >= GZIP_OFFLOAD_MIN_BYTES
+
+        async def app(
+            _scope: object, _receive: object, send: Callable[[dict[str, object]], Awaitable[None]]
+        ) -> None:
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 200,
+                    "headers": [(b"content-type", b"text/plain")],
+                }
+            )
+            await send({"type": "http.response.body", "body": chunk, "more_body": True})
+            await send({"type": "http.response.body", "body": b"", "more_body": False})
+
+        async def noop_receive() -> dict[str, object]:
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def noop_send(_message: dict[str, object]) -> None:
+            return None
+
+        responder = server_timing._TimedGZipResponder(app, minimum_size=16, compresslevel=6)  # type: ignore[arg-type]
+        scope = {"type": "http", "headers": [(b"accept-encoding", b"gzip")]}
+        task = asyncio.create_task(responder(scope, noop_receive, noop_send))  # type: ignore[arg-type]
+        assert await held_until(entered, 5.0)
+        # Cancel while the worker is still blocked (release NOT set yet). If __call__'s
+        # finally block tried to acquire a lock held by the worker, await task would hang
+        # and the concurrent event-loop tick below would never run before release.
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=1.0)
+        loop_ticked_while_worker_held = False
+
+        async def tick_loop() -> None:
+            nonlocal loop_ticked_while_worker_held
+            await asyncio.sleep(0)
+            loop_ticked_while_worker_held = True
+
+        await asyncio.wait_for(tick_loop(), timeout=1.0)
+        assert loop_ticked_while_worker_held
+        assert not closed.is_set()
+        release.set()
+        assert await held_until(closed, 5.0)
+
+    asyncio.run(scenario())
+
+
+def test_mixed_size_streaming_chunks_decompress_identically_and_offload_only_large(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Streaming responses offload chunks >= GZIP_OFFLOAD_MIN_BYTES and keep smaller chunks inline."""
+
+    seen: list[tuple[int, int]] = []
+    loop_tid: list[int] = []
+    real_write = server_timing._TimedGZipResponder._write_streaming_chunk
+
+    def recording_write(
+        self: server_timing._TimedGZipResponder,
+        gzip_buffer: object,
+        gzip_file: object,
+        body: bytes,
+        *,
+        more_body: bool,
+    ) -> bytes:
+        seen.append((len(body), threading.get_ident()))
+        return real_write(self, gzip_buffer, gzip_file, body, more_body=more_body)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(
+        server_timing._TimedGZipResponder, "_write_streaming_chunk", recording_write
+    )
+    small_chunk = b"small-stream-" * 60
+    large_chunk = b"large-stream-chunk-" * 4500
+    assert len(small_chunk) < server_timing.GZIP_OFFLOAD_MIN_BYTES
+    assert len(large_chunk) >= server_timing.GZIP_OFFLOAD_MIN_BYTES
+
+    async def stream(_request: Request) -> StreamingResponse:
+        loop_tid.append(threading.get_ident())
+
+        async def body() -> AsyncIterator[bytes]:
+            yield small_chunk
+            yield large_chunk
+            yield small_chunk
+
+        return StreamingResponse(body(), media_type="text/plain")
+
+    answer = TestClient(_timed_app(stream)).get("/x", headers={"accept-encoding": "gzip"})
+    assert answer.status_code == 200
+    assert answer.headers["content-encoding"] == "gzip"
+    assert answer.content == small_chunk + large_chunk + small_chunk
+    # First chunk (small) inline, second chunk (large) offloaded, third chunk (small) inline.
+    assert seen[0][1] == loop_tid[0]
+    assert seen[1][1] != loop_tid[0]
+    assert seen[2][1] == loop_tid[0]
 
 
 def test_phases_nest_without_counting_twice_and_count_in_threads() -> None:

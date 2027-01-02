@@ -80,6 +80,7 @@ import metabrowser
 from devtools import app_contract, swift_text
 from devtools.app_contract import SCENARIO_SECTION, SHOWN_OUTPUT, Surface
 from metabrowser import recent_targets
+from metabrowser.builtin_plugins.code_analysis import fdu_status as fdu_status_mod
 from metabrowser.cli.doctor import DOCTOR_APP_ENV
 from metabrowser.cli.present import MINIMUM_METAB_KEY
 from metabrowser.git import file_ages
@@ -309,7 +310,10 @@ class _Sandbox:
         monkeypatch.setenv("METABROWSER_PLUGINS_DIRS", "")
         monkeypatch.setenv(OPEN_IN_ENV, "browser")
         # The doctor reports GitHub CLI's and fdu's states; these stand-ins answer them
-        # deterministically regardless of what is installed on the host.
+        # deterministically regardless of what is installed on the host. Opt into
+        # code-analysis here so the app-contract golden keeps exercising both enabled and
+        # disabled-with-remedy optional-tool plugin/doctor payloads.
+        monkeypatch.setattr(fdu_status_mod, "CODE_ANALYSIS_ENABLED", True)
         monkeypatch.setenv(
             "PATH",
             f"{GH_STAND_IN}{os.pathsep}{FDU_STAND_IN}{os.pathsep}{os.environ.get('PATH', '')}",

@@ -48,8 +48,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var selection = RuntimeSelection(settings: settings, setup: settings.usable(in: .live(saved: nil)))
     /// The window each waiting folder was asked to open in (`request(_:into:)`).
     private var waitingWindows = WaitingWindows<BrowserWindowController>()
-    /// The recent repositories the user chose that still wait in RuntimeSelection.
+    /// The recent or project-menu repositories the user chose that still wait in RuntimeSelection.
     private var waitingRecentRepositories: Set<URL> = []
+    /// Opens an external web page; tests replace this to verify dispatch without launching a browser.
+    var openExternalURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// Overrides opening a canonical GitHub repository mirror window in tests.
+    var onOpenRepositoryMirror: ((URL) -> Void)?
     /// The searches, rechecks, and choices that change `selection`, and what follows each.
     private lazy var operations: RuntimeOperations = {
         let settings = self.settings
@@ -995,9 +999,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let repository = PresentPlan.repositoryURL(url.absoluteString) else {
             return request(url, into: window, as: .opened)
         }
+        openNativeRepository(repository)
+    }
+
+    /// Opens a canonical GitHub repository directly as a cloud mirror window in
+    /// Metabrowser without an external-link clone confirmation prompt: shared by native
+    /// app choices (Help > Metabrowser Code, the title-bar mark dropdown, Open Recent,
+    /// the Dock menu, and the folder chooser).
+    func openNativeRepository(_ repository: URL) {
+        guard !isQuitting else { return }
+        guard let canonical = PresentPlan.repositoryURL(repository.absoluteString) else {
+            AppLog.app.error("refusing non-canonical repository URL \(repository.absoluteString, privacy: .public)")
+            return
+        }
         recheckChangedRuntime()
-        let root = SessionRoot.repository(repository)
-        let plan = PresentPlan(kind: .folder, repository: repository, link: repository, isRoot: true)
+        let root = SessionRoot.repository(canonical)
+        let plan = PresentPlan(kind: .folder, repository: canonical, link: canonical, isRoot: true)
         if sessions[root.key] != nil {
             _ = openEntered(plan, cloning: false)
             return
@@ -1008,17 +1025,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let isCloning = await self.lookUpCache(root, with: setup) != .cached
                 guard !self.isQuitting else { return }
                 guard !self.openEntered(plan, cloning: isCloning) else { return }
-                _ = self.selection.setupForOpening(repository)
-                if self.selection.waitingFolders.contains(repository) {
-                    self.waitingRecentRepositories.insert(repository)
+                _ = self.selection.setupForOpening(canonical)
+                if self.selection.waitingFolders.contains(canonical) {
+                    self.waitingRecentRepositories.insert(canonical)
                 }
                 if self.selection.droppedLinks > 0 { self.showNextLinkModal() }
                 if !self.selection.isBusy { self.showRuntimeSettings() }
             }
             return
         }
-        _ = selection.setupForOpening(repository)
-        if selection.waitingFolders.contains(repository) { waitingRecentRepositories.insert(repository) }
+        _ = selection.setupForOpening(canonical)
+        if selection.waitingFolders.contains(canonical) { waitingRecentRepositories.insert(canonical) }
         if selection.droppedLinks > 0 { showNextLinkModal() }
         if !selection.isBusy { showRuntimeSettings() }
     }
@@ -1850,8 +1867,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func perform(_ item: ProjectMenuItem) {
+        switch item.action {
+        case .openExternalURL(let url):
+            openExternalURL(url)
+        case .openRepositoryMirror(let repository):
+            if let onOpenRepositoryMirror {
+                onOpenRepositoryMirror(repository)
+            } else {
+                openNativeRepository(repository)
+            }
+        }
+    }
+
+    @objc func openWebsite(_ sender: Any?) {
+        perform(.website)
+    }
+
     @objc func openDocumentation(_ sender: Any?) {
-        NSWorkspace.shared.open(ProjectLinks.readme)
+        perform(.documentation)
+    }
+
+    @objc func openCode(_ sender: Any?) {
+        perform(.code)
     }
 
     // MARK: - Website data

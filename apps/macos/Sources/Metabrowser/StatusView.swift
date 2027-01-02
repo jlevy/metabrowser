@@ -69,7 +69,7 @@ struct StatusView: View {
                 VStack(spacing: 12) {
                     Text("Metabrowser needs the metab CLI before it can open \(folderName).")
                         .font(SettingsTypography.heading)
-                    Button("Open CLI Setup…", action: showSettings)
+                    NativePushButton(title: "Open CLI Setup…", action: showSettings)
                     ExternalLink(
                         "Installation and troubleshooting guide",
                         destination: ProjectLinks.installationGuide,
@@ -173,7 +173,7 @@ private struct FailureView: View {
                 DisclosureGroup {
                     RecentOutput(lines: failure.recentOutput)
                 } label: {
-                    Text("Recent server output").textSelection(.disabled)
+                    Text("Recent server output").textSelection(.disabled).nativePointerCursor()
                 }
             } else {
                 Label("Metabrowser could not serve \(folderName)", systemImage: "exclamationmark.triangle.fill")
@@ -188,21 +188,21 @@ private struct FailureView: View {
                     DisclosureGroup {
                         RecentOutput(lines: failure.recentOutput)
                     } label: {
-                        Text("Recent server output").textSelection(.disabled)
+                        Text("Recent server output").textSelection(.disabled).nativePointerCursor()
                     }
                 }
             }
             HStack {
-                Button("Retry", action: retry).keyboardShortcut(.defaultAction)
+                NativePushButton(title: "Retry", keyEquivalent: "\r", isProminent: true, action: retry)
                 if let gitHub = failure.gitHub {
-                    Button("Copy Message") {
+                    NativePushButton(title: "Copy Message") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(gitHub.copiedText(location: folderPath), forType: .string)
                     }
                 }
-                Button("Open Server Log", action: openServerLog)
+                NativePushButton(title: "Open Server Log", action: openServerLog)
                 Spacer()
-                Button("CLI Setup…", action: showSettings)
+                NativePushButton(title: "CLI Setup…", action: showSettings)
             }
             if let finderRecovery {
                 Text("You can reveal this diagnostic in Finder while repairing metab.")
@@ -212,7 +212,7 @@ private struct FailureView: View {
                         .font(SettingsTypography.body)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    Button("Reveal in Finder", action: finderRecovery.reveal)
+                    NativePushButton(title: "Reveal in Finder", action: finderRecovery.reveal)
                 }
             }
         }

@@ -799,13 +799,13 @@ async function combinedInteractions() {
     const box = button.getBoundingClientRect();
     const bounds = pane.getBoundingClientRect();
     const caret = button.querySelector(".source-ref-selector-caret").getBoundingClientRect();
-    const refresh = document.getElementById("nav-refresh");
-    const refreshBox = refresh.getBoundingClientRect();
+    const networkBtn = document.getElementById("nav-network-btn");
+    const networkBox = networkBtn.getBoundingClientRect();
     const answer = {
       truncated: name.scrollWidth > name.clientWidth,
       contained: box.right <= bounds.right && box.left >= bounds.left,
       caretHit: document.elementFromPoint(caret.x + caret.width / 2, caret.y + caret.height / 2)?.closest("button") === button,
-      refreshHit: document.elementFromPoint(refreshBox.x + refreshBox.width / 2, refreshBox.y + refreshBox.height / 2)?.closest("button") === refresh,
+      refreshHit: document.elementFromPoint(networkBox.x + networkBox.width / 2, networkBox.y + networkBox.height / 2)?.closest("button") === networkBtn,
     };
     name.textContent = text;
     pane.style.cssText = before;

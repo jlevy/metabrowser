@@ -39,7 +39,7 @@ work.
 | `E` | Errors | An event log is shown |
 | `D` | Info: how a SQLite database was read, its pages and log, and the SQLite library | A SQLite database or one of its tables is shown |
 | `O` | Overview | A folder is shown |
-| `E` | Code | A local folder is shown when `fdu` is installed |
+| `E` | Code | A local folder is shown when the in-progress Code Analysis plugin is enabled and `fdu` is installed |
 | `L` | Pulse | A Git repository’s root is shown |
 | `Y` | Activity | A Git repository’s root is shown |
 | `C` | Contributors | A Git repository’s root is shown |
@@ -93,10 +93,10 @@ Each control is numbered only while it is shown:
 
 | Screen | Numbered controls |
 | --- | --- |
-| Every tab | Refresh, the circular arrow at the top of the navigation pane, which is `1` under every tab: it refreshes everything the page shows, what is on screen first, and keeps its number while it waits |
-| The Files tab | After Refresh: Group by, Modified within (Any age), and File type (Any type), whether the filter drawer is open or closed; a Git pin has Modified within, and Group by age, only where its Git can read file ages |
-| The Pulls tab | After Refresh: Open, Closed, and All |
-| The Issues tab | After Refresh: Open, Closed, and All |
+| The Files tab | Group by, Modified within (Any age), and File type (Any type), whether the filter drawer is open or closed; a Git pin has Modified within, and Group by age, only where its Git can read file ages |
+| The Pulls tab | Open, Closed, and All |
+| The Issues tab | Open, Closed, and All |
+| Cloud Status popover | Refresh, immediately right of Work offline while the Cloud Status popover is open: it refreshes everything the page shows, what is on screen first, and keeps its number while it waits |
 | A pull request page | The header’s links and actions, such as Browse code, the status line’s Retry or Fetch where it offers one, and Browse the checkout, in the order the header shows them; Retry keeps its number while it waits |
 | A stack page | The status line’s Retry where it offers one, then Show the new comparison where it offers that |
 

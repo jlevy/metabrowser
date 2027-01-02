@@ -534,14 +534,18 @@ try {
   );
   assertChromeStable("zero-open Files -> Issues", t10, { checkRefreshing: true });
 
-  // A6 regression: clicking #nav-refresh once on unfiltered /issues sends strictly 1 POST
-  // (run at the end of Part 1 so hidden-tab refresh waves cannot affect cached-revisit checks).
+  // A6 regression: clicking #nav-refresh once inside Cloud Status popover on unfiltered
+  // /issues sends strictly 1 POST (run at the end of Part 1 so hidden-tab refresh waves
+  // cannot affect cached-revisit checks).
+  await browser.evaluate(`window.__clickVisible('#nav-network-btn', 'open cloud status popover')`);
+  await browser.waitFor(`document.getElementById("network-status-panel")?.hidden === false`, 5000);
   await browser.evaluate(`window.__net.length = 0`);
   await browser.evaluate(`window.__clickVisible('#nav-refresh', 'nav refresh on /issues')`);
   await browser.waitFor(
     `window.__net.some((f) => f.method === "POST" && f.url.startsWith("/api/plugin/github/issues-refresh")) && document.getElementById("nav-refresh")?.dataset.refreshing !== "true"`,
     10000,
   );
+  await browser.evaluate(`document.getElementById("nav-network-btn")?.click()`);
   await new Promise((r) => setTimeout(r, 250));
   const navRefreshPosts = await browser.evaluate(
     `window.__net.filter((f) => f.method === "POST" && f.url.startsWith("/api/plugin/github/issues-refresh"))`,
@@ -992,6 +996,85 @@ try {
     JSON.stringify(resetAfterActiveClick),
   );
 
+  // Live server parity check: both Issues and Pulls sidebar `Open | Closed | All` choosers
+  // must stay joined (`data-fit=null`, 0 px segment gap, single outer border) at default
+  // 300 px sidebar width, and both must wrap cleanly to `data-fit="wrap"` at 180 px.
+  const inspectLiveChooser = async (tab, toolbarId) => {
+    await browser.evaluate(
+      `window.__clickVisible('.nav-tab-bar .tab-btn[data-tab="${tab}"]', 'switch to ${tab} for chooser check')`,
+    );
+    await browser.waitFor(
+      `!document.getElementById(${JSON.stringify(toolbarId)})?.hidden && document.querySelectorAll('#${toolbarId} .chip-group .chip').length === 3`,
+      10000,
+    );
+    return browser.evaluate(`(async () => {
+      const pane = document.querySelector(".tree-pane");
+      const group = document.querySelector("#${toolbarId} .chip-group");
+      const waitFrames = () => new Promise((r) => {
+        let k = 4;
+        const next = () => (--k ? requestAnimationFrame(next) : r());
+        requestAnimationFrame(next);
+      });
+      await waitFrames();
+      const read = () => {
+        const gs = getComputedStyle(group);
+        const chips = [...group.querySelectorAll(".chip")].map((c) => {
+          const r = c.getBoundingClientRect();
+          const cs = getComputedStyle(c);
+          return {
+            left: +r.left.toFixed(2),
+            right: +r.right.toFixed(2),
+            top: +r.top.toFixed(2),
+            borderTop: cs.borderTopWidth,
+            radius: parseFloat(cs.borderTopLeftRadius),
+          };
+        });
+        return {
+          fit: group.getAttribute("data-fit"),
+          groupBorder: gs.borderTopWidth,
+          gaps: chips.slice(1).map((c, i) => +(c.left - chips[i].right).toFixed(2)),
+          chips,
+        };
+      };
+      const defaultState = read();
+      const savedW = pane.style.width;
+      pane.style.width = "180px";
+      await waitFrames();
+      const narrowFit = group.getAttribute("data-fit");
+      pane.style.width = savedW;
+      await waitFrames();
+      const restoredFit = group.getAttribute("data-fit");
+      return { defaultState, narrowFit, restoredFit };
+    })()`);
+  };
+  for (const [tab, toolbarId] of [
+    ["issues", "nav-toolbar-issues"],
+    ["pulls", "nav-toolbar-pulls"],
+  ]) {
+    const res = await inspectLiveChooser(tab, toolbarId);
+    const { defaultState, narrowFit, restoredFit } = res;
+    const joinedOk =
+      defaultState.fit === null &&
+      defaultState.groupBorder === "1px" &&
+      defaultState.chips.length === 3 &&
+      defaultState.chips.every(
+        (c) => c.borderTop === "0px" && c.radius === 0 && near(c.top, defaultState.chips[0].top),
+      ) &&
+      defaultState.gaps.every((g) => Math.abs(g) <= 0.5);
+    check(
+      `live ${tab} sidebar chooser stays joined at default 300px width and wraps at 180px`,
+      joinedOk && narrowFit === "wrap" && restoredFit === null,
+      JSON.stringify(res),
+    );
+  }
+  await browser.evaluate(
+    `window.__clickVisible('.nav-tab-bar .tab-btn[data-tab="issues"]', 'restore Issues tab')`,
+  );
+  await browser.waitFor(
+    `location.pathname === '/issues' && document.querySelector('#preview-pane .mb-object-item a[href^="/issue/"]') !== null`,
+    10000,
+  );
+
   // Direct non-retained URL load of `/issue/<n>`: U binds on frame 0 and returns to `/issues`,
   // and `/issues` overview `owner/repo` eyebrow link renders without default underline.
   const firstIssueHref = await browser.evaluate(
@@ -1028,6 +1111,130 @@ try {
       eyebrowTextDeco === "none",
       `textDecorationLine=${eyebrowTextDeco}`,
     );
+  }
+
+  // PR-number redirect through `/issue/<pr>`: redirecting `/issue/<pr>` -> `/pull/<pr>` must
+  // replace history and never poison the Issues tab's remembered destination so clicking
+  // Issues from `/pull/<pr>` stays on Issues instead of flickering and reverting to Pulls.
+  await browser.evaluate(
+    `document.querySelector('.nav-tab-bar .tab-btn[data-tab="pulls"]').click()`,
+  );
+  await browser.waitFor(
+    `document.querySelector('#preview-pane .mb-object-item a[href^="/pull/"]') !== null`,
+    10000,
+  );
+  const firstPrNumber = await browser.evaluate(
+    `(() => {
+      const href = document.querySelector('#preview-pane .mb-object-item a[href^="/pull/"]')?.getAttribute('href') ?? '';
+      const m = /^\\/pull\\/([1-9][0-9]*)/.exec(href);
+      return m ? Number(m[1]) : null;
+    })()`,
+  );
+  check("discovered a PR number for /issue/<pr> redirect check", Boolean(firstPrNumber));
+  if (firstPrNumber) {
+    // (a) Direct load of `/issue/<pr>` -> redirects to `/pull/<pr>` -> clicking Issues opens `/issues`.
+    await browser.send("Page.navigate", { url: `${POPULATED_BASE}/issue/${firstPrNumber}` });
+    await browser.waitFor(
+      `location.pathname === '/pull/${firstPrNumber}' && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'pulls' && document.documentElement.dataset.shellToolsReady === 'true'`,
+      15000,
+    );
+    await browser.evaluate(
+      `document.querySelector('.nav-tab-bar .tab-btn[data-tab="issues"]').click()`,
+    );
+    await browser.waitFor(
+      `location.pathname === '/issues' && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'issues' && document.querySelector('#preview-pane .mb-object-item') !== null`,
+      10000,
+    );
+    await new Promise((r) => setTimeout(r, 200));
+    const afterDirectRedirect = await browser.evaluate(`({
+      pathname: location.pathname,
+      tab: document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab ?? '',
+      hasRows: document.querySelector('#preview-pane .mb-object-item') !== null,
+    })`);
+    check(
+      "clicking Issues after direct /issue/<pr> redirect lands and stays on /issues",
+      afterDirectRedirect.pathname === "/issues" &&
+        afterDirectRedirect.tab === "issues" &&
+        afterDirectRedirect.hasRows,
+      JSON.stringify(afterDirectRedirect),
+    );
+
+    // (b) SPA navigation from an open issue to `/issue/<pr>` -> redirects to `/pull/<pr>`
+    //     without pushing a Back trap -> clicking Issues returns to the prior issue cleanly,
+    //     and `history.back()` from `/pull/<pr>` returns to the prior issue without bouncing.
+    if (firstIssueHref) {
+      await browser.evaluate(
+        `window.MetabrowserMainTabs.openRoute(${JSON.stringify(firstIssueHref)})`,
+      );
+      await browser.waitFor(
+        `location.pathname === ${JSON.stringify(firstIssueHref)} && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'issues' && document.querySelector('#preview-pane .github-detail-eyebrow') !== null`,
+        10000,
+      );
+      const histBefore = await browser.evaluate(`history.length`);
+      await browser.evaluate(
+        `window.MetabrowserMainTabs.openRoute(${JSON.stringify(`/issue/${firstPrNumber}`)})`,
+      );
+      await browser.waitFor(
+        `location.pathname === '/pull/${firstPrNumber}' && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'pulls'`,
+        10000,
+      );
+      const histAfter = await browser.evaluate(`history.length`);
+      if (histBefore < 50) {
+        check(
+          "SPA /issue/<pr> redirect replaces its own entry instead of pushing an extra history entry",
+          histAfter === histBefore + 1,
+          `before=${histBefore}, after=${histAfter}`,
+        );
+      }
+      await browser.evaluate(
+        `document.querySelector('.nav-tab-bar .tab-btn[data-tab="issues"]').click()`,
+      );
+      await browser.waitFor(
+        `location.pathname === ${JSON.stringify(firstIssueHref)} && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'issues' && document.querySelector('#preview-pane .github-detail-eyebrow') !== null`,
+        10000,
+      );
+      await new Promise((r) => setTimeout(r, 200));
+      const afterSpaRedirect = await browser.evaluate(`({
+        pathname: location.pathname,
+        tab: document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab ?? '',
+        hasDetail: document.querySelector('#preview-pane .github-detail-eyebrow') !== null,
+      })`);
+      check(
+        "clicking Issues after SPA /issue/<pr> redirect restores prior issue and never reverts to Pulls",
+        afterSpaRedirect.pathname === firstIssueHref &&
+          afterSpaRedirect.tab === "issues" &&
+          afterSpaRedirect.hasDetail,
+        JSON.stringify(afterSpaRedirect),
+      );
+
+      // Re-entering `/issue/<pr>` redirects again cleanly (no cached blank surface) and
+      // `history.back()` returns directly to `firstIssueHref` without a Back-button redirect trap.
+      await browser.evaluate(
+        `window.MetabrowserMainTabs.openRoute(${JSON.stringify(`/issue/${firstPrNumber}`)})`,
+      );
+      await browser.waitFor(
+        `location.pathname === '/pull/${firstPrNumber}' && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'pulls'`,
+        10000,
+      );
+      await browser.evaluate(`history.back()`);
+      await browser.waitFor(
+        `location.pathname === ${JSON.stringify(firstIssueHref)} && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'issues' && document.querySelector('#preview-pane .github-detail-eyebrow') !== null`,
+        10000,
+      );
+      await new Promise((r) => setTimeout(r, 200));
+      const afterHistoryBack = await browser.evaluate(`({
+        pathname: location.pathname,
+        tab: document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab ?? '',
+        hasDetail: document.querySelector('#preview-pane .github-detail-eyebrow') !== null,
+      })`);
+      check(
+        "history.back() after /issue/<pr> redirect returns to prior issue without bouncing back to Pulls",
+        afterHistoryBack.pathname === firstIssueHref &&
+          afterHistoryBack.tab === "issues" &&
+          afterHistoryBack.hasDetail,
+        JSON.stringify(afterHistoryBack),
+      );
+    }
   }
 } finally {
   await browser.close();

@@ -763,6 +763,7 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 flags = [
     "--bin",       # uv tool dir --bin
     "--hostname",  # gh auth login, status, and refresh, shown when GitHub refuses
+    "--python",    # uv tool install --python 3.14+gil, shown in Settings > CLI Setup
     "--scopes",    # gh auth refresh --scopes, shown when GitHub refuses
     "--template",  # git init --template= creates a checkout for the live history test
 ]

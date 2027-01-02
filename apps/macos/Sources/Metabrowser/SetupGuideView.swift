@@ -1,5 +1,6 @@
 import AppKit
 import ShellCore
+import ShellViews
 import SwiftUI
 
 /// Guided installation and upgrade steps shown in Settings > CLI Setup when no usable `metab`
@@ -164,8 +165,11 @@ struct CopyActionButton: View {
 }
 
 /// Native AppKit push button wrapper whose intrinsic size stays constant across `sizingTitles`,
-/// so clicking a button never resizes it or shifts adjacent controls.
+/// inheriting `ChromePushButton`'s pointing-hand cursor (when enabled) and smooth hover/press
+/// transitions so every button across Settings, Setup, Updates, Doctor, Welcome, and Status
+/// shares one interaction contract by construction.
 struct NativePushButton: NSViewRepresentable {
+    @Environment(\.isEnabled) private var isEnabled
     let title: String
     var sizingTitles: [String] = []
     var accessibilityLabel: String?
@@ -195,6 +199,7 @@ struct NativePushButton: NSViewRepresentable {
         if button.title != title {
             button.title = title
         }
+        button.isEnabled = isEnabled
         button.keyEquivalent = keyEquivalent
         button.bezelColor = isProminent ? .controlAccentColor : nil
         button.setAccessibilityLabel(accessibilityLabel ?? title)
@@ -211,9 +216,10 @@ struct NativePushButton: NSViewRepresentable {
     }
 }
 
-/// `NSButton` subclass whose `intrinsicContentSize` is the maximum size across a fixed set
-/// of candidate titles, guaranteeing the button never resizes when its title toggles.
-final class FixedWidthPushButton: NSButton {
+/// `ChromePushButton` subclass whose `intrinsicContentSize` is the maximum size across a
+/// fixed set of candidate titles, guaranteeing the button never resizes when its title
+/// toggles.
+final class FixedWidthPushButton: ChromePushButton {
     private var measuredTitles: [String] = []
     private var stableSize: NSSize?
 

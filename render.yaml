@@ -23,9 +23,21 @@ services:
       paths:
         - render.yaml
         - website/**
-        - apps/macos/PUBLISHED_RELEASE.json
+        - apps/macos/**
         - README.md
+        - LICENSE
+        - CHANGELOG.md
+        - SECURITY.md
+        - SUPPLY-CHAIN-SECURITY.md
+        - AGENTS.md
+        - CONTRIBUTING.md
+        - NOTICE.md
         - docs/**
+        - skills/**
+        - explorations/**
+        - devtools/**
+        - tests/**
+        - .github/**
         - images/**
         - src/metabrowser/**
         - pyproject.toml
@@ -36,6 +48,10 @@ services:
         value: "true"
       - key: UV_PYTHON_DOWNLOADS
         value: automatic
+    # Render Static Sites serve existing index.html files directly and do not
+    # apply routes redirect rules to them. Canonical / and /docs/ URLs are
+    # enforced via relative directory links, <link rel="canonical">, and the
+    # inline <head> history.replaceState canonicalizer emitted by website/build.py.
     headers:
       - path: /*
         name: Cache-Control
@@ -52,12 +68,36 @@ services:
       - path: /*
         name: X-Frame-Options
         value: SAMEORIGIN
+      - path: /*
+        name: Link
+        value: '</llms.txt>; rel="describedby"; type="text/markdown"'
       - path: /assets/*
         name: Cache-Control
         value: public, max-age=31536000, immutable
       - path: /*.md
+        name: Content-Type
+        value: text/markdown; charset=utf-8
+      - path: /*.md
         name: X-Robots-Tag
         value: noindex
-      - path: /docs/*.md
+      - path: /**/*.md
+        name: Content-Type
+        value: text/markdown; charset=utf-8
+      - path: /**/*.md
+        name: X-Robots-Tag
+        value: noindex
+      - path: /repo/*
+        name: X-Robots-Tag
+        value: noindex
+      - path: /raw/*
+        name: Content-Type
+        value: text/plain; charset=utf-8
+      - path: /raw/*
+        name: X-Robots-Tag
+        value: noindex
+      - path: /llms.txt
+        name: Content-Type
+        value: text/markdown; charset=utf-8
+      - path: /llms.txt
         name: X-Robots-Tag
         value: noindex

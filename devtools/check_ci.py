@@ -10,7 +10,7 @@ defines the four-tier cadence and where each check runs. This holds
 - **Triggers.** It runs on a push to ``main`` and on every pull request, with no other
   ``branches``, ``paths``, or ``types`` filter.
 - **Jobs.** ``plan``, ``lint`` (``lint-check`` and ``audit``), ``distribution``
-  (``build``), ``demo`` (``demo-check`` and ``demo-audit``), ``unit`` (``test-parallel``), ``goldens``
+  (``build`` and ``test-yaml-accelerator``), ``demo`` (``demo-check`` and ``demo-audit``), ``unit`` (``test-parallel``), ``goldens``
   (``test-goldens``), ``serial`` (``test-serial``), ``chrome`` (``test-chrome``),
   ``admitted-git`` (``test-admitted-git``), and ``ci-ok`` exist.
 - **Interpreters.** ``unit``, ``goldens``, and ``serial`` read ``python-version`` from
@@ -119,7 +119,7 @@ VERDICT_ENV: Final = {
 CHROME_JOB: Final = "chrome"
 REQUIRED_JOBS: Final = {
     "lint": frozenset({"lint-check", "audit"}),
-    "distribution": frozenset({"build"}),
+    "distribution": frozenset({"build", "test-yaml-accelerator"}),
     "demo": frozenset({"demo-check", "demo-audit"}),
     "admitted-git": frozenset({"test-admitted-git"}),
 }
@@ -589,8 +589,14 @@ def check_nightly(nightly: Json, ci: Json, expected: list[str] | None = None) ->
         elif target not in _targets_of(runs(job)):
             errors.append(f"nightly.yml job {job_name} runs no `make {target}`")
 
-    if "alert" not in found:
+    alert = found.get("alert")
+    if alert is None:
         errors.append("nightly.yml has no alert job")
+    else:
+        if missing := sorted(set(found) - {"alert"} - _needs(alert)):
+            errors.append(f"nightly.yml alert must need every other job; it leaves out {missing}")
+        if alert.get("if") not in VERDICT_IF:
+            errors.append("nightly.yml alert must run if: ${{ !cancelled() }}")
     return errors
 
 

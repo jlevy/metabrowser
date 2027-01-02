@@ -34,8 +34,9 @@ each counted in full, so their sum can exceed the request's own time.
 **What a phase measures.** A phase is wall-clock time, not CPU time, and it is taken on
 the request's path around the work it names: a phase around
 ``await asyncio.to_thread(...)`` includes the wait for a pool thread and for the event
-loop to resume the request, and one on the event loop, such as the gzip middleware's
-``encode``, holds the loop for its whole span. Every route times a phase this way, the
+loop to resume the request, while inline compression below
+:data:`GZIP_OFFLOAD_MIN_BYTES` runs directly on the event loop and bodies at or above it
+compress off the loop in ``asyncio.to_thread``. Every route times a phase this way, the
 asset store (:mod:`metabrowser.encoded_assets`) included, so one phase name means one
 quantity in every family (review B of #455, B4). Timing inside the thread instead would
 leave out the queueing a loaded pool adds, which is part of what the request waited for.
@@ -66,19 +67,38 @@ waits for the client to drain the body, which grow with the bytes sent.
 
 from __future__ import annotations
 
+import asyncio
+import gzip
+import io
 import threading
 import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
-from starlette.middleware.gzip import GZipMiddleware, GZipResponder, IdentityResponder
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.middleware.gzip import (
+    DEFAULT_EXCLUDED_CONTENT_TYPES,
+    GZipMiddleware,
+    IdentityResponder,
+)
 
 from metabrowser import delivery
 
 if TYPE_CHECKING:
-    from starlette.types import ASGIApp, Receive, Scope, Send
+    from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+
+# Offload gzip compression to a worker thread at or above this uncompressed size so large
+# responses cannot stall the asyncio event loop. Measured on Apple Silicon, Python 3.14,
+# level 6 (2027-01-01):
+# - <= 32 KiB: inline gzip took 0.03-0.06 ms vs ~0.3-0.5 ms for an asyncio.to_thread hop.
+# - 64 KiB: inline crossed ~0.27 ms on repetitive JSON and ~2.0 ms on diverse paths/prose
+#   at the ~33 MB/s rate measured in 2026-11-11.
+# - 8 MiB: offloading cut event-loop stall from 89.7 ms (repetitive) and 1,000+ ms (real
+#   12 MiB /api/catalog payloads) down to ~3.8 ms.
+GZIP_OFFLOAD_MIN_BYTES: Final = 64 * 1024
 
 
 class Record:
@@ -190,21 +210,164 @@ def log_value(record: Record) -> str:
     return ",".join(f"{name}:{ms:.1f}" for name, ms in record.totals()) or "-"
 
 
-class _TimedGZipResponder(GZipResponder):
-    def apply_compression(self, body: bytes, *, more_body: bool) -> bytes:
+class _TimedGZipResponder(IdentityResponder):
+    """Timed gzip responder that offloads large payloads without blocking teardown.
+
+    Single-shot responses compress through stateless :func:`gzip.compress` and never
+    allocate a streaming :class:`gzip.GzipFile` or buffer. Streaming responses lazily
+    allocate one gzip stream on their first chunk and coordinate teardown through a
+    short-held ``_state_lock`` that is never held across compression or ``close()`` so
+    cancelling a request mid-compression never stalls the asyncio event loop.
+    """
+
+    content_encoding = "gzip"
+
+    def __init__(self, app: ASGIApp, minimum_size: int, compresslevel: int = 9) -> None:
+        super().__init__(app, minimum_size)
+        self._compresslevel = compresslevel
+        self._state_lock = threading.Lock()
+        self._in_use = False
+        self._closed = False
+        self._gzip_buffer: io.BytesIO | None = None
+        self._gzip_file: gzip.GzipFile | None = None
+
+    def _ensure_stream(self) -> tuple[io.BytesIO, gzip.GzipFile]:
+        if self._gzip_buffer is None or self._gzip_file is None:
+            buf = io.BytesIO()
+            self._gzip_buffer = buf
+            self._gzip_file = gzip.GzipFile(
+                mode="wb", fileobj=buf, compresslevel=self._compresslevel
+            )
+        return self._gzip_buffer, self._gzip_file
+
+    def _close_streams(self) -> None:
+        gzip_file = self._gzip_file
+        gzip_buffer = self._gzip_buffer
+        self._gzip_file = None
+        self._gzip_buffer = None
+        try:
+            if gzip_file is not None:
+                gzip_file.close()
+        finally:
+            if gzip_buffer is not None:
+                gzip_buffer.close()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            with self._state_lock:
+                self._closed = True
+                should_close = not self._in_use
+            if should_close:
+                self._close_streams()
+
+    def _write_streaming_chunk(
+        self, gzip_buffer: io.BytesIO, gzip_file: gzip.GzipFile, body: bytes, *, more_body: bool
+    ) -> bytes:
+        gzip_file.write(body)
+        if not more_body:
+            gzip_file.close()
+        out = gzip_buffer.getvalue()
+        gzip_buffer.seek(0)
+        gzip_buffer.truncate()
+        return out
+
+    def _compress_streaming_chunk(self, body: bytes, *, more_body: bool) -> bytes:
+        with self._state_lock:
+            if self._closed:
+                return b""
+            self._in_use = True
+        try:
+            gzip_buffer, gzip_file = self._ensure_stream()
+            return self._write_streaming_chunk(gzip_buffer, gzip_file, body, more_body=more_body)
+        finally:
+            with self._state_lock:
+                self._in_use = False
+                should_close = self._closed
+            if should_close:
+                self._close_streams()
+
+    async def _compress_single_shot(self, body: bytes) -> bytes:
         with phase("encode"):
-            return super().apply_compression(body, more_body=more_body)
+            if len(body) >= GZIP_OFFLOAD_MIN_BYTES:
+                return await asyncio.to_thread(
+                    gzip.compress, body, compresslevel=self._compresslevel
+                )
+            return gzip.compress(body, compresslevel=self._compresslevel)
+
+    async def _compress_streaming(self, body: bytes, *, more_body: bool) -> bytes:
+        with phase("encode"):
+            if len(body) >= GZIP_OFFLOAD_MIN_BYTES:
+                return await asyncio.to_thread(
+                    self._compress_streaming_chunk, body, more_body=more_body
+                )
+            return self._compress_streaming_chunk(body, more_body=more_body)
+
+    async def send_with_compression(self, message: Message) -> None:
+        message_type = message["type"]
+        if message_type == "http.response.start":
+            self.initial_message = message
+            headers = Headers(raw=self.initial_message["headers"])
+            self.content_encoding_set = "content-encoding" in headers
+            self.content_type_is_excluded = headers.get("content-type", "").startswith(
+                DEFAULT_EXCLUDED_CONTENT_TYPES
+            )
+        elif message_type == "http.response.body" and (
+            self.content_encoding_set or self.content_type_is_excluded
+        ):
+            if not self.started:
+                self.started = True
+                await self.send(self.initial_message)
+            await self.send(message)
+        elif message_type == "http.response.body" and not self.started:
+            self.started = True
+            body = message.get("body", b"")
+            more_body = message.get("more_body", False)
+            if len(body) < self.minimum_size and not more_body:
+                await self.send(self.initial_message)
+                await self.send(message)
+            elif not more_body:
+                compressed = await self._compress_single_shot(body)
+                headers = MutableHeaders(raw=self.initial_message["headers"])
+                headers.add_vary_header("Accept-Encoding")
+                if compressed != body:
+                    headers["Content-Encoding"] = self.content_encoding
+                    headers["Content-Length"] = str(len(compressed))
+                    message["body"] = compressed
+                await self.send(self.initial_message)
+                await self.send(message)
+            else:
+                compressed = await self._compress_streaming(body, more_body=True)
+                headers = MutableHeaders(raw=self.initial_message["headers"])
+                headers.add_vary_header("Accept-Encoding")
+                if compressed != body:
+                    headers["Content-Encoding"] = self.content_encoding
+                    del headers["Content-Length"]
+                    message["body"] = compressed
+                await self.send(self.initial_message)
+                await self.send(message)
+        elif message_type == "http.response.body":
+            body = message.get("body", b"")
+            more_body = message.get("more_body", False)
+            message["body"] = await self._compress_streaming(body, more_body=more_body)
+            await self.send(message)
+        elif message_type == "http.response.pathsend":  # pragma: no branch
+            await self.send(self.initial_message)
+            await self.send(message)
 
 
 class TimedGZipMiddleware(GZipMiddleware):
     """Starlette's gzip middleware, with the compression it does counted as ``encode``.
 
     The research of 2026-11-11 measured level 6 at about 33 MB/s on the event loop, about
-    93 ms for a cold landing's 3.1 MB, and ``Server-Timing`` showed none of it. The choice
-    of responder is Starlette's own, copied from ``GZipMiddleware.__call__`` in Starlette
-    1.3.1 so the gzip one can be the timed one; ``tests/test_server_timing.py`` fails when
-    that method changes, so an upgrade re-reads this copy. One test differs from
-    Starlette's: whether a request is sent gzip is :func:`metabrowser.delivery.gzip_wanted`,
+    93 ms for a cold landing's 3.1 MB, and ``Server-Timing`` showed none of it. Bodies at
+    or above :data:`GZIP_OFFLOAD_MIN_BYTES` compress off the event loop in
+    ``asyncio.to_thread`` so multi-megabyte responses cannot stall concurrent routes. The
+    choice of responder is Starlette's own, copied from ``GZipMiddleware.__call__`` in
+    Starlette 1.3.1 so the gzip one can be the timed one; ``tests/test_server_timing.py``
+    fails when that method changes, so an upgrade re-reads this copy. One test differs
+    from Starlette's: whether a request is sent gzip is :func:`metabrowser.delivery.gzip_wanted`,
     which leaves a loopback client of a server started for local use uncompressed (H115)
     and otherwise is Starlette's own test of ``Accept-Encoding``.
     """
@@ -224,6 +387,7 @@ class TimedGZipMiddleware(GZipMiddleware):
 
 
 __all__ = [
+    "GZIP_OFFLOAD_MIN_BYTES",
     "Record",
     "TimedGZipMiddleware",
     "begin",

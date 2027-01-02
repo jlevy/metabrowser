@@ -62,13 +62,23 @@ class PullDataError(Exception):
     """Pull-request data could not be read or fetched; ``state`` says why.
 
     The message is for the user: it names what was asked for and never a local path, a
-    token, or gh's or Git's own text.
+    token, or gh's or Git's own text. ``connectivity_recorded`` is true when the
+    underlying transport layer already recorded this failure on
+    :class:`~metabrowser.connectivity.ConnectivityCoordinator`.
     """
 
-    def __init__(self, state: PullDataState, message: str, *, reset_at: str | None = None) -> None:
+    def __init__(
+        self,
+        state: PullDataState,
+        message: str,
+        *,
+        reset_at: str | None = None,
+        connectivity_recorded: bool = False,
+    ) -> None:
         super().__init__(message)
         self.state: PullDataState = state
         self.reset_at = reset_at
+        self.connectivity_recorded: bool = connectivity_recorded
 
 
 def refresh_outcome_for_error(exc: GhError | PullDataError) -> PullDataState:
@@ -298,7 +308,10 @@ async def active_account() -> str:
         return await gh_account()
     except GhError as exc:
         raise PullDataError(
-            refresh_outcome_for_error(exc), str(exc), reset_at=exc.reset_at
+            refresh_outcome_for_error(exc),
+            str(exc),
+            reset_at=exc.reset_at,
+            connectivity_recorded=exc.connectivity_recorded,
         ) from exc
 
 
@@ -309,7 +322,10 @@ async def get_response(path: str, *, etag: str | None, now: datetime) -> GhRespo
         raise PageTooLargeError from exc
     except GhError as exc:
         raise PullDataError(
-            refresh_outcome_for_error(exc), str(exc), reset_at=exc.reset_at
+            refresh_outcome_for_error(exc),
+            str(exc),
+            reset_at=exc.reset_at,
+            connectivity_recorded=exc.connectivity_recorded,
         ) from exc
 
 

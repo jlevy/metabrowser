@@ -1,4 +1,101 @@
+# metab open notes
+exit: 0
+--- stdout ---
+Metabrowser.app not found; starting local server in the foreground and opening your browser (Ctrl-C to stop).
+--- stderr ---
+--- launch_services ---
+io.github.jlevy.metabrowser -> none
+io.github.jlevy.metabrowser.dev -> none
+--- open ---
+--- server ---
+metab serve -- notes  [foreground]
+# metab open notes --open-in browser
+exit: 0
+--- stdout ---
+Browser selected (--open-in browser); starting local server in the foreground and opening your browser (Ctrl-C to stop).
+--- stderr ---
+--- launch_services ---
+--- open ---
+--- server ---
+metab serve -- notes  [foreground]
+# metab open notes
+exit: 4
+--- stdout ---
+--- stderr ---
+Error: not served: Metabrowser.app not found, and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach notes` to start a detached server (prints URL, PID, and log), or run `metab serve notes` under your own process manager (detach_required)
+--- launch_services ---
+io.github.jlevy.metabrowser -> none
+io.github.jlevy.metabrowser.dev -> none
+--- open ---
+--- server ---
 # metab open notes --json
+exit: 4
+--- stdout ---
+{
+  "delivered_to": "none",
+  "open_in": "auto",
+  "open_in_source": "default",
+  "bundle_id": null,
+  "bundle_path": null,
+  "url": null,
+  "pid": null,
+  "log": null,
+  "target": {
+    "kind": "folder",
+    "is_root": true,
+    "root": "<ROOT>/notes",
+    "page": "/view/",
+    "handoff": [
+      "<ROOT>/notes"
+    ],
+    "refusal": null
+  },
+  "confirmed": false,
+  "code": "detach_required",
+  "reason": "Metabrowser.app not found, and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach notes` to start a detached server (prints URL, PID, and log), or run `metab serve notes` under your own process manager",
+  "fallback": {
+    "code": "app_not_found",
+    "reason": "Metabrowser.app (io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev) was not found; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT"
+  }
+}
+--- stderr ---
+--- launch_services ---
+io.github.jlevy.metabrowser -> none
+io.github.jlevy.metabrowser.dev -> none
+--- open ---
+--- server ---
+# metab open notes --open-in browser --json
+exit: 4
+--- stdout ---
+{
+  "delivered_to": "none",
+  "open_in": "browser",
+  "open_in_source": "flag",
+  "bundle_id": null,
+  "bundle_path": null,
+  "url": null,
+  "pid": null,
+  "log": null,
+  "target": {
+    "kind": "folder",
+    "is_root": true,
+    "root": "<ROOT>/notes",
+    "page": "/view/",
+    "handoff": [
+      "<ROOT>/notes"
+    ],
+    "refusal": null
+  },
+  "confirmed": false,
+  "code": "detach_required",
+  "reason": "Browser selected (--open-in browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach --open-in browser notes` to start a detached server (prints URL, PID, and log), or run `metab serve notes` under your own process manager",
+  "fallback": null
+}
+--- stderr ---
+--- launch_services ---
+--- open ---
+--- server ---
+# metab open notes --detach --json
 exit: 0
 --- stdout ---
 {
@@ -22,7 +119,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "server_started",
-  "reason": "a metab server for the target runs detached at http://127.0.0.1:8413/view/, which answers as the target's, and opens it in a browser once the page answers; nothing confirms that a browser shows it. Its output is in <ROOT>/logs/metab-present-XXXXXXXX.log; stop it with kill 12345",
+  "reason": "Metabrowser.app not found; started detached local server (--detach) at http://127.0.0.1:8413/view/ (pid 12345, log <ROOT>/logs/metab-present-XXXXXXXX.log; stop with kill 12345); opens in your browser once ready, nothing confirms a browser shows it",
   "fallback": {
     "code": "app_not_found",
     "reason": "Metabrowser.app (io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev) was not found; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT"
@@ -35,23 +132,10 @@ io.github.jlevy.metabrowser.dev -> none
 --- open ---
 --- server ---
 metab serve -- notes
-# metab open notes --path docs/guide.md
+# metab open notes --path docs/guide.md --detach
 exit: 0
 --- stdout ---
-delivered_to: browser
-open_in: auto (default)
-url: http://127.0.0.1:8413/view/
-pid: 12345
-log: <ROOT>/logs/metab-present-XXXXXXXX.log
-kind: file
-is_root: false
-root: <ROOT>/notes
-page: /view/docs/guide.md
-handoff: <ROOT>/notes <ROOT>/notes/docs/guide.md
-confirmed: false
-code: server_started
-reason: a metab server for the target runs detached at http://127.0.0.1:8413/view/, which answers as the target's, and opens it in a browser once the page answers; nothing confirms that a browser shows it. Its output is in <ROOT>/logs/metab-present-XXXXXXXX.log; stop it with kill 12345
-fallback: app_not_found: Metabrowser.app (io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev) was not found; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT
+Metabrowser.app not found; started detached local server (--detach) at http://127.0.0.1:8413/view/ (pid 12345, log <ROOT>/logs/metab-present-XXXXXXXX.log; stop with kill 12345).
 --- stderr ---
 --- launch_services ---
 io.github.jlevy.metabrowser -> none
@@ -59,7 +143,7 @@ io.github.jlevy.metabrowser.dev -> none
 --- open ---
 --- server ---
 metab serve --path docs/guide.md -- notes
-# metab open https://github.com/octo/demo/pull/7 --json
+# metab open https://github.com/octo/demo/pull/7 --detach --json
 exit: 0
 --- stdout ---
 {
@@ -83,7 +167,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "server_started",
-  "reason": "a metab server for the target runs detached at http://127.0.0.1:8413/view/, which answers as the target's, and opens it in a browser once the page answers; nothing confirms that a browser shows it. Its output is in <ROOT>/logs/metab-present-XXXXXXXX.log; stop it with kill 12345",
+  "reason": "Metabrowser.app not found; started detached local server (--detach) at http://127.0.0.1:8413/view/ (pid 12345, log <ROOT>/logs/metab-present-XXXXXXXX.log; stop with kill 12345); opens in your browser once ready, nothing confirms a browser shows it",
   "fallback": {
     "code": "app_not_found",
     "reason": "Metabrowser.app (io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev) was not found; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT"
@@ -96,7 +180,7 @@ io.github.jlevy.metabrowser.dev -> none
 --- open ---
 --- server ---
 metab serve -- https://github.com/octo/demo/pull/7
-# metab open notes --json
+# metab open notes --detach --json
 exit: 0
 --- stdout ---
 {
@@ -120,7 +204,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "server_started",
-  "reason": "a metab server for the target runs detached at http://127.0.0.1:8413/view/, which answers as the target's, and opens it in a browser once the page answers; nothing confirms that a browser shows it. Its output is in <ROOT>/logs/metab-present-XXXXXXXX.log; stop it with kill 12345",
+  "reason": "Metabrowser.app is not installed in Applications; started detached local server (--detach) at http://127.0.0.1:8413/view/ (pid 12345, log <ROOT>/logs/metab-present-XXXXXXXX.log; stop with kill 12345); opens in your browser once ready, nothing confirms a browser shows it",
   "fallback": {
     "code": "app_not_installed",
     "reason": "Metabrowser at <ROOT>/apps/macos/build/dev/Metabrowser.app is not installed in an Applications folder; metab open sends only to an app at /Applications/Metabrowser.app or ~/Applications/Metabrowser.app, so install the Metabrowser app at one of them"
@@ -133,7 +217,7 @@ io.github.jlevy.metabrowser.dev -> <ROOT>/apps/macos/build/dev/Metabrowser.app
 --- open ---
 --- server ---
 metab serve -- notes
-# metab open notes --json
+# metab open notes --detach --json
 exit: 1
 --- stdout ---
 {
@@ -170,7 +254,7 @@ io.github.jlevy.metabrowser.dev -> none
 --- open ---
 --- server ---
 metab serve -- notes  [stand-in told to exit 1 first]
-# metab open notes
+# metab open notes --detach
 exit: 1
 --- stdout ---
 --- stderr ---
@@ -181,7 +265,7 @@ io.github.jlevy.metabrowser.dev -> none
 --- open ---
 --- server ---
 metab serve -- notes  [stand-in told to exit 1 first]
-# metab open https://github.com/octo/demo --json
+# metab open https://github.com/octo/demo --detach --json
 exit: 0
 --- stdout ---
 {
@@ -205,7 +289,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "server_starting",
-  "reason": "a metab server for the target runs detached and has not said where it serves after 0.5 s, as a first clone can take minutes; it opens the page in a browser once it answers. Its output is in <ROOT>/logs/metab-present-XXXXXXXX.log; stop it with kill 12345",
+  "reason": "Metabrowser.app not found; detached local server (--detach) has not said where it serves after 0.5 s, as a first clone can take minutes (pid 12345, log <ROOT>/logs/metab-present-XXXXXXXX.log; stop with kill 12345); opens in your browser once ready",
   "fallback": {
     "code": "app_not_found",
     "reason": "Metabrowser.app (io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev) was not found; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT"
@@ -218,23 +302,10 @@ io.github.jlevy.metabrowser.dev -> none
 --- open ---
 --- server ---
 metab serve -- https://github.com/octo/demo  [stand-in told to say nothing yet]
-# metab open https://github.com/octo/demo
+# metab open https://github.com/octo/demo --detach
 exit: 0
 --- stdout ---
-delivered_to: browser
-open_in: auto (default)
-url: (not yet)
-pid: 12345
-log: <ROOT>/logs/metab-present-XXXXXXXX.log
-kind: folder
-is_root: true
-root: https://github.com/octo/demo
-page: /view/
-handoff: https://github.com/octo/demo
-confirmed: false
-code: server_starting
-reason: a metab server for the target runs detached and has not said where it serves after 0.5 s, as a first clone can take minutes; it opens the page in a browser once it answers. Its output is in <ROOT>/logs/metab-present-XXXXXXXX.log; stop it with kill 12345
-fallback: app_not_found: Metabrowser.app (io.github.jlevy.metabrowser or io.github.jlevy.metabrowser.dev) was not found; install or build the Metabrowser app and open it once, or serve the target with metab serve ROOT
+Metabrowser.app not found; detached local server (--detach) is still starting after 0.5 s (pid 12345, log <ROOT>/logs/metab-present-XXXXXXXX.log; stop with kill 12345).
 --- stderr ---
 --- launch_services ---
 io.github.jlevy.metabrowser -> none
@@ -242,7 +313,7 @@ io.github.jlevy.metabrowser.dev -> none
 --- open ---
 --- server ---
 metab serve -- https://github.com/octo/demo  [stand-in told to say nothing yet]
-# SERVER_STAND_IN_TAKEN_URL=http://127.0.0.1:8413/view/ metab open notes --open-in browser --json
+# SERVER_STAND_IN_TAKEN_URL=http://127.0.0.1:8413/view/ metab open notes --open-in browser --detach --json
 exit: 1
 --- stdout ---
 {
@@ -274,7 +345,7 @@ exit: 1
 --- open ---
 --- server ---
 metab serve -- notes
-# metab open notes --open-in browser --json
+# metab open notes --open-in browser --detach --json
 exit: 0
 --- stdout ---
 {
@@ -298,7 +369,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "server_started",
-  "reason": "a metab server for the target runs detached at http://127.0.0.1:8413/view/, which answers as the target's, and opens it in a browser once the page answers; nothing confirms that a browser shows it. Its output is in <ROOT>/logs/metab-present-XXXXXXXX.log; stop it with kill 12345",
+  "reason": "Browser selected (--open-in browser); started detached local server (--detach) at http://127.0.0.1:8413/view/ (pid 12345, log <ROOT>/logs/metab-present-XXXXXXXX.log; stop with kill 12345); opens in your browser once ready, nothing confirms a browser shows it",
   "fallback": null
 }
 --- stderr ---
@@ -306,7 +377,7 @@ exit: 0
 --- open ---
 --- server ---
 metab serve -- notes
-# METABROWSER_OPEN_IN=browser metab open notes --json
+# METABROWSER_OPEN_IN=browser metab open notes --detach --json
 exit: 0
 --- stdout ---
 {
@@ -330,7 +401,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "server_started",
-  "reason": "a metab server for the target runs detached at http://127.0.0.1:8413/view/, which answers as the target's, and opens it in a browser once the page answers; nothing confirms that a browser shows it. Its output is in <ROOT>/logs/metab-present-XXXXXXXX.log; stop it with kill 12345",
+  "reason": "Browser selected (METABROWSER_OPEN_IN=browser); started detached local server (--detach) at http://127.0.0.1:8413/view/ (pid 12345, log <ROOT>/logs/metab-present-XXXXXXXX.log; stop with kill 12345); opens in your browser once ready, nothing confirms a browser shows it",
   "fallback": null
 }
 --- stderr ---
@@ -338,7 +409,7 @@ exit: 0
 --- open ---
 --- server ---
 metab serve -- notes
-# metab open notes --json
+# metab open notes --detach --json
 exit: 0
 --- stdout ---
 {
@@ -362,7 +433,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "server_started",
-  "reason": "a metab server for the target runs detached at http://127.0.0.1:8413/view/, which answers as the target's, and opens it in a browser once the page answers; nothing confirms that a browser shows it. Its output is in <ROOT>/logs/metab-present-XXXXXXXX.log; stop it with kill 12345",
+  "reason": "Browser selected (open_in: browser); started detached local server (--detach) at http://127.0.0.1:8413/view/ (pid 12345, log <ROOT>/logs/metab-present-XXXXXXXX.log; stop with kill 12345); opens in your browser once ready, nothing confirms a browser shows it",
   "fallback": null
 }
 --- stderr ---
@@ -396,7 +467,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "not_confirmed",
-  "reason": "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it",
+  "reason": "Opening <ROOT>/notes in Metabrowser.app (native app found); macOS accepted the handoff, and nothing confirms a window shows it yet",
   "fallback": null
 }
 --- stderr ---
@@ -432,7 +503,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "not_confirmed",
-  "reason": "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it",
+  "reason": "Opening <ROOT>/notes in Metabrowser.app (--open-in app); macOS accepted the handoff, and nothing confirms a window shows it yet",
   "fallback": null
 }
 --- stderr ---
@@ -452,6 +523,17 @@ Usage: metab open [OPTIONS] [TARGET]
 Try 'metab open --help' for help.
 
 Error: --app-bundle-id is not valid with --open-in browser, which looks for no app
+--- launch_services ---
+--- open ---
+--- server ---
+# metab open notes --open-in app --detach
+exit: 2
+--- stdout ---
+--- stderr ---
+Usage: metab open [OPTIONS] [TARGET]
+Try 'metab open --help' for help.
+
+Error: --detach is only valid when opening in a browser
 --- launch_services ---
 --- open ---
 --- server ---
@@ -493,7 +575,7 @@ io.github.jlevy.metabrowser -> none
 io.github.jlevy.metabrowser.dev -> none
 --- open ---
 --- server ---
-# metab open notes --open-in browser
+# metab open notes --open-in browser --detach
 exit: 4
 --- stdout ---
 --- stderr ---
@@ -503,7 +585,7 @@ Error: not served: open_in is browser, but present_browser is false in config.ym
 --- launch_services ---
 --- open ---
 --- server ---
-# METABROWSER_OPEN_IN=browser metab open notes --json
+# METABROWSER_OPEN_IN=browser metab open notes --detach --json
 exit: 4
 --- stdout ---
 {
@@ -536,7 +618,7 @@ exit: 4
 --- launch_services ---
 --- open ---
 --- server ---
-# metab open notes --dry-run --open-in browser --json
+# metab open notes --dry-run --open-in browser --detach --json
 exit: 0
 --- stdout ---
 {
@@ -589,7 +671,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "not_confirmed",
-  "reason": "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it",
+  "reason": "Opening <ROOT>/notes in Metabrowser.app (native app found); macOS accepted the handoff, and nothing confirms a window shows it yet",
   "fallback": null
 }
 --- stderr ---
@@ -601,7 +683,7 @@ io.github.jlevy.metabrowser.dev -> <ROOT>/Applications/Metabrowser.app
 --- open ---
 open -b io.github.jlevy.metabrowser.dev <ROOT>/notes
 --- server ---
-# metab open notes --open-in browser --json
+# metab open notes --open-in browser --detach --json
 exit: 1
 --- stdout ---
 --- stderr ---
@@ -635,7 +717,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "not_confirmed",
-  "reason": "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it",
+  "reason": "Opening <ROOT>/notes in Metabrowser.app (--open-in app); macOS accepted the handoff, and nothing confirms a window shows it yet",
   "fallback": null
 }
 --- stderr ---
@@ -700,7 +782,7 @@ exit: 0
   },
   "confirmed": false,
   "code": "not_confirmed",
-  "reason": "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing confirms that a window shows it",
+  "reason": "Opening <ROOT>/notes in Metabrowser.app (--open-in app); macOS accepted the handoff, and nothing confirms a window shows it yet",
   "fallback": null
 }
 --- stderr ---

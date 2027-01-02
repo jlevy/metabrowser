@@ -58,7 +58,7 @@ const liveState = {
   rootProperty: rootValues.get("--doc-max-chars"),
   value: liveValue,
 };
-const committedValue = width.apply(102, true, { input, root, writePreference });
+const committedValue = width.apply(98, true, { input, root, writePreference });
 const committedState = {
   input: input.value,
   persisted: values.get(width.KEY),
@@ -78,7 +78,7 @@ const result = {
   bounds: {
     above: width.normalize(999),
     below: width.normalize(1),
-    fractional: width.normalize(101.6),
+    fractional: width.normalize(97.6),
   },
   storedProfiles: {
     existing: existingProfile,
@@ -91,8 +91,8 @@ const result = {
 
 const expected = {
   authority: {
-    default: 102,
-    injectedDefault: 102,
+    default: 98,
+    injectedDefault: 98,
     key: "metabrowser.docMaxChars",
     max: 160,
     min: 40,
@@ -100,12 +100,12 @@ const expected = {
   bounds: {
     above: 160,
     below: 40,
-    fractional: 102,
+    fractional: 98,
   },
   storedProfiles: {
     existing: 118,
-    fresh: 102,
-    malformed: 102,
+    fresh: 98,
+    malformed: 98,
   },
   liveApply: {
     input: "88",
@@ -115,14 +115,14 @@ const expected = {
     value: 88,
   },
   committedApply: {
-    input: "102",
-    persisted: "102",
+    input: "98",
+    persisted: "98",
     persistedWrites: [
       { key: "metabrowser.docMaxChars", value: "88" },
-      { key: "metabrowser.docMaxChars", value: "102" },
+      { key: "metabrowser.docMaxChars", value: "98" },
     ],
-    rootProperty: "102",
-    value: 102,
+    rootProperty: "98",
+    value: 98,
   },
 };
 

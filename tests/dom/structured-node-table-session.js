@@ -1554,6 +1554,78 @@ async function main() {
         );
       }
       pagingMount.dispose();
+
+      // Root-array record table (e.g. embedded excerpt with record_table_pointer/columns)
+      // renders directly as `.structured-subtable` without an outer Index/Value header,
+      // exposes Open as table when supplied, and toggles cleanly with Show items / Compact table.
+      const rootSubOpened = [];
+      const rootSubHost = document.createElement("div");
+      const rootSubMount = mountNodeTable(
+        rootSubHost,
+        async () => ({
+          status: "ready",
+          format: "json",
+          document_count: 1,
+          node: {
+            kind: "array",
+            child_count: 7,
+            record_table_pointer: "",
+            record_table_columns: ["id", "name", "role"],
+          },
+          children: itemRows,
+          next_offset: null,
+        }),
+        {
+          openRecordTable: (pointer) => rootSubOpened.push(pointer),
+          recordTableHref: (pointer) =>
+            pointer ? `/view/items.json?table=${encodeURIComponent(pointer)}` : "/view/items.json",
+        },
+      );
+      await rootSubMount.ready;
+      const rootSubtables = descendants(rootSubHost, (item) =>
+        item.classList?.contains("structured-subtable"),
+      );
+      assert.equal(rootSubtables.length, 1);
+      assert.equal(
+        descendants(rootSubHost, (item) => item.classList?.contains("structured-node-grid")).length,
+        0,
+      );
+      assert.deepEqual(
+        descendants(rootSubtables[0], (item) => item.localName === "th").map(
+          (th) => th.textContent,
+        ),
+        ["id", "name", "role"],
+      );
+      assert.equal(rootSubtables[0].lastChild.childNodes.length, 5);
+      assert.ok(rootSubHost.textContent.includes("Showing 5 of 7 rows"));
+      const rootOpenLink = descendants(rootSubHost, (item) =>
+        item.classList?.contains("structured-open-table-link"),
+      )[0];
+      assert.ok(rootOpenLink);
+      assert.equal(rootOpenLink.href, "/view/items.json");
+      rootOpenLink.listeners.get("click")();
+      assert.deepEqual(rootSubOpened, [""]);
+      descendants(
+        rootSubHost,
+        (item) => item.localName === "button" && item.textContent === "Show items",
+      )[0].listeners.get("click")();
+      assert.equal(
+        descendants(rootSubHost, (item) => item.classList?.contains("structured-subtable")).length,
+        0,
+      );
+      assert.equal(
+        descendants(rootSubHost, (item) => item.classList?.contains("structured-node-grid")).length,
+        1,
+      );
+      descendants(
+        rootSubHost,
+        (item) => item.localName === "button" && item.textContent === "Compact table",
+      )[0].listeners.get("click")();
+      assert.equal(
+        descendants(rootSubHost, (item) => item.classList?.contains("structured-subtable")).length,
+        1,
+      );
+      rootSubMount.dispose();
     } finally {
       mounted.dispose();
       global.document = previousDocument;
