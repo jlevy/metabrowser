@@ -53,9 +53,11 @@ from datetime import date, datetime
 from json.encoder import encode_basestring
 from typing import Any
 
-from metabrowser.builtin_plugins.structured import load_structured_payload
+from metabrowser.builtin_plugins.structured import (
+    _parse_max_bytes,
+    load_structured_payload,
+)
 from metabrowser.builtin_plugins.structured.parser import (
-    STRUCTURED_PARSE_MAX_BYTES,
     StructuredPayload,
     _count_nodes_and_depth,
 )
@@ -1060,10 +1062,11 @@ def build_records(payload: StructuredPayload, generation: str, *, table: str = "
     """The table a parse holds, or a refusal saying why it holds none."""
 
     if payload.truncated:
+        limit = payload.parse_limit if payload.parse_limit is not None else _parse_max_bytes()
         raise SourceUnreadableError(
             "This file is too large to show as a table.",
             detail="This file is larger than the "
-            f"{STRUCTURED_PARSE_MAX_BYTES / 2**20:g} MiB of structured data read at once, "
+            f"{limit / 2**20:g} MiB of structured data read at once, "
             "so its records are not read.",
         )
     if payload.depth_exceeded:

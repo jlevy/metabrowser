@@ -169,7 +169,6 @@ packages = ["src/metabrowser"]
 "docs/guide-installation.md" = "metabrowser/docs/guide-installation.md"
 "docs/reference-keyboard-shortcuts.md" = "metabrowser/docs/reference-keyboard-shortcuts.md"
 "docs/guide-macos-app.md" = "metabrowser/docs/guide-macos-app.md"
-"docs/guide-ui-walkthrough.md" = "metabrowser/docs/guide-ui-walkthrough.md"
 "docs/plugin-quickstart.md" = "metabrowser/docs/plugin-quickstart.md"
 "docs/plugin-sdk-reference.md" = "metabrowser/docs/plugin-sdk-reference.md"
 "docs/agent-presenting-targets.md" = "metabrowser/docs/agent-presenting-targets.md"
