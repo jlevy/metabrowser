@@ -233,7 +233,7 @@ def build(output: Path, media: Path | None = None, *, retain_previous: bool = Fa
 OG_WIDTH = 1200
 OG_HEIGHT = 630
 DEFAULT_DESCRIPTION = (
-    "Effortlessly review thousands of PRs and millions of files. "
+    "Effortlessly review millions of files and thousands of PRs. "
     "Web and native macOS app with fast offline caching."
 )
 TWITTER_CREATOR = "@ojoshe"
@@ -668,7 +668,7 @@ def _render_llms_txt(uvx_cli: str) -> str:
     sections: list[str] = [
         "# Metabrowser",
         (
-            "> Effortlessly review thousands of PRs and millions of files. Understand massive "
+            "> Effortlessly review millions of files and thousands of PRs. Understand massive "
             "GitHub repos and see what your hundreds of agents are changing on local or remote "
             "filesystems. Web and native macOS app with fast offline caching, backed by one "
             "Python CLI (`metab`)."

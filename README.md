@@ -2,8 +2,8 @@
 
 <h1 align="center">Metabrowser</h1>
 
-<p align="center"><strong>Effortlessly review thousands of PRs and millions of
-files.</strong></p>
+<p align="center"><strong>Effortlessly review millions of files and thousands of
+PRs.</strong></p>
 
 <p align="center"><a href="https://metabrowser.dev">metabrowser.dev</a></p>
 
@@ -94,11 +94,12 @@ upgrade/rollback steps, or run `metab --help` / `metab docs installation` offlin
 
 ## What It’s Built For
 
-- **Folder overview, treemap, and live grouping.** Explore trees of
-  [100,000 files or more](docs/benchmark-scale.md) locally or over
-  [SSH](docs/reference-cli.md#remote-directories).
-  Compare directories by file count or bytes in Treemap, and group files by age or type
-  to track live changes with Git-ignored files separated.
+- **Full-tree stats, treemap, and live grouping.** Walk massive trees (up to
+  [a million files](docs/benchmark-scale.md), locally or over
+  [SSH](docs/reference-cli.md#remote-directories)) to tally file counts, byte usage, and
+  type breakdowns at every folder.
+  Compare directories in Treemap, and group files by age or type with Git-ignored files
+  separated.
 - **Pull requests, commits, and offline review.** Scan cached pull requests, trace
   multi-branch Git history, and read 100,000-line split diffs past
   [GitHub.com’s display limits](https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits#diff-limits).
