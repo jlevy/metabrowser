@@ -19,6 +19,8 @@ let excerptId = 0;
  *   scrollPanels?: boolean,
  *   tree?: {initialExpansion?: MetabrowserStructuredInitialExpansion, expandRoot?: boolean, indentChars?: number},
  *   readTree?: (position: Position, signal: AbortSignal) => unknown,
+ *   openRecordTable?: (pointer: string) => void, // RFC 6901 JSON Pointer ("" for root array; "/" for root key "")
+ *   recordTableHref?: (pointer: string) => string, // RFC 6901 JSON Pointer ("" for root array; "/" for root key "")
  * }} options
  */
 export function mountStructuredExcerpt(host, mb, options) {
@@ -222,6 +224,8 @@ export function mountStructuredExcerpt(host, mb, options) {
         : mb.mountStructuredNodeTable(values.panel, readTable, {
             copyRow,
             initialExpansion: options.initialExpansion,
+            openRecordTable: options.openRecordTable,
+            recordTableHref: options.recordTableHref,
             openSource(position) {
               selection = position;
               void select(source);

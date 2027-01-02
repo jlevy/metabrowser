@@ -124,7 +124,22 @@ let providerImports = 0;
 // must run before its exports are answered.
 let servedImports = 0;
 let assetsFirstImportedAt = -1;
+const structuredNodeTableMounts = [];
+globalThis.__recordStructuredNodeTableMount = (host, readPage, options) => {
+  structuredNodeTableMounts.push({ host, readPage, options });
+  return { ready: Promise.resolve(), dispose() {} };
+};
 async function importKpressModule(specifier) {
+  if (specifier === "./structured-node-table.js") {
+    return import(
+      "data:text/javascript,export function mountNodeTable(host, readPage, options) { return globalThis.__recordStructuredNodeTableMount(host, readPage, options); }"
+    );
+  }
+  if (specifier === "./structured-expansion.js") {
+    return import(
+      "data:text/javascript,export function createTreeRenderer(renderInlineTree) { return renderInlineTree; }"
+    );
+  }
   if (specifier === "/plugin-static/provider/index.js") {
     providerImports += 1;
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -276,6 +291,15 @@ vm.runInContext(
 );
 sandbox.MetabrowserAssets = {
   ensureAsset(name) {
+    if (name === "structured-tree") {
+      sandbox.__structuredPreview = { preview: true };
+      sandbox.__structuredTree = {
+        renderInlineTree() {
+          return { dispose() {} };
+        },
+      };
+      return Promise.resolve();
+    }
     _assert(
       name === "mustache" && typeof sandbox.Mustache.render === "function",
       "unexpected asset",
@@ -1000,6 +1024,82 @@ async function check_plugins_load_returns_exports() {
   return { ok: true };
 }
 
+// ── Contract: mountStructuredNodeTable loads /static/structured-tree.css on demand ──
+
+async function check_mountStructuredNodeTable_loads_structured_tree_css() {
+  structuredNodeTableMounts.length = 0;
+  const fakeHost = { tag: "host" };
+  const fakeReadPage = async () => ({ status: "ready" });
+  const fakeOpenRecordTable = () => {};
+
+  const cssLinks = () =>
+    appended.filter(
+      (el) =>
+        el.tagName === "LINK" &&
+        (el.rel || el.getAttribute("rel")) === "stylesheet" &&
+        (el.href || el.getAttribute("href")) === "/static/structured-tree.css",
+    );
+
+  if (cssLinks().length !== 0) {
+    return { ok: false, detail: "structured-tree.css was already loaded before mount" };
+  }
+
+  // 1. Cold mount requests /static/structured-tree.css; stylesheet error must not block mount.
+  let firstResolved = false;
+  const firstMount = sandbox.metabrowser
+    .mountStructuredNodeTable(fakeHost, fakeReadPage, { openRecordTable: fakeOpenRecordTable })
+    .then((handle) => {
+      firstResolved = true;
+      return handle;
+    });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const afterFirstRequest = cssLinks();
+  if (afterFirstRequest.length !== 1 || firstResolved) {
+    return {
+      ok: false,
+      detail: `expected 1 pending structured-tree.css link before settle, got ${afterFirstRequest.length} (resolved=${firstResolved})`,
+    };
+  }
+  afterFirstRequest[0].onerror();
+  await firstMount;
+  if (
+    structuredNodeTableMounts.length !== 1 ||
+    structuredNodeTableMounts[0].host !== fakeHost ||
+    structuredNodeTableMounts[0].readPage !== fakeReadPage ||
+    typeof structuredNodeTableMounts[0].options?.partialNotice !== "function" ||
+    structuredNodeTableMounts[0].options?.openRecordTable !== fakeOpenRecordTable
+  ) {
+    return {
+      ok: false,
+      detail: "mountStructuredNodeTable did not complete mount after stylesheet load failure",
+    };
+  }
+
+  // 2. Next mount retries /static/structured-tree.css and caches the successful load.
+  const secondMount = sandbox.metabrowser.mountStructuredNodeTable(fakeHost, fakeReadPage);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const afterRetryRequest = cssLinks();
+  if (afterRetryRequest.length !== 2) {
+    return {
+      ok: false,
+      detail: `expected retry to append structured-tree.css again, got ${afterRetryRequest.length}`,
+    };
+  }
+  afterRetryRequest[1].onload();
+  await secondMount;
+
+  // 3. Subsequent mountStructuredNodeTable and loadStructuredTree share the single loaded sheet.
+  await sandbox.metabrowser.mountStructuredNodeTable(fakeHost, fakeReadPage);
+  const treeApi = await sandbox.metabrowser.loadStructuredTree();
+  if (cssLinks().length !== 2 || !treeApi?.preview) {
+    return {
+      ok: false,
+      detail: `expected deduplicated structured-tree.css across Values and Tree, got ${cssLinks().length} links`,
+    };
+  }
+  return { ok: true };
+}
+
 // ── Driver ────────────────────────────────────────────────────────────────
 
 (async () => {
@@ -1018,9 +1118,10 @@ async function check_plugins_load_returns_exports() {
   const sameKindOrder = await check_same_kind_plugins_follow_manifest_order();
   const pluginsLoad = await check_plugins_load_returns_exports();
   const loadMore = check_load_more_runs_only_registered_actions();
+  const structuredNodeTableCss = await check_mountStructuredNodeTable_loads_structured_tree_css();
 
   process.stdout.write(
-    `${JSON.stringify({ stylesheet, dedup, errorProp, assetRetry, cachedStylesheet, assetFailureFallback, transformedSource, fileCatalog, completeText, pathText, selectedKindAssets, cachedPluginStylesheet, sameKindOrder, pluginsLoad, loadMore })}\n`,
+    `${JSON.stringify({ stylesheet, dedup, errorProp, assetRetry, cachedStylesheet, assetFailureFallback, transformedSource, fileCatalog, completeText, pathText, selectedKindAssets, cachedPluginStylesheet, sameKindOrder, pluginsLoad, loadMore, structuredNodeTableCss })}\n`,
   );
 
   if (
@@ -1038,7 +1139,8 @@ async function check_plugins_load_returns_exports() {
     !cachedPluginStylesheet.ok ||
     !sameKindOrder.ok ||
     !pluginsLoad.ok ||
-    !loadMore.ok
+    !loadMore.ok ||
+    !structuredNodeTableCss.ok
   ) {
     process.exit(1);
   }

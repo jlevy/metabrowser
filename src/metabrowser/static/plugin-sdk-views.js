@@ -6745,7 +6745,10 @@
 
   /** @type {Window["metabrowser"]["mountStructuredNodeTable"]} */
   const mountStructuredNodeTable = async (host, readPage, options) => {
-    const { mountNodeTable } = await import("./structured-node-table.js");
+    const [{ mountNodeTable }] = await Promise.all([
+      import("./structured-node-table.js"),
+      _loadStylesheet("/static/structured-tree.css").catch(() => {}),
+    ]);
     return mountNodeTable(host, readPage, { partialNotice: partialNoticeHtml, ...options });
   };
 
