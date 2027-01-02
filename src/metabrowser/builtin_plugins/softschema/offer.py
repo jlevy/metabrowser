@@ -1272,13 +1272,13 @@ def _decode_utf8_prefix(content: bytes, limit: int) -> str | None:
             return content.decode("utf-8-sig")
         except UnicodeDecodeError:
             return None
-    window = content[:limit]
+    body = content[:limit].removeprefix(b"\xef\xbb\xbf")
     try:
-        return window.decode("utf-8-sig")
+        return body.decode("utf-8")
     except UnicodeDecodeError as exc:
-        if exc.reason == "unexpected end of data" and exc.end == len(window):
+        if exc.reason == "unexpected end of data" and exc.end == len(body):
             try:
-                return window[: exc.start].decode("utf-8-sig")
+                return body[: exc.start].decode("utf-8")
             except UnicodeDecodeError:
                 return None
         return None

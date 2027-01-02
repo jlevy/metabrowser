@@ -222,7 +222,7 @@ _VALID_RECORD_STATES: Final = frozenset(
     {"valid", "repaired", "invalid", "unbound", "unreadable", "malformed"}
 )
 _VALID_EXECUTIONS: Final = frozenset({"not_run", "completed", "errored"})
-_VALID_FILE_KINDS: Final = frozenset({"schema", "record", "schema_invalid", "other"})
+_VALID_FILE_KINDS: Final = frozenset({"schema", "record", "schema_invalid", "plain", "other"})
 # Non-deterministic or truncated-walk problems that should re-attempt on subsequent refreshes
 # instead of reusing the prior snapshot via the warm no-op fast path.
 _TRANSIENT_PROBLEM_CODES: Final = frozenset(
@@ -613,7 +613,11 @@ def _compute_generation_and_encoded(
             rec.schema,
             schema_digests.get(rec.schema) if rec.schema else None,
             is_external,
-            snapshot.complete if rec.state == "unbound" else None,
+            (
+                (snapshot.complete, tuple(str(err.get("kind", "")) for err in rec.errors))
+                if rec.state == "unbound"
+                else None
+            ),
         )
         cached = (
             prior_digests.get(rec.path)
@@ -799,13 +803,21 @@ def _ensure_schemas_scanned_and_bound(
         key=lambda problem: (str(problem.get("path", "")), str(problem.get("code", "")))
     )
 
+    schema_problem_paths = {problem.get("path") for problem in schema_problems}
+    excluded_paths = non_budget_problem_paths | schema_problem_paths
     first_unread = next(
         (
             item.path
             for item in listing.files
-            if item.path not in merged_files and item.path not in non_budget_problem_paths
+            if not is_schema_filename(item.path)
+            and item.path not in merged_files
+            and item.path not in excluded_paths
         ),
         None,
+    )
+    extra_problem_keys = {(problem.get("path"), problem.get("code")) for problem in extra_problems}
+    has_pass2_budget_problem = any(
+        problem.get("code") == "total_byte_limit" for problem in extra_problems
     )
     base_problems: list[dict[str, str]] = []
     replaced_schema_budget_problem = False
@@ -813,12 +825,16 @@ def _ensure_schemas_scanned_and_bound(
         if (
             problem.get("code") == "total_byte_limit"
             and problem.get("path") in recovered_schema_paths
-            and first_unread is not None
+            and (first_unread is not None or has_pass2_budget_problem)
         ):
             replaced_schema_budget_problem = True
             continue
         base_problems.append(problem)
-    if replaced_schema_budget_problem and first_unread is not None:
+    if (
+        replaced_schema_budget_problem
+        and first_unread is not None
+        and (first_unread, "total_byte_limit") not in extra_problem_keys
+    ):
         base_problems.append({"path": first_unread, "code": "total_byte_limit"})
 
     merged_schemas: dict[str, tuple[CollectionSchema, str]] = {}
@@ -1089,6 +1105,14 @@ class _LocalReader:
         except (OSError, ValueError):
             return None
 
+    def _store_prefetch(self, relative: str, fingerprint: tuple[int, ...], data: bytes) -> None:
+        existing = self._prefetched.get(relative)
+        existing_len = len(existing[1]) if existing is not None else 0
+        delta = len(data) - existing_len
+        if self._prefetched_bytes + delta <= _PREFETCH_TOTAL_MAX_BYTES:
+            self._prefetched[relative] = (fingerprint, data)
+            self._prefetched_bytes += delta
+
     def _sniff_data_candidate(
         self, path: Path, relative: str, status: os.stat_result
     ) -> tuple[bool | None, bytes | None]:
@@ -1135,9 +1159,7 @@ class _LocalReader:
             return True, None
         if not may_be_record_bytes(path.suffix, raw):
             return False, None
-        if self._prefetched_bytes + len(raw) <= _PREFETCH_TOTAL_MAX_BYTES:
-            self._prefetched[relative] = (_stat_fingerprint(status), raw)
-            self._prefetched_bytes += len(raw)
+        self._store_prefetch(relative, _stat_fingerprint(status), raw)
         return True, raw[:SNIFF_BYTES]
 
     def _discover_explicit_schemas(
@@ -1179,13 +1201,14 @@ class _LocalReader:
                     try:
                         # Cache full bytes for small files read during discovery so `read_file`
                         # skips a redundant open/read immediately afterward.
+                        existing_len = len(cached_entry[1]) if cached_entry is not None else 0
                         if (
                             status.st_size <= SNIFF_BYTES
-                            and self._prefetched_bytes + status.st_size <= _PREFETCH_TOTAL_MAX_BYTES
+                            and self._prefetched_bytes - existing_len + status.st_size
+                            <= _PREFETCH_TOTAL_MAX_BYTES
                         ):
                             prefix = _read_verified(path, status, SNIFF_BYTES)
-                            self._prefetched[rel] = (_stat_fingerprint(status), prefix)
-                            self._prefetched_bytes += len(prefix)
+                            self._store_prefetch(rel, _stat_fingerprint(status), prefix)
                         else:
                             prefix = _read_prefix(path, SNIFF_BYTES)
                         discovery_bytes += len(prefix)
@@ -1198,16 +1221,22 @@ class _LocalReader:
                 if include_visible_pointers and b"softschema" not in prefix:
                     continue
                 try:
-                    if len(prefix) < SNIFF_BYTES or status.st_size <= SNIFF_BYTES:
+                    if (
+                        len(prefix) == status.st_size
+                        or len(prefix) < SNIFF_BYTES
+                        or status.st_size <= SNIFF_BYTES
+                    ):
                         raw = prefix
                     else:
+                        existing_raw = self._prefetched.get(rel)
+                        existing_raw_len = len(existing_raw[1]) if existing_raw is not None else 0
                         if (
                             status.st_size <= POINTER_BYTES
-                            and self._prefetched_bytes + status.st_size <= _PREFETCH_TOTAL_MAX_BYTES
+                            and self._prefetched_bytes - existing_raw_len + status.st_size
+                            <= _PREFETCH_TOTAL_MAX_BYTES
                         ):
                             raw = _read_verified(path, status, POINTER_BYTES)
-                            self._prefetched[rel] = (_stat_fingerprint(status), raw)
-                            self._prefetched_bytes += len(raw)
+                            self._store_prefetch(rel, _stat_fingerprint(status), raw)
                         else:
                             raw = _read_prefix(path, POINTER_BYTES + 1)
                         discovery_bytes += len(raw)
@@ -1956,6 +1985,8 @@ class CollectionIndex:
                         or rec.state != prev_rec.state
                         or rec.schema != prev_rec.schema
                         or rec.execution != prev_rec.execution
+                        or rec.errors != prev_rec.errors
+                        or rec.repairs != prev_rec.repairs
                         or (rec.path in next_external) != (rec.path in prior_external)
                     ):
                         continue
@@ -2417,9 +2448,12 @@ class CollectionIndex:
                         record=unbound_rec,
                     )
                     record_file_paths.add(f_path)
-                else:
-                    # kind == "schema_invalid"
+                elif kind == "schema_invalid":
                     scanned_files[f_path] = _ScannedFile(stamp=stamp, problem="schema_invalid")
+                else:
+                    # kind == "plain": admitted conservatively during sniffing, scanned by
+                    # `scan_collection_reader` as non-SoftSchema (`record=None, schema=None`).
+                    scanned_files[f_path] = _ScannedFile(stamp=stamp)
 
             if (
                 not external_body_paths.issubset(record_file_paths)
@@ -2559,7 +2593,7 @@ class CollectionIndex:
         encoded_map: dict[str, _EncodedRecord] = (
             dict(encoded_records) if encoded_records is not None else {}
         )
-        record_summary: dict[str, tuple[str, str | None, int]] = {}
+        record_summary: dict[str, tuple[str, str | None, int, str | None]] = {}
         record_meta_index: dict[str, tuple[str | None, str | None]] = {}
         for rec in snapshot.records:
             is_external = rec.path in external_body_paths or _should_externalize_body(rec.body)
@@ -2584,15 +2618,28 @@ class CollectionIndex:
                     oversized_paths.add(rec.path)
                     continue
                 encoded_map[rec.path] = enc
-            record_summary[rec.path] = (rec.state, rec.schema, body_ext_int)
+            unbound_errors_json = (
+                (
+                    encoded_map[rec.path].row[8]
+                    if rec.path in encoded_map
+                    else _json_encode(list(rec.errors))
+                )
+                if rec.state == "unbound"
+                else None
+            )
+            record_summary[rec.path] = (rec.state, rec.schema, body_ext_int, unbound_errors_json)
             record_meta_index[rec.path] = (bound_digest, bound_contract)
 
         def build_file_rows() -> dict[str, tuple[str, int, str, str | None, str | None]]:
             rows_out: dict[str, tuple[str, int, str, str | None, str | None]] = {}
+            # Never derive file rows from unscanned `known_stamps`: on incomplete scans
+            # (`total_byte_limit`, `file_too_large`, `file_unreadable`, `directory_unreadable`,
+            # `entry_limit`), `softschema` preserves previously known paths in `_known_stamps`
+            # without scanning them into `_files`. Persisting those as `kind = 'other'` would
+            # permanently hide untouched valid records across restarts.
             all_file_paths = sorted(
                 (
-                    set(known_stamps)
-                    | set(scanned_files)
+                    set(scanned_files)
                     | set(schema_rows)
                     | set(record_summary)
                     | set(resolved_other_stamps)
@@ -2601,15 +2648,37 @@ class CollectionIndex:
             )
             for rel in all_file_paths:
                 entry = scanned_files.get(rel)
-                stamp = (
-                    known_stamps.get(rel)
-                    or resolved_other_stamps.get(rel)
-                    or (
-                        entry.stamp
-                        if entry is not None and isinstance(entry.stamp, str)
-                        else "unknown"
-                    )
+                entry_stamp = (
+                    entry.stamp if entry is not None and isinstance(entry.stamp, str) else None
                 )
+                if rel in schema_rows:
+                    stamp = entry_stamp or known_stamps.get(rel) or "unknown"
+                    kind = "schema"
+                    digest, contract, _ = schema_rows[rel]
+                    extra_meta: tuple[str | None, str | None] = (digest, contract)
+                elif rel in record_summary:
+                    stamp = entry_stamp or known_stamps.get(rel) or "unknown"
+                    kind = "record"
+                    extra_meta = record_meta_index[rel]
+                elif entry is not None and getattr(entry, "problem", None) == "schema_invalid":
+                    stamp = entry_stamp or known_stamps.get(rel) or "unknown"
+                    kind = "schema_invalid"
+                    extra_meta = (None, None)
+                elif (
+                    entry is not None
+                    and entry.record is None
+                    and entry.schema is None
+                    and getattr(entry, "problem", None) is None
+                ):
+                    stamp = entry_stamp or known_stamps.get(rel) or "unknown"
+                    kind = "plain"
+                    extra_meta = (None, None)
+                elif rel in resolved_other_stamps:
+                    stamp = resolved_other_stamps[rel]
+                    kind = "other"
+                    extra_meta = (None, None)
+                else:
+                    continue
                 if not (_fits_cell(rel) and _fits_cell(stamp)):
                     oversized_paths.add(rel)
                     schema_rows.pop(rel, None)
@@ -2621,16 +2690,7 @@ class CollectionIndex:
                     if file_sizes is not None and rel in file_sizes
                     else _size_from_stamp(stamp)
                 )
-                if rel in schema_rows:
-                    digest, contract, _ = schema_rows[rel]
-                    rows_out[rel] = (stamp, size, "schema", digest, contract)
-                elif rel in record_summary:
-                    bound_digest, bound_contract = record_meta_index[rel]
-                    rows_out[rel] = (stamp, size, "record", bound_digest, bound_contract)
-                elif entry is not None and getattr(entry, "problem", None) == "schema_invalid":
-                    rows_out[rel] = (stamp, size, "schema_invalid", None, None)
-                else:
-                    rows_out[rel] = (stamp, size, "other", None, None)
+                rows_out[rel] = (stamp, size, kind, extra_meta[0], extra_meta[1])
             return rows_out
 
         file_rows = build_file_rows()
@@ -2646,11 +2706,20 @@ class CollectionIndex:
 
         def effective_meta() -> tuple[int, str]:
             complete_flag = 1 if (snapshot.complete and not oversized_paths) else 0
-            persisted_gen = (
-                hashlib.sha256(f"partial:{generation}".encode()).hexdigest()[:24]
-                if oversized_paths
-                else generation
-            )
+            non_other_paths = {rel for rel, row in file_rows.items() if row[2] != "other"}
+            omitted_known = (set(known_stamps) - non_other_paths) - oversized_paths
+            if oversized_paths:
+                persisted_gen = hashlib.sha256(f"partial:{generation}".encode()).hexdigest()[:24]
+            elif omitted_known:
+                persisted_known = {
+                    rel: stamp for rel, stamp in known_stamps.items() if rel in non_other_paths
+                }
+                persisted_gen = _compute_generation(
+                    replace(snapshot, _known_stamps=persisted_known),
+                    external_body_paths=external_body_paths,
+                )
+            else:
+                persisted_gen = generation
             return complete_flag, persisted_gen
 
         complete_int, persisted_generation = effective_meta()
@@ -2680,12 +2749,18 @@ class CollectionIndex:
                 row[0]: (row[1], row[2])
                 for row in db.execute("SELECT path, digest, contract FROM schemas").fetchall()
             }
-            existing_records: dict[str, tuple[str, str | None, int]] = {
-                row[0]: (row[1], row[2], row[3])
+            existing_records: dict[str, tuple[str, str | None, int, str | None]] = {
+                row[0]: (row[1], row[2], row[3], row[4])
                 for row in db.execute(
-                    "SELECT path, state, schema_path, body_external FROM records"
+                    "SELECT path, state, schema_path, body_external, "
+                    "CASE WHEN state = 'unbound' THEN errors_json ELSE NULL END "
+                    "FROM records"
                 ).fetchall()
             }
+            existing_problems = db.execute(
+                "SELECT seq, path, code, detail_json FROM problems ORDER BY seq"
+            ).fetchall()
+            problems_changed = existing_problems != problem_rows
 
             removed_schemas = sorted(existing_schemas.keys() - schema_rows.keys())
             upserted_schemas = [
@@ -2704,7 +2779,10 @@ class CollectionIndex:
                     rel not in existing_records
                     or existing_files.get(rel) != file_rows.get(rel)
                     or existing_records[rel] != summary
-                    or ((schemas_changed or complete_changed) and summary[0] == "unbound")
+                    or (
+                        (schemas_changed or complete_changed or problems_changed)
+                        and summary[0] == "unbound"
+                    )
                 )
             ]
             missing_encoded = tuple(rel for rel in needed_record_paths if rel not in encoded_map)
@@ -2779,10 +2857,7 @@ class CollectionIndex:
                 rows_written += len(upserted_records)
 
             # 4. Diff `problems`.
-            existing_problems = db.execute(
-                "SELECT seq, path, code, detail_json FROM problems ORDER BY seq"
-            ).fetchall()
-            if existing_problems != problem_rows:
+            if problems_changed:
                 if existing_problems:
                     db.execute("DELETE FROM problems")
                     rows_deleted += len(existing_problems)

@@ -2493,6 +2493,25 @@ def test_bounded_json_grid_preview_escaped_markers_and_large_record_describe(
     assert rec_cells["huge"]["length"] > 65_536
     assert len(rec_cells["huge"]["text"].encode("utf-8")) <= 65_536
 
+    # B6(1): Record drawer (`max_chars=None, max_bytes=64 KiB`) when BOTH node cap and byte cap
+    # trigger must emit `{"text": ..., "truncated": True}` without an inaccurate `"length"`.
+    both_capped = ["abcdefghij"] * 20_000
+    both_row = source._Row(path="p/r3.json", values={"id": "r3", "huge": both_capped})
+    both_cells = mem.cells_for(both_row, ("huge",), max_chars=None, max_bytes=65_536)
+    assert isinstance(both_cells["huge"], dict)
+    assert both_cells["huge"].get("truncated") is True
+    assert "length" not in both_cells["huge"]
+    assert len(both_cells["huge"]["text"].encode("utf-8")) <= 65_536
+
+    # B6(2): `max_chars >= len(encoded)` on a `>_JSON_CELL_MAX_NODES` value returns complete
+    # untruncated JSON text as bare `str`, never `{"text": ..., "truncated": True}`.
+    node_only_capped = [0] * 10_005
+    expected_complete = json.dumps(node_only_capped, separators=(",", ":"))
+    assert len(expected_complete) < 25_000
+    node_only_row = source._Row(path="p/r4.json", values={"id": "r4", "huge": node_only_capped})
+    node_only_cells = mem.cells_for(node_only_row, ("huge",), max_chars=25_000, max_bytes=None)
+    assert node_only_cells["huge"] == expected_complete
+
     # 3. `/api/plugin/softschema/describe` caps at 1 MiB (matching `_DEFAULT_MAX_FILE_BYTES`),
     # reads 700 KiB records + sort_keys=True JSON past 4 KiB, and rejects >1 MiB YAML before parsing.
     from metabrowser.builtin_plugins.softschema import routes
@@ -2618,6 +2637,27 @@ def test_offer_scanner_edge_cases_utf8_pointer_boundary_and_pinned_alignment(
     assert offer.relative_schema_pointer("bad.yaml", bad_yaml) is None
     bad_md = header_md + b"\xff" + (b"b" * (offer.POINTER_BYTES + 16))
     assert offer.relative_schema_pointer("bad.md", bad_md) is None
+
+    # B5: BOM-prefixed >64 KiB YAML and Markdown with 1-, 2-, and 3-byte UTF-8 splits at byte 65,536.
+    bom = b"\xef\xbb\xbf"
+    for split_char, lead_bytes in (("—", 1), ("—", 2), ("😀", 1), ("😀", 2), ("😀", 3)):
+        char_bytes = split_char.encode("utf-8")
+        pad_y = offer.POINTER_BYTES - len(bom) - len(header_yaml) - lead_bytes
+        bom_split_yaml = bom + header_yaml + (b"a" * pad_y) + char_bytes + b"tail\n"
+        assert len(bom_split_yaml) > offer.POINTER_BYTES
+        assert (
+            offer.relative_schema_pointer("big_bom.yaml", bom_split_yaml)
+            == "../_schemas/Doc.schema.json"
+        )
+        pad_m = offer.POINTER_BYTES - len(bom) - len(header_md) - lead_bytes
+        bom_split_md = bom + header_md + (b"b" * pad_m) + char_bytes + b"body\n"
+        assert len(bom_split_md) > offer.POINTER_BYTES
+        assert (
+            offer.relative_schema_pointer("big_bom.md", bom_split_md)
+            == "../_schemas/Doc.schema.json"
+        )
+    assert offer.relative_schema_pointer("bad_bom.yaml", bom + bad_yaml) is None
+    assert offer.relative_schema_pointer("bad_bom.md", bom + bad_md) is None
 
     # A9: pinned_index handles BOM-prefixed >4093 B `.md` and >64 KiB JSON/YAML schema pointers.
     from metabrowser.builtin_plugins.softschema import pinned_index

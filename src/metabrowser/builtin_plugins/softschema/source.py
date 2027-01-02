@@ -748,10 +748,10 @@ class _Memory:
                         cell = text_cell(encoded, max_chars=max_chars, max_bytes=max_bytes)
                     else:
                         wire, truncated = _json_safe(value)
-                        if truncated:
-                            cell = {"text": encoded, "truncated": True}
-                        else:
-                            cell = {"json": wire, "preview": encoded}
+                        # `encoded` is the complete JSON string (within `max_chars` and
+                        # `max_bytes`); if only the structured `json` tree hit the node cap,
+                        # return bare untruncated text instead of flagging `truncated: True`.
+                        cell = encoded if truncated else {"json": wire, "preview": encoded}
                 else:
                     encoded, wire, truncated = _json_value(value)
                     preview = text_cell(encoded, max_chars=max_chars, max_bytes=max_bytes)
@@ -759,6 +759,8 @@ class _Memory:
                         cell = {"json": wire, "preview": encoded}
                     elif isinstance(preview, str) and truncated:
                         cell = {"text": preview, "truncated": True}
+                    elif truncated and isinstance(preview, dict):
+                        cell = {"text": preview["text"], "truncated": True}
                     else:
                         cell = preview
             else:
