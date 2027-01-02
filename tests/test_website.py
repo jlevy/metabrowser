@@ -1095,6 +1095,13 @@ def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(tmp_path: Path) -> 
         page = pages[html_path]
         expected_md_href = md_path.name
         expected_llms_href = "llms.txt" if rel == "index.html" else "../llms.txt"
+        expected_md_footer = (
+            "\n\n---\n\n"
+            "© 2027 Joshua Levy\n\n"
+            f"Agents: run `uvx metabrowser@latest docs` or read [llms.txt]({expected_llms_href}) "
+            "(every page also serves `.md`).\n"
+        )
+        assert md_text.endswith(expected_md_footer), rel
         alt_links = [
             link
             for link in page.links

@@ -658,8 +658,34 @@ def _render_home_markdown(
         f"All documentation below is also available offline via `metab docs` or `{uvx_cli} docs`.\n\n"
         + "\n\n".join(manual_sections),
         "## Colophon\n\n" + "\n\n".join(colophon_blocks),
+        _render_footer_markdown(uvx_cli=uvx_cli, base="").rstrip("\n"),
     ]
     return "\n\n".join(parts) + "\n"
+
+
+SITE_COPYRIGHT = "© 2027 Joshua Levy"
+
+
+def _render_footer_html(*, uvx_cli: str, base: str) -> str:
+    """Build the two-line HTML footer shared by the homepage and every manual page."""
+    return (
+        f'<p class="mb-footer-meta">{SITE_COPYRIGHT}</p>'
+        '<p class="mb-footer-agent">'
+        f"Agents: run <code>{escape(uvx_cli)} docs</code> or read "
+        f'<a href="{base}llms.txt">llms.txt</a> '
+        "(every page also serves <code>.md</code>)."
+        "</p>"
+    )
+
+
+def _render_footer_markdown(*, uvx_cli: str, base: str) -> str:
+    """Build the matching plain Markdown footer appended to every published .md twin."""
+    return (
+        "---\n\n"
+        f"{SITE_COPYRIGHT}\n\n"
+        f"Agents: run `{uvx_cli} docs` or read [llms.txt]({base}llms.txt) "
+        "(every page also serves `.md`).\n"
+    )
 
 
 def _render_llms_txt(uvx_cli: str) -> str:
@@ -1272,14 +1298,7 @@ def render(output: Path, media: Path | None) -> None:
                 head_extra_html=head,
                 header_html="",
                 transform_tree=transform,
-                footer_html=(
-                    '<p class="mb-footer-meta">© 2027 Joshua Levy</p>'
-                    '<p class="mb-footer-agent">'
-                    f"Agents: run <code>{escape(uvx_cli)} docs</code> or read "
-                    f'<a href="{base}llms.txt">llms.txt</a> '
-                    "(every page also serves <code>.md</code>)."
-                    "</p>"
-                ),
+                footer_html=_render_footer_html(uvx_cli=uvx_cli, base=base),
             ),
         )
         if page.diagnostics:
@@ -1339,7 +1358,11 @@ def render(output: Path, media: Path | None) -> None:
         target.write_text(html, encoding="utf-8")
         if not home:
             rewritten_md = rewrite_markdown(markdown, source, save_image, target_route=route)
-            target.with_suffix(".md").write_text(rewritten_md, encoding="utf-8")
+            footer_md = _render_footer_markdown(uvx_cli=uvx_cli, base=base)
+            target.with_suffix(".md").write_text(
+                f"{rewritten_md.rstrip()}\n\n{footer_md}",
+                encoding="utf-8",
+            )
 
     home_subtitle = "\n".join(
         line.strip() for line in body.split("<!-- demos -->", 1)[0].strip().splitlines()[1:]
