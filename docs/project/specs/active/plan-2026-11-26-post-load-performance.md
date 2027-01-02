@@ -4,7 +4,8 @@
 
 **Status:** Active under `mb-ih4a`. The replay-spool cleanup, outbound slot limit, and
 readiness-poll timeout fixes landed.
-Recorder work and measured navigation and fetch improvements remain open.
+Phase 3 (`mb-wxrb`, server event-loop isolation and `/api/catalog` storm protection) is
+in progress alongside recorder work and measured navigation and fetch improvements.
 
 ## Overview
 
@@ -129,6 +130,34 @@ findings, and limits.
 Keep diagnostic observations separate from paired results so the chart export can show
 both without assigning a verdict to an unjudged run.
 
+### Phase 3 — Server Event-Loop Isolation and Catalog Storm Protection (`mb-wxrb`)
+
+Live profiling on a ~207k-file directory (`worktrees/` plus agent transcripts) showed
+`GET /api/catalog` firing 34 times in 10 minutes at up to ~1.26 MB gzipped (~12 MB raw
+JSON) while synchronous level-6 compression inside `TimedGZipMiddleware` held the
+asyncio event loop for up to 1.75 s per response, stalling `/api/tree`, `/api/health`,
+and interactive plugin routes behind 2 to 17 s queueing delays:
+
+- [ ] **Off-loop large-body gzip (`src/metabrowser/server_timing.py`):** Offload
+  `TimedGZipMiddleware` compression at or above `GZIP_OFFLOAD_MIN_BYTES` to
+  `asyncio.to_thread` (keeping smaller responses inline without thread-hop overhead,
+  using stateless `gzip.compress` for single-shot responses and locked teardown for
+  streamed responses) while preserving `Server-Timing` `encode` attribution and
+  Starlette dispatch parity.
+- [ ] **Single-flight pre-gzipped `/api/catalog` (`src/metabrowser/events_route.py`):**
+  Coalesce concurrent catalog reads (`_CATALOG_READ_IN_FLIGHT`), JSON encodes
+  (`_CATALOG_ENCODE_IN_FLIGHT`, preserving cold-cache `304` skips), and off-loop gzip
+  compression (`_CATALOG_GZIP_IN_FLIGHT` via `delivery.gzip_bytes`), retain pre-gzipped
+  bytes per ETag in `_CATALOG_GZIP_CACHE`, fence cache commits by root generation and
+  engine sequence, and clear all catalog caches on root switch via
+  `register_root_callback`.
+- [ ] **Scan-time continuity refetch damping
+  (`src/metabrowser/static/catalog-feed.js`):** Enforce `PARTIAL_REFETCH_COOLDOWN_MS`
+  between continuity refetches while coverage is `partial` (preventing
+  `fs.resync_required` plus SSE `onopen` reconnect storms from aborting and duplicating
+  multi-megabyte `/api/catalog` fetches), while keeping root swaps (`onResync`) and
+  terminal completion (`onIndexComplete`) immediate.
+
 ### Next Experiments
 
 | Hypothesis | Intervention | Deciding result |
@@ -144,6 +173,7 @@ both without assigning a verdict to an unjudged run.
 | H134 | Vary simultaneous gh processes within one selected Conversation. | Compare the same REST responses and quota charges. Retain refusals and per-process fan-out separately from the coordinator’s job slots. |
 | H135 | Treat a Pulls list with a usable row and prompt as ready while its optional changed-lines badge is pending. | Record that the list can be used. Keep the late badge in frame telemetry, and keep ordinary loading as a readiness blocker. |
 | H136 | Wait for a fresh completed origin fetch before timing a prepared first visit. | Record inventory and backend origin readiness separately from Chrome. Refuse a run when the declared origin prerequisite still has work pending. |
+| H137 | Offload large gzip responses (`GZIP_OFFLOAD_MIN_BYTES`), coalesce and pre-gzip `/api/catalog`, and damp partial scan-time continuity refetches (`PARTIAL_REFETCH_COOLDOWN_MS`). | Concurrent `/api/catalog` hits execute one read and one compression, event-loop stall during multi-megabyte gzip stays within single-digit milliseconds, and repeated partial SSE reconnects coalesce onto one deferred refresh without delaying terminal completion. |
 
 Run one hypothesis per round and record results on its owning branch.
 Measure a small, exact read first.

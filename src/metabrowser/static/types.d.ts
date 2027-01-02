@@ -3632,6 +3632,7 @@ type MetabrowserCatalogFeedRuntime = Readonly<{
     yieldControl(): Promise<void>;
   }>;
   BULK_APPLY_SLICE_ITEMS: number;
+  PARTIAL_REFETCH_COOLDOWN_MS: number;
   create(options: {
     catalog: Pick<
       MetabrowserKnownFileCatalogApi,
@@ -3648,6 +3649,10 @@ type MetabrowserCatalogFeedRuntime = Readonly<{
     scheduleRetry?: (callback: () => void, delayMs: number) => number;
     cancelRetry?: (handle: number) => void;
     yieldControl?: () => Promise<void>;
+    isVisible?: () => boolean;
+    timeoutMs?: number;
+    now?: () => number;
+    partialRefetchCooldownMs?: number;
   }): MetabrowserCatalogFeedApi;
 }>;
 

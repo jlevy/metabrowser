@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import hashlib
 import inspect
 import json
@@ -567,3 +568,294 @@ def test_catalog_content_identity_separates_path_from_extension() -> None:
     assert events_route._catalog_content_identity((first,), "complete") != (
         events_route._catalog_content_identity((second,), "complete")
     )
+
+
+def test_api_catalog_coalesces_concurrent_requests_and_caches_pre_gzipped_body(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent /api/catalog callers share one read, encode, and off-loop gzip pass."""
+
+    for index in range(60):
+        (tmp_path / f"item-{index:03d}.txt").write_text("x")
+
+    read_calls = 0
+    encode_calls = 0
+    gzip_calls = 0
+    real_encode = events_route._encode_catalog
+    real_gzip = events_route.delivery.gzip_bytes
+
+    def counting_encode(
+        pages: tuple[tuple[CatalogRecord, ...], ...],
+        status: str,
+        revision: int,
+    ) -> bytes:
+        nonlocal encode_calls
+        encode_calls += 1
+        return real_encode(pages, status, revision)
+
+    def counting_gzip(data: bytes) -> bytes:
+        nonlocal gzip_calls
+        gzip_calls += 1
+        return real_gzip(data)
+
+    async def run() -> tuple[list[Any], Any]:
+        nonlocal read_calls
+        async with inventory_harness(tmp_path) as harness:
+            events_route._clear_catalog_caches()
+            monkeypatch.setattr(events_route, "_encode_catalog", counting_encode)
+            monkeypatch.setattr(events_route.delivery, "gzip_bytes", counting_gzip)
+            real_read = harness.runtime.coordinator.read
+            first_entered = asyncio.Event()
+            release = asyncio.Event()
+
+            async def gated_read(
+                request: ReadRequest,
+                *,
+                include_catalog_decorations: bool = False,
+            ) -> Any:
+                nonlocal read_calls
+                if any(isinstance(query, CatalogQuery) for query in request.queries):
+                    read_calls += 1
+                    first_entered.set()
+                    await release.wait()
+                return await real_read(
+                    request,
+                    include_catalog_decorations=include_catalog_decorations,
+                )
+
+            monkeypatch.setattr(harness.runtime.coordinator, "read", gated_read)
+            tasks = [
+                asyncio.create_task(
+                    api_catalog(cast(Any, _FakeRequest(harness.app, {"Accept-Encoding": "gzip"})))
+                )
+                for _ in range(4)
+            ]
+            tasks.append(asyncio.create_task(api_catalog(cast(Any, _FakeRequest(harness.app)))))
+            await asyncio.wait_for(first_entered.wait(), timeout=2.0)
+            await asyncio.sleep(0)
+            release.set()
+            responses = await asyncio.gather(*tasks)
+            cached_gzip = await api_catalog(
+                cast(Any, _FakeRequest(harness.app, {"Accept-Encoding": "gzip"}))
+            )
+            return list(responses), cached_gzip
+
+    responses, cached_gzip = asyncio.run(run())
+    assert read_calls == 1
+    assert encode_calls == 1
+    assert gzip_calls == 1
+    plain = responses[-1]
+    assert "content-encoding" not in {k.lower() for k in plain.headers}
+    expected_payload = json.loads(bytes(plain.body))
+    for gz_resp in [*responses[:-1], cached_gzip]:
+        assert gz_resp.status_code == 200
+        assert gz_resp.headers["Content-Encoding"] == "gzip"
+        assert "Accept-Encoding" in gz_resp.headers["Vary"]
+        assert gz_resp.headers["ETag"] == plain.headers["ETag"]
+        assert json.loads(gzip.decompress(bytes(gz_resp.body))) == expected_payload
+
+    events_route._clear_catalog_caches()
+    assert not events_route._CATALOG_BODY_CACHE
+    assert not events_route._CATALOG_GZIP_CACHE
+    assert not events_route._CATALOG_ETAG_BY_CHECKPOINT
+
+
+def test_api_catalog_cold_304_skips_json_encoding_and_gzip(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cold-cache If-None-Match match returns 304 without encoding or gzipping the body."""
+
+    for index in range(60):
+        (tmp_path / f"item-{index:03d}.txt").write_text("x")
+
+    encode_calls = 0
+    gzip_calls = 0
+    real_encode = events_route._encode_catalog
+    real_gzip = events_route.delivery.gzip_bytes
+
+    def counting_encode(
+        pages: tuple[tuple[CatalogRecord, ...], ...], status: str, revision: int
+    ) -> bytes:
+        nonlocal encode_calls
+        encode_calls += 1
+        return real_encode(pages, status, revision)
+
+    def counting_gzip(data: bytes) -> bytes:
+        nonlocal gzip_calls
+        gzip_calls += 1
+        return real_gzip(data)
+
+    async def run() -> tuple[Any, Any]:
+        async with inventory_harness(tmp_path) as harness:
+            events_route._clear_catalog_caches()
+            first = await api_catalog(cast(Any, _FakeRequest(harness.app)))
+            etag = first.headers["ETag"]
+            # Simulate cache eviction while the client still holds the valid ETag.
+            events_route._clear_catalog_caches()
+            monkeypatch.setattr(events_route, "_encode_catalog", counting_encode)
+            monkeypatch.setattr(events_route.delivery, "gzip_bytes", counting_gzip)
+            revalidated = await api_catalog(
+                cast(
+                    Any,
+                    _FakeRequest(harness.app, {"If-None-Match": etag, "Accept-Encoding": "gzip"}),
+                )
+            )
+            return first, revalidated
+
+    _first, revalidated = asyncio.run(run())
+    assert revalidated.status_code == 304
+    assert encode_calls == 0
+    assert gzip_calls == 0
+
+
+def test_api_catalog_root_switch_mid_flight_does_not_poison_new_root_cache(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An in-flight catalog build started before a root switch must not overwrite new caches."""
+
+    _build_fixture(tmp_path)
+
+    async def run() -> None:
+        async with inventory_harness(tmp_path) as harness:
+            events_route._clear_catalog_caches()
+            entered = asyncio.Event()
+            release = asyncio.Event()
+            real_read = harness.runtime.coordinator.read
+
+            async def gated_read(
+                request: ReadRequest, *, include_catalog_decorations: bool = False
+            ) -> Any:
+                if any(isinstance(query, CatalogQuery) for query in request.queries):
+                    entered.set()
+                    await release.wait()
+                return await real_read(
+                    request, include_catalog_decorations=include_catalog_decorations
+                )
+
+            monkeypatch.setattr(harness.runtime.coordinator, "read", gated_read)
+            inflight = asyncio.create_task(
+                api_catalog(cast(Any, _FakeRequest(harness.app, {"Accept-Encoding": "gzip"})))
+            )
+            await asyncio.wait_for(entered.wait(), timeout=2.0)
+            # Simulate a root switch while the older read is suspended.
+            events_route._clear_catalog_caches()
+            events_route._CATALOG_BODY_CACHE["new-root-etag"] = b'{"files":[]}'
+            release.set()
+            await inflight
+            assert set(events_route._CATALOG_BODY_CACHE) == {"new-root-etag"}
+            assert not events_route._CATALOG_GZIP_CACHE
+
+    asyncio.run(run())
+
+
+def test_api_catalog_sole_waiter_cancellation_and_failure_leaves_no_unretrieved_exception(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When a shielded catalog read fails after its waiter cancels, no unretrieved error leaks."""
+
+    _build_fixture(tmp_path)
+    unhandled: list[dict[str, object]] = []
+
+    async def run() -> None:
+        loop = asyncio.get_running_loop()
+        previous = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, ctx: unhandled.append(dict(ctx)))
+        try:
+            async with inventory_harness(tmp_path) as harness:
+                events_route._clear_catalog_caches()
+                entered = asyncio.Event()
+                release = asyncio.Event()
+                real_read = harness.runtime.coordinator.read
+
+                async def failing_read(
+                    request: ReadRequest, *, include_catalog_decorations: bool = False
+                ) -> Any:
+                    if any(isinstance(query, CatalogQuery) for query in request.queries):
+                        entered.set()
+                        await release.wait()
+                        raise RuntimeError("transient provider fault")
+                    return await real_read(
+                        request, include_catalog_decorations=include_catalog_decorations
+                    )
+
+                monkeypatch.setattr(harness.runtime.coordinator, "read", failing_read)
+                waiter = asyncio.create_task(api_catalog(cast(Any, _FakeRequest(harness.app))))
+                await asyncio.wait_for(entered.wait(), timeout=2.0)
+                waiter.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await waiter
+                release.set()
+                await asyncio.sleep(0.05)
+                assert not events_route._CATALOG_READ_IN_FLIGHT
+        finally:
+            loop.set_exception_handler(previous)
+
+    asyncio.run(run())
+    assert unhandled == []
+
+
+def test_api_catalog_through_timed_gzip_middleware_skips_double_compression(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """End-to-end ASGI test: pre-gzipped /api/catalog passes through TimedGZipMiddleware once."""
+
+    from starlette.testclient import TestClient
+
+    from metabrowser import delivery, server, server_timing
+
+    for index in range(60):
+        (tmp_path / f"doc-{index:03d}.md").write_text("hello")
+
+    middleware_single_shot_calls = 0
+    real_single_shot = server_timing._TimedGZipResponder._compress_single_shot
+
+    async def counting_single_shot(self: server_timing._TimedGZipResponder, body: bytes) -> bytes:
+        nonlocal middleware_single_shot_calls
+        middleware_single_shot_calls += 1
+        return await real_single_shot(self, body)
+
+    monkeypatch.setattr(
+        server_timing._TimedGZipResponder, "_compress_single_shot", counting_single_shot
+    )
+    events_route._clear_catalog_caches()
+    server._set_root_dir(tmp_path)
+    previous_local = delivery.serving_locally()
+
+    def _wait_settled(client: TestClient) -> None:
+        for _ in range(100):
+            if client.get("/api/index/progress").json().get("complete") is True:
+                return
+            import time
+
+            time.sleep(0.02)
+        raise AssertionError("inventory did not settle in time")
+
+    try:
+        delivery.serve_locally(False)
+        with TestClient(server.app) as client:
+            _wait_settled(client)
+            first = client.get("/api/catalog", headers={"accept-encoding": "gzip"})
+            second = client.get("/api/catalog", headers={"accept-encoding": "gzip"})
+            assert first.status_code == 200
+            assert first.headers["content-encoding"] == "gzip"
+            assert "Accept-Encoding" in first.headers["vary"]
+            assert first.json() == second.json()
+            assert len(first.json()["files"]) == 60
+            assert middleware_single_shot_calls == 0
+
+        # When serving locally on loopback, delivery.gzip_wanted is False: /api/catalog
+        # must send uncompressed JSON and not set Content-Encoding: gzip.
+        delivery.serve_locally(True)
+        with TestClient(server.app, client=("127.0.0.1", 50000)) as client:
+            _wait_settled(client)
+            local = client.get("/api/catalog", headers={"accept-encoding": "gzip"})
+            assert local.status_code == 200
+            assert "content-encoding" not in {k.lower() for k in local.headers}
+            assert len(local.json()["files"]) == 60
+    finally:
+        delivery.serve_locally(previous_local)
