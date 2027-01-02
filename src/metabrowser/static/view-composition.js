@@ -496,9 +496,6 @@
     } else if (typeof data.body === "string") {
       bytes += data.body.length * 2;
     }
-    if (typeof data.pretty_yaml === "string") {
-      bytes += data.pretty_yaml.length * 2;
-    }
     if (bytes > 0) {
       return bytes;
     }

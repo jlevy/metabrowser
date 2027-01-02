@@ -4,8 +4,14 @@
 :root {
   --mb-site-max-width: 1440px;
   --mb-btn-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --mb-sheen-ease: cubic-bezier(0.32, 0.08, 0.24, 1);
   --mb-btn-duration: 200ms;
-  --mb-cta-sheen-duration: 600ms;
+  --mb-cta-sheen-duration: 960ms;
+  --mb-hero-shimmer-period: 8.4s;
+  --mb-hero-shimmer-delay: 1.8s;
+  --mb-hero-logo-sheen: oklch(100% 0 0 / 0.16);
+  --mb-hero-wordmark-base: var(--text);
+  --mb-hero-wordmark-sheen: color-mix(in oklch, var(--text) 65%, var(--bg));
   --mb-cta-hover-bg: oklch(50.8% 0.145 246.71);
   --mb-cta-sheen: oklch(100% 0 0 / 0.18);
   --mb-cta-shadow: 0 1px 2px oklch(25% 0.08 246.71 / 0.18);
@@ -20,6 +26,9 @@
 }
 
 [data-kpress-resolved-theme="dark"] {
+  --mb-hero-logo-sheen: oklch(100% 0 0 / 0.14);
+  --mb-hero-wordmark-base: color-mix(in oklch, var(--text) 88%, var(--bg));
+  --mb-hero-wordmark-sheen: oklch(100% 0 0);
   --mb-cta-hover-bg: oklch(79.5% 0.132 246.71);
   --mb-cta-sheen: oklch(100% 0 0 / 0.18);
   --mb-cta-shadow: 0 1px 3px oklch(0% 0 0 / 0.35);
@@ -280,7 +289,7 @@ body.mb-docs-body .kpress-site-footer {
   box-sizing: border-box;
   max-width: 1088px;
   margin: 0 auto;
-  padding: 52px 24px 0;
+  padding: 56px 24px 0;
   font-family: var(--font-sans);
 }
 
@@ -289,18 +298,52 @@ body.mb-docs-body .kpress-site-footer {
 }
 
 .mb-hero {
+  --mb-hero-rhythm: clamp(26px, 3vw, 34px);
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  margin: 0 auto 52px;
+  margin: 0 auto 56px;
+}
+
+.mb-hero-logo-wrap {
+  position: relative;
+  display: block;
+  width: 64px;
+  height: 64px;
+  border-radius: 15px;
+  overflow: hidden;
+  margin: 0 0 var(--mb-hero-rhythm);
 }
 
 .mb-hero-logo {
   display: block;
   width: 64px;
   height: 64px;
-  margin: 0 0 22px;
+  margin: 0 0 var(--mb-hero-rhythm);
+}
+
+.mb-hero-logo-wrap .mb-hero-logo {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+
+.mb-hero-logo-wrap::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    112deg,
+    transparent 26%,
+    var(--mb-hero-logo-sheen) 50%,
+    transparent 74%
+  );
+  transform: translateX(-125%);
+  opacity: 0;
+  animation: mb-hero-logo-shimmer var(--mb-hero-shimmer-period) var(--mb-sheen-ease)
+    var(--mb-hero-shimmer-delay) infinite;
 }
 
 .mb-hero-wordmark {
@@ -312,7 +355,62 @@ body.mb-docs-body .kpress-site-footer {
   text-transform: uppercase;
   line-height: 1;
   color: var(--text);
-  margin: 0 0 20px;
+  /* Compensate for ~3px extra half-leading between wordmark descender space and h1 cap height
+     so the visual ink gap matches the logo-to-wordmark gap. */
+  margin: 0 0 calc(var(--mb-hero-rhythm) - 3px);
+}
+
+@supports (background-clip: text) or (-webkit-background-clip: text) {
+  .mb-hero-wordmark {
+    background-image: linear-gradient(
+      112deg,
+      var(--mb-hero-wordmark-base) 0%,
+      var(--mb-hero-wordmark-base) 40%,
+      var(--mb-hero-wordmark-sheen) 50%,
+      var(--mb-hero-wordmark-base) 60%,
+      var(--mb-hero-wordmark-base) 100%
+    );
+    background-size: 300% 100%;
+    background-position: 100% 0;
+    background-repeat: no-repeat;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: mb-hero-wordmark-shimmer var(--mb-hero-shimmer-period) var(--mb-sheen-ease)
+      calc(var(--mb-hero-shimmer-delay) + 250ms) infinite;
+  }
+
+  .mb-hero-wordmark::selection {
+    -webkit-text-fill-color: var(--text);
+  }
+}
+
+@keyframes mb-hero-logo-shimmer {
+  0% {
+    transform: translateX(-125%);
+    opacity: 0;
+  }
+  3% {
+    opacity: 1;
+  }
+  18% {
+    opacity: 1;
+  }
+  21%,
+  100% {
+    transform: translateX(125%);
+    opacity: 0;
+  }
+}
+
+@keyframes mb-hero-wordmark-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  24%,
+  100% {
+    background-position: 0% 0;
+  }
 }
 
 .mb-hero > h1 {
@@ -324,7 +422,7 @@ body.mb-docs-body .kpress-site-footer {
   color: var(--text);
   max-width: 24ch;
   text-wrap: balance;
-  margin: 0 0 18px;
+  margin: 0 0 calc(var(--mb-hero-rhythm) * 0.75);
 }
 
 .mb-hero > p {
@@ -338,7 +436,7 @@ body.mb-docs-body .kpress-site-footer {
 }
 
 .mb-hero > p + p {
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .mb-start > h2,
@@ -455,7 +553,7 @@ body.mb-home-body .kpress-site-footer {
 :root .mb-start a.btn.mb-cta:hover::after {
   transform: translateX(95%);
   opacity: 1;
-  transition: transform var(--mb-cta-sheen-duration) var(--mb-btn-ease);
+  transition: transform var(--mb-cta-sheen-duration) var(--mb-sheen-ease);
 }
 
 :root .mb-start a.btn.mb-cta:active {
@@ -967,8 +1065,16 @@ a:focus-visible .mb-dir-arrow[data-dir="external"] {
   }
 
   :root .mb-start a.btn.mb-cta::after,
-  :root .mb-start a.btn.mb-cta:hover::after {
+  :root .mb-start a.btn.mb-cta:hover::after,
+  .mb-hero-logo-wrap::after {
     display: none;
+    animation: none;
+  }
+
+  .mb-hero-wordmark {
+    animation: none;
+    background-image: none;
+    -webkit-text-fill-color: currentcolor;
   }
 
   :root .mb-start a.btn.mb-cta:hover,
@@ -1017,7 +1123,10 @@ a:focus-visible .mb-dir-arrow[data-dir="external"] {
     padding-left: 4px;
   }
   .mb-home-page {
-    padding: 20px 14px 0;
+    padding: 28px 14px 0;
+  }
+  .mb-hero {
+    margin-bottom: 40px;
   }
   :root .mb-site-header .tab-bar {
     --tab-padding-x: var(--tab-compact-padding-x);
@@ -1051,7 +1160,13 @@ a:focus-visible .mb-dir-arrow[data-dir="external"] {
   .mb-site-header,
   .mb-doc-sidebar,
   .mb-doc-backdrop,
-  #settings-menu {
+  #settings-menu,
+  .mb-hero-logo-wrap::after {
     display: none;
+  }
+  .mb-hero-wordmark {
+    animation: none;
+    background-image: none;
+    -webkit-text-fill-color: currentcolor;
   }
 }

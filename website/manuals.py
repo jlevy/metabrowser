@@ -68,7 +68,6 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("Documentation Index", "docs/index.html"),
             ("Quick Start", "docs/quick-start.html"),
             ("Installation", "docs/installation.html"),
-            ("UI Walkthrough", "docs/interface.html"),
             ("The macOS App", "docs/macos.html"),
             ("Working with Agents", "docs/working-with-agents.html"),
         ),
@@ -113,7 +112,7 @@ NAV_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
 # Concise, unique <meta name="description"> summaries for every published manual.
 MANUAL_DESCRIPTIONS: dict[str, str] = {
     "docs/quick-start.html": "Install Metabrowser on macOS, Linux, or Windows and explore built-in views for files, Git history, structured data, and pull requests.",
-    "docs/index.html": "Browse every Metabrowser manual: installation, UI walkthrough, macOS app, agent workflows, CLI reference, architecture, and plugins.",
+    "docs/index.html": "Browse every Metabrowser manual: installation, macOS app, agent workflows, CLI reference, architecture, and plugins.",
     "docs/installation.html": "Install Metabrowser.app on Apple silicon macOS or install the metab CLI with uv, configure Git and gh, and add the Agent Skill.",
     "docs/concepts.html": "Understand Metabrowser roots, sources, addresses, models, views, and how the browser and CLI share one representation.",
     "docs/design.html": "Read Metabrowser’s system design, offline-first caching principles, single-surface architecture, and product trade-offs.",
@@ -124,7 +123,6 @@ MANUAL_DESCRIPTIONS: dict[str, str] = {
     "docs/inspect.html": "Query directory inventories, file rollups, Git history, tables, and plugin APIs headlessly from scripts and coding agents.",
     "docs/review-workflow.html": "Inspect pull requests, multi-PR stacks, and large diffs offline with metab, and write or refresh Guided Reviews.",
     "docs/pull-requests.html": "Browse cached GitHub pull requests, issues, diffs past GitHub.com limits, and stacked PR comparisons offline or live.",
-    "docs/interface.html": "Visual tour of Metabrowser’s Files, Treemap, Activity, Commits, Pulls, Quick Search, and keyboard-driven reading flow.",
     "docs/guided-review.html": "Specification for Guided Reviews and stacked PR guides: YAML block format, step resolution, staleness checks, and CLI parity.",
     "docs/files.html": "Explore large directories, live file-age grouping, treemaps, Markdown, JSON, YAML, CSV, JSONL, SQLite, and SoftSchema views.",
     "docs/history.html": "Navigate multi-branch Git commit history, revision comparisons, file history, and syntax-highlighted split diffs locally.",
@@ -136,9 +134,7 @@ MANUAL_DESCRIPTIONS: dict[str, str] = {
     "docs/plugins.html": "Reference for the Metabrowser plugin manifest, window.metabrowser SDK, data hooks, table sources, and container boundaries.",
 }
 _SCREENSHOTS = {
-    "images/screenshot-files.jpg",
     "images/screenshot-commits.jpg",
-    "images/screenshot-pull-request.jpg",
 }
 # KPress has already escaped code examples and normalized attributes to double quotes.
 _DESTINATION = re.compile(r'(<a\b[^>]*?\shref="|<img\b[^>]*?\ssrc=")([^"]*)"')

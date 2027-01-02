@@ -5,8 +5,6 @@
 - [Quick Start](../README.md#quick-start) opens a folder.
 - [Installation](guide-installation.md) covers `Metabrowser.app`, the `metab` CLI, the
   Agent Skill, updates, uninstall, and GitHub setup.
-- [UI Walkthrough](guide-ui-walkthrough.md) follows a project through Files, Commits,
-  and Pulls, with screenshots.
 - [The macOS App](guide-macos-app.md) covers desktop controls, settings, and updates.
 - [Working With Agents](guide-working-with-agents.md) covers installing the Agent Skill,
   asking an agent to show a file, log, or pull request, CLI data parity, and
