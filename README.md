@@ -45,7 +45,7 @@ metab open .
 Or run once without installing:
 
 ```shell
-uvx metabrowser@latest serve .
+uvx metabrowser@latest open .
 ```
 
 **Metabrowser.app** and `metab` discover each other automatically regardless of install

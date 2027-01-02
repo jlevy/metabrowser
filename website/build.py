@@ -65,7 +65,7 @@ ROOT = SITE.parent
 APP = ROOT / "src/metabrowser"
 HOME = "website/index.md"
 PUBLIC_REPO_EXAMPLES_NOTE = (
-    "Pass any public GitHub URL to `uvx` or `metab serve` "
+    "Pass any public GitHub URL to `uvx` or `metab open` "
     "(requires Git; macOS, Linux, or WSL for GitHub URLs). "
     "The first run mirrors the repository locally; subsequent opens are instant."
 )
@@ -989,7 +989,7 @@ def render(output: Path, media: Path | None) -> None:
     sections = readme_sections(raw_readme)
     manuals["README.md"] = "\n\n".join(sections.values()) + "\n"
     launch = quick_start(sections["Quick Start"], manuals["docs/guide-installation.md"])
-    uvx_cli = launch.command.removesuffix(" serve")
+    uvx_cli = launch.command.removesuffix(" open")
 
     if next(iter(settings["demos"])) != "overview":
         raise ValueError("The no-script default demo must be the repository overview")

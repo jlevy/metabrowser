@@ -1215,7 +1215,7 @@ def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(tmp_path: Path) -> 
     assert "[llms.txt](llms.txt)" in home_md
     assert "uvx metabrowser@latest docs" in home_md
     assert f"Metabrowser-{published}-arm64.dmg" in home_md
-    assert "uvx metabrowser@latest serve ." in home_md
+    assert "uvx metabrowser@latest open ." in home_md
     for heading in (
         "## Try Metabrowser",
         "## How Does It Work?",

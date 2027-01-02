@@ -586,7 +586,7 @@ interaction session and fails when a named function did not execute.
 | `app.present-resolution` | data | `cli/present.py` | `owned-model` | `metab open notes --dry-run --json` | `cli-present.tryscript.md` |
 | `app.present-pull-file-anchor` | data | `cli/present.py` | `owned-model` | `metab open 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2R2' --dry-run --json` | `cli-present.tryscript.md` |
 | `app.present-delivery` | data | `cli/present.py` | `owned-model` | `metab open notes --json` | `cli-present-delivery.txt` |
-| `app.present-open-in` | data | `cli/present.py` | `owned-model` | `metab open notes --open-in browser --json` | `cli-present-browser.txt` |
+| `app.present-open-in` | data | `cli/present.py` | `owned-model` | `metab open notes --open-in browser --detach --json` | `cli-present-browser.txt` |
 | `operator.settings` | data | `cli/commands/config_cmd.py` | `owned-model` | `METABROWSER_CONFIG_DIR=$PWD/operator-config metab config show --json` | `cli-settings.tryscript.md` |
 | `agent.skill-bundle` | data | `cli/skill.py` | `owned-model` | `HOME=$PWD/userhome metab skill status --json` | `cli-skill.tryscript.md` |
 | `app.check-setup` | data | `cli/doctor.py` | `owned-model` | `metab doctor --json` | `cli-doctor.tryscript.md` |
