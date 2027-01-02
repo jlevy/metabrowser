@@ -21,8 +21,12 @@ if (!mb) {
 const tree = await mb.loadStructuredTree();
 const { renderInlineTree, expansion } = tree;
 
-// Track the currently mounted tree-view instance so dispose can
-// tear down its scroll listener when the preview pane is replaced.
+// Track mounted tree-view instances per container (plus the latest mounted handle
+// for no-argument disposeTree() calls) so dispose tears down scroll listeners and
+// aborts any in-flight on-demand Copy-as-YAML fetch without clobbering retained panes.
+/** @type {WeakMap<HTMLElement, { dispose: () => void }>} */
+const _treeHandles = new WeakMap();
+/** @type {{ dispose: () => void } | null} */
 let _activeTreeHandle = null;
 
 // Bounded LRU cache of `/api/plugin/structured/parsed` payloads warmed during T2 idle while
@@ -403,40 +407,101 @@ function renderTree(container, ctx) {
     if (data.parse_error || data.truncated) {
       return renderSourceFallback(container, ctx);
     }
-    // Wrap so the host's copy-as-YAML button frames the tree.
-    // The copy delegate reads a hidden <code> child; we stash the
-    // canonical YAML there.
-    const wrapper = window.document.createElement("div");
+    // Wrap so the host's on-demand Copy-as-YAML button frames the tree.
+    // Canonical YAML is fetched lazily via `?projection=yaml` on first click
+    // and cached for this mounted Tree instance so opening Tree pays zero
+    // serialization cost.
+    const doc = container.ownerDocument || window.document;
+    const wrapper = doc.createElement("div");
     wrapper.className = "content-copy-wrap";
-    const copyBtn = window.document.createElement("button");
-    copyBtn.className = "icon-btn icon-btn-reveal icon-btn-overlay content-copy-btn";
-    copyBtn.type = "button";
-    // The SDK's delegated copy listener runs it; it reads the hidden <code> below.
-    copyBtn.setAttribute("data-mb-copy", "wrap");
-    mb.ownDelegate(copyBtn);
-    copyBtn.setAttribute("data-tip-text", "Copy as YAML");
-    copyBtn.setAttribute("aria-label", "Copy as YAML");
-    copyBtn.innerHTML = mb.icons.copy || "Copy";
-    wrapper.appendChild(copyBtn);
-    const copyPayload = window.document.createElement("code");
-    copyPayload.style.display = "none";
-    copyPayload.textContent = data.pretty_yaml || "";
-    wrapper.appendChild(copyPayload);
-    const treeMount = window.document.createElement("div");
+    const copyController = typeof AbortController === "function" ? new AbortController() : null;
+    if (data.yaml_available !== false && typeof mb.createCopyButton === "function") {
+      /** @type {string | null} */
+      let cachedYaml = null;
+      const yamlRevision =
+        typeof data.mtime_hash === "string" && data.mtime_hash ? data.mtime_hash : "";
+      const readYaml = async (/** @type {AbortSignal} */ signal) => {
+        if (cachedYaml !== null) {
+          return cachedYaml;
+        }
+        /** @type {Record<string, string>} */
+        const params = { path, projection: "yaml" };
+        if (yamlRevision) {
+          params.mtime_hash = yamlRevision;
+        }
+        const yamlData = await mb.fetchPluginData("structured", "parsed", params, { signal });
+        if (
+          !yamlData ||
+          yamlData.parse_error ||
+          yamlData.truncated ||
+          yamlData.yaml_truncated ||
+          typeof yamlData.pretty_yaml !== "string" ||
+          yamlData.pretty_yaml.length === 0
+        ) {
+          throw new Error("Copy as YAML is unavailable for this file.");
+        }
+        cachedYaml = yamlData.pretty_yaml;
+        return cachedYaml;
+      };
+      const copyBtn = await mb.createCopyButton(
+        doc,
+        "Copy as YAML",
+        readYaml,
+        copyController ? copyController.signal : new AbortController().signal,
+      );
+      if (!container.isConnected) {
+        copyController?.abort();
+        return;
+      }
+      copyBtn.className = "icon-btn icon-btn-reveal icon-btn-overlay content-copy-btn";
+      wrapper.appendChild(copyBtn);
+    }
+    const treeMount = doc.createElement("div");
     treeMount.className = "structured-tree-mount";
     wrapper.appendChild(treeMount);
 
+    _treeHandles.get(container)?.dispose();
     container.innerHTML = "";
     container.appendChild(wrapper);
 
-    _activeTreeHandle = renderInlineTree(treeMount, data.parsed, {
+    const inlineHandle = renderInlineTree(treeMount, data.parsed, {
       virtualize: true,
       initialExpansion: "standalone",
     });
+
+    let disposed = false;
+    const handle = {
+      dispose() {
+        if (disposed) {
+          return;
+        }
+        disposed = true;
+        copyController?.abort();
+        if (inlineHandle && typeof inlineHandle.dispose === "function") {
+          inlineHandle.dispose();
+        }
+        if (_treeHandles.get(container) === handle) {
+          _treeHandles.delete(container);
+        }
+        if (_activeTreeHandle === handle) {
+          _activeTreeHandle = null;
+        }
+      },
+    };
+    _treeHandles.set(container, handle);
+    _activeTreeHandle = handle;
+    return handle;
   });
 }
 
-function disposeTree() {
+function disposeTree(container) {
+  if (container) {
+    const handle = _treeHandles.get(container);
+    if (handle) {
+      handle.dispose();
+      return;
+    }
+  }
   if (_activeTreeHandle && typeof _activeTreeHandle.dispose === "function") {
     _activeTreeHandle.dispose();
   }

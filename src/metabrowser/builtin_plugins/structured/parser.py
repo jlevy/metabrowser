@@ -1,10 +1,11 @@
-"""Parse + re-serialize JSON / YAML for the structured plugin.
+"""Parse + on-demand YAML re-serialization for the structured plugin.
 
 The plugin's ``/api/plugin/structured/parsed`` handler reads bounded bytes
 through the content reader and delegates the parse here. We parse once, cache
-the ``(parsed, pretty_yaml)`` pair on a small LRU keyed by the content's own
-identity and fingerprint, and ship the result to the client which renders it
-as a virtualized YAML-styled tree.
+the payload on a small LRU keyed by the content's own identity and fingerprint,
+and ship the parsed tree to the client without eager YAML serialization.
+Canonical YAML is serialized on demand (``?projection=yaml``) from the cached
+parse when the reader clicks "Copy as YAML" in Tree view.
 
 Comments are dropped in v1 (lossy round-trip). The on-the-wire payload
 flags ``comments_supported = False`` so v2 can flip the flag without a
@@ -45,12 +46,13 @@ STRUCTURED_PARSE_MAX_BYTES = int(os.environ.get("STRUCTURED_PARSE_MAX_BYTES", st
 # composed, measured and constructed in 1.48 s on 2026-11-28 (Python 3.14).
 # The legacy grid reads the whole list to sort it; this bounds that initial parse.
 STRUCTURED_NATIVE_YAML_MAX_NODES = 65_536
-# Maximum node count for canonical YAML re-serialization (`pretty_yaml` copy buffer).
-# Pure-Python `ruamel.yaml.YAML().dump()` scales linearly at ~85 us/node on expanded
-# YAML alias DAGs and ~24 us/node on plain JSON (measured 2026-12-30: 34,569 alias-DAG
-# nodes took 3.09 s; 100k JSON scalars took 2.36 s). Capping canonical YAML at 16,384
-# nodes keeps Tree-view serialization bounded under ~1 s while Tree still renders
-# `parsed` directly above this threshold.
+# Maximum node count for on-demand canonical YAML re-serialization
+# (`?projection=yaml` Copy-as-YAML buffer). Pure-Python `ruamel.yaml.YAML(pure=True).dump()`
+# scales linearly at ~85 us/node on expanded YAML alias DAGs and ~24-50 us/node on plain
+# JSON (measured 2026-12-30: 34,569 alias-DAG nodes took 3.09 s; 100k JSON scalars took
+# 2.36 s). Default `/parsed` loads run with `serialize=False` so Tree view never pays
+# this cost eagerly; capping on-demand YAML copy at 16,384 nodes keeps click-to-copy
+# bounded under ~1 s while Tree still renders `parsed` directly above this threshold.
 STRUCTURED_PRETTY_YAML_MAX_NODES: Final = 16_384
 # Maximum container nesting depth for parsed JSON/JSONC/YAML trees. Matches
 # frontmatter_yaml.YAML_MAX_DEPTH and structured_nodes.py so deeply nested
@@ -102,8 +104,8 @@ class StructuredPayload:
     # The bytes the parse read, which the record-list table source counts what a parse
     # holds by (records.py); 0 when nothing was parsed.
     source_bytes: int = 0
-    # False for a parse made without `pretty_yaml` (`serialize=False`), which
-    # `serialize_structured_payload` writes when the Tree view first asks for it.
+    # False for a parse made without `pretty_yaml` (`serialize=False`, the default),
+    # which `serialize_structured_payload` populates on demand for `?projection=yaml`.
     serialized: bool = True
     # True when parsing was refused specifically for exceeding nesting depth.
     depth_exceeded: bool = False
@@ -566,10 +568,20 @@ def _payload_from_parsed(
     )
 
 
+def yaml_copy_available(payload: StructuredPayload) -> bool:
+    """Whether on-demand canonical YAML copy is available within the node budget."""
+
+    return (
+        not payload.truncated
+        and payload.parse_error is None
+        and payload.node_count <= STRUCTURED_PRETTY_YAML_MAX_NODES
+    )
+
+
 def serialize_structured_payload(payload: StructuredPayload) -> StructuredPayload:
     """*payload* with its canonical YAML written, from its own parse."""
 
-    if payload.serialized:
+    if payload.serialized or payload.truncated or payload.parse_error is not None:
         return payload
     return dataclasses.replace(
         payload,
@@ -592,12 +604,13 @@ def error_payload(exc: Exception) -> StructuredPayload:
     )
 
 
-def parse_structured_bytes(data: bytes, ext: str, *, serialize: bool = True) -> StructuredPayload:
+def parse_structured_bytes(data: bytes, ext: str, *, serialize: bool = False) -> StructuredPayload:
     """Parse JSON/YAML bytes. The only parse entry point; bounds are the caller's.
 
-    ``serialize=False`` leaves ``pretty_yaml`` empty: the canonical YAML is the Tree
-    view's, and writing it is most of a large file's cost, so the record-list table
-    source, which never draws it, asks for the parse alone (``load_structured_payload``).
+    ``serialize=False`` (the default) skips canonical YAML emission: writing
+    ``pretty_yaml`` with pure-Python ``ruamel.yaml`` is >99% of mid-sized JSON load CPU,
+    so default Tree-view and record-list table loads parse alone and
+    ``serialize_structured_payload`` materializes YAML on demand for ``?projection=yaml``.
 
     The caller reads through the bounded content reader, so the bytes that
     arrive here are already capped. The length check keeps that a fact rather
