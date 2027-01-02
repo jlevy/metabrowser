@@ -48,12 +48,15 @@ The site uses Metabrowser’s own design system and KPress document engine:
   `.mb-doc-sidebar`) in [the app stylesheet](../src/metabrowser/static/styles.css)
   inside `standalone:start` / `standalone:controls` regions.
   Keep [site.css](site.css) strictly for site-specific placement and responsive layout.
-- **Two-pane `/docs/` browser:** [manuals.py](manuals.py) maps `README.md` (Quick Start,
-  What It’s Built For, Built-In Views, Scale, Security),
-  [docs/README.md](../docs/README.md), and every installed `metab docs` topic from
-  [help_topics.py](../src/metabrowser/cli/help_topics.py) into `/docs/*.html` with a
-  persistent left manual rail and KPress’s borderless blue docked TOC. Repository-only
-  links resolve to GitHub.
+- **Two-pane `/docs/` browser and repository mirror:** [manuals.py](manuals.py) maps
+  `README.md` (Quick Start, What It’s Built For, Built-In Views, Scale, Security),
+  [docs/README.md](../docs/README.md),
+  [skills/metabrowser/SKILL.md](../skills/metabrowser/SKILL.md), and every installed
+  `metab docs` topic from [help_topics.py](../src/metabrowser/cli/help_topics.py) into
+  `/docs/*.html` and `/docs/*.md` with a persistent left manual rail and KPress’s
+  borderless blue docked TOC. Checked-in repository Markdown files, directories, and
+  source/text files linked from the site are mirrored transitively under `/repo/` and
+  `/raw/` so every repository link stays self-hosted on `metabrowser.dev`.
 
 ## Preview
 

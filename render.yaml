@@ -24,8 +24,18 @@ services:
         - render.yaml
         - website/**
         - apps/macos/PUBLISHED_RELEASE.json
+        - apps/macos/**
         - README.md
+        - LICENSE
+        - CHANGELOG.md
+        - SECURITY.md
+        - SUPPLY-CHAIN-SECURITY.md
+        - AGENTS.md
+        - CONTRIBUTING.md
+        - NOTICE.md
         - docs/**
+        - skills/**
+        - explorations/**
         - images/**
         - src/metabrowser/**
         - pyproject.toml
@@ -68,10 +78,19 @@ services:
       - path: /*.md
         name: X-Robots-Tag
         value: noindex
-      - path: /docs/*.md
+      - path: /**/*.md
         name: Content-Type
         value: text/markdown; charset=utf-8
-      - path: /docs/*.md
+      - path: /**/*.md
+        name: X-Robots-Tag
+        value: noindex
+      - path: /repo/*
+        name: X-Robots-Tag
+        value: noindex
+      - path: /raw/*
+        name: Content-Type
+        value: text/plain; charset=utf-8
+      - path: /raw/*
         name: X-Robots-Tag
         value: noindex
       - path: /llms.txt

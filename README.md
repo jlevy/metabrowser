@@ -100,8 +100,9 @@ upgrade/rollback steps, or run `metab --help` / `metab docs installation` offlin
   type breakdowns at every folder.
   Compare directories in Treemap, and group files by age or type with Git-ignored files
   separated.
-- **Pull requests, commits, and offline review.** Scan cached pull requests, trace
-  multi-branch Git history, and read 100,000-line split diffs past
+- **Pull requests, stacked PRs, and offline review.** Scan cached pull requests,
+  navigate [native GitHub PR stacks](docs/reference-plugin-github.md#stacks) end to end,
+  trace multi-branch Git history, and read 100,000-line split diffs past
   [GitHub.com’s display limits](https://docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits#diff-limits).
   Follow [Guided Reviews](docs/spec-guided-pull-requests.md) across single pull requests
   and multi-PR stacks, online or offline.

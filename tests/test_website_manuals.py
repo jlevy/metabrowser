@@ -35,6 +35,8 @@ def test_links_resolve_from_the_source_and_travel_from_the_output() -> None:
 [Other](https://example.org/README.md)
 [Contributor guide](dev-workflow.md#python)
 [Source](../src/metabrowser/)
+[Skill](https://github.com/jlevy/metabrowser/blob/main/skills/metabrowser/SKILL.md)
+[License](https://github.com/jlevy/metabrowser/blob/main/LICENSE)
 `[Example](README.md)`
 """,
     )
@@ -44,10 +46,10 @@ def test_links_resolve_from_the_source_and_travel_from_the_output() -> None:
     assert 'href="../index.html' not in page
     assert 'href="#install-metab"' in page
     assert 'href="https://example.org/README.md"' in page
-    assert (
-        'href="https://github.com/jlevy/metabrowser/blob/main/docs/dev-workflow.md#python"' in page
-    )
-    assert 'href="https://github.com/jlevy/metabrowser/tree/main/src/metabrowser"' in page
+    assert 'href="../repo/docs/dev-workflow.html#python"' in page
+    assert 'href="../repo/src/metabrowser/"' in page
+    assert 'href="skill.html"' in page
+    assert 'href="../raw/LICENSE"' in page
     assert "[Example](README.md)" in page
     sidebar = manuals.render_sidebar("docs/installation.html")
     assert 'href="./"' in sidebar
@@ -152,10 +154,7 @@ def test_readme_feature_cards_and_note_parse_and_rewrite_links() -> None:
     assert len(cards) == 2
     assert cards[0].title == "Fast browsing"
     assert 'href="docs/files.html#reading-files"' in cards[0].body_html
-    assert (
-        'href="https://github.com/jlevy/metabrowser/blob/main/docs/benchmark-scale.md"'
-        in cards[0].body_html
-    )
+    assert 'href="repo/docs/benchmark-scale.html"' in cards[0].body_html
     assert cards[1].title == "Keyboard flow"
     assert 'href="docs/keyboard.html"' in cards[1].body_html
 
@@ -260,11 +259,8 @@ Inline `[Example](README.md)` stays untouched.
     assert "[Same page](#install-metab)" in doc
     assert "[External](https://example.org/README.md)" in doc
     assert "[Mail](mailto:docs@example.org)" in doc
-    assert (
-        "[Contributor guide](https://github.com/jlevy/metabrowser/blob/main/docs/dev-workflow.md#python)"
-        in doc
-    )
-    assert "[Source](https://github.com/jlevy/metabrowser/tree/main/src/metabrowser)" in doc
+    assert "[Contributor guide](../repo/docs/dev-workflow.md#python)" in doc
+    assert "[Source](../repo/src/metabrowser/index.md)" in doc
     assert "[idx]: index.md#manuals" in doc
     assert "[^1]: README.md is prose, not a link definition." in doc
     assert "Inline `[Example](README.md)` stays untouched." in doc
@@ -320,16 +316,72 @@ Unmatched `backtick
 Stray prose foo](other.md) stays literal.
 """,
     )
-    assert (
-        "[Parens](https://github.com/jlevy/metabrowser/blob/main/docs/notes_%281%29.md#sec)"
-        in edge_doc
-    )
+    assert "[Parens](../repo/docs/notes_%281%29.md#sec)" in edge_doc
     assert r"\`not code\` [AfterEscaped](index.md)" in edge_doc
     assert "[AfterBlankLine](index.md)" in edge_doc
     assert "Stray prose foo](other.md) stays literal." in edge_doc
 
     with pytest.raises(ValueError, match="Invalid link"):
         render_md("docs/guide-installation.md", r"[Backslash](..\outside.md)")
+
+
+def test_yaml_frontmatter_and_skill_rewrite_preserve_frontmatter() -> None:
+    skill = (
+        "---\n"
+        "name: metabrowser\n"
+        "description: Demo skill.\n"
+        "---\n"
+        "# Metabrowser\n\n"
+        "See [Changelog](https://github.com/jlevy/metabrowser/blob/main/CHANGELOG.md) "
+        "and [Install](https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#install-metab).\n"
+    )
+    assert manuals.strip_yaml_frontmatter(skill).startswith("# Metabrowser\n")
+    assert manuals.extract_markdown_title(skill, fallback="fallback") == "Metabrowser"
+    fm_only = "---\ntitle: Experiment 46.\n---\nBody without H1.\n"
+    assert manuals.extract_markdown_title(fm_only, fallback="fallback") == "Experiment 46"
+    assert manuals.extract_markdown_title("Plain prose.\n", fallback="repo/x.md") == "repo/x.md"
+
+    rewritten_md = manuals.rewrite_markdown(
+        skill,
+        manuals.SKILL_SOURCE,
+        lambda *_: pytest.fail("unexpected image"),
+        target_route="docs/skill.html",
+    )
+    assert rewritten_md.startswith("---\nname: metabrowser\ndescription: Demo skill.\n---\n")
+    assert "[Changelog](../repo/CHANGELOG.md)" in rewritten_md
+    assert "[Install](installation.md#install-metab)" in rewritten_md
+
+
+def test_discover_repo_mirrors_enforces_checked_in_boundary(tmp_path: Path) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "src").mkdir()
+    (tmp_path / "LICENSE").write_text("AGPL", encoding="utf-8")
+    (tmp_path / "docs/extra.md").write_text(
+        "# Extra\n\nSee [Code](../src/tool.py) and [Dir](../src/).\n", encoding="utf-8"
+    )
+    (tmp_path / "src/tool.py").write_text("print(1)\n", encoding="utf-8")
+    (tmp_path / "untracked.md").write_text("# Secret\n", encoding="utf-8")
+
+    tracked = frozenset({"LICENSE", "docs/extra.md", "src/tool.py"})
+    plan = manuals.discover_repo_mirrors(
+        {
+            "website/index.md": "[License](../LICENSE) [Extra](../docs/extra.md)",
+        },
+        root=tmp_path,
+        tracked=tracked,
+    )
+    assert plan.markdown_files == {"docs/extra.md": "repo/docs/extra.html"}
+    assert plan.raw_files == {"LICENSE": "raw/LICENSE", "src/tool.py": "raw/src/tool.py"}
+    assert plan.directories == {"src": "repo/src/index.html"}
+    dir_md = manuals.render_directory_index_markdown("src", plan)
+    assert "- [tool.py](tool.py)" in dir_md
+
+    with pytest.raises(ValueError, match="Broken or untracked repository link"):
+        manuals.discover_repo_mirrors(
+            {"website/index.md": "[Secret](../untracked.md)"},
+            root=tmp_path,
+            tracked=tracked,
+        )
 
 
 def test_readme_intro_markdown_shares_single_source_with_html() -> None:
