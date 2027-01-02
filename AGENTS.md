@@ -88,8 +88,8 @@ this repository’s structural facts and standing answers.
   that version as the app’s minimum.
   [Choosing a Version](docs/dev-publishing.md#choosing-a-version) describes the release
   order.
-- `PLUGIN_SDK_VERSION` is a hard gate, not a compatibility layer: bump it on a break and
-  update every built-in manifest in the same commit.
+- Bump the `PLUGIN_SDK_VERSION` patch for an addition and its minor for a break.
+  Update every built-in manifest in the same commit as a break.
 
 ## Python and Dependencies
 
