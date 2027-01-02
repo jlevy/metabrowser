@@ -401,9 +401,11 @@ def resolve_remote_overlay(
 
     for candidate in ordered_candidates:
         owner = candidate.canonical_key
-        adapter_names = (
-            tuple(remote_log_adapters.get(owner, ())) if remote_log_adapters is not None else ()
+        declared_adapters = [spec.id for spec in candidate.manifest.log_adapter]
+        extra_adapters = (
+            list(remote_log_adapters.get(owner, ())) if remote_log_adapters is not None else []
         )
+        adapter_names = tuple(dict.fromkeys((*declared_adapters, *extra_adapters)))
         conflict_reasons: list[str] = []
 
         if candidate.name in protected_plugin_names:

@@ -42,10 +42,15 @@ from typing import TYPE_CHECKING, Any
 
 from starlette.responses import PlainTextResponse, Response, StreamingResponse
 
+from metabrowser.backends.extensions import (
+    RemoteLogStreamSession,
+    detect_effective_log_adapter,
+)
 from metabrowser.gz_io import ArtifactPath
 from metabrowser.jsonl_view import _LARGE_FILE_BYTES, _MAX_LINE_LEN
 from metabrowser.logutil.parsing import LogEvent, create_parser, detect_adapter
 from metabrowser.paths_safe import _safe_path
+from metabrowser.plugin_loader.runtime import PluginRuntimeSnapshot, effective_plugin_runtime
 from metabrowser.source import require_filesystem_hooks
 
 if TYPE_CHECKING:
@@ -121,16 +126,20 @@ def _detect_parser_and_replay(lines: list[str]) -> tuple[str, Any, list[LogEvent
 async def _tail_jsonl(
     filepath: Path,
     start_cursor: int,
+    *,
+    runtime: PluginRuntimeSnapshot | None = None,
 ) -> AsyncIterator[bytes]:
     """Async generator yielding SSE frames for a JSONL file's tail.
 
-    Keeps a single parser instance alive across reads so adapter state
-    (e.g. claude assistant aggregation) carries through batch
-    boundaries. Tracks a partial-line buffer for the case where a read
-    lands mid-line; the leftover stays in memory until the next cycle.
+    Keeps a single parser instance (or a per-reader stateful
+    :class:`RemoteLogStreamSession` for remote ``[[log_adapter]]`` overlays)
+    alive across reads so adapter state carries through batch boundaries.
+    Tracks a partial-line buffer for the case where a read lands mid-line;
+    the leftover stays in memory until the next cycle.
     """
     adapter = "unknown"
     parser = None
+    remote_session: RemoteLogStreamSession | None = None
     detection_buffer: list[str] = []
     read_cursor = max(0, start_cursor)
     acknowledged_cursor = read_cursor
@@ -151,111 +160,196 @@ async def _tail_jsonl(
     if read_cursor > 0:
         read_cursor = await asyncio.to_thread(_complete_line_cursor, filepath, read_cursor)
     acknowledged_cursor = read_cursor
-    if read_cursor > 0:
-        adapter, parser = await asyncio.to_thread(_prime_parser_to_cursor, filepath, read_cursor)
 
-    while True:
-        try:
-            # Threaded: this stat runs every poll cycle for the stream's
-            # lifetime, and a slow filesystem (NFS/FUSE) must not stall the
-            # event loop for every other connection.
-            st = await asyncio.to_thread(filepath.stat)
-        except OSError:
-            yield _sse_frame("closed", {"reason": "missing"})
-            return
-
-        # Rotation detection: a new inode means the writer recreated
-        # the file (log rotation), and a shrunken size means it was
-        # truncated. Either way, the cursor we're holding is stale —
-        # tell the client and stop.
-        if st.st_ino != inode or st.st_size < read_cursor:
-            yield _sse_frame("closed", {"reason": "rotated"})
-            return
-        if st.st_size > _LARGE_FILE_BYTES:
-            yield _sse_frame("closed", {"reason": "too_large"})
-            return
-
-        if st.st_size > read_cursor:
-            # Read up to _MAX_BATCH_BYTES of new bytes. Bigger writes
-            # arrive over multiple cycles, which is fine — the next
-            # tick picks up the rest.
-            chunk_end = min(st.st_size, read_cursor + _MAX_BATCH_BYTES)
-            raw_chunk = await asyncio.to_thread(_read_slice, filepath, read_cursor, chunk_end)
-            read_cursor = chunk_end
-
-            byte_buffer += raw_chunk
-            lines: list[str] = []
-            if dropping_oversized_line:
-                first_newline = byte_buffer.find(b"\n")
-                if first_newline < 0:
-                    byte_buffer = b""
-                else:
-                    byte_buffer = byte_buffer[first_newline + 1 :]
-                    dropping_oversized_line = False
-                    acknowledged_cursor = read_cursor - len(byte_buffer)
-            last_newline = byte_buffer.rfind(b"\n")
-            if last_newline >= 0:
-                complete, byte_buffer = (
-                    byte_buffer[: last_newline + 1],
-                    byte_buffer[last_newline + 1 :],
-                )
-                acknowledged_cursor = read_cursor - len(byte_buffer)
-                for raw_line in complete.split(b"\n")[:-1]:
-                    stripped = raw_line.decode(errors="replace").strip()
-                    if stripped and len(raw_line) <= _MAX_LINE_LEN:
-                        lines.append(stripped)
-            byte_buffer, dropping_oversized_line = _bound_pending_line(
-                byte_buffer, dropping_oversized_line
-            )
-
-            if lines:
-                # First batch: detect adapter from whatever we've got.
-                if parser is None:
-                    detection_buffer.extend(lines)
-                    detection_last_growth = time.monotonic()
-                    if len(detection_buffer) >= 20:
-                        adapter, parser, new_events = _detect_parser_and_replay(detection_buffer)
-                        detection_buffer = []
-                        detection_last_growth = None
+    async def _activate_for_lines(
+        buffered: list[str],
+        *,
+        emit_buffered: bool,
+        prefix_cursor: int,
+    ) -> list[dict[str, Any]]:
+        nonlocal adapter, parser, remote_session
+        detected_id, remote_target = detect_effective_log_adapter(buffered[:20], runtime)
+        if remote_target is not None and runtime is not None:
+            client = runtime.backend_clients.get(remote_target.backend_id)
+            if client is not None:
+                try:
+                    sess = RemoteLogStreamSession(remote_target, client)
+                    adapter = detected_id
+                    if emit_buffered:
+                        evts = await sess.parse_lines(
+                            buffered,
+                            filepath=filepath,
+                            prev_acknowledged_cursor=0,
+                        )
                     else:
-                        new_events = []
-                else:
-                    new_events = []
-                    for line in lines:
-                        new_events.extend(parser.parse_line(line))
+                        await sess.prime(filepath, prefix_cursor, emit_events=False)
+                        evts = []
+                    remote_session = sess
+                    return evts
+                except Exception:
+                    pass
+        adapter, parser, local_events = _detect_parser_and_replay(buffered)
+        if not emit_buffered:
+            parser.flush()
+            return []
+        return _serialize_events(local_events)
 
-                if new_events:
+    try:
+        if read_cursor > 0:
+            if runtime is not None and runtime.remote_log_adapters:
+                prefix_lines = await asyncio.to_thread(
+                    _read_prefix_lines_for_sse, filepath, read_cursor
+                )
+                await _activate_for_lines(
+                    prefix_lines, emit_buffered=False, prefix_cursor=read_cursor
+                )
+            else:
+                adapter, parser = await asyncio.to_thread(
+                    _prime_parser_to_cursor, filepath, read_cursor
+                )
+
+        while True:
+            try:
+                # Threaded: this stat runs every poll cycle for the stream's
+                # lifetime, and a slow filesystem (NFS/FUSE) must not stall the
+                # event loop for every other connection.
+                st = await asyncio.to_thread(filepath.stat)
+            except OSError:
+                yield _sse_frame("closed", {"reason": "missing"})
+                return
+
+            # Rotation detection: a new inode means the writer recreated
+            # the file (log rotation), and a shrunken size means it was
+            # truncated. Either way, the cursor we're holding is stale —
+            # tell the client and stop.
+            if st.st_ino != inode or st.st_size < read_cursor:
+                yield _sse_frame("closed", {"reason": "rotated"})
+                return
+            if st.st_size > _LARGE_FILE_BYTES:
+                yield _sse_frame("closed", {"reason": "too_large"})
+                return
+
+            if st.st_size > read_cursor:
+                prev_acknowledged = acknowledged_cursor
+                # Read up to _MAX_BATCH_BYTES of new bytes. Bigger writes
+                # arrive over multiple cycles, which is fine — the next
+                # tick picks up the rest.
+                chunk_end = min(st.st_size, read_cursor + _MAX_BATCH_BYTES)
+                raw_chunk = await asyncio.to_thread(_read_slice, filepath, read_cursor, chunk_end)
+                read_cursor = chunk_end
+
+                byte_buffer += raw_chunk
+                lines: list[str] = []
+                if dropping_oversized_line:
+                    first_newline = byte_buffer.find(b"\n")
+                    if first_newline < 0:
+                        byte_buffer = b""
+                    else:
+                        byte_buffer = byte_buffer[first_newline + 1 :]
+                        dropping_oversized_line = False
+                        acknowledged_cursor = read_cursor - len(byte_buffer)
+                last_newline = byte_buffer.rfind(b"\n")
+                if last_newline >= 0:
+                    complete, byte_buffer = (
+                        byte_buffer[: last_newline + 1],
+                        byte_buffer[last_newline + 1 :],
+                    )
+                    acknowledged_cursor = read_cursor - len(byte_buffer)
+                    for raw_line in complete.split(b"\n")[:-1]:
+                        stripped = raw_line.decode(errors="replace").strip()
+                        if stripped and len(raw_line) <= _MAX_LINE_LEN:
+                            lines.append(stripped)
+                byte_buffer, dropping_oversized_line = _bound_pending_line(
+                    byte_buffer, dropping_oversized_line
+                )
+
+                if lines:
+                    serialized_events: list[dict[str, Any]] = []
+                    if parser is None and remote_session is None:
+                        detection_buffer.extend(lines)
+                        detection_last_growth = time.monotonic()
+                        if len(detection_buffer) >= 20:
+                            serialized_events = await _activate_for_lines(
+                                detection_buffer,
+                                emit_buffered=True,
+                                prefix_cursor=acknowledged_cursor,
+                            )
+                            detection_buffer = []
+                            detection_last_growth = None
+                    elif remote_session is not None:
+                        try:
+                            serialized_events = await remote_session.parse_lines(
+                                lines,
+                                filepath=filepath,
+                                prev_acknowledged_cursor=prev_acknowledged,
+                            )
+                        except Exception:
+                            # Degraded fallback to generic local unknown parser on persistent failure
+                            fallback_parser = create_parser("unknown")
+                            fallback_evts: list[LogEvent] = []
+                            for line in lines:
+                                fallback_evts.extend(fallback_parser.parse_line(line))
+                            serialized_events = _serialize_events(fallback_evts)
+                    else:
+                        assert parser is not None
+                        new_events: list[LogEvent] = []
+                        for line in lines:
+                            new_events.extend(parser.parse_line(line))
+                        serialized_events = _serialize_events(new_events)
+
+                    if serialized_events:
+                        payload = {
+                            "adapter": adapter,
+                            "cursor": acknowledged_cursor,
+                            "events": serialized_events,
+                        }
+                        yield _sse_frame("append", payload, event_id=acknowledged_cursor)
+                        last_heartbeat = time.monotonic()
+
+            if (
+                parser is None
+                and remote_session is None
+                and detection_buffer
+                and detection_last_growth is not None
+                and time.monotonic() - detection_last_growth >= _ADAPTER_DETECTION_GRACE_S
+            ):
+                serialized_events = await _activate_for_lines(
+                    detection_buffer,
+                    emit_buffered=True,
+                    prefix_cursor=acknowledged_cursor,
+                )
+                detection_buffer = []
+                detection_last_growth = None
+                if serialized_events:
                     payload = {
                         "adapter": adapter,
                         "cursor": acknowledged_cursor,
-                        "events": _serialize_events(new_events),
+                        "events": serialized_events,
                     }
                     yield _sse_frame("append", payload, event_id=acknowledged_cursor)
                     last_heartbeat = time.monotonic()
 
-        if (
-            parser is None
-            and detection_buffer
-            and detection_last_growth is not None
-            and time.monotonic() - detection_last_growth >= _ADAPTER_DETECTION_GRACE_S
-        ):
-            adapter, parser, new_events = _detect_parser_and_replay(detection_buffer)
-            detection_buffer = []
-            detection_last_growth = None
-            if new_events:
-                payload = {
-                    "adapter": adapter,
-                    "cursor": acknowledged_cursor,
-                    "events": _serialize_events(new_events),
-                }
-                yield _sse_frame("append", payload, event_id=acknowledged_cursor)
+            if time.monotonic() - last_heartbeat > _HEARTBEAT_INTERVAL_S:
+                yield _sse_comment("heartbeat")
                 last_heartbeat = time.monotonic()
 
-        if time.monotonic() - last_heartbeat > _HEARTBEAT_INTERVAL_S:
-            yield _sse_comment("heartbeat")
-            last_heartbeat = time.monotonic()
+            await asyncio.sleep(_TAIL_POLL_INTERVAL_S)
+    finally:
+        if remote_session is not None:
+            await remote_session.aclose()
 
-        await asyncio.sleep(_TAIL_POLL_INTERVAL_S)
+
+def _read_prefix_lines_for_sse(filepath: Path, cursor: int) -> list[str]:
+    prefix_lines: list[str] = []
+    with filepath.open("rb") as fh:
+        while fh.tell() < cursor:
+            raw_line = fh.readline()
+            if not raw_line:
+                break
+            stripped = raw_line.decode(errors="replace").strip()
+            if stripped and len(stripped) <= _MAX_LINE_LEN:
+                prefix_lines.append(stripped)
+    return prefix_lines
 
 
 def _prime_parser_to_cursor(filepath: Path, cursor: int) -> tuple[str, Any]:
@@ -346,8 +440,15 @@ async def api_stream(request: Request) -> Response:
         # turning a stream into a polled-with-extra-steps experience.
         "x-accel-buffering": "no",
     }
+    req_app = getattr(request, "app", None)
+    plugin_runtime = effective_plugin_runtime(req_app, request) if req_app is not None else None
+    stream = (
+        _tail_jsonl(target, cursor, runtime=plugin_runtime)
+        if plugin_runtime is not None and plugin_runtime.remote_log_adapters
+        else _tail_jsonl(target, cursor)
+    )
     return StreamingResponse(
-        _tail_jsonl(target, cursor),
+        stream,
         media_type="text/event-stream",
         headers=headers,
     )

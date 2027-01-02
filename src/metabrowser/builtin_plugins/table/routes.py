@@ -24,7 +24,9 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+from metabrowser.backends.extensions import TableAction, try_proxy_remote_table_request
 from metabrowser.content_errors import ContentReadError, content_error_wire
+from metabrowser.plugin_loader.runtime import effective_plugin_runtime
 from metabrowser.source import get_source_session
 from metabrowser.table_source import (
     Budget,
@@ -82,9 +84,27 @@ def _required(request: Request, name: str) -> str:
     return value
 
 
+async def _maybe_remote(request: Request, action: TableAction) -> JSONResponse | None:
+    req_app = getattr(request, "app", None)
+    if req_app is None:
+        return None
+    runtime = effective_plugin_runtime(req_app, request)
+    if not runtime.remote_table_sources:
+        return None
+    return await try_proxy_remote_table_request(
+        request,
+        action,
+        runtime,
+        manager=getattr(req_app.state, "backend_manager", None),
+    )
+
+
 async def tables_handler(request: Request) -> JSONResponse:
     """``GET /api/plugin/table/tables?path=``: the source's tables, with their groups,
     whether rows have a key, and a cheap estimate where the source has one."""
+
+    if (remote := await _maybe_remote(request, "tables")) is not None:
+        return remote
 
     def answer(opened: OpenedTableSource, _budget: Budget) -> dict[str, Any]:
         generation = opened.source.generation()
@@ -103,6 +123,9 @@ async def schema_handler(request: Request) -> JSONResponse:
     """``GET /api/plugin/table/schema?path=``: field descriptors, keys, default columns,
     and references in both directions."""
 
+    if (remote := await _maybe_remote(request, "schema")) is not None:
+        return remote
+
     def answer(opened: OpenedTableSource, _budget: Budget) -> dict[str, Any]:
         generation = opened.source.generation()
         return schema_wire(opened.address, generation, opened.source.schema(opened.table))
@@ -113,6 +136,9 @@ async def schema_handler(request: Request) -> JSONResponse:
 async def rows_handler(request: Request) -> JSONResponse:
     """``GET /api/plugin/table/rows?path=&sort=&order=&q=&f.<field>=<op>:<value>&ref=
     &cols=&after=&limit=``: one page in the collection envelope."""
+
+    if (remote := await _maybe_remote(request, "rows")) is not None:
+        return remote
 
     try:
         query = parse_table_query(request.query_params.multi_items())
@@ -134,6 +160,9 @@ async def record_handler(request: Request) -> JSONResponse:
     named by position (`@<n>`) names whatever row is at that position now; the
     generation it was read under, when given, says whether that may have changed."""
 
+    if (remote := await _maybe_remote(request, "record")) is not None:
+        return remote
+
     def answer(opened: OpenedTableSource, budget: Budget) -> dict[str, Any]:
         record = opened.source.record(opened.table, _required(request, "key"), budget)
         return record_wire(
@@ -148,6 +177,9 @@ async def record_handler(request: Request) -> JSONResponse:
 
 async def card_handler(request: Request) -> JSONResponse:
     """``GET /api/plugin/table/card?path=&key=``: a hover card's label and a few fields."""
+
+    if (remote := await _maybe_remote(request, "card")) is not None:
+        return remote
 
     def answer(opened: OpenedTableSource, budget: Budget) -> dict[str, Any]:
         card = opened.source.card(opened.table, _required(request, "key"), budget)
