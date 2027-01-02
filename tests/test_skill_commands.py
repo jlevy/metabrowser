@@ -817,7 +817,9 @@ def _served_routes(root: Path) -> dict[str, tuple[str, ...]]:
     return {
         entry["path"]: tuple(entry["methods"] or ())
         for entry in json.loads(result.stdout)["routes"]
-        if entry["path"].startswith("/api/")
+        # Exclude the dynamic catch-all proxy for remote backend hooks so misspelled
+        # built-in `/api/plugin/<builtin>/<route>` paths in SKILL.md are still caught.
+        if entry["path"].startswith("/api/") and entry["path"] != "/api/plugin/{plugin}/{route}"
     }
 
 

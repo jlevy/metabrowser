@@ -90,6 +90,7 @@ def test_root_help_is_grouped_unboxed_and_compact() -> None:
         "font",
         "recent",
         "plugins",
+        "backends",
         "logs",
         "skill",
         "doctor",
@@ -116,6 +117,7 @@ def test_bare_root_and_bare_resource_groups_print_concise_help_exit_0() -> None:
         ("font", "pull"),
         ("recent", "forget"),
         ("plugins", "show"),
+        ("backends", "ps"),
         ("logs", "path"),
         ("skill", "install"),
     ):

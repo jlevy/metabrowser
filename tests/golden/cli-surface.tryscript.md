@@ -40,32 +40,33 @@ Global Options:
   -h, --help           Show this message and exit.
 
 Viewing & Serving:
-  open     Open a folder, file, or GitHub URL in the Mac app or a browser.
-  serve    Serve a target on a local HTTP server until stopped.
-  remote   Serve a remote directory through an SSH or GCP tunnel.
-  fetch    Clone or refresh a Git/GitHub source into the cache.
+  open      Open a folder, file, or GitHub URL in the Mac app or a browser.
+  serve     Serve a target on a local HTTP server until stopped.
+  remote    Serve a remote directory through an SSH or GCP tunnel.
+  fetch     Clone or refresh a Git/GitHub source into the cache.
 
 Inspecting Data:
-  show     Show route, kind, views, and model for one selection.
-  api      Issue one /api/ route in-process without a listening port.
-  walk     Walk a local directory inventory (text, JSON, YAML).
-  diff     Compute a change set, patch hunks, or apply check.
+  show      Show route, kind, views, and model for one selection.
+  api       Issue one /api/ route in-process without a listening port.
+  walk      Walk a local directory inventory (text, JSON, YAML).
+  diff      Compute a change set, patch hunks, or apply check.
 
 State & Extensions:
-  config   Manage global settings (show, get, set, reset).
-  cache    Manage the repository cache (list, clean).
-  font     Manage font themes (list, show, pull, validate, export, remove).
-  recent   Manage recent targets (list, add, forget, clear).
-  plugins  Inspect discovered plugins (list, show).
-  logs     Inspect or open Metabrowser's own event log.
-  skill    Install, inspect, or remove the bundled agent skill.
+  config    Manage global settings (show, get, set, reset).
+  cache     Manage the repository cache (list, clean).
+  font      Manage font themes (list, show, pull, validate, export, remove).
+  recent    Manage recent targets (list, add, forget, clear).
+  plugins   Inspect discovered plugins (list, show).
+  backends  Manage plugin backends (ps, attach, detach, check).
+  logs      Inspect or open Metabrowser's own event log.
+  skill     Install, inspect, or remove the bundled agent skill.
 
 Diagnostics & Docs:
-  doctor   Diagnose runtime, Git, gh, storage, app handoff, and plugins.
-  updates  Check for metab CLI and macOS app updates.
-  check    Run the in-process navigation API smoke check without a browser.
-  docs     List or read bundled manuals.
-  help     Display help for any command.
+  doctor    Diagnose runtime, Git, gh, storage, app handoff, and plugins.
+  updates   Check for metab CLI and macOS app updates.
+  check     Run the in-process navigation API smoke check without a browser.
+  docs      List or read bundled manuals.
+  help      Display help for any command.
 
 Quick Start:
   metab open .                                 Open in Mac app (if found) or browser

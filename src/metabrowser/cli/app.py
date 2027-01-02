@@ -32,7 +32,10 @@ from metabrowser.errors import CLIError
 COMMAND_GROUPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ("Viewing & Serving", ("open", "serve", "remote", "fetch")),
     ("Inspecting Data", ("show", "api", "walk", "diff")),
-    ("State & Extensions", ("config", "cache", "font", "recent", "plugins", "logs", "skill")),
+    (
+        "State & Extensions",
+        ("config", "cache", "font", "recent", "plugins", "backends", "logs", "skill"),
+    ),
     ("Diagnostics & Docs", ("doctor", "updates", "check", "docs", "help")),
 )
 
@@ -101,6 +104,11 @@ LAZY_COMMANDS: Final[dict[str, LazyCommandSpec]] = {
         "metabrowser.cli.commands.plugins_cmd",
         "build_plugins_command",
         "Inspect discovered plugins (list, show).",
+    ),
+    "backends": LazyCommandSpec(
+        "metabrowser.cli.commands.backends_cmd",
+        "build_backends_command",
+        "Manage plugin backends (ps, attach, detach, check).",
     ),
     "logs": LazyCommandSpec(
         "metabrowser.cli.commands.logs_cmd",

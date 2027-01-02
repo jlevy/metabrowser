@@ -77,10 +77,24 @@ class FsSnapshot:
     """
 
     connection: str | None = field(default=None, kw_only=True)
+    server_instance_id: str | None = field(default=None, kw_only=True)
+    plugin_generation: int | None = field(default=None, kw_only=True)
+    overlay_digest: str | None = field(default=None, kw_only=True)
     scope: Literal["root-depth-2", "recent-top-N", "expanded-prefixes", "all-known"]
     entries: tuple[FsEntry, ...]
     complete: bool
     type: Literal["fs.snapshot"] = "fs.snapshot"
+
+
+@dataclass(slots=True, frozen=True)
+class PluginsChanged:
+    """Live plugin overlay generation update broadcast over ``/api/events``."""
+
+    server_instance_id: str
+    generation: int
+    overlay_digest: str
+    changed_backends: tuple[str, ...] = ()
+    type: Literal["plugins.changed"] = "plugins.changed"
 
 
 @dataclass(slots=True, frozen=True)
@@ -233,6 +247,7 @@ StreamEvent = (
     | FsResyncRequired
     | CapabilityUpdate
     | FileChanged
+    | PluginsChanged
     | Heartbeat
     | FileAppend
     | FileTruncate
@@ -332,6 +347,9 @@ def _wire_dict_factory(items: list[tuple[str, Any]]) -> dict[str, Any]:
         if key != "write_token"
         and not (key == "empty" and value is None)
         and not (key == "non_file_paths" and not value)
+        and not (
+            key in ("server_instance_id", "plugin_generation", "overlay_digest") and value is None
+        )
     }
 
 

@@ -69,6 +69,9 @@ registered, any other status, and a golden that never runs the route.
 | `/api/updates/item` | covered | `api` | `cli-api-updates.tryscript.md`, `cli-github-activity.tryscript.md` |
 | `/api/kpress/render` | covered | `api`, `api --data` | `cli-api-shell.tryscript.md`, `cli-api-untrusted-markdown.tryscript.md`, `cli-api-render-diagnostics.tryscript.md`, `cli-api-frontmatter-bounds.tryscript.md`, `cli-api-pin-frontmatter.tryscript.md` |
 | `/api/kpress/export` | covered | `api --data` | `cli-api-export.tryscript.md` |
+| `/api/plugins/assets` | covered | `api` | `cli-api-backends.tryscript.md` |
+| `/api/backends` | covered | `api` | `cli-api-backends.tryscript.md` |
+| `/api/plugin` | covered | `api` | `cli-api-backends.tryscript.md` |
 | `/api/plugin/agents/charts` | covered | `api` | `cli-api-agent-logs.tryscript.md`, `cli-api-plugins.tryscript.md` |
 | `/api/plugin/agents/catalog` | covered | `api` | `cli-api-agents-catalog.tryscript.md` |
 | `/api/plugin/agents/sessions` | covered | `api` | `cli-api-agents-catalog.tryscript.md` |

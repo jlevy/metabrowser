@@ -944,6 +944,7 @@ def run_show(
     path: str,
     fmt: str = "text",
     plugins_dir: list[Path] | None = None,
+    startup_backends: list[Any] | None = None,
     log_level: str = "",
     index_timeout_s: float = INDEX_READY_TIMEOUT_S,
     untrusted: bool = False,
@@ -980,12 +981,16 @@ def run_show(
         no_active_content=no_active_content,
         allow_edits=allow_edits,
     )
-    asyncio.run(
-        _ashow_prepared(
-            path=path,
-            fmt=fmt,
-            index_timeout_s=index_timeout_s,
-            normalize_root=resolved,
-            filesystem_root=None if revision else resolved,
+    server._BACKEND_MANAGER.set_startup_specs(startup_backends or ())
+    try:
+        asyncio.run(
+            _ashow_prepared(
+                path=path,
+                fmt=fmt,
+                index_timeout_s=index_timeout_s,
+                normalize_root=resolved,
+                filesystem_root=None if revision else resolved,
+            )
         )
-    )
+    finally:
+        server._BACKEND_MANAGER.set_startup_specs(())

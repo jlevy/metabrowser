@@ -548,6 +548,10 @@ async def _health_payload_with_clock(app: Any) -> tuple[dict[str, Any], int, int
     event_log_block, event_log_row = _event_log_summary()
     subsystems.append(event_log_row)
 
+    backend_manager = getattr(getattr(app, "state", None), "backend_manager", None)
+    if backend_manager is not None:
+        subsystems.extend(backend_manager.health_subsystems())
+
     level = _overall_level(str(connectivity["state"]), subsystems)
     activity, head_slot, slot_offset_ms = event_log.activity_snapshot_with_clock()
 

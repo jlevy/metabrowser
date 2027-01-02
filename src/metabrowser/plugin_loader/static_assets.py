@@ -107,14 +107,20 @@ def _make_plugin_static_handler(
     plugins: dict[str, LoadedPlugin],
     trees: Mapping[str, StampedTree],
 ) -> Callable[[Request], Awaitable[Response]]:
-    """Build the /plugin-static/{plugin}/{path:path} handler."""
+    """Build the /plugin-static/{plugin}/{path:path} handler.
+
+    Serves base (built-in, entry-point, operator-directory) plugin assets from
+    disk with immutable content-stamped caching, and falls back to the active
+    request's remote worktree overlay (verified by exact manifest byte length
+    and SHA-256) when a remote backend plugin is mounted.
+    """
 
     async def handler(request: Request) -> Response:
         plugin_name = request.path_params["plugin"]
         stamp_digest, rel = split_stamp(request.path_params["path"])
         plugin = plugins.get(plugin_name)
         if plugin is None:
-            return PlainTextResponse(f"unknown plugin '{plugin_name}'", status_code=404)
+            return await _serve_remote_plugin_static(request, plugin_name, stamp_digest, rel)
         resolved = _safe_join(plugin.static_root, rel)
         if resolved is None:
             return PlainTextResponse(f"not found: {rel}", status_code=404)
@@ -152,6 +158,83 @@ def _make_plugin_static_handler(
         )
 
     return handler
+
+
+async def _serve_remote_plugin_static(
+    request: Request,
+    plugin_name: str,
+    stamp_digest: str | None,
+    rel: str,
+) -> Response:
+    """Proxy one manifest-verified static asset from an active remote backend."""
+    from metabrowser.backends.protocol import (
+        BackendAssetMismatchError,
+        BackendError,
+        BackendProtocolError,
+    )
+    from metabrowser.plugin_loader.runtime import effective_plugin_runtime
+
+    runtime = effective_plugin_runtime(request.app, request)
+    remote_plugin = runtime.remote_plugins_by_name.get(plugin_name)
+    if remote_plugin is None:
+        return PlainTextResponse(f"unknown plugin '{plugin_name}'", status_code=404)
+    asset_entry = remote_plugin.asset_entry(rel)
+    if asset_entry is None:
+        return PlainTextResponse(f"not found: {rel}", status_code=404)
+
+    expected_stamp = runtime.remote_stamp_digest(remote_plugin)
+    current = stamp_digest is not None and stamp_digest == expected_stamp
+    etag = build_scoped_etag(asset_entry.sha256)
+    headers = {
+        "ETag": etag,
+        "Cache-Control": stamped_asset_cache_control(current=current),
+        "X-Content-Type-Options": "nosniff",
+    }
+    if matches_if_none_match(request, etag):
+        return Response(status_code=304, headers=headers)
+
+    client = runtime.backend_clients.get(remote_plugin.backend_id)
+    if client is None:
+        return PlainTextResponse(
+            f"backend '{remote_plugin.backend_id}' unavailable",
+            status_code=503,
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+    try:
+        fetched = await client.fetch_static_asset(plugin_name, asset_entry)
+    except (BackendAssetMismatchError, BackendProtocolError) as exc:
+        LOG.warning(
+            "remote plugin static asset %s/%s failed integrity check: %s",
+            plugin_name,
+            rel,
+            exc,
+        )
+        return PlainTextResponse(
+            f"backend asset integrity failure for {plugin_name}/{rel}",
+            status_code=502,
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+    except BackendError as exc:
+        LOG.warning(
+            "remote plugin static asset %s/%s unavailable: %s",
+            plugin_name,
+            rel,
+            exc,
+        )
+        return PlainTextResponse(
+            f"backend unavailable for {plugin_name}/{rel}",
+            status_code=503,
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+
+    guessed_type, _ = mimetypes.guess_type(rel)
+    media_type = fetched.content_type or guessed_type or "application/octet-stream"
+    return Response(
+        content=fetched.body,
+        status_code=200,
+        media_type=media_type,
+        headers=headers,
+    )
 
 
 # ── /api/plugin/<plugin>/<route> data-hook dispatcher ──────────

@@ -241,8 +241,23 @@ async def build_lifespan(
                 with source_for_read(watch_source):
                     return await watch_generation(path)
 
-            bus = _EventBus(runtime.coordinator, config=config, generation_of=worktree_generation)
+            def _plugin_state() -> tuple[str, int, str] | None:
+                manager = getattr(app.state, "backend_manager", None)
+                if manager is None:
+                    return None
+                snap = manager.worktree_snapshot
+                return (snap.server_instance_id, snap.generation, snap.overlay_digest)
+
+            bus = _EventBus(
+                runtime.coordinator,
+                config=config,
+                generation_of=worktree_generation,
+                plugin_state_provider=_plugin_state,
+            )
             app.state.inventory_event_bus = bus
+            manager = getattr(app.state, "backend_manager", None)
+            if manager is not None:
+                manager.set_event_publisher(bus.publish)
             await bus.start(after=cursor)
             coord = connectivity_coordinator(app)
             if coord is not None:
@@ -279,6 +294,9 @@ async def build_lifespan(
                 t.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await t
+        manager = getattr(app.state, "backend_manager", None)
+        if manager is not None:
+            manager.set_event_publisher(None)
         if bus is not None:
             await bus.close()
         await runtime.close()
@@ -364,9 +382,11 @@ class _EventBus:
         *,
         config: InventoryConfig,
         generation_of: WatchGeneration = watch_generation,
+        plugin_state_provider: Callable[[], tuple[str, int, str] | None] | None = None,
     ) -> None:
         self._coordinator = coordinator
         self._config = config
+        self._plugin_state_provider = plugin_state_provider
         self._ring = RingBuffer(capacity=RING_BUFFER_CAPACITY)
         self._connections: dict[asyncio.Queue[EventEnvelope], HostVersion | None] = {}
         self._relay_task: asyncio.Task[None] | None = None
@@ -418,8 +438,14 @@ class _EventBus:
             ),
             companion_queries=(EntryQuery(query_id="snapshot-root", path=""),),
         )
+        plugin_state = (
+            self._plugin_state_provider() if self._plugin_state_provider is not None else None
+        )
         return (
             FsSnapshot(
+                server_instance_id=plugin_state[0] if plugin_state is not None else None,
+                plugin_generation=plugin_state[1] if plugin_state is not None else None,
+                overlay_digest=plugin_state[2] if plugin_state is not None else None,
                 scope=scope,
                 entries=tuple(_wire_entry(entry) for entry in assembly.decorated_entries.values()),
                 complete=assembly.final_read.result.state.coverage.complete,

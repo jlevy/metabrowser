@@ -407,6 +407,7 @@ def run_api(
     fmt: str = "json",
     data: Path | None = None,
     plugins_dir: list[Path] | None = None,
+    startup_backends: list[Any] | None = None,
     log_level: str = "",
     index_timeout_s: float = INDEX_READY_TIMEOUT_S,
     untrusted: bool = False,
@@ -440,9 +441,13 @@ def run_api(
     from metabrowser import server
 
     server._set_root_dir(resolved)
-    response, index_detail, after = asyncio.run(
-        _issue(server.app, route, body=_request_body(data), index_timeout_s=index_timeout_s)
-    )
+    server._BACKEND_MANAGER.set_startup_specs(startup_backends or ())
+    try:
+        response, index_detail, after = asyncio.run(
+            _issue(server.app, route, body=_request_body(data), index_timeout_s=index_timeout_s)
+        )
+    finally:
+        server._BACKEND_MANAGER.set_startup_specs(())
     _emit_api_response(
         route,
         response,

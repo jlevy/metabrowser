@@ -89,6 +89,7 @@ from metabrowser.build_version import display_version_line
 from metabrowser.builtin_plugins.html.detect import sniff_full_page_html
 from metabrowser.cache.routes import CACHE_ROUTES
 from metabrowser.capabilities import (
+    Capabilities,
     capabilities_for,
     get_capabilities,
     raw_sandbox_csp,
@@ -1872,10 +1873,6 @@ async def index(
     as a startup script. *pull_list* is set by the list's route. At either address a
     repository's shell draws the Pulls tab in front, so its first paint is not the Files tree.
     """
-    # Every asset address on the page names the stamps taken here, in a thread for a live
-    # tree, so this comes before the first one is written.
-    plugin_asset_config, kpress_prefix = await _shell_asset_config()
-
     subject = get_source_session().subject
     pin = as_git_revision_subject(subject)
     git_pin = pin is not None
@@ -1887,6 +1884,13 @@ async def index(
     # awaited: a pin is never trusted, so a switch of the served subject while this
     # request renders cannot hand a revision's shell the folder's policy.
     page_capabilities = capabilities_for(pinned_revision=git_pin)
+    plugin_runtime = _request_plugin_runtime(
+        request,
+        capabilities=page_capabilities,
+    )
+    # Every asset address on the page names the stamps taken here, in a thread for a live
+    # tree, so this comes before the first one is written.
+    plugin_asset_config, kpress_prefix = await _shell_asset_config(plugin_runtime)
     # The reader's privacy preference, read from the request's cookies once, so the
     # settings the page carries and the policy it is served under cannot disagree.
     block_remote_images = blocks_remote_images(request.cookies)
@@ -2078,7 +2082,7 @@ async def index(
         "BUILD_TAG": BUILD_TAG,
         "EVENT_REPORTS": event_log_reports.browser_settings(long_lived=LONG_LIVED_PATHS),
         "SSE_HEARTBEAT_INTERVAL_MS": int(SSE_HEARTBEAT_INTERVAL_S * 1000),
-        "OFFERED_VIEW_PLUGINS": _offered_view_plugins(),
+        "OFFERED_VIEW_PLUGINS": _offered_view_plugins(plugin_runtime),
     }
     if pin is not None:
         client_settings["STORE_TAG"] = store_tag(pin.command_target.git_dir)
@@ -2086,7 +2090,7 @@ async def index(
     client_settings_block = f"<script>window.METABROWSER_SETTINGS={client_settings_json};</script>"
     settings_block = (
         f"<script>window.METABROWSER_PATH_ENCODING={_json.dumps('utf16' if os.name == 'nt' else 'bytes')};</script>"
-        f"<script>window.METABROWSER_CONTAINER_EXTS={_json.dumps(_container_exts())};</script>"
+        f"<script>window.METABROWSER_CONTAINER_EXTS={_json.dumps(_container_exts(plugin_runtime))};</script>"
     )
     repository_context_json = _json.dumps(repository_context).replace("<", "\\u003c")
     # A pin's freshness row, filled by static/source-freshness.js, which mounts on a
@@ -4355,6 +4359,8 @@ async def _api_folder_envelope(
     session: SourceSession,
     subpath: str,
     target: Path,
+    *,
+    plugin_runtime: PluginRuntimeSnapshot | None = None,
 ) -> JSONResponse:
     """Directory envelope for `/api/file`: the folder analog of a file response.
 
@@ -4399,12 +4405,19 @@ async def _api_folder_envelope(
     unignored_files = entry.unignored_files if entry is not None else None
     unignored_size = entry.unignored_size if entry is not None else None
     newest_ns = entry.newest_mtime_ns if entry is not None else None
+    effective_runtime = (
+        plugin_runtime
+        if plugin_runtime is not None
+        else _request_plugin_runtime(request, session=session)
+    )
     payload: dict[str, Any] = {
         "type": "folder",
         "kind": "folder",
         "path": subpath,
         "name": target.name,
-        "views": await _views_for_directory(session, subpath, target=target),
+        "views": await _views_for_directory(
+            session, subpath, target=target, runtime=effective_runtime
+        ),
         "dir": {
             "total_files": total_files,
             "total_size": total_size,
@@ -4519,7 +4532,14 @@ def _file_link_metadata(target: Path) -> dict[str, int | float | str] | None:
     return metadata
 
 
+def _overlay_etag(tag_body: str, overlay_digest: str) -> str:
+    if overlay_digest == "base":
+        return _etag_for(tag_body)
+    return _etag_for(f"{tag_body}-{overlay_digest}")
+
+
 async def _api_file_impl(request: Request, session: SourceSession) -> JSONResponse | Response:
+    plugin_runtime = _request_plugin_runtime(request, session=session)
     subpath = request.query_params.get("path", "")
     target = resolve_session_identity(subpath)
     if request.query_params.get("metadata") == "1":
@@ -4533,14 +4553,20 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
         # Before declaring the path unavailable: a missing path whose
         # nearest file ancestor is a container kind is that container's
         # virtual child. Classification reads the file, so off the loop.
-        container = await asyncio.to_thread(_resolve_container_child, subpath)
+        container = await asyncio.to_thread(
+            _resolve_container_child, subpath, runtime=plugin_runtime
+        )
         if container is not None:
             return container
         return _file_unavailable_response(subpath, target)
     if target.is_dir():
-        return await _api_folder_envelope(request, session, subpath, target)
+        return await _api_folder_envelope(
+            request, session, subpath, target, plugin_runtime=plugin_runtime
+        )
     if not target.is_file():
-        container = await asyncio.to_thread(_resolve_container_child, subpath)
+        container = await asyncio.to_thread(
+            _resolve_container_child, subpath, runtime=plugin_runtime
+        )
         if container is not None:
             return container
         return _file_unavailable_response(subpath, target)
@@ -4560,7 +4586,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
             {
                 "type": "binary",
                 "kind": "binary",
-                "views": _views_for_kind("binary"),
+                "views": _views_for_kind("binary", runtime=plugin_runtime),
                 "path": subpath,
                 "size": disk_size,
                 **_mtime_field(file_mtime),
@@ -4586,13 +4612,16 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
     mtime_hash = file_mtime_hash(target)
 
     # Pre-scan 304 short-circuit for compressed artifacts: when the client
-    # already holds the validator for this file's stat fingerprint and window,
-    # return 304 before performing a full gzip/zlib decompression validation scan.
+    # already holds the validator for this file's stat fingerprint, window,
+    # and active plugin overlay, return 304 before decompression scanning.
     if (
         artifact.is_compressed
         and requested_text_offset + text_limit <= _TEXT_PREVIEW_MAX_CHUNK_BYTES
     ):
-        pre_etag = _etag_for(f"{mtime_hash}-{requested_text_offset}-{text_limit}")
+        pre_etag = _overlay_etag(
+            f"{mtime_hash}-{requested_text_offset}-{text_limit}",
+            plugin_runtime.overlay_digest,
+        )
         if matches_if_none_match(request, pre_etag, wildcard=False):
             return Response(
                 status_code=304,
@@ -4632,7 +4661,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
                 {
                     "type": "binary",
                     "kind": "binary",
-                    "views": _views_for_kind("binary"),
+                    "views": _views_for_kind("binary", runtime=plugin_runtime),
                     "path": subpath,
                     "size": disk_size,
                     **_mtime_field(file_mtime),
@@ -4664,12 +4693,12 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
         requested_text_offset if logical_size is None else min(requested_text_offset, logical_size)
     )
 
-    # The window is part of what the body is, so it is part of the validator,
-    # and the tag can only be built once the window is known. Keyed on the file
-    # alone, one tag covered every chunk, and the 304 path had to be fenced off
-    # to `text_offset == 0` to stay correct — the knowledge lived in a guard at
-    # one call site instead of in the tag.
-    etag = _etag_for(f"{mtime_hash}-{text_offset}-{text_limit}")
+    # The window and active plugin overlay are part of what the body is, so both
+    # are part of the validator, and the tag can only be built once the window is known.
+    etag = _overlay_etag(
+        f"{mtime_hash}-{text_offset}-{text_limit}",
+        plugin_runtime.overlay_digest,
+    )
     etag_headers = {"etag": etag, "cache-control": "no-cache"}
 
     # 304 short-circuit. Repeat clicks on an unchanged file return zero
@@ -4688,10 +4717,20 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
             )
 
             with server_timing.phase("read"):
-                parsed = await asyncio.to_thread(parse_jsonl_file_cached, target)
+                parsed = await asyncio.to_thread(
+                    parse_jsonl_file_cached,
+                    target,
+                    overlay_digest=plugin_runtime.overlay_digest,
+                )
                 adapter = parsed.get("summary", {}).get("adapter")
-                kind = await asyncio.to_thread(_classify_with_plugins, target, ext, adapter)
-            views = _views_for_kind(kind)
+                kind = await asyncio.to_thread(
+                    _classify_with_plugins,
+                    target,
+                    ext,
+                    adapter,
+                    runtime=plugin_runtime,
+                )
+            views = _views_for_kind(kind, runtime=plugin_runtime)
             return JSONResponse(
                 {
                     "type": "jsonl",
@@ -4723,7 +4762,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
             {
                 "type": "image",
                 "kind": "image",
-                "views": _views_for_kind("image"),
+                "views": _views_for_kind("image", runtime=plugin_runtime),
                 "path": subpath,
                 "size": disk_size,
                 **_mtime_field(file_mtime),
@@ -4763,7 +4802,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
                     {
                         "type": "binary",
                         "kind": "binary",
-                        "views": _views_for_kind("binary"),
+                        "views": _views_for_kind("binary", runtime=plugin_runtime),
                         "path": subpath,
                         "size": disk_size,
                         **_mtime_field(file_mtime),
@@ -4831,19 +4870,24 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
         def _classify_text_views() -> tuple[
             str, list[dict[str, Any]], dict[str, Any] | None, str | None
         ]:
-            classified = _classify_with_plugins(target, ext, file_ctx=ctx)
+            classified = _classify_with_plugins(target, ext, file_ctx=ctx, runtime=plugin_runtime)
             file_prefix: tuple[bytes, str] | None = None
-            if classified in _FILE_OFFER_KINDS:
+            if classified in plugin_runtime.file_offer_kinds:
                 inline_only = all(
                     pred is None or getattr(pred, "_inline_offer", False)
-                    for (offer_kind, _view_id), pred in _FILE_OFFERS.items()
+                    for (offer_kind, _view_id), pred in plugin_runtime.file_offers.items()
                     if offer_kind == classified
                 )
                 cap = 4096 if inline_only else CONTENT_PREDICATE_MAX_BYTES + 1
                 file_prefix = (content[:cap].encode("utf-8", errors="replace"), ext)
             return (
                 classified,
-                _views_for_kind(classified, target=target, prefix=file_prefix),
+                _views_for_kind(
+                    classified,
+                    target=target,
+                    prefix=file_prefix,
+                    runtime=plugin_runtime,
+                ),
                 *_markdown_frontmatter(ctx, ext),
             )
 
@@ -4883,12 +4927,14 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
 
     # A plugin kind that claims a binary format by its magic number, whatever the
     # file's name, then a plugin's claim by path; the model stays the file's bytes.
-    binary_kind = _magic_kind(disk_prefix) or _binary_kind(target, ext)
+    binary_kind = _magic_kind(disk_prefix, runtime=plugin_runtime) or _binary_kind(
+        target, ext, runtime=plugin_runtime
+    )
     return JSONResponse(
         {
             "type": "binary",
             "kind": binary_kind,
-            "views": _views_for_kind(binary_kind),
+            "views": _views_for_kind(binary_kind, runtime=plugin_runtime),
             "path": subpath,
             "size": disk_size,
             **_mtime_field(file_mtime),
@@ -5370,10 +5416,14 @@ async def api_kpress_render(request: Request) -> Response:
     except OSError as exc:
         return _unreadable_file(exc)
 
+    plugin_runtime = _request_plugin_runtime(request)
     ctx = FileContext(target, ext)
 
     def _classify_markdown() -> tuple[str, dict[str, Any] | None, str | None]:
-        return _classify_with_plugins(target, ext, file_ctx=ctx), *_markdown_frontmatter(ctx, ext)
+        return (
+            _classify_with_plugins(target, ext, file_ctx=ctx, runtime=plugin_runtime),
+            *_markdown_frontmatter(ctx, ext),
+        )
 
     with server_timing.phase("read"):
         kind, frontmatter, frontmatter_error = await asyncio.to_thread(_classify_markdown)
@@ -5627,10 +5677,13 @@ async def api_kpress_export(request: Request) -> JSONResponse:
             status_code=400,
         )
 
+    plugin_runtime = _request_plugin_runtime(request)
     artifact = ArtifactPath(source)
     ext = artifact.logical_ext
     ctx = FileContext(source, ext)
-    kind = await asyncio.to_thread(_classify_with_plugins, source, ext, file_ctx=ctx)
+    kind = await asyncio.to_thread(
+        _classify_with_plugins, source, ext, file_ctx=ctx, runtime=plugin_runtime
+    )
 
     export_source = source
     source_text: str | None = None
@@ -6073,12 +6126,12 @@ async def raw_file(request: Request) -> Response:
 # server still starts. Hot reload (re-running discovery during a single
 # server run) is deliberately deferred.
 
+from metabrowser.backends.control import ControlServer
+from metabrowser.backends.routes import BACKEND_ROUTES, REMOTE_PLUGIN_HOOK_ROUTE
 from metabrowser.plugin_loader.classify import (
     CONTENT_PREDICATE_MAX_BYTES,
     CompiledKindRule,
-    build_classifier,
     classify_magic,
-    collect_folder_markers,
 )
 from metabrowser.plugin_loader.discovery import (
     discover_plugins,
@@ -6087,16 +6140,18 @@ from metabrowser.plugin_loader.manifest import (
     merge_views,
     view_entry,
 )
+from metabrowser.plugin_loader.runtime import (
+    BackendManager,
+    PluginRuntimeSnapshot,
+    build_base_snapshot,
+    effective_plugin_runtime,
+)
 from metabrowser.plugin_loader.static_assets import (
     DirectoryOffer,
     FileOffer,
     FolderOffer,
     build_plugin_routes,
-    plugin_asset_prefix,
     plugin_asset_trees,
-    resolve_directory_offers,
-    resolve_file_offers,
-    resolve_folder_offers,
 )
 from metabrowser.tree import (
     set_folder_markers,
@@ -6131,42 +6186,32 @@ LOG.debug(
 _PLUGIN_ASSET_TREES = plugin_asset_trees(_LOADED_PLUGINS)
 
 
-# Pre-compile plugin kind rules and view bindings for fast lookup at
-# request time. Higher priority wins; within a priority, the plugin
-# discovered first wins (``CompiledKindRule.sort_key``).
-# A ``binary = true`` rule is asked only about a file already found to be binary, so it
-# sits in its own list and no text classifier sees it.
-_PLUGIN_KIND_RULES: list[CompiledKindRule] = []
-_PLUGIN_BINARY_KIND_RULES: list[CompiledKindRule] = []
+_BASE_PLUGIN_SNAPSHOT = build_base_snapshot(
+    _LOADED_PLUGINS,
+    asset_trees=_PLUGIN_ASSET_TREES,
+)
+_PLUGIN_KIND_RULES: list[CompiledKindRule] = list(_BASE_PLUGIN_SNAPSHOT.kind_rules)
+_PLUGIN_BINARY_KIND_RULES: list[CompiledKindRule] = list(_BASE_PLUGIN_SNAPSHOT.binary_kind_rules)
 _PLUGIN_VIEWS_BY_KIND: dict[str, list[dict[str, Any]]] = {}
-for _idx, _plugin in enumerate(_LOADED_PLUGINS):
-    for _kr in _plugin.manifest.kind:
-        (_PLUGIN_BINARY_KIND_RULES if _kr.binary else _PLUGIN_KIND_RULES).append(
-            CompiledKindRule(rule=_kr, plugin_name=_plugin.name, discovery_index=_idx)
-        )
+for _plugin in _LOADED_PLUGINS:
     for _view in _plugin.manifest.view:
         _PLUGIN_VIEWS_BY_KIND.setdefault(_view.kind, []).append(view_entry(_view))
 
 # Folder views a plugin offers only where its predicate accepts the folder, by view id.
-_FOLDER_OFFERS: dict[str, FolderOffer | None] = resolve_folder_offers(_LOADED_PLUGINS)
-_DIRECTORY_OFFERS: dict[str, DirectoryOffer | None] = resolve_directory_offers(_LOADED_PLUGINS)
-_FOLDER_VIEW_BEFORE = {
-    view.id: view.before
-    for plugin in _LOADED_PLUGINS
-    for view in plugin.manifest.view
-    if view.kind == "folder"
-}
+_FOLDER_OFFERS: dict[str, FolderOffer | None] = dict(_BASE_PLUGIN_SNAPSHOT.folder_offers)
+_DIRECTORY_OFFERS: dict[str, DirectoryOffer | None] = dict(_BASE_PLUGIN_SNAPSHOT.directory_offers)
+_FOLDER_VIEW_BEFORE = dict(_BASE_PLUGIN_SNAPSHOT.folder_view_before)
 # File views a plugin offers only where its predicate accepts the file's leading bytes,
 # by kind and view id, and the kinds that have one.
-_FILE_OFFERS: dict[tuple[str, str], FileOffer | None] = resolve_file_offers(_LOADED_PLUGINS)
-_FILE_OFFER_KINDS: frozenset[str] = frozenset(kind for kind, _view in _FILE_OFFERS)
+_FILE_OFFERS: dict[tuple[str, str], FileOffer | None] = dict(_BASE_PLUGIN_SNAPSHOT.file_offers)
+_FILE_OFFER_KINDS: frozenset[str] = _BASE_PLUGIN_SNAPSHOT.file_offer_kinds
 
-_PLUGIN_CLASSIFY = build_classifier(_PLUGIN_KIND_RULES)
-_PLUGIN_CLASSIFY_BINARY = build_classifier(_PLUGIN_BINARY_KIND_RULES)
+_PLUGIN_CLASSIFY = _BASE_PLUGIN_SNAPSHOT.classify
+_PLUGIN_CLASSIFY_BINARY = _BASE_PLUGIN_SNAPSHOT.classify_binary
 # Hand the tree renderer the folder-marker set so directories whose direct
 # children include a known marker get a ``marker_basename`` field on their
 # row. This is the only piece of plugin state that ``tree.py`` needs.
-set_folder_markers(collect_folder_markers(_PLUGIN_KIND_RULES + _PLUGIN_BINARY_KIND_RULES))
+set_folder_markers(set(_BASE_PLUGIN_SNAPSHOT.folder_markers))
 
 
 def _classify_with_plugins(
@@ -6175,6 +6220,7 @@ def _classify_with_plugins(
     adapter: str | None = None,
     *,
     file_ctx: FileContext | None = None,
+    runtime: PluginRuntimeSnapshot | None = None,
 ) -> str:
     """Classify a file. Plugin rules take precedence; legacy detector chain is the fallback.
 
@@ -6186,13 +6232,20 @@ def _classify_with_plugins(
     and frontmatter access (the api_file handler does this).
     """
     ctx = file_ctx if file_ctx is not None else FileContext(target, ext, adapter)
-    plugin_kind = _PLUGIN_CLASSIFY(ctx)
+    classifier = (
+        runtime.classify if runtime is not None and runtime.has_remote_overlay else _PLUGIN_CLASSIFY
+    )
+    plugin_kind = classifier(ctx)
     if plugin_kind is not None:
         return plugin_kind
     return classify_file_kind(target, ext, adapter)
 
 
-def _magic_kind(disk_prefix: bytes | None) -> str | None:
+def _magic_kind(
+    disk_prefix: bytes | None,
+    *,
+    runtime: PluginRuntimeSnapshot | None = None,
+) -> str | None:
     """The plugin kind whose ``magic`` bytes a file's leading bytes on disk hold.
 
     Checked only where a file would otherwise be ``binary``, from the sniff prefix the
@@ -6200,6 +6253,8 @@ def _magic_kind(disk_prefix: bytes | None) -> str | None:
     """
     if disk_prefix is None:
         return None
+    if runtime is not None and runtime.has_remote_overlay:
+        return runtime.magic_kind(disk_prefix)
     return classify_magic(_PLUGIN_KIND_RULES, disk_prefix)
 
 
@@ -6208,7 +6263,7 @@ _JSONL_ADAPTER_SNIFF_LINES = 20
 _JSONL_ADAPTER_CACHE_MAX = 256
 _JSONL_CACHE_MISS = object()
 _JsonlSniffEntry = tuple[str, str | None]
-_JsonlCacheKey = tuple[str, str, str, tuple[str, ...]]
+_JsonlCacheKey = tuple[str, str, str, tuple[str, ...], str]
 _JSONL_ADAPTER_CACHE: OrderedDict[_JsonlCacheKey, _JsonlSniffEntry] = OrderedDict()
 _JSONL_ADAPTER_CACHE_LOCK = threading.Lock()
 
@@ -6221,14 +6276,14 @@ def _clear_jsonl_adapter_cache() -> None:
 _paths_safe.register_root_callback(_clear_jsonl_adapter_cache)
 
 
-def _jsonl_adapter_cache_key(ref: ContentRef) -> _JsonlCacheKey:
+def _jsonl_adapter_cache_key(ref: ContentRef, *, overlay_digest: str = "base") -> _JsonlCacheKey:
     from metabrowser.logutil.parsing import registered_log_adapters
 
     try:
         scope = get_source_session().subject.identity
     except Exception:
         scope = ""
-    return (scope, ref.storage_tag, ref.fingerprint, registered_log_adapters())
+    return (scope, ref.storage_tag, ref.fingerprint, registered_log_adapters(), overlay_digest)
 
 
 def _jsonl_adapter_cache_get(key: _JsonlCacheKey) -> _JsonlSniffEntry | object:
@@ -6311,7 +6366,11 @@ def _sniff_jsonl_adapter(target: Path, *, cache_key: _JsonlCacheKey | None = Non
 
 
 def _classify_content_kind(
-    target: Path, ext: str, *, jsonl_cache_key: _JsonlCacheKey | None = None
+    target: Path,
+    ext: str,
+    *,
+    jsonl_cache_key: _JsonlCacheKey | None = None,
+    runtime: PluginRuntimeSnapshot | None = None,
 ) -> str:
     """The kind ``/api/file`` gives a file on the served folder, for a caller with no
     envelope of its own: an image extension, then text or JSONL through the plugin
@@ -6321,12 +6380,19 @@ def _classify_content_kind(
     if ext not in JSONL_EXTS and ext not in BROWSER_TEXT_EXTS:
         text_body, disk_prefix = _sniff_text_body(target)
         if not text_body:
-            return _magic_kind(disk_prefix) or _binary_kind(target, ext)
+            return _magic_kind(disk_prefix, runtime=runtime) or _binary_kind(
+                target, ext, runtime=runtime
+            )
     adapter = _sniff_jsonl_adapter(target, cache_key=jsonl_cache_key) if ext in JSONL_EXTS else None
-    return _classify_with_plugins(target, ext, adapter)
+    return _classify_with_plugins(target, ext, adapter, runtime=runtime)
 
 
-def _binary_kind(target: Path, ext: str) -> str:
+def _binary_kind(
+    target: Path,
+    ext: str,
+    *,
+    runtime: PluginRuntimeSnapshot | None = None,
+) -> str:
     """The kind of a served file found to be binary: a plugin's binary claim, or ``binary``.
 
     Path predicates only, so this reads nothing; ``_classify_with_plugins`` is never
@@ -6334,13 +6400,22 @@ def _binary_kind(target: Path, ext: str) -> str:
     kind no loaded plugin gives a view keeps ``binary``, so the file keeps its Bytes view
     rather than reaching a page with nothing to show.
     """
+    if runtime is not None and runtime.has_remote_overlay:
+        if not runtime.binary_kind_rules:
+            return "binary"
+        claimed = runtime.classify_binary(FileContext(target, ext, None))
+        if claimed is None:
+            return "binary"
+        return claimed if runtime.views_by_kind.get(claimed) else "binary"
     if not _PLUGIN_BINARY_KIND_RULES:
         return "binary"
     claimed = _PLUGIN_CLASSIFY_BINARY(FileContext(target, ext, None))
-    return claimed if claimed is not None and _PLUGIN_VIEWS_BY_KIND.get(claimed) else "binary"
+    if claimed is None:
+        return "binary"
+    return claimed if _PLUGIN_VIEWS_BY_KIND.get(claimed) else "binary"
 
 
-def _container_kinds() -> dict[str, dict[str, str]]:
+def _container_kinds(runtime: PluginRuntimeSnapshot | None = None) -> dict[str, dict[str, str]]:
     """Kinds whose files are folder-like containers in the tree.
 
     Maps kind id -> {"plugin": name, "children": data-hook route}. Built
@@ -6348,18 +6423,11 @@ def _container_kinds() -> dict[str, dict[str, str]]:
     resolution below both consume it, so the capability has exactly one
     source of truth.
     """
-    out: dict[str, dict[str, str]] = {}
-    for plugin in _LOADED_PLUGINS:
-        for rule in plugin.manifest.kind:
-            if rule.container is not None:
-                out[rule.id] = {
-                    "plugin": plugin.name,
-                    "children": rule.container.children,
-                }
-    return out
+    active = runtime if runtime is not None else _BASE_PLUGIN_SNAPSHOT
+    return {k: dict(v) for k, v in active.container_kinds.items()}
 
 
-def _container_exts() -> dict[str, dict[str, str]]:
+def _container_exts(runtime: PluginRuntimeSnapshot | None = None) -> dict[str, dict[str, str]]:
     """Extension -> container info, for the tree's row affordance.
 
     Only ext-matched kinds project here: a kind matched by content
@@ -6367,20 +6435,15 @@ def _container_exts() -> dict[str, dict[str, str]]:
     resolve as containers server-side; their rows simply lack the
     chevron until selected.
     """
-    kinds = _container_kinds()
-    out: dict[str, dict[str, str]] = {}
-    for plugin in _LOADED_PLUGINS:
-        for rule in plugin.manifest.kind:
-            if rule.id not in kinds:
-                continue
-            exts = [rule.match.ext] if rule.match.ext else (rule.match.exts or [])
-            for ext in exts:
-                if ext:
-                    out[ext] = {"kind": rule.id, **kinds[rule.id]}
-    return out
+    active = runtime if runtime is not None else _BASE_PLUGIN_SNAPSHOT
+    return {k: dict(v) for k, v in active.container_exts.items()}
 
 
-def _resolve_container_child(subpath: str) -> JSONResponse | None:
+def _resolve_container_child(
+    subpath: str,
+    *,
+    runtime: PluginRuntimeSnapshot | None = None,
+) -> JSONResponse | None:
     """Resolve ``<container-file>/<inner>`` to a file envelope.
 
     Walks the requested path's ancestors from longest to shortest,
@@ -6393,7 +6456,7 @@ def _resolve_container_child(subpath: str) -> JSONResponse | None:
     parts = subpath.split("/")
     if len(parts) < 2:
         return None
-    kinds = _container_kinds()
+    kinds = _container_kinds(runtime)
     if not kinds:
         return None
     for cut in range(len(parts) - 1, 0, -1):
@@ -6409,7 +6472,7 @@ def _resolve_container_child(subpath: str) -> JSONResponse | None:
             continue
         artifact = ArtifactPath(target)
         ext = artifact.logical_ext
-        kind = _classify_content_kind(target, ext)
+        kind = _classify_content_kind(target, ext, runtime=runtime)
         info = kinds.get(kind)
         if info is None:
             return None
@@ -6423,7 +6486,7 @@ def _resolve_container_child(subpath: str) -> JSONResponse | None:
             {
                 "type": "text",
                 "kind": kind,
-                "views": _views_for_kind(kind),
+                "views": _views_for_kind(kind, runtime=runtime),
                 "path": subpath,
                 "container": prefix,
                 "container_inner": inner,
@@ -6530,12 +6593,29 @@ install_table_sources(
 )
 
 
+def _request_plugin_runtime(
+    request: Request,
+    *,
+    session: SourceSession | None = None,
+    capabilities: Capabilities | None = None,
+) -> PluginRuntimeSnapshot:
+    """Resolve the active plugin runtime for *request*, tolerating bare test stubs."""
+    target_app = getattr(request, "app", None) or globals().get("app")
+    return effective_plugin_runtime(
+        target_app,
+        request,
+        session=session,
+        capabilities=capabilities,
+    )
+
+
 def _views_for_kind(
     kind: str,
     *,
     target: Path | None = None,
     prefix: tuple[bytes, str] | None = None,
     active_content: bool | None = None,
+    runtime: PluginRuntimeSnapshot | None = None,
 ) -> list[dict[str, Any]]:
     """Return the merged view list for a kind: built-in registry + plugin manifests.
 
@@ -6566,13 +6646,22 @@ def _views_for_kind(
     answer logs a warning for the plugin's author. Reading *target* touches the disk, so
     a caller on the event loop that passes it runs this in a thread.
     """
-    merged = merge_views(VIEW_REGISTRY.get(kind, []), _PLUGIN_VIEWS_BY_KIND.get(kind, []))
+    if runtime is not None and runtime.has_remote_overlay:
+        merged = [dict(view) for view in runtime.views_by_kind.get(kind, ())]
+        dir_offers = runtime.directory_offers
+        file_offer_kinds = runtime.file_offer_kinds
+        before_map = runtime.folder_view_before
+    else:
+        merged = merge_views(VIEW_REGISTRY.get(kind, ()), _PLUGIN_VIEWS_BY_KIND.get(kind, ()))
+        dir_offers = _DIRECTORY_OFFERS
+        file_offer_kinds = _FILE_OFFER_KINDS
+        before_map = _FOLDER_VIEW_BEFORE
     out = check_view_keys(kind, merged).views
     if kind == "folder":
         out = _offered_folder_views(out, target)
-        out = [view for view in out if view["id"] not in _DIRECTORY_OFFERS]
-        _place_folder_views(out)
-    elif kind in _FILE_OFFER_KINDS:
+        out = [view for view in out if view["id"] not in dir_offers]
+        _place_folder_views(out, before_map=before_map)
+    elif kind in file_offer_kinds:
         if prefix is None and target is None:
             _warn_offers_never_read(kind)
         out = _offered_file_views(kind, out, prefix if prefix is not None else _file_prefix(target))
@@ -6617,7 +6706,11 @@ def _offered_folder_views(views: list[dict[str, Any]], target: Path | None) -> l
     return kept
 
 
-def _place_folder_views(views: list[dict[str, Any]]) -> None:
+def _place_folder_views(
+    views: list[dict[str, Any]],
+    *,
+    before_map: Mapping[str, str | None] | None = None,
+) -> None:
     """Order *views* in place according to ``[[view]] before`` constraints.
 
     Each valid ``before`` link attaches a view (together with its own incoming
@@ -6626,11 +6719,12 @@ def _place_folder_views(views: list[dict[str, Any]]) -> None:
     sorting earlier in discovery order also declares ``before = "treemap"``. Missing
     anchors and cyclic links are ignored cleanly.
     """
+    anchors = _FOLDER_VIEW_BEFORE if before_map is None else before_map
     by_id = {view["id"]: view for view in views}
     parent: dict[str, str] = {}
     for view in views:
         vid = view["id"]
-        anchor = _FOLDER_VIEW_BEFORE.get(vid)
+        anchor = anchors.get(vid)
         if anchor is None or anchor == vid or anchor not in by_id:
             continue
         # Reject any edge that would close a cycle.
@@ -6675,20 +6769,27 @@ async def _views_for_directory(
     *,
     target: Path | None = None,
     unavailable: frozenset[str] = frozenset(),
+    runtime: PluginRuntimeSnapshot | None = None,
 ) -> list[dict[str, Any]]:
-    views = [
-        view
-        for view in merge_views(
-            VIEW_REGISTRY.get("folder", []), _PLUGIN_VIEWS_BY_KIND.get("folder", [])
+    if runtime is not None and runtime.has_remote_overlay:
+        base_views = [dict(view) for view in runtime.views_by_kind.get("folder", ())]
+        folder_offers = runtime.folder_offers
+        dir_offers = runtime.directory_offers
+        before_map = runtime.folder_view_before
+    else:
+        base_views = merge_views(
+            VIEW_REGISTRY.get("folder", ()), _PLUGIN_VIEWS_BY_KIND.get("folder", ())
         )
-        if view["id"] not in unavailable
-    ]
-    if target is not None and _FOLDER_OFFERS:
+        folder_offers = _FOLDER_OFFERS
+        dir_offers = _DIRECTORY_OFFERS
+        before_map = _FOLDER_VIEW_BEFORE
+    views = [dict(view) for view in base_views if view["id"] not in unavailable]
+    if target is not None and folder_offers:
         views = await asyncio.to_thread(_offered_folder_views, views, target)
     else:
-        views = [view for view in views if view["id"] not in _FOLDER_OFFERS]
+        views = [view for view in views if view["id"] not in folder_offers]
     directory = None
-    if any(_DIRECTORY_OFFERS.get(view["id"]) for view in views):
+    if any(dir_offers.get(view["id"]) for view in views):
         try:
             directory = await resolve_content_directory(identity, session=session)
         except SourceChangedError:
@@ -6699,8 +6800,8 @@ async def _views_for_directory(
     offered_default = None
     for view in views:
         view_id = view["id"]
-        if view_id in _DIRECTORY_OFFERS:
-            offer = _DIRECTORY_OFFERS[view_id]
+        if view_id in dir_offers:
+            offer = dir_offers[view_id]
             if directory is None or offer is None:
                 continue
             try:
@@ -6718,7 +6819,7 @@ async def _views_for_directory(
     session.lease.require_held()
     if offered_default is not None:
         kept = [{**view, "default": view["id"] == offered_default} for view in kept]
-    _place_folder_views(kept)
+    _place_folder_views(kept, before_map=before_map)
     if kept and not any(view.get("default") for view in kept):
         kept[0] = {**kept[0], "default": True}
     return live_view_keys(check_view_keys("folder", kept).views)
@@ -6820,12 +6921,19 @@ def prepare_browser_shell(*, precompress: bool) -> None:
     _STATIC_TREE.prepare_stylesheet(_SHELL_STYLESHEET, precompress=precompress)
 
 
-async def _shell_asset_config() -> tuple[str, str]:
+async def _shell_asset_config(
+    runtime: PluginRuntimeSnapshot | None = None,
+) -> tuple[str, str]:
     """Prepare the shell's asset addresses without filesystem work on the event loop."""
+    use_overlay = runtime is not None and runtime.has_remote_overlay
+    base_plugins = runtime.base_plugins if use_overlay and runtime is not None else _LOADED_PLUGINS
+    asset_trees = (
+        runtime.asset_trees if use_overlay and runtime is not None else _PLUGIN_ASSET_TREES
+    )
 
     def config() -> tuple[str, str]:
         _STATIC_TREE.stamp()
-        return _build_plugin_asset_config_block(), kpress_adapter.kpress_asset_url_prefix()
+        return _build_plugin_asset_config_block(runtime), kpress_adapter.kpress_asset_url_prefix()
 
     # A live tree can settle without a stamp if it hits its bound. That still needs
     # a filesystem fallback for the default stylesheet, alongside live tree walks.
@@ -6833,24 +6941,21 @@ async def _shell_asset_config() -> tuple[str, str]:
         _STATIC_TREE.settled
         and kpress_adapter.kpress_asset_prefix_settled()
         and all(
-            (tree := _PLUGIN_ASSET_TREES.get(plugin.name)) is not None
+            (tree := asset_trees.get(plugin.name)) is not None
             and not tree.live
             and tree.latest() is not None
-            for plugin in _LOADED_PLUGINS
+            for plugin in base_plugins
         )
     )
     return config() if settled else await asyncio.to_thread(config)
 
 
-def _offered_view_plugins() -> dict[str, dict[str, str]]:
-    """Map ``kind -> {view_id: plugin_name}`` for views loaded only when offered.
-
-    A plugin that owns a kind or declares at least one unconditional view for that kind
-    is already listed under ``kinds[kind]`` and loaded whenever the kind opens. A plugin
-    that contributes only offer-gated views (``offer`` / ``directory_offer``) to a kind
-    is omitted from ``kinds[kind]`` and loaded on demand by ``view-composition.js`` only
-    when an item's ``views`` list actually contains one of its offered view IDs.
-    """
+def _offered_view_plugins(
+    runtime: PluginRuntimeSnapshot | None = None,
+) -> dict[str, dict[str, str]]:
+    """Map ``kind -> {view_id: plugin_name}`` for views loaded only when offered."""
+    if runtime is not None and runtime.has_remote_overlay:
+        return runtime.offered_view_plugins()
     unconditional: dict[str, set[str]] = {}
     for plugin in _LOADED_PLUGINS:
         for kind in plugin.manifest.kind:
@@ -6868,56 +6973,55 @@ def _offered_view_plugins() -> dict[str, dict[str, str]]:
     return offered
 
 
-def _build_plugin_asset_config_block() -> str:
-    """Configure manifest-owned assets by plugin, and the plugins each kind consumes.
+def _build_plugin_asset_config_block(
+    runtime: PluginRuntimeSnapshot | None = None,
+) -> str:
+    """Configure manifest-owned assets by plugin, and the plugins each kind consumes."""
+    if runtime is not None and runtime.has_remote_overlay:
+        payload = runtime.build_asset_config_payload()
+    else:
+        from metabrowser.plugin_loader.static_assets import plugin_asset_prefix
 
-    No plugin asset is an eager shell dependency. The private plugin host
-    loads one plugin at most once, when ``app.js`` selects any kind in its
-    manifest or code asks for its exports by name (``metabrowser.plugins.load``),
-    which is how a plugin with no kind of its own or with offer-gated views on
-    another kind is reached. Extra classic scripts retain manifest order before
-    ``index.js``; styles load in parallel and settle before the plugin renderer mounts.
-
-    The prefix and default stylesheet use the same stamp, which also versions the
-    plugin's relative imports and workers. :func:`_shell_asset_config` keeps walks
-    and unstamped stylesheet probes off the event loop.
-    """
-    plugins: dict[str, dict[str, object]] = {}
-    kinds: dict[str, list[str]] = {}
-    for plugin in _LOADED_PLUGINS:
-        tree = _PLUGIN_ASSET_TREES.get(plugin.name)
-        stamp = tree.stamp() if tree is not None else None
-        prefix = plugin_asset_prefix(plugin.name, stamp)
-        styles: list[str] = []
-        has_default_style = (
-            "styles.css" in stamp.files
-            if stamp is not None
-            else (plugin.static_root / "styles.css").is_file()
-        )
-        if has_default_style:
-            styles.append(f"{prefix}/styles.css")
-        for extra in plugin.manifest.plugin.extra_styles:
-            url = f"{prefix}/{extra}"
-            if url not in styles:
-                styles.append(url)
-        plugins[plugin.name] = {
-            "name": plugin.name,
-            "module": f"{prefix}/index.js",
-            "scripts": [f"{prefix}/{extra}" for extra in plugin.manifest.plugin.extra_scripts],
-            "styles": styles,
+        plugins: dict[str, dict[str, object]] = {}
+        kinds: dict[str, list[str]] = {}
+        for plugin in _LOADED_PLUGINS:
+            tree = _PLUGIN_ASSET_TREES.get(plugin.name)
+            stamp = tree.stamp() if tree is not None else None
+            prefix = plugin_asset_prefix(plugin.name, stamp)
+            styles: list[str] = []
+            has_default_style = (
+                "styles.css" in stamp.files
+                if stamp is not None
+                else (plugin.static_root / "styles.css").is_file()
+            )
+            if has_default_style:
+                styles.append(f"{prefix}/styles.css")
+            for extra in plugin.manifest.plugin.extra_styles:
+                url = f"{prefix}/{extra}"
+                if url not in styles:
+                    styles.append(url)
+            plugins[plugin.name] = {
+                "name": plugin.name,
+                "module": f"{prefix}/index.js",
+                "scripts": [f"{prefix}/{extra}" for extra in plugin.manifest.plugin.extra_scripts],
+                "styles": styles,
+            }
+            owned = {
+                view.kind
+                for view in plugin.manifest.view
+                if view.offer is None and view.directory_offer is None
+            }
+            owned.update(kind.id for kind in plugin.manifest.kind)
+            for kind in sorted(owned):
+                kinds.setdefault(kind, []).append(plugin.name)
+        payload = {
+            "server_instance_id": _BASE_PLUGIN_SNAPSHOT.server_instance_id,
+            "generation": 0,
+            "overlay_digest": "base",
+            "plugins": plugins,
+            "kinds": kinds,
+            "offeredViews": _offered_view_plugins(),
         }
-        owned = {
-            view.kind
-            for view in plugin.manifest.view
-            if view.offer is None and view.directory_offer is None
-        }
-        owned.update(kind.id for kind in plugin.manifest.kind)
-        for kind in sorted(owned):
-            kinds.setdefault(kind, []).append(plugin.name)
-    payload: dict[str, object] = {"plugins": plugins, "kinds": kinds}
-    offered = _offered_view_plugins()
-    if offered:
-        payload["offeredViews"] = offered
     encoded = _json.dumps(payload).replace("<", "\\u003c")
     return f"<script>window.MetabrowserPluginHost.configureAssets({encoded});</script>"
 
@@ -7102,7 +7206,12 @@ routes = [
     *FONT_ROUTES,
     # A page's github.com counterpart, which every View on GitHub control links to.
     *COUNTERPART_ROUTES,
+    # Live plugin backend inspection and asset config routes.
+    *BACKEND_ROUTES,
     *build_plugin_routes(_LOADED_PLUGINS, asset_trees=_PLUGIN_ASSET_TREES),
+    # Dynamic proxy fallback for remote backend plugin data hooks (mounted after
+    # static built-in plugin hook routes so built-in routes always win).
+    REMOTE_PLUGIN_HOOK_ROUTE,
 ]
 
 
@@ -7175,7 +7284,7 @@ from metabrowser.events_route import (
 )
 
 
-def _inventory_root_provider() -> object:
+def _inventory_root_provider() -> Path | None:
     """Resolve the served root for the lifespan hook. Returns
     ``None`` when no root has been set yet (e.g., test suites
     that import the app without invoking ``main()``); the
@@ -7186,6 +7295,12 @@ def _inventory_root_provider() -> object:
     except Exception:
         return None
     return root if str(root) and root != Path() else None
+
+
+_BACKEND_MANAGER = BackendManager(
+    _BASE_PLUGIN_SNAPSHOT,
+    served_root_provider=_inventory_root_provider,
+)
 
 
 @asynccontextmanager
@@ -7201,6 +7316,9 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, Any]]:
     # before the checkout's revisions, whose `--ref` may name a ref read from it.
     # A served process's event log pings this loop, so a turn that blocks it is on record.
     event_log.watch_loop(asyncio.get_running_loop())
+    manager: BackendManager = getattr(app.state, "backend_manager", _BACKEND_MANAGER)
+    app.state.backend_manager = manager
+    control_server: ControlServer | None = None
     async with (
         _runtime_cache_use() as cache_use,
         lifespan_connectivity(app) as connectivity,
@@ -7224,6 +7342,23 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, Any]]:
                 prepare_initial_pulse(app), name="metabrowser-pulse-prepare"
             )
         try:
+            served_root = _inventory_root_provider()
+            is_trusted_worktree = (
+                served_root is not None
+                and get_capabilities().active_content
+                and as_git_revision_subject(get_source_session().subject) is None
+            )
+            if is_trusted_worktree:
+                await manager.attach_startup_backends()
+                if getattr(app.state, "enable_control_listener", False) and served_root is not None:
+                    control_server = ControlServer(
+                        manager,
+                        root=served_root,
+                        server_url=str(getattr(app.state, "server_url", "")),
+                        state_dir=getattr(app.state, "control_state_dir", None),
+                    )
+                    app.state.control_server = control_server
+                    await control_server.start()
             if not get_capabilities().active_content:
                 # Every document an untrusted session serves renders in the Markdown child,
                 # a served pin's among them, so a served one starts it now rather than at
@@ -7233,6 +7368,10 @@ async def _lifespan(app: Starlette) -> AsyncGenerator[dict[str, Any]]:
             yield {"cache_use": cache_use, "connectivity": connectivity}
         finally:
             try:
+                if control_server is not None:
+                    await control_server.aclose()
+                    app.state.control_server = None
+                await manager.aclose()
                 prep_tasks = [
                     task for task in (history_preparation, pulse_preparation) if task is not None
                 ]
@@ -7331,6 +7470,7 @@ app = Starlette(
         UnsupportedSourceCapabilityError: _unsupported_source_response,
     },
 )
+app.state.backend_manager = _BACKEND_MANAGER
 add_inventory_routes(app)
 
 
