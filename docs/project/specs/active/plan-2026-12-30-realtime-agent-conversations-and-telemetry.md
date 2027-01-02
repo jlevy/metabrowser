@@ -597,7 +597,7 @@ rescan/cold-scan storms (`mb-uoc9`), and serial KPress IPC / session-open waterf
     scan with a `discovery_revision`-keyed `_ColdHomeQueue` built once from
     `ledger.all_source_checkpoints()` (re-queueing partial `more=True` multi-slice files
     and performing zero `lstat` / zero SQLite queries once caught up).
-- [ ] **Phase 5D-2 — Single-IPC cached KPress fragment batching and parallel session
+- [x] **Phase 5D-2 — Single-IPC cached KPress fragment batching and parallel session
   open (`mb-3xld`):**
   - Add a bounded content-hashed server-side KPress fragment LRU cache in `server.py`
     and a single-IPC `render_inert_batch` operation in `markdown_projection_worker.py`

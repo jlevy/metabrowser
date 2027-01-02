@@ -196,6 +196,16 @@ $ node tests/dom/agents-views-session.js
       },
       "unasked": 0,
       "running": false
+    },
+    "coalesced header refresh throttles bursts without dropping trailing updates": {
+      "runs": [
+        "run@3000",
+        "run@6000",
+        "run@9000",
+        "run@14000",
+        "run@18000"
+      ],
+      "timersAfterDispose": 0
     }
   },
   "home": {

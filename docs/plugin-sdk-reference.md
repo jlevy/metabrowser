@@ -1141,6 +1141,11 @@ This is trusted host chrome, so never pass user-provided markup through it.
   route takes `cols`; a `null` or `undefined` value is left out.
   A non-ok response rejects with an `Error` carrying `status` and the parsed `payload`.
   Call a `POST` hook with `fetch`.
+- `fetchPluginDataConditional(plugin, route, params, options?)` calls a declared data
+  hook with an optional `{ etag, signal }` and sends `If-None-Match` when `etag` is
+  present, returning `{ modified: false, etag, data: null }` on `304 Not Modified` and
+  `{ modified: true, etag, data }` on `200 OK` (while delegating to a custom or mocked
+  `fetchPluginData` when overridden on the SDK object).
 - `fetchJsonl(path, options)` requests a normalized JSONL envelope.
 - `fetchCompleteText(ctx, options)` retrieves a bounded complete source after an initial
   text envelope reports truncation, and `fetchText(target, options)` does the same for a
@@ -1819,6 +1824,9 @@ which a CLI integration can catch to keep a command’s message and exit code, a
   `BoundedToolResult` or raising `ToolExecutionError`.
 - **Lifecycle:** `register_root_callback(callback)` invalidates plugin caches when the
   served root changes.
+  `prewarm_markdown_worker()` schedules non-blocking startup of the shared
+  inert-Markdown child on the serving event loop (safe from synchronous data-hook
+  threads; a no-op outside `metab serve`).
 - **Table sources:** `TableSource`, `TableHandle`, and the types, errors, cell and token
   helpers, and bounds a source implements, under [Table Sources](#table-sources).
   The table routes’ own wiring stays in `metabrowser.table_source`. Do not cache the

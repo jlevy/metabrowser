@@ -189,8 +189,10 @@ def fresh_markdown_child() -> Generator[None]:
     shared.cache_clear()
     serving = worker_module._SERVING  # pyright: ignore[reportPrivateUsage]
     serving.pages = False
+    serving.loop = None
     yield
     serving.pages = False
+    serving.loop = None
     if shared.cache_info().currsize:
         worker = shared()
         loop = worker._loop  # pyright: ignore[reportPrivateUsage]

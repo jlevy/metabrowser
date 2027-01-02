@@ -399,6 +399,41 @@ try {
     ),
   );
   step("Codex indexed");
+
+  // -- 5. Long (> 8 prose turns) Claude transcript: top 8 turns mount pre-formatted on
+  //       Frame 1 at scrollTop = 0, and deferred lower turns hydrate in 1 background batch
+  //       without firing individual single-fragment fallback POSTs.
+  await open(chrome, `${base}/view/${expected.longClaude}`);
+  check(
+    "12-turn transcript hydrates all 12 assistant Markdown replies",
+    await until(
+      chrome,
+      `${SHOWN}?.view.querySelectorAll(".agents-conversation-markdown").length === 12`,
+      15000,
+    ),
+  );
+  const longCheck = await chrome.evaluate(`(() => {
+    const view = ${SHOWN}.view;
+    const items = [...view.querySelectorAll(".agents-conversation-text.agents-conversation-rich-text")];
+    const kpressPosts = performance.getEntriesByType("resource")
+      .filter((e) => e.name.includes("/api/kpress/render")).length;
+    return {
+      total: items.length,
+      rendered: view.querySelectorAll(".agents-conversation-markdown").length,
+      observedMarkdownOnFirstInsert: window.__mbConvFouc.observedMarkdownOnFirstInsert,
+      observedUnformattedProseOnFirstInsert: window.__mbConvFouc.observedUnformattedProseOnFirstInsert,
+      kpressPosts,
+    };
+  })()`);
+  check(
+    "12-turn transcript mounts top 8 turns pre-formatted on Frame 1 and hydrates remaining 4 via 1 deferred batch (2 POSTs total)",
+    longCheck.total === 12 &&
+      longCheck.rendered === 12 &&
+      longCheck.observedMarkdownOnFirstInsert === 8 &&
+      longCheck.kpressPosts === 2,
+    longCheck,
+  );
+  step("Long 12-turn transcript");
 } finally {
   await chrome.close();
 }

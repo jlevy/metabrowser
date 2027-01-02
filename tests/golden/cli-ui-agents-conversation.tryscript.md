@@ -174,7 +174,49 @@ $ node tests/dom/agents-conversation-session.js
     "prerenderableProse": [
       "Assistant **bold** prose",
       "1. Step one"
-    ]
+    ],
+    "tailSplit": {
+      "limit": 8,
+      "small": {
+        "immediate": [
+          "Assistant **bold** prose",
+          "1. Step one"
+        ],
+        "deferred": []
+      },
+      "start": {
+        "immediate": [
+          "turn-1",
+          "turn-2",
+          "turn-3",
+          "turn-4",
+          "turn-5",
+          "turn-6",
+          "turn-7",
+          "turn-8"
+        ],
+        "deferred": [
+          "turn-9",
+          "turn-10"
+        ]
+      },
+      "end": {
+        "immediate": [
+          "turn-3",
+          "turn-4",
+          "turn-5",
+          "turn-6",
+          "turn-7",
+          "turn-8",
+          "turn-9",
+          "turn-10"
+        ],
+        "deferred": [
+          "turn-1",
+          "turn-2"
+        ]
+      }
+    }
   }
 }
 ? 0

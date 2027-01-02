@@ -174,6 +174,45 @@ def _write_rich_claude(root: Path) -> tuple[str, Path, str, str]:
     return rel, disk, live1, live2
 
 
+def _write_long_claude(root: Path) -> str:
+    """Write a 12-turn (> TAIL_PRERENDER_MAX_FRAGMENTS = 8) Claude transcript to verify
+    top-edge immediate prerendering and single-batch post-paint hydration in Chrome."""
+
+    sid = "88888888-8888-4888-8888-888888888888"
+    rel = f".claude/projects/-work-alpha/{sid}.jsonl"
+    disk = root / rel
+    records: list[dict[str, object]] = [
+        {
+            "type": "user",
+            **synthetic._env(sid, 100, cwd="/work/alpha"),  # pyright: ignore[reportPrivateUsage]
+            "message": {"role": "user", "content": "Walk through 12 distinct formatted steps."},
+        }
+    ]
+    for step in range(1, 13):
+        records.append(
+            {
+                "type": "assistant",
+                **synthetic._env(sid, 100 + step, cwd="/work/alpha"),  # pyright: ignore[reportPrivateUsage]
+                "message": {
+                    "id": f"msg-long-{step}",
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": (
+                                f"### LongTurn {step}\n\n"
+                                f"Verified **step {step}** with `token_{step}` and detailed notes "
+                                f"covering module_{step}.py so each reply occupies viewport height."
+                            ),
+                        }
+                    ],
+                },
+            }
+        )
+    synthetic._write_jsonl(disk, records, mtime=synthetic.T0 + 60)  # pyright: ignore[reportPrivateUsage]
+    return rel
+
+
 def test_agents_conversation_in_chrome(tmp_path: Path, chrome_profile: Path) -> None:
     chrome = require_chrome()
     node = require_node()
@@ -181,6 +220,7 @@ def test_agents_conversation_in_chrome(tmp_path: Path, chrome_profile: Path) -> 
     synthetic.build(root)
     synthetic.build_gemini(root)
     rich_rel, rich_disk, live1, live2 = _write_rich_claude(root)
+    long_rel = _write_long_claude(root)
 
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     env["METABROWSER_CACHE_DIR"] = str(tmp_path / "cache")
@@ -211,6 +251,7 @@ def test_agents_conversation_in_chrome(tmp_path: Path, chrome_profile: Path) -> 
         expectations = {
             "richClaude": rich_rel,
             "richClaudeDiskPath": str(rich_disk),
+            "longClaude": long_rel,
             "liveLine1": live1,
             "liveLine2": live2,
             "antigravity": f".gemini/antigravity/brain/{synthetic.AG1}/.system_generated/logs/transcript_full.jsonl",

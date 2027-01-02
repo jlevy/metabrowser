@@ -581,7 +581,7 @@ def _assets_loading(assets: dict[str, Any], loading: frozenset[str]) -> dict[str
     }
 
 
-def document_stylesheets() -> dict[str, Any]:
+def document_stylesheets(*, asset_url_prefix: str | None = None) -> dict[str, Any]:
     """The manifest of KPress's stylesheets, for prose a page sets in a KPress article itself.
 
     What KPress lists for an empty document, so no text chooses what a page loads, and
@@ -589,7 +589,9 @@ def document_stylesheets() -> dict[str, Any]:
     render per asset stamp, so once per process in a release.
     """
 
-    return _document_stylesheets(kpress_asset_url_prefix())
+    return _document_stylesheets(
+        kpress_asset_url_prefix() if asset_url_prefix is None else asset_url_prefix
+    )
 
 
 # A live KPress tree moves its stamp at each edit; the last few are enough to keep.

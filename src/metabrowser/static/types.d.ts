@@ -2752,6 +2752,16 @@ type MetabrowserSdk = {
     params: Record<string, unknown>,
     options?: { signal?: AbortSignal },
   ): Promise<MetabrowserPluginData>;
+  /** Conditional GET with `If-None-Match` ETag revalidation (`304` -> `modified: false`). */
+  fetchPluginDataConditional?(
+    plugin: string,
+    endpoint: string,
+    params: Record<string, unknown>,
+    options?: { etag?: string | null; signal?: AbortSignal },
+  ): Promise<
+    | { modified: true; etag: string | null; data: MetabrowserPluginData }
+    | { modified: false; etag: string | null; data: null }
+  >;
   filterControls?: MetabrowserFilterControls;
   /** How every menu closes (docs/plugin-sdk-reference.md, "Menus"); feature-detect `menus?.dismissible`.
    *  static/filter-controls.js sets it, so a load where that script failed has none, and

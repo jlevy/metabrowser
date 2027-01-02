@@ -64,6 +64,13 @@ export function sessionKey(session) {
   return JSON.stringify(qualifiedSubject(session));
 }
 
+/** Maximum unique prose fragments pre-rendered synchronously before first paint.
+ * Covers the newest visible viewport turns (zero raw-Markdown flash on Frame 1) while
+ * deferring older off-screen turns on multi-dozen-turn pages to a post-paint batch.
+ * Measured at 5.6 ms cold (1-IPC batch) and < 1 ms warm for 8 fragments vs. 40.5 ms
+ * for 64 fragments (2027-01-01). */
+export const TAIL_PRERENDER_MAX_FRAGMENTS = 8;
+
 /** Collect unique prose Markdown strings on a Conversation page that should be
  * batch-rendered before first paint so assistant messages never flash unformatted raw text.
  * Structured JSON messages are excluded so they continue mounting via StructuredTree.
@@ -86,6 +93,44 @@ export function collectPrerenderableProse(rows, isStructured) {
     unique.add(row.text);
   }
   return [...unique];
+}
+
+/** Split collected prose into the visible edge (awaited before `paint()`) and
+ * off-screen turns (hydrated in a background batch immediately after `paint()`).
+ *
+ * Opening loads (`direction === "latest"`) render chronologically at `scrollTop = 0`,
+ * so `"start"` prerenders the top visible turns on Frame 1 with zero raw-Markdown flash
+ * and defers off-screen lower turns. Prepended (`"before"`) and appended (`"after"`)
+ * pages sit adjacent to the reader's boundary at the end of their slice, so `"end"`
+ * prerenders their tail first.
+ *
+ * @param {ReadonlyArray<string>} proseTexts
+ * @param {number} [limit]
+ * @param {"start" | "end"} [edge]
+ * @returns {{immediate: string[], deferred: string[]}}
+ */
+export function splitPrerenderProse(
+  proseTexts,
+  limit = TAIL_PRERENDER_MAX_FRAGMENTS,
+  edge = "start",
+) {
+  if (limit <= 0) {
+    return { immediate: [], deferred: [...proseTexts] };
+  }
+  if (proseTexts.length <= limit) {
+    return { immediate: [...proseTexts], deferred: [] };
+  }
+  if (edge === "end") {
+    const cut = proseTexts.length - limit;
+    return {
+      immediate: proseTexts.slice(cut),
+      deferred: proseTexts.slice(0, cut),
+    };
+  }
+  return {
+    immediate: proseTexts.slice(0, limit),
+    deferred: proseTexts.slice(limit),
+  };
 }
 
 /** Group consecutive non-message rows into bounded collapsible activity blocks while

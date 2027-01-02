@@ -6,6 +6,7 @@ import asyncio
 import gzip
 import json
 import subprocess
+import time
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -356,6 +357,190 @@ def test_kpress_render_single_and_batched_inert_fragments(served_root: Path) -> 
                 ).encode(),
             )
             assert oversize.status_code == 413
+
+    asyncio.run(exercise())
+
+
+def test_kpress_fragment_batch_server_cache_eviction_and_root_clear(
+    served_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Bounded LRU enforces both entry-count and byte ceilings, and never wipes existing
+    # entries when an individual item exceeds `max_bytes`.
+    small_cache = server._KpressFragmentCache(max_entries=2, max_bytes=40)  # pyright: ignore[reportPrivateUsage]
+    small_cache.put("k1", "/p/", "b1", "a" * 20)
+    small_cache.put("k2", "/p/", "b1", "b" * 20)
+    assert len(small_cache) == 2 and small_cache.total_bytes == 40
+    small_cache.put("too-big", "/p/", "b1", "z" * 41)
+    assert len(small_cache) == 2 and small_cache.get("too-big", "/p/", "b1") is None
+    # Touch k1 so k2 is evicted on capacity overflow.
+    assert small_cache.get("k1", "/p/", "b1") is not None
+    small_cache.put("k3", "/p/", "b1", "c" * 20)
+    assert small_cache.get("k1", "/p/", "b1") is not None
+    assert small_cache.get("k2", "/p/", "b1") is None
+    assert small_cache.get("k3", "/p/", "b1") is not None
+    assert small_cache.total_bytes <= 40
+
+    doc_a = served_root / "a.jsonl"
+    doc_b = served_root / "b.jsonl"
+    doc_a.write_text("{}\n", encoding="utf-8")
+    doc_b.write_text("{}\n", encoding="utf-8")
+    server._KPRESS_FRAGMENT_CACHE.clear()  # pyright: ignore[reportPrivateUsage]
+
+    batch_calls: list[int] = []
+    worker = server.shared_worker()
+    orig_batch = worker.render_inert_batch
+
+    async def spy_batch(
+        reqs: list[server.InertRender], *, asset_url_prefix: str | None = None
+    ) -> list[dict[str, object]]:
+        batch_calls.append(len(reqs))
+        return await orig_batch(reqs, asset_url_prefix=asset_url_prefix)
+
+    monkeypatch.setattr(worker, "render_inert_batch", spy_batch)
+
+    async def exercise() -> None:
+        async with InProcessClient(server.app) as client:
+            # Empty batch answers immediately without invoking the worker.
+            empty = await client.post(
+                "/api/kpress/render",
+                body=json.dumps({"path": "a.jsonl", "fragments": []}).encode(),
+            )
+            assert empty.status_code == 200
+            assert empty.json() == {"fragments": [], "assets": {}}
+            assert batch_calls == []
+
+            frags = ["**Cached** one", "Second `turn`", "**Cached** one"]
+            first = await client.post(
+                "/api/kpress/render",
+                body=json.dumps({"path": "a.jsonl", "fragments": frags}).encode(),
+            )
+            assert first.status_code == 200
+            first_body = first.json()
+            assert batch_calls == [2], "two unique misses rendered in one single-IPC batch"
+
+            # Same fragments for another authorized file hit the server LRU with zero worker calls.
+            second = await client.post(
+                "/api/kpress/render",
+                body=json.dumps({"path": "b.jsonl", "fragments": frags}).encode(),
+            )
+            assert second.status_code == 200
+            assert second.json() == first_body
+            assert batch_calls == [2], "warm hits must bypass the Markdown worker"
+
+            # Partial cache hit + partial miss (including math syntax) renders only the new
+            # misses and returns the exact deterministic stylesheet manifest (no KaTeX leak).
+            mixed = await client.post(
+                "/api/kpress/render",
+                body=json.dumps(
+                    {"path": "b.jsonl", "fragments": ["**Cached** one", "Math $x^2 + y^2 = z^2$"]}
+                ).encode(),
+            )
+            assert mixed.status_code == 200
+            mixed_body = mixed.json()
+            assert batch_calls == [2, 1], "only the uncached math fragment crosses the worker"
+            assert mixed_body["fragments"][0] == first_body["fragments"][0]
+            assert mixed_body["assets"] == first_body["assets"], (
+                "untrusted fragment text must not alter the shared stylesheet manifest"
+            )
+
+            # Unauthorized/missing path still returns 404 even when fragments are warm in cache.
+            missing = await client.post(
+                "/api/kpress/render",
+                body=json.dumps({"path": "missing.jsonl", "fragments": frags}).encode(),
+            )
+            assert missing.status_code == 404
+
+            # Switching served root clears the server fragment cache via register_root_callback.
+            other_root = tmp_path / "other"
+            other_root.mkdir()
+            (other_root / "a.jsonl").write_text("{}\n", encoding="utf-8")
+            server._set_root_dir(other_root)  # pyright: ignore[reportPrivateUsage]
+            try:
+                assert len(server._KPRESS_FRAGMENT_CACHE) == 0  # pyright: ignore[reportPrivateUsage]
+                third = await client.post(
+                    "/api/kpress/render",
+                    body=json.dumps({"path": "a.jsonl", "fragments": frags[:1]}).encode(),
+                )
+                assert third.status_code == 200
+                assert batch_calls == [2, 1, 1]
+            finally:
+                server._set_root_dir(served_root)  # pyright: ignore[reportPrivateUsage]
+
+    asyncio.run(exercise())
+
+
+def test_kpress_fragment_batch_http_records_refusal_for_hostile_fragment(
+    served_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from metabrowser.diff import markdown_projection_worker as worker_module
+
+    script = (
+        "import base64, json, sys, time\n"
+        "def send(obj):\n"
+        "    data = json.dumps(obj).encode()\n"
+        "    sys.stdout.buffer.write(len(data).to_bytes(4, 'big') + data)\n"
+        "    sys.stdout.buffer.flush()\n"
+        "def render_one(item):\n"
+        "    src = base64.b64decode(item['source']).decode('utf-8')\n"
+        "    if 'HOSTILE_SLOW' in src:\n"
+        "        time.sleep(5)\n"
+        "    return {'rendered': {'html': f'<p>{src}</p>', 'inert': True, 'assets': {'assets': []}}}\n"
+        "send({'ready': True})\n"
+        "while len(hdr := sys.stdin.buffer.read(4)) == 4:\n"
+        "    req = json.loads(sys.stdin.buffer.read(int.from_bytes(hdr, 'big')))\n"
+        "    if req.get('op') == 'render_batch':\n"
+        "        send({'results': [render_one(i) for i in req['items']]})\n"
+        "    else:\n"
+        "        send(render_one(req))\n"
+    )
+    doc = served_root / "hostile.jsonl"
+    doc.write_text("{}\n", encoding="utf-8")
+    server._KPRESS_FRAGMENT_CACHE.clear()  # pyright: ignore[reportPrivateUsage]
+    # Keep route deadline proportional to the shortened worker deadline to prove the route
+    # lets isolation complete and persist `render_deadline` (422) rather than timing out (504).
+    monkeypatch.setattr(worker_module, "_RENDER_DEADLINE_S", 0.3)
+    monkeypatch.setattr(worker_module, "_START_WAIT_S", 3.0)
+    monkeypatch.setattr(server, "_KPRESS_FRAGMENT_BATCH_DEADLINE_S", 0.1)
+    custom = worker_module.ProjectionWorker(command=(sys.executable, "-c", script))
+    monkeypatch.setattr(server, "shared_worker", lambda: custom)
+
+    async def exercise() -> None:
+        async with InProcessClient(server.app) as client:
+            first = await client.post(
+                "/api/kpress/render",
+                body=json.dumps(
+                    {"path": "hostile.jsonl", "fragments": ["safe-a", "HOSTILE_SLOW", "safe-b"]}
+                ).encode(),
+            )
+            assert first.status_code == 422
+            assert first.json()["code"] == "render_deadline"
+
+            # Second request with the hostile fragment fails fast from the kept refusal verdict.
+            t0 = time.monotonic()
+            second = await client.post(
+                "/api/kpress/render",
+                body=json.dumps(
+                    {"path": "hostile.jsonl", "fragments": ["safe-a", "HOSTILE_SLOW"]}
+                ).encode(),
+            )
+            assert second.status_code == 422
+            assert second.json()["code"] == "render_deadline"
+            assert (time.monotonic() - t0) < 0.25
+
+            # Innocent siblings were never blamed and render cleanly.
+            siblings = await client.post(
+                "/api/kpress/render",
+                body=json.dumps(
+                    {"path": "hostile.jsonl", "fragments": ["safe-a", "safe-b"]}
+                ).encode(),
+            )
+            assert siblings.status_code == 200
+            assert [item["html"] for item in siblings.json()["fragments"]] == [
+                "<p>safe-a</p>",
+                "<p>safe-b</p>",
+            ]
 
     asyncio.run(exercise())
 

@@ -14698,8 +14698,120 @@
     return data;
   }
 
+  /**
+   * Conditional `GET /api/plugin/<plugin>/<route>` with optional `If-None-Match` ETag
+   * revalidation so unchanged snapshots return `{ modified: false, etag, data: null }`
+   * on `304 Not Modified` with zero JSON decode. When a caller provides a custom or
+   * mocked `fetchPluginData` on its SDK object, delegates directly to that seam.
+   */
+  const defaultFetchPluginData = mb.fetchPluginData;
+
+  /**
+   * @this {MetabrowserPublicSdk | undefined}
+   * @param {string} plugin
+   * @param {string} route
+   * @param {Record<string, unknown>} params
+   * @param {{ etag?: string | null, signal?: AbortSignal }} [options]
+   * @returns {Promise<{ modified: true, etag: string | null, data: Awaited<ReturnType<MetabrowserPublicSdk["fetchPluginData"]>> } | { modified: false, etag: string | null, data: null }>}
+   */
+  async function fetchPluginDataConditional(plugin, route, params, options) {
+    if (!plugin || !route) {
+      throw new Error("fetchPluginDataConditional: plugin + route are required");
+    }
+    const receiver = this && typeof this === "object" ? this : mb;
+    const signal = options?.signal;
+    const etag = typeof options?.etag === "string" && options.etag ? options.etag : null;
+    if (
+      typeof receiver.fetchPluginData === "function" &&
+      receiver.fetchPluginData !== defaultFetchPluginData
+    ) {
+      const data = await receiver.fetchPluginData(plugin, route, params, { signal });
+      return { modified: true, etag: null, data };
+    }
+    const origin = global.location?.origin;
+    if (
+      typeof global.fetch !== "function" ||
+      typeof origin !== "string" ||
+      !origin ||
+      origin === "null"
+    ) {
+      const data = await defaultFetchPluginData(plugin, route, params, { signal });
+      return { modified: true, etag: null, data };
+    }
+    const url = new URL(
+      `/api/plugin/${encodeURIComponent(plugin)}/${encodeURIComponent(route)}`,
+      origin,
+    );
+    if (params && typeof params === "object") {
+      for (const [k, v] of Object.entries(params)) {
+        for (const item of Array.isArray(v) ? v : [v]) {
+          if (item !== undefined && item !== null) {
+            url.searchParams.append(k, String(item));
+          }
+        }
+      }
+    }
+    /** @type {Record<string, string>} */
+    const headers = etag ? { "If-None-Match": etag } : {};
+    const resp = await global.fetch(url.toString(), { method: "GET", headers, signal });
+    if (resp.status === 304) {
+      return {
+        modified: false,
+        etag: resp.headers?.get?.("etag") ?? etag,
+        data: null,
+      };
+    }
+    if (!resp.ok) {
+      /** @type {unknown} */
+      let payload = null;
+      try {
+        payload = await resp.json();
+      } catch (_e) {
+        payload = null;
+      }
+      /** @type {Error & {status?: number, payload?: unknown}} */
+      const err = new Error(`fetchPluginData ${plugin}/${route}: ${resp.status}`);
+      err.status = resp.status;
+      err.payload = payload;
+      throw err;
+    }
+    const rawLength = resp.headers?.get?.("content-length");
+    const parsedLength =
+      rawLength !== null && rawLength !== undefined && rawLength !== ""
+        ? Number(rawLength)
+        : Number.NaN;
+    const responseBytes = Number.isFinite(parsedLength) ? parsedLength : null;
+    const decode = () => resp.json();
+    const recorder = receiver.perf ?? global.metabrowser?.perf;
+    const data =
+      typeof recorder?.measureAsync === "function"
+        ? await recorder.measureAsync("pluginData:decode", decode, {
+            plugin,
+            response_bytes: responseBytes,
+            route,
+          })
+        : await decode();
+    if (data && typeof data === "object" && data.type === "plugin_error") {
+      /** @type {Error & {status?: number, payload?: unknown}} */
+      const err = new Error(
+        typeof data.error === "string" && data.error
+          ? data.error
+          : "Could not load this view's data.",
+      );
+      err.status = resp.status;
+      err.payload = data;
+      throw err;
+    }
+    return {
+      modified: true,
+      etag: resp.headers?.get?.("etag") ?? null,
+      data,
+    };
+  }
+
   Object.assign(mb, {
     fetchJsonl,
+    fetchPluginDataConditional,
     formatNumber,
     latencyClass,
     mountMarkdownFragment,

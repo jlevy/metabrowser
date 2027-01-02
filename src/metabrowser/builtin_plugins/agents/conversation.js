@@ -11,6 +11,7 @@ import {
   MAX_RENDERED_GROUPS,
   planBoundaryActivityMerge,
   sessionKey,
+  splitPrerenderProse,
 } from "./conversation-state.js";
 import { browserClock, createPoller, LIVE_POLL_MS } from "./poller.js";
 import { statusBadge } from "./session-rows.js";
@@ -501,6 +502,10 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable,
     const fragments = new Map();
     /** @type {WeakMap<Page, MetabrowserMarkdownFragmentBatch>} */
     const pageBatches = new WeakMap();
+    /** @type {WeakMap<Page, {path: string, texts: string[]}>} */
+    const pageDeferredProse = new WeakMap();
+    /** @type {Set<AbortController>} */
+    const deferredControllers = new Set();
     /** @type {MetabrowserMarkdownFragmentBatch | null} */
     let currentBatch = null;
     let currentRenderPath = ("path" in subject ? subject.path : "") || path;
@@ -629,9 +634,99 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable,
       }
     }
 
+    /** Hydrate older off-screen prose fragments in one background batch right after first
+     * paint, preserving the reader's scroll position when rows above the viewport settle.
+     *
+     * @param {string} renderPath
+     * @param {string[]} texts
+     */
+    async function hydrateDeferredProse(renderPath, texts) {
+      if (
+        !alive ||
+        !active ||
+        texts.length === 0 ||
+        typeof mb.renderMarkdownFragments !== "function"
+      ) {
+        return;
+      }
+      const bgController = new AbortController();
+      deferredControllers.add(bgController);
+      try {
+        const bgBatch = await mb.renderMarkdownFragments({
+          path: renderPath,
+          fragments: texts,
+          signal: bgController.signal,
+        });
+        if (!alive || !active || bgController.signal.aborted) {
+          return;
+        }
+        const scroller = scrollingParent(list);
+        const wasAtTail =
+          followedLatest === list.lastElementChild && canFollowTail(followedLatest, scroller);
+        const scrollerTop = scroller
+          ? scroller === doc.scrollingElement
+            ? 0
+            : scroller.getBoundingClientRect().top
+          : 0;
+        // Anchor on the first visible group intersecting the viewport so hydrating rows
+        // both above and below the viewport compensates only for above-anchor height changes.
+        /** @type {Element | null} */
+        let anchor = null;
+        let anchorTop = 0;
+        if (scroller && !wasAtTail) {
+          for (const child of list.children) {
+            const rect = child.getBoundingClientRect();
+            if (rect.bottom > scrollerTop) {
+              anchor = child;
+              anchorTop = rect.top;
+              break;
+            }
+          }
+        }
+        for (const [node, fragment] of fragments) {
+          if (
+            fragment.settled ||
+            !fragment.prose ||
+            fragment.controller !== null ||
+            !bgBatch.has(fragment.sourceText)
+          ) {
+            continue;
+          }
+          try {
+            const handle = bgBatch.mount(node, fragment.sourceText);
+            if (handle) {
+              fragment.handle = handle;
+              fragment.settled = true;
+              node.classList.add("agents-conversation-markdown");
+              node.removeAttribute("aria-busy");
+              fragmentObserver.unobserve(node);
+            }
+          } catch {
+            // Leave failed off-screen rows for normal IntersectionObserver fallback.
+          }
+        }
+        if (wasAtTail) {
+          followLatest();
+        } else if (anchor && scroller && anchor.isConnected) {
+          const shift = anchor.getBoundingClientRect().top - anchorTop;
+          if (shift !== 0) {
+            scroller.scrollTop += shift;
+          }
+        }
+      } catch {
+        // Off-screen rows stay observed by fragmentObserver for lazy fallback.
+      } finally {
+        deferredControllers.delete(bgController);
+      }
+    }
+
     /** @param {boolean} [dispose] */
     function stopFragments(dispose = false) {
       fragmentObserver.disconnect();
+      for (const bg of deferredControllers) {
+        bg.abort();
+      }
+      deferredControllers.clear();
       for (const fragment of fragments.values()) {
         fragment.controller?.abort();
         fragment.controller = null;
@@ -770,11 +865,13 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable,
         page.rows,
         (text) => structuredMessage(text) !== null,
       );
-      if (renderPath && proseTexts.length > 0 && typeof mb.renderMarkdownFragments === "function") {
+      const edge = reqQuery.before || reqQuery.after ? "end" : "start";
+      const { immediate, deferred } = splitPrerenderProse(proseTexts, undefined, edge);
+      if (renderPath && immediate.length > 0 && typeof mb.renderMarkdownFragments === "function") {
         try {
           const batch = await mb.renderMarkdownFragments({
             path: renderPath,
-            fragments: proseTexts,
+            fragments: immediate,
             signal,
           });
           signal.throwIfAborted();
@@ -785,6 +882,9 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable,
           }
           // Fall back cleanly to per-row lazy rendering when the batch call fails.
         }
+      }
+      if (renderPath && deferred.length > 0 && typeof mb.renderMarkdownFragments === "function") {
+        pageDeferredProse.set(page, { path: renderPath, texts: deferred });
       }
       return page;
     }
@@ -1468,6 +1568,11 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable,
       drawFamily(page, ancestry);
       watch();
       drawStatus();
+      const deferred = pageDeferredProse.get(page);
+      pageDeferredProse.delete(page);
+      if (deferred && alive && active) {
+        void hydrateDeferredProse(deferred.path, deferred.texts);
+      }
       if (unavailable) {
         reportUnavailable?.();
       }

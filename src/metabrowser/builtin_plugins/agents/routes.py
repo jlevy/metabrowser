@@ -48,6 +48,7 @@ from metabrowser.plugin_api import (
     build_scoped_etag,
     etag_headers,
     matches_if_none_match,
+    prewarm_markdown_worker,
     relativize_path,
     resolve_directory,
     resolve_path,
@@ -537,6 +538,7 @@ def _guarded(
 def catalog_handler(request: Request) -> Response:
     """Homes, totals, size-histogram buckets, sessions per day, progress, and freshness."""
 
+    prewarm_markdown_worker()
     scope = _scope(request)
     etag = _scope_etag("agents/catalog", request, scope)
 
@@ -652,6 +654,7 @@ def _sorted(
 def sessions_handler(request: Request) -> Response:
     """Filtered, sorted, paged session rows, with totals and facets over the whole folder."""
 
+    prewarm_markdown_worker()
     agent = _choice(request, "agent", AGENTS)
     origins = _choices(request, "origin", ORIGINS)
     statuses = _choices(request, "status", STATUSES)
@@ -894,6 +897,7 @@ def _locate(
 def session_handler(request: Request) -> Response:
     """One session's summary, its parent and children, and its drift."""
 
+    prewarm_markdown_worker()
     found = _locate(request)
     session, scope = found.session, found.scope
     etag = _scope_etag("agents/session", request, scope, f"{session.agent}:{session.session_id}")
@@ -993,6 +997,7 @@ def _home_source(path: Path, home: Home) -> str | None:
 def conversation_handler(request: Request) -> dict[str, object]:
     """Recent, earlier, or appended conversation rows and their observed subagents."""
 
+    prewarm_markdown_worker()
     before, after = _text(request, "before"), _text(request, "after")
     if before is not None and after is not None:
         raise _bad("before", "use either before or after")
