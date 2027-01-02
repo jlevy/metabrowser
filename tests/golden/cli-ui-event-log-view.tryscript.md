@@ -485,6 +485,7 @@ $ node tests/dom/event-log-view-session.js
       "event-log-body"
     ],
     "headings": [
+      "Connectivity and probes · 1",
       "Failures by cause · 5",
       "Last failed connectivity probe",
       "Still running when the log ended · 2",
@@ -524,6 +525,7 @@ $ node tests/dom/event-log-view-session.js
       "errors?path=events-20261119T220000Z-p7007-000.jsonl"
     ],
     "headings": [
+      "Connectivity and probes · 1",
       "Failures by cause · 5",
       "Last failed connectivity probe",
       "Not ended in this file · 2",

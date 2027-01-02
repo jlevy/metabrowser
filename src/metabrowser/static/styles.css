@@ -442,8 +442,8 @@
      unit, which is the advance of "0" and overstates a proportional face by
      ~23%). Serif here; the [data-prose-font="sans"] rule below swaps it. Remeasure
      if the vendored faces change:
-       PT Serif       0.4335  -> 102 chars = 44.2em
-       Source Sans 3  0.4039  -> 102 chars = 41.2em */
+       PT Serif       0.4335  -> 98 chars = 42.5em
+       Source Sans 3  0.4039  -> 98 chars = 39.6em */
   --doc-char-advance: 0.4335;
   /* The interface sans's advance, which a message reads in under either reading
      font (docs/design-system.md, "Serif Is for Documents"). */
@@ -468,6 +468,17 @@
     var(--doc-max-chars) *
     var(--doc-char-advance)
   );
+  /* Resolved sans measure for boxed chrome prose (.chrome-prose) under the active
+     fontset. Reading columns take the wider of --doc-measure and --chrome-prose-measure
+     so wide-sans fontsets (Public, Hyperlegible) fit a full --doc-max-chars line of sans
+     prose inside PR/Issue/Commit cards without shrinking narrow-sans fontsets (KPress)
+     below the document measure. */
+  --chrome-prose-measure: calc(
+    var(--document-body-font-size) *
+    var(--doc-max-chars) *
+    var(--sans-char-advance)
+  );
+  --reading-column-measure: max(var(--doc-measure), var(--chrome-prose-measure));
 
   /* Reading-column companion rail (docs/design-system.md, "Companion Rails"):
      aligned 15rem track placed 3rem to the right of a reading column at
@@ -693,6 +704,11 @@
   --chrome-hover-radius: var(--radius-chrome);
   /* Space between independently bounded chips in a wrapping cluster. */
   --chip-cluster-gap: 4px;
+  /* Uniform horizontal gap between a tab or filter chip's label and its inline
+     numeric tally (docs/design-system.md, "Control Tallies"). One fixed token
+     across every `.tab-btn` and `.chip` so short and long counts share one
+     consistent gap with no reserved digit-column slack. */
+  --control-tally-gap: 6px;
   /* Inline labels and references share an outer height, including any border.
      Solid-inverse compact chips take tighter 4px inline padding. */
   --compact-chip-height: 16px;
@@ -861,20 +877,26 @@
      (docs/design-system.md, "Boxed Prose"). The pane inset, 12px, put a description's h2 13px
      from the border (owner, 2026-11-20). github.com pads `.comment-body` 16px, measured
      2026-11-19 in headless Chrome on a public pull request: an h2 17px inside the box's edge.
-     16px is `--content-padding-y`, the text's block padding, too. */
+     16px is `--content-padding-y`, the text's block padding, too. `--boxed-prose-frame-inline`
+     pairs that inline padding with `.page-card`'s border width so reading-column outer caps
+     repay every pixel the card frame consumes under `box-sizing: border-box`. */
+  --page-card-border-width: 1px;
   --boxed-prose-padding-inline: 16px;
+  --boxed-prose-frame-inline: calc(
+    var(--boxed-prose-padding-inline) +
+    var(--page-card-border-width)
+  );
   --preview-message-max-width: 42rem;
   --embedded-document-padding-top: 8px;
   /* The navigation column has one left inset, and everything in it
      lines up on that edge: the served path, the Files tab, the filter
      chips, the tally row, and every tree row. 12px is the `:root` baseline
      (the default 300px column's 10px row padding + 2px selection bar, and the
-     fixed inset for preview-pane readers such as `.page-reading-column` and
-     toolbars). Inside `.tree-pane`, `.tree-pane > *` scales it continuously
-     with the navigation column's inline size (8px..20px, hitting 12px at
-     300px). Controls with internal padding cancel it — see .nav-tab-bar below
-     — so their *text* lands on the inset; bordered controls like chips align
-     their border instead, since that is their visual edge. */
+     fixed inset for preview-pane toolbars). Inside `.tree-pane`, `.tree-pane > *`
+     scales it continuously with the navigation column's inline size (8px..20px,
+     hitting 12px at 300px). Controls with internal padding cancel it (see
+     .nav-tab-bar below) so their *text* lands on the inset; bordered controls like
+     chips align their border instead, since that is their visual edge. */
   --pane-header-padding-x: 12px;
   --pane-header-padding-y: 8px;
   /* The height of the top bar's rows, border included: the navigation column's path
@@ -1691,8 +1713,8 @@
      (8 px <= 200 px, staying >= `--tab-compact-padding-x` 6 px; exact 12 px at
      the default 300 px column despite its 1 px border; 20 px cap >= 500 px).
      Integer snapping eliminates subpixel LayoutUnit drift on tree/stack rows
-     and cuts resize churn. `:root` keeps 12 px so main-pane readers
-     (`.page-reading-column`, `.diff-toolbar`, HTML/PDF bars) are unaffected.
+     and cuts resize churn. `:root` keeps 12 px so main-pane toolbars
+     (`.diff-toolbar`, HTML/PDF bars) are unaffected.
    - `--content-padding-x-shown` (`inherits: false`): evaluated solely on
      `#preview-pane` while `[data-nav-collapsed]` is active so `nav-collapse.js`
      knows the exact shown gutter to glide toward on Show without duplicating
@@ -1713,6 +1735,15 @@
   syntax: "<length>";
   inherits: true;
   initial-value: 12px;
+}
+
+/* Set only on `.tree-pane > *`; `0px` elsewhere so `fitJoinedGroups` in
+   `static/filter-controls.js` applies integer-snap slack solely inside the
+   navigation column. */
+@property --pane-header-padding-x-raw {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
 }
 
 @property --content-padding-x-shown {
@@ -1743,6 +1774,7 @@
 }
 
 .tree-pane > * {
+  --pane-header-padding-x-raw: clamp(8px, 4cqi, 20px);
   --pane-header-padding-x: clamp(8px, round(nearest, 4cqi, 1px), 20px);
 }
 
@@ -2239,7 +2271,7 @@ body.standalone-page {
    glyph-only mark within Home: its sentence is its tooltip and accessible name. It
    uses the icon size and muted ink of a folder's header glyph. Each glyph centers its
    own ink inside its viewBox (static/source-kind-glyphs.json), so it shares the
-   .app-header flex centerline with Info, Settings, Refresh, and Cloud Status with no
+   .app-header flex centerline with Info, Cloud Status, and Settings with no
    per-kind CSS translates. */
 .header-root-kind {
   flex: none;
@@ -2255,25 +2287,28 @@ body.standalone-page {
   height: 100%;
 }
 /* Tight 2 px spacing (`8 px` header gap minus `6 px`) within each nav header
-   control group — `[name] [meter+cloud]` on the left and `[i] [refresh] [gear]`
-   pushed right — so narrow navigation columns keep room for the root title while
+   control group — `[name] [i]` on the left and `[meter+cloud] [gear]` pushed
+   right — so narrow navigation columns keep room for the root title while
    visually separating the two groups by at least the header's 8 px gap. */
-.app-header > .nav-network-btn {
+.app-header > .root-details {
   margin-inline-start: -1px;
 }
-.app-header > .root-details {
-  margin-left: auto;
+.app-header > .nav-network-btn {
+  margin-inline-start: auto;
 }
-.app-header > .root-details + .nav-refresh,
-.app-header > .nav-refresh + .settings-toggle {
-  margin-left: -6px;
+.app-header > .nav-network-btn + .settings-toggle {
+  margin-inline-start: -6px;
 }
-.nav-refresh:not([data-refreshing]) > .nav-refresh-spinner,
-.nav-refresh[data-refreshing] > svg {
+.nav-refresh:not([data-refreshing]) .nav-refresh-spinner,
+.nav-refresh[data-refreshing] svg {
   display: none;
 }
-.app-header > .nav-refresh[data-refreshing] {
-  opacity: 1;
+.nav-refresh[aria-disabled="true"] {
+  cursor: default;
+}
+.nav-refresh[aria-disabled="true"]:hover:not(:focus-visible) {
+  border-color: var(--border);
+  color: var(--text);
 }
 @media (prefers-reduced-motion: reduce) {
   .nav-refresh-spinner {
@@ -2303,8 +2338,8 @@ body.standalone-page {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The root details menu sits at the start of the right-aligned icon trio
-   (`[i] [refresh] [gear]`) and uses the shared menu rows. */
+/* The root details menu sits immediately right of the root name (`[name] [i]`)
+   so it clearly describes the served checkout or folder, and uses the shared menu rows. */
 .root-details {
   display: flex;
   flex: none;
@@ -2316,7 +2351,7 @@ body.standalone-page {
 /* Below 205 px (down to .tree-pane's 180 px minimum), tighten header inline
    padding, inter-group gap, and Home's inline pad so #header-home keeps room
    for its 14 px source-kind mark without clipping it or overlapping
-   #nav-network-btn. At >= 205 px the standard column inset holds. */
+   #root-details. At >= 205 px the standard column inset holds. */
 @container tab-host (width < 205px) {
   .app-header {
     padding-inline: 6px;
@@ -2327,12 +2362,11 @@ body.standalone-page {
     margin-inline: calc(-3px - var(--chrome-hover-border-width));
     gap: 4px;
   }
-  .app-header > .nav-network-btn {
+  .app-header > .root-details {
     margin-inline-start: 2px;
   }
-  .app-header > .root-details + .nav-refresh,
-  .app-header > .nav-refresh + .settings-toggle {
-    margin-left: -2px;
+  .app-header > .nav-network-btn + .settings-toggle {
+    margin-inline-start: -2px;
   }
 }
 /* The button owns the hover target for the decorative glyph. */
@@ -2347,7 +2381,8 @@ body.standalone-page {
   inset-block-start: 100%;
   inset-inline: 8px;
   max-height: min(60vh, 28rem);
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .root-details-panel[hidden],
 .root-details-panel [hidden],
@@ -2365,6 +2400,16 @@ body.standalone-page {
 .root-details-info {
   display: grid;
   gap: 4px;
+}
+.root-details-info > * {
+  min-width: 0;
+}
+.root-details-location {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  hyphens: none;
 }
 .root-details-location,
 .root-details-source,
@@ -2906,9 +2951,7 @@ details[open] > summary.fold-expander::before {
 }
 /* An icon button that cannot act now keeps its place, dimmed as a waiting chip's label is,
    and the pointer raises no surface over it, since a press does nothing. Up is `disabled` at
-   the served root. The navigation's Refresh waits while what is on screen refreshes:
-   `aria-disabled`, which leaves it its focus, its tooltip, and its number
-   (docs/design-system.md, "Refresh, Retry, and Reload Page"). */
+   the served root. */
 .icon-btn:is(:disabled, [aria-disabled="true"]) {
   opacity: var(--dimmed-content-opacity);
   cursor: default;
@@ -2935,8 +2978,9 @@ details[open] > summary.fold-expander::before {
 /* standalone:end */
 
 /* ── Settings toggle (gear → theme + reading-font choosers) ───────
-   The gear beside Info on the left of the nav header opens the body-level
-   #settings-menu holding the product name, two segmented choosers (theme,
+   The gear at the far right of the nav header (immediately right of Cloud
+   Status) opens the body-level #settings-menu holding the product name, two
+   segmented choosers (theme,
    reading font), font/diff/width/remote-images controls, and a muted version
    footer. Click-to-open-then-pick, never click-to-cycle. It sits in the
    header's flex row rather than pinned over it, so it shares the row's
@@ -3013,12 +3057,30 @@ details[open] > summary.fold-expander::before {
   z-index: var(--z-overlay);
   display: flex;
   flex-direction: column;
+  /* Reset inherited `white-space: nowrap` from title rows and toolbars so menu
+     content primitives (such as `.menu-link-url`) always wrap cleanly by construction. */
+  white-space: normal;
 }
+/* Shared URL/path display primitive inside `.menu` and narrow popovers
+   (docs/design-system.md, "URLs in Menus and Narrow Surfaces"). Never inherits
+   `white-space: nowrap` and never scrolls horizontally: breaks cleanly at `<wbr>`
+   slash/query/fragment boundaries first (`word-break: normal`) with
+   `overflow-wrap: anywhere` as last-resort fallback for unbroken tokens such as
+   40-character commit SHAs, bounding extreme URLs vertically. */
 .menu-link-url {
+  min-width: 0;
+  max-width: 100%;
+  max-block-size: 6.5em;
   padding: 6px var(--menu-row-inset);
   color: var(--muted);
   font-size: var(--ui-small-font-size);
+  line-height: 1.35;
+  white-space: normal;
   overflow-wrap: anywhere;
+  word-break: normal;
+  hyphens: none;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .menu-item {
   display: flex;
@@ -4382,9 +4444,10 @@ html[data-app-font="system"] {
 /* standalone:start */
 html[data-prose-font="sans"] {
   --kpress-host-font-prose: var(--prose-sans-font);
-  /* The sans face sets narrower than the serif, so the same character count is
-     a shorter line. Swapping the ratio with the face keeps "Max text width:
-     105" honest across both reading modes instead of only the default one. */
+  /* The sans face can set narrower or wider than the serif depending on the
+     active fontset, so the same character count yields a different line length.
+     Swapping the ratio with the face keeps "Max text width" honest across both
+     reading modes instead of only the default serif mode. */
   --doc-char-advance: var(--sans-char-advance);
 }
 /* standalone:end */
@@ -4393,8 +4456,10 @@ html[data-prose-font="sans"] {
    text reads `font-family` here, and KPress Markdown inside it reads the prose hook,
    which KPress resolves on its own `.kpress` element. It goes on the text, never on a
    page or pane, so a document shown inside a page (a Markdown file in a pull request's
-   Changes) keeps the reading font. The reading width does not change with it: a message
-   shares a document's resolved width under either face. */
+   Changes) keeps the reading font. Boxed chrome-prose columns resolve width via
+   `--reading-column-measure` (`max(--doc-measure, --chrome-prose-measure)`), so
+   wide-sans fontsets get full character measure while narrow-sans fontsets never
+   shrink narrower than standalone documents. */
 .chrome-prose {
   font-family: var(--prose-sans-font);
   --kpress-host-font-prose: var(--prose-sans-font);
@@ -5018,6 +5083,37 @@ a.tab-btn {
 .tab-btn.active {
   color: var(--text);
   border-bottom-color: var(--tab-active-color);
+}
+/* ── Control tallies ─────────────────────────────────────────────
+   Inline numeric counts inside `.tab-btn` and `.chip` controls
+   (docs/design-system.md, "Control Tallies").
+   - Uniform `--control-tally-gap` spacing regardless of digit count; never
+     fixed `min-width` + right alignment, which opens a wide gap after short
+     counts. `display: inline-block` starts its own line box so a leading
+     semantic space inside the tally span collapses to 0 px at layout while
+     keeping `textContent` spaced ("Open 23") for assistive technology and
+     copy/paste.
+   - Same color system across tabs and choosers: unselected label and tally
+     both read in `--muted`; selecting the control highlights the label
+     (`--text` on `.tab-btn.active`, `--link` on selected `.chip`) while the
+     tally stays `--muted`.
+   - Tabular numerals at normal tracking so uppercase `.tab-btn` letter
+     spacing does not stretch multi-digit figures. */
+.control-tally,
+.tab-btn[data-count]:not([data-count=""])::after {
+  display: inline-block;
+  margin-inline-start: var(--control-tally-gap);
+  color: var(--muted);
+  font-variant-numeric: var(--tabular-numerals);
+  letter-spacing: normal;
+  text-box: var(--text-box-trim);
+}
+.tab-btn[data-count]:not([data-count=""])::after {
+  content: " " attr(data-count);
+}
+.control-tally[hidden],
+.control-tally:empty:not(.tally-pending) {
+  display: none;
 }
 /* standalone:end */
 
@@ -6413,14 +6509,11 @@ a.tab-btn {
   max-inline-size: max(100%, 28ch);
   inset-block-start: calc(100% + 4px);
   inset-inline-start: 0;
+  overflow-x: hidden;
 }
 .counterpart-menu[data-align="end"] {
   inset-inline-start: auto;
   inset-inline-end: 0;
-}
-.counterpart-menu > .menu-link-url {
-  max-block-size: 5em;
-  overflow: auto;
 }
 .counterpart-menu[hidden] {
   display: none;
@@ -6871,14 +6964,16 @@ a.tab-btn {
 /* standalone:end */
 
 /* A preview's reading column starts at the pane gutter. The cap includes the
-   card's text inset and any outer gutter the caller keeps inside the column. */
+   card's border and text inset (`--boxed-prose-frame-inline`) plus any outer
+   gutter the caller keeps inside the column, so boxed prose reaches the full
+   `--reading-column-measure`. */
 .page-reading-column,
 .pull-request-placeholder {
   width: 100%;
   max-width: calc(
-    var(--doc-measure) +
+    var(--reading-column-measure) +
     2 *
-    (var(--pane-header-padding-x) + var(--page-reading-gutter, 0px))
+    (var(--boxed-prose-frame-inline) + var(--page-reading-gutter, 0px))
   );
   margin-inline-end: auto;
 }
@@ -7032,7 +7127,22 @@ a.tab-btn {
 /* Nested prose containers (`blockquote`, `li`, `details`) inside boxed `.chrome-prose`
    surfaces (PR/Issue comments, commits, release notes) trim outer margins on their
    first/last blocks so tables or code blocks inside them never double-stack vertical air
-   against the card's own padding (mb-tysg). */
+   against the card's own padding (mb-tysg). Compact card chrome also reclaims KPress's
+   wide `4rem` trailing blockquote pull-in (`margin-inline: 0.75rem 1rem`, +48 px) and
+   tightens list indentation (`1.4rem` vs. `1.8rem`, +6.4 px per level) without changing
+   standalone Markdown documents. */
+.chrome-prose .kpress-prose blockquote {
+  margin-inline: 0.75rem 1rem;
+}
+.chrome-prose .kpress-prose :is(ul, ol) {
+  margin-left: 1.4rem;
+}
+@container kpress-doc (max-width: 47.99rem) {
+  /* Preserve KPress's shallower phone list indent inside narrow panes. */
+  .chrome-prose .kpress-prose :is(ul, ol) {
+    margin-left: 1rem;
+  }
+}
 .chrome-prose .kpress-prose :is(blockquote, li) > :first-child {
   margin-block-start: 0;
 }
@@ -7533,7 +7643,7 @@ a.tab-btn {
    no host CSS override is needed. */
 /* Shared content frame; consumers own their padding and prose or code type. */
 .page-card {
-  border: 1px solid var(--border);
+  border: var(--page-card-border-width) solid var(--border);
   border-radius: var(--radius-chrome);
   background: var(--bg);
   color: var(--text);
@@ -9488,6 +9598,10 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 .tally-pending.tally-pending-narrow {
   width: 22px;
 }
+.control-tally.tally-pending,
+.control-tally.tally-pending.tally-pending-narrow {
+  width: 2.5ch;
+}
 @keyframes tally-pending-pulse {
   0% {
     opacity: 0.45;
@@ -10846,20 +10960,25 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   inline-size: max-content;
   max-inline-size: min(36ch, calc(100vw - 12px));
   max-block-size: calc(100vh - 12px);
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
-.git-ref-menu > .menu-link-url {
+/* Only the stacked kind/name header uses flex-column; the sibling `.menu-link-url`
+   destination stays inline-flow so `<wbr>` segments wrap naturally across lines. */
+.git-ref-menu-header {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-block-size: 5em;
-  overflow: auto;
 }
 .git-ref-menu-kind {
   color: var(--muted);
 }
 .git-ref-menu-name {
+  min-width: 0;
   color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: normal;
+  hyphens: none;
 }
 .git-ref-menu-status:not(:empty) {
   padding: 6px var(--menu-row-inset);
@@ -11341,10 +11460,16 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 }
 
 .nav-network-meter {
+  --meter-track-height: 10px;
   display: inline-flex;
   align-items: flex-end;
   gap: 1px;
-  height: 16px;
+  height: var(--meter-track-height);
+  /* Shift the 10 px track up by 0.5 px (1 px margin-block-end inside
+     align-items: center) so the bars' bottom edge aligns with CLOUD_SVG's
+     painted bottom (y=19.5 of 24 in the 14 px glyph box) and the root name's
+     alphabetic baseline. */
+  margin-block-end: 1px;
   pointer-events: none;
 }
 .nav-network-meter[data-conveyor="true"] {
@@ -11380,7 +11505,6 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 .nav-network-meter > .nav-network-tape-viewport {
   width: 23px;
   flex: none;
-  padding-block: 1px;
 }
 .network-status-meter-wide > .nav-network-tape-viewport {
   /* Exact integer width for 23 history bars + 22 internal 2 px gaps so every history bar
@@ -11552,7 +11676,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 }
 .network-status-header-top {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -11565,6 +11689,29 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+.network-status-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  block-size: var(--chip-height);
+  min-block-size: var(--chip-height);
+  padding: 0 9px;
+  flex: none;
+  white-space: nowrap;
+}
+.network-status-refresh-btn .nav-refresh-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--icon-glyph);
+  height: var(--icon-glyph);
+}
+.network-status-refresh-btn .nav-refresh-icon > svg {
+  width: 100%;
+  height: 100%;
 }
 .network-status-badge {
   display: inline-flex;
@@ -11590,6 +11737,101 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   margin: 0;
   color: var(--muted);
   line-height: 18px;
+}
+.network-status-diagnostics {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--label-font-size);
+  line-height: 16px;
+  font-variant-numeric: var(--tabular-numerals);
+}
+.network-status-diagnostics[data-mode="active"] {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-chrome);
+  background: var(--bg);
+}
+.network-status-diag-hosts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.network-status-diag-host {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.network-status-diag-host-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+.network-status-diag-host-name {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+.network-status-diag-host-state {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.network-status-diag-host[data-health="degraded"] .network-status-diag-host-state {
+  color: var(--status-warning-text);
+}
+.network-status-diag-host[data-health="offline"] .network-status-diag-host-state {
+  color: var(--status-error-text);
+}
+.network-status-diag-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--muted);
+}
+.network-status-diag-probe[data-reachable="true"] {
+  color: var(--status-success-text);
+}
+.network-status-diag-probe[data-reachable="false"] {
+  color: var(--status-error-text);
+}
+.network-status-diag-countdown {
+  color: var(--muted);
+}
+.network-status-diag-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.network-status-check {
+  font-size: var(--label-font-size);
+  padding: 2px 10px;
+}
+.network-status-recovery {
+  color: var(--muted);
+}
+.network-status-recovery-summary {
+  cursor: pointer;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.network-status-recovery-summary:hover {
+  color: var(--text);
+}
+.network-status-transitions {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--muted);
+}
+.network-status-transition {
+  overflow-wrap: anywhere;
 }
 .network-status-meter-row {
   display: flex;

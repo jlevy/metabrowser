@@ -146,8 +146,15 @@ extras:
           offset: -0.46
 
   review:
-    # Step-anchored directly on Guided Review so guided review steps are never skipped.
+    # Step-anchored directly on Stacked PRs + Guided Review so neither is ever skipped.
     cuts:
+      - source: review
+        start: { chapter: Stacked PRs, at: begin, offset: 0.25 }
+        stop:
+          in_chapter: Stacked PRs
+          verb: click
+          target: pulls.number(1425)
+          at: end
       - source: review
         start: { chapter: Guided Review, at: begin, offset: 0.25 }
         stop:

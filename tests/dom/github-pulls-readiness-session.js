@@ -620,7 +620,10 @@ async function panelStory() {
     const tailOf = (number) => childByClass(rowOf(number), "github-pulls-tail");
     const cellOf = (number) =>
       childByClass(
-        childByClass(headingOf(number), "github-pull-row-end"),
+        childByClass(
+          childByClass(headingOf(number), "github-pull-row-copy"),
+          "github-pull-row-end",
+        ),
         "github-pulls-readiness",
       );
     /** What a row draws of its readiness: the glyph's verdict and tone, the label after it,
@@ -911,7 +914,8 @@ async function menuStory(readiness) {
       Object.fromEntries(
         links(menu).map((link) => {
           const parts = elements(link);
-          const end = parts.at(-1);
+          const copy = parts.find((part) => part.classList.contains("github-pull-row-copy"));
+          const end = elements(copy).find((part) => part.classList.contains("github-pull-row-end"));
           const cell = elements(end).find((part) =>
             part.classList.contains("github-pull-stack-member-readiness"),
           );

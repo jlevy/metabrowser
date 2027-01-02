@@ -2454,18 +2454,16 @@ icon_catalog:
       y: 2.02
       width: 17.91
       height: 19.96
-  - id: REFRESH_SVG
+  - id: REFRESH_ICON
     table: ui-chrome-and-actions
-    source: Shell
-    loading_tier: eager
-    meaning: 'Refresh: the navigation’s one Refresh, right-aligned at the top of the
-      navigation pane immediately left of the Cloud Status button on every page (while
-      the Metabrowser menu’s gear sits beside Info on the left), which refreshes what
-      the page shows, the parts on screen first; the server writes it into the page
-      with its button'
+    source: View bundle
+    loading_tier: on-demand
+    meaning: 'Refresh: the navigation’s one Refresh button (`#nav-refresh`) inside
+      the Cloud Status popover immediately right of Work offline, which refreshes what
+      the page shows, the parts on screen first'
     defined_in:
-    - shell_glyphs.py
-    ink: '`--muted` at rest, `--text` on hover; dimmed while it waits'
+    - static/health-status.js
+    ink: '`--text` at rest, `--link` on hover'
     size: '`--icon-glyph`'
     usages:
     - ui-chrome-and-actions
@@ -2486,10 +2484,10 @@ icon_catalog:
     loading_tier: eager
     meaning: 'Network and logs: sculpted 3-puff cumulus status-colored cloud mark in the
       navigation’s Cloud Status button (right of the MenuMeters bars, right-aligned
-      beside Refresh at the top of the navigation pane) and in its status popover
-      badge; the server writes it into the page with its button, and CSS toggles fill,
-      dash, and diagonal slash across online, degraded, offline, manual offline, and
-      disconnected states'
+      immediately left of the Settings gear at the top of the navigation pane) and in
+      its status popover badge; the server writes it into the page with its button, and
+      CSS toggles fill, dash, and diagonal slash across online, degraded, offline,
+      manual offline, and disconnected states'
     defined_in:
     - shell_glyphs.py
     ink: '`--status-success-text` filled online; `--status-warning-text` filled degraded;

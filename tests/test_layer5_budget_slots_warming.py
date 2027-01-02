@@ -358,6 +358,7 @@ def test_zero_point_304_and_offline_prefetch_refunds_record_and_file_caps(
     # Offline connectivity defers before touching GitHub and never burns caps.
     coord = ConnectivityCoordinator()
     coord.record_failure(GITHUB_API_HOST, "network_unreachable")
+    coord.record_failure(GITHUB_API_HOST, "network_unreachable")
     with bind_connectivity(coord):
 
         async def run_offline() -> dict[str, Any]:
@@ -786,6 +787,7 @@ def test_r26_lifespan_refresh_is_quiet_when_offline_and_wakes_on_recovery(
         # 1. Offline start: zero startup fetches, then wakes cleanly once connectivity recovers.
         coord = ConnectivityCoordinator()
         coord.record_failure("github.com", "network_unreachable")
+        coord.record_failure("github.com", "network_unreachable")
         mirror = _FakeMirror(stale_at=stale_at)
         app = SimpleNamespace(state=SimpleNamespace(connectivity=coord))
         serve_mirror(mirror, serving=True)  # pyright: ignore[reportArgumentType]
@@ -981,6 +983,7 @@ def test_online_warming_populates_statuses_stacks_members_and_labels_and_skips_w
 
     # 1. Offline, manual_offline, and constrained states skip warming completely.
     offline_coord = ConnectivityCoordinator()
+    offline_coord.record_failure(GITHUB_API_HOST, "network_unreachable")
     offline_coord.record_failure(GITHUB_API_HOST, "network_unreachable")
     with bind_connectivity(offline_coord):
         assert (

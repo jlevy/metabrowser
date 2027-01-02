@@ -1,5 +1,6 @@
 import AppKit
 import ShellCore
+import ShellViews
 
 /// Owns the leading row's width so the chooser and right-aligned URL controls can shrink together.
 final class NavigationTitleBar: NSView, NSViewToolTipOwner {
@@ -19,14 +20,14 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
     private static let originVisibleMinimumTextWidth: CGFloat = 150
     private static let arrowWidth: CGFloat = 27
     private static let controlGap: CGFloat = 5
-    /// Tight rounded-square copy-link button: `link` SF Symbol ink measures `14 pt` wide, so
-    /// `20 pt` leaves `3 pt` horizontal hover padding on each side (matching
-    /// `TitleBarMarkLayout.highlightPadding`).
-    private static let copyWidth: CGFloat = 20
+    /// Rounded-square copy-link button sized to `NativeChromeStyle.titleBarControlHeight`
+    /// (`22 × 22 pt`), leaving `4 pt` horizontal hover padding around the `14 pt` `link`
+    /// SF Symbol ink.
+    private static let copyWidth: CGFloat = NativeChromeStyle.titleBarControlHeight
     /// Adjacent non-overlapping frame gap between `copy` and `openInBrowser`: combined with
-    /// `copy`'s `3 pt` trailing margin, `NavigationURLButton.leadingPadding` (`2 pt`), and
-    /// `NSTextFieldCell`'s `3 pt` leading inset, this gives `8 pt` link-to-URL ink spacing
-    /// (measured on macOS 26.5) so the link icon reads as paired with the URL.
+    /// `copy`'s `4 pt` trailing margin, `NavigationURLButton.leadingPadding` (`2 pt`), and
+    /// `NSTextFieldCell`'s `3 pt` leading inset, this gives `9 pt` link-to-URL ink spacing
+    /// so the link icon reads as paired with the URL.
     private static let pairGap: CGFloat = 0
 
     private enum DisabledToolTipSlot: Int {
@@ -127,7 +128,7 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
 
     override func layout() {
         super.layout()
-        let controlHeight = TitleBarTitleView.hoverHeight
+        let controlHeight = NativeChromeStyle.titleBarControlHeight
         // AppKit gives both title-bar accessories the full title-bar height.
         let controlY = bounds.midY - controlHeight / 2
         let metrics = horizontalMetrics(forWidth: bounds.width)
@@ -351,14 +352,17 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
             + (parts.percentEncodedFragment.map { "#" + $0 } ?? "")
     }
 
+    /// Whether non-text window chrome owns focus (as opposed to an `NSText` / `NSTextView`
+    /// field editor such as the Find bar), so window-level navigation shortcuts (`⌘←`,
+    /// `⌘→`, `[`, `]`) remain active even when focus is outside the web view.
     func ownsFocus(in hostWindow: NSWindow) -> Bool {
         if hostWindow.firstResponder === hostWindow { return true }
-        guard let view = hostWindow.firstResponder as? NSView, !(view is NSTextView) else { return false }
-        return view.isDescendant(of: self)
+        guard let view = hostWindow.firstResponder as? NSView else { return false }
+        return !(view is NSText)
     }
 }
 
-final class NavigationArrow: NSButton {
+final class NavigationArrow: ChromeButton {
     let direction: HistoryDirection
     var openHistory: (() -> Void)?
     var isHostWindowKey: (() -> Bool)?
@@ -369,14 +373,14 @@ final class NavigationArrow: NSButton {
     func pulse() {
         pulseTask?.cancel()
         isPulsing = true
-        contentTintColor = .controlAccentColor
         highlight(true)
+        syncChromeState(animated: true)
         pulseTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(140))
             guard !Task.isCancelled, let self else { return }
             self.isPulsing = false
-            self.contentTintColor = nil
             self.highlight(false)
+            self.syncChromeState(animated: true)
             self.pulseTask = nil
         }
     }
@@ -385,8 +389,8 @@ final class NavigationArrow: NSButton {
         pulseTask?.cancel()
         pulseTask = nil
         isPulsing = false
-        contentTintColor = nil
         highlight(false)
+        syncChromeState(animated: true)
     }
 
     static func toolTipText(for direction: HistoryDirection, enabled: Bool) -> String {
@@ -408,6 +412,14 @@ final class NavigationArrow: NSButton {
         isEnabled ? super.hitTest(point) : nil
     }
 
+    override func updateChromeAppearance(state: NativeChromeStyle.ControlState) {
+        if isPulsing {
+            contentTintColor = .controlAccentColor
+        } else {
+            super.updateChromeAppearance(state: state)
+        }
+    }
+
     private func updateToolTip() {
         let tip = Self.toolTipText(for: direction, enabled: isEnabled)
         toolTip = tip
@@ -423,8 +435,6 @@ final class NavigationArrow: NSButton {
             ? NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: nil)
             : NSImage(systemSymbolName: "chevron.forward", accessibilityDescription: nil)
         imagePosition = .imageOnly
-        bezelStyle = .accessoryBarAction
-        setButtonType(.momentaryChange)
         setAccessibilityLabel(title)
         updateToolTip()
         setAccessibilityCustomActions([
@@ -432,6 +442,7 @@ final class NavigationArrow: NSButton {
                 self?.accessibilityPerformShowMenu() ?? false
             }
         ])
+        syncChromeState(animated: false)
     }
 
     @available(*, unavailable)
@@ -453,17 +464,19 @@ final class NavigationArrow: NSButton {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        if isEnabled { openHistory?() }
+        guard isEnabled else { return }
+        clearHover()
+        openHistory?()
     }
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
         if event.modifierFlags.contains(.control) {
+            clearHover()
             openHistory?()
             return
         }
         cancelPulse()
-        window?.makeFirstResponder(self)
         highlight(true)
         defer {
             if !isPulsing {
@@ -479,6 +492,8 @@ final class NavigationArrow: NSButton {
                     matching: [.leftMouseDragged, .leftMouseUp], until: deadline, inMode: .eventTracking, dequeue: true)
             }
             guard let next else {
+                clearHover()
+                highlight(false)
                 openHistory?()
                 return
             }
@@ -531,35 +546,12 @@ private final class NavigationKeycap: NSTextField {
     }
 }
 
-/// Frameless title-bar icon button with macOS-native hover/press fill, ink strengthening,
-/// and pointing-hand cursor matching `NavigationURLButton` and `TitleBarMarkButton`.
-final class NavigationIconButton: NSButton {
-    private static let hoverCornerRadius: CGFloat = 6
-    private var trackingArea: NSTrackingArea?
-    private var deactivationObservers: [NSObjectProtocol] = []
-    private(set) var isHovered = false {
-        didSet {
-            guard isHovered != oldValue else { return }
-            updateTint()
-            needsDisplay = true
-        }
-    }
-
-    override var isEnabled: Bool {
-        didSet {
-            if !isEnabled { isHovered = false }
-            updateTint()
-            needsDisplay = true
-        }
-    }
-
+/// Frameless title-bar icon button inheriting the shared `ChromeButton` rounded hover
+/// plate, smooth transition, ink strengthening, and pointing-hand cursor.
+final class NavigationIconButton: ChromeButton {
     init() {
         super.init(frame: .zero)
         imagePosition = .imageOnly
-        bezelStyle = .accessoryBarAction
-        setButtonType(.momentaryChange)
-        isBordered = false
-        updateTint()
     }
 
     @available(*, unavailable)
@@ -570,96 +562,12 @@ final class NavigationIconButton: NSButton {
         // rect still displays the button's tooltip while the page is loading.
         isEnabled ? super.hitTest(point) : nil
     }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil)
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        guard isEnabled else { return }
-        isHovered = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-    }
-
-    override func cursorUpdate(with event: NSEvent) {
-        if isEnabled { NSCursor.pointingHand.set() }
-    }
-
-    override func highlight(_ flag: Bool) {
-        super.highlight(flag)
-        if !flag {
-            if let window {
-                let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-                isHovered = isEnabled && bounds.contains(local)
-            } else {
-                isHovered = false
-            }
-        }
-        updateTint()
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        updateTint()
-        if isEnabled, isHovered || isHighlighted {
-            drawTitleBarHoverFill(in: bounds, cornerRadius: Self.hoverCornerRadius, pressed: isHighlighted)
-        }
-        super.draw(dirtyRect)
-    }
-
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        let center = NotificationCenter.default
-        for token in deactivationObservers {
-            center.removeObserver(token)
-        }
-        deactivationObservers.removeAll(keepingCapacity: true)
-        isHovered = false
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard let window else { return }
-        let center = NotificationCenter.default
-        let clearHover: @Sendable (Notification) -> Void = { [weak self] _ in
-            MainActor.assumeIsolated { self?.isHovered = false }
-        }
-        deactivationObservers = [
-            center.addObserver(
-                forName: NSWindow.didResignKeyNotification, object: window, queue: .main, using: clearHover),
-            center.addObserver(
-                forName: NSApplication.didResignActiveNotification, object: NSApp, queue: .main, using: clearHover),
-        ]
-    }
-
-    private func updateTint() {
-        if !isEnabled {
-            contentTintColor = .tertiaryLabelColor
-        } else if isHovered || isHighlighted {
-            contentTintColor = .labelColor
-        } else {
-            contentTintColor = .secondaryLabelColor
-        }
-    }
 }
 
 /// Unified right-aligned title-bar button showing the local server URL with a trailing
 /// `arrow.up.right` glyph; hovering highlights the whole button as one click target to
-/// open the page in the default browser, consistent with `NavigationIconButton` and
-/// `TitleBarMarkButton`.
-final class NavigationURLButton: NSButton {
-    private static let hoverCornerRadius: CGFloat = 6
+/// open the page in the default browser via `ChromeButton`.
+final class NavigationURLButton: ChromeButton {
     /// `NSTextFieldCell` adds `3 pt` of internal horizontal inset on each side (measured on
     /// macOS 26.5), and `arrow.up.right` at `11.5 pt` medium (`12 × 11 pt` image) has `2 pt`
     /// of sidebearing on each side. These constants yield `5 pt` symmetric hover margins on
@@ -668,7 +576,7 @@ final class NavigationURLButton: NSButton {
     private static let arrowGap: CGFloat = 0
     private static let arrowWidth: CGFloat = 12
     private static let trailingPadding: CGFloat = 3
-    private static let emptyWidth: CGFloat = 20
+    private static let emptyWidth: CGFloat = NativeChromeStyle.titleBarControlHeight
     static let chromeWidth: CGFloat = leadingPadding + arrowGap + arrowWidth + trailingPadding
 
     let addressLabel = NSTextField(labelWithString: "")
@@ -680,8 +588,6 @@ final class NavigationURLButton: NSButton {
         field.maximumNumberOfLines = 1
         return field
     }()
-    private var trackingArea: NSTrackingArea?
-    private var deactivationObservers: [NSObjectProtocol] = []
 
     var addressFont: NSFont = NativeInterfaceFont.font(ofSize: 13) {
         didSet {
@@ -702,28 +608,10 @@ final class NavigationURLButton: NSButton {
         max(0, bounds.width - Self.chromeWidth)
     }
 
-    private(set) var isHovered = false {
-        didSet {
-            guard isHovered != oldValue else { return }
-            updateAppearance()
-            needsDisplay = true
-        }
-    }
-
-    override var isEnabled: Bool {
-        didSet {
-            if !isEnabled { isHovered = false }
-            updateAppearance()
-            needsDisplay = true
-        }
-    }
-
     init() {
         super.init(frame: .zero)
         title = ""
         image = nil
-        isBordered = false
-        setButtonType(.momentaryChange)
 
         addressLabel.font = addressFont
         addressLabel.lineBreakMode = .byTruncatingMiddle
@@ -739,7 +627,7 @@ final class NavigationURLButton: NSButton {
 
         addSubview(addressLabel)
         addSubview(arrowView)
-        updateAppearance()
+        syncChromeState(animated: false)
     }
 
     @available(*, unavailable)
@@ -795,106 +683,9 @@ final class NavigationURLButton: NSButton {
         }
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(
-            rect: bounds,
-            options: [.mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil)
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        guard isEnabled else { return }
-        isHovered = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-    }
-
-    override func cursorUpdate(with event: NSEvent) {
-        if isEnabled { NSCursor.pointingHand.set() }
-    }
-
-    override func highlight(_ flag: Bool) {
-        super.highlight(flag)
-        if !flag {
-            if let window {
-                let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-                isHovered = isEnabled && bounds.contains(local)
-            } else {
-                isHovered = false
-            }
-        }
-        updateAppearance()
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        updateAppearance()
-        if isEnabled, isHovered || isHighlighted {
-            drawTitleBarHoverFill(in: bounds, cornerRadius: Self.hoverCornerRadius, pressed: isHighlighted)
-        }
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateAppearance()
-    }
-
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        let center = NotificationCenter.default
-        for token in deactivationObservers {
-            center.removeObserver(token)
-        }
-        deactivationObservers.removeAll(keepingCapacity: true)
-        isHovered = false
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        guard let window else { return }
-        let center = NotificationCenter.default
-        let clearHover: @Sendable (Notification) -> Void = { [weak self] _ in
-            MainActor.assumeIsolated { self?.isHovered = false }
-        }
-        deactivationObservers = [
-            center.addObserver(
-                forName: NSWindow.didResignKeyNotification, object: window, queue: .main, using: clearHover),
-            center.addObserver(
-                forName: NSApplication.didResignActiveNotification, object: NSApp, queue: .main, using: clearHover),
-        ]
-    }
-
-    private func updateAppearance() {
-        let ink: NSColor = if !isEnabled {
-            .tertiaryLabelColor
-        } else if isHovered || isHighlighted {
-            .labelColor
-        } else {
-            .secondaryLabelColor
-        }
+    override func updateChromeAppearance(state: NativeChromeStyle.ControlState) {
+        let ink = Self.inkColor(for: state)
         addressLabel.textColor = ink
         arrowView.contentTintColor = ink
-    }
-}
-
-private extension NSView {
-    /// Resolves the system hover/press fill in the plain light or dark appearance so the
-    /// vibrant title bar never distorts dark-mode fills (`TitleBarMarkButton.draw`).
-    func drawTitleBarHoverFill(in rect: NSRect, cornerRadius: CGFloat, pressed: Bool) {
-        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        var fill = NSColor.secondarySystemFill
-        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
-            let system: NSColor = pressed ? .systemFill : .secondarySystemFill
-            fill = NSColor(cgColor: system.cgColor) ?? fill
-        }
-        fill.setFill()
-        NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius).fill()
     }
 }

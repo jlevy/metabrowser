@@ -278,7 +278,7 @@ extension BrowserWindowController {
         if board.setString(url.absoluteString, forType: .string) { navigationBar.showCopied() }
     }
 
-    private func handleNavigationKey(_ event: NSEvent) -> Bool {
+    internal func handleNavigationKey(_ event: NSEvent) -> Bool {
         guard let window, window.isKeyWindow, event.window == nil || event.window === window else { return false }
         guard page.historyAvailable, historyMenu == nil else {
             clearNavigationHints()
@@ -308,7 +308,7 @@ extension BrowserWindowController {
             hintTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(200))
                 guard !Task.isCancelled, let self, let hostWindow = self.window, page.historyAvailable,
-                      navigationBar.ownsFocus(in: hostWindow)
+                      !page.webContentHasFocus, navigationBar.ownsFocus(in: hostWindow)
                 else { return }
                 navigationBar.showHints(true)
             }
@@ -340,7 +340,7 @@ extension BrowserWindowController {
 
     private func clearNavigationHints() { showPageNavigationHints(false) }
 
-    func showHistory(_ direction: HistoryDirection, fromKeyboard: Bool = false) {
+    func showHistory(_ direction: HistoryDirection) {
         guard historyMenu == nil, page.historyAvailable,
               let current = page.webView.backForwardList.currentItem
         else { return }
@@ -376,14 +376,14 @@ extension BrowserWindowController {
                 page: page, view: page.webView, current: current, item: entry.item, direction: direction)
             menu.addItem(menuItem)
         }
-        let originalPage = page
         historyMenu = menu
-        defer { historyMenu = nil }
-        let selected = menu.popUp(
-            positioning: nil, at: NSPoint(x: arrow.bounds.minX, y: arrow.bounds.minY), in: arrow)
-        if fromKeyboard, !selected, originalPage === page, window?.isKeyWindow == true {
-            window?.makeFirstResponder(arrow)
+        arrow.isMenuOpen = true
+        defer {
+            arrow.isMenuOpen = false
+            historyMenu = nil
         }
+        _ = menu.popUp(
+            positioning: nil, at: NSPoint(x: arrow.bounds.minX, y: arrow.bounds.minY), in: arrow)
     }
 
     @objc private func selectHistory(_ sender: NSMenuItem) {

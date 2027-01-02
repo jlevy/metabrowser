@@ -2390,3 +2390,658 @@ def test_committed_softschema_diagnostic_fixture_covers_all_shapes() -> None:
         assert "# Diagnostic Sample" in invalid_rec["body_markdown"]
         assert "role" in invalid_rec["field_diagnostics"]
         assert "tags" in invalid_rec["field_diagnostics"]
+
+
+def test_bounded_json_grid_preview_escaped_markers_and_large_record_describe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Grid previews stay O(limit) on 10k-node JSON values, escaped markers are sound, and >512 KiB records describe cleanly."""
+    # 1. Soundness of `has_schema_marker` on escaped keys vs ordinary JSON with escapes/big ints.
+    plain_json = (
+        b'{"title": "Quote \\"here\\"\\nLine 2 \\u2014 dash", '
+        b'"neg_zero": "-0", "big_int": 9007199254740993}'
+    )
+    assert offer.has_schema_marker(".json", plain_json) is False
+    assert (
+        offer.has_schema_marker(".json", b'{"\\u0073oftschema": {"contract": "ex:Item/v1"}}')
+        is True
+    )
+    assert (
+        offer.has_schema_marker(".json", b'{"\\x73oftschema": {"contract": "ex:Item/v1"}}') is True
+    )
+    assert (
+        offer.has_schema_marker(".json", b'{"\\U00000073oftschema": {"contract": "ex:Item/v1"}}')
+        is True
+    )
+    assert offer.has_schema_marker(".yaml", b'"\\u0073oftschema": ex:Item/v1\n') is True
+    assert offer.has_schema_marker(".yaml", b"{softschema: ex:Item/v1, id: 1}\n") is True
+    assert offer.has_schema_marker(".yaml", b'{a: 1, b: "em \\u2014 dash"}\n') is False
+    assert (
+        offer.has_schema_marker(".md", b'---\n"\\u0073oftschema": ex:Doc/v1\n---\nBody\n') is True
+    )
+
+    # 2. Bounded O(limit) grid previews on a 10,000-node nested array without walking `_json_safe`.
+    huge_nested: list[dict[str, Any]] = [
+        {"idx": i, "vals": [i, i + 1, "payload"]} for i in range(10_000)
+    ]
+    small_obj = {"a": 1, "b": [2, 3]}
+    expected_prefix = json.dumps(huge_nested, ensure_ascii=False, separators=(",", ":"))[:400]
+
+    preview_huge = source._json_preview_text(huge_nested, 400)
+    assert len(preview_huge) == 401
+    assert preview_huge[:400] == expected_prefix
+    assert source._json_preview_text(small_obj, 400) == '{"a":1,"b":[2,3]}'
+
+    # Exercise `_Memory.cells_for` and `_sort` directly and assert `_json_safe` is skipped for huge previews.
+    from metabrowser.table_source import TableField, TableSchema
+
+    schema = TableSchema(
+        table="ex:Payload/v1",
+        fields=(
+            TableField(name="id", type="text"),
+            TableField(name="small", type="json"),
+            TableField(name="huge", type="json"),
+        ),
+        key=("id",),
+        default_columns=("id", "small", "huge"),
+    )
+    row = source._Row(
+        path="p/r1.json",
+        values={"id": "r1", "small": small_obj, "huge": huge_nested},
+    )
+    mem = source._Memory(
+        schema,
+        (row,),
+        locations={},
+        table_keys={},
+        key_fields={},
+        ref_index={},
+        state_column="_state",
+        generation="gen-1",
+        complete=True,
+    )
+
+    json_safe_calls: list[object] = []
+    orig_json_safe = source._json_safe
+
+    def spy_json_safe(val: object, *, max_nodes: int = source._JSON_CELL_MAX_NODES) -> Any:
+        json_safe_calls.append(val)
+        return orig_json_safe(val, max_nodes=max_nodes)
+
+    monkeypatch.setattr(source, "_json_safe", spy_json_safe)
+
+    grid_cells = mem.cells(0, ("id", "small", "huge"), max_chars=400)
+    assert grid_cells["small"] == {"json": small_obj, "preview": '{"a":1,"b":[2,3]}'}
+    assert grid_cells["huge"] == {"text": expected_prefix, "truncated": True}
+    # `_json_safe` ran ONLY for `small_obj`, NEVER for `huge_nested`!
+    assert json_safe_calls == [small_obj]
+
+    json_safe_calls.clear()
+    sort_rank, sort_val = source._sort(huge_nested)
+    assert sort_rank == 3 and sort_val == expected_prefix
+    assert json_safe_calls == []
+
+    # Full `record()` (`max_chars=None, max_bytes=64 KiB`) preserves full bounded JSON detail.
+    medium_nested = [{"idx": i, "text": "x" * 200} for i in range(400)]
+    medium_row = source._Row(
+        path="p/r2.json",
+        values={"id": "r2", "small": small_obj, "huge": medium_nested},
+    )
+    rec_cells = mem.cells_for(medium_row, ("small", "huge"), max_chars=None, max_bytes=65_536)
+    assert rec_cells["small"] == {"json": small_obj, "preview": '{"a":1,"b":[2,3]}'}
+    assert isinstance(rec_cells["huge"], dict) and "text" in rec_cells["huge"]
+    assert rec_cells["huge"]["length"] > 65_536
+    assert len(rec_cells["huge"]["text"].encode("utf-8")) <= 65_536
+
+    # B6(1): Record drawer (`max_chars=None, max_bytes=64 KiB`) when BOTH node cap and byte cap
+    # trigger must emit `{"text": ..., "truncated": True}` without an inaccurate `"length"`.
+    both_capped = ["abcdefghij"] * 20_000
+    both_row = source._Row(path="p/r3.json", values={"id": "r3", "huge": both_capped})
+    both_cells = mem.cells_for(both_row, ("huge",), max_chars=None, max_bytes=65_536)
+    assert isinstance(both_cells["huge"], dict)
+    assert both_cells["huge"].get("truncated") is True
+    assert "length" not in both_cells["huge"]
+    assert len(both_cells["huge"]["text"].encode("utf-8")) <= 65_536
+
+    # B6(2): `max_chars >= len(encoded)` on a `>_JSON_CELL_MAX_NODES` value returns complete
+    # untruncated JSON text as bare `str`, never `{"text": ..., "truncated": True}`.
+    node_only_capped = [0] * 10_005
+    expected_complete = json.dumps(node_only_capped, separators=(",", ":"))
+    assert len(expected_complete) < 25_000
+    node_only_row = source._Row(path="p/r4.json", values={"id": "r4", "huge": node_only_capped})
+    node_only_cells = mem.cells_for(node_only_row, ("huge",), max_chars=25_000, max_bytes=None)
+    assert node_only_cells["huge"] == expected_complete
+
+    # 3. `/api/plugin/softschema/describe` caps at 1 MiB (matching `_DEFAULT_MAX_FILE_BYTES`),
+    # reads 700 KiB records + sort_keys=True JSON past 4 KiB, and rejects >1 MiB YAML before parsing.
+    from metabrowser.builtin_plugins.softschema import routes
+
+    assert routes._RECORD_READ_MAX_BYTES == indexer._DEFAULT_MAX_FILE_BYTES == 1024 * 1024
+
+    server._set_root_dir(tmp_path)
+    contracts = tmp_path / "contracts"
+    contracts.mkdir()
+    _schema(contracts, "BigDoc", {"blob": {"type": "string"}})
+    large_blob = "X" * (700 * 1024)
+    _record(tmp_path, "docs", "BigDoc", "big1", {"blob": large_blob})
+    assert (tmp_path / "docs" / "big1.json").stat().st_size > 512 * 1024
+
+    sorted_path = tmp_path / "docs" / "sorted.json"
+    sorted_path.write_text(
+        json.dumps(
+            {
+                "a_pad": "P" * 8000,
+                "data": {"id": "BigDoc:sorted", "blob": "ok"},
+                "softschema": {
+                    "contract": "test.collection:BigDoc/v1",
+                    "envelope": "data",
+                    "schema": "../contracts/BigDoc.schema.json",
+                    "status": "enforced",
+                },
+            },
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    oversized_yaml = tmp_path / "docs" / "too_big.yaml"
+    oversized_yaml.write_text(
+        "softschema:\n  contract: test.collection:BigDoc/v1\nblob: |\n"
+        + ("  " + "Y" * 1022 + "\n") * 1040,
+        encoding="utf-8",
+    )
+    assert oversized_yaml.stat().st_size > routes._RECORD_READ_MAX_BYTES
+
+    plugins = [p for p in server._LOADED_PLUGINS if p.name in ("table", "softschema")]
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        res = client.get(
+            "/api/plugin/softschema/describe",
+            params={"path": "docs/big1.json"},
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["scope"] == "record"
+        assert body["contract"] == "test.collection:BigDoc/v1"
+        assert body["state"] == "valid"
+
+        res_sorted = client.get(
+            "/api/plugin/softschema/describe",
+            params={"path": "docs/sorted.json"},
+        )
+        assert res_sorted.status_code == 200, res_sorted.text
+        assert res_sorted.json()["state"] == "valid"
+
+        res_too_big = client.get(
+            "/api/plugin/softschema/describe",
+            params={"path": "docs/too_big.yaml"},
+        )
+        assert res_too_big.status_code == 404
+        assert res_too_big.json()["code"] == "softschema_not_found"
+
+
+def test_offer_scanner_edge_cases_utf8_pointer_boundary_and_pinned_alignment(
+    tmp_path: Path,
+) -> None:
+    """A2, A9, A10: offer.py scanner fixes, exact UTF-8 boundary slicing, and pinned_index alignment."""
+    # A2: YAML/Markdown scanner edge cases in offer.py.
+    assert offer.has_schema_marker(".yaml", b"--- # generated\nsoftschema: ex:A/v1\n") is True
+    assert offer.has_schema_marker(".yaml", b"--- {softschema: ex:A/v1}\n") is True
+    assert offer.has_schema_marker(".yaml", b"note: |\n  ...\n  ---\nsoftschema: ex:A/v1\n") is True
+    assert (
+        offer.has_schema_marker(".yaml", b"{\n  # comment with }\n  softschema: ex:A/v1\n}\n")
+        is True
+    )
+    assert offer.has_schema_marker(".yaml", b"? softschema # note\n: ex:A/v1\n") is True
+    assert offer.has_schema_marker(".yaml", b"?\n  softschema\n: ex:A/v1\n") is True
+    assert offer.has_schema_marker(".md", b"---\n{softschema: ex:Doc/v1}\n---\nBody\n") is True
+    assert (
+        offer.has_schema_marker(
+            ".md", b"---\nnote: |\n  ---\n  ...\nsoftschema: ex:Doc/v1\n---\nBody\n"
+        )
+        is True
+    )
+    assert (
+        offer._extract_frontmatter_text(
+            "---\nnote: |\n  ---\n  ...\nsoftschema: ex:Doc/v1\n---\nBody\n"
+        )
+        == "note: |\n  ---\n  ...\nsoftschema: ex:Doc/v1\n"
+    )
+
+    # BOM-prefixed `.md` with >4093 B frontmatter works via `_read` / `_sniff` without off-by-3 bug.
+    bom_md_path = tmp_path / "bom_long.md"
+    bom_md_bytes = (
+        "\ufeff---\nsoftschema:\n  contract: ex:Doc/v1\n  schema: ../_schemas/Doc.schema.json\n"
+        + f"pad: {'X' * 4200}\n---\nBody\n"
+    ).encode("utf-8")
+    bom_md_path.write_bytes(bom_md_bytes)
+    assert offer._sniff(bom_md_path) is True
+
+    # A10: Exact UTF-8 boundary slicing at POINTER_BYTES (65,536) vs invalid UTF-8 earlier in prefix.
+    header_yaml = (
+        b"softschema:\n  contract: ex:Doc/v1\n  schema: ../_schemas/Doc.schema.json\ntext: "
+    )
+    # Place 3-byte UTF-8 em-dash (E2 80 94) straddling byte 65,536 (1 byte before, 2 bytes after).
+    pad_len = offer.POINTER_BYTES - len(header_yaml) - 1
+    split_yaml = header_yaml + (b"a" * pad_len) + "—".encode() + b"tail\n"
+    assert len(split_yaml) > offer.POINTER_BYTES
+    assert offer.relative_schema_pointer("big.yaml", split_yaml) == "../_schemas/Doc.schema.json"
+
+    header_md = (
+        b"---\nsoftschema:\n  contract: ex:Doc/v1\n  schema: ../_schemas/Doc.schema.json\n---\n"
+    )
+    pad_md = offer.POINTER_BYTES - len(header_md) - 1
+    split_md = header_md + (b"b" * pad_md) + "—".encode() + b"body\n"
+    assert offer.relative_schema_pointer("big.md", split_md) == "../_schemas/Doc.schema.json"
+
+    # Invalid UTF-8 byte earlier inside the 64 KiB prefix MUST return None (never silently ignored).
+    bad_yaml = header_yaml + b"\xff" + (b"a" * (offer.POINTER_BYTES + 16))
+    assert offer.relative_schema_pointer("bad.yaml", bad_yaml) is None
+    bad_md = header_md + b"\xff" + (b"b" * (offer.POINTER_BYTES + 16))
+    assert offer.relative_schema_pointer("bad.md", bad_md) is None
+
+    # B5: BOM-prefixed >64 KiB YAML and Markdown with 1-, 2-, and 3-byte UTF-8 splits at byte 65,536.
+    bom = b"\xef\xbb\xbf"
+    for split_char, lead_bytes in (("—", 1), ("—", 2), ("😀", 1), ("😀", 2), ("😀", 3)):
+        char_bytes = split_char.encode("utf-8")
+        pad_y = offer.POINTER_BYTES - len(bom) - len(header_yaml) - lead_bytes
+        bom_split_yaml = bom + header_yaml + (b"a" * pad_y) + char_bytes + b"tail\n"
+        assert len(bom_split_yaml) > offer.POINTER_BYTES
+        assert (
+            offer.relative_schema_pointer("big_bom.yaml", bom_split_yaml)
+            == "../_schemas/Doc.schema.json"
+        )
+        pad_m = offer.POINTER_BYTES - len(bom) - len(header_md) - lead_bytes
+        bom_split_md = bom + header_md + (b"b" * pad_m) + char_bytes + b"body\n"
+        assert len(bom_split_md) > offer.POINTER_BYTES
+        assert (
+            offer.relative_schema_pointer("big_bom.md", bom_split_md)
+            == "../_schemas/Doc.schema.json"
+        )
+    assert offer.relative_schema_pointer("bad_bom.yaml", bom + bad_yaml) is None
+    assert offer.relative_schema_pointer("bad_bom.md", bom + bad_md) is None
+
+    # A9: pinned_index handles BOM-prefixed >4093 B `.md` and >64 KiB JSON/YAML schema pointers.
+    from metabrowser.builtin_plugins.softschema import pinned_index
+    from metabrowser.directory_content import resolve_content_directory
+    from metabrowser.git.process import repository_store_target
+    from metabrowser.git.tree_source import GitPath, git_revision_subject
+    from metabrowser.source import SourceLease, SourceSession
+    from metabrowser.storage_lease import cache_use_scope
+    from tests.git_pin_harness import fast_import_store
+
+    schema_bytes = json.dumps(
+        {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {"id": {"type": "string"}, "pad": {"type": "string"}},
+            "required": ["id", "pad"],
+            "x-softschema": {"contract": "test.collection:Doc/v1"},
+        }
+    ).encode("utf-8")
+    big_json_bytes = json.dumps(
+        {
+            "softschema": {
+                "contract": "test.collection:Doc/v1",
+                "envelope": "data",
+                "schema": "../_schemas/Doc.schema.json",
+            },
+            "data": {"id": "Doc:big", "pad": "Z" * (offer.POINTER_BYTES + 1024)},
+        }
+    ).encode("utf-8")
+    big_yaml_bytes = (
+        "softschema:\n  contract: test.collection:Doc/v1\n  schema: ../_schemas/Doc.schema.json\n"
+        f"pad: {'Y' * (offer.POINTER_BYTES + 1024)}\n"
+    ).encode()
+    store, commit = fast_import_store(
+        tmp_path / "pinned-store",
+        {
+            b"_schemas/Doc.schema.json": schema_bytes,
+            b"sub_bom/bom_long.md": bom_md_bytes,
+            b"sub_big_json/big.json": big_json_bytes,
+            b"sub_big_yaml/big.yaml": big_yaml_bytes,
+        },
+    )
+
+    async def _check_pinned() -> None:
+        subject = await git_revision_subject(
+            target=repository_store_target(git_dir=store),
+            commit_oid=commit,
+            store_identity="fixture-a9",
+        )
+        session = SourceSession(subject, 1, SourceLease(1))
+        try:
+            for folder_name in (b"sub_bom", b"sub_big_json", b"sub_big_yaml"):
+                wire = GitPath.from_segments(folder_name).to_wire()
+                sub_dir = await resolve_content_directory(wire, session=session)
+                assert sub_dir is not None
+                scope = await pinned_index._scope(sub_dir)
+                assert scope is not None
+                # Every folder independently resolves `../_schemas/Doc.schema.json` to repo root!
+                assert scope.parts == ()
+        finally:
+            await subject.aclose()
+
+    with cache_use_scope():
+        asyncio.run(_check_pinned())
+
+
+def test_case_insensitive_denied_pointer_dirs_rejected(tmp_path: Path) -> None:
+    """C1: `pointer_enters_denied_dir` normalizes case so `.GIT` / `NODE_MODULES` cannot bypass."""
+    from starlette.testclient import TestClient
+
+    from metabrowser.builtin_plugins.softschema import offer
+
+    for denied_parts in (
+        ("..", ".GIT", "evil.schema.json"),
+        ("..", ".Git", "evil.schema.json"),
+        ("..", "NODE_MODULES", "pkg", "x.schema.json"),
+        ("..", "Node_Modules", "pkg", "x.schema.json"),
+        (".VENV", "x.schema.json"),
+        (".CACHE", "x.schema.json"),
+        ("__PYCACHE__", "x.schema.json"),
+    ):
+        assert offer.pointer_enters_denied_dir(denied_parts) is True
+    assert offer.is_valid_external_markdown_path("NODE_MODULES/secret.md") is False
+    assert offer.is_valid_external_markdown_path("Node_Modules/nested/secret.md") is False
+
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "evil.schema.json").write_text(
+        json.dumps(
+            {"x-softschema": {"contract": "ex:Evil/v1"}, "type": "object", "properties": {}}
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "node_modules" / "pkg").mkdir(parents=True)
+    (tmp_path / "node_modules" / "pkg" / "pkg.schema.json").write_text(
+        json.dumps({"x-softschema": {"contract": "ex:Pkg/v1"}, "type": "object", "properties": {}}),
+        encoding="utf-8",
+    )
+    (tmp_path / "sub").mkdir()
+    rec_git_upper = tmp_path / "sub" / "evil_upper.json"
+    rec_git_upper.write_text(
+        json.dumps(
+            {
+                "softschema": {"contract": "ex:Evil/v1", "schema": "../.GIT/evil.schema.json"},
+                "id": "e1",
+            }
+        ),
+        encoding="utf-8",
+    )
+    rec_nm_upper = tmp_path / "sub" / "nm_upper.json"
+    rec_nm_upper.write_text(
+        json.dumps(
+            {
+                "softschema": {
+                    "contract": "ex:Pkg/v1",
+                    "schema": "../NODE_MODULES/pkg/pkg.schema.json",
+                },
+                "id": "p1",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert offer._schema_pointer(rec_git_upper, tmp_path) is None
+    assert offer._schema_pointer(rec_nm_upper, tmp_path) is None
+    assert offer.collection_root(tmp_path / "sub", tmp_path) == (tmp_path / "sub").resolve()
+
+    server._set_root_dir(tmp_path)
+    with TestClient(server.app) as client:
+        for rel in ("sub/evil_upper.json", "sub/nm_upper.json"):
+            desc = client.get("/api/plugin/softschema/describe", params={"path": rel})
+            assert desc.status_code == 200, desc.text
+            assert desc.json()["state"] == "unbound"
+            assert desc.json()["schema_path"] is None
+
+
+def test_describe_offloads_prefilter_rejects_escaped_plain_yaml_and_caps_pure_yaml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2: `/describe` offloads pre-filter off event loop, rejects non-SoftSchema escaped YAML, and caps pure-Python YAML."""
+    import threading
+
+    import softschema.collection as ss_collection
+
+    from metabrowser.builtin_plugins.softschema import routes
+
+    assert routes._PURE_YAML_RECORD_MAX_BYTES == 64 * 1024
+
+    server._set_root_dir(tmp_path)
+    contracts = tmp_path / "contracts"
+    contracts.mkdir()
+    _schema(contracts, "Item", {"note": {"type": "string"}})
+    docs = tmp_path / "docs"
+    docs.mkdir()
+
+    # 1. Plain non-SoftSchema YAML with escape sequence in value (`note: "\u2014"`):
+    #    must be rejected BEFORE `scan_collection_reader` / pure-Python `ruamel.yaml`!
+    plain_escaped_48k = docs / "plain_escaped_48k.yaml"
+    plain_escaped_48k.write_text(
+        '{note: "\\u2014"' + "".join(f",k{i}:1" for i in range(6000)) + "}\n",
+        encoding="utf-8",
+    )
+    assert plain_escaped_48k.stat().st_size < routes._PURE_YAML_RECORD_MAX_BYTES
+
+    plain_escaped_128k = docs / "plain_escaped_128k.yaml"
+    plain_escaped_128k.write_text(
+        '{note: "\\u2014"' + "".join(f",k{i}:1" for i in range(18000)) + "}\n",
+        encoding="utf-8",
+    )
+    assert plain_escaped_128k.stat().st_size > 128 * 1024
+
+    plain_escaped_md = docs / "plain_escaped.md"
+    plain_escaped_md.write_text(
+        "Just prose with a unicode escape \\u2014 inside.\n", encoding="utf-8"
+    )
+
+    # 2. Valid SoftSchema YAML records with escaped top-level keys (`\u0073`, line continuation)
+    #    and a small repairable record MUST still succeed on `/describe`.
+    escaped_key_yaml = docs / "escaped_key.yaml"
+    escaped_key_yaml.write_text(
+        '"\\u0073oftschema":\n'
+        "  contract: test.collection:Item/v1\n"
+        "  schema: ../contracts/Item.schema.json\n"
+        "  envelope: data\n"
+        "data:\n"
+        "  id: Item:esc\n"
+        '  note: "ok"\n',
+        encoding="utf-8",
+    )
+    cont_key_yaml = docs / "cont_key.yaml"
+    cont_key_yaml.write_text(
+        '? "soft\\\n  schema"\n:\n'
+        "  contract: test.collection:Item/v1\n"
+        "  schema: ../contracts/Item.schema.json\n"
+        "  envelope: data\n"
+        "data:\n"
+        "  id: Item:cont\n"
+        '  note: "ok"\n',
+        encoding="utf-8",
+    )
+    repairable_small_yaml = docs / "repairable_small.yaml"
+    repairable_small_yaml.write_text(
+        "softschema:\n"
+        "  contract: test.collection:Item/v1\n"
+        "  schema: ../contracts/Item.schema.json\n"
+        "  envelope: data\n"
+        "data:\n"
+        "  id: Item:rep\n"
+        "  note: Note: actually Q1\n",
+        encoding="utf-8",
+    )
+
+    # 3. Hostile >64 KiB pure-Python YAML shapes: dense flow-mapping, repairable block+flow-list,
+    #    oversized Markdown frontmatter, and `.json` payloads that would fall back to `ruamel.yaml`.
+    dense_flow_70k = docs / "dense_flow_70k.yaml"
+    dense_flow_70k.write_text(
+        "{softschema: {contract: test.collection:Item/v1}"
+        + "".join(f",k{i}:1" for i in range(10_500))
+        + "}\n",
+        encoding="utf-8",
+    )
+    assert dense_flow_70k.stat().st_size > routes._PURE_YAML_RECORD_MAX_BYTES
+
+    repairable_70k = docs / "repairable_70k.yaml"
+    repairable_70k.write_text(
+        "softschema:\n  contract: test.collection:Item/v1\n"
+        + "".join(f"k{i}: [1,2,3,4,5,6,7,8,9,0]\n" for i in range(2600))
+        + "summary: Note: actually Q1\n",
+        encoding="utf-8",
+    )
+    assert repairable_70k.stat().st_size > routes._PURE_YAML_RECORD_MAX_BYTES
+
+    big_fm_md = docs / "big_frontmatter.md"
+    big_fm_md.write_text(
+        "---\nsoftschema:\n  contract: test.collection:Item/v1\n"
+        + "".join(f"k{i}: [1,2,3,4,5,6,7,8,9,0]\n" for i in range(2600))
+        + "---\nShort body\n",
+        encoding="utf-8",
+    )
+    assert big_fm_md.stat().st_size > routes._PURE_YAML_RECORD_MAX_BYTES
+
+    # 4. Legitimate 700 KiB Markdown record with small frontmatter + large Markdown prose body
+    #    MUST still succeed even in pure-Python mode!
+    big_body_md = docs / "big_body.md"
+    big_body_md.write_text(
+        "---\n"
+        "softschema:\n"
+        "  contract: test.collection:Item/v1\n"
+        "  schema: ../contracts/Item.schema.json\n"
+        "  envelope: data\n"
+        "data:\n"
+        "  id: Item:bigmd\n"
+        "  note: ok\n"
+        "---\n\n" + ("Prose paragraph line.\n" * 32_000),
+        encoding="utf-8",
+    )
+    assert 512 * 1024 < big_body_md.stat().st_size < routes._RECORD_READ_MAX_BYTES
+
+    # 5. Hostile >64 KiB `.json` payloads that bypass `_parse_json_subset` (`-0`, fake YAML)
+    #    must be rejected in pure-Python mode before `scan_collection_reader` runs.
+    negzero_json = docs / "negzero_70k.json"
+    negzero_json.write_text(
+        '{"softschema":{"contract":"test.collection:Item/v1"},"z":-0'
+        + "".join(f',"k{i}":1' for i in range(9000))
+        + "}\n",
+        encoding="utf-8",
+    )
+    assert negzero_json.stat().st_size > routes._PURE_YAML_RECORD_MAX_BYTES
+
+    fake_json_yaml = docs / "fake_yaml_70k.json"
+    fake_json_yaml.write_text(repairable_70k.read_text(encoding="utf-8"), encoding="utf-8")
+
+    # 6. Legitimate 70 KiB prose YAML record (rejected in pure mode, accepted in c-first mode).
+    prose_70k = docs / "prose_70k.yaml"
+    prose_70k.write_text(
+        "softschema:\n"
+        "  contract: test.collection:Item/v1\n"
+        "  schema: ../contracts/Item.schema.json\n"
+        "  envelope: data\n"
+        "data:\n"
+        "  id: Item:prose\n"
+        "  note: |\n" + ("    " + "A" * 70 + "\n") * 1000,
+        encoding="utf-8",
+    )
+    assert prose_70k.stat().st_size > routes._PURE_YAML_RECORD_MAX_BYTES
+
+    scan_calls: list[str] = []
+    orig_scan = ss_collection.scan_collection_reader
+
+    def spy_scan(reader: Any, **kwargs: Any) -> Any:
+        scan_calls.append(getattr(reader, "identity", ""))
+        return orig_scan(reader, **kwargs)
+
+    monkeypatch.setattr(ss_collection, "scan_collection_reader", spy_scan)
+
+    # Track event-loop thread ID vs `_can_describe_record` execution thread ID.
+    loop_threads: list[int] = []
+    prefilter_threads: list[int] = []
+    orig_prefilter = routes._can_describe_record
+
+    def spy_prefilter(ext: str, raw: bytes) -> bool:
+        prefilter_threads.append(threading.get_ident())
+        return orig_prefilter(ext, raw)
+
+    monkeypatch.setattr(routes, "_can_describe_record", spy_prefilter)
+
+    plugins = [p for p in server._LOADED_PLUGINS if p.name in ("table", "softschema")]
+    inner_app = Starlette(routes=build_plugin_routes(plugins))
+
+    async def recording_asgi(scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            loop_threads.append(threading.get_ident())
+        await inner_app(scope, receive, send)
+
+    with TestClient(recording_asgi) as client:
+        # Force pure mode explicitly for deterministic assertions regardless of host clib.
+        monkeypatch.setattr(routes, "_is_pure_yaml_mode", lambda: True)
+
+        # Rejected WITHOUT invoking `scan_collection_reader`:
+        for rel in (
+            "docs/plain_escaped_48k.yaml",
+            "docs/plain_escaped_128k.yaml",
+            "docs/plain_escaped.md",
+            "docs/dense_flow_70k.yaml",
+            "docs/repairable_70k.yaml",
+            "docs/big_frontmatter.md",
+            "docs/negzero_70k.json",
+            "docs/fake_yaml_70k.json",
+            "docs/prose_70k.yaml",
+        ):
+            scan_calls.clear()
+            res = client.get("/api/plugin/softschema/describe", params={"path": rel})
+            assert res.status_code == 404, f"{rel} should 404, got {res.status_code}: {res.text}"
+            assert scan_calls == [], f"{rel} must not invoke scan_collection_reader"
+
+        # Event-loop offload verified: every `_can_describe_record` ran off the ASGI loop thread!
+        assert prefilter_threads and loop_threads
+        assert set(prefilter_threads).isdisjoint(set(loop_threads))
+
+        # Escaped SoftSchema keys, repairable small YAML, and 700 KiB frontmatter `.md` succeed:
+        for rel, expected_state in (
+            ("docs/escaped_key.yaml", "valid"),
+            ("docs/cont_key.yaml", "valid"),
+            ("docs/repairable_small.yaml", "repaired"),
+            ("docs/big_body.md", "valid"),
+        ):
+            res = client.get("/api/plugin/softschema/describe", params={"path": rel})
+            assert res.status_code == 200, f"{rel} failed: {res.text}"
+            assert res.json()["state"] == expected_state
+
+        # In `c-first` mode: plain 128 KiB escaped YAML STILL rejected without `scan_collection_reader`,
+        # while legitimate 70 KiB prose YAML is accepted.
+        monkeypatch.setattr(routes, "_is_pure_yaml_mode", lambda: False)
+        scan_calls.clear()
+        res_plain_c = client.get(
+            "/api/plugin/softschema/describe", params={"path": "docs/plain_escaped_128k.yaml"}
+        )
+        assert res_plain_c.status_code == 404
+        assert scan_calls == []
+
+        res_prose_c = client.get(
+            "/api/plugin/softschema/describe", params={"path": "docs/prose_70k.yaml"}
+        )
+        assert res_prose_c.status_code == 200, res_prose_c.text
+        assert res_prose_c.json()["state"] == "valid"
+
+
+def test_offer_read_rejects_non_regular_descriptors(tmp_path: Path) -> None:
+    """C3: `offer._read` enforces `S_ISREG` and returns `None` for FIFOs and directories."""
+    import os
+
+    from metabrowser.builtin_plugins.softschema import offer
+
+    sub = tmp_path / "subdir"
+    sub.mkdir()
+    assert offer._read(sub, offer.SNIFF_BYTES) is None
+
+    fifo = tmp_path / "pipe.json"
+    os.mkfifo(fifo)
+    payload = b'{"softschema":{"contract":"ex:A/v1","schema":"../_schemas/A.schema.json"}}'
+    keeper_fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+    try:
+        os.write(keeper_fd, payload)
+        assert offer._read(fifo, offer.SNIFF_BYTES) is None
+        assert offer._sniff(fifo) is False
+        assert offer._schema_pointer(fifo, tmp_path) is None
+    finally:
+        os.close(keeper_fd)

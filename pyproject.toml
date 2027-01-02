@@ -8,7 +8,7 @@ Issues = "https://github.com/jlevy/metabrowser/issues"
 
 [project]
 name = "metabrowser"
-description = "Browse local files from your web browser, with extensible plugin-based rendering of Markdown, code, JSON, YAML, logs, and other files."
+description = "Effortlessly review millions of files and thousands of PRs. Web and native macOS app with fast offline caching for massive GitHub repos and agent workspaces."
 authors = [
     { name="Joshua Levy", email="joshua@cal.berkeley.edu" },
 ]

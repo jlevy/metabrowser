@@ -240,10 +240,15 @@ try {
   await waitFor(
     "/^(Refreshed|Last fetched) /.test(document.querySelector('#nav-refresh')?.getAttribute('aria-description') ?? '')",
   );
+  await evaluate("document.getElementById('nav-network-btn')?.click()");
+  await waitFor("document.getElementById('network-status-panel')?.hidden === false");
   await hover("#nav-refresh");
   await role("the Refresh receipt", "tooltip", ".custom-tooltip.visible");
   await chrome.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
-  await evaluate("window.MetabrowserTooltip.hide()");
+  await evaluate(
+    "window.MetabrowserTooltip.hide(); document.getElementById('nav-network-btn')?.click();",
+  );
+  await waitFor("document.getElementById('network-status-panel')?.hidden === true");
   // The full record's conversation paints once its description's Markdown arrives, or its
   // hold's bound passes (DESCRIPTION_HOLD_MS in pull-page.js). Its review comment cards
   // are drawn then.

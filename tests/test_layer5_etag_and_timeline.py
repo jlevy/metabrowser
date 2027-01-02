@@ -519,6 +519,7 @@ def _assert_pull_timeline_split(
 
         # 2. Offline in ConnectivityCoordinator -> POST pull-timeline-refresh defers with 0 spawns!
         coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
+        coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
         deferred = client.post(_TIMELINE_REFRESH_ROUTE, json=ask, headers=_JSON)
         assert deferred.status_code == 200
         assert deferred.json()["refresh"] == "not_due"

@@ -619,7 +619,7 @@ async function rowStory(lines, totals = null, timeoutCase = false) {
         SHOWN.map((number) => {
           const heading = headingOf(number);
           const copy = childByClass(heading, "github-pull-row-copy");
-          const end = childByClass(heading, "github-pull-row-end");
+          const end = childByClass(copy, "github-pull-row-end");
           const tail = tailOf(number);
           const change = childByClass(tail, "github-pulls-change");
           return [
@@ -627,7 +627,9 @@ async function rowStory(lines, totals = null, timeoutCase = false) {
             {
               run: [
                 ...heading.childNodes.slice(0, 2),
-                ...copy.childNodes.filter((part) => part.className),
+                ...copy.childNodes.filter(
+                  (part) => part.className && !part.classList?.contains("github-pull-row-end"),
+                ),
               ].map(runPart),
               by: runPart(childByClass(tail, "github-pulls-by")),
               last: change.childNodes.map((node) => node.className),

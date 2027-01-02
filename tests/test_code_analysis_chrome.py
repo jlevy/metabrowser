@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import socket
 import sys
 from pathlib import Path
@@ -19,7 +20,25 @@ FIXTURE_FDU_DIR = Path(__file__).resolve().parent / "fixtures" / "fdu-status"
 SESSION_TIMEOUT_S = 120
 LIFECYCLE_S = SESSION_TIMEOUT_S + GROUP_STOP_S + PROFILE_TEARDOWN_S
 pytestmark = pytest.mark.timeout(LIFECYCLE_S + 10)
-_METAB = Path(sys.executable).with_name("metab")
+
+
+def _metab_with_code_analysis_enabled(directory: Path) -> Path:
+    """Write a launcher that opts into the in-progress Code Analysis plugin for Chrome tests."""
+    snippet = (
+        "import sys; "
+        "from metabrowser.builtin_plugins.code_analysis import fdu_status; "
+        'setattr(fdu_status, "CODE_ANALYSIS_ENABLED", True); '
+        "from metabrowser.cli.entrypoint import main; "
+        'sys.argv = ["metab", *sys.argv[1:]]; '
+        "sys.exit(main())"
+    )
+    launcher = directory / "metab-code-analysis"
+    launcher.write_text(
+        f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -c {shlex.quote(snippet)} "$@"\n',
+        encoding="utf-8",
+    )
+    launcher.chmod(0o755)
+    return launcher
 
 
 def _free_port() -> int:
@@ -53,8 +72,9 @@ def test_code_summary_lazy_loading_keyboard_themes_layout_and_retention_in_chrom
         "CHROME_PROFILES": str(chrome_profile),
     }
     env.pop("FAKE_FDU_RUN_ERROR", None)
+    launcher = _metab_with_code_analysis_enabled(tmp_path)
     result = run_in_own_group(
-        [require_node(), str(SESSION), str(_METAB), str(root), str(_free_port()), str(state)],
+        [require_node(), str(SESSION), str(launcher), str(root), str(_free_port()), str(state)],
         timeout_s=SESSION_TIMEOUT_S,
         env=env,
     )

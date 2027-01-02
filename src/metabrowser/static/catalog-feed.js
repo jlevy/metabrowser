@@ -12,6 +12,13 @@
   const RETRY_BASE_MS = 2_000;
   const RETRY_MAX_MS = 60_000;
   const CATALOG_REQUEST_TIMEOUT_MS = 30_000;
+  // Minimum interval between continuity refetches while an inventory scan is still
+  // partial. Measured on a ~207k-file directory where SSE queue overflows triggered
+  // 34 full /api/catalog fetches in 10 minutes (often in resync + onopen pairs).
+  // Authoritative membership on completion is guaranteed by onIndexComplete(), so
+  // coalescing repeated partial reconnects onto one bounded cooldown stops refetch
+  // storms without delaying settled-tree recovery or terminal completion.
+  const PARTIAL_REFETCH_COOLDOWN_MS = 15_000;
   // The 300k exact-release profile for mb-gp3m measures and gates this ceiling.
   // Keep the item bound beside its production scheduler; the durable artifact
   // records elapsed timing rather than pretending item count is time.
@@ -77,6 +84,8 @@
    * @param {() => Promise<void>} [options.yieldControl]
    * @param {() => boolean} [options.isVisible]
    * @param {number} [options.timeoutMs]
+   * @param {() => number} [options.now]
+   * @param {number} [options.partialRefetchCooldownMs]
    */
   function create(options) {
     const catalog = options.catalog;
@@ -92,6 +101,14 @@
       options.isVisible ||
       (() => typeof document === "undefined" || document.visibilityState !== "hidden");
     const timeoutMs = options.timeoutMs ?? CATALOG_REQUEST_TIMEOUT_MS;
+    const now =
+      options.now ||
+      (() =>
+        typeof performance !== "undefined" && typeof performance.now === "function"
+          ? performance.now()
+          : Date.now());
+    const partialRefetchCooldownMs =
+      options.partialRefetchCooldownMs ?? PARTIAL_REFETCH_COOLDOWN_MS;
 
     /** @type {PendingChange[]} */
     let pendingChanges = [];
@@ -104,6 +121,12 @@
     /** @type {number | null} */
     let retryHandle = null;
     let retryPaused = false;
+    /** @type {number | null} */
+    let lastPartialContinuityAt = null;
+    /** @type {number | null} */
+    let partialCooldownHandle = null;
+    let partialCooldownPaused = false;
+    let deferredContinuityRefetch = false;
     let disposed = false;
     let started = false;
     let held = false;
@@ -123,6 +146,14 @@
         cancelRetry(retryHandle);
         retryHandle = null;
       }
+    }
+
+    function clearPartialCooldown() {
+      if (partialCooldownHandle !== null) {
+        cancelRetry(partialCooldownHandle);
+        partialCooldownHandle = null;
+      }
+      partialCooldownPaused = false;
     }
 
     /**
@@ -335,8 +366,18 @@
           lastBulkWasAuthoritative = authoritative;
           lastBulkCoverage = coverage;
           if (authoritative) {
-            authoritativeRefetchPending = false;
-            terminalRefetchRequested = false;
+            lastPartialContinuityAt = null;
+            clearPartialCooldown();
+            if (deferredContinuityRefetch) {
+              // A reconnect arrived while this pre-gap fetch was in flight and was
+              // deferred under partial cooldown. Now that coverage is authoritative,
+              // repair that post-reconnect continuity gap immediately instead of
+              // dropping it.
+              requestContinuityRefetch({ allowCooldown: false });
+            } else {
+              authoritativeRefetchPending = false;
+              terminalRefetchRequested = false;
+            }
           }
         } else if (lastBulkWasAuthoritative) {
           const application = catalog.beginBulkSnapshot([], lastBulkCoverage, false);
@@ -345,7 +386,11 @@
           ) {
             return;
           }
-          authoritativeRefetchPending = false;
+          if (deferredContinuityRefetch) {
+            requestContinuityRefetch({ allowCooldown: false });
+          } else {
+            authoritativeRefetchPending = false;
+          }
         }
         fetchedOnce = true;
         retryAttempts = 0;
@@ -355,6 +400,11 @@
         if (disposed || serial !== fetchSerial) {
           return;
         }
+        // A failed fetch never delivered a partial snapshot, so clear any cooldown and
+        // let a reconnect recover immediately rather than waiting out the cooldown window.
+        lastPartialContinuityAt = null;
+        clearPartialCooldown();
+        deferredContinuityRefetch = false;
         // The stream keeps buffering deltas while we retry, so a
         // transient failure delays completeness without losing data.
         // Do not retry in the background while the tab is hidden; resume on visible/online.
@@ -406,8 +456,56 @@
       }
     }
 
-    /** Require the next accepted bulk payload to establish membership. */
-    function requestContinuityRefetch() {
+    /** Require the next accepted bulk payload to establish membership.
+     * @param {{allowCooldown?: boolean}} [opts]
+     */
+    function requestContinuityRefetch(opts) {
+      const allowCooldown = opts?.allowCooldown === true;
+      const currentNow = now();
+      // Treat backward clock skew as expired so cooldown always fails open.
+      const elapsedMs =
+        lastPartialContinuityAt === null || currentNow < lastPartialContinuityAt
+          ? Infinity
+          : currentNow - lastPartialContinuityAt;
+      const remainingCooldownMs =
+        allowCooldown &&
+        partialRefetchCooldownMs > 0 &&
+        lastBulkCoverage === "partial" &&
+        lastPartialContinuityAt !== null
+          ? partialRefetchCooldownMs - elapsedMs
+          : 0;
+      if (remainingCooldownMs > 0) {
+        // Rotate the journal at the continuity boundary so pre-gap deltas cannot
+        // replay over a later retry or authoritative completion snapshot.
+        pendingChanges = [];
+        deferredContinuityRefetch = true;
+        authoritativeRefetchPending = true;
+        terminalRefetchRequested = false;
+        catalog.markIncomplete();
+        if (partialCooldownHandle === null && !partialCooldownPaused) {
+          if (!isVisible()) {
+            partialCooldownPaused = true;
+          } else {
+            partialCooldownHandle = scheduleRetry(() => {
+              partialCooldownHandle = null;
+              if (disposed || !deferredContinuityRefetch) {
+                return;
+              }
+              if (!isVisible()) {
+                partialCooldownPaused = true;
+                return;
+              }
+              requestContinuityRefetch({ allowCooldown: false });
+            }, remainingCooldownMs);
+          }
+        }
+        return;
+      }
+      deferredContinuityRefetch = false;
+      clearPartialCooldown();
+      if (lastBulkCoverage === "partial") {
+        lastPartialContinuityAt = currentNow;
+      }
       // A continuity boundary makes every delta buffered before it ambiguous:
       // the disconnected stream may have omitted a later inverse operation.
       // Rotate the buffer before invalidating the fetch so only events from
@@ -440,7 +538,7 @@
       }
       suppressNextSentinelRefetch = true;
       if (started) {
-        requestContinuityRefetch();
+        requestContinuityRefetch({ allowCooldown: true });
         return;
       }
       started = true;
@@ -518,19 +616,22 @@
         suppressNextSentinelRefetch = false;
         return;
       }
-      requestContinuityRefetch();
+      requestContinuityRefetch({ allowCooldown: true });
     }
 
-    /** Root swap: the catalog was cleared by the caller; rebuild it. */
+    /** Root swap or resync: the catalog was cleared by the caller; rebuild it. */
     function onResync() {
       if (disposed) {
         return;
       }
+      // Drop the prior ETag because the caller cleared the catalog and must receive
+      // a 200 body rather than a 304 against an empty local store.
+      appliedEtag = null;
       pendingChanges = [];
       fetchedOnce = false;
       lastBulkWasAuthoritative = false;
       lastBulkCoverage = "partial";
-      requestContinuityRefetch();
+      requestContinuityRefetch({ allowCooldown: false });
     }
 
     /**
@@ -546,6 +647,9 @@
       if (disposed) {
         return;
       }
+      clearPartialCooldown();
+      lastPartialContinuityAt = null;
+      deferredContinuityRefetch = false;
       if (authoritativeRefetchPending) {
         // Completion can arrive from both the SSE capability event and the
         // independent progress poll. One authoritative refetch repairs the
@@ -565,7 +669,14 @@
     }
 
     function resumeRetryIfNeeded() {
-      if (disposed || !started || fetching || !isVisible()) {
+      if (disposed || !started || !isVisible()) {
+        return;
+      }
+      if (partialCooldownPaused && deferredContinuityRefetch) {
+        partialCooldownPaused = false;
+        requestContinuityRefetch({ allowCooldown: true });
+      }
+      if (fetching) {
         return;
       }
       if (retryPaused || retryHandle !== null) {
@@ -585,6 +696,10 @@
           clearRetry();
           retryPaused = true;
         }
+        if (partialCooldownHandle !== null) {
+          clearPartialCooldown();
+          partialCooldownPaused = true;
+        }
         return;
       }
       resumeRetryIfNeeded();
@@ -601,7 +716,9 @@
     function dispose() {
       disposed = true;
       retryPaused = false;
+      deferredContinuityRefetch = false;
       clearRetry();
+      clearPartialCooldown();
       if (doc && typeof doc.removeEventListener === "function") {
         doc.removeEventListener("visibilitychange", handleVisibilityChange);
       }
@@ -669,6 +786,7 @@
 
   window.MetabrowserCatalogFeed = Object.freeze({
     BULK_APPLY_SLICE_ITEMS,
+    PARTIAL_REFETCH_COOLDOWN_MS,
     create,
     createTaskYielder,
   });

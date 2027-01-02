@@ -97,6 +97,7 @@ from metabrowser.connectivity import (
     connectivity_coordinator,
     current_connectivity,
     host_port_from_url,
+    is_connectivity_recorded,
     is_manual_offline,
     jittered_backoff,
     with_explicit_refresh_retry,
@@ -2083,11 +2084,7 @@ class StoreSession:
             self.last_probe_at = _utc_timestamp()
             coord = self._coord()
             host = self._origin_host()
-            if (
-                coord is not None
-                and host is not None
-                and not getattr(exc, "connectivity_recorded", False)
-            ):
+            if coord is not None and host is not None and not is_connectivity_recorded(exc):
                 coord.record_failure(host, effective_cause)
             return "failed"
         self._probe_failed = None
