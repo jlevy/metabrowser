@@ -2722,3 +2722,326 @@ def test_offer_scanner_edge_cases_utf8_pointer_boundary_and_pinned_alignment(
 
     with cache_use_scope():
         asyncio.run(_check_pinned())
+
+
+def test_case_insensitive_denied_pointer_dirs_rejected(tmp_path: Path) -> None:
+    """C1: `pointer_enters_denied_dir` normalizes case so `.GIT` / `NODE_MODULES` cannot bypass."""
+    from starlette.testclient import TestClient
+
+    from metabrowser.builtin_plugins.softschema import offer
+
+    for denied_parts in (
+        ("..", ".GIT", "evil.schema.json"),
+        ("..", ".Git", "evil.schema.json"),
+        ("..", "NODE_MODULES", "pkg", "x.schema.json"),
+        ("..", "Node_Modules", "pkg", "x.schema.json"),
+        (".VENV", "x.schema.json"),
+        (".CACHE", "x.schema.json"),
+        ("__PYCACHE__", "x.schema.json"),
+    ):
+        assert offer.pointer_enters_denied_dir(denied_parts) is True
+    assert offer.is_valid_external_markdown_path("NODE_MODULES/secret.md") is False
+    assert offer.is_valid_external_markdown_path("Node_Modules/nested/secret.md") is False
+
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "evil.schema.json").write_text(
+        json.dumps(
+            {"x-softschema": {"contract": "ex:Evil/v1"}, "type": "object", "properties": {}}
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "node_modules" / "pkg").mkdir(parents=True)
+    (tmp_path / "node_modules" / "pkg" / "pkg.schema.json").write_text(
+        json.dumps({"x-softschema": {"contract": "ex:Pkg/v1"}, "type": "object", "properties": {}}),
+        encoding="utf-8",
+    )
+    (tmp_path / "sub").mkdir()
+    rec_git_upper = tmp_path / "sub" / "evil_upper.json"
+    rec_git_upper.write_text(
+        json.dumps(
+            {
+                "softschema": {"contract": "ex:Evil/v1", "schema": "../.GIT/evil.schema.json"},
+                "id": "e1",
+            }
+        ),
+        encoding="utf-8",
+    )
+    rec_nm_upper = tmp_path / "sub" / "nm_upper.json"
+    rec_nm_upper.write_text(
+        json.dumps(
+            {
+                "softschema": {
+                    "contract": "ex:Pkg/v1",
+                    "schema": "../NODE_MODULES/pkg/pkg.schema.json",
+                },
+                "id": "p1",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert offer._schema_pointer(rec_git_upper, tmp_path) is None
+    assert offer._schema_pointer(rec_nm_upper, tmp_path) is None
+    assert offer.collection_root(tmp_path / "sub", tmp_path) == (tmp_path / "sub").resolve()
+
+    server._set_root_dir(tmp_path)
+    with TestClient(server.app) as client:
+        for rel in ("sub/evil_upper.json", "sub/nm_upper.json"):
+            desc = client.get("/api/plugin/softschema/describe", params={"path": rel})
+            assert desc.status_code == 200, desc.text
+            assert desc.json()["state"] == "unbound"
+            assert desc.json()["schema_path"] is None
+
+
+def test_describe_offloads_prefilter_rejects_escaped_plain_yaml_and_caps_pure_yaml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C2: `/describe` offloads pre-filter off event loop, rejects non-SoftSchema escaped YAML, and caps pure-Python YAML."""
+    import threading
+
+    import softschema.collection as ss_collection
+
+    from metabrowser.builtin_plugins.softschema import routes
+
+    assert routes._PURE_YAML_RECORD_MAX_BYTES == 64 * 1024
+
+    server._set_root_dir(tmp_path)
+    contracts = tmp_path / "contracts"
+    contracts.mkdir()
+    _schema(contracts, "Item", {"note": {"type": "string"}})
+    docs = tmp_path / "docs"
+    docs.mkdir()
+
+    # 1. Plain non-SoftSchema YAML with escape sequence in value (`note: "\u2014"`):
+    #    must be rejected BEFORE `scan_collection_reader` / pure-Python `ruamel.yaml`!
+    plain_escaped_48k = docs / "plain_escaped_48k.yaml"
+    plain_escaped_48k.write_text(
+        '{note: "\\u2014"' + "".join(f",k{i}:1" for i in range(6000)) + "}\n",
+        encoding="utf-8",
+    )
+    assert plain_escaped_48k.stat().st_size < routes._PURE_YAML_RECORD_MAX_BYTES
+
+    plain_escaped_128k = docs / "plain_escaped_128k.yaml"
+    plain_escaped_128k.write_text(
+        '{note: "\\u2014"' + "".join(f",k{i}:1" for i in range(18000)) + "}\n",
+        encoding="utf-8",
+    )
+    assert plain_escaped_128k.stat().st_size > 128 * 1024
+
+    plain_escaped_md = docs / "plain_escaped.md"
+    plain_escaped_md.write_text(
+        "Just prose with a unicode escape \\u2014 inside.\n", encoding="utf-8"
+    )
+
+    # 2. Valid SoftSchema YAML records with escaped top-level keys (`\u0073`, line continuation)
+    #    and a small repairable record MUST still succeed on `/describe`.
+    escaped_key_yaml = docs / "escaped_key.yaml"
+    escaped_key_yaml.write_text(
+        '"\\u0073oftschema":\n'
+        "  contract: test.collection:Item/v1\n"
+        "  schema: ../contracts/Item.schema.json\n"
+        "  envelope: data\n"
+        "data:\n"
+        "  id: Item:esc\n"
+        '  note: "ok"\n',
+        encoding="utf-8",
+    )
+    cont_key_yaml = docs / "cont_key.yaml"
+    cont_key_yaml.write_text(
+        '? "soft\\\n  schema"\n:\n'
+        "  contract: test.collection:Item/v1\n"
+        "  schema: ../contracts/Item.schema.json\n"
+        "  envelope: data\n"
+        "data:\n"
+        "  id: Item:cont\n"
+        '  note: "ok"\n',
+        encoding="utf-8",
+    )
+    repairable_small_yaml = docs / "repairable_small.yaml"
+    repairable_small_yaml.write_text(
+        "softschema:\n"
+        "  contract: test.collection:Item/v1\n"
+        "  schema: ../contracts/Item.schema.json\n"
+        "  envelope: data\n"
+        "data:\n"
+        "  id: Item:rep\n"
+        "  note: Note: actually Q1\n",
+        encoding="utf-8",
+    )
+
+    # 3. Hostile >64 KiB pure-Python YAML shapes: dense flow-mapping, repairable block+flow-list,
+    #    oversized Markdown frontmatter, and `.json` payloads that would fall back to `ruamel.yaml`.
+    dense_flow_70k = docs / "dense_flow_70k.yaml"
+    dense_flow_70k.write_text(
+        "{softschema: {contract: test.collection:Item/v1}"
+        + "".join(f",k{i}:1" for i in range(10_500))
+        + "}\n",
+        encoding="utf-8",
+    )
+    assert dense_flow_70k.stat().st_size > routes._PURE_YAML_RECORD_MAX_BYTES
+
+    repairable_70k = docs / "repairable_70k.yaml"
+    repairable_70k.write_text(
+        "softschema:\n  contract: test.collection:Item/v1\n"
+        + "".join(f"k{i}: [1,2,3,4,5,6,7,8,9,0]\n" for i in range(2600))
+        + "summary: Note: actually Q1\n",
+        encoding="utf-8",
+    )
+    assert repairable_70k.stat().st_size > routes._PURE_YAML_RECORD_MAX_BYTES
+
+    big_fm_md = docs / "big_frontmatter.md"
+    big_fm_md.write_text(
+        "---\nsoftschema:\n  contract: test.collection:Item/v1\n"
+        + "".join(f"k{i}: [1,2,3,4,5,6,7,8,9,0]\n" for i in range(2600))
+        + "---\nShort body\n",
+        encoding="utf-8",
+    )
+    assert big_fm_md.stat().st_size > routes._PURE_YAML_RECORD_MAX_BYTES
+
+    # 4. Legitimate 700 KiB Markdown record with small frontmatter + large Markdown prose body
+    #    MUST still succeed even in pure-Python mode!
+    big_body_md = docs / "big_body.md"
+    big_body_md.write_text(
+        "---\n"
+        "softschema:\n"
+        "  contract: test.collection:Item/v1\n"
+        "  schema: ../contracts/Item.schema.json\n"
+        "  envelope: data\n"
+        "data:\n"
+        "  id: Item:bigmd\n"
+        "  note: ok\n"
+        "---\n\n" + ("Prose paragraph line.\n" * 32_000),
+        encoding="utf-8",
+    )
+    assert 512 * 1024 < big_body_md.stat().st_size < routes._RECORD_READ_MAX_BYTES
+
+    # 5. Hostile >64 KiB `.json` payloads that bypass `_parse_json_subset` (`-0`, fake YAML)
+    #    must be rejected in pure-Python mode before `scan_collection_reader` runs.
+    negzero_json = docs / "negzero_70k.json"
+    negzero_json.write_text(
+        '{"softschema":{"contract":"test.collection:Item/v1"},"z":-0'
+        + "".join(f',"k{i}":1' for i in range(9000))
+        + "}\n",
+        encoding="utf-8",
+    )
+    assert negzero_json.stat().st_size > routes._PURE_YAML_RECORD_MAX_BYTES
+
+    fake_json_yaml = docs / "fake_yaml_70k.json"
+    fake_json_yaml.write_text(repairable_70k.read_text(encoding="utf-8"), encoding="utf-8")
+
+    # 6. Legitimate 70 KiB prose YAML record (rejected in pure mode, accepted in c-first mode).
+    prose_70k = docs / "prose_70k.yaml"
+    prose_70k.write_text(
+        "softschema:\n"
+        "  contract: test.collection:Item/v1\n"
+        "  schema: ../contracts/Item.schema.json\n"
+        "  envelope: data\n"
+        "data:\n"
+        "  id: Item:prose\n"
+        "  note: |\n" + ("    " + "A" * 70 + "\n") * 1000,
+        encoding="utf-8",
+    )
+    assert prose_70k.stat().st_size > routes._PURE_YAML_RECORD_MAX_BYTES
+
+    scan_calls: list[str] = []
+    orig_scan = ss_collection.scan_collection_reader
+
+    def spy_scan(reader: Any, **kwargs: Any) -> Any:
+        scan_calls.append(getattr(reader, "identity", ""))
+        return orig_scan(reader, **kwargs)
+
+    monkeypatch.setattr(ss_collection, "scan_collection_reader", spy_scan)
+
+    # Track event-loop thread ID vs `_can_describe_record` execution thread ID.
+    loop_threads: list[int] = []
+    prefilter_threads: list[int] = []
+    orig_prefilter = routes._can_describe_record
+
+    def spy_prefilter(ext: str, raw: bytes) -> bool:
+        prefilter_threads.append(threading.get_ident())
+        return orig_prefilter(ext, raw)
+
+    monkeypatch.setattr(routes, "_can_describe_record", spy_prefilter)
+
+    plugins = [p for p in server._LOADED_PLUGINS if p.name in ("table", "softschema")]
+    inner_app = Starlette(routes=build_plugin_routes(plugins))
+
+    async def recording_asgi(scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            loop_threads.append(threading.get_ident())
+        await inner_app(scope, receive, send)
+
+    with TestClient(recording_asgi) as client:
+        # Force pure mode explicitly for deterministic assertions regardless of host clib.
+        monkeypatch.setattr(routes, "_is_pure_yaml_mode", lambda: True)
+
+        # Rejected WITHOUT invoking `scan_collection_reader`:
+        for rel in (
+            "docs/plain_escaped_48k.yaml",
+            "docs/plain_escaped_128k.yaml",
+            "docs/plain_escaped.md",
+            "docs/dense_flow_70k.yaml",
+            "docs/repairable_70k.yaml",
+            "docs/big_frontmatter.md",
+            "docs/negzero_70k.json",
+            "docs/fake_yaml_70k.json",
+            "docs/prose_70k.yaml",
+        ):
+            scan_calls.clear()
+            res = client.get("/api/plugin/softschema/describe", params={"path": rel})
+            assert res.status_code == 404, f"{rel} should 404, got {res.status_code}: {res.text}"
+            assert scan_calls == [], f"{rel} must not invoke scan_collection_reader"
+
+        # Event-loop offload verified: every `_can_describe_record` ran off the ASGI loop thread!
+        assert prefilter_threads and loop_threads
+        assert set(prefilter_threads).isdisjoint(set(loop_threads))
+
+        # Escaped SoftSchema keys, repairable small YAML, and 700 KiB frontmatter `.md` succeed:
+        for rel, expected_state in (
+            ("docs/escaped_key.yaml", "valid"),
+            ("docs/cont_key.yaml", "valid"),
+            ("docs/repairable_small.yaml", "repaired"),
+            ("docs/big_body.md", "valid"),
+        ):
+            res = client.get("/api/plugin/softschema/describe", params={"path": rel})
+            assert res.status_code == 200, f"{rel} failed: {res.text}"
+            assert res.json()["state"] == expected_state
+
+        # In `c-first` mode: plain 128 KiB escaped YAML STILL rejected without `scan_collection_reader`,
+        # while legitimate 70 KiB prose YAML is accepted.
+        monkeypatch.setattr(routes, "_is_pure_yaml_mode", lambda: False)
+        scan_calls.clear()
+        res_plain_c = client.get(
+            "/api/plugin/softschema/describe", params={"path": "docs/plain_escaped_128k.yaml"}
+        )
+        assert res_plain_c.status_code == 404
+        assert scan_calls == []
+
+        res_prose_c = client.get(
+            "/api/plugin/softschema/describe", params={"path": "docs/prose_70k.yaml"}
+        )
+        assert res_prose_c.status_code == 200, res_prose_c.text
+        assert res_prose_c.json()["state"] == "valid"
+
+
+def test_offer_read_rejects_non_regular_descriptors(tmp_path: Path) -> None:
+    """C3: `offer._read` enforces `S_ISREG` and returns `None` for FIFOs and directories."""
+    import os
+
+    from metabrowser.builtin_plugins.softschema import offer
+
+    sub = tmp_path / "subdir"
+    sub.mkdir()
+    assert offer._read(sub, offer.SNIFF_BYTES) is None
+
+    fifo = tmp_path / "pipe.json"
+    os.mkfifo(fifo)
+    payload = b'{"softschema":{"contract":"ex:A/v1","schema":"../_schemas/A.schema.json"}}'
+    keeper_fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+    try:
+        os.write(keeper_fd, payload)
+        assert offer._read(fifo, offer.SNIFF_BYTES) is None
+        assert offer._sniff(fifo) is False
+        assert offer._schema_pointer(fifo, tmp_path) is None
+    finally:
+        os.close(keeper_fd)

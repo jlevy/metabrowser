@@ -43,7 +43,7 @@ from .indexer import _stamp_text, peek_index
 from .offer import (
     collection_scope,
     is_schema_filename,
-    may_be_record_bytes,
+    may_describe_record_bytes,
     offers_schema_file,
     pointer_enters_denied_dir,
     relative_schema_pointer,
@@ -58,13 +58,65 @@ if TYPE_CHECKING:
 _SCHEMA_READ_MAX_BYTES: Final = 512 * 1024
 # Bounded single-record read cap for `/api/plugin/softschema/describe`, matching
 # `indexer._DEFAULT_MAX_FILE_BYTES` (1 MiB) and `source._EXTERNAL_BODY_READ_MAX_BYTES`.
-# Gives 2x headroom over 512 KiB while bounding pure-Python `ruamel.yaml` parses when
-# `ruamel.yaml.clib` is absent (measured 2027-01-02 on macOS arm64, Python 3.14,
-# softschema==0.11.0: 2 MiB dense flow-mapping YAML took 24.5–27.5 s unloaded, crowding
-# the 30 s CLI deadline, whereas 1 MiB halves the ceiling and keeps prose YAML ~2.6 s,
-# JSON <200 ms, and Markdown <15 ms).
+# Applies in full to strict JSON records (measured 0.42 s at 1 MiB via `softschema`'s
+# C-backed JSON fast path), frontmatter Markdown records (whose prose body is not
+# YAML-parsed), and all YAML records when `softschema` runs C-accelerated `ruamel.yaml.clib`.
 _RECORD_READ_MAX_BYTES: Final = 1024 * 1024
+# Cap on YAML text fed to pure-Python `ruamel.yaml` on `/api/plugin/softschema/describe`
+# when `softschema.yaml_parser_mode() == "pure"` (`ruamel.yaml.clib` absent).
+# `softschema._portable._parse_with` runs two full pure-Python `ruamel.yaml` passes
+# (event preflight + load) and `repair_yaml_text` runs up to 3 parses on repairable files.
+# Measured 2027-01-02 on macOS arm64, Python 3.14.7, softschema==0.11.0 (pure mode):
+#   - dense flat flow-mapping YAML (`{softschema:{...},k0:1,...}`):
+#     64 KiB = 1.16–1.94 s, 128 KiB = 3.45 s, 256 KiB = 5.59–11.31 s, 1 MiB = 33.7–34.4 s
+#   - block-mapping + inline flow-list YAML (`k{i}: [1,2,3,4,5,6,7,8,9,0]`):
+#     64 KiB valid = 7.97–10.91 s, 64 KiB repairable = 14.33–20.89 s;
+#     96 KiB repairable = 17.67 s; 128 KiB repairable = 48.79 s (> 30 s CLI deadline)
+#   - prose YAML (64 KiB): 0.16 s; strict JSON (1 MiB): 0.42 s;
+#     JSON `-0` fallback to pure `ruamel.yaml` (64 KiB): 3.87 s
+# Capping pure-Python YAML payloads at 64 KiB keeps even worst-case 3x-parse repairable
+# adversarial YAML inside the 30 s CLI deadline while retaining 1 MiB for strict JSON
+# records and 1 MiB Markdown records with <= 64 KiB YAML frontmatter.
+_PURE_YAML_RECORD_MAX_BYTES: Final = 64 * 1024
 _SCHEMA_JSON_MAX_NODES: Final = 65_536
+
+
+def _is_pure_yaml_mode() -> bool:
+    """True when ``softschema`` parses YAML with pure-Python ``ruamel.yaml``."""
+    from softschema import yaml_parser_mode
+
+    return yaml_parser_mode() == "pure"
+
+
+def _json_stays_on_fast_path(raw: bytes) -> bool:
+    """True when *raw* parses through ``softschema``'s C-backed JSON fast path."""
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return False
+    from softschema import _portable
+
+    if text and not text.endswith("\n"):
+        text += "\n"
+    try:
+        _portable.check_portable_text(text)
+    except _portable.PortableInputError:
+        return False
+    parsed = _portable._parse_json_subset(text)
+    return parsed is not _portable._NOT_JSON and isinstance(parsed, dict) and "softschema" in parsed
+
+
+def _can_describe_record(ext: str, raw: bytes) -> bool:
+    """Threadpool pre-filter for single-record ``/api/plugin/softschema/describe``."""
+    lower = ext.lower()
+    if lower not in (".md", ".json", ".yaml", ".yml"):
+        return False
+    pure_yaml_max = _PURE_YAML_RECORD_MAX_BYTES if _is_pure_yaml_mode() else None
+    if not may_describe_record_bytes(lower, raw, pure_yaml_max_bytes=pure_yaml_max):
+        return False
+    if pure_yaml_max is not None and lower == ".json" and len(raw) > pure_yaml_max:
+        return _json_stays_on_fast_path(raw)
+    return True
 
 
 def _answer(path: str, source: CollectionSource) -> dict[str, Any]:
@@ -567,7 +619,11 @@ async def describe_handler(request: Request) -> JSONResponse:
             if described is not None:
                 return JSONResponse(described)
 
-        if may_be_record_bytes(ext, window.data):
+        can_describe = await session.lease.read(
+            run_in_threadpool(_can_describe_record, ext, window.data)
+        )
+        session.lease.require_held()
+        if can_describe:
             if fs_root is not None:
                 local_file = _resolve_under_root(path, fs_root)
                 described = await session.lease.read(

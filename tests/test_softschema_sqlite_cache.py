@@ -3139,9 +3139,9 @@ def test_discover_explicit_schemas_reuses_prefetched_large_file_without_double_c
         read_verified_paths.append(path.name)
         return orig_read_verified(path, status, limit)
 
-    def spy_prefix(path: Path, limit: int) -> bytes:
+    def spy_prefix(path: Path, status: os.stat_result, limit: int) -> bytes:
         read_prefix_paths.append(path.name)
-        return orig_read_prefix(path, limit)
+        return orig_read_prefix(path, status, limit)
 
     monkeypatch.setattr(indexer, "_read_verified", spy_verified)
     monkeypatch.setattr(indexer, "_read_prefix", spy_prefix)
@@ -3163,3 +3163,122 @@ def test_discover_explicit_schemas_reuses_prefetched_large_file_without_double_c
     assert read_prefix_paths == []
     assert reader._prefetched_bytes == expected_size
     assert reader._prefetched_bytes == sum(len(raw) for _, raw in reader._prefetched.values())
+
+
+def test_read_prefix_enforces_regular_file_and_stat_fingerprint(tmp_path: Path) -> None:
+    """C3: `indexer._read_prefix` rejects non-regular descriptors and stale stat fingerprints."""
+    regular = tmp_path / "item.json"
+    regular.write_bytes(b'{"softschema":{"contract":"ex:A/v1"}}')
+    st_initial = regular.stat()
+    assert indexer._read_prefix(regular, st_initial, 16) == b'{"softschema":{"'
+
+    # Replacing the file changes its inode/size fingerprint; `_read_prefix` must fail closed.
+    replacement = tmp_path / "item.json.new"
+    replacement.write_bytes(b'{"softschema":{"contract":"ex:B/v1"},"extra":12345}')
+    replacement.replace(regular)
+    with pytest.raises(OSError, match="file changed during scan"):
+        indexer._read_prefix(regular, st_initial, 64)
+
+    # Non-regular descriptors (FIFO with active writer, or directory) must be rejected.
+    fifo = tmp_path / "pipe.json"
+    os.mkfifo(fifo)
+    fifo_status = fifo.stat()
+    keeper_fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+    try:
+        os.write(keeper_fd, b'{"softschema":{"contract":"ex:A/v1"}}')
+        with pytest.raises(OSError, match="file changed during scan"):
+            indexer._read_prefix(fifo, fifo_status, 64)
+    finally:
+        os.close(keeper_fd)
+
+    subdir = tmp_path / "dir_target"
+    subdir.mkdir()
+    with pytest.raises(OSError, match="file changed during scan"):
+        indexer._read_prefix(subdir, subdir.stat(), 64)
+
+
+@pytest.mark.parametrize(
+    "tamper_kind",
+    [
+        "uppercase_external_md",
+        "complete_2",
+        "complete_neg1",
+        "size_negative",
+        "schema_denied_dotgit",
+        "schema_denied_upper_dotgit",
+        "schema_denied_upper_node_modules",
+        "schema_non_schema_name",
+        "schema_bare_dot_suffix",
+    ],
+)
+def test_load_rejects_case_bypass_and_tampered_meta_size_schema_paths(
+    tmp_path: Path, tamper_kind: str
+) -> None:
+    """C1 & C4: `_load()` rejects uppercase denied external `.md`, bogus `meta.complete`, negative `files.size`, and bad `schemas.path`."""
+    from metabrowser.builtin_plugins.softschema import source as ss_source
+
+    if tamper_kind == "uppercase_external_md":
+        col = tmp_path / "col"
+        (col / "node_modules").mkdir(parents=True)
+        (col / "node_modules" / "secret.md").write_text(
+            "---\na: 1\n---\nSECRET\n", encoding="utf-8"
+        )
+        assert (
+            ss_source._read_external_markdown_body(col, col, "NODE_MODULES/secret.md", 65536)
+            is None
+        )
+
+    _, db_path = _private_db(tmp_path, f"tamper-{tamper_kind}.sqlite")
+    scan = _make_synthetic_scan(1, payload_chars=32)
+    with cache_use_scope():
+        indexer.CollectionIndex._save(db_path, scan, "gen-ok")
+        assert indexer.CollectionIndex._load(db_path) is not None
+
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
+        if tamper_kind == "uppercase_external_md":
+            conn.execute(
+                "UPDATE records SET path = 'NODE_MODULES/secret.md', body_external = 1 "
+                "WHERE path = 'items/r00000.json'"
+            )
+            conn.execute(
+                "UPDATE files SET path = 'NODE_MODULES/secret.md' WHERE path = 'items/r00000.json'"
+            )
+        elif tamper_kind == "complete_2":
+            conn.execute("UPDATE meta SET complete = 2")
+        elif tamper_kind == "complete_neg1":
+            conn.execute("UPDATE meta SET complete = -1")
+        elif tamper_kind == "size_negative":
+            conn.execute("UPDATE files SET size = -999 WHERE path = 'items/r00000.json'")
+        else:
+            bad_schema = {
+                "schema_denied_dotgit": ".git/evil.schema.json",
+                "schema_denied_upper_dotgit": ".GIT/evil.schema.json",
+                "schema_denied_upper_node_modules": "NODE_MODULES/pkg/evil.schema.json",
+                "schema_non_schema_name": "schemas/not_a_schema.json",
+                "schema_bare_dot_suffix": "schemas/.schema.json",
+            }[tamper_kind]
+            assert (
+                conn.execute(
+                    "UPDATE schemas SET path = ? WHERE path = '_schemas/Item.schema.json'",
+                    (bad_schema,),
+                ).rowcount
+                == 1
+            )
+            assert (
+                conn.execute(
+                    "UPDATE files SET path = ? WHERE path = '_schemas/Item.schema.json'",
+                    (bad_schema,),
+                ).rowcount
+                == 1
+            )
+            assert (
+                conn.execute(
+                    "UPDATE records SET schema_path = ? WHERE schema_path = '_schemas/Item.schema.json'",
+                    (bad_schema,),
+                ).rowcount
+                == 1
+            )
+        conn.commit()
+
+    with cache_use_scope():
+        assert indexer.CollectionIndex._load(db_path) is None

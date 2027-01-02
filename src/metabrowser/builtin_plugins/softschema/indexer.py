@@ -527,10 +527,23 @@ def _read_verified(path: Path, status: os.stat_result, limit: int) -> bytes:
     return data
 
 
-def _read_prefix(path: Path, limit: int) -> bytes:
+def _read_prefix(path: Path, status: os.stat_result, limit: int) -> bytes:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    with os.fdopen(os.open(path, flags), "rb") as stream:
-        return stream.read(limit)
+    fd = os.open(path, flags)
+    try:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or _stat_fingerprint(status) != _stat_fingerprint(
+            before
+        ):
+            raise OSError("file changed during scan")
+    except BaseException:
+        os.close(fd)
+        raise
+    with os.fdopen(fd, "rb") as stream:
+        data = stream.read(limit)
+        if _stat_fingerprint(before) != _stat_fingerprint(os.fstat(stream.fileno())):
+            raise OSError("file changed during scan")
+    return data
 
 
 def _has_candidate_dot_dir(directory: Path) -> bool:
@@ -1210,7 +1223,7 @@ class _LocalReader:
                             prefix = _read_verified(path, status, SNIFF_BYTES)
                             self._store_prefetch(rel, _stat_fingerprint(status), prefix)
                         else:
-                            prefix = _read_prefix(path, SNIFF_BYTES)
+                            prefix = _read_prefix(path, status, SNIFF_BYTES)
                         discovery_bytes += len(prefix)
                     except OSError:
                         continue
@@ -1238,7 +1251,7 @@ class _LocalReader:
                             raw = _read_verified(path, status, POINTER_BYTES)
                             self._store_prefetch(rel, _stat_fingerprint(status), raw)
                         else:
-                            raw = _read_prefix(path, POINTER_BYTES + 1)
+                            raw = _read_prefix(path, status, POINTER_BYTES + 1)
                         discovery_bytes += len(raw)
                 except OSError:
                     continue
@@ -2216,6 +2229,7 @@ class CollectionIndex:
             not isinstance(generation, str)
             or not generation
             or type(complete_int) is not int
+            or complete_int not in (0, 1)
             or not isinstance(reader_identity, str)
             or not reader_identity
             or not isinstance(ignore_id, str)
@@ -2240,6 +2254,8 @@ class CollectionIndex:
                 if (
                     not isinstance(s_path, str)
                     or not is_valid_relative_posix_path(s_path)
+                    or not is_schema_filename(s_path.rsplit("/", 1)[-1])
+                    or pointer_enters_denied_dir(s_path.split("/"))
                     or not isinstance(digest, str)
                     or (contract is not None and not isinstance(contract, str))
                     or not isinstance(document_json, str)
@@ -2295,6 +2311,8 @@ class CollectionIndex:
                         and (
                             not isinstance(schema_path, str)
                             or not is_valid_relative_posix_path(schema_path)
+                            or not is_schema_filename(schema_path.rsplit("/", 1)[-1])
+                            or pointer_enters_denied_dir(schema_path.split("/"))
                         )
                     )
                     or not isinstance(errors_json, str)
@@ -2417,6 +2435,7 @@ class CollectionIndex:
                     or not is_valid_relative_posix_path(f_path)
                     or not isinstance(stamp, str)
                     or type(size) is not int
+                    or size < 0
                     or not isinstance(kind, str)
                     or kind not in _VALID_FILE_KINDS
                 ):

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import threading
 import time
 from collections import OrderedDict
@@ -45,6 +46,8 @@ POINTER_SAMPLE_LIMIT: Final = 6
 POINTER_BYTES: Final = 64 * 1024
 _POINTER_YAML_MAX_EVENTS: Final = 4096
 _POINTER_YAML_MAX_DEPTH: Final = 64
+_YAML_DESCRIBE_MAX_EVENTS: Final = 65_536
+_YAML_DESCRIBE_MAX_DEPTH: Final = 64
 
 _DATA_SUFFIXES: Final = (".md", ".json", ".yaml", ".yml")
 _SCHEMA_SUFFIXES: Final = (".schema.yaml", ".schema.yml", ".schema.json")
@@ -119,7 +122,7 @@ def is_data_filename(name: str) -> bool:
 
 def pointer_enters_denied_dir(parts: Sequence[str]) -> bool:
     """True when any path segment enters a denied VCS, tool-cache, or noise directory."""
-    return any(part in DENIED_POINTER_DIRS for part in parts)
+    return any(part.lower() in DENIED_POINTER_DIRS for part in parts)
 
 
 def is_valid_relative_posix_path(path: str) -> bool:
@@ -146,9 +149,16 @@ def _schema_folder(folder: Path) -> bool:
     )
 
 
-def _read(path: Path, limit: int) -> bytes:
+def _read(path: Path, limit: int) -> bytes | None:
     flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            return None
+    except BaseException:
+        os.close(fd)
+        raise
     with os.fdopen(fd, "rb") as stream:
         return stream.read(limit)
 
@@ -157,6 +167,8 @@ def _sniff(path: Path) -> bool:
     try:
         prefix = _read(path, SNIFF_BYTES)
     except OSError:
+        return False
+    if prefix is None:
         return False
     return has_schema_marker(path.suffix, prefix)
 
@@ -780,6 +792,190 @@ def may_be_record_bytes(suffix: str, raw: bytes) -> bool:
     return "softschema" in region or _has_yaml_key_escape_str(region)
 
 
+def _yaml_top_level_softschema_state(text: str) -> bool | None:
+    """Stream *text* via PyYAML ``CSafeLoader`` to test for a depth-1 ``softschema`` key.
+
+    Returns ``True`` on the first depth-1 mapping key decoding to ``"softschema"``
+    (plain, quoted, ``\\u``/``\\x``/``\\U``, explicit ``?``, and line-continuation keys),
+    ``False`` when the document has no such key or uses a construct unconditionally
+    rejected by ``softschema`` (alias, anchor, explicit tag, ``<<`` merge key, non-mapping
+    root, or depth > 64), and ``None`` on ``YAMLError`` or event-cap exhaustion.
+    """
+    stack: list[list[Any]] = []
+    events = 0
+    try:
+        for event in yaml.parse(text, Loader=_YAML_LOADER):
+            events += 1
+            if events > _YAML_DESCRIBE_MAX_EVENTS:
+                return None
+            if isinstance(event, yaml.AliasEvent):
+                return False
+            if getattr(event, "anchor", None) is not None:
+                return False
+            if getattr(event, "tag", None) is not None:
+                return False
+            if isinstance(event, (yaml.StreamStartEvent, yaml.DocumentStartEvent)):
+                continue
+            if isinstance(event, (yaml.DocumentEndEvent, yaml.StreamEndEvent)):
+                break
+
+            if not stack:
+                if not isinstance(event, yaml.MappingStartEvent):
+                    return False
+                stack.append(["map", True])
+                continue
+
+            top = stack[-1]
+            if isinstance(event, (yaml.MappingEndEvent, yaml.SequenceEndEvent)):
+                popped = stack.pop()
+                if not stack:
+                    break
+                parent = stack[-1]
+                if parent[0] == "map":
+                    parent[1] = popped[0] != "key_container"
+                continue
+
+            if top[0] in ("seq", "key_container"):
+                if isinstance(event, yaml.MappingStartEvent):
+                    if len(stack) >= _YAML_DESCRIBE_MAX_DEPTH:
+                        return False
+                    stack.append(["map", True])
+                elif isinstance(event, yaml.SequenceStartEvent):
+                    if len(stack) >= _YAML_DESCRIBE_MAX_DEPTH:
+                        return False
+                    stack.append(["seq"])
+                continue
+
+            if top[1]:
+                if isinstance(event, yaml.ScalarEvent):
+                    if event.value == "<<":
+                        return False
+                    if len(stack) == 1 and event.value == "softschema":
+                        return True
+                    top[1] = False
+                elif isinstance(event, (yaml.MappingStartEvent, yaml.SequenceStartEvent)):
+                    if len(stack) >= _YAML_DESCRIBE_MAX_DEPTH:
+                        return False
+                    stack.append(["key_container"])
+                continue
+
+            if isinstance(event, yaml.MappingStartEvent):
+                if len(stack) >= _YAML_DESCRIBE_MAX_DEPTH:
+                    return False
+                stack.append(["map", True])
+            elif isinstance(event, yaml.SequenceStartEvent):
+                if len(stack) >= _YAML_DESCRIBE_MAX_DEPTH:
+                    return False
+                stack.append(["seq"])
+            elif isinstance(event, yaml.ScalarEvent):
+                top[1] = True
+    except (yaml.YAMLError, RecursionError, ValueError):
+        return None
+    return False
+
+
+def _yaml_region_may_describe_record(
+    region: str,
+    region_bytes: bytes,
+    *,
+    pure_yaml_max_bytes: int | None,
+    allow_repair: bool,
+) -> bool:
+    if pure_yaml_max_bytes is not None and len(region_bytes) > pure_yaml_max_bytes:
+        return False
+    if "softschema" not in region and not _has_yaml_key_escape_str(region):
+        return False
+    state = _yaml_top_level_softschema_state(region)
+    if state is not None:
+        return state
+    if not allow_repair:
+        return "softschema" in region
+    if "softschema" in region:
+        return True
+    return bool(
+        _yaml_top_level_keys(
+            region_bytes,
+            frozenset({b"softschema"}),
+            conservative_escaped_softschema=True,
+        )
+    )
+
+
+def may_describe_record_bytes(
+    suffix: str,
+    raw: bytes,
+    *,
+    pure_yaml_max_bytes: int | None = None,
+) -> bool:
+    """Bounded ``/describe`` pre-filter requiring a top-level ``softschema`` key.
+
+    Unlike :func:`may_be_record_bytes` (which must admit unreadable/malformed files so
+    collection indexing reports ``file_unreadable`` / ``unreadable``), single-record
+    ``/describe`` returns 404 whenever ``record.metadata is None``. This helper rejects
+    invalid UTF-8, non-SoftSchema YAML/Markdown files that merely contain escape
+    sequences in values, and YAML payloads exceeding *pure_yaml_max_bytes* before
+    ``softschema`` or pure-Python ``ruamel.yaml`` is invoked.
+    """
+    ext = suffix.lower()
+    if ext not in _DATA_SUFFIXES:
+        return False
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return False
+
+    if ext == ".json":
+        if b"softschema" not in raw and not _has_yaml_key_escape_bytes(raw):
+            return False
+        stripped = text.lstrip(" \t\r\n")
+        if stripped.startswith(("{", "[")):
+            try:
+                doc = json.loads(
+                    text,
+                    parse_int=_zero_int,
+                    parse_float=_zero_float,
+                    parse_constant=_reject_json_constant,
+                )
+            except (ValueError, RecursionError):
+                pass
+            else:
+                return isinstance(doc, dict) and "softschema" in doc
+        return _yaml_region_may_describe_record(
+            text,
+            raw,
+            pure_yaml_max_bytes=pure_yaml_max_bytes,
+            allow_repair=True,
+        )
+
+    if ext in (".yaml", ".yml"):
+        return _yaml_region_may_describe_record(
+            text,
+            raw,
+            pure_yaml_max_bytes=pure_yaml_max_bytes,
+            allow_repair=True,
+        )
+
+    # ext == ".md": empty or unterminated frontmatter can never yield valid metadata on
+    # `/describe`; otherwise bound only the YAML frontmatter region (keeping large
+    # Markdown prose bodies up to `_RECORD_READ_MAX_BYTES`).
+    fenced, fm = _split_softschema_frontmatter(text)
+    if fenced:
+        if fm is None:
+            return False
+        return _yaml_region_may_describe_record(
+            fm,
+            fm.encode("utf-8"),
+            pure_yaml_max_bytes=pure_yaml_max_bytes,
+            allow_repair=True,
+        )
+    return _yaml_region_may_describe_record(
+        text,
+        raw,
+        pure_yaml_max_bytes=pure_yaml_max_bytes,
+        allow_repair=False,
+    )
+
+
 def offers_record_file(prefix: bytes, ext: str) -> bool:
     """File-view offer predicate for standalone SoftSchema record files (pure <=4 KiB sniff)."""
     lower = ext.lower()
@@ -1327,6 +1523,8 @@ def relative_schema_pointer(name: str, content: bytes) -> str | None:
 def _schema_pointer(path: Path, served_root: Path) -> Path | None:
     try:
         content = _read(path, POINTER_BYTES + 1)
+        if content is None:
+            return None
         ref = relative_schema_pointer(path.name, content)
         if ref is None or pointer_enters_denied_dir(ref.split("/")):
             return None
