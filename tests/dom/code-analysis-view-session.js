@@ -38,6 +38,36 @@ const one = (root, className) => {
 };
 
 class Element extends FakeElement {
+  constructor(tag) {
+    super(tag);
+    this.width = 0;
+    this.height = 0;
+    this.clientWidth = 720;
+    this.clientHeight = 480;
+    this.value = "100";
+  }
+  getBoundingClientRect() {
+    return { left: 0, top: 0, width: this.clientWidth, height: this.clientHeight };
+  }
+  querySelector(selector) {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+  querySelectorAll(selector) {
+    const out = [];
+    const cls = selector.startsWith(".") ? selector.slice(1) : null;
+    const visit = (node) => {
+      for (const child of node.childNodes ?? []) {
+        if (child instanceof FakeElement) {
+          if (cls && child.classes.has(cls)) {
+            out.push(child);
+          }
+          visit(child);
+        }
+      }
+    };
+    visit(this);
+    return out;
+  }
   removeEventListener(type, listener) {
     if (this.listeners.get(type) === listener) {
       this.listeners.delete(type);
@@ -103,11 +133,18 @@ function makeHarness(
     reportReply = (params) => recording[`report_${params.ignored}`],
     graphReply = (params) => recording[`graph_${params.ignored ?? "exclude"}`],
     historyReply = () => recording.history,
+    useStream = false,
+    useTally = false,
+    mountRiverPanel,
+    mountContoursPanel,
   } = {},
 ) {
   const requests = [];
   const openedPaths = [];
+  const openedTargets = [];
   const tooltipEvents = [];
+  let inFlight = 0;
+  let maxConcurrent = 0;
   let listener = null;
   let respondReport = reportReply;
   let respondGraph = graphReply;
@@ -115,9 +152,48 @@ function makeHarness(
   let statusReply = () => recording.status;
   const container = new Element("div");
   globalThis.document.body.append(container);
+
+  function executeRoute(plugin, route, params, options) {
+    assert.equal(plugin, "code-analysis");
+    const entry = {
+      route,
+      params: { ...params },
+      signal: options?.signal,
+      onProgress: options?.onProgress ?? null,
+    };
+    requests.push(entry);
+    inFlight += 1;
+    if (inFlight > maxConcurrent) {
+      maxConcurrent = inFlight;
+    }
+    let settled = false;
+    const finish = () => {
+      if (!settled) {
+        settled = true;
+        inFlight = Math.max(0, inFlight - 1);
+      }
+    };
+    options?.signal?.addEventListener?.("abort", finish, { once: true });
+    let pending;
+    if (route === "status") {
+      pending = Promise.resolve().then(statusReply);
+    } else if (route === "graph") {
+      pending = Promise.resolve().then(() => respondGraph(params, options));
+    } else if (route === "history") {
+      pending = Promise.resolve().then(() => respondHistory(params, options));
+    } else {
+      assert.equal(route, "report");
+      assert.equal(params.include_files, "0", "report never requests a per-file slice");
+      pending = Promise.resolve().then(() => respondReport(params, options));
+    }
+    return pending.finally(finish);
+  }
+
   const sdk = {
     createLoadingProgress: metabrowser.createLoadingProgress,
+    ...(useTally ? { createTallyProgress: metabrowser.createTallyProgress } : {}),
     formatInteger: metabrowser.formatInteger,
+    shortCommit: metabrowser.shortCommit,
     filterControls: {
       ...metabrowser.filterControls,
       bind(root, handlers) {
@@ -144,8 +220,13 @@ function makeHarness(
     },
     fileTypes: metabrowser.fileTypes,
     navigation: {
-      open(target) {
+      open(target, openOptions) {
         openedPaths.push(target.path);
+        openedTargets.push({
+          path: target.path,
+          fragment: target.fragment ?? null,
+          viewId: openOptions?.viewId ?? null,
+        });
         return Promise.resolve();
       },
     },
@@ -165,31 +246,37 @@ function makeHarness(
       };
     },
     fetchPluginData(plugin, route, params, options) {
-      assert.equal(plugin, "code-analysis");
-      requests.push({ route, params: { ...params }, signal: options?.signal });
-      if (route === "status") {
-        return Promise.resolve().then(statusReply);
-      }
-      if (route === "graph") {
-        return Promise.resolve().then(() => respondGraph(params));
-      }
-      if (route === "history") {
-        return Promise.resolve().then(() => respondHistory(params));
-      }
-      assert.equal(route, "report");
-      assert.equal(params.include_files, "0", "report never requests a per-file slice");
-      return Promise.resolve().then(() => respondReport(params));
+      return executeRoute(plugin, route, params, options);
     },
+    ...(useStream
+      ? {
+          fetchPluginDataStream(plugin, route, params, options) {
+            return executeRoute(plugin, route, params, options);
+          },
+        }
+      : {}),
   };
-  const handle = view.mountCodeAnalysisView(container, { path: "" }, sdk, {
-    doc: globalThis.document,
-  });
+  const mountOpts = { doc: globalThis.document };
+  if (mountRiverPanel !== undefined) {
+    mountOpts.mountRiverPanel = mountRiverPanel;
+  }
+  if (mountContoursPanel !== undefined) {
+    mountOpts.mountContoursPanel = mountContoursPanel;
+  }
+  const handle = view.mountCodeAnalysisView(container, { path: "" }, sdk, mountOpts);
   return {
     container,
     handle,
     requests,
     openedPaths,
+    openedTargets,
     tooltipEvents,
+    maxConcurrent() {
+      return maxConcurrent;
+    },
+    inFlight() {
+      return inFlight;
+    },
     respond(next) {
       respondReport = next;
     },
@@ -202,8 +289,8 @@ function makeHarness(
     status(next) {
       statusReply = next;
     },
-    inventory() {
-      listener?.();
+    inventory(changedPaths) {
+      listener?.(changedPaths);
     },
     subscribed() {
       return listener !== null;
@@ -492,15 +579,312 @@ function exerciseModels(model, cycleMod) {
   };
 }
 
+async function exerciseNavigationAndTallies(view, riverMod, contoursMod) {
+  // 1. Concurrency budget (<= 2 open streams before /report settles) + live Tier 1 -> Tier 2 tallies.
+  const pendingReport = Promise.withResolvers();
+  const pendingGraph = Promise.withResolvers();
+  const pendingHistory = Promise.withResolvers();
+  const h = makeHarness(view, {
+    reportReply: () => pendingReport.promise,
+    graphReply: () => pendingGraph.promise,
+    historyReply: () => pendingHistory.promise,
+    useStream: true,
+    useTally: true,
+    mountRiverPanel: riverMod.mountCodeRiverPanel,
+    mountContoursPanel: contoursMod.mountComplexityContoursPanel,
+  });
+
+  // Only /report and /graph launch on tick 0; /history waits until /report settles.
+  assert.deepEqual(
+    h.requests.map((r) => r.route).sort(),
+    ["graph", "report"],
+    "only /report and /graph start before /report settles",
+  );
+  assert.ok(h.maxConcurrent() <= 2, "at most 2 concurrent requests open before /report settles");
+
+  // Top status slot mounts Tier 1 wrapper and upgrades in place on /report progress.
+  const statusRegion = one(h.container, "ca-status-region");
+  const reportWrapper = one(statusRegion, "mb-delayed-loading");
+  assert.equal(reportWrapper.getAttribute("aria-label"), "Analyzing code metrics");
+  assert.equal(reportWrapper.textContent, "");
+  const reportReq = h.requests.find((r) => r.route === "report");
+  assert.ok(typeof reportReq?.onProgress === "function", "report uses streaming onProgress");
+  reportReq.onProgress({
+    count: 40,
+    total: 100,
+    unit: "file",
+    verb: "analyzed",
+    showUnit: true,
+  });
+  assert.equal(
+    one(statusRegion, "mb-delayed-loading"),
+    reportWrapper,
+    "report Tier 1 -> Tier 2 upgrade keeps the same delayed wrapper",
+  );
+  const reportTallyText = reportWrapper.textContent;
+  assert.equal(reportTallyText, "40 of 100 files analyzed");
+
+  // Resolve /report -> clears top tally, paints summary, and launches /history while staying <= 2 concurrent.
+  pendingReport.resolve(recording.report_exclude);
+  await h.handle.ready;
+  await flush();
+  assert.equal(reportWrapper.parentNode, null, "report tally cleared on completion");
+  const historyReq = h.requests.find((r) => r.route === "history");
+  assert.ok(historyReq, "/history launches immediately after /report settles");
+  assert.equal(
+    h.maxConcurrent(),
+    2,
+    "never exceeds 2 concurrent streams across /report -> /history",
+  );
+
+  // Complexity Contours, Hotspots, and Code River each start at Tier 1 on their own persistent wrapper.
+  const contoursNote = one(one(h.container, "ca-contours-slot"), "ca-contours-note");
+  const contoursWrapper = one(contoursNote, "mb-delayed-loading");
+  assert.equal(contoursWrapper.getAttribute("aria-label"), "Graphing code structure");
+  assert.equal(contoursWrapper.textContent, "");
+
+  const hotspotsHost = one(h.container, "ca-hotspots-host");
+  const hotspotsWrapper = one(hotspotsHost, "mb-delayed-loading");
+  assert.equal(hotspotsWrapper.getAttribute("aria-label"), "Graphing code structure");
+  assert.equal(hotspotsWrapper.textContent, "");
+
+  const riverNote = one(one(h.container, "ca-river-slot"), "ca-river-note");
+  const riverWrapper = one(riverNote, "mb-delayed-loading");
+  assert.equal(riverWrapper.getAttribute("aria-label"), "Scanning Git commit history");
+  assert.equal(riverWrapper.textContent, "");
+
+  // Stream /graph progress -> upgrades Contours & Hotspots wrappers in place without remounting.
+  const graphReq = h.requests.find((r) => r.route === "graph");
+  graphReq.onProgress({
+    count: 120,
+    total: 200,
+    unit: "file",
+    verb: "graphed",
+    showUnit: true,
+  });
+  assert.equal(one(contoursNote, "mb-delayed-loading"), contoursWrapper);
+  assert.equal(one(hotspotsHost, "mb-delayed-loading"), hotspotsWrapper);
+  const contoursTallyText = contoursWrapper.textContent;
+  const hotspotsTallyText = hotspotsWrapper.textContent;
+  assert.equal(contoursTallyText, "120 of 200 files graphed");
+  assert.equal(hotspotsTallyText, "120 of 200 files graphed");
+
+  // Stream /history progress -> upgrades Code River wrapper in place without remounting.
+  historyReq.onProgress({
+    count: 420,
+    total: 861,
+    unit: "commit",
+    verb: "scanned",
+    showUnit: true,
+  });
+  assert.equal(one(riverNote, "mb-delayed-loading"), riverWrapper);
+  const riverTallyText = riverWrapper.textContent;
+  assert.equal(riverTallyText, "420 of 861 commits scanned");
+
+  // Resolving /graph clears graph tallies while keeping Code River's active tally wrapper intact.
+  pendingGraph.resolve(recording.graph_exclude);
+  await flush();
+  assert.equal(contoursWrapper.parentNode, null, "contours tally cleared on /graph completion");
+  assert.equal(hotspotsWrapper.parentNode, null, "hotspots tally cleared on /graph completion");
+  assert.equal(
+    one(riverNote, "mb-delayed-loading"),
+    riverWrapper,
+    "Code River tally wrapper survives /graph settlement without remount",
+  );
+  assert.equal(riverWrapper.textContent, "420 of 861 commits scanned");
+
+  // Resolving /history clears Code River's tally cleanly.
+  pendingHistory.resolve(recording.history);
+  await flush();
+  assert.equal(riverWrapper.parentNode, null, "river tally cleared on /history completion");
+  assert.equal(all(h.container, "mb-delayed-loading").length, 0);
+
+  // Clicking a subfolder in "Where the Code Lives" preserves the #code view target.
+  const folderBtn = one(h.container, "ca-folder-link");
+  dispatch(folderBtn, "click");
+  const subfolderTarget = h.openedTargets.at(-1);
+  assert.deepEqual(subfolderTarget, { path: "src", fragment: "code", viewId: "code" });
+
+  // Settled suspend() -> resume() with no mutations issues zero extra requests.
+  const beforeSettledSuspend = h.requests.length;
+  h.handle.suspend();
+  h.handle.resume();
+  await flush();
+  assert.equal(
+    h.requests.length,
+    beforeSettledSuspend,
+    "settled suspend/resume issues zero extra requests",
+  );
+
+  // Working-tree onInventoryChange refreshes /report + /graph (fresh=1) WITHOUT re-fetching /history.
+  h.respond((params) => recording[`report_${params.ignored}`]);
+  h.respondGraph((params) => recording[`graph_${params.ignored ?? "exclude"}`]);
+  h.respondHistory(() => recording.history);
+  const beforeActiveInv = h.requests.length;
+  const scheduled = [];
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  globalThis.setTimeout = (fn) => {
+    scheduled.push(fn);
+    return scheduled.length;
+  };
+  globalThis.clearTimeout = () => {};
+  try {
+    h.inventory(["src/app.py"]);
+    assert.equal(scheduled.length, 1, "active working-tree change schedules debounced refresh");
+    scheduled[0]();
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+  }
+  await flush();
+  const activeInvReqs = h.requests.slice(beforeActiveInv);
+  assert.deepEqual(
+    activeInvReqs.map((r) => r.route).sort(),
+    ["graph", "report"],
+    "active working-tree edit skips /history",
+  );
+  assert.ok(
+    activeInvReqs.every((r) => r.params.fresh === "1"),
+    "active working-tree edit passes fresh=1 to /report and /graph",
+  );
+
+  // Suspended working-tree edit -> resume refreshes /report + /graph (fresh=1) WITHOUT /history.
+  const beforeDirtyResume = h.requests.length;
+  h.handle.suspend();
+  h.inventory(["src/app.py"]);
+  h.handle.resume();
+  await flush();
+  const dirtyResumeReqs = h.requests.slice(beforeDirtyResume);
+  assert.deepEqual(
+    dirtyResumeReqs.map((r) => r.route).sort(),
+    ["graph", "report"],
+    "dirty resume skips /history when already hydrated",
+  );
+  assert.ok(dirtyResumeReqs.every((r) => r.params.fresh === "1"));
+
+  // Folder switch via refresh({ path: "src" }) uses cache first (no fresh=1); same-folder refresh busts cache.
+  const beforeFolderSwitch = h.requests.length;
+  await h.handle.refresh({ path: "src" });
+  await flush();
+  const folderSwitchReqs = h.requests.slice(beforeFolderSwitch);
+  assert.deepEqual(folderSwitchReqs.map((r) => r.route).sort(), ["graph", "history", "report"]);
+  assert.ok(
+    folderSwitchReqs.every((r) => r.params.fresh === undefined),
+    "folder switch never cache-busts /report, /graph, or /history",
+  );
+
+  const beforeSameRefresh = h.requests.length;
+  await h.handle.refresh({ path: "src" });
+  await flush();
+  const sameRefreshReqs = h.requests.slice(beforeSameRefresh);
+  assert.deepEqual(sameRefreshReqs.map((r) => r.route).sort(), ["graph", "history", "report"]);
+  assert.ok(
+    sameRefreshReqs.every((r) => r.params.fresh === "1"),
+    "explicit same-folder refresh passes fresh=1 to /report, /graph, and /history",
+  );
+  h.handle.dispose();
+
+  // 2. Mid-load suspend() aborts /report, /graph, and /history signals immediately; resume() reattaches non-fresh.
+  const midReport = Promise.withResolvers();
+  const midGraph = Promise.withResolvers();
+  const hMidInitial = makeHarness(view, {
+    reportReply: () => midReport.promise,
+    graphReply: () => midGraph.promise,
+    useStream: true,
+    useTally: true,
+    mountRiverPanel: riverMod.mountCodeRiverPanel,
+    mountContoursPanel: contoursMod.mountComplexityContoursPanel,
+  });
+  const initReportSig = hMidInitial.requests.find((r) => r.route === "report").signal;
+  const initGraphSig = hMidInitial.requests.find((r) => r.route === "graph").signal;
+  assert.equal(initReportSig.aborted, false);
+  assert.equal(initGraphSig.aborted, false);
+  hMidInitial.handle.suspend();
+  assert.equal(initReportSig.aborted, true, "suspend aborts in-flight /report immediately");
+  assert.equal(initGraphSig.aborted, true, "suspend aborts in-flight /graph immediately");
+  hMidInitial.respond((params) => recording[`report_${params.ignored}`]);
+  hMidInitial.respondGraph((params) => recording[`graph_${params.ignored ?? "exclude"}`]);
+  const beforeInitialResume = hMidInitial.requests.length;
+  hMidInitial.handle.resume();
+  await flush();
+  const resumedInitReqs = hMidInitial.requests.slice(beforeInitialResume);
+  assert.deepEqual(resumedInitReqs.map((r) => r.route).sort(), ["graph", "history", "report"]);
+  assert.ok(
+    resumedInitReqs.every((r) => r.params.fresh === undefined),
+    "resume after mid-initial suspend reattaches without fresh=1",
+  );
+  hMidInitial.handle.dispose();
+
+  // Mid-secondary suspend() aborts /graph and /history while keeping painted /report mounted.
+  const midSecGraph = Promise.withResolvers();
+  const midSecHistory = Promise.withResolvers();
+  const hMidSec = makeHarness(view, {
+    graphReply: () => midSecGraph.promise,
+    historyReply: () => midSecHistory.promise,
+    useStream: true,
+    useTally: true,
+    mountRiverPanel: riverMod.mountCodeRiverPanel,
+    mountContoursPanel: contoursMod.mountComplexityContoursPanel,
+  });
+  await hMidSec.handle.ready;
+  await flush();
+  const secGraphSig = hMidSec.requests.find((r) => r.route === "graph").signal;
+  const secHistorySig = hMidSec.requests.find((r) => r.route === "history").signal;
+  assert.equal(secGraphSig.aborted, false);
+  assert.equal(secHistorySig.aborted, false);
+  hMidSec.handle.suspend();
+  assert.equal(secGraphSig.aborted, true, "suspend aborts in-flight /graph");
+  assert.equal(secHistorySig.aborted, true, "suspend aborts in-flight /history");
+  assert.ok(
+    one(hMidSec.container, "ca-summary").textContent.includes("134"),
+    "suspend keeps already-painted /report mounted",
+  );
+  hMidSec.respondGraph((params) => recording[`graph_${params.ignored ?? "exclude"}`]);
+  hMidSec.respondHistory(() => recording.history);
+  const beforeSecResume = hMidSec.requests.length;
+  hMidSec.handle.resume();
+  await flush();
+  const resumedSecReqs = hMidSec.requests.slice(beforeSecResume);
+  assert.deepEqual(resumedSecReqs.map((r) => r.route).sort(), ["graph", "history", "report"]);
+  assert.ok(
+    resumedSecReqs.every((r) => r.params.fresh === undefined),
+    "resume after mid-secondary suspend reattaches without fresh=1",
+  );
+  hMidSec.handle.dispose();
+
+  return {
+    max_concurrent_streams: h.maxConcurrent(),
+    history_waited_for_report: true,
+    report_tally_upgraded_in_place: reportTallyText,
+    contours_tally_upgraded_in_place: contoursTallyText,
+    hotspots_tally_upgraded_in_place: hotspotsTallyText,
+    river_tally_upgraded_in_place: riverTallyText,
+    tallies_cleared_on_completion: true,
+    suspend_aborts_in_flight: true,
+    resume_reattaches_non_fresh: true,
+    settled_resume_zero_requests: true,
+    inventory_change_skips_history: true,
+    folder_switch_non_fresh: true,
+    same_folder_refresh_fresh: true,
+    subfolder_preserves_code_fragment: subfolderTarget,
+  };
+}
+
 async function main() {
   const model = await import(pathToFileURL(path.join(pluginDir, "code-analysis-model.js")).href);
   const view = await import(pathToFileURL(path.join(pluginDir, "code-analysis-view.js")).href);
+  const riverMod = await import(pathToFileURL(path.join(pluginDir, "code-river-panel.js")).href);
+  const contoursMod = await import(
+    pathToFileURL(path.join(pluginDir, "complexity-contours-panel.js")).href
+  );
   const vizCanvas = await import(pathToFileURL(path.join(pluginDir, "viz-canvas.js")).href);
   const canvasMotion = await import(pathToFileURL(path.join(pluginDir, "canvas-motion.js")).href);
   const cycleMod = await import(pathToFileURL(path.join(pluginDir, "cycle-inspector.js")).href);
 
   const canvasRuntime = exerciseCanvasRuntime(vizCanvas, canvasMotion);
   const { mixedReport, cycle_inspector, ...edgeCases } = exerciseModels(model, cycleMod);
+  const navigationAndTallies = await exerciseNavigationAndTallies(view, riverMod, contoursMod);
 
   const partialHarness = makeHarness(view, { reportReply: () => mixedReport });
   await flush();
@@ -542,6 +926,7 @@ async function main() {
   const folderBtn = one(h.container, "ca-folder-link");
   dispatch(folderBtn, "click");
   assert.equal(h.openedPaths.at(-1), "src");
+  assert.deepEqual(h.openedTargets.at(-1), { path: "src", fragment: "code", viewId: "code" });
 
   const pyRow = all(h.container, "ca-row-interactive").find(
     (row) => row.dataset.language === "python",
@@ -734,6 +1119,7 @@ async function main() {
         edge_cases: edgeCases,
         canvas_runtime: canvasRuntime,
         cycle_inspector,
+        navigation_and_tallies: navigationAndTallies,
         error,
         lifecycle: {
           report_first_non_blocking: true,

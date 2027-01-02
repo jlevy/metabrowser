@@ -15,7 +15,7 @@ import asyncio
 import json
 import os
 import posixpath
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -37,6 +37,8 @@ from metabrowser.builtin_plugins.code_analysis.graph_model import (
 )
 from metabrowser.plugin_api import (
     MAX_SAFE_INTEGER,
+    ProgressReporter,
+    ProgressSnapshot,
     Remedy,
     ToolExecutionError,
     run_bounded_tool,
@@ -104,8 +106,27 @@ FDU_GRAPH_MAX_TOTAL_BYTES: Final[int] = 256 * 1024 * 1024
 FDU_GRAPH_MAX_LINE_BYTES: Final[int] = 2 * 1024 * 1024
 
 # Fallback batching bounds when `fdu --extract=graph` lacks native `--ignored` support (0.8.1).
+# Measured 2026-12-31 on the Metabrowser repository: 36 sequential depth-1 fallback spawns
+# accounted for ~3.5 s (66%) of cold `/graph` wall time; bounding concurrency to 4 cuts cold
+# latency without overloading CPU or file descriptors.
 FDU_GRAPH_SUBTREE_BATCH_SIZE: Final[int] = 32
 FDU_GRAPH_MAX_MIXED_DIRS: Final[int] = 200
+FDU_GRAPH_DEPTH1_CONCURRENCY: Final[int] = 4
+
+REPORT_INITIAL_PROGRESS: Final[ProgressSnapshot] = ProgressSnapshot(
+    label="Analyzing code metrics",
+    unit="file",
+    plural_unit="files",
+    verb="analyzed",
+    show_unit=True,
+)
+GRAPH_INITIAL_PROGRESS: Final[ProgressSnapshot] = ProgressSnapshot(
+    label="Graphing code structure",
+    unit="file",
+    plural_unit="files",
+    verb="graphed",
+    show_unit=True,
+)
 
 
 class CodeAnalysisError(Exception):
@@ -383,23 +404,21 @@ def _normalize_report_payload(
     return payload
 
 
-async def run_fdu_report(
+def _build_report_request(
     target_dir: Path,
     *,
+    fdu_path: str,
     served_base_path: str,
-    ignored: IgnoredMode = DEFAULT_IGNORED_MODE,
-    size: SizeMode = DEFAULT_SIZE_MODE,
-    time_mode: TimeMode = DEFAULT_TIME_MODE,
-    depth: int = DEFAULT_DEPTH,
-    limit: int = DEFAULT_LIMIT,
-    type_mix: int = DEFAULT_TYPE_MIX,
-    words_per_page: int = DEFAULT_WORDS_PER_PAGE,
-    include_files: bool = False,
-    viz_limit: int = DEFAULT_VIZ_FILES_LIMIT,
-    fresh: bool = False,
-) -> dict[str, object]:
-    """Run ``fdu.report/14`` across all 11 views with caching and single-flight dedup."""
-    _, fdu_path = await _require_ready_fdu(fresh=fresh)
+    ignored: IgnoredMode,
+    size: SizeMode,
+    time_mode: TimeMode,
+    depth: int,
+    limit: int,
+    type_mix: int,
+    words_per_page: int,
+    include_files: bool,
+    viz_limit: int,
+) -> tuple[tuple[object, ...], Callable[[ProgressReporter], Awaitable[dict[str, object]]]]:
     cache_key: tuple[object, ...] = (
         "report",
         str(target_dir),
@@ -415,7 +434,7 @@ async def run_fdu_report(
         viz_limit if include_files else 0,
     )
 
-    async def _compute() -> dict[str, object]:
+    async def _compute(_reporter: ProgressReporter) -> dict[str, object]:
         cache_dir = await asyncio.to_thread(resolve_fdu_cache_dir)
         argv = [
             fdu_path,
@@ -518,7 +537,85 @@ async def run_fdu_report(
             files_slice=files_slice,
         )
 
-    return await report_cache.get_or_compute(cache_key, _compute, fresh=fresh)
+    return cache_key, _compute
+
+
+async def stream_fdu_report(
+    target_dir: Path,
+    *,
+    served_base_path: str,
+    ignored: IgnoredMode = DEFAULT_IGNORED_MODE,
+    size: SizeMode = DEFAULT_SIZE_MODE,
+    time_mode: TimeMode = DEFAULT_TIME_MODE,
+    depth: int = DEFAULT_DEPTH,
+    limit: int = DEFAULT_LIMIT,
+    type_mix: int = DEFAULT_TYPE_MIX,
+    words_per_page: int = DEFAULT_WORDS_PER_PAGE,
+    include_files: bool = False,
+    viz_limit: int = DEFAULT_VIZ_FILES_LIMIT,
+    fresh: bool = False,
+) -> AsyncIterator[dict[str, object]]:
+    """Stream progress frames and final normalized ``fdu.report/14`` metrics."""
+    _, fdu_path = await _require_ready_fdu(fresh=fresh)
+    cache_key, compute = _build_report_request(
+        target_dir,
+        fdu_path=fdu_path,
+        served_base_path=served_base_path,
+        ignored=ignored,
+        size=size,
+        time_mode=time_mode,
+        depth=depth,
+        limit=limit,
+        type_mix=type_mix,
+        words_per_page=words_per_page,
+        include_files=include_files,
+        viz_limit=viz_limit,
+    )
+    return report_cache.stream(
+        cache_key,
+        compute,
+        fresh=fresh,
+        initial_progress=REPORT_INITIAL_PROGRESS,
+    )
+
+
+async def run_fdu_report(
+    target_dir: Path,
+    *,
+    served_base_path: str,
+    ignored: IgnoredMode = DEFAULT_IGNORED_MODE,
+    size: SizeMode = DEFAULT_SIZE_MODE,
+    time_mode: TimeMode = DEFAULT_TIME_MODE,
+    depth: int = DEFAULT_DEPTH,
+    limit: int = DEFAULT_LIMIT,
+    type_mix: int = DEFAULT_TYPE_MIX,
+    words_per_page: int = DEFAULT_WORDS_PER_PAGE,
+    include_files: bool = False,
+    viz_limit: int = DEFAULT_VIZ_FILES_LIMIT,
+    fresh: bool = False,
+) -> dict[str, object]:
+    """Run ``fdu.report/14`` across all 11 views with caching and single-flight dedup."""
+    _, fdu_path = await _require_ready_fdu(fresh=fresh)
+    cache_key, compute = _build_report_request(
+        target_dir,
+        fdu_path=fdu_path,
+        served_base_path=served_base_path,
+        ignored=ignored,
+        size=size,
+        time_mode=time_mode,
+        depth=depth,
+        limit=limit,
+        type_mix=type_mix,
+        words_per_page=words_per_page,
+        include_files=include_files,
+        viz_limit=viz_limit,
+    )
+    return await report_cache.get_or_compute(
+        cache_key,
+        compute,
+        fresh=fresh,
+        initial_progress=REPORT_INITIAL_PROGRESS,
+    )
 
 
 def _extract_metrics_hints_and_dirs(
@@ -703,6 +800,7 @@ async def _stream_graph_invocation(
     requested_languages: Sequence[GraphLanguage] | None,
     scan_depth: int | None,
     allowed_files: frozenset[str] | None,
+    reporter: ProgressReporter | None = None,
 ) -> None:
     fs_roots = [str(target_dir / r) if r else str(target_dir) for r in rel_roots]
     root_prefixes = {f"r{idx}": rel for idx, rel in enumerate(rel_roots)}
@@ -727,10 +825,21 @@ async def _stream_graph_invocation(
         root_prefixes=root_prefixes,
         allowed_files=allowed_files,
     )
+
+    def _on_line(raw_line: bytes) -> None:
+        if reporter is None:
+            consumer.on_line(raw_line)
+            return
+        prev_files = len(acc._files)
+        consumer.on_line(raw_line)
+        delta = len(acc._files) - prev_files
+        if delta > 0:
+            reporter.advance(delta)
+
     try:
         returncode, stderr = await stream_bounded_tool_lines(
             argv,
-            on_line=consumer.on_line,
+            on_line=_on_line,
             timeout_s=FDU_GRAPH_TIMEOUT_S,
             max_lines=FDU_GRAPH_MAX_LINES,
             max_line_bytes=FDU_GRAPH_MAX_LINE_BYTES,
@@ -757,18 +866,17 @@ async def _stream_graph_invocation(
         raise CodeAnalysisError(msg, code="fdu_failed")
 
 
-async def run_fdu_graph(
+def _build_graph_request(
     target_dir: Path,
     *,
+    status: FduStatus,
+    fdu_path: str,
     served_base_path: str,
-    ignored: IgnoredMode = DEFAULT_IGNORED_MODE,
-    requested_languages: Sequence[GraphLanguage] | None = None,
-    max_files: int = DEFAULT_MAX_GRAPH_FILES,
-    max_symbols_per_file: int = DEFAULT_MAX_SYMBOLS_PER_FILE,
-    fresh: bool = False,
-) -> dict[str, object]:
-    """Extract and aggregate the ``fdu.graph/1`` code-structure model for *target_dir*."""
-    status, fdu_path = await _require_ready_fdu(fresh=fresh)
+    ignored: IgnoredMode,
+    requested_languages: Sequence[GraphLanguage] | None,
+    max_files: int,
+    max_symbols_per_file: int,
+) -> tuple[tuple[object, ...], Callable[[ProgressReporter], Awaitable[dict[str, object]]]]:
     lang_key = tuple(requested_languages) if requested_languages else ()
     cache_key: tuple[object, ...] = (
         "graph",
@@ -780,7 +888,7 @@ async def run_fdu_graph(
         max_symbols_per_file,
     )
 
-    async def _compute() -> dict[str, object]:
+    async def _compute(reporter: ProgressReporter) -> dict[str, object]:
         cache_dir = await asyncio.to_thread(resolve_fdu_cache_dir)
 
         # Fetch retained population membership and code-line metrics in one fast pass
@@ -832,6 +940,8 @@ async def run_fdu_graph(
                 strategy="empty",
             )
 
+        reporter.set_total(len(allowed_files))
+
         if ignored == "include" or status.graph_ignored_flag_supported:
             await _stream_graph_invocation(
                 acc,
@@ -843,6 +953,7 @@ async def run_fdu_graph(
                 requested_languages=requested_languages,
                 scan_depth=None,
                 allowed_files=frozenset(allowed_files),
+                reporter=reporter,
             )
             return acc.finalize(
                 served_base_path=served_base_path,
@@ -884,6 +995,7 @@ async def run_fdu_graph(
                 requested_languages=requested_languages,
                 scan_depth=None,
                 allowed_files=allowed_frozen,
+                reporter=reporter,
             )
 
         if len(depth1_roots) > FDU_GRAPH_MAX_MIXED_DIRS:
@@ -893,19 +1005,36 @@ async def run_fdu_graph(
             depth1_roots = depth1_roots[:FDU_GRAPH_MAX_MIXED_DIRS]
 
         # Depth-1 roots can be nested (e.g. "" and "src"), and fdu rejects nested roots in
-        # one multi-root invocation, so run each mixed directory with --scan-depth=1.
-        for mixed_dir in depth1_roots:
-            await _stream_graph_invocation(
-                acc,
-                fdu_path=fdu_path,
-                target_dir=target_dir,
-                rel_roots=[mixed_dir],
-                cache_dir=cache_dir,
-                ignored=None,
-                requested_languages=requested_languages,
-                scan_depth=1,
-                allowed_files=allowed_frozen,
-            )
+        # one multi-root invocation, so run mixed directories with --scan-depth=1 under a
+        # bounded semaphore. All stream callbacks mutate `acc` on the single event-loop
+        # thread and `acc.finalize()` sorts paths and edges deterministically.
+        if depth1_roots:
+            sem = asyncio.Semaphore(FDU_GRAPH_DEPTH1_CONCURRENCY)
+
+            async def _run_depth1(mixed_dir: str) -> None:
+                async with sem:
+                    await _stream_graph_invocation(
+                        acc,
+                        fdu_path=fdu_path,
+                        target_dir=target_dir,
+                        rel_roots=[mixed_dir],
+                        cache_dir=cache_dir,
+                        ignored=None,
+                        requested_languages=requested_languages,
+                        scan_depth=1,
+                        allowed_files=allowed_frozen,
+                        reporter=reporter,
+                    )
+
+            tasks = [asyncio.create_task(_run_depth1(mixed_dir)) for mixed_dir in depth1_roots]
+            try:
+                await asyncio.gather(*tasks)
+            except BaseException:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raise
 
         return acc.finalize(
             served_base_path=served_base_path,
@@ -917,7 +1046,67 @@ async def run_fdu_graph(
             strategy="subtree_fallback",
         )
 
-    return await graph_cache.get_or_compute(cache_key, _compute, fresh=fresh)
+    return cache_key, _compute
+
+
+async def stream_fdu_graph(
+    target_dir: Path,
+    *,
+    served_base_path: str,
+    ignored: IgnoredMode = DEFAULT_IGNORED_MODE,
+    requested_languages: Sequence[GraphLanguage] | None = None,
+    max_files: int = DEFAULT_MAX_GRAPH_FILES,
+    max_symbols_per_file: int = DEFAULT_MAX_SYMBOLS_PER_FILE,
+    fresh: bool = False,
+) -> AsyncIterator[dict[str, object]]:
+    """Stream progress tallies and final ``fdu.graph/1`` structure for *target_dir*."""
+    status, fdu_path = await _require_ready_fdu(fresh=fresh)
+    cache_key, compute = _build_graph_request(
+        target_dir,
+        status=status,
+        fdu_path=fdu_path,
+        served_base_path=served_base_path,
+        ignored=ignored,
+        requested_languages=requested_languages,
+        max_files=max_files,
+        max_symbols_per_file=max_symbols_per_file,
+    )
+    return graph_cache.stream(
+        cache_key,
+        compute,
+        fresh=fresh,
+        initial_progress=GRAPH_INITIAL_PROGRESS,
+    )
+
+
+async def run_fdu_graph(
+    target_dir: Path,
+    *,
+    served_base_path: str,
+    ignored: IgnoredMode = DEFAULT_IGNORED_MODE,
+    requested_languages: Sequence[GraphLanguage] | None = None,
+    max_files: int = DEFAULT_MAX_GRAPH_FILES,
+    max_symbols_per_file: int = DEFAULT_MAX_SYMBOLS_PER_FILE,
+    fresh: bool = False,
+) -> dict[str, object]:
+    """Extract and aggregate the ``fdu.graph/1`` code-structure model for *target_dir*."""
+    status, fdu_path = await _require_ready_fdu(fresh=fresh)
+    cache_key, compute = _build_graph_request(
+        target_dir,
+        status=status,
+        fdu_path=fdu_path,
+        served_base_path=served_base_path,
+        ignored=ignored,
+        requested_languages=requested_languages,
+        max_files=max_files,
+        max_symbols_per_file=max_symbols_per_file,
+    )
+    return await graph_cache.get_or_compute(
+        cache_key,
+        compute,
+        fresh=fresh,
+        initial_progress=GRAPH_INITIAL_PROGRESS,
+    )
 
 
 __all__ = [
@@ -929,6 +1118,7 @@ __all__ = [
     "DEFAULT_TYPE_MIX",
     "DEFAULT_VIZ_FILES_LIMIT",
     "DEFAULT_WORDS_PER_PAGE",
+    "FDU_GRAPH_DEPTH1_CONCURRENCY",
     "FDU_GRAPH_MAX_LINE_BYTES",
     "FDU_GRAPH_MAX_LINES",
     "FDU_GRAPH_MAX_MIXED_DIRS",
@@ -937,6 +1127,7 @@ __all__ = [
     "FDU_GRAPH_TIMEOUT_S",
     "FDU_REPORT_MAX_BYTES",
     "FDU_REPORT_TIMEOUT_S",
+    "GRAPH_INITIAL_PROGRESS",
     "IGNORED_MODES",
     "MAX_DEPTH",
     "MAX_LIMIT",
@@ -944,6 +1135,7 @@ __all__ = [
     "MAX_VIZ_FILES_LIMIT",
     "MAX_WORDS_PER_PAGE",
     "MIN_WORDS_PER_PAGE",
+    "REPORT_INITIAL_PROGRESS",
     "REPORT_VIEWS",
     "SIZE_MODES",
     "TIME_MODES",
@@ -957,4 +1149,6 @@ __all__ = [
     "redact_host_paths",
     "run_fdu_graph",
     "run_fdu_report",
+    "stream_fdu_graph",
+    "stream_fdu_report",
 ]

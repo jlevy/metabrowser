@@ -1,9 +1,13 @@
 """Bounded Git history, Code River series, PR lineage, and per-file churn extraction.
 
 All Git subprocess execution routes strictly through :mod:`metabrowser.git.process`
-(:func:`run_git_at` on :class:`GitLocation`) so the server keeps a single hardened Git
-process boundary (``--no-optional-locks``, ``log.showSignature=false``, chunked capped
-stdout, event logging, and server-timing spans).
+(:func:`run_git_at` and :func:`stream_git_nul_tokens` on :class:`GitLocation`) so the
+server keeps a single hardened Git process boundary (``--no-optional-locks``,
+``log.showSignature=false``, chunked capped stdout, event logging, and server-timing spans).
+
+Repo-wide commit streams are parsed once per immutable ``(repo_root, head_sha)`` and kept
+in :data:`raw_history_cache`, so navigating between subfolders slices in memory without
+spawning extra ``git log`` subprocesses.
 
 Language streams classify files through :data:`metabrowser.file_type_registry.DEFAULT_FILE_TYPE_REGISTRY`
 so Code River language bands share the exact canonical family IDs and ``family:<id>``
@@ -14,13 +18,15 @@ from __future__ import annotations
 
 import posixpath
 import re
+import sys
 from collections import Counter, defaultdict, deque
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
-from metabrowser.builtin_plugins.code_analysis.cache import history_cache
+from metabrowser.builtin_plugins.code_analysis.cache import history_cache, raw_history_cache
 from metabrowser.builtin_plugins.code_analysis.graph_model import (
     classify_file_role,
     classify_module_group,
@@ -30,22 +36,38 @@ from metabrowser.file_type_registry import load_file_type_registry
 from metabrowser.git.process import (
     GitError,
     GitLocation,
+    GitOutputTooLargeError,
+    GitTimeoutError,
     run_git_at,
+    stream_git_nul_tokens,
 )
+from metabrowser.plugin_api import ProgressReporter, ProgressSnapshot
 
-# Measured 2026-12-31 on the Metabrowser repository (~4,200 commits):
+# Measured 2026-12-31 on the Metabrowser repository (7,893 total commits, 861 first-parent):
+#   - `git rev-parse --is-inside-work-tree --show-toplevel --show-prefix HEAD`: ~5 ms.
 #   - `git rev-list --count HEAD`: ~12 ms.
-#   - `git log --first-parent --reverse -z --no-renames --numstat`: ~620 ms, ~4.8 MiB stdout.
+#   - `git rev-list --count --first-parent HEAD`: ~76 ms.
+#   - `git log --first-parent --reverse -z --no-renames --numstat`: ~44.7 s cold (~296 ms to
+#     first streamed commit), ~4.8 MiB stdout.
 #   - `git log --format=%H%x1f%P%x1f%ct` (topology scan): ~45 ms, ~480 KiB stdout.
-# Switching to `--first-parent` past 1,500 commits keeps request latency under ~1 s even
-# on multi-year repositories while preserving mainline PR merges and file churn.
+# Switching to `--first-parent` past 1,500 commits keeps mainline history bounded while
+# streaming incremental commit tallies, and raising the first-parent deadline to 60 s gives
+# headroom over cold multi-year walks without silently falling back to `git_available: False`.
 HISTORY_PROBE_TIMEOUT_S: Final[float] = 5.0
 HISTORY_LOG_FULL_TIMEOUT_S: Final[float] = 15.0
-HISTORY_LOG_FIRST_PARENT_TIMEOUT_S: Final[float] = 25.0
+HISTORY_LOG_FIRST_PARENT_TIMEOUT_S: Final[float] = 60.0
 HISTORY_TOPOLOGY_TIMEOUT_S: Final[float] = 8.0
 HISTORY_MAX_STDOUT_BYTES: Final[int] = 32 * 1024 * 1024
 HISTORY_TOPOLOGY_MAX_BYTES: Final[int] = 8 * 1024 * 1024
 FIRST_PARENT_COMMIT_THRESHOLD: Final[int] = 1500
+
+HISTORY_INITIAL_PROGRESS: Final[ProgressSnapshot] = ProgressSnapshot(
+    label="Scanning Git commit history",
+    unit="commit",
+    plural_unit="commits",
+    verb="scanned",
+    show_unit=True,
+)
 
 MAX_RIVER_MODULES: Final[int] = 8
 MAX_RIVER_LANGUAGES: Final[int] = 8
@@ -122,6 +144,39 @@ _DATA_EXTENSIONS: Final[frozenset[str]] = frozenset(
 )
 
 
+@dataclass(frozen=True, slots=True)
+class _GitRepoProbe:
+    """Resolved Git work-tree identity for one target directory."""
+
+    repo_root: Path
+    prefix: str
+    head_sha: str
+
+
+@dataclass(frozen=True, slots=True)
+class RawCommit:
+    """Compact parsed commit record cached once per ``(repo_root, head_sha)``."""
+
+    full_sha: str
+    short_sha: str
+    ts: int
+    author: str
+    parents: tuple[str, ...]
+    subject: str
+    files: tuple[tuple[str, int, int], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class RawRepoHistory:
+    """Repo-wide commit stream and topology shared across root and subfolder slices."""
+
+    commits: tuple[RawCommit, ...]
+    used_first_parent: bool
+    truncated: bool
+    parent_map: Mapping[str, tuple[tuple[str, ...], int]]
+    mainline_shas: frozenset[str]
+
+
 def _empty_pr_lineage() -> dict[str, Any]:
     return {
         "paths": [],
@@ -133,12 +188,18 @@ def _empty_pr_lineage() -> dict[str, Any]:
     }
 
 
-def _empty_history(served_base_path: str) -> dict[str, object]:
-    return {
+def _empty_history(
+    served_base_path: str,
+    *,
+    git_available: bool = False,
+    used_first_parent: bool = False,
+    truncated: bool | None = None,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
         "schema": "metabrowser.code_analysis.history/1",
         "path": served_base_path,
-        "git_available": False,
-        "used_first_parent": False,
+        "git_available": git_available,
+        "used_first_parent": used_first_parent,
         "total_commits": 0,
         "first_commit_ts": None,
         "last_commit_ts": None,
@@ -157,6 +218,9 @@ def _empty_history(served_base_path: str) -> dict[str, object]:
         "pr_lineage": _empty_pr_lineage(),
         "file_churn": {},
     }
+    if truncated is not None:
+        payload["truncated"] = truncated
+    return payload
 
 
 def _logical_ext(rel_path: str) -> str:
@@ -254,9 +318,43 @@ async def _run_git_text(
     return raw.decode("utf-8", errors="replace")
 
 
+async def _probe_git_repo(target_dir: Path) -> _GitRepoProbe | None:
+    """Resolve ``(repo_root, prefix, head_sha)`` in one fast ``git rev-parse`` call."""
+    location = GitLocation.filesystem(target_dir)
+    probe = await _run_git_text(
+        location,
+        [
+            "rev-parse",
+            "--is-inside-work-tree",
+            "--show-toplevel",
+            "--show-prefix",
+            "HEAD",
+        ],
+        timeout_s=HISTORY_PROBE_TIMEOUT_S,
+        max_bytes=64 * 1024,
+    )
+    if not probe:
+        return None
+    lines = probe.splitlines()
+    if len(lines) < 4 or lines[0].strip() != "true":
+        return None
+    head_sha = lines[-1].strip()
+    raw_prefix = lines[-2].replace("\\", "/")
+    raw_root = "\n".join(lines[1:-2]).strip()
+    if not raw_root or not head_sha:
+        return None
+    if raw_prefix and not raw_prefix.endswith("/"):
+        raw_prefix = f"{raw_prefix}/"
+    return _GitRepoProbe(
+        repo_root=Path(raw_root).resolve(),
+        prefix=raw_prefix,
+        head_sha=head_sha,
+    )
+
+
 async def _collect_git_topology(
     location: GitLocation,
-) -> tuple[dict[str, tuple[list[str], int]], set[str]]:
+) -> tuple[dict[str, tuple[tuple[str, ...], int]], frozenset[str]]:
     topo_out = await _run_git_text(
         location,
         ["log", "--format=%H%x1f%P%x1f%ct"],
@@ -264,8 +362,8 @@ async def _collect_git_topology(
         max_bytes=HISTORY_TOPOLOGY_MAX_BYTES,
     )
     if not topo_out:
-        return {}, set()
-    parent_map: dict[str, tuple[list[str], int]] = {}
+        return {}, frozenset()
+    parent_map: dict[str, tuple[tuple[str, ...], int]] = {}
     head_sha: str | None = None
     for line in topo_out.splitlines():
         if not line:
@@ -279,7 +377,7 @@ async def _collect_git_topology(
         if head_sha is None:
             head_sha = full_sha
         parent_map[full_sha] = (
-            [p for p in parents_s.split() if p],
+            tuple(p for p in parents_s.split() if p),
             int(ct_s) if ct_s.isdigit() else 0,
         )
     mainline: set[str] = set()
@@ -288,13 +386,34 @@ async def _collect_git_topology(
         mainline.add(cur)
         ps = parent_map[cur][0]
         cur = ps[0] if ps else None
-    return parent_map, mainline
+    return parent_map, frozenset(mainline)
 
 
-async def _build_pr_lineage(
-    location: GitLocation,
+def _walk_merge_branch(
+    parents: Sequence[str],
+    parent_map: Mapping[str, tuple[tuple[str, ...], int]],
+    merged_ancestors: set[str],
+) -> list[str]:
+    """Walk non-first-parent branch commits up to :data:`MAX_PR_WALK_COMMITS`."""
+    branch_shas: list[str] = []
+    q: deque[str] = deque(parents[1:])
+    visited: set[str] = set()
+    while q and len(branch_shas) < MAX_PR_WALK_COMMITS:
+        cand = q.popleft()
+        if cand in merged_ancestors or cand in visited or cand not in parent_map:
+            continue
+        visited.add(cand)
+        branch_shas.append(cand)
+        for p_sha in parent_map[cand][0]:
+            if p_sha not in merged_ancestors and p_sha not in visited:
+                q.append(p_sha)
+    merged_ancestors.update(branch_shas)
+    return branch_shas
+
+
+def _build_pr_lineage(
     commits: Sequence[
-        tuple[str, int, str, list[str], str, dict[str, int], dict[str, int], int, int, int]
+        tuple[str, int, str, Sequence[str], str, dict[str, int], dict[str, int], int, int, int]
     ],
     commit_full_shas: Sequence[str],
     commit_files: Sequence[dict[str, int]],
@@ -302,14 +421,17 @@ async def _build_pr_lineage(
     first_ts: int,
     last_ts: int,
     *,
+    parent_map: Mapping[str, tuple[tuple[str, ...], int]],
+    mainline_shas_cached: frozenset[str],
     used_first_parent: bool,
     chosen_modules: set[str],
     chosen_languages: set[str],
+    is_subfolder: bool,
 ) -> dict[str, Any]:
     if not commits:
         return _empty_pr_lineage()
 
-    parent_map, mainline_shas = await _collect_git_topology(location)
+    mainline_shas: set[str] = set(mainline_shas_cached)
     if not mainline_shas:
         if used_first_parent:
             mainline_shas = set(commit_full_shas)
@@ -353,18 +475,7 @@ async def _build_pr_lineage(
 
         branch_shas: list[str] = []
         if is_merge and parent_map:
-            q: deque[str] = deque(parents[1:])
-            visited: set[str] = set()
-            while q and len(branch_shas) < MAX_PR_WALK_COMMITS:
-                cand = q.popleft()
-                if cand in merged_ancestors or cand in visited or cand not in parent_map:
-                    continue
-                visited.add(cand)
-                branch_shas.append(cand)
-                for p_sha in parent_map[cand][0]:
-                    if p_sha not in merged_ancestors and p_sha not in visited:
-                        q.append(p_sha)
-            merged_ancestors.update(branch_shas)
+            branch_shas = _walk_merge_branch(parents, parent_map, merged_ancestors)
             branch_ts = sorted({parent_map[x][1] for x in branch_shas if x in parent_map})
             commit_count = max(1, len(branch_shas))
             raw_commit_ts = branch_ts if branch_ts else [ts]
@@ -384,6 +495,9 @@ async def _build_pr_lineage(
                     pr_file_churn[rel_p] = pr_file_churn.get(rel_p, 0) + ch_v
                 pr_ins += commits[b_idx][8]
                 pr_del += commits[b_idx][9]
+
+        if is_subfolder and not pr_file_churn:
+            continue
 
         for rel_p in pr_file_churn:
             extra_file_ts[rel_p].append(ts)
@@ -469,7 +583,7 @@ async def _build_pr_lineage(
 
 def _choose_time_buckets(
     commits: Sequence[
-        tuple[str, int, str, list[str], str, dict[str, int], dict[str, int], int, int, int]
+        tuple[str, int, str, Sequence[str], str, dict[str, int], dict[str, int], int, int, int]
     ],
     first_ts: int,
     last_ts: int,
@@ -533,21 +647,131 @@ def _choose_time_buckets(
     return _fallback_fine()
 
 
-async def _collect_history(target_dir: Path, *, served_base_path: str) -> dict[str, object]:
-    location = GitLocation.filesystem(target_dir)
-    probe = await _run_git_text(
-        location,
-        ["rev-parse", "--is-inside-work-tree", "--show-prefix"],
-        timeout_s=HISTORY_PROBE_TIMEOUT_S,
-        max_bytes=64 * 1024,
+async def _stream_commit_log(
+    location: GitLocation,
+    *,
+    first_parent: bool,
+    timeout_s: float,
+    reporter: ProgressReporter | None,
+) -> tuple[list[RawCommit], bool, int]:
+    """Stream repo-wide ``git log -z --numstat`` tokens into compact :class:`RawCommit`s."""
+    args = ["log"]
+    if first_parent:
+        args.append("--first-parent")
+    args.extend(
+        [
+            "--reverse",
+            "-z",
+            "--no-renames",
+            "--no-textconv",
+            "--no-ext-diff",
+            "--format=%x00COMMIT%x1f%H%x1f%ct%x1f%aN%x1f%P%x1f%s",
+            "--numstat",
+        ]
     )
-    if not probe or probe.partition("\n")[0].strip() != "true":
-        return _empty_history(served_base_path)
-    prefix = probe.partition("\n")[2].rstrip("\r\n")
 
+    commits: list[RawCommit] = []
+    cur_hdr: tuple[str, str, int, str, tuple[str, ...], str] | None = None
+    cur_files: list[tuple[str, int, int]] = []
+    prev_empty = False
+    expect_first = False
+
+    def _flush_current() -> None:
+        nonlocal cur_hdr, cur_files
+        if cur_hdr is None:
+            return
+        full_sha, short_sha, ts, author, parents, subject = cur_hdr
+        commits.append(
+            RawCommit(
+                full_sha=full_sha,
+                short_sha=short_sha,
+                ts=ts,
+                author=author,
+                parents=parents,
+                subject=subject,
+                files=tuple(cur_files),
+            )
+        )
+        cur_hdr = None
+        cur_files = []
+        if reporter is not None:
+            reporter.advance(1)
+
+    def _on_token(raw_tok: bytes) -> None:
+        nonlocal cur_hdr, prev_empty, expect_first
+        if not raw_tok:
+            prev_empty = True
+            return
+        tok = raw_tok.decode("utf-8", errors="replace")
+        if prev_empty and tok.startswith("COMMIT\x1f"):
+            prev_empty = False
+            _flush_current()
+            parts = tok.split("\x1f", 5)
+            if len(parts) == 6:
+                full_sha = parts[1].strip()
+                ts = int(parts[2]) if parts[2].isdigit() else 0
+                author = parts[3] or "Unknown"
+                parents = tuple(p for p in parts[4].split() if p)
+                subject = parts[5].strip()
+                cur_hdr = (
+                    full_sha,
+                    short_commit(full_sha),
+                    ts,
+                    author,
+                    parents,
+                    subject,
+                )
+                expect_first = True
+            else:
+                cur_hdr = None
+                expect_first = False
+            return
+
+        prev_empty = False
+        if cur_hdr is not None:
+            # Preserve the leading-'\n' first-numstat state machine emitted by git log -z.
+            entry = (tok[1:] if (expect_first and tok.startswith("\n")) else tok).strip("\r\n")
+            expect_first = False
+            if "\t" in entry:
+                fields = entry.split("\t", 2)
+                if len(fields) == 3:
+                    add_s, del_s, rel = fields
+                    if rel:
+                        add_n = int(add_s) if add_s.isdigit() else 0
+                        del_n = int(del_s) if del_s.isdigit() else 0
+                        cur_files.append((sys.intern(rel), add_n, del_n))
+
+    truncated = False
+    returncode = 0
+    try:
+        returncode, _stderr = await stream_git_nul_tokens(
+            location,
+            args,
+            on_token=_on_token,
+            timeout_s=timeout_s,
+            max_total_bytes=HISTORY_MAX_STDOUT_BYTES,
+            skip_empty=False,
+        )
+    except (GitTimeoutError, GitOutputTooLargeError):
+        truncated = True
+    except (GitError, OSError):
+        returncode = 1
+
+    _flush_current()
+    if returncode != 0 and commits:
+        truncated = True
+    return commits, truncated, returncode
+
+
+async def _collect_raw_repo_history(
+    repo_location: GitLocation,
+    *,
+    reporter: ProgressReporter | None = None,
+) -> RawRepoHistory:
+    """Stream and parse repo-wide commit history once for ``(repo_root, head_sha)``."""
     count_str = (
         await _run_git_text(
-            location,
+            repo_location,
             ["rev-list", "--count", "HEAD"],
             timeout_s=HISTORY_PROBE_TIMEOUT_S,
             max_bytes=64 * 1024,
@@ -556,53 +780,143 @@ async def _collect_history(target_dir: Path, *, served_base_path: str) -> dict[s
     ).strip()
     total_head_commits = int(count_str) if count_str.isdigit() else 0
     if total_head_commits <= 0:
-        return _empty_history(served_base_path)
-
-    def _log_args(*, first_parent: bool) -> list[str]:
-        args = ["log"]
-        if first_parent:
-            args.append("--first-parent")
-        args.extend(
-            [
-                "--reverse",
-                "-z",
-                "--no-renames",
-                "--no-textconv",
-                "--no-ext-diff",
-                "--format=%x00COMMIT%x1f%H%x1f%ct%x1f%aN%x1f%P%x1f%s",
-                "--numstat",
-            ]
+        return RawRepoHistory(
+            commits=(),
+            used_first_parent=False,
+            truncated=True,
+            parent_map={},
+            mainline_shas=frozenset(),
         )
-        if prefix:
-            args.extend(["--full-history", "--", "."])
-        return args
+
+    async def _first_parent_count() -> int:
+        fp_str = (
+            await _run_git_text(
+                repo_location,
+                ["rev-list", "--count", "--first-parent", "HEAD"],
+                timeout_s=HISTORY_PROBE_TIMEOUT_S,
+                max_bytes=64 * 1024,
+            )
+            or ""
+        ).strip()
+        return int(fp_str) if fp_str.isdigit() and int(fp_str) > 0 else total_head_commits
 
     used_first_parent = False
     if total_head_commits > FIRST_PARENT_COMMIT_THRESHOLD:
         used_first_parent = True
-        log_out = await _run_git_text(
-            location,
-            _log_args(first_parent=True),
+        expected_commits = await _first_parent_count()
+        if reporter is not None:
+            reporter.set_total(expected_commits)
+        commits, truncated, _rc = await _stream_commit_log(
+            repo_location,
+            first_parent=True,
             timeout_s=HISTORY_LOG_FIRST_PARENT_TIMEOUT_S,
+            reporter=reporter,
         )
     else:
-        log_out = await _run_git_text(
-            location,
-            _log_args(first_parent=False),
+        if reporter is not None:
+            reporter.set_total(total_head_commits)
+        commits, truncated, rc = await _stream_commit_log(
+            repo_location,
+            first_parent=False,
             timeout_s=HISTORY_LOG_FULL_TIMEOUT_S,
+            reporter=reporter,
         )
-        if not log_out:
+        if not commits and not truncated and rc != 0:
             used_first_parent = True
-            log_out = await _run_git_text(
-                location,
-                _log_args(first_parent=True),
+            expected_commits = await _first_parent_count()
+            if reporter is not None:
+                reporter.report(0, total=expected_commits)
+            commits, truncated, _rc = await _stream_commit_log(
+                repo_location,
+                first_parent=True,
                 timeout_s=HISTORY_LOG_FIRST_PARENT_TIMEOUT_S,
+                reporter=reporter,
             )
-    if not log_out:
-        return _empty_history(served_base_path)
+
+    if not commits:
+        return RawRepoHistory(
+            commits=(),
+            used_first_parent=used_first_parent,
+            truncated=truncated,
+            parent_map={},
+            mainline_shas=frozenset(),
+        )
+
+    parent_map, mainline_shas = await _collect_git_topology(repo_location)
+    return RawRepoHistory(
+        commits=tuple(commits),
+        used_first_parent=used_first_parent,
+        truncated=truncated,
+        parent_map=parent_map,
+        mainline_shas=mainline_shas,
+    )
+
+
+def _select_subfolder_commits(
+    raw: RawRepoHistory,
+    *,
+    prefix: str,
+) -> list[tuple[RawCommit, list[tuple[str, int, int]]]]:
+    """Filter *raw* commits to *prefix*, stripping *prefix* from every file path."""
+    if not prefix:
+        return [(c, list(c.files)) for c in raw.commits]
+
+    prefix_len = len(prefix)
+    matched_by_idx: list[list[tuple[str, int, int]]] = []
+    touched_shas: set[str] = set()
+    for c in raw.commits:
+        matched = [
+            (rel[prefix_len:], add_n, del_n)
+            for rel, add_n, del_n in c.files
+            if rel.startswith(prefix) and len(rel) > prefix_len
+        ]
+        matched_by_idx.append(matched)
+        if matched and c.full_sha:
+            touched_shas.add(c.full_sha)
+
+    if not touched_shas:
+        return []
+
+    if raw.used_first_parent or not raw.parent_map:
+        return [
+            (c, matched) for c, matched in zip(raw.commits, matched_by_idx, strict=True) if matched
+        ]
+
+    # In full (non-first-parent) history, merge commits omit diff numstats on the merge
+    # itself; keep mainline merges whose merged branch contains at least one subfolder commit
+    # so PR lineage stays complete without extra Git subprocesses.
+    merged_ancestors: set[str] = set(raw.mainline_shas)
+    selected: list[tuple[RawCommit, list[tuple[str, int, int]]]] = []
+    for c, matched in zip(raw.commits, matched_by_idx, strict=True):
+        if matched:
+            if len(c.parents) >= 2 and c.full_sha in raw.mainline_shas:
+                _walk_merge_branch(c.parents, raw.parent_map, merged_ancestors)
+            selected.append((c, matched))
+        elif len(c.parents) >= 2 and c.full_sha in raw.mainline_shas:
+            branch_shas = _walk_merge_branch(c.parents, raw.parent_map, merged_ancestors)
+            if any(b_sha in touched_shas for b_sha in branch_shas):
+                selected.append((c, matched))
+    return selected
+
+
+def _slice_history(
+    raw: RawRepoHistory,
+    *,
+    prefix: str,
+    served_base_path: str,
+) -> dict[str, object]:
+    """Project a cached :class:`RawRepoHistory` into the Code River payload for *prefix*."""
+    selected = _select_subfolder_commits(raw, prefix=prefix)
+    if not selected:
+        return _empty_history(
+            served_base_path,
+            git_available=True,
+            used_first_parent=raw.used_first_parent,
+            truncated=raw.truncated,
+        )
 
     commits: list[
-        tuple[str, int, str, list[str], str, dict[str, int], dict[str, int], int, int, int]
+        tuple[str, int, str, tuple[str, ...], str, dict[str, int], dict[str, int], int, int, int]
     ] = []
     commit_full_shas: list[str] = []
     commit_files: list[dict[str, int]] = []
@@ -613,106 +927,60 @@ async def _collect_history(target_dir: Path, *, served_base_path: str) -> dict[s
     mod: dict[str, int] = {}
     f_cnt: Counter[str] = Counter()
     lang_meta: dict[str, tuple[str, str]] = {}
-
     pr_merges = 0
-    cur_hdr: tuple[str, int, str, list[str], str] | None = None
-    cur_full_sha = ""
-    cur_deltas: defaultdict[str, int] = defaultdict(int)
-    cur_churn: defaultdict[str, int] = defaultdict(int)
-    cur_cat_deltas: defaultdict[str, int] = defaultdict(int)
-    cur_lang_deltas: defaultdict[str, int] = defaultdict(int)
-    cur_file_churn: dict[str, int] = {}
-    cur_files = 0
-    cur_ins = 0
-    cur_del = 0
-    expect_first = False
 
-    tokens = log_out.split("\x00")
-    i = 0
-    n_tok = len(tokens)
-    while i < n_tok:
-        tok = tokens[i]
-        if tok == "" and i + 1 < n_tok and tokens[i + 1].startswith("COMMIT\x1f"):
-            if cur_hdr is not None:
-                commits.append(
-                    (*cur_hdr, dict(cur_deltas), dict(cur_churn), cur_files, cur_ins, cur_del)
-                )
-                commit_full_shas.append(cur_full_sha)
-                commit_files.append(cur_file_churn)
-                commit_cat_deltas.append(dict(cur_cat_deltas))
-                commit_lang_deltas.append(dict(cur_lang_deltas))
-            cur_deltas = defaultdict(int)
-            cur_churn = defaultdict(int)
-            cur_cat_deltas = defaultdict(int)
-            cur_lang_deltas = defaultdict(int)
-            cur_file_churn = {}
-            cur_full_sha = ""
-            cur_files = cur_ins = cur_del = 0
-            parts = tokens[i + 1].split("\x1f", 5)
-            if len(parts) == 6:
-                cur_full_sha = parts[1].strip()
-                ts = int(parts[2]) if parts[2].isdigit() else 0
-                author = parts[3] or "Unknown"
-                subject = parts[5].strip()
-                cur_hdr = (
-                    short_commit(cur_full_sha),
-                    ts,
-                    author,
-                    [p for p in parts[4].split() if p],
-                    subject,
-                )
-                if _PR_MERGE_RE.match(subject):
-                    pr_merges += 1
-                expect_first = True
-            else:
-                cur_hdr = None
-            i += 2
-            continue
-        if cur_hdr is not None and tok:
-            entry = (tok[1:] if (expect_first and tok.startswith("\n")) else tok).strip("\r\n")
-            expect_first = False
-            if "\t" in entry:
-                fields = entry.split("\t", 2)
-                if len(fields) == 3:
-                    add_s, del_s, rel = fields
-                    if prefix and rel.startswith(prefix):
-                        rel = rel[len(prefix) :]
-                    elif prefix:
-                        rel = ""
-                    if rel:
-                        ts = cur_hdr[1]
-                        f_cnt[rel] += 1
-                        cur_files += 1
-                        born[rel] = ts if rel not in born else min(born[rel], ts)
-                        mod[rel] = ts if rel not in mod else max(mod[rel], ts)
-                        mod_list = file_mod_ts[rel]
-                        if not mod_list or mod_list[-1] != ts:
-                            mod_list.append(ts)
-                        add_n = int(add_s) if add_s.isdigit() else 0
-                        del_n = int(del_s) if del_s.isdigit() else 0
-                        cur_ins += add_n
-                        cur_del += del_n
-                        cur_file_churn[rel] = cur_file_churn.get(rel, 0) + add_n + del_n
-                        if add_n or del_n:
-                            mod_id = classify_module_group(rel)
-                            cur_deltas[mod_id] += add_n - del_n
-                            cur_churn[mod_id] += add_n + del_n
-                            cat = _classify_river_category(rel)
-                            cur_cat_deltas[cat] += add_n - del_n
-                            lang_id, lang_lbl, lang_dk = _classify_file_family(rel)
-                            lang_meta.setdefault(lang_id, (lang_lbl, lang_dk))
-                            cur_lang_deltas[lang_id] += add_n - del_n
-        i += 1
+    for raw_c, matched_files in selected:
+        if _PR_MERGE_RE.match(raw_c.subject):
+            pr_merges += 1
+        cur_deltas: defaultdict[str, int] = defaultdict(int)
+        cur_churn: defaultdict[str, int] = defaultdict(int)
+        cur_cat_deltas: defaultdict[str, int] = defaultdict(int)
+        cur_lang_deltas: defaultdict[str, int] = defaultdict(int)
+        cur_file_churn: dict[str, int] = {}
+        cur_files = 0
+        cur_ins = 0
+        cur_del = 0
+        ts = raw_c.ts
 
-    if cur_hdr is not None:
-        commits.append((*cur_hdr, dict(cur_deltas), dict(cur_churn), cur_files, cur_ins, cur_del))
-        commit_full_shas.append(cur_full_sha)
+        for rel, add_n, del_n in matched_files:
+            f_cnt[rel] += 1
+            cur_files += 1
+            born[rel] = ts if rel not in born else min(born[rel], ts)
+            mod[rel] = ts if rel not in mod else max(mod[rel], ts)
+            mod_list = file_mod_ts[rel]
+            if not mod_list or mod_list[-1] != ts:
+                mod_list.append(ts)
+            cur_ins += add_n
+            cur_del += del_n
+            cur_file_churn[rel] = cur_file_churn.get(rel, 0) + add_n + del_n
+            if add_n or del_n:
+                mod_id = classify_module_group(rel)
+                cur_deltas[mod_id] += add_n - del_n
+                cur_churn[mod_id] += add_n + del_n
+                cat = _classify_river_category(rel)
+                cur_cat_deltas[cat] += add_n - del_n
+                lang_id, lang_lbl, lang_dk = _classify_file_family(rel)
+                lang_meta.setdefault(lang_id, (lang_lbl, lang_dk))
+                cur_lang_deltas[lang_id] += add_n - del_n
+
+        commits.append(
+            (
+                raw_c.short_sha,
+                ts,
+                raw_c.author,
+                raw_c.parents,
+                raw_c.subject,
+                dict(cur_deltas),
+                dict(cur_churn),
+                cur_files,
+                cur_ins,
+                cur_del,
+            )
+        )
+        commit_full_shas.append(raw_c.full_sha)
         commit_files.append(cur_file_churn)
         commit_cat_deltas.append(dict(cur_cat_deltas))
         commit_lang_deltas.append(dict(cur_lang_deltas))
-
-    if not commits:
-        return _empty_history(served_base_path)
 
     first_ts = min(c[1] for c in commits)
     last_ts = max(c[1] for c in commits)
@@ -882,17 +1150,19 @@ async def _collect_history(target_dir: Path, *, served_base_path: str) -> dict[s
         for fc, _churn, ts, _sha, ci, ins, dels, subj in shockwave_cands[:MAX_SHOCKWAVES]
     ]
 
-    pr_lineage = await _build_pr_lineage(
-        location,
+    pr_lineage = _build_pr_lineage(
         commits,
         commit_full_shas,
         commit_files,
         file_mod_ts,
         first_ts,
         last_ts,
-        used_first_parent=used_first_parent,
+        parent_map=raw.parent_map,
+        mainline_shas_cached=raw.mainline_shas,
+        used_first_parent=raw.used_first_parent,
         chosen_modules={str(s["id"]) for s in module_series},
         chosen_languages={str(s["id"]) for s in language_series},
+        is_subfolder=bool(prefix),
     )
 
     ranked_churn_files = sorted(f_cnt.items(), key=lambda kv: (-kv[1], kv[0]))[
@@ -911,7 +1181,8 @@ async def _collect_history(target_dir: Path, *, served_base_path: str) -> dict[s
         "schema": "metabrowser.code_analysis.history/1",
         "path": served_base_path,
         "git_available": True,
-        "used_first_parent": used_first_parent,
+        "used_first_parent": raw.used_first_parent,
+        "truncated": raw.truncated,
         "total_commits": len(commits),
         "first_commit_ts": first_ts,
         "last_commit_ts": last_ts,
@@ -932,6 +1203,92 @@ async def _collect_history(target_dir: Path, *, served_base_path: str) -> dict[s
     }
 
 
+async def _single_result_stream(
+    payload: dict[str, object],
+) -> AsyncIterator[dict[str, object]]:
+    yield {"type": "result", "data": payload}
+
+
+def _make_history_compute(
+    probe: _GitRepoProbe,
+    *,
+    served_base_path: str,
+    fresh: bool,
+) -> Callable[[ProgressReporter], Awaitable[dict[str, object]]]:
+    repo_location = GitLocation.filesystem(probe.repo_root)
+    raw_key: tuple[object, ...] = ("raw_history", str(probe.repo_root), probe.head_sha)
+
+    async def _compute(reporter: ProgressReporter) -> dict[str, object]:
+        raw_history: RawRepoHistory | None = None
+        async for frame in raw_history_cache.stream(
+            raw_key,
+            lambda raw_reporter: _collect_raw_repo_history(
+                repo_location,
+                reporter=raw_reporter,
+            ),
+            fresh=fresh,
+            initial_progress=HISTORY_INITIAL_PROGRESS,
+        ):
+            frame_type = frame.get("type")
+            if frame_type == "progress":
+                prog = frame.get("progress")
+                if isinstance(prog, Mapping):
+                    raw_count = prog.get("count")
+                    raw_total = prog.get("total")
+                    count_val = (
+                        raw_count
+                        if isinstance(raw_count, int) and not isinstance(raw_count, bool)
+                        else 0
+                    )
+                    total_val = (
+                        raw_total
+                        if isinstance(raw_total, int) and not isinstance(raw_total, bool)
+                        else None
+                    )
+                    if count_val == 0 and total_val is not None:
+                        reporter.set_total(total_val)
+                    else:
+                        reporter.report(count_val, total=total_val)
+            elif frame_type == "result":
+                raw_history = cast("RawRepoHistory", frame["data"])
+
+        if raw_history is None:
+            return _empty_history(served_base_path, git_available=True, truncated=True)
+        return _slice_history(
+            raw_history,
+            prefix=probe.prefix,
+            served_base_path=served_base_path,
+        )
+
+    return _compute
+
+
+async def stream_git_history(
+    target_dir: Path,
+    *,
+    served_base_path: str,
+    fresh: bool = False,
+) -> AsyncIterator[dict[str, object]]:
+    """Stream progress tallies and final Code River Git history for *target_dir*."""
+    probe = await _probe_git_repo(target_dir)
+    if probe is None:
+        return _single_result_stream(_empty_history(served_base_path))
+    cache_key: tuple[object, ...] = (
+        "history",
+        str(probe.repo_root),
+        probe.head_sha,
+        probe.prefix,
+        served_base_path,
+    )
+    return history_cache.stream(
+        cache_key,
+        _make_history_compute(probe, served_base_path=served_base_path, fresh=fresh),
+        fresh=fresh,
+        initial_progress=HISTORY_INITIAL_PROGRESS,
+        min_interval_s=0.0,
+    )
+
+
 async def run_git_history(
     target_dir: Path,
     *,
@@ -939,11 +1296,22 @@ async def run_git_history(
     fresh: bool = False,
 ) -> dict[str, object]:
     """Compute and cache Code River Git history, PR lineage, and per-file churn."""
-    cache_key: tuple[object, ...] = ("history", str(target_dir), served_base_path)
+    probe = await _probe_git_repo(target_dir)
+    if probe is None:
+        return _empty_history(served_base_path)
+    cache_key: tuple[object, ...] = (
+        "history",
+        str(probe.repo_root),
+        probe.head_sha,
+        probe.prefix,
+        served_base_path,
+    )
     return await history_cache.get_or_compute(
         cache_key,
-        lambda: _collect_history(target_dir, served_base_path=served_base_path),
+        _make_history_compute(probe, served_base_path=served_base_path, fresh=fresh),
         fresh=fresh,
+        initial_progress=HISTORY_INITIAL_PROGRESS,
+        min_interval_s=0.0,
     )
 
 
@@ -951,6 +1319,13 @@ __all__ = [
     "CATEGORY_SPECS",
     "COMMIT_KIND_SPECS",
     "FIRST_PARENT_COMMIT_THRESHOLD",
+    "HISTORY_INITIAL_PROGRESS",
+    "HISTORY_LOG_FIRST_PARENT_TIMEOUT_S",
+    "HISTORY_LOG_FULL_TIMEOUT_S",
+    "HISTORY_MAX_STDOUT_BYTES",
+    "HISTORY_PROBE_TIMEOUT_S",
+    "HISTORY_TOPOLOGY_MAX_BYTES",
+    "HISTORY_TOPOLOGY_TIMEOUT_S",
     "MAX_FILE_CHURN_ENTRIES",
     "MAX_MILESTONES",
     "MAX_PR_LINEAGE",
@@ -958,5 +1333,8 @@ __all__ = [
     "MAX_RIVER_MODULES",
     "MAX_SHOCKWAVES",
     "SHOCKWAVE_MIN_FILES",
+    "RawCommit",
+    "RawRepoHistory",
     "run_git_history",
+    "stream_git_history",
 ]

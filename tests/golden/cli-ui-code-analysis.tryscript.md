@@ -189,6 +189,26 @@ $ node tests/dom/code-analysis-view-session.js
     ],
     "edge_count": 2
   },
+  "navigation_and_tallies": {
+    "max_concurrent_streams": 2,
+    "history_waited_for_report": true,
+    "report_tally_upgraded_in_place": "40 of 100 files analyzed",
+    "contours_tally_upgraded_in_place": "120 of 200 files graphed",
+    "hotspots_tally_upgraded_in_place": "120 of 200 files graphed",
+    "river_tally_upgraded_in_place": "420 of 861 commits scanned",
+    "tallies_cleared_on_completion": true,
+    "suspend_aborts_in_flight": true,
+    "resume_reattaches_non_fresh": true,
+    "settled_resume_zero_requests": true,
+    "inventory_change_skips_history": true,
+    "folder_switch_non_fresh": true,
+    "same_folder_refresh_fresh": true,
+    "subfolder_preserves_code_fragment": {
+      "path": "src",
+      "fragment": "code",
+      "viewId": "code"
+    }
+  },
   "error": "fdu report unavailableInstall compatible fdu. Run: brew install fduRetry",
   "lifecycle": {
     "report_first_non_blocking": true,

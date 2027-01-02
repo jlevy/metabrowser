@@ -1,11 +1,15 @@
 // Code Analysis folder tab controller.
 //
 // First-paint architecture:
-//   1. /report paints immediately (summary, Code by Language, Where the Code Lives, Diagnostics).
-//   2. /graph and /history stream in parallel without blocking first paint, hydrating the
-//      DAG/Cycles status badge, Code River slot, Complexity Contours slot, Cycle Inspector,
-//      and Structural Hotspots tables.
-//   3. The Show ignored checkbox stays mounted across every scope change so focus is kept
+//   1. /report and /graph launch first (at most 2 concurrent streams, preserving HTTP/1.1
+//      slots for Overview, Files, Diff, and /api/health); /report paints immediately
+//      (summary, Code by Language, Where the Code Lives, Diagnostics).
+//   2. /history launches as soon as /report settles, hydrating Code River and churn while
+//      keeping <= 2 concurrent requests open at every instant.
+//   3. All three empty-state slots upgrade in place from Tier 1 to Tier 2 measured tallies
+//      via mb.createTallyProgress and abort immediately on suspend() so inactive views
+//      never hold sockets open.
+//   4. The Show ignored checkbox stays mounted across every scope change so focus is kept
 //      and retireAll() prevents stale replies from ever relabeling a new scope.
 
 import {
@@ -183,9 +187,21 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   let loadError = null;
   /** @type {string | null} */
   let graphError = null;
+  /** @type {string | null} */
+  let historyError = null;
   let graphPending = false;
   let historyPending = false;
   let reportPending = false;
+  /** @type {MetabrowserProgressSnapshot | null} */
+  let reportProgress = null;
+  /** @type {MetabrowserProgressSnapshot | null} */
+  let graphProgress = null;
+  /** @type {MetabrowserProgressSnapshot | null} */
+  let historyProgress = null;
+  /** @type {MetabrowserTallyProgressHandle | null} */
+  let reportTally = null;
+  /** @type {MetabrowserTallyProgressHandle | null} */
+  let hotspotsTally = null;
   let hasCompletedInitialLoad = false;
   let pendingInventoryRefresh = false;
   let cycleMenuOpen = false;
@@ -194,6 +210,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   let disposed = false;
   let suspended = false;
   let dirtyWhileSuspended = false;
+  let needsHydration = false;
   let requestSeq = 0;
   let graphRequestSeq = 0;
   /** @type {AbortController | null} */
@@ -267,9 +284,65 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       });
       cycleMenuOpen = false;
       activeCyclePaths = null;
-      void fetchData({ fresh: false, resetScope: true });
+      void fetchData({ fresh: false, resetScope: true, refreshHistory: false });
     },
   });
+
+  /**
+   * Request a Code Analysis data hook with opt-in NDJSON streaming when supported,
+   * falling back cleanly to `fetchPluginData` in minimal test stubs.
+   *
+   * @param {string} route
+   * @param {Record<string, unknown>} params
+   * @param {MetabrowserPluginDataStreamOptions} [streamOptions]
+   */
+  function fetchStream(route, params, streamOptions) {
+    if (typeof mb.fetchPluginDataStream === "function") {
+      return mb.fetchPluginDataStream("code-analysis", route, params, streamOptions);
+    }
+    return mb.fetchPluginData("code-analysis", route, params, { signal: streamOptions?.signal });
+  }
+
+  /**
+   * Mount a persistent tally progress handle, falling back to `createLoadingProgress`
+   * when a minimal test stub does not provide `createTallyProgress`.
+   *
+   * @param {HTMLElement} host
+   * @param {"missing" | "busy"} kind
+   * @param {string} accessibleLabel
+   * @returns {MetabrowserTallyProgressHandle}
+   */
+  function mountTallyProgress(host, kind, accessibleLabel) {
+    if (typeof mb.createTallyProgress === "function") {
+      return mb.createTallyProgress(host, { kind, label: accessibleLabel, doc });
+    }
+    const element = mb.createLoadingProgress(
+      kind === "busy" ? "updating" : "missing",
+      accessibleLabel,
+      doc,
+    );
+    host.append(element);
+    return {
+      element,
+      update() {},
+      clear() {
+        element.remove();
+      },
+      dispose() {
+        element.remove();
+      },
+    };
+  }
+
+  function disposeReportTally() {
+    reportTally?.dispose();
+    reportTally = null;
+  }
+
+  function disposeHotspotsTally() {
+    hotspotsTally?.dispose();
+    hotspotsTally = null;
+  }
 
   /** @param {string} title @param {string} sectionName */
   function section(title, sectionName) {
@@ -290,13 +363,18 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
    * Open a served path (file or folder) through Metabrowser's shared navigation API.
    * @param {string} servedPath
    * @param {string} [fragment]
+   * @param {string} [viewId]
    */
-  function openPath(servedPath, fragment) {
+  function openPath(servedPath, fragment, viewId) {
     if (!mb.navigation || typeof mb.navigation.open !== "function") {
       return;
     }
     const target = fragment ? { path: servedPath, fragment } : { path: servedPath };
-    void mb.navigation.open(target);
+    if (viewId) {
+      void mb.navigation.open(target, { viewId });
+    } else {
+      void mb.navigation.open(target);
+    }
   }
 
   /**
@@ -385,8 +463,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     const seq = requestSeq;
     const gSeq = ++graphRequestSeq;
     try {
-      const result = await mb.fetchPluginData(
-        "code-analysis",
+      const result = await fetchStream(
         "graph",
         graphParams(currentPath, state, { lang: dialects }),
         { signal: controller.signal },
@@ -471,6 +548,8 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       history,
       graphPending,
       historyPending,
+      graphProgress,
+      historyProgress,
       graphError,
       activeLanguage: state.activeLanguage,
       playheadCutoffTs,
@@ -719,7 +798,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
                 text: row.name,
               });
               btn.addEventListener("click", () => {
-                openPath(joinServedPath(currentPath, row.path));
+                openPath(joinServedPath(currentPath, row.path), "code", "code");
               });
               return btn;
             })();
@@ -835,23 +914,48 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   }
 
   function renderHotspots() {
-    unbindHotspotTabs?.();
-    unbindHotspotTabs = null;
     mb.tooltip?.hide?.(hotspotsHost);
-    hotspotsHost.textContent = "";
     if (!report) {
+      unbindHotspotTabs?.();
+      unbindHotspotTabs = null;
+      disposeHotspotsTally();
+      hotspotsHost.textContent = "";
       return;
     }
     if (graphPending && !graph) {
-      const loadingSec = section("Structural Hotspots", "hotspots");
-      loadingSec.append(mb.createLoadingProgress("missing", "Loading structural hotspots", doc));
-      hotspotsHost.append(loadingSec);
+      if (!hotspotsTally) {
+        unbindHotspotTabs?.();
+        unbindHotspotTabs = null;
+        hotspotsHost.textContent = "";
+        const loadingSec = section("Structural Hotspots", "hotspots");
+        hotspotsTally = mountTallyProgress(loadingSec, "busy", "Graphing code structure");
+        hotspotsHost.append(loadingSec);
+      }
+      if (graphProgress) {
+        hotspotsTally.update(graphProgress);
+      }
       return;
     }
+    disposeHotspotsTally();
+    unbindHotspotTabs?.();
+    unbindHotspotTabs = null;
+    hotspotsHost.textContent = "";
     if (graphError && !graph) {
       const errSec = section("Structural Hotspots", "hotspots");
       const retry = el(doc, "button", { class: "btn", type: "button", text: "Retry" });
-      retry.addEventListener("click", () => void fetchSecondaryData({ fresh: true }));
+      retry.addEventListener("click", () => {
+        if (disposed || suspended) {
+          return;
+        }
+        const controller = activeAbort ?? new AbortController();
+        activeAbort = controller;
+        void runGraphFetch({
+          fresh: true,
+          controller,
+          seq: requestSeq,
+          gSeq: ++graphRequestSeq,
+        });
+      });
       errSec.append(
         el(
           doc,
@@ -1090,11 +1194,15 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   }
 
   function renderStatus() {
-    statusRegion.textContent = "";
-    root.setAttribute("aria-busy", String(!report && !loadError));
+    root.setAttribute("aria-busy", String(!report && !loadError && reportPending));
     if (loadError) {
+      disposeReportTally();
+      statusRegion.textContent = "";
       const retry = el(doc, "button", { class: "btn ca-retry-btn", type: "button", text: "Retry" });
-      retry.addEventListener("click", () => void fetchData({ fresh: true, resetScope: true }));
+      retry.addEventListener(
+        "click",
+        () => void fetchData({ fresh: true, resetScope: true, refreshHistory: true }),
+      );
       const copy = el(doc, "div", { class: "ca-notice-copy" }, el(doc, "p", { text: loadError }));
       statusRegion.append(
         el(
@@ -1110,13 +1218,23 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       }
       return copy;
     }
-    if (!report) {
-      statusRegion.append(mb.createLoadingProgress("missing", "Loading code analysis", doc));
+    if (!report && reportPending) {
+      if (!reportTally) {
+        statusRegion.replaceChildren();
+        reportTally = mountTallyProgress(statusRegion, "missing", "Analyzing code metrics");
+      }
+      if (reportProgress) {
+        reportTally.update(reportProgress);
+      }
+      return null;
     }
+    disposeReportTally();
+    statusRegion.textContent = "";
     return null;
   }
 
-  function retireAll() {
+  /** @param {boolean} [keepPending] */
+  function retireAll(keepPending = false) {
     // Keep focus inside Code while Diagnostics or Retry is absent. Hand it back
     // only if the user has not moved elsewhere during the request.
     const hadFocus =
@@ -1136,12 +1254,18 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     history = null;
     loadError = null;
     graphError = null;
-    reportPending = false;
+    historyError = null;
+    reportPending = keepPending;
     graphPending = false;
     historyPending = false;
+    reportProgress = null;
+    graphProgress = null;
+    historyProgress = null;
     playheadCutoffTs = null;
     cycleMenuOpen = false;
     activeCyclePaths = null;
+    disposeReportTally();
+    disposeHotspotsTally();
     renderScopeMeta();
     renderReport();
     renderCyclePanel();
@@ -1151,6 +1275,20 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     renderStatus();
     if (hadFocus && !suspended) {
       statusRegion.focus({ preventScroll: true });
+    }
+  }
+
+  /** @param {number} seq */
+  function maybeCompleteLoad(seq) {
+    if (disposed || seq !== requestSeq) {
+      return;
+    }
+    if (!reportPending && !graphPending && !historyPending) {
+      hasCompletedInitialLoad = true;
+      if (activeAbort && !activeAbort.signal.aborted) {
+        activeAbort = null;
+      }
+      maybeDrainPendingInventoryRefresh();
     }
   }
 
@@ -1168,122 +1306,142 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
       if (!disposed && !suspended) {
-        void fetchData({ fresh: true, resetScope: false });
+        void fetchData({ fresh: true, resetScope: false, refreshHistory: false });
       }
     }, INVENTORY_REFRESH_DEBOUNCE_MS);
   }
 
   /**
-   * @param {{ fresh: boolean }} requestOptions
-   * @param {AbortController} [sharedController]
-   * @param {number} [sharedSeq]
+   * @param {{ fresh: boolean, controller: AbortController, seq: number, gSeq: number }} opts
    */
-  async function fetchSecondaryData(requestOptions, sharedController, sharedSeq) {
+  async function runGraphFetch({ fresh, controller, seq, gSeq }) {
     if (disposed || suspended) {
       return;
     }
-    const seq = sharedSeq ?? requestSeq;
-    const gSeq = ++graphRequestSeq;
-    const controller = sharedController ?? activeAbort ?? new AbortController();
     graphPending = true;
-    historyPending = true;
     graphError = null;
-    if (report) {
+    graphProgress = null;
+    if (report && !graph) {
       renderHotspots();
       syncVizPanels();
     }
-
-    const graphPromise = mb
-      .fetchPluginData(
-        "code-analysis",
-        "graph",
-        graphParams(currentPath, state, { fresh: requestOptions.fresh }),
-        { signal: controller.signal },
-      )
-      .then((result) => {
-        if (
-          disposed ||
-          seq !== requestSeq ||
-          gSeq !== graphRequestSeq ||
-          controller.signal.aborted
-        ) {
-          return;
-        }
-        graph = /** @type {Record<string, unknown>} */ (result);
-        graphPending = false;
-        graphError = null;
-        if (report) {
-          renderScopeMeta();
-          renderCyclePanel();
-          renderHotspots();
-          renderDiagnostics();
-          syncVizPanels();
-        }
-      })
-      .catch((error) => {
-        if (
-          disposed ||
-          seq !== requestSeq ||
-          gSeq !== graphRequestSeq ||
-          controller.signal.aborted
-        ) {
-          return;
-        }
-        graphPending = false;
-        if (!graph) {
-          graphError = errorMessage(error);
-        }
-        if (report) {
-          renderScopeMeta();
-          renderHotspots();
-          syncVizPanels();
-        }
+    try {
+      const result = await fetchStream("graph", graphParams(currentPath, state, { fresh }), {
+        signal: controller.signal,
+        onProgress(snapshot) {
+          if (
+            disposed ||
+            seq !== requestSeq ||
+            gSeq !== graphRequestSeq ||
+            controller.signal.aborted ||
+            graph
+          ) {
+            return;
+          }
+          graphProgress = snapshot;
+          if (report) {
+            hotspotsTally?.update(snapshot);
+            syncVizPanels();
+          }
+        },
       });
-
-    const historyPromise = mb
-      .fetchPluginData(
-        "code-analysis",
-        "history",
-        historyParams(currentPath, { fresh: requestOptions.fresh }),
-        { signal: controller.signal },
-      )
-      .then((result) => {
-        if (disposed || seq !== requestSeq || controller.signal.aborted) {
-          return;
-        }
-        history = /** @type {Record<string, unknown>} */ (result);
-        historyPending = false;
-        if (report) {
-          renderDiagnostics();
-          syncVizPanels();
-        }
-      })
-      .catch(() => {
-        if (disposed || seq !== requestSeq || controller.signal.aborted) {
-          return;
-        }
-        historyPending = false;
-        if (report) {
-          renderDiagnostics();
-          syncVizPanels();
-        }
-      });
-
-    await Promise.allSettled([graphPromise, historyPromise]);
-    if (!disposed && seq === requestSeq) {
-      hasCompletedInitialLoad = true;
-      maybeDrainPendingInventoryRefresh();
+      if (disposed || seq !== requestSeq || gSeq !== graphRequestSeq || controller.signal.aborted) {
+        return;
+      }
+      graph = /** @type {Record<string, unknown>} */ (result);
+      graphPending = false;
+      graphError = null;
+      graphProgress = null;
+      if (report) {
+        renderScopeMeta();
+        renderCyclePanel();
+        renderHotspots();
+        renderDiagnostics();
+        syncVizPanels();
+      }
+    } catch (error) {
+      if (disposed || seq !== requestSeq || gSeq !== graphRequestSeq || controller.signal.aborted) {
+        return;
+      }
+      graphPending = false;
+      graphProgress = null;
+      if (!graph) {
+        graphError = errorMessage(error);
+      }
+      if (report) {
+        renderScopeMeta();
+        renderHotspots();
+        syncVizPanels();
+      }
+    } finally {
+      maybeCompleteLoad(seq);
     }
   }
 
-  /** @param {{ fresh: boolean, resetScope?: boolean }} requestOptions */
+  /**
+   * @param {{ fresh: boolean, controller: AbortController, seq: number }} opts
+   */
+  async function runHistoryFetch({ fresh, controller, seq }) {
+    if (disposed || suspended) {
+      return;
+    }
+    historyPending = true;
+    historyError = null;
+    historyProgress = null;
+    if (report && !history) {
+      syncVizPanels();
+    }
+    try {
+      const result = await fetchStream("history", historyParams(currentPath, { fresh }), {
+        signal: controller.signal,
+        onProgress(snapshot) {
+          if (disposed || seq !== requestSeq || controller.signal.aborted || history) {
+            return;
+          }
+          historyProgress = snapshot;
+          if (report) {
+            syncVizPanels();
+          }
+        },
+      });
+      if (disposed || seq !== requestSeq || controller.signal.aborted) {
+        return;
+      }
+      history = /** @type {Record<string, unknown>} */ (result);
+      historyPending = false;
+      historyError = null;
+      historyProgress = null;
+      if (report) {
+        renderDiagnostics();
+        syncVizPanels();
+      }
+    } catch (error) {
+      if (disposed || seq !== requestSeq || controller.signal.aborted) {
+        return;
+      }
+      historyPending = false;
+      historyProgress = null;
+      if (!history) {
+        historyError = errorMessage(error);
+      }
+      if (report) {
+        renderDiagnostics();
+        syncVizPanels();
+      }
+    } finally {
+      maybeCompleteLoad(seq);
+    }
+  }
+
+  /** @param {{ fresh: boolean, resetScope?: boolean, refreshHistory?: boolean }} requestOptions */
   async function fetchData(requestOptions) {
     if (disposed) {
       return;
     }
     const resetScope = requestOptions.resetScope ?? !report;
+    const refreshHistory = Boolean(requestOptions.refreshHistory);
     if (resetScope) {
-      retireAll();
+      retireAll(!suspended);
     } else {
       // Smooth same-scope refresh: keep existing rendered content & canvases mounted in place
       // (docs/design-system.md, "Refreshing Content") instead of blanking the page.
@@ -1292,33 +1450,71 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       activeLangGraphAbort?.abort();
       activeLangGraphAbort = null;
       requestSeq += 1;
+      graphRequestSeq += 1;
       loadError = null;
+      graphError = null;
+      historyError = null;
+      reportProgress = null;
+      graphProgress = null;
+      historyProgress = null;
     }
     if (suspended) {
-      dirtyWhileSuspended = true;
+      if (requestOptions.fresh) {
+        dirtyWhileSuspended = true;
+      } else {
+        needsHydration = true;
+      }
       return;
     }
     const controller = new AbortController();
     activeAbort = controller;
     const seq = requestSeq;
+    const gSeq = ++graphRequestSeq;
+    const willFetchHistory = refreshHistory || !history;
+    const historyFresh = refreshHistory && requestOptions.fresh;
+
     reportPending = true;
+    graphPending = true;
+    historyPending = Boolean(report && willFetchHistory);
+    renderStatus();
+    if (report && !graph) {
+      renderHotspots();
+    }
+    if (report && (!graph || !history)) {
+      syncVizPanels();
+    }
 
-    // Launch /graph and /history in parallel with /report on the same tick so cold load does
-    // not pay sequential latency; /report still paints first as soon as it resolves.
-    void fetchSecondaryData(requestOptions, controller, seq);
+    // Launch at most 2 concurrent long streams (/report + /graph) on the initial tick so
+    // the browser's 6-connection HTTP/1.1 pool keeps slots free for Overview/Files/Diff;
+    // /history launches immediately once /report settles.
+    void runGraphFetch({ fresh: requestOptions.fresh, controller, seq, gSeq });
 
+    let reportSucceeded = false;
     try {
-      const result = await mb.fetchPluginData(
-        "code-analysis",
+      const result = await fetchStream(
         "report",
-        reportParams(currentPath, state, requestOptions),
-        { signal: controller.signal },
+        reportParams(currentPath, state, { fresh: requestOptions.fresh }),
+        {
+          signal: controller.signal,
+          onProgress(snapshot) {
+            if (disposed || seq !== requestSeq || controller.signal.aborted || report) {
+              return;
+            }
+            reportProgress = snapshot;
+            reportTally?.update(snapshot);
+          },
+        },
       );
       if (disposed || seq !== requestSeq || controller.signal.aborted) {
         return;
       }
+      reportSucceeded = true;
       reportPending = false;
+      reportProgress = null;
       report = /** @type {Record<string, unknown>} */ (result);
+      if (willFetchHistory) {
+        historyPending = true;
+      }
       renderScopeMeta();
       renderReport();
       renderCyclePanel();
@@ -1326,14 +1522,15 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       renderDiagnostics();
       syncVizPanels();
       renderStatus();
-      maybeDrainPendingInventoryRefresh();
     } catch (error) {
       if (disposed || seq !== requestSeq || controller.signal.aborted) {
         return;
       }
       reportPending = false;
+      reportProgress = null;
       // Preserve existing content on passive refresh failure; only blank when nothing is rendered.
       if (!report) {
+        historyPending = false;
         renderScopeMeta();
         renderReport();
         renderCyclePanel();
@@ -1365,7 +1562,15 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
           // The original report error remains useful if the status probe also fails.
         }
       }
-      maybeDrainPendingInventoryRefresh();
+    } finally {
+      if (!disposed && !suspended && seq === requestSeq && !controller.signal.aborted) {
+        if (willFetchHistory && (reportSucceeded || report)) {
+          void runHistoryFetch({ fresh: historyFresh, controller, seq });
+        } else {
+          historyPending = false;
+          maybeCompleteLoad(seq);
+        }
+      }
     }
   }
 
@@ -1398,11 +1603,11 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         pendingInventoryRefresh = true;
         return;
       }
-      void fetchData({ fresh: true, resetScope: false });
+      void fetchData({ fresh: true, resetScope: false, refreshHistory: false });
     }, INVENTORY_REFRESH_DEBOUNCE_MS);
   });
 
-  const initialLoad = fetchData({ fresh: false, resetScope: true });
+  const initialLoad = fetchData({ fresh: false, resetScope: true, refreshHistory: false });
 
   return Object.freeze({
     ready: initialLoad,
@@ -1412,25 +1617,49 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       }
       suspended = true;
       mb.tooltip?.hide?.(root);
-      riverPanel?.suspend?.();
-      contoursPanel?.suspend?.();
+      // Immediately release HTTP/1.1 sockets when leaving the Code tab or folder so
+      // inactive retained views never starve Overview/Files/Diff navigation.
+      activeAbort?.abort();
+      activeAbort = null;
+      activeLangGraphAbort?.abort();
+      activeLangGraphAbort = null;
+      reportPending = false;
+      graphPending = false;
+      historyPending = false;
+      reportProgress = null;
+      graphProgress = null;
+      historyProgress = null;
+      needsHydration =
+        (!report && !loadError) || (!graph && !graphError) || (!history && !historyError);
+      if (pendingInventoryRefresh) {
+        pendingInventoryRefresh = false;
+        dirtyWhileSuspended = true;
+      }
       if (debounceTimer !== null) {
         clearTimeout(debounceTimer);
         debounceTimer = null;
         dirtyWhileSuspended = true;
       }
+      disposeReportTally();
+      disposeHotspotsTally();
+      riverPanel?.suspend?.();
+      contoursPanel?.suspend?.();
     },
     resume() {
       if (disposed || !suspended) {
         return;
       }
       suspended = false;
-      riverPanel?.resume?.();
-      contoursPanel?.resume?.();
       if (dirtyWhileSuspended) {
         dirtyWhileSuspended = false;
-        void fetchData({ fresh: true, resetScope: false });
+        needsHydration = false;
+        void fetchData({ fresh: true, resetScope: false, refreshHistory: false });
+      } else if (needsHydration) {
+        needsHydration = false;
+        void fetchData({ fresh: false, resetScope: false, refreshHistory: false });
       }
+      riverPanel?.resume?.();
+      contoursPanel?.resume?.();
     },
     dispose() {
       if (disposed) {
@@ -1446,6 +1675,8 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         clearTimeout(debounceTimer);
         debounceTimer = null;
       }
+      disposeReportTally();
+      disposeHotspotsTally();
       unsubscribeInventory?.();
       unbindControls?.();
       unbindHotspotTabs?.();
@@ -1470,7 +1701,11 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         cycleMenuOpen = false;
         activeCyclePaths = null;
       }
-      await fetchData({ fresh: true, resetScope: pathChanged });
+      await fetchData({
+        fresh: !pathChanged,
+        resetScope: pathChanged,
+        refreshHistory: !pathChanged,
+      });
       return !disposed;
     },
   });

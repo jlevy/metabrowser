@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
 from metabrowser.builtin_plugins.code_analysis.fdu_runner import (
     DEFAULT_DEPTH,
@@ -29,11 +29,11 @@ from metabrowser.builtin_plugins.code_analysis.fdu_runner import (
     IgnoredMode,
     SizeMode,
     TimeMode,
-    run_fdu_graph,
-    run_fdu_report,
+    stream_fdu_graph,
+    stream_fdu_report,
 )
 from metabrowser.builtin_plugins.code_analysis.fdu_status import fdu_status
-from metabrowser.builtin_plugins.code_analysis.git_history import run_git_history
+from metabrowser.builtin_plugins.code_analysis.git_history import stream_git_history
 from metabrowser.builtin_plugins.code_analysis.graph_model import (
     DEFAULT_MAX_GRAPH_FILES,
     DEFAULT_MAX_SYMBOLS_PER_FILE,
@@ -44,6 +44,7 @@ from metabrowser.builtin_plugins.code_analysis.graph_model import (
 )
 from metabrowser.plugin_api import (
     UnsupportedSourceCapabilityError,
+    progressive_response,
     relativize_path,
     resolve_directory,
 )
@@ -60,6 +61,12 @@ def _error_response(
     if param is not None:
         body["param"] = param
     return JSONResponse(body, status_code=status_code)
+
+
+def _map_code_analysis_error(exc: Exception) -> tuple[int, dict[str, object]] | None:
+    if isinstance(exc, CodeAnalysisError):
+        return 503, exc.to_json()
+    return None
 
 
 def _parse_bool(request: Request, name: str, *, default: bool = False) -> tuple[bool, str | None]:
@@ -195,7 +202,7 @@ async def status_handler(request: Request) -> JSONResponse:
     return JSONResponse(status.to_json())
 
 
-async def report_handler(request: Request) -> JSONResponse:
+async def report_handler(request: Request) -> Response:
     """GET ``/api/plugin/code-analysis/report``: normalized ``fdu.report/14`` metrics."""
     resolved = _resolve_target_directory(request)
     if isinstance(resolved, JSONResponse):
@@ -256,8 +263,9 @@ async def report_handler(request: Request) -> JSONResponse:
     if err is not None:
         return _error_response(400, err, code="invalid_parameter", param="fresh")
 
-    try:
-        payload = await run_fdu_report(
+    return await progressive_response(
+        request,
+        lambda: stream_fdu_report(
             target_dir,
             served_base_path=served_rel,
             ignored=ignored,
@@ -270,13 +278,12 @@ async def report_handler(request: Request) -> JSONResponse:
             include_files=include_files,
             viz_limit=viz_limit,
             fresh=fresh,
-        )
-    except CodeAnalysisError as exc:
-        return JSONResponse(exc.to_json(), status_code=503)
-    return JSONResponse(payload)
+        ),
+        error_mapper=_map_code_analysis_error,
+    )
 
 
-async def graph_handler(request: Request) -> JSONResponse:
+async def graph_handler(request: Request) -> Response:
     """GET ``/api/plugin/code-analysis/graph``: aggregated ``fdu.graph/1`` structure."""
     resolved = _resolve_target_directory(request)
     if isinstance(resolved, JSONResponse):
@@ -315,8 +322,9 @@ async def graph_handler(request: Request) -> JSONResponse:
     if err is not None:
         return _error_response(400, err, code="invalid_parameter", param="fresh")
 
-    try:
-        payload = await run_fdu_graph(
+    return await progressive_response(
+        request,
+        lambda: stream_fdu_graph(
             target_dir,
             served_base_path=served_rel,
             ignored=ignored,
@@ -324,13 +332,12 @@ async def graph_handler(request: Request) -> JSONResponse:
             max_files=max_files,
             max_symbols_per_file=max_symbols_per_file,
             fresh=fresh,
-        )
-    except CodeAnalysisError as exc:
-        return JSONResponse(exc.to_json(), status_code=503)
-    return JSONResponse(payload)
+        ),
+        error_mapper=_map_code_analysis_error,
+    )
 
 
-async def history_handler(request: Request) -> JSONResponse:
+async def history_handler(request: Request) -> Response:
     """GET ``/api/plugin/code-analysis/history``: bounded Git Code River and file churn."""
     resolved = _resolve_target_directory(request)
     if isinstance(resolved, JSONResponse):
@@ -341,8 +348,10 @@ async def history_handler(request: Request) -> JSONResponse:
     if err is not None:
         return _error_response(400, err, code="invalid_parameter", param="fresh")
 
-    payload = await run_git_history(target_dir, served_base_path=served_rel, fresh=fresh)
-    return JSONResponse(payload)
+    return await progressive_response(
+        request,
+        lambda: stream_git_history(target_dir, served_base_path=served_rel, fresh=fresh),
+    )
 
 
 __all__ = ["graph_handler", "history_handler", "report_handler", "status_handler"]
