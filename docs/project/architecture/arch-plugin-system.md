@@ -97,14 +97,16 @@ plugin loads exactly the providers it declares.
 
 ## Manifests
 
-`load_manifest` parses `manifest.toml` with `tomllib` into Pydantic models that forbid
-unknown keys, then `PluginManifest.validate_consistency` collects every problem at once:
-the SDK gate below, an empty or contradictory match predicate, a duplicate view id or
-second default view in a kind, a data-hook route that repeats or contains `/`, a
-malformed `module:callable`, a container naming a route the plugin does not declare, and
-an extra asset that is not a plain filename.
-`keymap.view_key_error` refuses a view key that is not one letter, or that the shell
-reserves in every kind.
+`load_manifest` parses `manifest.toml` with `tomllib`, checks the SDK gate on raw TOML
+ahead of schema validation so unknown fields from a newer SDK do not mask an upgrade
+diagnostic, then validates into Pydantic models that forbid unknown keys and runs
+`PluginManifest.validate_consistency`. `validate_consistency` enforces the same SDK gate
+for direct model construction and collects every remaining problem at once: an empty or
+contradictory match predicate, a duplicate view id or second default view in a kind, a
+data-hook route that repeats or contains `/`, a malformed `module:callable`, a container
+naming a route the plugin does not declare, and an extra asset that is not a plain
+filename. `keymap.view_key_error` refuses a view key that is not one letter, or that the
+shell reserves in every kind.
 
 A kind’s tabs are `merge_views` of the built-in `VIEW_REGISTRY` in `file_kinds.py` and
 every plugin’s `[[view]]` entries in discovery order.
@@ -115,14 +117,13 @@ function the server serves.
 
 ## The SDK Version Gate
 
-`PLUGIN_SDK_VERSION` in `plugin_loader/manifest.py` is the browser contract this host
-provides. A manifest’s `sdk_version` must equal it; an omitted value resolves to
-`_IMPLICIT_PLUGIN_SDK_VERSION`, the original SDK, never to the host’s current one.
-A mismatch is a validation problem, so the plugin is refused at load with a message
-naming the required version, and `metab --doctor` reports it first.
-There is no negotiation and no shim.
-An additive SDK method does not change the version; a break bumps it and every built-in
-manifest in one commit.
+`PLUGIN_SDK_VERSION` in `plugin_loader/manifest.py` is the contract the host provides.
+The loader reads the manifest’s `sdk_version` before validating the full schema.
+The host accepts the same minor and any patch up to the one it provides.
+The omitted version resolves to `_IMPLICIT_PLUGIN_SDK_VERSION`, the original SDK.
+`metab doctor` names incompatible versions even when the manifest uses unknown fields.
+Additions bump the patch.
+A break bumps the minor and updates every built-in manifest in one commit.
 [Compatibility and Legacy Code](../../dev-workflow.md#compatibility-and-legacy-code)
 gives the reasons.
 

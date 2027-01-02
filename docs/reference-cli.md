@@ -584,10 +584,11 @@ table fits within 88 columns; pass `-v`/`--verbose` to list hook routes undernea
 run `metab plugins show <name>` for one plugin’s full manifest.
 The structured inventory includes both `plugins` and `errors`. Discovery errors leave
 the accepted plugins in the output and set a nonzero exit status.
-If discovery reports an SDK mismatch, check `metab --version` and the
-`plugin.sdk_version` in `metab plugins show markdown --json`. The SDK 0.10 host rejects
-0.9 manifests even for plugins that never call `renderIndexProgress`. Keep those plugins
-with CLI 0.19.0 until you can
+If discovery reports an SDK mismatch, the error message names the host’s exact
+`PLUGIN_SDK_VERSION` (whereas `metab plugins show markdown --json` shows the minimum SDK
+patch the built-in manifest declares within the host’s minor).
+The SDK 0.10 host rejects 0.9 manifests even for plugins that never call
+`renderIndexProgress`. Keep those plugins with CLI 0.19.0 until you can
 [upgrade the plugin and host together](plugin-sdk-reference.md#moving-from-sdk-09-to-010).
 See [inspecting plugins](plugin-sdk-reference.md#inspecting-plugins).
 [Diagnose Your Setup](guide-installation.md#diagnose-your-setup) explains how to choose

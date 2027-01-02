@@ -28,8 +28,8 @@ The documents are the source of truth; read them before writing code:
 - A renderer returns a disposer, loads large assets on demand, and bounds its work at a
   size it measured
   ([Rendering Large Content](../../../docs/arch-large-content-rendering.md)).
-- Changing the manifest schema or SDK contract means bumping `PLUGIN_SDK_VERSION` and
-  every built-in manifest in the same commit.
+- Bump the `PLUGIN_SDK_VERSION` patch for an additive manifest or SDK change, and bump
+  its minor (updating every built-in manifest in the same commit) for a breaking change.
 
 Finish with `make verify`. Release notes are drafted at release time from Git history
 and beads rather than per-change fragment files.

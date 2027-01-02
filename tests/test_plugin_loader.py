@@ -125,7 +125,7 @@ id = "myk"
 match = { ext = ".myk" }
 """,
     )
-    with pytest.raises(ValueError, match=r"targets browser SDK '0\.1'"):
+    with pytest.raises(ValueError, match=r"targets plugin SDK '0\.1'"):
         load_manifest(plugin_dir / "manifest.toml")
 
 
@@ -144,7 +144,7 @@ id = "myk"
 match = { ext = ".myk" }
 """,
     )
-    with pytest.raises(ValueError, match="targets browser SDK"):
+    with pytest.raises(ValueError, match="targets plugin SDK"):
         load_manifest(plugin_dir / "manifest.toml")
 
 
@@ -161,7 +161,7 @@ id = "myk"
 match = { ext = ".myk" }
 """,
     )
-    with pytest.raises(ValueError, match=r"targets browser SDK '0\.4'.*provides '0\.10'"):
+    with pytest.raises(ValueError, match=r"targets plugin SDK '0\.4'.*provides '0\.10'"):
         load_manifest(plugin_dir / "manifest.toml")
 
 
