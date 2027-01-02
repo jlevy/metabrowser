@@ -52,10 +52,21 @@ MAX_HOME_ENTRIES: Final = 2000
 NESTED: Final = ((".claude", "claude"), (".codex", "codex"))
 
 
+def is_within(path: Path, root: Path) -> bool:
+    """True when *path* resolves inside (or equal to) *root*."""
+
+    try:
+        resolved_root = root.resolve()
+        resolved_path = path.resolve()
+    except OSError:
+        return False
+    return resolved_path == resolved_root or resolved_root in resolved_path.parents
+
+
 def is_claude_home(folder: Path) -> bool:
     """True when *folder* has ``projects/`` and one Claude Code marker."""
 
-    if not _is_dir(folder / "projects"):
+    if not _is_real_dir(folder / "projects"):
         return False
     return any(os.path.lexists(folder / marker) for marker in CLAUDE_MARKERS)
 
@@ -65,8 +76,8 @@ def is_codex_home(folder: Path) -> bool:
     marker and no ``projects/`` (Claude Code's layout, where ``sessions/`` holds pid files)."""
 
     if (
-        _is_dir(folder / "sessions")
-        and not _is_dir(folder / "projects")
+        _is_real_dir(folder / "sessions")
+        and not _is_real_dir(folder / "projects")
         and any(os.path.lexists(folder / marker) for marker in CODEX_MARKERS)
     ):
         return True
@@ -75,7 +86,7 @@ def is_codex_home(folder: Path) -> bool:
             for count, entry in enumerate(entries):
                 if count >= MAX_HOME_ENTRIES:
                     return False
-                if _CODEX_STORE.fullmatch(entry.name) and entry.is_file():
+                if _CODEX_STORE.fullmatch(entry.name) and entry.is_file(follow_symlinks=False):
                     return True
     except OSError:
         return False
@@ -92,7 +103,7 @@ def homes_in(folder: Path) -> tuple[Home, ...]:
         found.append(Home("codex", folder))
     for name, agent in NESTED:
         nested = folder / name
-        if not _is_dir(nested):
+        if not _is_real_dir(nested):
             continue
         if agent == "claude" and is_claude_home(nested):
             found.append(Home("claude", nested))
@@ -107,9 +118,9 @@ def holds_homes(folder: Path) -> bool:
     return bool(homes_in(folder))
 
 
-def _is_dir(path: Path) -> bool:
+def _is_real_dir(path: Path) -> bool:
     try:
-        return path.is_dir()
+        return not path.is_symlink() and path.is_dir()
     except OSError:
         return False
 
@@ -125,13 +136,26 @@ def home_of(path: Path, stop: Path) -> Home | None:
     Looks at most :data:`MAX_ASCENT` directories up, and never above *stop*.
     """
 
+    try:
+        resolved_stop = stop.resolve()
+        resolved_path = path.resolve()
+    except OSError:
+        return None
+    if resolved_path != resolved_stop and resolved_stop not in resolved_path.parents:
+        return None
     folder = path.parent
     for _ in range(MAX_ASCENT):
+        try:
+            resolved_folder = folder.resolve()
+        except OSError:
+            return None
+        if resolved_folder != resolved_stop and resolved_stop not in resolved_folder.parents:
+            return None
         if is_claude_home(folder):
             return Home("claude", folder)
         if is_codex_home(folder):
             return Home("codex", folder)
-        if folder == stop or folder.parent == folder:
+        if resolved_folder == resolved_stop or folder.parent == folder:
             return None
         folder = folder.parent
     return None

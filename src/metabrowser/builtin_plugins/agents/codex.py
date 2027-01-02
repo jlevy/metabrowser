@@ -30,6 +30,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Final
 
+from .homes import is_within
 from .kinds import CODEX_RULES, classify, mcp_label, tool_family
 from .model import (
     DriftCollector,
@@ -42,6 +43,7 @@ from .model import (
     parse_timestamp,
 )
 from .readers import (
+    SQLITE_VALUE_MAX_BYTES,
     JsonlReader,
     as_dict,
     as_int,
@@ -50,6 +52,8 @@ from .readers import (
     check_table,
     clip,
     open_readonly,
+    refresh_progress,
+    table_columns,
 )
 
 AGENT: Final = "codex"
@@ -173,6 +177,7 @@ TURNS_EXPECTED: Final = frozenset(
     [
         "thread_id",
         "turn_id",
+        "client_turn_id",
         "rollout_ordinal",
         "status",
         "error_json",
@@ -243,13 +248,30 @@ def rollout_thread_id(name: str) -> str | None:
     return match["tid"] if match else None
 
 
+_ITEM_COMPLETED_TOOLS: Final = {
+    "commandExecution": "commandExecution",
+    "CommandExecution": "commandExecution",
+    "fileChange": "fileChange",
+    "FileChange": "fileChange",
+    "webSearch": "webSearch",
+    "WebSearch": "webSearch",
+    "collabAgentToolCall": "collabAgentToolCall",
+    "CollabAgentToolCall": "collabAgentToolCall",
+    "extension": "extension",
+    "Extension": "extension",
+}
+
+
 def _generation(home: Home, prefix: str) -> Path | None:
     """The newest ``<prefix>_<N>.sqlite`` in the home, by its generation number."""
 
     pattern = re.compile(rf"^{re.escape(prefix)}_(\d+)\.sqlite$")
     best: tuple[int, Path] | None = None
+    root = home.path.resolve()
     try:
         for entry in home.path.iterdir():
+            if entry.is_symlink() or not entry.is_file() or not is_within(entry, root):
+                continue
             match = pattern.match(entry.name)
             if match and (best is None or int(match.group(1)) > best[0]):
                 best = (int(match.group(1)), entry)
@@ -276,6 +298,7 @@ def _query(
     """Rows of a query; a failed query is a read error in *drift*, never silence."""
 
     try:
+        refresh_progress(conn)
         return [tuple(row) for row in conn.execute(sql, args).fetchall()]  # pyright: ignore[reportAny]
     except sqlite3.Error:
         if drift is not None:
@@ -284,25 +307,40 @@ def _query(
 
 
 def _rollout_files(
-    rollout_path: str | None, thread_id: str, cache: dict[Path, list[Path]]
+    home: Home,
+    rollout_path: str | None,
+    thread_id: str,
+    cache: dict[Path, dict[str, list[Path]]],
 ) -> list[Path]:
-    """The rollout segment files of a thread: its own file and any ``_<history>`` ones."""
+    """The rollout segment files of a thread inside *home*: its own file and any ``_<history>`` ones."""
 
     if not rollout_path:
         return []
+    home_root = home.path.resolve()
     named = Path(rollout_path)
-    directory = named.parent
-    if directory not in cache:
+    candidate_dir = named.parent if named.is_absolute() else (home_root / named.parent)
+    try:
+        resolved_dir = candidate_dir.resolve()
+    except OSError:
+        return []
+    if not is_within(resolved_dir, home_root):
+        return []
+    if resolved_dir not in cache:
+        by_thread: dict[str, list[Path]] = {}
         try:
-            cache[directory] = sorted(directory.iterdir())
+            for entry in sorted(resolved_dir.iterdir()):
+                if entry.is_symlink() or not entry.is_file():
+                    continue
+                resolved_entry = entry.resolve()
+                if not is_within(resolved_entry, home_root):
+                    continue
+                match = _ROLLOUT_NAME.match(entry.name)
+                if match:
+                    by_thread.setdefault(match.group("tid"), []).append(resolved_entry)
         except OSError:
-            cache[directory] = []
-    files: list[Path] = []
-    for entry in cache[directory]:
-        match = _ROLLOUT_NAME.match(entry.name)
-        if match and match.group("tid") == thread_id and entry.is_file():
-            files.append(entry)
-    return files
+            pass
+        cache[resolved_dir] = by_thread
+    return list(cache[resolved_dir].get(thread_id, ()))
 
 
 def _history_ids(session_id: str, paths: tuple[str, ...]) -> list[str]:
@@ -371,14 +409,14 @@ def discover(
                     children.setdefault(parent, []).append(child)
     finally:
         conn.close()
-    cache: dict[Path, list[Path]] = {}
+    cache: dict[Path, dict[str, list[Path]]] = {}
     sessions: list[SessionSummary] = []
     for row in rows:
         record = dict(zip(wanted, row, strict=True))
         thread_id = as_str(record.get("id"))
         if thread_id is None:
             continue
-        files = _rollout_files(as_str(record.get("rollout_path")), thread_id, cache)
+        files = _rollout_files(home, as_str(record.get("rollout_path")), thread_id, cache)
         size = 0
         for file in files:
             with contextlib.suppress(OSError):
@@ -472,6 +510,15 @@ def _item_event(
         summary = str(item.get("query") or item.get("tool") or item_type)
     elif item_type == "imageGeneration":
         tool = item_type
+    elif item_type == "extension":
+        tool = item_type
+        summary = str(item.get("kind") or item_type)
+    elif item_type == "functionCallOutput":
+        summary = str(item.get("output") or "")
+    elif item_type == "subAgentActivity":
+        summary = str(item.get("kind") or item.get("summary") or item_type)
+    elif item_type == "sleep":
+        summary = "sleep"
     elif item_type == "userMessage":
         parts = [as_dict(p) or {} for p in as_list(item.get("content"))]
         summary = " ".join(str(p.get("text", "")) for p in parts)
@@ -515,16 +562,20 @@ def _history_events(
     thread_items = 0
     thread_chars = 0
     stopped = False
+    capped = False
     for segment in segments:
         errors: list[tuple[int, float | None, str]] = []
         if turn_cols is not None and turn_cols >= TURNS_REQUIRED:
             completed = "completed_at" if "completed_at" in turn_cols else "NULL"
             for ordinal, stamp, raw in _query(
                 conn,
-                f"SELECT rollout_ordinal, {completed}, error_json FROM thread_turns "
-                "WHERE thread_id = ? AND error_json IS NOT NULL AND error_json != '' "
+                f"SELECT rollout_ordinal, {completed}, "
+                "CASE WHEN octet_length(error_json) <= ? "
+                "THEN substr(error_json, 1, ?) ELSE '{}' END "
+                "FROM thread_turns "
+                "WHERE thread_id = ? AND octet_length(error_json) > 0 "
                 "ORDER BY rollout_ordinal",
-                (segment,),
+                (SQLITE_VALUE_MAX_BYTES, MAX_ITEM_CHARS, segment),
                 drift,
                 "history.thread_turns",
             ):
@@ -532,13 +583,23 @@ def _history_events(
         pending = iter(errors)
         next_error = next(pending, None)
         try:
+            refresh_progress(conn)
             cursor = conn.execute(
-                "SELECT rollout_ordinal, created_at_ms, substr(item_json, 1, ?), item_type, "
-                "length(item_json) FROM thread_items WHERE thread_id = ? "
+                "SELECT rollout_ordinal, created_at_ms, "
+                "CASE WHEN octet_length(item_json) <= ? "
+                "THEN substr(item_json, 1, ?) ELSE NULL END, "
+                "item_type, octet_length(item_json) "
+                "FROM thread_items WHERE thread_id = ? "
                 "ORDER BY rollout_ordinal LIMIT ?",
-                (MAX_ITEM_CHARS, segment, MAX_ITEMS - thread_items + 1),
+                (
+                    SQLITE_VALUE_MAX_BYTES,
+                    MAX_ITEM_CHARS,
+                    segment,
+                    MAX_ITEMS - thread_items + 1,
+                ),
             )
             while not stopped:
+                refresh_progress(conn)
                 rows = cursor.fetchmany(_FETCH)  # pyright: ignore[reportAny]
                 if not rows:
                     break
@@ -549,6 +610,7 @@ def _history_events(
                         if drift is not None:
                             drift.truncated = True
                         stopped = True
+                        capped = True
                         break
                     ordinal = as_int(ordinal_raw) or 0
                     while next_error is not None and next_error[0] <= ordinal:
@@ -569,9 +631,10 @@ def _history_events(
             if drift is not None:
                 drift.read_error("history.thread_items")
             stopped = True
-        while next_error is not None:
-            yield _error_event(session_id, segment, next_error)
-            next_error = next(pending, None)
+        if not capped:
+            while next_error is not None:
+                yield _error_event(session_id, segment, next_error)
+                next_error = next(pending, None)
         if stopped:
             return
 
@@ -623,6 +686,9 @@ def _rollout_events(path: Path, session_id: str, drift: DriftCollector | None) -
         if raw == "response_item":
             if subtype == "message":
                 block = as_str(payload.get("role"))
+            elif subtype == "agent_message":
+                parts = [as_dict(p) or {} for p in as_list(payload.get("content"))]
+                summary = " ".join(str(p.get("text", "")) for p in parts)
             name = as_str(payload.get("name"))
             call_id = as_str(payload.get("call_id"))
             if subtype and subtype.endswith("_call") and subtype != "web_search_call":
@@ -638,18 +704,13 @@ def _rollout_events(path: Path, session_id: str, drift: DriftCollector | None) -
             if subtype == "item_completed":
                 item = as_dict(payload.get("item")) or {}
                 block = as_str(item.get("type"))
-                if block == "mcpToolCall":
+                if block in ("mcpToolCall", "McpToolCall"):
                     label = mcp_label(
                         as_str(item.get("server")) or "?", as_str(item.get("tool")) or "?"
                     )
                     family = "mcp"
-                elif block in (
-                    "commandExecution",
-                    "fileChange",
-                    "webSearch",
-                    "collabAgentToolCall",
-                ):
-                    tool = block
+                elif block in _ITEM_COMPLETED_TOOLS:
+                    tool = _ITEM_COMPLETED_TOOLS[block]
             elif subtype in ("exec_command_begin", "exec_command_end"):
                 tool = "exec_command"
             elif subtype in ("patch_apply_begin", "patch_apply_end"):
@@ -730,8 +791,16 @@ def _ordinal(record: dict[str, object], line: int) -> int:
     return line if value is None else value
 
 
-def _plain_rollouts(paths: tuple[str, ...]) -> list[Path]:
-    return [Path(p) for p in sorted(paths) if not p.endswith(".zst") and Path(p).is_file()]
+def _plain_rollouts(home: Home, paths: tuple[str, ...]) -> list[Path]:
+    root = home.path.resolve()
+    result: list[Path] = []
+    for raw in sorted(paths):
+        if raw.endswith(".zst"):
+            continue
+        candidate = Path(raw)
+        if not candidate.is_symlink() and candidate.is_file() and is_within(candidate, root):
+            result.append(candidate)
+    return result
 
 
 def _events(
@@ -751,7 +820,7 @@ def _events(
         finally:
             conn.close()
     if not emitted:
-        for rollout in _plain_rollouts(paths):
+        for rollout in _plain_rollouts(home, paths):
             yield from _rollout_events(rollout, session_id, drift)
 
 
@@ -800,7 +869,8 @@ def _turns(home: Home, session: SessionSummary, drift: DriftCollector) -> tuple[
             rows.extend(
                 _query(
                     conn,
-                    "SELECT status, error_json FROM thread_turns WHERE thread_id = ? "
+                    "SELECT status, CASE WHEN octet_length(error_json) > 0 THEN 1 ELSE 0 END "
+                    "FROM thread_turns WHERE thread_id = ? "
                     "ORDER BY rollout_ordinal",
                     (segment,),
                     drift,
@@ -827,11 +897,16 @@ def stream(home: Home, session_id: str) -> Iterator[Event]:
     paths: tuple[str, ...] = ()
     if conn is not None:
         try:
-            rows = _query(conn, "SELECT rollout_path FROM threads WHERE id = ?", (session_id,))
+            cols = table_columns(conn, "threads")
+            rows = (
+                _query(conn, "SELECT rollout_path FROM threads WHERE id = ?", (session_id,))
+                if cols is not None and {"id", "rollout_path"} <= cols
+                else []
+            )
         finally:
             conn.close()
         if rows:
-            files = _rollout_files(as_str(rows[0][0]), session_id, {})
+            files = _rollout_files(home, as_str(rows[0][0]), session_id, {})
             paths = tuple(str(f) for f in files)
     yield from stream_paths(home, session_id, paths)
 
@@ -846,11 +921,16 @@ def _select_list(columns: Iterable[str]) -> str:
     """*columns* as a ``SELECT`` list, with the free-text ones cut to TITLE_READ_CHARS.
 
     A thread with no name keeps its first prompt as its title, so a title can be hundreds
-    of kilobytes. The cut is in SQL, so the rest is never read into memory.
+    of kilobytes. The cut is in SQL, guarded by ``octet_length`` so a single row above
+    ``SQLITE_VALUE_MAX_BYTES`` never aborts the whole query.
     """
 
     return ", ".join(
-        f"substr({c}, 1, {TITLE_READ_CHARS})" if c in _FREE_TEXT_COLUMNS else c for c in columns
+        f"CASE WHEN octet_length({c}) <= {SQLITE_VALUE_MAX_BYTES} "
+        f"THEN substr({c}, 1, {TITLE_READ_CHARS}) ELSE NULL END"
+        if c in _FREE_TEXT_COLUMNS
+        else c
+        for c in columns
     )
 
 
@@ -882,7 +962,11 @@ def live(home: Home, now: float, drift: DriftCollector | None = None) -> list[Li
         else None
     )
     select = _thread_select(actual) if actual is not None else ""
-    order = "updated_at_ms" if actual and "updated_at_ms" in actual else "updated_at"
+    order = (
+        next((c for c in ("updated_at_ms", "updated_at") if c in actual), "rowid")
+        if actual is not None
+        else "rowid"
+    )
 
     def thread_row(row: tuple[object, ...]) -> tuple[str | None, str | None, float | None]:
         _, cwd, name, title, ms, sec = row
@@ -904,7 +988,13 @@ def live(home: Home, now: float, drift: DriftCollector | None = None) -> list[Li
         return cwd, name
 
     try:
-        desktop = open_readonly(home.path / "sqlite" / "codex.db", collector)
+        sqlite_dir = home.path / "sqlite"
+        desktop_path = sqlite_dir / "codex.db"
+        desktop = (
+            open_readonly(desktop_path, collector)
+            if not sqlite_dir.is_symlink() and is_within(desktop_path, home.path)
+            else None
+        )
         if desktop is not None:
             try:
                 columns = check_table(

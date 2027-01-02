@@ -154,6 +154,7 @@ status: 200
       "tool_call/spawn_agent": 1,
       "tool_call/file_change": 1,
       "tool_call/mcp:docs.search": 1,
+      "usage": 1,
       "result/done": 2
     },
     "metadata": {
@@ -256,7 +257,7 @@ status: 200
         },
         {
           "label": "usage",
-          "color": "var(--agent-kind-unknown-fill)",
+          "color": "var(--agent-kind-metering-fill)",
           "data": [
             {
               "x": "2026-11-19T10:00:00+00:00",

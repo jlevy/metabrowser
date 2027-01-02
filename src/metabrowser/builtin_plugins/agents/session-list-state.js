@@ -200,7 +200,7 @@ export function pageOf(state, answer) {
   const count = answer.sessions.length;
   return {
     first: count === 0 ? 0 : state.offset + 1,
-    last: state.offset + count,
+    last: count === 0 ? 0 : state.offset + count,
     total: answer.total,
     hasPrevious: state.offset > 0,
     hasNext: state.offset + PAGE_SIZE < answer.total,

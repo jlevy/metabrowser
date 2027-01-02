@@ -458,6 +458,9 @@ export function mountHome(container, ctx, mb) {
 
   const ready = (async () => {
     await ensureViewStyles();
+    if (disposed) {
+      return;
+    }
     try {
       const answer = await loadCatalog(controller.signal);
       if (answer && !answer.progress.complete) {

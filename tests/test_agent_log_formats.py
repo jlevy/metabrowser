@@ -166,3 +166,85 @@ def test_both_codex_adapters_classify_as_agent_logs(tmp_path: Path) -> None:
     for adapter in ("codex", "codex-rollout"):
         assert _classify_with_plugins(path, ".jsonl", adapter) == "agent-log"
         assert classify_file_kind(path, ".jsonl", adapter) == "unknown-jsonl"
+
+
+def test_claude_recent_record_types_are_compact_and_redact_route_credentials() -> None:
+    sid = "5e551011-0000-4000-8000-000000000002"
+    records = [
+        {
+            "type": "api-request-route",
+            "sessionId": sid,
+            "provider": "anthropic",
+            "credential": "sk-secret-do-not-leak",
+        },
+        {
+            "type": "call-started",
+            "sessionId": sid,
+            "name": "Bash",
+            "input": {"command": "echo secret-arg"},
+        },
+        {"type": "data-flow-records", "sessionId": sid, "records": [{"tool_name": "Read"}]},
+        {"type": "derived-from", "sessionId": sid, "sessions": [{"id": "old"}]},
+        {"type": "bridge-session", "sessionId": sid, "bridgeSessionId": "br-1"},
+    ]
+    assert detect_adapter([json.dumps(r) for r in records]) == "claude"
+    events = _parse("claude", records)
+    assert _summaries(events) == [
+        "[api-request-route:anthropic]",
+        "[call-started:Bash]",
+        "[data-flow-records]",
+        "[derived-from]",
+        "[bridge-session]",
+    ]
+    assert all("sk-secret-do-not-leak" not in e.summary for e in events)
+    assert all("secret-arg" not in e.summary for e in events)
+
+
+def test_malformed_fields_and_uuid_only_records_do_not_break_parsers_or_charts() -> None:
+    from metabrowser.builtin_plugins.agents.charts import extract_agent_charts_bytes
+
+    claude_records = [
+        {"type": "assistant", "uuid": "u-not-a-timestamp", "message": None},
+        {
+            "type": "assistant",
+            "uuid": "u-still-not-a-timestamp",
+            "message": {"content": [{"type": "text", "text": "no ts"}]},
+        },
+        {
+            "type": "user",
+            "timestamp": "2026-11-19T10:00:00Z",
+            "message": {
+                "content": [{"type": "tool_result", "content": [{"type": "text", "text": None}]}]
+            },
+        },
+        {
+            "type": "assistant",
+            "timestamp": "2026-11-19T10:00:15",
+            "message": {"content": [{"type": "text", "text": "hello"}]},
+        },
+        {"type": ["unhashable"], "sessionId": "s"},
+    ]
+    events = _parse("claude", claude_records)
+    assert events[0].timestamp is None  # uuid never masquerades as timestamp
+    chart_payload = extract_agent_charts_bytes(
+        "\n".join(json.dumps(r) for r in claude_records).encode("utf-8")
+    )
+    assert len(chart_payload["charts"]) == 1
+
+    # Malformed Gemini and Pi records also degrade cleanly without raising.
+    assert _parse(
+        "gemini",
+        [
+            {"type": "init", "session_id": None, "model": "gemini-test"},
+            {"type": "tool_result", "tool_id": None, "status": None, "output": None},
+            {"type": "result", "status": "success", "stats": None},
+            {"type": ["bad"]},
+        ],
+    )
+    assert _parse(
+        "pi",
+        [
+            {"type": "session", "id": None, "message": {"timestamp": 10**20}},
+            {"type": "message_end", "assistantMessageEvent": None, "message": None},
+        ],
+    )
