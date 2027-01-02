@@ -48,8 +48,8 @@ def test_the_header_keeps_its_nodes_and_each_avatar_loads_by_its_placement() -> 
                 # readiness slot, link, badge, glyph box & svg + label chip), Tier 4 branches
                 # row (merge refs 8; Browse code absent on this record), hidden status row (2),
                 # dedicated comments row (1 wrapper + 4 comment anchor nodes), Tier 5 size row
-                # (3) and Diff summary row (3). Compared to 59 before `mb-2zzb`: +1 `.github-pull-comments`.
-                "built": 60,
+                # (3) and Diff summary row (3), plus `.github-pull-title-actions` wrapper (+1, `mb-892r`).
+                "built": 61,
                 "detached": 0,
                 "created": {"header": 1, "conversation": 7},
                 "shown": 8,

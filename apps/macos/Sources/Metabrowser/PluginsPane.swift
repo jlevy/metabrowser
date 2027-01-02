@@ -84,8 +84,9 @@ struct PluginsView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
                 HStack {
-                    Button("Refresh", action: refresh).disabled(runtime.isSearching || model.isDiscovering)
-                    Button("Open Built-in Plugins Folder") {
+                    NativePushButton(title: "Refresh", action: refresh)
+                        .disabled(runtime.isSearching || model.isDiscovering)
+                    NativePushButton(title: "Open Built-in Plugins Folder") {
                         if let directory = builtinPluginsDirectory { openBuiltinPlugins(directory) }
                     }
                     .disabled(builtinPluginsDirectory == nil)
@@ -206,7 +207,7 @@ private struct PluginRow: View {
                         Text(command).font(SettingsTypography.monospaced)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer()
-                        Button("Copy Fix") { CheckSetupView.copy(command) }
+                        NativePushButton(title: "Copy Fix") { CheckSetupView.copy(command) }
                     }
                 }
                 if let url = remedy.httpsURL {

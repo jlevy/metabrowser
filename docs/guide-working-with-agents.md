@@ -110,11 +110,11 @@ report and exit codes.
 
 ### In a Browser
 
-When you ask for a browser, the agent presents with `--open-in browser`, which never
-looks for the app:
+When you ask for a browser, the agent presents with `--open-in browser --detach`, which
+never looks for the app and opts into a detached server in non-interactive mode:
 
 ```shell
-metab open . --path docs/plan.md --open-in browser --json
+metab open . --path docs/plan.md --open-in browser --detach --json
 ```
 
 The browser handoff reports the server’s process ID and its address once ready.

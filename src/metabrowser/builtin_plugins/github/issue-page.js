@@ -1723,6 +1723,7 @@ export function mountIssuePage(container, ctx, mb) {
 
   const eyebrow = detailEyebrow({ entity: "issue", mb, signal });
   const counterpartCorner = h("span", { class: "view-header-end", "data-counterpart": "" });
+  const titleActions = h("div", { class: "github-pull-title-actions" }, [counterpartCorner]);
   // One title-row wrapper for the page's lifetime so header repaints update children in place
   // without detaching `counterpartCorner` (dropping focus or closing its menu), matching `pull-page.js`.
   const titleRow = h("div", { class: "github-pull-title-row" });
@@ -1839,20 +1840,28 @@ export function mountIssuePage(container, ctx, mb) {
     return null;
   }
 
-  /** @param {string} href */
-  function openRoute(href) {
+  /** @param {string} href @param {{replace?: boolean}} [options] */
+  function openRoute(href, options = {}) {
     const safe = safeInternalHref(href);
     if (safe === null) {
       return;
     }
+    const replace = options?.replace === true;
     const hashIdx = safe.indexOf("#");
     if (hashIdx >= 0 && safe.slice(0, hashIdx) === window.location.pathname) {
-      window.history?.pushState?.(window.history.state, "", safe);
+      const historyMethod = replace ? "replaceState" : "pushState";
+      window.history?.[historyMethod]?.(window.history.state, "", safe);
       scrollToCommentFragment(body, mb, sessionAbort.signal);
       return;
     }
-    if (typeof mb.navigation?.openRoute === "function") {
-      void mb.navigation.openRoute(safe);
+    if (
+      typeof mb.navigation?.openRoute === "function" &&
+      mb.navigation.openRoute(safe, replace ? { replace: true } : undefined) === true
+    ) {
+      return;
+    }
+    if (replace && typeof window.location?.replace === "function") {
+      window.location.replace(safe);
     } else {
       window.location.assign(safe);
     }
@@ -2142,7 +2151,7 @@ export function mountIssuePage(container, ctx, mb) {
         statePrimary.hidden = true;
         placeChildren(statePrimary, [stateDetails]);
         placeChildren(stateRow, [meta.lead, metaStrut]);
-        placeChildren(titleRow, [heading, counterpartCorner]);
+        placeChildren(titleRow, [titleActions, heading]);
         /** @type {HTMLElement[]} */
         const parts = [titleRow, stateRow];
         if (seed !== null) {
@@ -2265,7 +2274,7 @@ export function mountIssuePage(container, ctx, mb) {
     statusLine.failed(statusRow, Boolean(model.failure && !model.failureHold));
     statusRow.hidden = !statusMsg && end.childNodes.length === 0;
 
-    placeChildren(titleRow, [heading, counterpartCorner]);
+    placeChildren(titleRow, [titleActions, heading]);
     /** @type {HTMLElement[]} */
     const headerChildren = [titleRow, stateRow, labelsRow, commentsRow];
     if (!statusRow.hidden) {
@@ -2513,10 +2522,26 @@ export function mountIssuePage(container, ctx, mb) {
         /** @type {{ __mbManualOffline?: boolean }} */ (window).__mbManualOffline !== true,
       render(model) {
         shown = model;
-        if (model.isPullRequest && model.redirectTo && !redirected) {
+        if (model.isPullRequest && model.redirectTo && !redirected && !suspended && !disposed) {
           redirected = true;
-          resolveReady();
-          openRoute(model.redirectTo);
+          const hash =
+            typeof window !== "undefined" &&
+            typeof window.location?.hash === "string" &&
+            window.location.hash.startsWith("#") &&
+            !model.redirectTo.includes("#")
+              ? window.location.hash
+              : "";
+          const candidate = `${model.redirectTo}${hash}`;
+          const target =
+            hash && safeInternalHref(candidate) !== null ? candidate : model.redirectTo;
+          // Redirect before resolving readiness so the shell's replace-route call
+          // invalidates this page's claim synchronously and issue-route never commits
+          // or retains an empty redirected surface in the surface store.
+          try {
+            openRoute(target, { replace: true });
+          } finally {
+            resolveReady();
+          }
           return;
         }
         paintHeader(model);

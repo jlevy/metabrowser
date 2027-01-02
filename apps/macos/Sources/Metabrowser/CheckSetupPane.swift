@@ -128,13 +128,16 @@ struct CheckSetupView: View {
             }
             HStack {
                 // It rereads Setup too, so a runtime chosen since the last run is checked.
-                Button("Run Doctor Again", action: actions.refresh).disabled(model.isRunning)
-                Button("Copy Report") {
+                NativePushButton(title: "Run Doctor Again", action: actions.refresh).disabled(model.isRunning)
+                NativePushButton(title: "Copy Report") {
                     if let text = reportText { Self.copy(text) }
                 }
                 .disabled(reportText == nil || model.isRunning)
                 if case .report = model.answer {
-                    Button(model.showsRawReport ? "Show Checks" : "Raw Report") {
+                    NativePushButton(
+                        title: model.showsRawReport ? "Show Checks" : "Raw Report",
+                        sizingTitles: ["Show Checks", "Raw Report"]
+                    ) {
                         model.showsRawReport.toggle()
                     }
                 }
@@ -143,9 +146,9 @@ struct CheckSetupView: View {
                 ExternalLink("Setup Help", destination: ProjectLinks.setupHelp, font: SettingsTypography.bodyNSFont)
             }
             if !model.hasRuntime {
-                Button("Open CLI Setup", action: openSetup)
+                NativePushButton(title: "Open CLI Setup", action: openSetup)
             } else if let command {
-                Button("Copy Command") { Self.copy(command) }
+                NativePushButton(title: "Copy Command") { Self.copy(command) }
             }
             Text(
                 "Give the report and the failing operation to an agent. Review it before sharing: "
@@ -217,7 +220,7 @@ struct CheckSetupView: View {
         if !model.hasRuntime {
             Label("No usable metab is selected; Doctor has not run.", systemImage: "info.circle")
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Open CLI Setup", action: openSetup)
+            NativePushButton(title: "Open CLI Setup", action: openSetup)
         } else if model.isRunning {
             Text("Running metab doctor…").foregroundStyle(.secondary)
         } else {
@@ -307,7 +310,7 @@ struct DoctorCheckRow: View {
                         Text(command).font(SettingsTypography.monospaced)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer()
-                        Button("Copy Fix") { CheckSetupView.copy(command) }
+                        NativePushButton(title: "Copy Fix") { CheckSetupView.copy(command) }
                     }
                 }
                 if let url = remedy.url { ExternalLink("Open Help", destination: url) }

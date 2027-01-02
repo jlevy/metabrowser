@@ -11,7 +11,7 @@ import sqlite3
 import stat
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -34,11 +34,13 @@ from .offer import (
     IGNORED_DOT_DIRS,
     POINTER_BYTES,
     SNIFF_BYTES,
+    has_schema_marker,
     is_data_filename,
     is_schema_filename,
     is_valid_external_markdown_path,
     is_valid_relative_posix_path,
     make_collection_ignore_filter,
+    may_be_record_bytes,
     pointer_enters_denied_dir,
     pointer_has_hidden_segment,
     prefix_may_have_hidden_schema_pointer,
@@ -220,6 +222,24 @@ _VALID_RECORD_STATES: Final = frozenset(
     {"valid", "repaired", "invalid", "unbound", "unreadable", "malformed"}
 )
 _VALID_EXECUTIONS: Final = frozenset({"not_run", "completed", "errored"})
+_VALID_FILE_KINDS: Final = frozenset({"schema", "record", "schema_invalid", "plain", "other"})
+# Non-deterministic or truncated-walk problems that should re-attempt on subsequent refreshes
+# instead of reusing the prior snapshot via the warm no-op fast path.
+_TRANSIENT_PROBLEM_CODES: Final = frozenset(
+    {
+        "file_unreadable",
+        "entry_limit",
+        "entry_unreadable",
+        "directory_unreadable",
+        "problem_limit",
+    }
+)
+
+
+def _is_transient_temp_name(name: str) -> bool:
+    """True for transient atomic-write and editor swap/backup filenames."""
+    lower = name.lower()
+    return lower.endswith((".tmp", "~")) or name.startswith(".#")
 
 
 class _SoftSchemaCacheIncompatibleError(ValueError):
@@ -507,10 +527,23 @@ def _read_verified(path: Path, status: os.stat_result, limit: int) -> bytes:
     return data
 
 
-def _read_prefix(path: Path, limit: int) -> bytes:
+def _read_prefix(path: Path, status: os.stat_result, limit: int) -> bytes:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    with os.fdopen(os.open(path, flags), "rb") as stream:
-        return stream.read(limit)
+    fd = os.open(path, flags)
+    try:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or _stat_fingerprint(status) != _stat_fingerprint(
+            before
+        ):
+            raise OSError("file changed during scan")
+    except BaseException:
+        os.close(fd)
+        raise
+    with os.fdopen(fd, "rb") as stream:
+        data = stream.read(limit)
+        if _stat_fingerprint(before) != _stat_fingerprint(os.fstat(stream.fileno())):
+            raise OSError("file changed during scan")
+    return data
 
 
 def _has_candidate_dot_dir(directory: Path) -> bool:
@@ -593,7 +626,11 @@ def _compute_generation_and_encoded(
             rec.schema,
             schema_digests.get(rec.schema) if rec.schema else None,
             is_external,
-            snapshot.complete if rec.state == "unbound" else None,
+            (
+                (snapshot.complete, tuple(str(err.get("kind", "")) for err in rec.errors))
+                if rec.state == "unbound"
+                else None
+            ),
         )
         cached = (
             prior_digests.get(rec.path)
@@ -697,6 +734,201 @@ def _invalidate_repaired_on_schema_change(
     return replace(previous, _files=updated_files)
 
 
+def _ensure_schemas_scanned_and_bound(
+    reader: _LocalReader,
+    listing: CollectionListing,
+    snapshot: CollectionScan,
+    *,
+    previous: CollectionScan | None,
+) -> CollectionScan:
+    """Load schemas starved by ``total_byte_limit`` and re-bind scanned ``unbound`` records.
+
+    ``softschema==0.11.0`` scans ``listing.files`` strictly in alphabetical path order and
+    breaks once ``remaining`` hits zero, so ``schemas/`` is starved whenever earlier data
+    directories exceed ``_DEFAULT_MAX_TOTAL_BYTES``. Running a bounded schemas-only pass on
+    the missed compiled schema files binds all already-scanned records while preserving
+    ``complete=False`` and the ``total_byte_limit`` problem accurately.
+    """
+    from softschema.collection import CollectionListing, _bind, scan_collection_reader
+
+    if reader.stop.is_set() or not any(
+        problem.get("code") == "total_byte_limit" for problem in snapshot.problems
+    ):
+        return snapshot
+    scanned_files = getattr(snapshot, "_files", None)
+    if not isinstance(scanned_files, dict):
+        return snapshot
+    non_budget_problem_paths = {
+        problem.get("path")
+        for problem in snapshot.problems
+        if problem.get("code") != "total_byte_limit"
+    }
+    missed_schemas = [
+        item
+        for item in listing.files
+        if is_schema_filename(item.path)
+        and item.path not in scanned_files
+        and item.path not in non_budget_problem_paths
+    ]
+    if not missed_schemas:
+        return snapshot
+
+    prior_files = getattr(previous, "_files", None) if previous is not None else None
+    reused_schemas: dict[str, Any] = {}
+    to_scan: list[CollectionFile] = []
+    for item in missed_schemas:
+        prior_entry = prior_files.get(item.path) if isinstance(prior_files, dict) else None
+        if (
+            prior_entry is not None
+            and prior_entry.stamp == item.fingerprint
+            and (prior_entry.schema is not None or prior_entry.problem == "schema_invalid")
+        ):
+            reused_schemas[item.path] = prior_entry
+        else:
+            to_scan.append(item)
+
+    new_schema_files: dict[str, Any] = {}
+    schema_problems: tuple[dict[str, str], ...] = ()
+    schemas_pass_complete = True
+    if to_scan:
+        schema_listing = CollectionListing(tuple(to_scan), True, ())
+        schema_scan = scan_collection_reader(
+            _PrelistedReader(reader, schema_listing),
+            max_entries=_DEFAULT_MAX_ENTRIES,
+            max_file_bytes=_DEFAULT_MAX_FILE_BYTES,
+            max_total_bytes=_DEFAULT_MAX_TOTAL_BYTES,
+        )
+        if reader.stop.is_set():
+            return snapshot
+        raw_new = getattr(schema_scan, "_files", None)
+        if isinstance(raw_new, dict):
+            new_schema_files = raw_new
+        schema_problems = schema_scan.problems
+        schemas_pass_complete = schema_scan.complete
+
+    merged_files = {**scanned_files, **reused_schemas, **new_schema_files}
+    recovered_schema_paths = set(reused_schemas) | set(new_schema_files)
+    extra_problems: list[dict[str, str]] = list(schema_problems)
+    for rel, entry in reused_schemas.items():
+        if entry.problem is not None:
+            extra_problems.append({"path": rel, "code": entry.problem})
+    extra_problems.sort(
+        key=lambda problem: (str(problem.get("path", "")), str(problem.get("code", "")))
+    )
+
+    schema_problem_paths = {problem.get("path") for problem in schema_problems}
+    excluded_paths = non_budget_problem_paths | schema_problem_paths
+    first_unread = next(
+        (
+            item.path
+            for item in listing.files
+            if not is_schema_filename(item.path)
+            and item.path not in merged_files
+            and item.path not in excluded_paths
+        ),
+        None,
+    )
+    extra_problem_keys = {(problem.get("path"), problem.get("code")) for problem in extra_problems}
+    has_pass2_budget_problem = any(
+        problem.get("code") == "total_byte_limit" for problem in extra_problems
+    )
+    base_problems: list[dict[str, str]] = []
+    replaced_schema_budget_problem = False
+    for problem in snapshot.problems:
+        if (
+            problem.get("code") == "total_byte_limit"
+            and problem.get("path") in recovered_schema_paths
+            and (first_unread is not None or has_pass2_budget_problem)
+        ):
+            replaced_schema_budget_problem = True
+            continue
+        base_problems.append(problem)
+    if (
+        replaced_schema_budget_problem
+        and first_unread is not None
+        and (first_unread, "total_byte_limit") not in extra_problem_keys
+    ):
+        base_problems.append({"path": first_unread, "code": "total_byte_limit"})
+
+    merged_schemas: dict[str, tuple[CollectionSchema, str]] = {}
+    merged_by_contract: dict[str, dict[str, str]] = defaultdict(dict)
+    for rel in sorted(merged_files):
+        entry = merged_files[rel]
+        if entry.schema is not None and entry.schema_text is not None:
+            merged_schemas[rel] = (entry.schema, entry.schema_text)
+            if entry.schema.contract is not None:
+                merged_by_contract[entry.schema.contract].setdefault(entry.schema.digest, rel)
+
+    prior_schema_incomplete = any(
+        is_schema_filename(str(problem.get("path", "")))
+        and problem.get("code") in ("file_too_large", "file_unreadable")
+        for problem in snapshot.problems
+    )
+    all_schemas_complete = (
+        listing.complete and schemas_pass_complete and not prior_schema_incomplete
+    )
+    prior_records = {rec.path: rec for rec in previous.records} if previous is not None else {}
+    rebound_records: list[CollectionRecord] = []
+    for rec in snapshot.records:
+        if rec.state != "unbound" or rec.metadata is None or rec.values is None:
+            rebound_records.append(rec)
+            continue
+        entry = merged_files.get(rec.path)
+        if entry is None or entry.record is None:
+            rebound_records.append(rec)
+            continue
+        prior_pair: tuple[CollectionRecord, str | None] | None = None
+        if (
+            isinstance(prior_files, dict)
+            and entry is prior_files.get(rec.path)
+            and (prior_rec := prior_records.get(rec.path)) is not None
+        ):
+            old_schema = prior_files.get(prior_rec.schema or "")
+            old_digest = (
+                old_schema.schema.digest
+                if old_schema is not None and old_schema.schema is not None
+                else None
+            )
+            prior_pair = (prior_rec, old_digest)
+        rebound_records.append(
+            _bind(
+                entry.record,
+                entry.record_yaml,
+                merged_schemas,
+                merged_by_contract,
+                all_schemas_complete,
+                prior_pair,
+            )
+        )
+
+    prior_known_raw = getattr(previous, "_known_stamps", None) if previous is not None else None
+    prior_known: Mapping[str, str] = prior_known_raw if isinstance(prior_known_raw, Mapping) else {}
+    merged_known = dict(getattr(snapshot, "_known_stamps", {}))
+    added_set = set(snapshot.added)
+    changed_set = set(snapshot.changed)
+    for rel, entry in (*reused_schemas.items(), *new_schema_files.items()):
+        merged_known[rel] = entry.stamp
+        if listing.complete and rel not in prior_known:
+            added_set.add(rel)
+        elif rel in prior_known and prior_known[rel] != entry.stamp:
+            changed_set.add(rel)
+    changed_set -= added_set
+
+    schemas_tuple = tuple(merged_schemas[rel][0] for rel in sorted(merged_schemas))
+    records_tuple = tuple(rebound_records)
+    return replace(
+        snapshot,
+        records=records_tuple,
+        schemas=schemas_tuple,
+        problems=(*base_problems, *extra_problems),
+        added=tuple(sorted(added_set)),
+        changed=tuple(sorted(changed_set)),
+        _files=merged_files,
+        _known_stamps=merged_known,
+        _bound_records=records_tuple,
+    )
+
+
 def _scan_with_warm_conform_retry(
     reader: _LocalReader,
     listing: CollectionListing,
@@ -713,7 +945,16 @@ def _scan_with_warm_conform_retry(
     from softschema.collection import scan_collection_reader
 
     seed = _invalidate_repaired_on_schema_change(previous, listing)
-    snapshot = scan_collection_reader(_PrelistedReader(reader, listing), previous=seed)
+    snapshot = scan_collection_reader(
+        _PrelistedReader(reader, listing),
+        max_entries=_DEFAULT_MAX_ENTRIES,
+        max_file_bytes=_DEFAULT_MAX_FILE_BYTES,
+        max_total_bytes=_DEFAULT_MAX_TOTAL_BYTES,
+        previous=seed,
+    )
+    if reader.stop.is_set():
+        return snapshot
+    snapshot = _ensure_schemas_scanned_and_bound(reader, listing, snapshot, previous=seed)
     if reader.stop.is_set():
         return snapshot
     scanned_files = getattr(snapshot, "_files", None)
@@ -743,8 +984,13 @@ def _scan_with_warm_conform_retry(
     retry_files = {rel: entry for rel, entry in scanned_files.items() if rel not in retry_paths}
     retried = scan_collection_reader(
         _PrelistedReader(reader, listing),
+        max_entries=_DEFAULT_MAX_ENTRIES,
+        max_file_bytes=_DEFAULT_MAX_FILE_BYTES,
+        max_total_bytes=_DEFAULT_MAX_TOTAL_BYTES,
         previous=replace(snapshot, _files=retry_files),
     )
+    if not reader.stop.is_set():
+        retried = _ensure_schemas_scanned_and_bound(reader, listing, retried, previous=snapshot)
     merged_added = tuple(sorted(set(snapshot.added) | set(retried.added)))
     merged_added_set = set(merged_added)
     merged_changed = tuple(
@@ -764,6 +1010,7 @@ class _LoadedSnapshot:
     generation: str
     external_body_paths: frozenset[str] = dc_field(default_factory=frozenset)
     file_sizes: Mapping[str, int] = dc_field(default_factory=dict)
+    other_stamps: Mapping[str, str] = dc_field(default_factory=dict)
     reader_identity: str = ""
     ignore_id: str = ""
 
@@ -796,6 +1043,8 @@ class _LocalReader:
         focus_prefix: str = "",
         scoped_subdir: str = "",
         previous: CollectionScan | None = None,
+        prior_other_stamps: Mapping[str, str] | None = None,
+        prior_admitted_stamps: Mapping[str, str] | None = None,
     ) -> None:
         self.root = root
         self.served_root = served_root
@@ -808,9 +1057,18 @@ class _LocalReader:
         self.focus_prefix = focus_prefix
         self.scoped_subdir = scoped_subdir
         self.statuses: dict[str, os.stat_result] = {}
+        self.other_stamps: dict[str, str] = {}
+        self.other_sizes: dict[str, int] = {}
+        self.last_listing: CollectionListing | None = None
         self._prefetched: dict[str, tuple[tuple[int, ...], bytes]] = {}
         self._prefetched_bytes = 0
         self._prior_stamps: dict[str, str] = {}
+        self._prior_admitted_stamps: dict[str, str] = (
+            dict(prior_admitted_stamps) if prior_admitted_stamps is not None else {}
+        )
+        self._prior_other_stamps: dict[str, str] = (
+            dict(prior_other_stamps) if prior_other_stamps is not None else {}
+        )
         self._prior_schema_refs: dict[str, str] = {}
         self._prior_schema_stamps: dict[str, str] = {}
         self._prior_repaired_paths: frozenset[str] = frozenset()
@@ -860,6 +1118,63 @@ class _LocalReader:
         except (OSError, ValueError):
             return None
 
+    def _store_prefetch(self, relative: str, fingerprint: tuple[int, ...], data: bytes) -> None:
+        existing = self._prefetched.get(relative)
+        existing_len = len(existing[1]) if existing is not None else 0
+        delta = len(data) - existing_len
+        if self._prefetched_bytes + delta <= _PREFETCH_TOTAL_MAX_BYTES:
+            self._prefetched[relative] = (fingerprint, data)
+            self._prefetched_bytes += delta
+
+    def _sniff_data_candidate(
+        self, path: Path, relative: str, status: os.stat_result
+    ) -> tuple[bool | None, bytes | None]:
+        """Classify a new or changed data candidate soundly against ``softschema._read_record``.
+
+        Files larger than ``_DEFAULT_MAX_FILE_BYTES`` are admitted directly without reading so
+        ``scan_collection_reader`` reports ``file_too_large`` accurately. Normal ``> 4 KiB``
+        records whose leading ``SNIFF_BYTES`` already match ``has_schema_marker`` are admitted
+        after a single 4 KiB read; all other ``<= 1 MiB`` candidates are verified over their
+        full bytes by ``may_be_record_bytes`` before ever classifying as ``other``. Returns
+        ``(True, prefix)`` to admit, ``(False, None)`` to classify as ``other``, or
+        ``(None, None)`` when the file disappeared mid-scan.
+        """
+        if status.st_size > _DEFAULT_MAX_FILE_BYTES:
+            return True, None
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            fd = os.open(path, flags)
+        except FileNotFoundError:
+            return None, None
+        except OSError:
+            # Keep unreadable/raced files in the listing so `scan_collection_reader`
+            # reports `file_unreadable` faithfully instead of silently hiding them.
+            return True, None
+        try:
+            with os.fdopen(fd, "rb") as stream:
+                before = os.fstat(stream.fileno())
+                if not stat.S_ISREG(before.st_mode) or _stat_fingerprint(
+                    status
+                ) != _stat_fingerprint(before):
+                    return True, None
+                prefix = stream.read(SNIFF_BYTES)
+                if status.st_size > SNIFF_BYTES and has_schema_marker(path.suffix, prefix):
+                    return True, prefix
+                rest = stream.read(_DEFAULT_MAX_FILE_BYTES - len(prefix) + 1)
+                raw = prefix + rest
+                if len(raw) > _DEFAULT_MAX_FILE_BYTES or _stat_fingerprint(
+                    before
+                ) != _stat_fingerprint(os.fstat(stream.fileno())):
+                    return True, None
+        except FileNotFoundError:
+            return None, None
+        except OSError:
+            return True, None
+        if not may_be_record_bytes(path.suffix, raw):
+            return False, None
+        self._store_prefetch(relative, _stat_fingerprint(status), raw)
+        return True, raw[:SNIFF_BYTES]
+
     def _discover_explicit_schemas(
         self,
         files_by_path: dict[str, os.stat_result],
@@ -867,6 +1182,7 @@ class _LocalReader:
         max_entries: int,
         include_visible_pointers: bool,
         has_hidden_dirs: bool,
+        sniffed_prefixes: Mapping[str, bytes] = {},
     ) -> None:
         if not include_visible_pointers and not has_hidden_dirs:
             return
@@ -889,21 +1205,28 @@ class _LocalReader:
                     continue
             else:
                 path = self.root / rel
-                try:
-                    # Cache full bytes for small files read during discovery so `read_file`
-                    # skips a redundant open/read immediately afterward.
-                    if (
-                        status.st_size <= SNIFF_BYTES
-                        and self._prefetched_bytes + status.st_size <= _PREFETCH_TOTAL_MAX_BYTES
-                    ):
-                        prefix = _read_verified(path, status, SNIFF_BYTES)
-                        self._prefetched[rel] = (_stat_fingerprint(status), prefix)
-                        self._prefetched_bytes += len(prefix)
-                    else:
-                        prefix = _read_prefix(path, SNIFF_BYTES)
-                    discovery_bytes += len(prefix)
-                except OSError:
-                    continue
+                cached_entry = self._prefetched.get(rel)
+                if cached_entry is not None and cached_entry[0] == _stat_fingerprint(status):
+                    prefix = cached_entry[1]
+                elif rel in sniffed_prefixes:
+                    prefix = sniffed_prefixes[rel]
+                else:
+                    try:
+                        # Cache full bytes for small files read during discovery so `read_file`
+                        # skips a redundant open/read immediately afterward.
+                        existing_len = len(cached_entry[1]) if cached_entry is not None else 0
+                        if (
+                            status.st_size <= SNIFF_BYTES
+                            and self._prefetched_bytes - existing_len + status.st_size
+                            <= _PREFETCH_TOTAL_MAX_BYTES
+                        ):
+                            prefix = _read_verified(path, status, SNIFF_BYTES)
+                            self._store_prefetch(rel, _stat_fingerprint(status), prefix)
+                        else:
+                            prefix = _read_prefix(path, status, SNIFF_BYTES)
+                        discovery_bytes += len(prefix)
+                    except OSError:
+                        continue
                 if not include_visible_pointers and not prefix_may_have_hidden_schema_pointer(
                     prefix
                 ):
@@ -911,18 +1234,24 @@ class _LocalReader:
                 if include_visible_pointers and b"softschema" not in prefix:
                     continue
                 try:
-                    if len(prefix) < SNIFF_BYTES or status.st_size <= SNIFF_BYTES:
+                    if (
+                        len(prefix) == status.st_size
+                        or len(prefix) < SNIFF_BYTES
+                        or status.st_size <= SNIFF_BYTES
+                    ):
                         raw = prefix
                     else:
+                        existing_raw = self._prefetched.get(rel)
+                        existing_raw_len = len(existing_raw[1]) if existing_raw is not None else 0
                         if (
                             status.st_size <= POINTER_BYTES
-                            and self._prefetched_bytes + status.st_size <= _PREFETCH_TOTAL_MAX_BYTES
+                            and self._prefetched_bytes - existing_raw_len + status.st_size
+                            <= _PREFETCH_TOTAL_MAX_BYTES
                         ):
                             raw = _read_verified(path, status, POINTER_BYTES)
-                            self._prefetched[rel] = (_stat_fingerprint(status), raw)
-                            self._prefetched_bytes += len(raw)
+                            self._store_prefetch(rel, _stat_fingerprint(status), raw)
                         else:
-                            raw = _read_prefix(path, POINTER_BYTES + 1)
+                            raw = _read_prefix(path, status, POINTER_BYTES + 1)
                         discovery_bytes += len(raw)
                 except OSError:
                     continue
@@ -945,6 +1274,11 @@ class _LocalReader:
         from softschema.collection import CollectionFile, CollectionListing
 
         files_by_path: dict[str, os.stat_result] = {}
+        self.other_stamps = {}
+        self.other_sizes = {}
+        self.last_listing = None
+        sniffed_prefixes: dict[str, bytes] = {}
+        sniffed_prefix_bytes = 0
         problems: list[dict[str, str]] = []
         directories: list[tuple[Path, str]] = []
         seen_dirs: set[Path] = set()
@@ -1009,7 +1343,16 @@ class _LocalReader:
                         if self.stop.is_set():
                             return CollectionListing((), False, ())
                         name = entry.name
-                        if entry.is_symlink():
+                        if _is_transient_temp_name(name):
+                            continue
+                        try:
+                            if entry.is_symlink():
+                                continue
+                        except FileNotFoundError:
+                            continue
+                        except OSError:
+                            relative = f"{dir_rel}/{name}" if dir_rel else name
+                            problems.append({"path": relative, "code": "entry_unreadable"})
                             continue
                         if name.startswith("."):
                             if name not in IGNORED_DOT_DIRS:
@@ -1040,7 +1383,38 @@ class _LocalReader:
                             elif name.lower().endswith(_ARTIFACT_SUFFIX_TUPLE) and entry.is_file(
                                 follow_symlinks=False
                             ):
-                                files_by_path[relative] = entry.stat(follow_symlinks=False)
+                                status = entry.stat(follow_symlinks=False)
+                                if is_schema_filename(name):
+                                    files_by_path[relative] = status
+                                else:
+                                    stamp = _stamp_text(status)
+                                    if self._prior_other_stamps.get(relative) == stamp:
+                                        self.other_stamps[relative] = stamp
+                                        self.other_sizes[relative] = status.st_size
+                                    elif (
+                                        self._prior_stamps.get(relative) == stamp
+                                        or self._prior_admitted_stamps.get(relative) == stamp
+                                    ):
+                                        files_by_path[relative] = status
+                                    else:
+                                        admit, prefix = self._sniff_data_candidate(
+                                            Path(entry.path), relative, status
+                                        )
+                                        if admit is True:
+                                            files_by_path[relative] = status
+                                            if (
+                                                prefix is not None
+                                                and relative not in self._prefetched
+                                                and sniffed_prefix_bytes + len(prefix)
+                                                <= _PREFETCH_TOTAL_MAX_BYTES
+                                            ):
+                                                sniffed_prefixes[relative] = prefix
+                                                sniffed_prefix_bytes += len(prefix)
+                                        elif admit is False:
+                                            self.other_stamps[relative] = stamp
+                                            self.other_sizes[relative] = status.st_size
+                        except FileNotFoundError:
+                            continue
                         except OSError:
                             problems.append({"path": relative, "code": "entry_unreadable"})
             except OSError as error:
@@ -1054,6 +1428,7 @@ class _LocalReader:
                 max_entries=max_entries,
                 include_visible_pointers=bool(self.focus_prefix) or bool(self.scoped_subdir),
                 has_hidden_dirs=has_hidden_dirs,
+                sniffed_prefixes=sniffed_prefixes,
             )
 
         self.statuses = files_by_path
@@ -1077,7 +1452,9 @@ class _LocalReader:
                 and self._prior_stamps.get(item.path) == item.fingerprint
             )
             self.on_listed(len(ordered), reused)
-        return CollectionListing(ordered, complete and not problems, tuple(problems))
+        result = CollectionListing(ordered, complete and not problems, tuple(problems))
+        self.last_listing = result
+        return result
 
     def read_file(self, file: CollectionFile, *, max_bytes: int) -> bytes | None:
         if self.stop.is_set():
@@ -1144,6 +1521,8 @@ class CollectionVersion:
     files_total: int = 0
     phase: CollectionPhase = "discovering"
     external_body_paths: frozenset[str] = dc_field(default_factory=frozenset)
+    other_stamps: Mapping[str, str] = dc_field(default_factory=dict)
+    listing_stamps: Mapping[str, str] | None = None
 
     def __post_init__(self) -> None:
         if self.failed and self.phase != "failed":
@@ -1309,6 +1688,12 @@ class CollectionIndex:
             prior_external: frozenset[str] = (
                 prior.external_body_paths if not prior.provisional else frozenset()
             )
+            prior_other_stamps: dict[str, str] = (
+                dict(prior.other_stamps) if not prior.provisional else {}
+            )
+            prior_listing_stamps: Mapping[str, str] | None = (
+                prior.listing_stamps if not prior.provisional else None
+            )
             if previous is None and database is not None:
                 if self._stop.is_set():
                     return
@@ -1323,6 +1708,8 @@ class CollectionIndex:
                     previous = saved.snapshot
                     generation = saved.generation
                     prior_external = saved.external_body_paths
+                    prior_other_stamps = dict(saved.other_stamps)
+                    prior_listing_stamps = None
                     if saved.snapshot.complete:
                         prior_persisted_key = (database, generation)
                         prior_persisted_paths = frozenset(
@@ -1348,6 +1735,7 @@ class CollectionIndex:
                             records_by_path=by_path,
                             phase=self._phase,
                             external_body_paths=prior_external,
+                            other_stamps=prior_other_stamps,
                         )
 
             # Focused-folder-first cold publication: when no full snapshot is cached yet
@@ -1356,6 +1744,7 @@ class CollectionIndex:
             # the full collection scan in the same worker pass (reusing focused scan files).
             focused_snapshot: CollectionScan | None = None
             focused_external: frozenset[str] = frozenset()
+            focused_other_stamps: dict[str, str] = {}
             if (
                 previous is None
                 and focus_prefix
@@ -1373,7 +1762,20 @@ class CollectionIndex:
                     on_record=self._on_record,
                     focus_prefix=focus_prefix,
                 )
-                focused_snapshot = scan_collection_reader(focused_reader)
+                focused_snapshot = scan_collection_reader(
+                    focused_reader,
+                    max_entries=_DEFAULT_MAX_ENTRIES,
+                    max_file_bytes=_DEFAULT_MAX_FILE_BYTES,
+                    max_total_bytes=_DEFAULT_MAX_TOTAL_BYTES,
+                )
+                if not self._stop.is_set() and focused_reader.last_listing is not None:
+                    focused_snapshot = _ensure_schemas_scanned_and_bound(
+                        focused_reader,
+                        focused_reader.last_listing,
+                        focused_snapshot,
+                        previous=None,
+                    )
+                focused_other_stamps = dict(focused_reader.other_stamps)
                 if not self._stop.is_set() and focused_snapshot.records:
                     focused_external = frozenset(
                         rec.path
@@ -1405,6 +1807,7 @@ class CollectionIndex:
                             files_total=self._files_total,
                             phase="indexing",
                             external_body_paths=focused_external,
+                            other_stamps=focused_other_stamps,
                         )
                 with self._lock:
                     self._records_processed = 0
@@ -1416,6 +1819,18 @@ class CollectionIndex:
 
             scan_seed = focused_snapshot if focused_snapshot is not None else previous
             seed_external = focused_external if focused_snapshot is not None else prior_external
+            seed_other_stamps = (
+                focused_other_stamps if focused_snapshot is not None else prior_other_stamps
+            )
+            expected_admitted: Mapping[str, str] | None = None
+            if previous is not None and focused_snapshot is None:
+                if prior_listing_stamps is not None:
+                    expected_admitted = prior_listing_stamps
+                elif previous.complete:
+                    known_raw = getattr(previous, "_known_stamps", None)
+                    if isinstance(known_raw, Mapping):
+                        expected_admitted = known_raw
+
             full_reader = _LocalReader(
                 self.root,
                 self.served_root,
@@ -1427,53 +1842,63 @@ class CollectionIndex:
                 on_record=self._on_record,
                 scoped_subdir=self.scoped_subdir,
                 previous=scan_seed,
+                prior_other_stamps=seed_other_stamps,
+                prior_admitted_stamps=expected_admitted,
             )
 
             # Warm no-op fast path: walk directory entries once and compare stat stamps
-            # directly against `previous._known_stamps` to skip `scan_collection_reader()`
-            # and its full-collection `copy.deepcopy()` whenever nothing changed on disk.
+            # against the prior admitted and `kind = 'other'` sets to skip
+            # `scan_collection_reader()` and its full-collection `copy.deepcopy()` whenever
+            # nothing changed on disk. Only fire when either `previous.complete` is True
+            # (meaning `_known_stamps` covers every listed file, including invalid/malformed
+            # records and `schema_invalid` files) or an authoritative in-memory
+            # `prior_listing_stamps` (including skipped byte-limit/oversized files) exists.
             snapshot: CollectionScan | None = None
             changed = False
+            expected_scope = (
+                full_reader.identity,
+                False,
+                None,
+                _DEFAULT_MAX_ENTRIES,
+                _DEFAULT_MAX_FILE_BYTES,
+                _DEFAULT_MAX_TOTAL_BYTES,
+            )
             if (
                 previous is not None
                 and focused_snapshot is None
-                and previous.complete
-                and not previous.problems
                 and generation != "indexing"
+                and (previous.complete or prior_listing_stamps is not None)
+                and expected_admitted is not None
+                and getattr(previous, "_scope", None) == expected_scope
+                and not any(
+                    problem.get("code") in _TRANSIENT_PROBLEM_CODES for problem in previous.problems
+                )
             ):
-                prior_scope = getattr(previous, "_scope", None)
-                known_stamps = getattr(previous, "_known_stamps", None)
+                listing = full_reader.list_files(max_entries=_DEFAULT_MAX_ENTRIES)
+                if self._stop.is_set():
+                    return
                 if (
-                    isinstance(prior_scope, tuple)
-                    and len(prior_scope) >= 1
-                    and prior_scope[0] == full_reader.identity
-                    and isinstance(known_stamps, dict)
+                    listing.complete
+                    and not listing.problems
+                    and len(listing.files) == len(expected_admitted)
+                    and all(
+                        expected_admitted.get(item.path) == item.fingerprint
+                        for item in listing.files
+                    )
                 ):
-                    listing = full_reader.list_files(max_entries=_DEFAULT_MAX_ENTRIES)
-                    if self._stop.is_set():
-                        return
-                    if (
-                        listing.complete
-                        and not listing.problems
-                        and len(listing.files) == len(known_stamps)
-                        and all(
-                            known_stamps.get(item.path) == item.fingerprint
-                            for item in listing.files
-                        )
-                    ):
-                        snapshot = previous
-                        changed = False
-                    else:
-                        snapshot = _scan_with_warm_conform_retry(full_reader, listing, previous)
-                        changed = (
-                            bool(snapshot.added)
-                            or bool(snapshot.changed)
-                            or bool(snapshot.removed)
-                            or snapshot.problems != previous.problems
-                            or snapshot.complete != previous.complete
-                            or snapshot.records != previous.records
-                            or snapshot.schemas != previous.schemas
-                        )
+                    snapshot = previous
+                    changed = False
+                else:
+                    snapshot = _scan_with_warm_conform_retry(full_reader, listing, previous)
+                    changed = (
+                        bool(snapshot.added)
+                        or bool(snapshot.changed)
+                        or bool(snapshot.removed)
+                        or snapshot.problems != previous.problems
+                        or snapshot.complete != previous.complete
+                        or snapshot.records != previous.records
+                        or snapshot.schemas != previous.schemas
+                    )
 
             if snapshot is None:
                 if scan_seed is not None:
@@ -1482,7 +1907,20 @@ class CollectionIndex:
                         return
                     snapshot = _scan_with_warm_conform_retry(full_reader, listing, scan_seed)
                 else:
-                    snapshot = scan_collection_reader(full_reader, previous=None)
+                    snapshot = scan_collection_reader(
+                        full_reader,
+                        max_entries=_DEFAULT_MAX_ENTRIES,
+                        max_file_bytes=_DEFAULT_MAX_FILE_BYTES,
+                        max_total_bytes=_DEFAULT_MAX_TOTAL_BYTES,
+                        previous=None,
+                    )
+                    if not self._stop.is_set() and full_reader.last_listing is not None:
+                        snapshot = _ensure_schemas_scanned_and_bound(
+                            full_reader,
+                            full_reader.last_listing,
+                            snapshot,
+                            previous=None,
+                        )
                 if self._stop.is_set():
                     return
                 changed = (
@@ -1499,6 +1937,20 @@ class CollectionIndex:
 
             if self._stop.is_set():
                 return
+
+            next_other_stamps = dict(full_reader.other_stamps)
+            other_changed = next_other_stamps != prior_other_stamps
+            last_listing = full_reader.last_listing
+            next_listing_stamps: Mapping[str, str] | None = None
+            if (
+                last_listing is not None
+                and last_listing.complete
+                and not last_listing.problems
+                and not any(
+                    problem.get("code") in _TRANSIENT_PROBLEM_CODES for problem in snapshot.problems
+                )
+            ):
+                next_listing_stamps = {item.path: item.fingerprint for item in last_listing.files}
 
             # Compute externalized Markdown body paths and trim >64 KiB bodies from RAM.
             changed_or_added = set(snapshot.added) | set(snapshot.changed)
@@ -1517,7 +1969,11 @@ class CollectionIndex:
                 snapshot = _strip_external_bodies(snapshot, next_external)
 
             unchanged_record_paths: frozenset[str] = frozenset()
-            if previous is not None and snapshot is not previous:
+            if snapshot is previous:
+                unchanged_record_paths = (
+                    frozenset(rec.path for rec in snapshot.records) - prior_persisted_oversized
+                )
+            elif previous is not None:
                 prior_known_raw = getattr(previous, "_known_stamps", None)
                 curr_known_raw = getattr(snapshot, "_known_stamps", None)
                 prior_known: Mapping[str, str] = (
@@ -1542,6 +1998,8 @@ class CollectionIndex:
                         or rec.state != prev_rec.state
                         or rec.schema != prev_rec.schema
                         or rec.execution != prev_rec.execution
+                        or rec.errors != prev_rec.errors
+                        or rec.repairs != prev_rec.repairs
                         or (rec.path in next_external) != (rec.path in prior_external)
                     ):
                         continue
@@ -1565,12 +2023,15 @@ class CollectionIndex:
                 )
 
             needs_save = database is not None and (
-                changed or prior_persisted_key != (database, generation)
+                changed or other_changed or prior_persisted_key != (database, generation)
             )
             if needs_save and database is not None:
                 if self._stop.is_set():
                     return
-                file_sizes = {rel: status.st_size for rel, status in full_reader.statuses.items()}
+                file_sizes = {
+                    **full_reader.other_sizes,
+                    **{rel: status.st_size for rel, status in full_reader.statuses.items()},
+                }
                 db_matches_prior = (
                     prior_persisted_key is not None and prior_persisted_key[0] == database
                 )
@@ -1588,6 +2049,7 @@ class CollectionIndex:
                         ignore_id=ignore_id,
                         external_body_paths=next_external,
                         file_sizes=file_sizes,
+                        other_stamps=next_other_stamps,
                         encoded_records=encoded_records,
                         persisted_unchanged_paths=persisted_unchanged,
                     )
@@ -1641,6 +2103,8 @@ class CollectionIndex:
                     files_total=self._files_total,
                     phase="ready",
                     external_body_paths=next_external,
+                    other_stamps=next_other_stamps,
+                    listing_stamps=next_listing_stamps,
                 )
         except Exception:
             LOG.exception("SoftSchema collection refresh failed")
@@ -1765,6 +2229,7 @@ class CollectionIndex:
             not isinstance(generation, str)
             or not generation
             or type(complete_int) is not int
+            or complete_int not in (0, 1)
             or not isinstance(reader_identity, str)
             or not reader_identity
             or not isinstance(ignore_id, str)
@@ -1789,6 +2254,8 @@ class CollectionIndex:
                 if (
                     not isinstance(s_path, str)
                     or not is_valid_relative_posix_path(s_path)
+                    or not is_schema_filename(s_path.rsplit("/", 1)[-1])
+                    or pointer_enters_denied_dir(s_path.split("/"))
                     or not isinstance(digest, str)
                     or (contract is not None and not isinstance(contract, str))
                     or not isinstance(document_json, str)
@@ -1844,6 +2311,8 @@ class CollectionIndex:
                         and (
                             not isinstance(schema_path, str)
                             or not is_valid_relative_posix_path(schema_path)
+                            or not is_schema_filename(schema_path.rsplit("/", 1)[-1])
+                            or pointer_enters_denied_dir(schema_path.split("/"))
                         )
                     )
                     or not isinstance(errors_json, str)
@@ -1956,20 +2425,28 @@ class CollectionIndex:
 
             scanned_files: dict[str, _ScannedFile] = {}
             known_stamps: dict[str, str] = {}
+            other_stamps: dict[str, str] = {}
             file_sizes: dict[str, int] = {}
+            schema_file_paths: set[str] = set()
+            record_file_paths: set[str] = set()
             for f_path, stamp, size, kind, _schema_digest, _bound_contract in file_rows:
                 if (
                     not isinstance(f_path, str)
                     or not is_valid_relative_posix_path(f_path)
                     or not isinstance(stamp, str)
                     or type(size) is not int
+                    or size < 0
                     or not isinstance(kind, str)
+                    or kind not in _VALID_FILE_KINDS
                 ):
                     return None
                 if not _charge_text(f_path, stamp, kind):
                     return None
-                known_stamps[f_path] = stamp
                 file_sizes[f_path] = size
+                if kind == "other":
+                    other_stamps[f_path] = stamp
+                    continue
+                known_stamps[f_path] = stamp
                 if kind == "schema":
                     schema_entry = schemas_by_path.get(f_path)
                     if schema_entry is None:
@@ -1980,6 +2457,7 @@ class CollectionIndex:
                         schema=schema_obj,
                         schema_text=schema_text,
                     )
+                    schema_file_paths.add(f_path)
                 elif kind == "record":
                     unbound_rec = unbound_by_path.get(f_path)
                     if unbound_rec is None:
@@ -1988,12 +2466,19 @@ class CollectionIndex:
                         stamp=stamp,
                         record=unbound_rec,
                     )
+                    record_file_paths.add(f_path)
                 elif kind == "schema_invalid":
                     scanned_files[f_path] = _ScannedFile(stamp=stamp, problem="schema_invalid")
                 else:
+                    # kind == "plain": admitted conservatively during sniffing, scanned by
+                    # `scan_collection_reader` as non-SoftSchema (`record=None, schema=None`).
                     scanned_files[f_path] = _ScannedFile(stamp=stamp)
 
-            if not external_body_paths.issubset(known_stamps):
+            if (
+                not external_body_paths.issubset(record_file_paths)
+                or set(unbound_by_path) != record_file_paths
+                or set(schemas_by_path) != schema_file_paths
+            ):
                 return None
 
             problems: list[dict[str, str]] = []
@@ -2059,6 +2544,7 @@ class CollectionIndex:
             generation=generation,
             external_body_paths=frozenset(external_body_paths),
             file_sizes=file_sizes,
+            other_stamps=other_stamps,
             reader_identity=reader_identity,
             ignore_id=ignore_id,
         )
@@ -2073,6 +2559,7 @@ class CollectionIndex:
         ignore_id: str = "default",
         external_body_paths: frozenset[str] = frozenset(),
         file_sizes: Mapping[str, int] | None = None,
+        other_stamps: Mapping[str, str] | None = None,
         encoded_records: Mapping[str, _EncodedRecord] | None = None,
         persisted_unchanged_paths: frozenset[str] = frozenset(),
     ) -> _SaveStats:
@@ -2095,6 +2582,7 @@ class CollectionIndex:
         known_stamps: Mapping[str, str] = (
             known_stamps_raw if isinstance(known_stamps_raw, Mapping) else {}
         )
+        resolved_other_stamps: Mapping[str, str] = other_stamps if other_stamps is not None else {}
         scanned_files_raw = getattr(snapshot, "_files", None)
         scanned_files: Mapping[str, Any] = (
             scanned_files_raw if isinstance(scanned_files_raw, Mapping) else {}
@@ -2124,7 +2612,7 @@ class CollectionIndex:
         encoded_map: dict[str, _EncodedRecord] = (
             dict(encoded_records) if encoded_records is not None else {}
         )
-        record_summary: dict[str, tuple[str, str | None, int]] = {}
+        record_summary: dict[str, tuple[str, str | None, int, str | None]] = {}
         record_meta_index: dict[str, tuple[str | None, str | None]] = {}
         for rec in snapshot.records:
             is_external = rec.path in external_body_paths or _should_externalize_body(rec.body)
@@ -2149,20 +2637,67 @@ class CollectionIndex:
                     oversized_paths.add(rec.path)
                     continue
                 encoded_map[rec.path] = enc
-            record_summary[rec.path] = (rec.state, rec.schema, body_ext_int)
+            unbound_errors_json = (
+                (
+                    encoded_map[rec.path].row[8]
+                    if rec.path in encoded_map
+                    else _json_encode(list(rec.errors))
+                )
+                if rec.state == "unbound"
+                else None
+            )
+            record_summary[rec.path] = (rec.state, rec.schema, body_ext_int, unbound_errors_json)
             record_meta_index[rec.path] = (bound_digest, bound_contract)
 
         def build_file_rows() -> dict[str, tuple[str, int, str, str | None, str | None]]:
             rows_out: dict[str, tuple[str, int, str, str | None, str | None]] = {}
+            # Never derive file rows from unscanned `known_stamps`: on incomplete scans
+            # (`total_byte_limit`, `file_too_large`, `file_unreadable`, `directory_unreadable`,
+            # `entry_limit`), `softschema` preserves previously known paths in `_known_stamps`
+            # without scanning them into `_files`. Persisting those as `kind = 'other'` would
+            # permanently hide untouched valid records across restarts.
             all_file_paths = sorted(
-                (set(known_stamps) | set(scanned_files) | set(schema_rows) | set(record_summary))
+                (
+                    set(scanned_files)
+                    | set(schema_rows)
+                    | set(record_summary)
+                    | set(resolved_other_stamps)
+                )
                 - oversized_paths
             )
             for rel in all_file_paths:
                 entry = scanned_files.get(rel)
-                stamp = known_stamps.get(rel) or (
-                    entry.stamp if entry is not None and isinstance(entry.stamp, str) else "unknown"
+                entry_stamp = (
+                    entry.stamp if entry is not None and isinstance(entry.stamp, str) else None
                 )
+                if rel in schema_rows:
+                    stamp = entry_stamp or known_stamps.get(rel) or "unknown"
+                    kind = "schema"
+                    digest, contract, _ = schema_rows[rel]
+                    extra_meta: tuple[str | None, str | None] = (digest, contract)
+                elif rel in record_summary:
+                    stamp = entry_stamp or known_stamps.get(rel) or "unknown"
+                    kind = "record"
+                    extra_meta = record_meta_index[rel]
+                elif entry is not None and getattr(entry, "problem", None) == "schema_invalid":
+                    stamp = entry_stamp or known_stamps.get(rel) or "unknown"
+                    kind = "schema_invalid"
+                    extra_meta = (None, None)
+                elif (
+                    entry is not None
+                    and entry.record is None
+                    and entry.schema is None
+                    and getattr(entry, "problem", None) is None
+                ):
+                    stamp = entry_stamp or known_stamps.get(rel) or "unknown"
+                    kind = "plain"
+                    extra_meta = (None, None)
+                elif rel in resolved_other_stamps:
+                    stamp = resolved_other_stamps[rel]
+                    kind = "other"
+                    extra_meta = (None, None)
+                else:
+                    continue
                 if not (_fits_cell(rel) and _fits_cell(stamp)):
                     oversized_paths.add(rel)
                     schema_rows.pop(rel, None)
@@ -2174,16 +2709,7 @@ class CollectionIndex:
                     if file_sizes is not None and rel in file_sizes
                     else _size_from_stamp(stamp)
                 )
-                if rel in schema_rows:
-                    digest, contract, _ = schema_rows[rel]
-                    rows_out[rel] = (stamp, size, "schema", digest, contract)
-                elif rel in record_summary:
-                    bound_digest, bound_contract = record_meta_index[rel]
-                    rows_out[rel] = (stamp, size, "record", bound_digest, bound_contract)
-                elif entry is not None and getattr(entry, "problem", None) == "schema_invalid":
-                    rows_out[rel] = (stamp, size, "schema_invalid", None, None)
-                else:
-                    rows_out[rel] = (stamp, size, "other", None, None)
+                rows_out[rel] = (stamp, size, kind, extra_meta[0], extra_meta[1])
             return rows_out
 
         file_rows = build_file_rows()
@@ -2199,11 +2725,20 @@ class CollectionIndex:
 
         def effective_meta() -> tuple[int, str]:
             complete_flag = 1 if (snapshot.complete and not oversized_paths) else 0
-            persisted_gen = (
-                hashlib.sha256(f"partial:{generation}".encode()).hexdigest()[:24]
-                if oversized_paths
-                else generation
-            )
+            non_other_paths = {rel for rel, row in file_rows.items() if row[2] != "other"}
+            omitted_known = (set(known_stamps) - non_other_paths) - oversized_paths
+            if oversized_paths:
+                persisted_gen = hashlib.sha256(f"partial:{generation}".encode()).hexdigest()[:24]
+            elif omitted_known:
+                persisted_known = {
+                    rel: stamp for rel, stamp in known_stamps.items() if rel in non_other_paths
+                }
+                persisted_gen = _compute_generation(
+                    replace(snapshot, _known_stamps=persisted_known),
+                    external_body_paths=external_body_paths,
+                )
+            else:
+                persisted_gen = generation
             return complete_flag, persisted_gen
 
         complete_int, persisted_generation = effective_meta()
@@ -2233,12 +2768,18 @@ class CollectionIndex:
                 row[0]: (row[1], row[2])
                 for row in db.execute("SELECT path, digest, contract FROM schemas").fetchall()
             }
-            existing_records: dict[str, tuple[str, str | None, int]] = {
-                row[0]: (row[1], row[2], row[3])
+            existing_records: dict[str, tuple[str, str | None, int, str | None]] = {
+                row[0]: (row[1], row[2], row[3], row[4])
                 for row in db.execute(
-                    "SELECT path, state, schema_path, body_external FROM records"
+                    "SELECT path, state, schema_path, body_external, "
+                    "CASE WHEN state = 'unbound' THEN errors_json ELSE NULL END "
+                    "FROM records"
                 ).fetchall()
             }
+            existing_problems = db.execute(
+                "SELECT seq, path, code, detail_json FROM problems ORDER BY seq"
+            ).fetchall()
+            problems_changed = existing_problems != problem_rows
 
             removed_schemas = sorted(existing_schemas.keys() - schema_rows.keys())
             upserted_schemas = [
@@ -2257,7 +2798,10 @@ class CollectionIndex:
                     rel not in existing_records
                     or existing_files.get(rel) != file_rows.get(rel)
                     or existing_records[rel] != summary
-                    or ((schemas_changed or complete_changed) and summary[0] == "unbound")
+                    or (
+                        (schemas_changed or complete_changed or problems_changed)
+                        and summary[0] == "unbound"
+                    )
                 )
             ]
             missing_encoded = tuple(rel for rel in needed_record_paths if rel not in encoded_map)
@@ -2332,10 +2876,7 @@ class CollectionIndex:
                 rows_written += len(upserted_records)
 
             # 4. Diff `problems`.
-            existing_problems = db.execute(
-                "SELECT seq, path, code, detail_json FROM problems ORDER BY seq"
-            ).fetchall()
-            if existing_problems != problem_rows:
+            if problems_changed:
                 if existing_problems:
                     db.execute("DELETE FROM problems")
                     rows_deleted += len(existing_problems)

@@ -779,11 +779,11 @@ function createPaintStories({
       /** @param {any} parent @param {string} name */
       const child = (parent, name) =>
         parent.childNodes.find((node) => node.classList?.contains(name));
-      // Row 1 (`.github-pulls-heading`): `[StateIcon] [Title] [Readiness #N (upper-right)]`.
-      // Row 2 (`.github-pulls-tail`): `[Avatar] [Age] [💬 N] ... [+N −M ▾ (lower-right)]` (`mb-2zu1`).
+      // Row 1 (`.github-pulls-heading`): `[StateIcon] [flow-root: [Readiness #N (floated upper-right)] Title]`.
+      // Row 2 (`.github-pulls-tail`): `[Avatar] [Age] [💬 N] ... [+N −M ▾ (lower-right)]` (`mb-892r`).
       const heading = child(row(hostile), "github-pulls-heading");
       const copy = child(heading, "github-pull-row-copy");
-      const end = child(heading, "github-pull-row-end");
+      const end = child(copy, "github-pull-row-end");
       const tail = child(row(hostile), "github-pulls-tail");
       const numberLabel = child(end, "github-pulls-number");
       const by = child(tail, "github-pulls-by");
@@ -806,13 +806,12 @@ function createPaintStories({
             "github-pull-state-icon",
             "github-pull-readiness-said",
             "github-pull-row-copy",
-            "github-pull-row-end",
           ]),
         JSON.stringify(classesOf(heading)),
       );
       assert(
         JSON.stringify(classesOf(copy)) ===
-          JSON.stringify(["github-pulls-title", "github-pulls-place"]),
+          JSON.stringify(["github-pull-row-end", "github-pulls-title", "github-pulls-place"]),
         JSON.stringify(classesOf(copy)),
       );
       assert(

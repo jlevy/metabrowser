@@ -1,24 +1,32 @@
 """Offline invariants for the public site and its content-addressed files."""
 
 import json
+import posixpath
 import re
+from dataclasses import dataclass
 from hashlib import sha256
 from html.parser import HTMLParser
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from shutil import copytree
 from urllib.parse import unquote, urlsplit
 
 import pytest
 import yaml
+from markdown_it import MarkdownIt
 
 from metabrowser.kpress_adapter import render_kpress_view
 from website import build, fetch_media, film, visuals
 from website.manuals import (
+    MANUAL_DESCRIPTIONS,
     MANUALS,
+    NAV_GROUPS,
     REPO,
+    discover_repo_mirrors,
     published_macos_release,
     published_macos_version,
     readme_feature_cards,
+    readme_intro_paragraphs,
+    readme_sections,
 )
 
 
@@ -48,25 +56,76 @@ class Page(HTMLParser):
                 self.urls.append(value)
 
 
-def check_pages(root: Path) -> None:
-    pages = {path: Page(path.read_text(encoding="utf-8")) for path in root.rglob("*.html")}
-    assert set(pages) == {
+@dataclass(frozen=True)
+class _ParsedBuiltSite:
+    root: Path
+    pages: dict[Path, Page]
+    md_links: dict[Path, tuple[str, ...]]
+
+
+@pytest.fixture(scope="module")
+def built_site(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Build the default offline site once for read-only invariant tests."""
+    output = tmp_path_factory.mktemp("website-built").resolve() / "site"
+    build.build(output)
+    return output
+
+
+@pytest.fixture(scope="module")
+def parsed_built_site(built_site: Path) -> _ParsedBuiltSite:
+    """Parse all built HTML and Markdown files once across read-only invariant tests."""
+    pages = {
+        path: Page(path.read_text(encoding="utf-8")) for path in sorted(built_site.rglob("*.html"))
+    }
+    parser = MarkdownIt("commonmark")
+    md_links: dict[Path, tuple[str, ...]] = {}
+    for md_path in sorted([*built_site.rglob("*.md"), built_site / "llms.txt"]):
+        hrefs: list[str] = []
+        for token in parser.parse(md_path.read_text(encoding="utf-8")):
+            for child in token.children or ():
+                if child.type == "link_open":
+                    href = child.attrGet("href")
+                elif child.type == "image":
+                    href = child.attrGet("src")
+                else:
+                    continue
+                if isinstance(href, str) and href:
+                    hrefs.append(href)
+        md_links[md_path] = tuple(hrefs)
+    return _ParsedBuiltSite(root=built_site, pages=pages, md_links=md_links)
+
+
+def check_pages(root: Path, pages: dict[Path, Page] | None = None) -> None:
+    root = root.resolve()
+    if pages is None:
+        pages = {path: Page(path.read_text(encoding="utf-8")) for path in root.rglob("*.html")}
+    curated_pages = {
         root / "index.html",
         root / "404.html",
         *(root / rel for rel in MANUALS.values()),
     }
+    assert curated_pages <= set(pages)
+    for extra in set(pages) - curated_pages:
+        assert extra.is_relative_to(root / "repo"), extra
     for path, page in pages.items():
         for value in page.urls:
             url = urlsplit(value)
             if url.scheme or url.netloc:
                 continue
+            assert posixpath.basename(url.path) != "index.html", (path, value)
             if url.path.startswith("/"):
                 rel = unquote(url.path.lstrip("/"))
                 target = (
                     root / (f"{rel}index.html" if not rel or rel.endswith("/") else rel)
                 ).resolve()
             else:
-                target = (path.parent / unquote(url.path)).resolve() if url.path else path
+                rel = unquote(url.path)
+                if not rel:
+                    target = path
+                elif rel.endswith("/"):
+                    target = (path.parent / rel / "index.html").resolve()
+                else:
+                    target = (path.parent / rel).resolve()
             assert target.is_relative_to(root) and target.is_file(), (path, value)
             if url.fragment and target in pages:
                 assert unquote(url.fragment) in pages[target].ids, (path, value)
@@ -89,14 +148,23 @@ def check_pages(root: Path) -> None:
     assert {url for url in native.urls if url.startswith("#")} <= set(published.urls)
 
 
-def test_offline_site_is_repeatable_and_self_contained(tmp_path: Path) -> None:
-    first, second = tmp_path / "first", tmp_path / "second"
-    build.build(first)
-    build.build(second)
-    check_pages(first)
-    for path in first.rglob("*"):
-        if path.is_file():
-            assert path.read_bytes() == (second / path.relative_to(first)).read_bytes()
+# Module fixture setup builds and parses the full mirrored site (~358 Markdown pages through
+# KPress); repeatability compares two curated builds so xdist CI runners never pay two full
+# mirror builds, with headroom for contended 4-worker CI runners across Python 3.12-3.14t.
+@pytest.mark.timeout(180)
+def test_offline_site_is_repeatable_and_self_contained(
+    parsed_built_site: _ParsedBuiltSite, tmp_path: Path
+) -> None:
+    first = parsed_built_site.root
+    check_pages(first, parsed_built_site.pages)
+    repeat_a, repeat_b = tmp_path / "repeat-a", tmp_path / "repeat-b"
+    build.build(repeat_a, include_mirrors=False)
+    build.build(repeat_b, include_mirrors=False)
+    files_a = sorted(p.relative_to(repeat_a) for p in repeat_a.rglob("*") if p.is_file())
+    files_b = sorted(p.relative_to(repeat_b) for p in repeat_b.rglob("*") if p.is_file())
+    assert files_a == files_b
+    for rel in files_a:
+        assert (repeat_a / rel).read_bytes() == (repeat_b / rel).read_bytes()
     assets = first / "assets"
     for path in assets.iterdir():
         if path.is_file():
@@ -118,6 +186,24 @@ def test_offline_site_is_repeatable_and_self_contained(tmp_path: Path) -> None:
     assert "mb-serif-accent" not in css
     assert 'id="settings-btn"' in home_html
     assert 'id="settings-menu"' in home_html
+    for page_html in (home_html, (first / "docs/installation.html").read_text(encoding="utf-8")):
+        assert (
+            'id="settings-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="settings-menu" aria-label="Settings"'
+            in page_html
+        )
+        menu_match = re.search(
+            r'<div class="settings-menu menu" id="settings-menu"[^>]*>(.*?)</div>\s*</body>',
+            page_html,
+            flags=re.DOTALL,
+        )
+        assert menu_match is not None
+        assert 'aria-label="Settings"' in menu_match.group(0)
+        assert "menu-title-link" not in menu_match.group(1)
+        assert "Metabrowser" not in menu_match.group(1)
+        assert "<a " not in menu_match.group(1)
+        assert menu_match.group(1).startswith(
+            '<div class="menu-chooser" role="group" aria-label="Theme">'
+        )
     assert 'class="mb-card-grid"' in home_html
     assert 'id="examples"' in home_html
     published = published_macos_version()
@@ -162,9 +248,18 @@ def test_offline_site_is_repeatable_and_self_contained(tmp_path: Path) -> None:
         'class="mb-doc-nav-item active" href="installation.html" aria-current="page"'
         in install_html
     )
+    skill_html = (first / "docs/skill.html").read_text(encoding="utf-8")
+    assert "<title>Agent Skill | Metabrowser</title>" in skill_html
+    assert "name: metabrowser" not in skill_html
+    assert 'href="installation.html#install-metab"' in skill_html
+    assert 'href="../repo/CHANGELOG.html"' in skill_html
     for rel in MANUALS.values():
         md_twin = (first / rel).with_suffix(".md")
-        assert md_twin.is_file() and md_twin.read_text(encoding="utf-8").startswith("# "), md_twin
+        md_text = md_twin.read_text(encoding="utf-8")
+        if rel == "docs/skill.html":
+            assert md_text.startswith("---\nname: metabrowser\n"), md_twin
+        else:
+            assert md_text.startswith("# "), md_twin
 
 
 def test_staging_a_recording_requires_the_whole_set(tmp_path: Path) -> None:
@@ -184,13 +279,15 @@ def test_staging_a_recording_requires_the_whole_set(tmp_path: Path) -> None:
     assert set(output.rglob("*")) == files
 
 
-def test_a_still_build_retires_previous_videos_only(tmp_path: Path) -> None:
+def test_a_still_build_retires_previous_videos_and_stale_svg_only(tmp_path: Path) -> None:
     output = tmp_path / "site"
     film_path = output / build.asset(output, "pulls.mp4", b"old take")
+    stale_svg = output / build.asset(output, "favicon.svg", b"<svg viewBox='0 0 1 1'></svg>")
     other = film_path.with_name("notes.txt")
     other.write_text("saved by a person", encoding="utf-8")
-    build.build(output)
+    build.build(output, include_mirrors=False)
     assert not film_path.exists()
+    assert not stale_svg.exists()
     assert other.is_file()
 
 
@@ -219,11 +316,8 @@ def _png_size(path: Path) -> tuple[int, int]:
     return int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
 
 
-def test_favicon_and_touch_icon_bundle(tmp_path: Path) -> None:
-    output = tmp_path / "site"
-    stale_svg = output / build.asset(output, "favicon.svg", b"<svg viewBox='0 0 1 1'></svg>")
-    build.build(output)
-    assert not stale_svg.exists()
+def test_favicon_and_touch_icon_bundle(parsed_built_site: _ParsedBuiltSite) -> None:
+    output = parsed_built_site.root
 
     # Root /favicon.ico: valid multi-size ICO containing 16x16 and 32x32 bitmaps.
     ico_path = output / "favicon.ico"
@@ -278,17 +372,15 @@ def test_favicon_and_touch_icon_bundle(tmp_path: Path) -> None:
         declared_sizes[entry["sizes"]] = (w, h)
     assert set(declared_sizes) == {"192x192", "512x512"}
 
-    # Every published page (/, 404.html, and /docs/*.html) wires the full icon stack.
-    html_pages = list(output.rglob("*.html"))
-    assert len(html_pages) == 2 + len(MANUALS)
-    for html_path in html_pages:
-        page = Page(html_path.read_text(encoding="utf-8"))
+    # Every published page (/, 404.html, /docs/*.html, and mirrored /repo/**/*.html) wires the full icon stack.
+    html_pages = parsed_built_site.pages
+    assert len(html_pages) > 2 + len(MANUALS)
+    for html_path, page in html_pages.items():
         if html_path == output / "404.html":
             base = "/"
-        elif html_path == output / "index.html":
-            base = ""
         else:
-            base = "../"
+            rel_dir = html_path.relative_to(output).parent
+            base = "../" * len(rel_dir.parts) if rel_dir != Path(".") else ""
         icon_links = [link for link in page.links if link.get("rel") == "icon"]
         apple_links = [link for link in page.links if link.get("rel") == "apple-touch-icon"]
         manifest_links = [link for link in page.links if link.get("rel") == "manifest"]
@@ -437,9 +529,8 @@ def test_preflight_rejects_empty_frames_and_checks_tools_for_posters_only(
     assert any("ffmpeg" in err for err in full_errors)
 
 
-def test_performance_seo_and_metadata_invariants(tmp_path: Path) -> None:
-    output = tmp_path / "site"
-    build.build(output)
+def test_performance_seo_and_metadata_invariants(built_site: Path) -> None:
+    output = built_site
 
     home_html = (output / "index.html").read_text(encoding="utf-8")
     # Inline host font overrides and font preloads must precede KPress's stylesheet link.
@@ -457,6 +548,12 @@ def test_performance_seo_and_metadata_invariants(tmp_path: Path) -> None:
     assert 'content="#15171e"' in home_html
     assert 'name="twitter:creator" content="@ojoshe"' in home_html
     assert '<script type="speculationrules">' in home_html
+    for rel in ("index.html", "docs/index.html"):
+        page_html = (output / rel).read_text(encoding="utf-8")
+        head_html = page_html.split("</head>", 1)[0]
+        assert "location.pathname.endsWith('/index.html')" in head_html, rel
+        assert "history.replaceState" in head_html, rel
+        assert "location.protocol!=='file:'" in head_html, rel
 
     # All preloaded fonts exist and materialized KPress files are world-readable (0644+).
     for href in re.findall(r'<link rel="preload" as="font"[^>]+href="([^"]+)"', home_html):
@@ -518,9 +615,9 @@ def test_performance_seo_and_metadata_invariants(tmp_path: Path) -> None:
 def test_retain_previous_keeps_prior_hashed_assets(tmp_path: Path) -> None:
     output = tmp_path / "site"
     old_asset = output / build.asset(output, "overview.mp4", b"previous clip")
-    build.build(output, retain_previous=True)
+    build.build(output, retain_previous=True, include_mirrors=False)
     assert old_asset.is_file()
-    build.build(output, retain_previous=False)
+    build.build(output, retain_previous=False, include_mirrors=False)
     assert not old_asset.exists()
 
 
@@ -617,7 +714,58 @@ def test_root_render_blueprint_declares_static_headers_domains_and_zero_secrets(
     assert service["runtime"] == "static"
     assert service["staticPublishPath"] == "./website/dist"
     assert service["domains"] == ["metabrowser.dev", "www.metabrowser.dev"]
-    assert "apps/macos/PUBLISHED_RELEASE.json" in service["buildFilter"]["paths"]
+    filter_paths: list[str] = service["buildFilter"]["paths"]
+
+    def _matches_build_filter(rel: str) -> bool:
+        path = PurePosixPath(rel)
+        for pattern in filter_paths:
+            if pattern.endswith("/**"):
+                prefix = pattern[:-3]
+                if rel == prefix or rel.startswith(f"{prefix}/"):
+                    return True
+            elif path.match(pattern) or rel == pattern:
+                return True
+        return False
+
+    assert _matches_build_filter("apps/macos/PUBLISHED_RELEASE.json")
+    assert "skills/**" in filter_paths
+    assert "LICENSE" in filter_paths
+
+    # Pin buildFilter.paths against every actual mirrored source so Render rebuilds stay in sync.
+    index_source = (build.SITE / "index.md").read_text(encoding="utf-8")
+    _, front, body = index_source.split("---\n", 2)
+    settings = yaml.safe_load(front)
+    manuals_map = {path: (build.ROOT / path).read_text(encoding="utf-8") for path in MANUALS}
+    raw_readme = manuals_map["README.md"]
+    readme_seed = (
+        "\n\n".join(readme_intro_paragraphs(raw_readme))
+        + "\n\n"
+        + "\n\n".join(readme_sections(raw_readme).values())
+        + "\n"
+    )
+    home_parts: list[str] = [body, *settings["story"]["paragraphs"]]
+    for item in settings["colophon"]:
+        if isinstance(item, list):
+            home_parts.extend(str(entry) for entry in item)
+        else:
+            home_parts.append(str(item))
+    for title, href, _summary in settings["manuals_highlights"]:
+        home_parts.append(f"[{title}]({href})")
+    plan = discover_repo_mirrors(
+        {build.HOME: "\n\n".join(home_parts), **manuals_map, "README.md": readme_seed},
+        root=build.ROOT,
+    )
+    uncovered = [
+        rel
+        for rel in (
+            *MANUALS,
+            *plan.markdown_files,
+            *plan.raw_files,
+            *plan.stub_files,
+        )
+        if not _matches_build_filter(rel)
+    ]
+    assert uncovered == [], f"render.yaml buildFilter.paths missing mirrored sources: {uncovered}"
     env_keys = {entry["key"] for entry in service["envVars"]}
     assert env_keys == {"SKIP_INSTALL_DEPS", "UV_PYTHON_DOWNLOADS"}
     headers = {(h["path"], h["name"]): h["value"] for h in service["headers"]}
@@ -625,10 +773,21 @@ def test_root_render_blueprint_declares_static_headers_domains_and_zero_secrets(
     assert headers[("/assets/*", "Cache-Control")] == "public, max-age=31536000, immutable"
     assert headers[("/*", "X-Content-Type-Options")] == "nosniff"
     assert headers[("/*", "X-Frame-Options")] == "SAMEORIGIN"
+    assert headers[("/*", "Link")] == '</llms.txt>; rel="describedby"; type="text/markdown"'
     assert "max-age=31536000" in headers[("/*", "Strict-Transport-Security")]
-    assert headers[("/docs/*.md", "X-Robots-Tag")] == "noindex"
+    assert headers[("/*.md", "Content-Type")] == "text/markdown; charset=utf-8"
+    assert headers[("/*.md", "X-Robots-Tag")] == "noindex"
+    assert headers[("/**/*.md", "Content-Type")] == "text/markdown; charset=utf-8"
+    assert headers[("/**/*.md", "X-Robots-Tag")] == "noindex"
+    assert headers[("/repo/*", "X-Robots-Tag")] == "noindex"
+    assert headers[("/raw/*", "Content-Type")] == "text/plain; charset=utf-8"
+    assert headers[("/raw/*", "X-Robots-Tag")] == "noindex"
+    assert headers[("/llms.txt", "Content-Type")] == "text/markdown; charset=utf-8"
+    assert headers[("/llms.txt", "X-Robots-Tag")] == "noindex"
 
 
+# Spawns render-asset-cache.sh for a full build across ~380 curated and mirrored pages.
+@pytest.mark.timeout(120)
 def test_render_asset_cache_prunes_stale_assets_and_preserves_recent_ones(
     tmp_path: Path,
 ) -> None:
@@ -656,7 +815,7 @@ def test_render_asset_cache_prunes_stale_assets_and_preserves_recent_ones(
         "WEBSITE_MEDIA": "",
     }
     subprocess.run(
-        ["bash", str(build.SITE / "render-asset-cache.sh")],
+        ["bash", str(build.SITE / "render-asset-cache.sh"), "--no-mirrors"],
         cwd=build.ROOT,
         env=env,
         check=True,
@@ -721,7 +880,7 @@ class _AnchorNestingCheck(HTMLParser):
             self._depth -= 1
 
 
-def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path) -> None:
+def test_homepage_single_source_dialogs_showcase_and_lucide_icons(built_site: Path) -> None:
     # website/index.md must not duplicate features YAML; README.md is the single source.
     index_source = (build.SITE / "index.md").read_text(encoding="utf-8")
     _, front, _ = index_source.split("---\n", 2)
@@ -739,8 +898,7 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     ):
         assert "\u2014" not in path.read_text(encoding="utf-8"), path
 
-    output = tmp_path / "site"
-    build.build(output)
+    output = built_site
     home_html = (output / "index.html").read_text(encoding="utf-8")
     assert "\u2014" not in home_html
 
@@ -755,8 +913,9 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     )
     assert intro_match is not None
     intro_html = intro_match.group(1)
+    assert '<h2 id="overview-heading">How Does It Work?</h2>' in intro_html
     assert intro_html.count("<p>") == 2
-    for term in ("Recent", "Treemap", "Activity", "Code", "<code>metab</code>"):
+    for term in ("native macOS app", "coding agent", "<code>github.com</code>"):
         assert term in intro_html
 
     # Homepage section order: Try -> Overview -> Why a New Browser? -> Selected Features -> What It's Built For.
@@ -785,6 +944,7 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     for card in expected_cards:
         assert card.title in features_html
     for expected_href in (
+        'href="docs/pull-requests.html#stacks"',
         'href="docs/guided-review.html"',
         'href="docs/files.html#reading-files"',
         'href="docs/keyboard.html"',
@@ -794,6 +954,8 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
         'href="docs/plugin-quickstart.html"',
     ):
         assert expected_href in features_html
+    assert "native GitHub PR stacks" in re.sub(r"<[^>]+>", "", features_html)
+    assert "native GitHub PR stacks" in home_html
 
     # Fixed-height Mac download card: no .mac-guide, no modal popover, clean links without checksums or ampersands.
     published = published_macos_version()
@@ -826,35 +988,40 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
         r'<a class="mb-card mb-link-card" href="docs/quick-start\.html"><span class="mb-card-title">Quick <span class="mb-link-tail">Start<span class="mb-dir-arrow" data-dir="right"><svg aria-hidden="true" [^>]+>.*?</svg></span></span></span><span class="mb-card-body">',
         home_html,
     )
-    # 3. External links (top-nav GitHub, colophon, footer GitHub/License) use arrow-up-right.
+    # 3. External links (top-nav GitHub, colophon) use arrow-up-right.
     assert re.search(
         rf'<a class="tab-btn" href="{re.escape(build.REPO)}"><svg aria-hidden="true" [^>]+>.*?</svg> <span class="mb-link-tail">GitHub<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
         home_html,
     )
     assert re.search(
-        r'<a href="https://x\.com/ojoshe"[^>]*><span class="mb-link-tail">Josh<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
+        r'<a href="https://x\.com/ojoshe"[^>]*><span class="mb-link-tail">ojoshe<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
         home_html,
     )
     # 4. Excluded chrome (wordmark, Overview/Docs tabs, feature demo tabs, #still, #download, #screenshot, #tour, settings menu) never receive directional arrows.
     assert re.search(
-        r'<a class="header-path wordmark" href="index\.html"><span><img[^>]+>Metabrowser</span></a>',
+        r'<a class="header-path wordmark" href="\./"><span><img[^>]+>Metabrowser</span></a>',
         home_html,
     )
-    assert (
-        '<a class="tab-btn active" href="index.html" aria-current="page">Overview</a>' in home_html
-    )
-    assert '<a class="tab-btn" href="docs/index.html">Docs</a>' in home_html
+    assert '<a class="tab-btn active" href="./" aria-current="page">Overview</a>' in home_html
+    assert '<a class="tab-btn" href="docs/">Docs</a>' in home_html
     assert not re.search(
         r'<a id="(?:download|still|screenshot|tour)"[^>]*>.*?mb-dir-arrow', home_html
     )
     # 5. Docs pages decorate external prose links with arrow-up-right and leave sidebar/TOC/MD badge clean.
     install_html = (output / "docs/installation.html").read_text(encoding="utf-8")
+    assert re.search(
+        r'<a class="header-path wordmark" href="\.\./"><span><img[^>]+>Metabrowser</span></a>',
+        install_html,
+    )
+    assert '<a class="tab-btn" href="../">Overview</a>' in install_html
+    assert '<a class="tab-btn active" href="./" aria-current="page">Docs</a>' in install_html
     sidebar_match = re.search(
         r'<aside class="mb-doc-sidebar" id="doc-sidebar"[^>]*>(.*?)</aside>',
         install_html,
         flags=re.DOTALL,
     )
     assert sidebar_match is not None and "mb-dir-arrow" not in sidebar_match.group(1)
+    assert '<a class="mb-doc-nav-item" href="./">Documentation Index</a>' in sidebar_match.group(1)
     assert re.search(
         r'<a href="https://docs\.astral\.sh/uv/[^"]*"[^>]*>.*?<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
         install_html,
@@ -872,7 +1039,18 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
         walkthrough_match.group(1),
     )
 
-    # #tour renders outside .mb-showcase-foot in its own .mb-showcase-tour row.
+    # Showcase caption sits between the tab bar and frame; Play/Screenshot sit in .mb-showcase-foot
+    # and #tour renders outside .mb-showcase-foot in its own .mb-showcase-tour row.
+    showcase_match = re.search(
+        r'<div class="tab-bar tabs"[^>]*>.*?</div>\s*'
+        r'<div class="caption mb-showcase-caption"[^>]*>(.*?)</div>\s*'
+        r'<div class="mb-showcase-frame">',
+        home_html,
+        flags=re.DOTALL,
+    )
+    assert showcase_match is not None
+    assert showcase_match.group(1).strip()
+
     foot_match = re.search(
         r'<div class="mb-showcase-foot">(.*?)</div>\s*<div class="mb-showcase-tour">(.*?)</div>',
         home_html,
@@ -880,6 +1058,7 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
     )
     assert foot_match is not None
     foot_html, tour_row_html = foot_match.groups()
+    assert 'class="caption' not in foot_html
     assert 'id="play"' in foot_html
     assert "aria-pressed" not in foot_html
     assert 'id="screenshot"' in foot_html
@@ -933,7 +1112,7 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
 
 
 def test_analytics_head_html_supports_cookieless_providers_and_defaults_empty(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    built_site: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert build.analytics_head_html({}) == ""
 
@@ -989,6 +1168,12 @@ def test_analytics_head_html_supports_cookieless_providers_and_defaults_empty(
             build.analytics_head_html({"METABROWSER_GOATCOUNTER_CODE": bad_code})
 
     # Default build omits third-party analytics when env vars are unset.
+    built_home = (built_site / "index.html").read_text(encoding="utf-8")
+    assert "cloudflareinsights.com" not in built_home
+    assert "umami" not in built_home
+    assert "goatcounter.com" not in built_home
+
+    # Configured build injects the deferred beacon into both homepage and manual pages.
     for key in (
         "METABROWSER_CF_ANALYTICS_TOKEN",
         "METABROWSER_UMAMI_WEBSITE_ID",
@@ -996,18 +1181,314 @@ def test_analytics_head_html_supports_cookieless_providers_and_defaults_empty(
         "METABROWSER_GOATCOUNTER_CODE",
     ):
         monkeypatch.delenv(key, raising=False)
-    output = tmp_path / "site"
-    build.build(output)
-    built_home = (output / "index.html").read_text(encoding="utf-8")
-    assert "cloudflareinsights.com" not in built_home
-    assert "umami" not in built_home
-    assert "goatcounter.com" not in built_home
-
-    # Configured build injects the deferred beacon into both homepage and manual pages.
     monkeypatch.setenv("METABROWSER_CF_ANALYTICS_TOKEN", "a1b2c3d4e5f60718")
     output_with_cf = tmp_path / "site-cf"
-    build.build(output_with_cf)
+    build.build(output_with_cf, include_mirrors=False)
     for rel in ("index.html", "docs/design.html"):
         html = (output_with_cf / rel).read_text(encoding="utf-8")
         assert "static.cloudflareinsights.com/beacon.min.js" in html, rel
         assert '"token": "a1b2c3d4e5f60718"' in html, rel
+
+
+def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(
+    parsed_built_site: _ParsedBuiltSite,
+) -> None:
+    output = parsed_built_site.root
+    pages = parsed_built_site.pages
+    llms_path = output / "llms.txt"
+    assert llms_path.is_file()
+    assert not (output / "llms-full.txt").exists()
+
+    # Every published curated HTML page (except 404.html) declares alternate .md and describedby
+    # llms.txt, and pairs with a pure Markdown twin.
+    for rel in ("index.html", *MANUALS.values()):
+        html_path = output / rel
+        md_path = html_path.with_suffix(".md")
+        assert md_path.is_file(), md_path
+        md_text = md_path.read_text(encoding="utf-8")
+        if rel == "docs/skill.html":
+            assert md_text.startswith("---\nname: metabrowser\n"), md_path
+        else:
+            assert md_text.startswith("# "), md_path
+            assert not md_text.startswith("---\n"), md_path
+        assert "\u2014" not in md_text, md_path
+
+        page = pages[html_path]
+        expected_md_href = md_path.name
+        expected_llms_href = "llms.txt" if rel == "index.html" else "../llms.txt"
+        expected_md_footer = (
+            "\n\n---\n\n"
+            "© 2027 Joshua Levy\n\n"
+            f"Agents: run `uvx metabrowser@latest docs` or read [llms.txt]({expected_llms_href}) "
+            "(every page also serves `.md`).\n"
+        )
+        assert md_text.endswith(expected_md_footer), rel
+        alt_links = [
+            link
+            for link in page.links
+            if link.get("rel") == "alternate" and link.get("type") == "text/markdown"
+        ]
+        desc_links = [
+            link
+            for link in page.links
+            if link.get("rel") == "describedby" and link.get("type") == "text/markdown"
+        ]
+        assert [link.get("href") for link in alt_links] == [expected_md_href], rel
+        assert [link.get("href") for link in desc_links] == [expected_llms_href], rel
+
+        # Plain-text footer has copyright, llms.txt, and the CLI agent hint (no old nav-link row).
+        html_text = html_path.read_text(encoding="utf-8")
+        footer_match = re.search(
+            r'<footer class="kpress-site-footer"[^>]*>(.*?)</footer>',
+            html_text,
+            flags=re.DOTALL,
+        )
+        assert footer_match is not None, rel
+        footer_html = footer_match.group(1)
+        assert '<p class="mb-footer-meta">© 2027 Joshua Levy</p>' in footer_html, rel
+        assert "License" not in footer_html, rel
+        assert "Credits" not in footer_html, rel
+        assert f'href="{expected_md_href}"' not in footer_html, rel
+        assert "UI Walkthrough" not in footer_html, rel
+        assert f'href="{expected_llms_href}"' in footer_html, rel
+        assert 'class="mb-footer-agent"' in footer_html, rel
+        assert "uvx metabrowser@latest docs" in footer_html, rel
+
+    # Verify every link across every built .md file (curated and mirrored under repo/) and
+    # /llms.txt resolves to an actual file in output/ with valid #fragment targets.
+    md_links = parsed_built_site.md_links
+    assert len(md_links) > 1 + len(MANUALS) + 1
+    checked_links = 0
+    for md_path, hrefs in md_links.items():
+        for href in hrefs:
+            checked_links += 1
+            url = urlsplit(href)
+            if url.scheme in ("http", "https", "mailto"):
+                if url.netloc == "metabrowser.dev":
+                    rel_target = unquote(url.path.lstrip("/"))
+                    resolved = (
+                        output
+                        / (
+                            f"{rel_target}index.html"
+                            if not rel_target or rel_target.endswith("/")
+                            else rel_target
+                        )
+                    ).resolve()
+                    assert resolved.is_relative_to(output) and resolved.is_file(), (
+                        md_path,
+                        href,
+                    )
+                continue
+            if url.scheme or url.netloc:
+                continue
+            target = (
+                (md_path.parent / unquote(url.path)).resolve() if url.path else md_path.resolve()
+            )
+            assert target.is_relative_to(output) and target.is_file(), (md_path, href)
+            if url.fragment and target.suffix == ".md":
+                html_twin = target.with_suffix(".html")
+                assert html_twin in pages, (md_path, href)
+                assert unquote(url.fragment) in pages[html_twin].ids, (md_path, href)
+    assert checked_links > 500
+
+    # Homepage /index.md structure, single-source content, and colophon ordering.
+    home_md = (output / "index.md").read_text(encoding="utf-8")
+    home_html = (output / "index.html").read_text(encoding="utf-8")
+    expected_headline = "Effortlessly review millions of files and thousands of PRs"
+    expected_desc = (
+        "Understand massive GitHub repos. See what hundreds of agents are changing on "
+        "local or remote filesystems. Web and native macOS app with fast offline caching."
+    )
+    published = published_macos_version()
+    assert f"<title>Metabrowser: {expected_headline}.</title>" in home_html
+    hero_match = re.search(r'<section class="mb-hero">(.*?)</section>', home_html, flags=re.DOTALL)
+    assert hero_match is not None
+    hero_html = hero_match.group(1)
+    assert re.search(
+        rf'<img class="mb-hero-logo"[^>]+><span class="mb-hero-wordmark">METABROWSER</span><h1\b[^>]*>{re.escape(expected_headline)}\.</h1>',
+        hero_html,
+    )
+    assert hero_html.count("<p>") == 2
+    assert (
+        "<p>Understand massive GitHub repos.\n"
+        "See what hundreds of agents are changing on local or remote filesystems.</p>"
+        in hero_html
+        or "<p>Understand massive GitHub repos. "
+        "See what hundreds of agents are changing on local or remote filesystems.</p>"
+        in hero_html
+    )
+    assert "<p>Web and native macOS app with fast offline caching.</p>" in hero_html
+    assert f'<meta name="description" content="{expected_desc}">' in home_html
+    assert f'<meta property="og:description" content="{expected_desc}">' in home_html
+    assert f'<meta name="twitter:description" content="{expected_desc}">' in home_html
+    assert (
+        f'<meta property="og:image:alt" content="Metabrowser: {expected_headline}.">' in home_html
+    )
+    assert home_md.startswith(f"# Metabrowser: {expected_headline}\n")
+    assert "\n\nWeb and native macOS app with fast offline caching.\n\n" in home_md
+    assert "[llms.txt](llms.txt)" in home_md
+    assert "uvx metabrowser@latest docs" in home_md
+    assert f"Metabrowser-{published}-arm64.dmg" in home_md
+    assert "uvx metabrowser@latest open ." in home_md
+    for heading in (
+        "## Try Metabrowser",
+        "## How Does It Work?",
+        "## Why a New Browser?",
+        "## What It’s Built For",
+        "## Try Metabrowser on a Large Public Repository",
+        "## Manuals",
+        "## Colophon",
+    ):
+        assert heading in home_md
+    for _, items in NAV_GROUPS:
+        for _, route in items:
+            assert f"({Path(route).with_suffix('.md').as_posix()})" in home_md
+
+    # Colophon order and copy match in both index.html and index.md.
+    for surface_name, text in (("index.html", home_html), ("index.md", home_md)):
+        pos_built = text.index("Built with 🤍 by ")
+        pos_hear = text.index("I’d love to hear if you find it useful or what you do with it.")
+        pos_agent = text.index("Metabrowser is 100% agent-written with Neon, Astra, and Fable.")
+        assert pos_built < pos_hear < pos_agent, surface_name
+
+    # /llms.txt conforms to llmstxt.org and indexes every manual + CLI docs guidance.
+    llms_text = llms_path.read_text(encoding="utf-8")
+    assert "\u2014" not in llms_text
+    assert llms_text.startswith(f"# Metabrowser\n\n> {expected_headline}.")
+    assert "Base URL: https://metabrowser.dev" in llms_text
+    assert "https://metabrowser.dev/index.md" in llms_text
+    assert "uvx metabrowser@latest docs" in llms_text
+    assert "uvx metabrowser@latest docs <topic>" in llms_text
+    assert "uvx metabrowser@latest skill show" in llms_text
+    assert "https://metabrowser.dev/docs/skill.md" in llms_text
+    assert "https://metabrowser.dev/raw/LICENSE" in llms_text
+    assert f"{REPO}/blob/" not in llms_text
+    assert f"[GitHub Repository]({REPO})" in llms_text
+    for route, description in MANUAL_DESCRIPTIONS.items():
+        md_url = f"https://metabrowser.dev/{Path(route).with_suffix('.md').as_posix()}"
+        assert md_url in llms_text, route
+        assert description in llms_text, route
+
+
+def test_zero_github_blob_main_links_and_self_hosted_mirrors(
+    parsed_built_site: _ParsedBuiltSite,
+) -> None:
+    """Every /blob/main/ and /tree/main/ link is self-hosted by construction, unsafe/oversized
+    files are stubbed instead of emitted verbatim under /raw/, and curated pages link to GitHub
+    only for the repository home and Releases / DMG downloads.
+    """
+    output = parsed_built_site.root
+    curated_files = {
+        output / "index.html",
+        output / "index.md",
+        output / "404.html",
+        output / "llms.txt",
+        *(output / rel for rel in MANUALS.values()),
+        *((output / rel).with_suffix(".md") for rel in MANUALS.values()),
+    }
+
+    # Verify key self-hosted mirrors and bounded stubs exist, and colophon points to raw/LICENSE.
+    for expected in (
+        "docs/skill.html",
+        "docs/skill.md",
+        "raw/LICENSE",
+        "raw/src/metabrowser/cli/doctor.py",
+        "raw/src/metabrowser/builtin_plugins/github/collection-v1.schema.yaml",
+        "repo/CHANGELOG.html",
+        "repo/CHANGELOG.md",
+        "repo/docs/benchmark-scale.html",
+        "repo/docs/design-system.html",
+        "repo/explorations/performance-loop/report.html",
+        "repo/explorations/performance-loop/report.md",
+        "repo/skills/metabrowser/index.html",
+        "repo/skills/metabrowser/index.md",
+        "raw/skills/metabrowser/agents/openai.yaml",
+    ):
+        assert (output / expected).is_file(), expected
+    assert 'href="raw/LICENSE"' in (output / "index.html").read_text(encoding="utf-8")
+    assert "[AGPL-3.0-or-later](raw/LICENSE)" in (output / "index.md").read_text(encoding="utf-8")
+
+    # Oversized generated report is stubbed (compact HTML + MD) and never pulls in runs.jsonl.
+    report_stub_md = (output / "repo/explorations/performance-loop/report.md").read_text(
+        encoding="utf-8"
+    )
+    assert "not mirrored verbatim on `metabrowser.dev`" in report_stub_md
+    assert f"uvx metabrowser@latest open {REPO}" in report_stub_md
+    assert not (output / "raw/explorations/performance-loop/results/runs.jsonl").exists()
+
+    # Never emit active web formats, .env files, or .jsonl/.ndjson data logs under /raw/.
+    disallowed_raw_exts = {".html", ".htm", ".svg", ".xhtml", ".env", ".jsonl", ".ndjson"}
+    for raw_file in (output / "raw").rglob("*"):
+        if not raw_file.is_file():
+            continue
+        assert raw_file.suffix.lower() not in disallowed_raw_exts, raw_file
+        assert not raw_file.name.lower().startswith(".env"), raw_file
+
+    # Scan EVERY built HTML, Markdown, and llms.txt file for disallowed GitHub links.
+    def _assert_allowed_github_href(path: Path, href: str) -> None:
+        if not href.startswith(REPO):
+            return
+        if href == REPO or href.startswith(f"{REPO}/releases"):
+            return
+        rel = path.relative_to(output)
+        assert not href.startswith((f"{REPO}/blob/main/", f"{REPO}/tree/main/")), (rel, href)
+        if path in curated_files:
+            pytest.fail(f"Curated page {rel} must not link to GitHub path: {href}")
+
+    for html_path, page in parsed_built_site.pages.items():
+        for href in page.urls:
+            _assert_allowed_github_href(html_path, href)
+
+    for md_path, hrefs in parsed_built_site.md_links.items():
+        for href in hrefs:
+            _assert_allowed_github_href(md_path, href)
+
+
+def test_website_z_index_stacking_keeps_gear_menu_and_header_above_doc_actions(
+    built_site: Path,
+) -> None:
+    output = built_site
+
+    # Confirm site.css loads after KPress components.css on /docs/cli.html so overrides apply.
+    cli_html = (output / "docs/cli.html").read_text(encoding="utf-8")
+    kpress_css_pos = cli_html.index("components.css")
+    site_css_match = re.search(r'href="\.\./(assets/site-[a-f0-9]+\.css)"', cli_html)
+    assert site_css_match is not None
+    assert kpress_css_pos < site_css_match.start()
+
+    site_css = (output / site_css_match.group(1)).read_text(encoding="utf-8")
+    kpress_components_css = next((output / "assets").glob("kpress-*/css/components.css")).read_text(
+        encoding="utf-8"
+    )
+
+    def _rule_z_index(css_text: str, selector: str) -> int:
+        pattern = re.compile(
+            rf"(?:^|[}}\n])[ \t]*{re.escape(selector)}\s*\{{([^}}]*)\}}",
+            re.DOTALL,
+        )
+        z_values = [
+            int(z_match.group(1))
+            for match in pattern.finditer(css_text)
+            if (z_match := re.search(r"\bz-index\s*:\s*(\d+)\s*;", match.group(1))) is not None
+        ]
+        assert z_values, f"Missing numeric z-index for {selector}"
+        return z_values[-1]
+
+    kpress_doc_actions_z = _rule_z_index(kpress_components_css, ".kpress-doc-actions")
+    kpress_menu_z = _rule_z_index(kpress_components_css, ".kpress-menu")
+    kpress_tooltip_z = _rule_z_index(kpress_components_css, ".kpress-tooltip")
+    in_card_doc_actions_z = _rule_z_index(site_css, ".kpress-long-text .kpress-doc-actions")
+    header_z = _rule_z_index(site_css, ".mb-site-header")
+    backdrop_z = _rule_z_index(site_css, ".mb-doc-backdrop")
+    sidebar_z = _rule_z_index(site_css, ".mb-doc-sidebar")
+    settings_menu_z = _rule_z_index(site_css, "#settings-menu")
+
+    assert in_card_doc_actions_z < header_z < backdrop_z < sidebar_z < settings_menu_z
+    assert header_z > kpress_doc_actions_z
+    assert settings_menu_z > kpress_doc_actions_z
+    assert settings_menu_z > kpress_menu_z
+    assert settings_menu_z < kpress_tooltip_z
+    assert re.search(
+        r"\.kpress-toc-toggle\s*\{[^}]*top:\s*calc\(45px \+ 0\.75rem\);",
+        site_css,
+    )

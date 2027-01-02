@@ -1012,6 +1012,13 @@ own has a failing check, a cancelled run, or a conflict against `main`:
   `gh stack sync` or `gh stack rebase --upstack` so every upper layer picks up the fix,
   push, and watch `ci-ok` to green across every layer.
 
+**Merge strategy.** Squash per pull request by default (`gh pr merge --squash`, or
+`gh stack merge <stack> --yes --squash`, which lands one squashed commit per layer in
+stack order) so each reviewed change is one bisectable, revertible commit on `main`. Use
+a regular merge commit instead whenever in doubt, when preserving intra-PR commit
+history is valuable, or when a branch updates submodules or pins commit SHAs during
+development.
+
 **Release notes are written at release time.** Do not edit `CHANGELOG.md` on feature or
 fix pull requests. Release notes for both build products are drafted once during release
 preparation from Git history, shipped diffs, and referenced beads; see

@@ -1,0 +1,1141 @@
+# metab api '/api/plugin/code-analysis/report?include_files=1' -C coderoot --json
+exit: 0
+--- stdout ---
+{
+  "schema": "metabrowser.code_analysis.report/1",
+  "fdu_schema": "fdu.report/14",
+  "generator": "fdu 0.8.1",
+  "path": "",
+  "age_reference_at": "2026-12-30T01:00:00Z",
+  "age_reference_s": 1798603600.0,
+  "request": {
+    "ignored": "exclude",
+    "size": "allocated",
+    "time": "changed",
+    "depth": 3,
+    "limit": 50,
+    "type_mix": 6,
+    "words_per_page": 250,
+    "include_files": true
+  },
+  "selected": {
+    "files": 7,
+    "dirs": 1,
+    "bytes": 6370,
+    "allocated": 28672
+  },
+  "scanned": {
+    "files": 8,
+    "dirs": 2,
+    "bytes": 6770,
+    "allocated": 32768
+  },
+  "status": {
+    "complete": true,
+    "coverage": {
+      "kind": "complete"
+    },
+    "errors": [],
+    "errors_omitted": 0
+  },
+  "provenance": {
+    "source": "cold_scan",
+    "freshness": "fresh",
+    "scan_started_at": "2026-12-30T01:00:00Z",
+    "generated_at": "2026-12-30T01:00:00Z",
+    "tiers": {
+      "entries": {
+        "source": "scanned",
+        "freshness": "fresh",
+        "observed_at_s": 1798603600.0
+      },
+      "content": {
+        "source": "scanned",
+        "freshness": "fresh",
+        "observed_at_s": 1798603600.0
+      }
+    }
+  },
+  "ignore_rules": {
+    "limits": {
+      "budget": 4194304,
+      "line_limit": 16384
+    },
+    "applied": 1,
+    "rules": 1,
+    "refused": 0,
+    "refusals": []
+  },
+  "analysis": {
+    "analyze": [
+      "lines",
+      "code",
+      "words"
+    ],
+    "type_rules_fingerprint": "13905742316352078227",
+    "options_fingerprint": "12638149817160282822",
+    "analyzers": [
+      {
+        "id": "code-sloc-v1",
+        "version": 6
+      }
+    ]
+  },
+  "views": {
+    "summary": {
+      "view": "summary",
+      "summary": {
+        "files": 7,
+        "dirs": 1,
+        "bytes": 6370,
+        "allocated": 28672,
+        "ignored": {
+          "files": 0,
+          "dirs": 0,
+          "bytes": 0,
+          "allocated": 0
+        },
+        "newest_file_time_s": 1798600000.0,
+        "newest_file_time_at": "2026-12-30T03:06:40Z"
+      }
+    },
+    "tree": {
+      "view": "tree",
+      "tree": {
+        "name": ".",
+        "path": "",
+        "kind": "dir",
+        "bytes": 6370,
+        "allocated": 28672,
+        "files": 7,
+        "dirs": 1,
+        "time_s": 1798600000.0,
+        "age_s": 3600.0,
+        "time_at": "2026-12-30T00:00:00Z",
+        "type_mix": {
+          "types": [
+            {
+              "file_type": "python",
+              "family": "code",
+              "metrics": {
+                "all": {
+                  "files": 5,
+                  "bytes": 5550,
+                  "allocated_bytes": 20480,
+                  "code_lines": 124
+                }
+              }
+            }
+          ],
+          "others": null
+        },
+        "metrics": {
+          "all": {
+            "code_lines": 134
+          }
+        },
+        "children": [
+          {
+            "name": "src",
+            "path": "src",
+            "kind": "dir",
+            "files": 6,
+            "metrics": {
+              "all": {
+                "code_lines": 134,
+                "coverage": {
+                  "code": {
+                    "measured_files": 6
+                  }
+                }
+              }
+            },
+            "children": []
+          },
+          {
+            "name": "README.md",
+            "path": "README.md",
+            "kind": "file",
+            "files": 1,
+            "metrics": {
+              "all": {
+                "code_lines": null
+              }
+            }
+          }
+        ],
+        "omissions": []
+      }
+    },
+    "code": {
+      "view": "code",
+      "code": {
+        "population": "exclude",
+        "share_metric": "code_lines",
+        "analyzed_languages": 2,
+        "selected": {
+          "source_files": 6,
+          "analyzed_files": 6,
+          "code_lines": 134,
+          "comment_lines": 13,
+          "blank_lines": 21,
+          "missing_records": 0,
+          "coverage": {
+            "analyzed": 6
+          }
+        },
+        "languages": [
+          {
+            "language": "python",
+            "share": {
+              "numerator": 124,
+              "denominator": 134
+            },
+            "selected": {
+              "source_files": 5,
+              "analyzed_files": 5,
+              "code_lines": 124,
+              "comment_lines": 12,
+              "blank_lines": 20
+            }
+          },
+          {
+            "language": "javascript",
+            "share": {
+              "numerator": 10,
+              "denominator": 134
+            },
+            "selected": {
+              "source_files": 1,
+              "analyzed_files": 1,
+              "code_lines": 10,
+              "comment_lines": 1,
+              "blank_lines": 1
+            }
+          }
+        ]
+      }
+    },
+    "documents": {
+      "view": "documents",
+      "metrics": {
+        "group": "type",
+        "share_metric": "document_words",
+        "total": {
+          "id": "total",
+          "files": 1,
+          "bytes": 500,
+          "allocated": 4096,
+          "metrics": {
+            "document_words": 125,
+            "paragraphs": 4
+          },
+          "pages": {
+            "words": 125,
+            "words_per_page": 250
+          }
+        },
+        "rows": [
+          {
+            "id": "markdown",
+            "family": "prose",
+            "files": 1,
+            "bytes": 500,
+            "allocated": 4096,
+            "metrics": {
+              "document_words": 125,
+              "paragraphs": 4
+            },
+            "pages": {
+              "words": 125,
+              "words_per_page": 250
+            }
+          }
+        ]
+      }
+    },
+    "languages": {
+      "view": "languages",
+      "metrics": {
+        "group": "type",
+        "share_metric": "code_lines",
+        "rows": [
+          {
+            "id": "python",
+            "family": "code",
+            "files": 5,
+            "bytes": 5550,
+            "allocated": 20480,
+            "metrics": {
+              "code_lines": 124
+            }
+          },
+          {
+            "id": "javascript",
+            "family": "code",
+            "files": 1,
+            "bytes": 320,
+            "allocated": 4096,
+            "metrics": {
+              "code_lines": 10
+            }
+          }
+        ]
+      }
+    },
+    "families": {
+      "view": "families",
+      "metrics": {
+        "group": "family",
+        "share_metric": "allocated_bytes",
+        "rows": [
+          {
+            "id": "code",
+            "family": "code",
+            "files": 6,
+            "bytes": 5870,
+            "allocated": 24576,
+            "metrics": {
+              "code_lines": 134
+            }
+          },
+          {
+            "id": "prose",
+            "family": "prose",
+            "files": 1,
+            "bytes": 500,
+            "allocated": 4096,
+            "metrics": {
+              "document_words": 125
+            }
+          }
+        ]
+      }
+    },
+    "types": {
+      "view": "types",
+      "metrics": {
+        "group": "type",
+        "share_metric": "allocated_bytes",
+        "rows": [
+          {
+            "id": "python",
+            "family": "code",
+            "files": 5,
+            "bytes": 5550,
+            "allocated": 20480
+          },
+          {
+            "id": "javascript",
+            "family": "code",
+            "files": 1,
+            "bytes": 320,
+            "allocated": 4096
+          },
+          {
+            "id": "markdown",
+            "family": "prose",
+            "files": 1,
+            "bytes": 500,
+            "allocated": 4096
+          }
+        ]
+      }
+    },
+    "extensions": {
+      "view": "extensions",
+      "extensions": [
+        {
+          "extension": ".py",
+          "files": 5,
+          "bytes": 5550,
+          "allocated": 20480
+        },
+        {
+          "extension": ".md",
+          "files": 1,
+          "bytes": 500,
+          "allocated": 4096
+        },
+        {
+          "extension": ".js",
+          "files": 1,
+          "bytes": 320,
+          "allocated": 4096
+        }
+      ]
+    },
+    "ages": {
+      "view": "ages",
+      "bands": [
+        {
+          "band": "under 1h",
+          "since_age_s": 3600.0,
+          "before_age_s": 0.0,
+          "since_s": 1798600000.0,
+          "before_s": 1798603600.0,
+          "files": 7,
+          "bytes": 6370,
+          "allocated": 28672,
+          "cumulative": {
+            "files": 7,
+            "bytes": 6370,
+            "allocated": 28672
+          }
+        }
+      ],
+      "total": {
+        "files": 7,
+        "bytes": 6370,
+        "allocated": 28672
+      }
+    },
+    "largest": {
+      "view": "largest",
+      "bound": {
+        "shown": 2,
+        "total": 7
+      },
+      "files": [
+        {
+          "path": "src/core.py",
+          "kind": "file",
+          "bytes": 2400,
+          "allocated": 4096,
+          "time_s": 1798600000.0,
+          "age_s": 3600.0,
+          "time_at": "2026-12-30T00:00:00Z",
+          "ignored": false,
+          "classification": {
+            "file_type": "python",
+            "family": "code"
+          }
+        },
+        {
+          "path": "src/app.py",
+          "kind": "file",
+          "bytes": 1200,
+          "allocated": 4096,
+          "time_s": 1798600000.0,
+          "age_s": 3600.0,
+          "time_at": "2026-12-30T00:00:00Z",
+          "ignored": false,
+          "classification": {
+            "file_type": "python",
+            "family": "code"
+          }
+        }
+      ]
+    },
+    "recent": {
+      "view": "recent",
+      "bound": {
+        "shown": 2,
+        "total": 7
+      },
+      "files": [
+        {
+          "path": "src/core.py",
+          "kind": "file",
+          "bytes": 2400,
+          "allocated": 4096,
+          "time_s": 1798600000.0,
+          "age_s": 3600.0,
+          "time_at": "2026-12-30T00:00:00Z",
+          "ignored": false,
+          "classification": {
+            "file_type": "python",
+            "family": "code"
+          }
+        },
+        {
+          "path": "src/app.py",
+          "kind": "file",
+          "bytes": 1200,
+          "allocated": 4096,
+          "time_s": 1798600000.0,
+          "age_s": 3600.0,
+          "time_at": "2026-12-30T00:00:00Z",
+          "ignored": false,
+          "classification": {
+            "file_type": "python",
+            "family": "code"
+          }
+        }
+      ]
+    }
+  },
+  "files": [
+    {
+      "path": "src/core.py",
+      "served_path": "src/core.py",
+      "bytes": 2400,
+      "allocated": 4096,
+      "ignored": false,
+      "time_at": "2026-12-30T00:00:00Z",
+      "time_s": 1798600000.0,
+      "age_s": 3600.0,
+      "file_type": "python",
+      "family": "code",
+      "code_lines": 50,
+      "comment_lines": 6,
+      "blank_lines": 8,
+      "physical_lines": 64,
+      "paragraphs": 5,
+      "document_words": 220
+    },
+    {
+      "path": "src/app.py",
+      "served_path": "src/app.py",
+      "bytes": 1200,
+      "allocated": 4096,
+      "ignored": false,
+      "time_at": "2026-12-30T00:00:00Z",
+      "time_s": 1798600000.0,
+      "age_s": 3600.0,
+      "file_type": "python",
+      "family": "code",
+      "code_lines": 28,
+      "comment_lines": 2,
+      "blank_lines": 4,
+      "physical_lines": 34,
+      "paragraphs": 3,
+      "document_words": 110
+    },
+    {
+      "path": "src/util.py",
+      "served_path": "src/util.py",
+      "bytes": 800,
+      "allocated": 4096,
+      "ignored": false,
+      "time_at": "2026-12-30T00:00:00Z",
+      "time_s": 1798600000.0,
+      "age_s": 3600.0,
+      "file_type": "python",
+      "family": "code",
+      "code_lines": 20,
+      "comment_lines": 2,
+      "blank_lines": 2,
+      "physical_lines": 24,
+      "paragraphs": 2,
+      "document_words": 80
+    },
+    {
+      "path": "src/a.py",
+      "served_path": "src/a.py",
+      "bytes": 600,
+      "allocated": 4096,
+      "ignored": false,
+      "time_at": "2026-12-30T00:00:00Z",
+      "time_s": 1798600000.0,
+      "age_s": 3600.0,
+      "file_type": "python",
+      "family": "code",
+      "code_lines": 14,
+      "comment_lines": 1,
+      "blank_lines": 3,
+      "physical_lines": 18,
+      "paragraphs": 2,
+      "document_words": 55
+    },
+    {
+      "path": "src/b.py",
+      "served_path": "src/b.py",
+      "bytes": 550,
+      "allocated": 4096,
+      "ignored": false,
+      "time_at": "2026-12-30T00:00:00Z",
+      "time_s": 1798600000.0,
+      "age_s": 3600.0,
+      "file_type": "python",
+      "family": "code",
+      "code_lines": 12,
+      "comment_lines": 1,
+      "blank_lines": 3,
+      "physical_lines": 16,
+      "paragraphs": 2,
+      "document_words": 50
+    },
+    {
+      "path": "src/solo.js",
+      "served_path": "src/solo.js",
+      "bytes": 320,
+      "allocated": 4096,
+      "ignored": false,
+      "time_at": "2026-12-30T00:00:00Z",
+      "time_s": 1798600000.0,
+      "age_s": 3600.0,
+      "file_type": "javascript",
+      "family": "code",
+      "code_lines": 10,
+      "comment_lines": 1,
+      "blank_lines": 1,
+      "physical_lines": 12,
+      "paragraphs": 1,
+      "document_words": 40
+    },
+    {
+      "path": "README.md",
+      "served_path": "README.md",
+      "bytes": 500,
+      "allocated": 4096,
+      "ignored": false,
+      "time_at": "2026-12-30T00:00:00Z",
+      "time_s": 1798600000.0,
+      "age_s": 3600.0,
+      "file_type": "markdown",
+      "family": "prose",
+      "code_lines": null,
+      "comment_lines": null,
+      "blank_lines": null,
+      "physical_lines": 20,
+      "paragraphs": 4,
+      "document_words": 125
+    }
+  ],
+  "files_bound": {
+    "shown": 7,
+    "total": 7
+  }
+}
+--- stderr ---
+# metab api '/api/plugin/code-analysis/report?ignored=include' -C coderoot --json
+exit: 0
+--- stdout ---
+{
+  "schema": "metabrowser.code_analysis.report/1",
+  "fdu_schema": "fdu.report/14",
+  "generator": "fdu 0.8.1",
+  "path": "",
+  "age_reference_at": "2026-12-30T01:00:00Z",
+  "age_reference_s": 1798603600.0,
+  "request": {
+    "ignored": "include",
+    "size": "allocated",
+    "time": "changed",
+    "depth": 3,
+    "limit": 50,
+    "type_mix": 6,
+    "words_per_page": 250,
+    "include_files": false
+  },
+  "selected": {
+    "files": 8,
+    "dirs": 1,
+    "bytes": 6770,
+    "allocated": 32768
+  },
+  "scanned": {
+    "files": 8,
+    "dirs": 2,
+    "bytes": 6770,
+    "allocated": 32768
+  },
+  "status": {
+    "complete": true,
+    "coverage": {
+      "kind": "complete"
+    },
+    "errors": [],
+    "errors_omitted": 0
+  },
+  "provenance": {
+    "source": "cold_scan",
+    "freshness": "fresh",
+    "scan_started_at": "2026-12-30T01:00:00Z",
+    "generated_at": "2026-12-30T01:00:00Z",
+    "tiers": {
+      "entries": {
+        "source": "scanned",
+        "freshness": "fresh",
+        "observed_at_s": 1798603600.0
+      },
+      "content": {
+        "source": "scanned",
+        "freshness": "fresh",
+        "observed_at_s": 1798603600.0
+      }
+    }
+  },
+  "ignore_rules": {
+    "limits": {
+      "budget": 4194304,
+      "line_limit": 16384
+    },
+    "applied": 1,
+    "rules": 1,
+    "refused": 0,
+    "refusals": []
+  },
+  "analysis": {
+    "analyze": [
+      "lines",
+      "code",
+      "words"
+    ],
+    "type_rules_fingerprint": "13905742316352078227",
+    "options_fingerprint": "12638149817160282822",
+    "analyzers": [
+      {
+        "id": "code-sloc-v1",
+        "version": 6
+      }
+    ]
+  },
+  "views": {
+    "summary": {
+      "view": "summary",
+      "summary": {
+        "files": 8,
+        "dirs": 1,
+        "bytes": 6770,
+        "allocated": 32768,
+        "ignored": {
+          "files": 1,
+          "dirs": 0,
+          "bytes": 400,
+          "allocated": 4096
+        },
+        "newest_file_time_s": 1798600000.0,
+        "newest_file_time_at": "2026-12-30T03:06:40Z"
+      }
+    },
+    "tree": {
+      "view": "tree",
+      "tree": {
+        "name": ".",
+        "path": "",
+        "kind": "dir",
+        "bytes": 6770,
+        "allocated": 32768,
+        "files": 8,
+        "dirs": 1,
+        "time_s": 1798600000.0,
+        "age_s": 3600.0,
+        "time_at": "2026-12-30T00:00:00Z",
+        "type_mix": {
+          "types": [
+            {
+              "file_type": "python",
+              "family": "code",
+              "metrics": {
+                "all": {
+                  "files": 5,
+                  "bytes": 5550,
+                  "allocated_bytes": 20480,
+                  "code_lines": 135
+                }
+              }
+            }
+          ],
+          "others": null
+        },
+        "metrics": {
+          "all": {
+            "code_lines": 145
+          }
+        },
+        "children": [
+          {
+            "name": "src",
+            "path": "src",
+            "kind": "dir",
+            "files": 6,
+            "metrics": {
+              "all": {
+                "code_lines": 134,
+                "coverage": {
+                  "code": {
+                    "measured_files": 6
+                  }
+                }
+              }
+            },
+            "children": []
+          },
+          {
+            "name": "README.md",
+            "path": "README.md",
+            "kind": "file",
+            "files": 1,
+            "metrics": {
+              "all": {
+                "code_lines": null
+              }
+            }
+          }
+        ],
+        "omissions": [
+          {
+            "reason": "share",
+            "entries": 1,
+            "files": 1,
+            "bytes": 400,
+            "allocated": 4096
+          }
+        ]
+      }
+    },
+    "code": {
+      "view": "code",
+      "code": {
+        "population": "include",
+        "share_metric": "code_lines",
+        "analyzed_languages": 2,
+        "selected": {
+          "source_files": 7,
+          "analyzed_files": 7,
+          "code_lines": 145,
+          "comment_lines": 13,
+          "blank_lines": 21,
+          "missing_records": 0,
+          "coverage": {
+            "analyzed": 7
+          }
+        },
+        "languages": [
+          {
+            "language": "python",
+            "share": {
+              "numerator": 135,
+              "denominator": 145
+            },
+            "selected": {
+              "source_files": 6,
+              "analyzed_files": 6,
+              "code_lines": 135,
+              "comment_lines": 12,
+              "blank_lines": 20
+            }
+          },
+          {
+            "language": "javascript",
+            "share": {
+              "numerator": 10,
+              "denominator": 145
+            },
+            "selected": {
+              "source_files": 1,
+              "analyzed_files": 1,
+              "code_lines": 10,
+              "comment_lines": 1,
+              "blank_lines": 1
+            }
+          }
+        ]
+      }
+    },
+    "documents": {
+      "view": "documents",
+      "metrics": {
+        "group": "type",
+        "share_metric": "document_words",
+        "total": {
+          "id": "total",
+          "files": 1,
+          "bytes": 500,
+          "allocated": 4096,
+          "metrics": {
+            "document_words": 125,
+            "paragraphs": 4
+          },
+          "pages": {
+            "words": 125,
+            "words_per_page": 250
+          }
+        },
+        "rows": [
+          {
+            "id": "markdown",
+            "family": "prose",
+            "files": 1,
+            "bytes": 500,
+            "allocated": 4096,
+            "metrics": {
+              "document_words": 125,
+              "paragraphs": 4
+            },
+            "pages": {
+              "words": 125,
+              "words_per_page": 250
+            }
+          }
+        ]
+      }
+    },
+    "languages": {
+      "view": "languages",
+      "metrics": {
+        "group": "type",
+        "share_metric": "code_lines",
+        "rows": [
+          {
+            "id": "python",
+            "family": "code",
+            "files": 5,
+            "bytes": 5550,
+            "allocated": 20480,
+            "metrics": {
+              "code_lines": 135
+            }
+          },
+          {
+            "id": "javascript",
+            "family": "code",
+            "files": 1,
+            "bytes": 320,
+            "allocated": 4096,
+            "metrics": {
+              "code_lines": 10
+            }
+          }
+        ]
+      }
+    },
+    "families": {
+      "view": "families",
+      "metrics": {
+        "group": "family",
+        "share_metric": "allocated_bytes",
+        "rows": [
+          {
+            "id": "code",
+            "family": "code",
+            "files": 6,
+            "bytes": 5870,
+            "allocated": 24576,
+            "metrics": {
+              "code_lines": 145
+            }
+          },
+          {
+            "id": "prose",
+            "family": "prose",
+            "files": 1,
+            "bytes": 500,
+            "allocated": 4096,
+            "metrics": {
+              "document_words": 125
+            }
+          }
+        ]
+      }
+    },
+    "types": {
+      "view": "types",
+      "metrics": {
+        "group": "type",
+        "share_metric": "allocated_bytes",
+        "rows": [
+          {
+            "id": "python",
+            "family": "code",
+            "files": 5,
+            "bytes": 5550,
+            "allocated": 20480
+          },
+          {
+            "id": "javascript",
+            "family": "code",
+            "files": 1,
+            "bytes": 320,
+            "allocated": 4096
+          },
+          {
+            "id": "markdown",
+            "family": "prose",
+            "files": 1,
+            "bytes": 500,
+            "allocated": 4096
+          }
+        ]
+      }
+    },
+    "extensions": {
+      "view": "extensions",
+      "extensions": [
+        {
+          "extension": ".py",
+          "files": 5,
+          "bytes": 5550,
+          "allocated": 20480
+        },
+        {
+          "extension": ".md",
+          "files": 1,
+          "bytes": 500,
+          "allocated": 4096
+        },
+        {
+          "extension": ".js",
+          "files": 1,
+          "bytes": 320,
+          "allocated": 4096
+        }
+      ]
+    },
+    "ages": {
+      "view": "ages",
+      "bands": [
+        {
+          "band": "under 1h",
+          "since_age_s": 3600.0,
+          "before_age_s": 0.0,
+          "since_s": 1798600000.0,
+          "before_s": 1798603600.0,
+          "files": 8,
+          "bytes": 6770,
+          "allocated": 32768,
+          "cumulative": {
+            "files": 8,
+            "bytes": 6770,
+            "allocated": 32768
+          }
+        }
+      ],
+      "total": {
+        "files": 8,
+        "bytes": 6770,
+        "allocated": 32768
+      }
+    },
+    "largest": {
+      "view": "largest",
+      "bound": {
+        "shown": 2,
+        "total": 8
+      },
+      "files": [
+        {
+          "path": "src/core.py",
+          "kind": "file",
+          "bytes": 2400,
+          "allocated": 4096,
+          "time_s": 1798600000.0,
+          "age_s": 3600.0,
+          "time_at": "2026-12-30T00:00:00Z",
+          "ignored": false,
+          "classification": {
+            "file_type": "python",
+            "family": "code"
+          }
+        },
+        {
+          "path": "src/app.py",
+          "kind": "file",
+          "bytes": 1200,
+          "allocated": 4096,
+          "time_s": 1798600000.0,
+          "age_s": 3600.0,
+          "time_at": "2026-12-30T00:00:00Z",
+          "ignored": false,
+          "classification": {
+            "file_type": "python",
+            "family": "code"
+          }
+        }
+      ]
+    },
+    "recent": {
+      "view": "recent",
+      "bound": {
+        "shown": 2,
+        "total": 8
+      },
+      "files": [
+        {
+          "path": "src/core.py",
+          "kind": "file",
+          "bytes": 2400,
+          "allocated": 4096,
+          "time_s": 1798600000.0,
+          "age_s": 3600.0,
+          "time_at": "2026-12-30T00:00:00Z",
+          "ignored": false,
+          "classification": {
+            "file_type": "python",
+            "family": "code"
+          }
+        },
+        {
+          "path": "src/app.py",
+          "kind": "file",
+          "bytes": 1200,
+          "allocated": 4096,
+          "time_s": 1798600000.0,
+          "age_s": 3600.0,
+          "time_at": "2026-12-30T00:00:00Z",
+          "ignored": false,
+          "classification": {
+            "file_type": "python",
+            "family": "code"
+          }
+        }
+      ]
+    }
+  }
+}
+--- stderr ---
+# metab api '/api/file?path=' -C coderoot --json
+exit: 0
+--- stdout ---
+{
+  "type": "folder",
+  "kind": "folder",
+  "path": "",
+  "name": "coderoot",
+  "views": [
+    {
+      "id": "overview",
+      "label": "Overview",
+      "key": "o",
+      "default": true,
+      "container_class": "content-body folder-overview-host",
+      "printable": false,
+      "print_profile": "plain",
+      "render_runtime": null
+    },
+    {
+      "id": "code",
+      "label": "Code",
+      "key": "e",
+      "default": false,
+      "container_class": "content-body folder-code-analysis-host",
+      "printable": false,
+      "print_profile": "plain",
+      "render_runtime": null
+    },
+    {
+      "id": "treemap",
+      "label": "Treemap",
+      "key": "m",
+      "default": false,
+      "container_class": "content-body folder-treemap-host",
+      "printable": false,
+      "print_profile": "plain",
+      "render_runtime": null
+    }
+  ],
+  "dir": {
+    "total_files": 3,
+    "total_size": 48,
+    "unignored_files": 3,
+    "unignored_size": 48,
+    "mtime": 1798588800.0,
+    "gitignored": false,
+    "state": "complete"
+  },
+  "readme_path": "README.md",
+  "readme_search_truncated": false
+}
+--- stderr ---
+# metab api '/api/plugin/code-analysis/report?ignored=bogus' -C coderoot --json
+exit: 1
+--- stdout ---
+{
+  "error": "ignored must be one of: exclude, include, only",
+  "code": "invalid_parameter",
+  "param": "ignored"
+}
+--- stderr ---
+Error: /api/plugin/code-analysis/report?ignored=bogus returned HTTP 400

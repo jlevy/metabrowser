@@ -1249,7 +1249,7 @@ $ node tests/dom/github-pulls-panel-second-session.js
       "span .github-pulls-tail",
       "span .sr-only"
     ],
-    "its text leads with its title": true,
+    "its text leads with its title": false,
     "a PR preview leaves its files expanded": false,
     "Right on its row opens its cached changed files": "/api/plugin/github/pull-files?number=105&offset=0",
     "they hang under its item as a group": [

@@ -50,13 +50,13 @@ $ metab open notes --dry-run --json
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach notes` to start a detached server (prints URL, PID, and log), or run `metab serve notes` under your own process manager",
     "fallback": null
   }
 }
@@ -71,9 +71,9 @@ root: [CWD]/notes
 page: /view/
 handoff: [CWD]/notes
 open_in: browser (environment)
-delivers_to: browser
-code: browser_preferred
-reason: open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser
+delivers_to: none
+code: detach_required
+reason: Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach notes` to start a detached server (prints URL, PID, and log), or run `metab serve notes` under your own process manager
 ? 0
 ```
 
@@ -93,13 +93,13 @@ $ metab open notes/README.md --dry-run --json
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach notes/README.md` to start a detached server (prints URL, PID, and log), or run `metab serve notes/README.md` under your own process manager",
     "fallback": null
   }
 }
@@ -118,13 +118,13 @@ $ metab open notes/link.md --dry-run --json
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach notes/link.md` to start a detached server (prints URL, PID, and log), or run `metab serve notes/link.md` under your own process manager",
     "fallback": null
   }
 }
@@ -148,13 +148,13 @@ $ metab open notes --path docs/guide.md --dry-run --json
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach notes --path docs/guide.md` to start a detached server (prints URL, PID, and log), or run `metab serve notes --path docs/guide.md` under your own process manager",
     "fallback": null
   }
 }
@@ -171,13 +171,13 @@ $ metab open notes --path docs --dry-run --json
   "handoff": null,
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach notes --path docs` to start a detached server (prints URL, PID, and log), or run `metab serve notes --path docs` under your own process manager",
     "fallback": null
   }
 }
@@ -201,13 +201,13 @@ $ metab open https://github.com/Octo/Demo.git --dry-run --json
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://github.com/Octo/Demo.git` to start a detached server (prints URL, PID, and log), or run `metab serve https://github.com/Octo/Demo.git` under your own process manager",
     "fallback": null
   }
 }
@@ -222,9 +222,9 @@ root: https://github.com/octo/demo
 page: /view/
 handoff: https://github.com/octo/demo
 open_in: browser (environment)
-delivers_to: browser
-code: browser_preferred
-reason: open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser
+delivers_to: none
+code: detach_required
+reason: Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach git@github.com:octo/demo.git` to start a detached server (prints URL, PID, and log), or run `metab serve git@github.com:octo/demo.git` under your own process manager
 ? 0
 ```
 
@@ -238,9 +238,9 @@ root: https://github.com/octo/demo
 page: /pull/7
 handoff: https://github.com/octo/demo/pull/7
 open_in: browser (environment)
-delivers_to: browser
-code: browser_preferred
-reason: open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser
+delivers_to: none
+code: detach_required
+reason: Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://github.com/octo/demo/pull/7` to start a detached server (prints URL, PID, and log), or run `metab serve https://github.com/octo/demo/pull/7` under your own process manager
 ? 0
 ```
 
@@ -259,13 +259,13 @@ $ metab open https://github.com/octo/demo/tree/main --dry-run --json
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://github.com/octo/demo/tree/main` to start a detached server (prints URL, PID, and log), or run `metab serve https://github.com/octo/demo/tree/main` under your own process manager",
     "fallback": null
   }
 }
@@ -284,13 +284,13 @@ $ metab open https://github.com/octo/demo/tree/refs/tags/v1.0 --dry-run --json
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://github.com/octo/demo/tree/refs/tags/v1.0` to start a detached server (prints URL, PID, and log), or run `metab serve https://github.com/octo/demo/tree/refs/tags/v1.0` under your own process manager",
     "fallback": null
   }
 }
@@ -309,13 +309,13 @@ $ metab open https://github.com/octo/demo/tree/HEAD/docs --dry-run --json
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://github.com/octo/demo/tree/HEAD/docs` to start a detached server (prints URL, PID, and log), or run `metab serve https://github.com/octo/demo/tree/HEAD/docs` under your own process manager",
     "fallback": null
   }
 }
@@ -336,13 +336,13 @@ $ metab open 'https://github.com/octo/demo/blob/HEAD/docs/guide.md?plain=1#L3-L5
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach 'https://github.com/octo/demo/blob/HEAD/docs/guide.md?plain=1#L3-L5'` to start a detached server (prints URL, PID, and log), or run `metab serve 'https://github.com/octo/demo/blob/HEAD/docs/guide.md?plain=1#L3-L5'` under your own process manager",
     "fallback": null
   }
 }
@@ -368,13 +368,13 @@ $ metab open https://github.com/octo/demo/tree/claude/x/docs --dry-run --json
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://github.com/octo/demo/tree/claude/x/docs` to start a detached server (prints URL, PID, and log), or run `metab serve https://github.com/octo/demo/tree/claude/x/docs` under your own process manager",
     "fallback": null
   }
 }
@@ -393,13 +393,13 @@ $ metab open https://raw.githubusercontent.com/octo/demo/refs/heads/main/README.
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://raw.githubusercontent.com/octo/demo/refs/heads/main/README.md` to start a detached server (prints URL, PID, and log), or run `metab serve https://raw.githubusercontent.com/octo/demo/refs/heads/main/README.md` under your own process manager",
     "fallback": null
   }
 }
@@ -418,13 +418,13 @@ $ metab open https://github.com/octo/demo/blob/release/v1 --dry-run --json
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://github.com/octo/demo/blob/release/v1` to start a detached server (prints URL, PID, and log), or run `metab serve https://github.com/octo/demo/blob/release/v1` under your own process manager",
     "fallback": null
   }
 }
@@ -439,9 +439,9 @@ root: https://github.com/octo/demo
 page: (the server's entry page)
 handoff: https://github.com/octo/demo/blob/main/docs/guide.md
 open_in: browser (environment)
-delivers_to: browser
-code: browser_preferred
-reason: open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser
+delivers_to: none
+code: detach_required
+reason: Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://github.com/octo/demo/blob/main/docs/guide.md` to start a detached server (prints URL, PID, and log), or run `metab serve https://github.com/octo/demo/blob/main/docs/guide.md` under your own process manager
 ? 0
 ```
 
@@ -460,13 +460,13 @@ $ metab open https://github.com/octo/demo/pull/7 --dry-run --json
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://github.com/octo/demo/pull/7` to start a detached server (prints URL, PID, and log), or run `metab serve https://github.com/octo/demo/pull/7` under your own process manager",
     "fallback": null
   }
 }
@@ -485,13 +485,13 @@ $ metab open https://github.com/octo/demo/pull/7/checks --dry-run --json
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://github.com/octo/demo/pull/7/checks` to start a detached server (prints URL, PID, and log), or run `metab serve https://github.com/octo/demo/pull/7/checks` under your own process manager",
     "fallback": null
   }
 }
@@ -518,13 +518,13 @@ $ metab open 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac301
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2R2'` to start a detached server (prints URL, PID, and log), or run `metab serve 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2R2'` under your own process manager",
     "fallback": null
   }
 }
@@ -543,13 +543,13 @@ $ metab open 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac' -
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac'` to start a detached server (prints URL, PID, and log), or run `metab serve 'https://github.com/octo/demo/pull/7/files#diff-be97662273fac8ac'` under your own process manager",
     "fallback": null
   }
 }
@@ -573,13 +573,13 @@ $ metab open 'https://github.com/octo/demo/pull/7/changes#diff-be97662273fac8ac3
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach 'https://github.com/octo/demo/pull/7/changes#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2R2'` to start a detached server (prints URL, PID, and log), or run `metab serve 'https://github.com/octo/demo/pull/7/changes#diff-be97662273fac8ac301e8dfa98ba5d8d90d390bfa9419746155382b7ace0a3c2R2'` under your own process manager",
     "fallback": null
   }
 }
@@ -598,13 +598,13 @@ $ metab open https://github.com/octo/demo/pull/7/changes --dry-run --json
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://github.com/octo/demo/pull/7/changes` to start a detached server (prints URL, PID, and log), or run `metab serve https://github.com/octo/demo/pull/7/changes` under your own process manager",
     "fallback": null
   }
 }
@@ -623,13 +623,13 @@ $ metab open https://github.com/octo/demo/commit/1A2B3C4D --dry-run --json
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://github.com/octo/demo/commit/1A2B3C4D` to start a detached server (prints URL, PID, and log), or run `metab serve https://github.com/octo/demo/commit/1A2B3C4D` under your own process manager",
     "fallback": null
   }
 }
@@ -648,13 +648,13 @@ $ metab open https://github.com/octo/demo/commit/0123456789ABCDEF0123456789abcde
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://github.com/octo/demo/commit/0123456789ABCDEF0123456789abcdef01234567` to start a detached server (prints URL, PID, and log), or run `metab serve https://github.com/octo/demo/commit/0123456789ABCDEF0123456789abcdef01234567` under your own process manager",
     "fallback": null
   }
 }
@@ -673,13 +673,13 @@ $ metab open https://github.com/octo/demo/pull/7/commits/0123456789abcdef0123456
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://github.com/octo/demo/pull/7/commits/0123456789abcdef0123456789abcdef01234567` to start a detached server (prints URL, PID, and log), or run `metab serve https://github.com/octo/demo/pull/7/commits/0123456789abcdef0123456789abcdef01234567` under your own process manager",
     "fallback": null
   }
 }
@@ -813,13 +813,13 @@ $ metab open https://github.com/octo/demo/issues/42#issuecomment-99 --dry-run --
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach 'https://github.com/octo/demo/issues/42#issuecomment-99'` to start a detached server (prints URL, PID, and log), or run `metab serve 'https://github.com/octo/demo/issues/42#issuecomment-99'` under your own process manager",
     "fallback": null
   }
 }
@@ -838,13 +838,13 @@ $ metab open https://github.com/octo/demo/issues --dry-run --json
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://github.com/octo/demo/issues` to start a detached server (prints URL, PID, and log), or run `metab serve https://github.com/octo/demo/issues` under your own process manager",
     "fallback": null
   }
 }
@@ -863,13 +863,13 @@ $ metab open https://github.com/octo/demo/pulls --dry-run --json
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach https://github.com/octo/demo/pulls` to start a detached server (prints URL, PID, and log), or run `metab serve https://github.com/octo/demo/pulls` under your own process manager",
     "fallback": null
   }
 }
@@ -1086,13 +1086,13 @@ $ metab open notes --dry-run --json 2>&1
   ],
   "refusal": null,
   "decision": {
-    "delivers_to": "browser",
+    "delivers_to": "none",
     "open_in": "browser",
     "open_in_source": "environment",
     "bundle_id": null,
     "bundle_path": null,
-    "code": "browser_preferred",
-    "reason": "open_in is browser, so metab open looks for no app and starts a metab server for the target that opens it in a browser",
+    "code": "detach_required",
+    "reason": "Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not start a background server automatically in non-interactive mode; run `metab open --detach notes` to start a detached server (prints URL, PID, and log), or run `metab serve notes` under your own process manager",
     "fallback": null
   }
 }
@@ -1118,14 +1118,16 @@ handoff:
 - [CWD]/notes
 refusal: null
 decision:
-  delivers_to: browser
+  delivers_to: none
   open_in: browser
   open_in_source: environment
   bundle_id: null
   bundle_path: null
-  code: browser_preferred
-  reason: open_in is browser, so metab open looks for no app and starts a metab server
-    for the target that opens it in a browser
+  code: detach_required
+  reason: Browser selected (METABROWSER_OPEN_IN=browser), and metab open does not
+    start a background server automatically in non-interactive mode; run `metab open
+    --detach notes` to start a detached server (prints URL, PID, and log), or run
+    `metab serve notes` under your own process manager
   fallback: null
 ? 0
 ```

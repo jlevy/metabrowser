@@ -377,7 +377,7 @@ fixture. Moving a floor therefore means pinning and reviewing the new release he
 | Workflow | Job | Permission | What it reads or writes |
 | --- | --- | --- | --- |
 | `nightly.yml` | `time-limits` | `actions: read` | `ci.yml`’s push runs on `main` and their jobs, for `make ci-report` |
-| `nightly.yml` | `alert` | `issues: write` | Opens or comments on the single tracked `[Nightly] CI failure` issue when a Nightly job fails (`devtools/nightly_alert.py`) |
+| `nightly.yml` | `alert` | `issues: write` | Opens or comments on the single tracked `[Nightly] CI failure` issue when a Nightly job fails, and comments and closes it when Nightly recovers (`devtools/nightly_alert.py`) |
 | `publish.yml` | `publish-pypi` | `id-token: write`, `contents: read` | Isolated ~15 s OIDC publish job in `environment: pypi` that verifies SHA-256 digests from `_release-gate.yml` (`cache-mode: none`) before `uv publish --trusted-publishing always`; holds zero `contents: write` |
 | `macos-release.yml` | `draft` | `contents: write`, `id-token: write`, `attestations: write` | Downloads the DMG and `.sha256` from `sign` (holding no Apple secrets, gated by `test` running `make macos-test`), generates a GitHub build provenance attestation for the DMG, and creates a draft GitHub release on the `macos-v*` tag with `--verify-tag --latest=false` |
 
@@ -404,8 +404,10 @@ permissions are `contents: read`, the single job naming the `macos-release` envi
   The repository is public, so it reads nothing an anonymous reader cannot; it is
   declared so that the token’s scope is stated, not inherited.
   In `nightly.yml`, `issues: write` is isolated to the terminal `alert` job
-  (`devtools/nightly_alert.py`), which runs only on failure and touches no code or
-  artifacts. No job in `ci.yml` holds any write permission.
+  (`devtools/nightly_alert.py`), which runs after every non-cancelled Nightly run to
+  open or update the failure issue on failure and close it on green recovery, touching
+  no code or artifacts.
+  No job in `ci.yml` holds any write permission.
 - **Triggers.** `ci.yml` runs on a push to `main` and on `pull_request`, never on
   `pull_request_target` or `workflow_run`. A pull request’s run therefore gets a
   read-only token, and its workflow and the `devtools/ci_gate.py` planner and verdict it
@@ -445,8 +447,9 @@ permissions are `contents: read`, the single job naming the `macos-release` envi
 `devtools/check_ci.py`, in `make lint-check`, fails:
 
 - in any workflow, a job whose permissions are not declared, at its own level or the
-  workflow’s, or that grants any `write` outside `publish.yml`’s `id-token` and
-  `macos-release.yml`’s `draft` job (`contents`, `id-token`, `attestations`);
+  workflow’s, or that grants any `write` outside `nightly.yml`’s `alert` job (`issues`),
+  `publish.yml`’s `id-token`, and `macos-release.yml`’s `draft` job (`contents`,
+  `id-token`, `attestations`);
 - in `ci.yml` and `nightly.yml`, a job given a permission this table does not name;
 - a `pull_request_target` or `workflow_run` trigger, and a checkout that keeps its
   credentials;

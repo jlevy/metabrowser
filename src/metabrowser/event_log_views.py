@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, Final, Literal
@@ -81,6 +81,9 @@ NAMES_SHOWN: Final = 12
 # The work still running at the log's end that Errors lists, longest first, and the
 # spans above one that a row names, nearest first.
 UNFINISHED_SHOWN: Final = 50
+# Maximum correlated connectivity transitions and reachability probes surfaced near the
+# top of the Errors view, newest first.
+CONNECTIVITY_EVENTS_SHOWN: Final = 20
 PATH_DEPTH: Final = 6
 # Where the distribution of times is cut, in milliseconds: the slow threshold
 # (``event_log.OPEN_AFTER_MS``) is one edge, so "slow" means one thing here and in the
@@ -1294,13 +1297,118 @@ def by_kind(table: Table, query: Query) -> dict[str, Any]:
 # ── Errors ───────────────────────────────────────────────────────────────────────────
 
 
+def _iso_ms(moment: float) -> str:
+    return datetime.fromtimestamp(moment, UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def _probe_latency_ms(attrs: Mapping[str, Any], dur_ms: float | None) -> float | None:
+    """Best single latency figure in milliseconds for a reachability ``probe`` span."""
+
+    connect_ms = _number(attrs.get("connect_ms"))
+    if connect_ms is not None:
+        return round(connect_ms, 1)
+    addresses = attrs.get("addresses")
+    if isinstance(addresses, list):
+        attempt_times = [
+            ms
+            for entry in addresses
+            if isinstance(entry, Mapping) and (ms := _number(entry.get("ms"))) is not None
+        ]
+        if attempt_times:
+            return round(min(attempt_times), 1)
+    dns_ms = _number(attrs.get("dns_ms"))
+    if dns_ms is not None:
+        return round(dns_ms, 1)
+    return round(dur_ms, 1) if dur_ms is not None else None
+
+
+def _connectivity_events(table: Table, kinds: tuple[str, ...]) -> list[dict[str, Any]]:
+    """Correlated connectivity transitions and reachability probes (both reachable and
+    failed), newest first, bounded to :data:`CONNECTIVITY_EVENTS_SHOWN`."""
+
+    matched: list[Item] = []
+    for item in table.items:
+        if kinds and item.kind not in kinds:
+            continue
+        if (item.kind == "connectivity" and item.name == "connectivity.transition") or (
+            item.kind == "probe" and item.ended
+        ):
+            matched.append(item)
+
+    matched.sort(key=lambda item: item.sort_key, reverse=True)
+    events: list[dict[str, Any]] = []
+    for item in matched[:CONNECTIVITY_EVENTS_SHOWN]:
+        attrs = item.attrs
+        if item.kind == "connectivity":
+            probe_reachable = attrs.get("probe_reachable")
+            events.append(
+                {
+                    "kind": "connectivity",
+                    "key": item.key,
+                    "ts": _iso_ms(item.start),
+                    "start_ms": table.offset_ms(item),
+                    "event": _text(attrs.get("event")) or "state_changed",
+                    "state": _text(attrs.get("state")) or "unknown",
+                    "host": _text(attrs.get("host")),
+                    "cause": _text(attrs.get("cause")),
+                    "detail": _text(attrs.get("detail")),
+                    "recovery_epoch": _whole(attrs.get("recovery_epoch")),
+                    "probe_reachable": probe_reachable
+                    if isinstance(probe_reachable, bool)
+                    else None,
+                    "probe_verdict": _text(attrs.get("probe_verdict")),
+                    "probe_latency_ms": _number(attrs.get("probe_latency_ms")),
+                }
+            )
+        else:
+            verdict_raw = _text(attrs.get("verdict"))
+            reachable = item.outcome == "ok" or verdict_raw == "reachable"
+            verdict = verdict_raw or (
+                "reachable" if reachable else _text(attrs.get("cause")) or "failed"
+            )
+            target = (
+                _text(attrs.get("target")) or item.name.removeprefix("probe ").strip() or item.name
+            )
+            control_raw = attrs.get("control")
+            control = (
+                {
+                    "target": _text(control_raw.get("target")),
+                    "verdict": _text(control_raw.get("verdict")),
+                }
+                if isinstance(control_raw, Mapping)
+                else None
+            )
+            events.append(
+                {
+                    "kind": "probe",
+                    "key": item.key,
+                    "ts": _iso_ms(item.start),
+                    "start_ms": table.offset_ms(item),
+                    "target": target,
+                    "outcome": item.outcome or ("ok" if reachable else "failed"),
+                    "reachable": reachable,
+                    "verdict": verdict,
+                    "latency_ms": _probe_latency_ms(attrs, item.dur_ms),
+                    "dur_ms": item.dur_ms,
+                    "dns_ms": _number(attrs.get("dns_ms")),
+                    "via_proxy": attrs.get("via_proxy") is True,
+                    "message": _text(attrs.get("message")),
+                    "control": control,
+                }
+            )
+    return events
+
+
 def errors(table: Table, kinds: tuple[str, ...]) -> dict[str, Any]:
     """The failures grouped by cause, the page's reports apart, and the unfinished work.
 
     The grouping is ``/api/event-log/failures``'s, over the whole file rather than a
     window. A span with no ``end`` record is listed apart, longest first: it is work the
     log shows started and never finished, which no outcome says. ``cancelled`` and
-    ``abandoned`` spans are counted but are not failures of the work.
+    ``abandoned`` spans and routine ``git rev-parse --verify`` exit-1 existence checks are
+    counted under ``not_failures`` rather than failures of the work. Correlated
+    connectivity transitions and reachability probes (both reachable and failed) are
+    surfaced in ``connectivity``, newest first.
     """
 
     tally = FailureTally(kinds=kinds, link=None)
@@ -1322,7 +1430,7 @@ def errors(table: Table, kinds: tuple[str, ...]) -> dict[str, Any]:
         row = _row(table, item)
         row["path"] = _above(table, item)
         unfinished_rows.append(row)
-    quiet: dict[str, int] = {}
+    quiet: dict[str, int] = dict(tally.not_failures)
     for item in table.spans.values():
         if item.outcome in ("cancelled", "abandoned") and (not kinds or item.kind in kinds):
             quiet[item.outcome] = quiet.get(item.outcome, 0) + 1
@@ -1332,6 +1440,7 @@ def errors(table: Table, kinds: tuple[str, ...]) -> dict[str, Any]:
         "kinds": list(kinds),
         "failures": tally.total,
         "causes": _with_paths(tally.causes(), table),
+        "connectivity": _connectivity_events(table, kinds),
         "probe": tally.probe,
         "page_reports": tally.page_reports(),
         "unfinished": {
@@ -1390,6 +1499,7 @@ def parse_page(params: dict[str, str], *, default_limit: int) -> tuple[int, int]
 
 __all__ = [
     "ALWAYS_NETWORK_KINDS",
+    "CONNECTIVITY_EVENTS_SHOWN",
     "DEFAULT_SLOWEST_ROWS",
     "DEFAULT_TIMELINE_ROWS",
     "LATENCY_EDGES_MS",

@@ -244,9 +244,9 @@ import WebKit
         let navigation = try #require(
             window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleAccessoryController }.first
         ).navigation
-        let mark = try #require(
-            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleBarMarkController }.first
-        ).view
+        let markController = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleBarMarkController }.first)
+        let mark = markController.button
         let address = navigation.openInBrowser.addressLabel
         #expect(!address.isEditable && !address.isSelectable)
         #expect(address.font?.pointSize == 13)
@@ -264,12 +264,23 @@ import WebKit
             window.contentView?.superview?.layoutSubtreeIfNeeded()
             navigation.refit()
             navigation.layoutSubtreeIfNeeded()
+            mark.layoutSubtreeIfNeeded()
 
             let center = (window.frame.height + window.contentLayoutRect.maxY) / 2
             let tolerance = 1 / window.backingScaleFactor
             for view in [navigation.chooser, navigation.back, navigation.forward, navigation.copy,
-                         navigation.openInBrowser, address, navigation.openInBrowser.arrowView, mark] {
+                         navigation.openInBrowser, address, navigation.openInBrowser.arrowView, mark,
+                         mark.hoverPlateController.plateView] {
                 #expect(abs(view.convert(view.bounds, to: nil).midY - center) <= tolerance)
+            }
+            let markPlateWindowRect = mark.hoverPlateController.plateView.convert(
+                mark.hoverPlateController.plateView.bounds, to: nil)
+            for sibling in [navigation.chooser, navigation.back, navigation.forward, navigation.copy,
+                            navigation.openInBrowser] as [NSView] {
+                let siblingRect = sibling.convert(sibling.bounds, to: nil)
+                #expect(abs(markPlateWindowRect.height - siblingRect.height) <= tolerance)
+                #expect(abs(markPlateWindowRect.minY - siblingRect.minY) <= tolerance)
+                #expect(abs(markPlateWindowRect.maxY - siblingRect.maxY) <= tolerance)
             }
             let arrowSpacing = max(navigation.back.frame.minX, navigation.forward.frame.minX)
                 - min(navigation.back.frame.maxX, navigation.forward.frame.maxX)
@@ -522,6 +533,98 @@ import WebKit
         _ = try await view.evaluateJavaScript("history.pushState(null, '', '/view/notes.md'); true")
         try #require(await eventually { page.historyItems(.back).first === item })
         #expect(page.historyLabel(for: item)?.title == "Fix navigation")
+        await harness.closeAll()
+    }
+
+    @Test func clickingBackAndForwardKeepsWebFocusAndRespectsNativeTextInputs() async throws {
+        await runAppKitEventLoop()
+        ignoreSIGPIPELikeTheApp()
+        let html = Data("<!doctype html><body><div id='preview-pane'>Page</div></body>".utf8)
+        let server = try LocalHTTPServer(body: html, contentType: "text/html")
+        let origin = server.start()
+        defer { server.stop() }
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("nav-focus"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: harness.directory) }
+        window.orderFront(nil)
+        let navigation = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleAccessoryController }.first
+        ).navigation
+        let page = controller.page
+        let view = page.webView
+        let page1 = origin.appending(path: "page-1")
+        page.attach(ServerEndpoint(origin: origin, entryURL: page1), authorization: .none)
+        try #require(await eventually(within: .seconds(5)) {
+            view.backForwardList.currentItem != nil && !view.isLoading
+        })
+        _ = try await view.evaluateJavaScript("dispatchEvent(new Event('metabrowser:first-view-settled'))")
+        try #require(await eventually { page.navigationState.url == page1 })
+        _ = try await view.evaluateJavaScript("""
+            history.pushState(null, '', '/page-2');
+            history.pushState(null, '', '/page-3');
+            true
+            """)
+        try #require(await eventually {
+            view.url?.path == "/page-3" && page.navigationState.back && !page.navigationState.forward
+        })
+        // AppKit may never grant a background test runner a key window, so enable the bar
+        // explicitly as a key window would.
+        navigation.update(page.navigationState, interactive: true)
+        #expect(navigation.back.isEnabled && !navigation.forward.isEnabled)
+        window.makeFirstResponder(view)
+        #expect(window.firstResponder === view)
+        #expect(page.webContentHasFocus)
+
+        // Clicking Back in a real BrowserWindowController never steals first responder from webView
+        // and never shows a focus ring.
+        final class ClickSpy: NSObject {
+            var count = 0
+            @objc func step(_ sender: Any?) { count += 1 }
+        }
+        let spy = ClickSpy()
+        let back = navigation.back
+        let originalTarget = back.target
+        let originalAction = back.action
+        let originalIsHostKey = back.isHostWindowKey
+        defer {
+            back.target = originalTarget
+            back.action = originalAction
+            back.isHostWindowKey = originalIsHostKey
+            back.nextTrackingEvent = nil
+        }
+        back.target = spy
+        back.action = #selector(ClickSpy.step(_:))
+        back.isHostWindowKey = { true }
+        let backCenter = back.convert(NSPoint(x: back.bounds.midX, y: back.bounds.midY), to: nil)
+        let backDown = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: backCenter, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        let backUp = try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: backCenter, modifierFlags: [], timestamp: 0.01,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0))
+        back.nextTrackingEvent = { _ in backUp }
+        back.mouseDown(with: backDown)
+        #expect(spy.count == 1)
+        #expect(window.firstResponder === view)
+        #expect(page.webContentHasFocus)
+        #expect(back.focusRingType == .none)
+        #expect(back.refusesFirstResponder)
+
+        // Non-text native chrome (window itself) owns focus for ⌘←/⌘→ navigation, while a
+        // native text field (Find bar search box) keeps standard text-editing shortcuts.
+        window.makeFirstResponder(nil)
+        #expect(!page.webContentHasFocus)
+        #expect(navigation.ownsFocus(in: window))
+
+        let search = NSSearchField(frame: NSRect(x: 10, y: 10, width: 200, height: 24))
+        window.contentView?.addSubview(search)
+        defer { search.removeFromSuperview() }
+        #expect(window.makeFirstResponder(search))
+        #expect(window.firstResponder is NSTextView)
+        #expect(!navigation.ownsFocus(in: window))
+
         await harness.closeAll()
     }
 

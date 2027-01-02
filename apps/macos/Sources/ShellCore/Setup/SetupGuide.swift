@@ -3,7 +3,7 @@ import Foundation
 /// Reports why automatic discovery found no usable metab and where the app watches for it.
 public nonisolated struct SetupGuide: Equatable, Sendable {
     public static let uvInstallCommand = "curl -LsSf https://astral.sh/uv/install.sh | sh"
-    public static let metabInstallCommand = "uv tool install metabrowser@latest"
+    public static let metabInstallCommand = "uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'"
 
     public var binDirectory: String
     public var home: String
