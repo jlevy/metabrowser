@@ -367,13 +367,23 @@ import Testing
             monospacedSizes.insert(font.pointSize)
         }
 
-        // Startup CLI setup prompt window (both missing and unavailable with detailText)
+        // Startup CLI setup prompt window (missing, unavailable with detailText, and Welcome)
         let promptController = CLISetupPromptWindowController()
         promptController.window?.animationBehavior = .none
         defer { promptController.closePrompt() }
+        let currentReport = UpdateReport(
+            status: "up_to_date",
+            remoteStatus: "ok",
+            checkedAt: "2027-01-01T12:00:00Z",
+            cli: .init(installed: MetabRequirement.minimum, appMinimum: MetabRequirement.minimum, latest: MetabRequirement.minimum, behindAppMinimum: false, updateAvailable: false),
+            app: .init(installed: "0.3.3", cliMinimum: "0.2.0", latest: "0.3.3", behindCLIMinimum: false, updateAvailable: false),
+            recommendations: [])
+        let welcomePrompt = try #require(
+            StartupSetupPrompt.welcome(appVersion: "0.3.3", report: currentReport, isFirstLaunchOfVersion: true))
         for prompt in [
             StartupSetupPrompt(tried: [], home: home),
             StartupSetupPrompt(tried: rejected, home: home),
+            welcomePrompt,
         ] {
             promptController.show(prompt)
             #expect(await eventually(within: .seconds(10)) {
@@ -1210,6 +1220,91 @@ import Testing
         window.close()
         #expect(!window.isVisible)
         #expect(dismissed.all.count == 2)
+    }
+
+    @Test func welcomePromptRendersMenuGuidanceWithoutExternalLinkButtons() async throws {
+        await runAppKitEventLoop()
+        let controller = CLISetupPromptWindowController()
+        let window = try #require(controller.window)
+        window.animationBehavior = .none
+        defer { controller.closePrompt() }
+
+        let actions = Recorder<StartupSetupPrompt.ActionTarget>()
+        let dismissed = Recorder<Bool>()
+        controller.onAction = { actions.append($0) }
+        controller.onDismiss = { dismissed.append(true) }
+
+        let currentReport = UpdateReport(
+            status: "up_to_date",
+            remoteStatus: "ok",
+            checkedAt: "2027-01-01T12:00:00Z",
+            cli: .init(installed: "0.22.0", appMinimum: "0.22.0", latest: "0.22.0", behindAppMinimum: false, updateAvailable: false),
+            app: .init(installed: "0.3.3", cliMinimum: "0.2.0", latest: "0.3.3", behindCLIMinimum: false, updateAvailable: false),
+            recommendations: [])
+        let welcome = try #require(
+            StartupSetupPrompt.welcome(appVersion: "0.3.3", report: currentReport, isFirstLaunchOfVersion: true))
+        controller.show(welcome)
+        #expect(window.isVisible)
+        #expect(window.title == welcome.windowTitle)
+
+        try #require(await eventually(within: .seconds(10)) {
+            let fields = views(NSTextField.self, in: window.contentView)
+            return fields.contains { $0.stringValue == welcome.headline }
+                && welcome.guidanceNotes.allSatisfy { note in
+                    fields.contains { $0.stringValue == note && $0.isSelectable && !$0.isEditable }
+                }
+        })
+        #expect(
+            views(ExternalLinkButton.self, in: window.contentView).isEmpty,
+            "Welcome prompt should point users to Settings… and Help instead of rendering external website/doc links")
+
+        let contentView = try #require(window.contentView)
+        let contentBounds = contentView.bounds
+        let continueButton = try #require(
+            views(NSButton.self, in: contentView).first { $0.title == "Continue" })
+        let continueRect = continueButton.convert(continueButton.bounds, to: contentView)
+        #expect(
+            continueRect.minY >= 0 && continueRect.maxY <= contentBounds.height + 0.5,
+            "Continue button must fit within content bounds (\(continueRect) in \(contentBounds))")
+
+        continueButton.performClick(nil)
+        #expect(!window.isVisible)
+        #expect(actions.all == [.dismiss])
+        #expect(dismissed.all.isEmpty)
+
+        // First-launch Welcome with an update recommendation keeps its primary action CTA
+        // and menu guidance without rendering external website/documentation link buttons.
+        let optionalCLI = UpdateReport(
+            status: "update_available",
+            remoteStatus: "ok",
+            checkedAt: "2027-01-01T12:00:00Z",
+            cli: .init(installed: "0.21.0", appMinimum: "0.21.0", latest: "0.21.1", behindAppMinimum: false, updateAvailable: true),
+            app: .init(installed: "0.3.3", cliMinimum: "0.2.0", latest: "0.3.3", behindCLIMinimum: false, updateAvailable: false),
+            recommendations: [
+                .init(
+                    id: "cli_update", priority: 3, severity: "optional",
+                    title: "Update metab to 0.21.1",
+                    summary: "metab 0.21.0 is installed; 0.21.1 is available on PyPI.",
+                    action: "Update metab in your terminal or open Settings > CLI Setup.",
+                    command: SetupGuide.metabInstallCommand,
+                    url: ProjectLinks.installationGuide.absoluteString),
+            ])
+        let welcomeWithUpdate = try #require(
+            StartupSetupPrompt.welcome(appVersion: "0.3.3", report: optionalCLI, isFirstLaunchOfVersion: true))
+        controller.show(welcomeWithUpdate)
+        try #require(await eventually(within: .seconds(10)) {
+            let fields = views(NSTextField.self, in: window.contentView)
+            return fields.contains { $0.stringValue == welcomeWithUpdate.leadText }
+                && welcomeWithUpdate.guidanceNotes.allSatisfy { note in
+                    fields.contains { $0.stringValue == note }
+                }
+        })
+        #expect(views(ExternalLinkButton.self, in: window.contentView).isEmpty)
+        let setupButton = try #require(
+            views(NSButton.self, in: window.contentView).first { $0.title == "Open CLI Setup" })
+        setupButton.performClick(nil)
+        #expect(!window.isVisible)
+        #expect(actions.all == [.dismiss, .openCLISetup])
     }
 
     /// mb-3v6v: About previously reported only the native macOS app version without naming

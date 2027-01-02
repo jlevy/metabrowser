@@ -22,7 +22,7 @@ import Testing
     }
 
     @Test func unifiedWelcomeFlowHandlesFirstLaunchReturningAndPrioritizedUpdates() throws {
-        let upToDate = UpdateReport(
+        let currentReport = UpdateReport(
             status: "up_to_date",
             remoteStatus: "ok",
             checkedAt: "2027-01-01T12:00:00Z",
@@ -30,20 +30,30 @@ import Testing
             app: .init(installed: "0.3.3", cliMinimum: "0.2.0", latest: "0.3.3", behindCLIMinimum: false, updateAvailable: false),
             recommendations: [])
 
-        // First launch of a new version when everything is current: calm Welcome with docs + website links.
+        // First launch of a new version when everything is current: calm Welcome pointing
+        // users to Settings… (⌘,) and the Help menu instead of external website/doc links.
         let firstLaunch = try #require(
-            StartupSetupPrompt.welcome(appVersion: "0.3.3", report: upToDate, isFirstLaunchOfVersion: true))
+            StartupSetupPrompt.welcome(appVersion: "0.3.3", report: currentReport, isFirstLaunchOfVersion: true))
         #expect(firstLaunch.situation == .welcome)
         #expect(firstLaunch.headline == "Welcome to Metabrowser 0.3.3")
         #expect(firstLaunch.leadText == "Metabrowser and metab are up to date.")
-        #expect(firstLaunch.docsURL == ProjectLinks.docs)
-        #expect(firstLaunch.websiteURL == ProjectLinks.website)
+        #expect(firstLaunch.setupGuideURL == nil)
+        #expect(firstLaunch.releasesURL == nil)
+        #expect(firstLaunch.guidanceNotes == StartupSetupPrompt.welcomeGuidanceNotes)
+        let combinedGuidance = firstLaunch.guidanceNotes.joined(separator: " ")
+        #expect(combinedGuidance.contains("metab CLI"))
+        #expect(combinedGuidance.contains("Settings…"))
+        #expect(combinedGuidance.contains("⌘,"))
+        #expect(combinedGuidance.contains("website"))
+        #expect(combinedGuidance.contains("documentation"))
+        #expect(combinedGuidance.contains("Help menu"))
+        #expect(!combinedGuidance.contains("http"))
         #expect(firstLaunch.primaryActionLabel == "Continue")
         #expect(firstLaunch.secondaryActionLabel == nil)
         #expect(firstLaunch.actionSections.isEmpty)
 
         // Subsequent normal launches when current: no modal interruption.
-        #expect(StartupSetupPrompt.welcome(appVersion: "0.3.3", report: upToDate, isFirstLaunchOfVersion: false) == nil)
+        #expect(StartupSetupPrompt.welcome(appVersion: "0.3.3", report: currentReport, isFirstLaunchOfVersion: false) == nil)
 
         // Optional CLI patch update only: shown on first launch (without duplicate card CTA),
         // suppressed on returning launches so users are not nagged routinely.
@@ -69,6 +79,8 @@ import Testing
         #expect(firstOptional.primaryActionLabel == "Open CLI Setup")
         #expect(firstOptional.leadText == "Update metab to 0.21.1")
         #expect(firstOptional.detailText?.contains("0.21.1") == true)
+        #expect(firstOptional.guidanceNotes == StartupSetupPrompt.welcomeGuidanceNotes)
+        #expect(firstOptional.setupGuideURL == nil && firstOptional.releasesURL == nil)
         #expect(
             StartupSetupPrompt.welcome(appVersion: "0.3.3", report: optionalCLIOnly, isFirstLaunchOfVersion: false) == nil,
             "returning launches do not nag for optional CLI patch updates")
@@ -94,6 +106,7 @@ import Testing
         #expect(returningRequired.situation == .welcome)
         #expect(returningRequired.primaryActionLabel == "Open CLI Setup")
         #expect(returningRequired.actionSections.isEmpty)
+        #expect(returningRequired.guidanceNotes.isEmpty)
 
         // Both native app and CLI outdated: native app update is Priority 1, CLI update is Priority 2.
         let bothOutdated = UpdateReport(
@@ -127,6 +140,7 @@ import Testing
         #expect(returningPrompt.actionSections[1].buttonTitle == "Open CLI Setup")
         #expect(returningPrompt.primaryTarget == .openWebsite(ProjectLinks.website))
         #expect(returningPrompt.secondaryActionLabel == "Not Now")
+        #expect(returningPrompt.guidanceNotes.isEmpty)
     }
 
     @Test func deferredWelcomePresentsAfterLaunchNoticeCloses() throws {

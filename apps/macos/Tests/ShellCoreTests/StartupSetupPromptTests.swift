@@ -22,6 +22,7 @@ import Testing
             #expect(prompt.secondaryActionLabel == "Not Now")
             #expect(prompt.setupGuideURL == ProjectLinks.installationGuide)
             #expect(prompt.releasesURL == nil)
+            #expect(prompt.guidanceNotes.isEmpty)
         }
     }
 
