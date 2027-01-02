@@ -746,6 +746,199 @@ import WebKit
         #expect(page.historyItems(.back).first === committed)
     }
 
+    /// mb-zz85: Stepping Back/Forward across 4+ SPA routes (including interior steps where
+    /// `canGoBack == true && canGoForward == true` never flips) must keep the title-bar URL
+    /// populated across both `moveInHistory` (with zero transient empty-URL drop) and direct
+    /// `webView.goBack()`/`goForward()` / `history.back()` calls, while preserving the
+    /// provisional cross-document `view.load(pending) -> url == nil` invariant.
+    @Test func spaHistoryNavigationKeepsTitleBarURLAcrossInteriorStepsAndDirectWebKitCalls() async throws {
+        await runAppKitEventLoop()
+        ignoreSIGPIPELikeTheApp()
+        let html = Data("<!doctype html><body><div id='preview-pane'>SPA</div></body>".utf8)
+        let server = try LocalHTTPServer(body: html, contentType: "text/html; charset=utf-8")
+        let origin = server.start()
+        defer { server.stop() }
+
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("spa-url-stability"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: harness.directory) }
+        var frame = window.frame
+        frame.size.width = 1_000
+        window.setFrame(frame, display: false)
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+        window.orderFront(nil)
+
+        let navigation = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleAccessoryController }.first
+        ).navigation
+        navigation.refit()
+        navigation.layoutSubtreeIfNeeded()
+
+        let page = controller.page
+        let view = page.webView
+        let urlA = try #require(URL(string: "/view/a.md", relativeTo: origin)?.absoluteURL)
+        let urlB = try #require(URL(string: "/view/b.md", relativeTo: origin)?.absoluteURL)
+        let urlC = try #require(URL(string: "/view/c.md", relativeTo: origin)?.absoluteURL)
+        let urlD = try #require(URL(string: "/view/d.md", relativeTo: origin)?.absoluteURL)
+
+        page.attach(ServerEndpoint(origin: origin, entryURL: urlA), authorization: .none)
+        try #require(await eventually(within: .seconds(5)) {
+            view.backForwardList.currentItem != nil && !view.isLoading
+        })
+        _ = try await view.evaluateJavaScript("dispatchEvent(new Event('metabrowser:first-view-settled'))")
+        try #require(await eventually(within: .seconds(5)) {
+            page.navigationState.url == urlA && navigation.openInBrowser.displayText == urlA.absoluteString
+        })
+
+        // Push B, C, D so history stack is A -> B -> C -> D.
+        _ = try await view.evaluateJavaScript("""
+            history.pushState({ step: 'b' }, '', '/view/b.md');
+            history.pushState({ step: 'c' }, '', '/view/c.md');
+            history.pushState({ step: 'd' }, '', '/view/d.md');
+            true;
+            """)
+        try #require(await eventually(within: .seconds(5)) {
+            page.navigationState.url == urlD
+                && page.navigationState.back && !page.navigationState.forward
+                && navigation.openInBrowser.displayText == urlD.absoluteString
+        })
+
+        // 1) Step Back D -> C -> B and Forward B -> C via FolderPage's history step path:
+        // URL and title-bar text must never drop to nil / "" even synchronously mid-step.
+        func stepViaPage(_ direction: HistoryDirection, expecting expected: URL) async throws {
+            if page.historyAvailable {
+                page.moveInHistory(direction)
+            } else {
+                page.performHistoryStep(direction)
+            }
+            #expect(page.navigationState.url != nil, "in-flight \(direction) step must not flash nil URL")
+            #expect(!navigation.openInBrowser.displayText.isEmpty, "in-flight \(direction) step must not collapse URL button")
+            #expect(await eventually(within: .seconds(5)) {
+                view.backForwardList.currentItem?.url == expected
+                    && page.navigationState.url == expected
+                    && navigation.openInBrowser.displayText == expected.absoluteString
+            })
+        }
+
+        try await stepViaPage(.back, expecting: urlC)
+        #expect(page.navigationState.back && page.navigationState.forward)
+        // Interior step C -> B: canGoBack stays true and canGoForward stays true.
+        try await stepViaPage(.back, expecting: urlB)
+        #expect(page.navigationState.back && page.navigationState.forward)
+        // Interior step B -> C: canGoBack stays true and canGoForward stays true.
+        try await stepViaPage(.forward, expecting: urlC)
+        #expect(page.navigationState.back && page.navigationState.forward)
+        try await stepViaPage(.forward, expecting: urlD)
+
+        // 2) Step Back D -> C -> B and Forward B -> C via direct WKWebView calls (no pending target):
+        // `.defaultClient` popstate settlement must recover committedURL even on interior steps.
+        view.goBack()
+        #expect(await eventually(within: .seconds(5)) {
+            page.navigationState.url == urlC && navigation.openInBrowser.displayText == urlC.absoluteString
+        })
+        #expect(page.navigationState.back && page.navigationState.forward)
+
+        view.goBack()
+        #expect(await eventually(within: .seconds(5)) {
+            page.navigationState.url == urlB && navigation.openInBrowser.displayText == urlB.absoluteString
+        })
+        #expect(page.navigationState.back && page.navigationState.forward)
+
+        view.goForward()
+        #expect(await eventually(within: .seconds(5)) {
+            page.navigationState.url == urlC && navigation.openInBrowser.displayText == urlC.absoluteString
+        })
+        #expect(page.navigationState.back && page.navigationState.forward)
+
+        // 3) Cross-document provisional `view.load(pending)` must STILL yield `url == nil`.
+        let pending = try #require(URL(string: "/view/pending-cross-doc.md", relativeTo: origin)?.absoluteURL)
+        view.load(URLRequest(url: pending))
+        #expect(view.url == pending)
+        #expect(page.navigationState.url == nil)
+        await harness.closeAll()
+    }
+
+    /// mb-zz85: Rapid window resizing/snapping, end-live-resize, screen changes, and
+    /// fullscreen companion window resizes must keep `NavigationTitleBar` refitted so
+    /// `openInBrowser` never clips off the trailing edge or overlaps the trailing mark.
+    @Test func navigationTitleBarRefitsOnWindowResizeLiveResizeScreenAndFullScreenEvents() async throws {
+        await runAppKitEventLoop()
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("titlebar-snap-refit"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: harness.directory) }
+        let navigation = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleAccessoryController }.first
+        ).navigation
+        let mark = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleBarMarkController }.first
+        ).button
+
+        let longURL = try #require(
+            URL(string: "http://127.0.0.1:8457/tree/branch/main/docs/architecture/title-bar-url-stability.md"))
+        navigation.update(FolderNavigationState(url: longURL, back: true, forward: true))
+
+        func assertFitted(at width: CGFloat, sourceLocation: SourceLocation = #_sourceLocation) {
+            var frame = window.frame
+            frame.size.width = width
+            window.setFrame(frame, display: false)
+            NotificationCenter.default.post(name: NSWindow.didResizeNotification, object: window)
+            NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: window)
+            NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window)
+            controller.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: window))
+            controller.windowDidChangeScreen(Notification(name: NSWindow.didChangeScreenNotification, object: window))
+            controller.windowDidEnterFullScreen(Notification(name: NSWindow.didEnterFullScreenNotification, object: window))
+            controller.windowDidExitFullScreen(Notification(name: NSWindow.didExitFullScreenNotification, object: window))
+            window.contentView?.superview?.layoutSubtreeIfNeeded()
+            navigation.layoutSubtreeIfNeeded()
+            mark.layoutSubtreeIfNeeded()
+
+            let openInWindow = navigation.openInBrowser.convert(navigation.openInBrowser.bounds, to: nil)
+            let markInWindow = mark.convert(mark.bounds, to: nil)
+            #expect(navigation.openInBrowser.frame.maxX <= navigation.bounds.maxX + 0.5, sourceLocation: sourceLocation)
+            #expect(openInWindow.maxX <= markInWindow.minX + 0.5, sourceLocation: sourceLocation)
+            #expect(openInWindow.maxX <= window.frame.width, sourceLocation: sourceLocation)
+            #expect(!navigation.openInBrowser.displayText.isEmpty, sourceLocation: sourceLocation)
+        }
+
+        // Simulate snapping wide -> half -> minimum -> wide again (e.g., ⇧⌘← / ⇧⌘→ tiling).
+        assertFitted(at: 1_200)
+        assertFitted(at: 640)
+        assertFitted(at: window.minSize.width)
+        assertFitted(at: 1_100)
+        #expect(navigation.openInBrowser.displayText == longURL.absoluteString)
+
+        // Companion borderless host (as in fullscreen) refits via its own window's notifications
+        // without needing BrowserWindowController's delegate callbacks.
+        let companion = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 40),
+            styleMask: .borderless, backing: .buffered, defer: false)
+        companion.isReleasedWhenClosed = false
+        defer { companion.close() }
+        let chrome = try #require(companion.contentView)
+        let companionMark = TitleBarMarkController().view
+        companionMark.setFrameOrigin(NSPoint(x: chrome.bounds.maxX - companionMark.frame.width, y: 0))
+        chrome.addSubview(companionMark)
+        let companionBar = NavigationTitleBar(trailingView: companionMark)
+        companionBar.update(FolderNavigationState(url: longURL, back: true, forward: true))
+        chrome.addSubview(companionBar)
+        companionBar.layoutSubtreeIfNeeded()
+        let wideBarWidth = companionBar.frame.width
+
+        companion.setContentSize(NSSize(width: 520, height: 40))
+        companionMark.setFrameOrigin(NSPoint(x: chrome.bounds.maxX - companionMark.frame.width, y: 0))
+        NotificationCenter.default.post(name: NSWindow.didResizeNotification, object: companion)
+        companionBar.layoutSubtreeIfNeeded()
+        #expect(companionBar.frame.width < wideBarWidth)
+        #expect(companionBar.frame.maxX <= companionMark.frame.minX)
+        #expect(companionBar.openInBrowser.frame.maxX <= companionBar.bounds.maxX + 0.5)
+
+        await harness.closeAll()
+    }
+
     /// A Command-click on a link to the folder's server, and `target=_blank`, open another
     /// window of the same folder, which shares its server.
     @Test func aPagesNewWindowIsAnotherWindowOfItsFolder() async throws {

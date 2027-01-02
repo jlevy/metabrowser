@@ -11,13 +11,12 @@ private final class SwipeProbeWatcher: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { loaded = true }
 }
 
-private final class NavigationPulseTarget: NSObject {
-    let bar: NavigationTitleBar
-    var fired = false
-    init(bar: NavigationTitleBar) { self.bar = bar }
+private final class NavigationClickTarget: NSObject {
+    var fired = 0
+    var onFire: (() -> Void)?
     @objc func fire(_ sender: Any?) {
-        fired = true
-        bar.pulse(.back)
+        fired += 1
+        onFire?()
     }
 }
 
@@ -257,12 +256,10 @@ private final class NavigationPulseTarget: NSObject {
         #expect(bar.frame.height == 32)
         #expect(bar.frame.width > 0 && bar.frame.maxX < mark.frame.minX)
 
-        // Pulse highlights and tints briefly, and clears cleanly via resetTransientUI.
-        bar.pulse(.back)
-        #expect(bar.back.isPulsing)
-        #expect(bar.back.contentTintColor == .controlAccentColor)
+        // Back and Forward keep standard neutral ChromeButton ink (never flashing accent blue).
+        #expect(bar.back.contentTintColor == .secondaryLabelColor)
+        #expect(bar.forward.contentTintColor == .secondaryLabelColor)
         bar.resetTransientUI()
-        #expect(!bar.back.isPulsing)
         #expect(bar.back.contentTintColor == .secondaryLabelColor)
     }
 
@@ -614,7 +611,7 @@ private final class NavigationPulseTarget: NSObject {
         #expect(probeCalls == 1, "resolved .mayBegin probe must not be discarded on .began")
     }
 
-    @Test func navigationTitleBarPreservesPulseAcrossURLChangeAndMeasuresURLWithoutFalseTruncation() async throws {
+    @Test func navigationTitleBarArrowsClearHighlightWithoutAccentFlashAndMeasureURLWithoutFalseTruncation() async throws {
         await runAppKitEventLoop()
         let host = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 720, height: 120),
@@ -632,24 +629,26 @@ private final class NavigationPulseTarget: NSObject {
         bar.refit()
         bar.layoutSubtreeIfNeeded()
 
-        // A3: Pulse survives a URL update triggered by the navigation itself, while copy feedback resets.
+        // URL change resets copy feedback cleanly.
         bar.update(FolderNavigationState(url: origin, back: true, forward: true))
         bar.showCopied()
-        bar.pulse(.back)
-        #expect(bar.back.isPulsing)
         bar.update(FolderNavigationState(url: URL(string: "http://127.0.0.1:8419/view/a.md")!, back: true, forward: true))
-        #expect(bar.back.isPulsing, "URL change from navigation must not cancel the arrow pulse")
-        #expect(bar.copy.toolTip == NavigationTitleBar.copyToolTip, "URL change must still reset copy feedback")
-        bar.resetTransientUI()
-        #expect(!bar.back.isPulsing)
+        #expect(bar.copy.toolTip == NavigationTitleBar.copyToolTip, "URL change must reset copy feedback")
 
-        // B6: Clicking NavigationArrow triggers pulse via action and keeps highlight active after mouseDown unwinds,
-        // and starting a new press cancels any stale prior pulse.
-        let target = NavigationPulseTarget(bar: bar)
+        // Clicking NavigationArrow fires the action, never tints accent blue, and always clears
+        // `isHighlighted` on mouse-up (including when the click reaches a history boundary and
+        // disables the button).
+        let target = NavigationClickTarget()
+        var tintDuringAction: NSColor?
+        target.onFire = { tintDuringAction = bar.back.contentTintColor }
         bar.back.target = target
-        bar.back.action = #selector(NavigationPulseTarget.fire(_:))
+        bar.back.action = #selector(NavigationClickTarget.fire(_:))
         var openedHistory = false
-        bar.back.openHistory = { openedHistory = true }
+        var stateDuringHistoryOpen: (highlighted: Bool, hovered: Bool)?
+        bar.back.openHistory = {
+            openedHistory = true
+            stateDuringHistoryOpen = (bar.back.isHighlighted, bar.back.isHovered)
+        }
         bar.back.isHostWindowKey = { true }
         bar.layoutSubtreeIfNeeded()
         let clickPoint = bar.back.convert(NSPoint(x: bar.back.bounds.midX, y: bar.back.bounds.midY), to: nil)
@@ -664,20 +663,34 @@ private final class NavigationPulseTarget: NSObject {
             bar.back.mouseDown(with: downEvent)
         }
         #expect(!openedHistory)
-        #expect(target.fired)
-        #expect(bar.back.isPulsing)
-        #expect(bar.back.isHighlighted, "defer { highlight(false) } must not clobber click-triggered pulse")
+        #expect(target.fired == 1)
+        #expect(tintDuringAction != .controlAccentColor)
+        #expect(bar.back.contentTintColor != .controlAccentColor)
+        #expect(!bar.back.isHighlighted, "mouse-up must always clear isHighlighted")
 
-        // Pressing and holding while a prior pulse is still running cancels the old pulse before tracking.
-        var pulsingDuringLongPress = true
-        bar.back.nextTrackingEvent = { _ in
-            pulsingDuringLongPress = bar.back.isPulsing
-            return nil
+        // Reaching a history boundary disables the button mid-click; highlight and tint stay clean.
+        target.onFire = {
+            bar.update(FolderNavigationState(url: self.origin, back: false, forward: true))
         }
-        bar.back.mouseDown(with: downEvent)
-        #expect(!pulsingDuringLongPress)
-        #expect(openedHistory)
+        withExtendedLifetime(target) {
+            bar.back.mouseDown(with: downEvent)
+        }
+        #expect(target.fired == 2)
+        #expect(!bar.back.isEnabled)
         #expect(!bar.back.isHighlighted)
+        #expect(bar.back.contentTintColor == .tertiaryLabelColor)
+
+        // Pressing and holding clears both highlight and hover BEFORE `openHistory` runs.
+        bar.update(FolderNavigationState(url: origin, back: true, forward: true))
+        bar.back.mouseEntered(with: NSEvent())
+        #expect(bar.back.isHovered)
+        bar.back.nextTrackingEvent = { _ in nil }
+        bar.back.mouseDown(with: downEvent)
+        #expect(openedHistory)
+        #expect(stateDuringHistoryOpen?.highlighted == false)
+        #expect(stateDuringHistoryOpen?.hovered == false)
+        #expect(!bar.back.isHighlighted)
+        #expect(bar.back.contentTintColor != .controlAccentColor)
         bar.back.nextTrackingEvent = nil
         bar.resetTransientUI()
 

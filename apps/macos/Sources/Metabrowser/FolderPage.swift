@@ -27,12 +27,18 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     weak var host: BrowserWindowController? {
         didSet { if host !== oldValue { webPopover?.close() } }
     }
+    private struct PendingHistoryNavigation {
+        let origin: WKBackForwardListItem?
+        let target: WKBackForwardListItem
+    }
+
     private var policy = NavigationPolicy()
     private var navigationObservations: [NSKeyValueObservation] = []
     private var hasCommittedDocument = false
     private(set) var usesSystemFont = false
     private var navigationLabels: [ObjectIdentifier: NavigationHistoryRequests.Label] = [:]
     private var lastNavigationState: FolderNavigationState?
+    private var pendingHistory: PendingHistoryNavigation?
     private let container: WebContainerView
     private let status = WindowStatus()
     private let revealInFinder: (URL) -> Void
@@ -166,6 +172,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
             webView.observe(\.url) { _, _ in MainActor.assumeIsolated { changed() } },
             webView.observe(\.canGoBack) { _, _ in MainActor.assumeIsolated { changed() } },
             webView.observe(\.canGoForward) { _, _ in MainActor.assumeIsolated { changed() } },
+            webView.observe(\.isLoading) { _, _ in MainActor.assumeIsolated { changed() } },
         ]
         webView.onFileDrop = { urls in
             guard let app = NSApp.delegate as? AppDelegate else { return false }
@@ -255,6 +262,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     /// already sent, can change the status (`PageReveal`).
     private func supersedeLoad() {
         cancelRevealFallback()
+        pendingHistory = nil
         guard reveal.supersede() else { return }
         rememberPage()
         webView.stopLoading()
@@ -375,10 +383,12 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
 
     private func replaceWebView() {
         let discarded = webView
+        Self.pageLookup.removeObject(forKey: discarded)
         navigationObservations = []
         hasCommittedDocument = false
         navigationLabels.removeAll()
         lastNavigationState = nil
+        pendingHistory = nil
         discarded.stopLoading()
         discarded.navigationDelegate = nil
         discarded.uiDelegate = nil
@@ -421,6 +431,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
 
     func load(_ url: URL) {
         cancelRevealFallback()
+        pendingHistory = nil
         reveal.submitted(webView.load(URLRequest(url: url)))
     }
 
@@ -459,12 +470,14 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     /// Nothing it started may load or call back after this.
     func close() {
         cancelRevealFallback()
+        pendingHistory = nil
         reveal.supersede()
         loads.cancelAll()
         webPopover?.discard()
         webPopover = nil
         container.isFindBarVisible = false
         navigationObservations = []
+        Self.pageLookup.removeObject(forKey: webView)
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
@@ -923,6 +936,7 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard self.webView === webView else { return }
         hasCommittedDocument = true
+        pendingHistory = nil
         session?.pageChanged()
         if reveal.commit(navigation) == .awaitReady {
             // Keep `webView.isHidden = false` behind the opaque `statusView` so WebKit
@@ -949,8 +963,14 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        if self.webView === webView {
+            pendingHistory = nil
+        }
         let cancelled = (error as NSError).code == NSURLErrorCancelled
-        guard reveal.reports(failureOf: navigation, cancelled: cancelled) else { return }
+        guard reveal.reports(failureOf: navigation, cancelled: cancelled) else {
+            if self.webView === webView { navigationChanged(in: webView) }
+            return
+        }
         AppLog.app.error("page load failed: \(error, privacy: .public)")
         status.phase = .failed(ServerFailure(
             summary: "Could not load this page. Use Retry to restart the folder’s server.", recentOutput: []))
@@ -958,10 +978,17 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
         navigationChanged(in: webView)
     }
 
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        guard self.webView === webView else { return }
+        pendingHistory = nil
+        navigationChanged(in: webView)
+    }
+
     /// WebContent crashed or was killed under memory pressure; never leave a blank page.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard self.webView === webView else { return }
         hasCommittedDocument = false
+        pendingHistory = nil
         navigationChanged(in: webView)
         guard contentRecoveries.allow() else {
             AppLog.app.error("web content process died repeatedly; showing the status view")
@@ -1122,7 +1149,8 @@ typealias HistoryDirection = NavigationHistoryRequests.Direction
 
 extension FolderPage {
     static let navigationRequests = NavigationHistoryRequests { view, frame, request in
-        guard let page = (view.window?.windowController as? BrowserWindowController)?.page,
+        guard let page = (view.window?.windowController as? BrowserWindowController)?.page
+                ?? FolderPage.pageLookup.object(forKey: view),
               page.webView === view
         else { return }
         page.handleNavigationRequest(request, from: frame)
@@ -1141,10 +1169,23 @@ extension FolderPage {
     private var committedURL: URL? {
         guard endpoint != nil, !container.showsStatus, hasCommittedDocument,
               let current = webView.backForwardList.currentItem,
-              let url = webView.url, current.url.absoluteString == url.absoluteString,
+              let url = webView.url,
               policy.isAppOrigin(url), url.user() == nil, url.password() == nil
         else { return nil }
-        return url
+        if current.url.absoluteString == url.absoluteString {
+            return url
+        }
+        // Keep the cross-document provisional-load invariant (`view.load(pending)` yields nil)
+        // while avoiding a transient nil URL flash during in-flight same-origin Back/Forward
+        // navigation before WebKit updates `backForwardList.currentItem`.
+        if let pending = pendingHistory,
+           current === pending.origin,
+           pending.target.url.absoluteString == url.absoluteString,
+           policy.isAppOrigin(pending.target.url)
+        {
+            return url
+        }
+        return nil
     }
 
     var navigationState: FolderNavigationState {
@@ -1170,16 +1211,26 @@ extension FolderPage {
 
     func moveInHistory(_ direction: HistoryDirection) {
         guard historyAvailable, host?.page === self else { return }
+        performHistoryStep(direction)
+    }
+
+    internal func performHistoryStep(_ direction: HistoryDirection) {
         let state = navigationState
         switch direction {
         case .back:
             guard state.back else { return }
-            host?.pulseNavigationArrow(.back)
+            if let target = historyItems(.back).first {
+                pendingHistory = PendingHistoryNavigation(
+                    origin: webView.backForwardList.currentItem, target: target)
+            }
             prepareHistoryTransition(.back, in: webView)
             webView.goBack()
         case .forward:
             guard state.forward else { return }
-            host?.pulseNavigationArrow(.forward)
+            if let target = historyItems(.forward).first {
+                pendingHistory = PendingHistoryNavigation(
+                    origin: webView.backForwardList.currentItem, target: target)
+            }
             prepareHistoryTransition(.forward, in: webView)
             webView.goForward()
         }
@@ -1191,7 +1242,7 @@ extension FolderPage {
     ) {
         guard historyAvailable, let item = historyTarget(target, direction: direction, from: current, in: view)
         else { return }
-        host?.pulseNavigationArrow(direction)
+        pendingHistory = PendingHistoryNavigation(origin: current, target: item)
         prepareHistoryTransition(direction, in: view)
         view.go(to: item)
     }
@@ -1215,10 +1266,35 @@ extension FolderPage {
         navigationChanged(in: webView, publish: true)
     }
 
+    /// Clears `pendingHistory` once WebKit commits the target item or moves elsewhere.
+    /// Returns `true` when the pending target just became `currentItem` so callers can
+    /// re-sync labels and window-controller history tracking against the committed item.
+    @discardableResult
+    private func reconcilePendingHistory(in view: WKWebView) -> Bool {
+        guard let pending = pendingHistory else { return false }
+        let current = view.backForwardList.currentItem
+        if current === pending.target {
+            pendingHistory = nil
+            return true
+        }
+        if current !== pending.origin {
+            pendingHistory = nil
+            return false
+        }
+        if let url = view.url?.absoluteString,
+           url != pending.target.url.absoluteString,
+           url != current?.url.absoluteString
+        {
+            pendingHistory = nil
+        }
+        return false
+    }
+
     private func navigationChanged(in view: WKWebView, publish: Bool = false) {
         guard view === webView else { return }
+        let settledPending = reconcilePendingHistory(in: view)
         let state = navigationState
-        if state != lastNavigationState || publish {
+        if state != lastNavigationState || publish || settledPending {
             lastNavigationState = state
             host?.pageNavigationChanged()
             if let url = state.url,
@@ -1246,11 +1322,16 @@ extension FolderPage {
             moveInHistory(direction)
             return
         }
+        if case .historySettled = request {
+            guard NavigationHistoryRequests.allows(frame, under: policy) else { return }
+            navigationChanged(in: webView)
+            return
+        }
         guard NavigationHistoryRequests.allows(frame, under: policy),
               let url = committedURL?.absoluteString
         else { return }
         switch request {
-        case .commandArrow:
+        case .commandArrow, .historySettled:
             return
         case .state(let address):
             guard address == url else { return }
@@ -1266,8 +1347,13 @@ extension FolderPage {
             self.usesSystemFont = usesSystemFont
             host?.pageNavigationChanged()
         case .label(let label):
-            guard label.url == url, let current = webView.backForwardList.currentItem else { return }
+            guard label.url == url, let current = webView.backForwardList.currentItem,
+                  current.url.absoluteString == label.url
+            else { return }
             navigationLabels[ObjectIdentifier(current)] = label
+            if lastNavigationState != navigationState {
+                navigationChanged(in: webView)
+            }
         }
     }
 }

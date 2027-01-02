@@ -95,13 +95,52 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
 
     func arrow(_ direction: HistoryDirection) -> NavigationArrow { direction == .back ? back : forward }
 
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if let window {
+            let center = NotificationCenter.default
+            for name in [
+                NSWindow.didResizeNotification,
+                NSWindow.didEndLiveResizeNotification,
+                NSWindow.didChangeScreenNotification,
+            ] {
+                center.addObserver(
+                    self, selector: #selector(hostWindowGeometryChanged(_:)), name: name, object: window)
+            }
+        }
         refit()
     }
 
-    func refit() {
-        guard let window else { return }
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func hostWindowGeometryChanged(_ notification: Notification) {
+        refit()
+    }
+
+    override func resize(withOldSuperviewSize oldSize: NSSize) {
+        super.resize(withOldSuperviewSize: oldSize)
+        refit()
+    }
+
+    private func trailingWidth(in window: NSWindow, isRTL: Bool) -> CGFloat {
+        let base = trailingView.frame.width
+        guard trailingView.window === window, !trailingView.frame.isEmpty else { return base }
+        let markRect = trailingView.convert(trailingView.bounds, to: nil)
+        let inset = isRTL ? markRect.minX : window.frame.width - markRect.maxX
+        // Include the trailing margin only when AppKit has laid out `trailingView` near
+        // the current window's trailing edge (ignoring stale positions while growing).
+        guard inset >= 0, inset <= 32 else { return base }
+        return max(base, base + inset)
+    }
+
+    private func maxFitWidth(in window: NSWindow) -> CGFloat {
         let own = convert(bounds, to: nil)
         let zoom = window.standardWindowButton(.zoomButton).map { $0.convert($0.bounds, to: nil) }
         let isRTL = userInterfaceLayoutDirection == .rightToLeft
@@ -111,10 +150,21 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
         } else {
             leading = max(own.minX, zoom?.maxX ?? 0)
         }
-        let trailing = trailingView.frame.width
+        let trailing = trailingWidth(in: window, isRTL: isRTL)
         // Keep a narrow margin beside the trailing mark; the open space between the
         // navigation arrows and the right-aligned URL pill serves as the main drag target.
-        let width = floor(max(0, window.frame.width - leading - trailing - 10))
+        return floor(max(0, window.frame.width - leading - trailing - 10))
+    }
+
+    private var effectiveLayoutWidth: CGFloat {
+        guard let window else { return bounds.width }
+        let maxWidth = maxFitWidth(in: window)
+        return maxWidth > 0 ? min(bounds.width, maxWidth) : bounds.width
+    }
+
+    func refit() {
+        guard let window else { return }
+        let width = maxFitWidth(in: window)
         if abs(width - frame.width) >= 1 { setFrameSize(NSSize(width: width, height: frame.height)) }
         needsLayout = true
     }
@@ -131,7 +181,8 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
         let controlHeight = NativeChromeStyle.titleBarControlHeight
         // AppKit gives both title-bar accessories the full title-bar height.
         let controlY = bounds.midY - controlHeight / 2
-        let metrics = horizontalMetrics(forWidth: bounds.width)
+        let layoutWidth = effectiveLayoutWidth
+        let metrics = horizontalMetrics(forWidth: layoutWidth)
         let rtl = userInterfaceLayoutDirection == .rightToLeft
         func position(_ view: NSView, at x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat) {
             view.frame = NSRect(x: rtl ? bounds.width - x - width : x, y: y, width: width, height: height)
@@ -149,7 +200,7 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
 
         let presentation = resolveAddressPresentation(availableForURL: metrics.availableForURL)
         let urlButtonWidth = min(metrics.availableForURL, min(Self.maxURLButtonWidth, presentation.preferredWidth))
-        let openX = bounds.width - urlButtonWidth
+        let openX = layoutWidth - urlButtonWidth
         let copyX = max(metrics.trailingFloor, openX - Self.pairGap - Self.copyWidth)
         position(copy, at: copyX, y: controlY, width: Self.copyWidth, height: controlHeight)
         position(openInBrowser, at: openX, y: controlY, width: urlButtonWidth, height: controlHeight)
@@ -165,9 +216,7 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
 
     func update(_ state: FolderNavigationState, interactive: Bool = true) {
         if currentURL?.absoluteString != state.url?.absoluteString {
-            // Keep any in-flight navigation arrow pulse alive across the URL change it
-            // triggered; only page switches (`resetTransientUI()`) cancel active pulses.
-            resetTransientUI(clearHints: false, cancelPulses: false)
+            resetTransientUI(clearHints: false)
             currentURL = state.url
             needsLayout = true
         }
@@ -180,20 +229,12 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
         refreshDisabledToolTips()
     }
 
-    func resetTransientUI(clearHints: Bool = true, cancelPulses: Bool = true) {
+    func resetTransientUI(clearHints: Bool = true) {
         copyFeedback?.cancel()
         copyFeedback = nil
         copy.image = linkIcon
         copy.toolTip = Self.copyToolTip
-        if cancelPulses {
-            back.cancelPulse()
-            forward.cancelPulse()
-        }
         if clearHints { showHints(false) }
-    }
-
-    func pulse(_ direction: HistoryDirection) {
-        arrow(direction).pulse()
     }
 
     func showHints(_ visible: Bool) {
@@ -298,7 +339,7 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
     }
 
     private func availableURLWidthForCurrentBounds() -> CGFloat {
-        horizontalMetrics(forWidth: bounds.width).availableForURL
+        horizontalMetrics(forWidth: effectiveLayoutWidth).availableForURL
     }
 
     private func resolveAddressPresentation(availableForURL: CGFloat) -> AddressPresentation {
@@ -367,31 +408,6 @@ final class NavigationArrow: ChromeButton {
     var openHistory: (() -> Void)?
     var isHostWindowKey: (() -> Bool)?
     var nextTrackingEvent: ((Date) -> NSEvent?)?
-    private var pulseTask: Task<Void, Never>?
-    private(set) var isPulsing = false
-
-    func pulse() {
-        pulseTask?.cancel()
-        isPulsing = true
-        highlight(true)
-        syncChromeState(animated: true)
-        pulseTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(140))
-            guard !Task.isCancelled, let self else { return }
-            self.isPulsing = false
-            self.highlight(false)
-            self.syncChromeState(animated: true)
-            self.pulseTask = nil
-        }
-    }
-
-    func cancelPulse() {
-        pulseTask?.cancel()
-        pulseTask = nil
-        isPulsing = false
-        highlight(false)
-        syncChromeState(animated: true)
-    }
 
     static func toolTipText(for direction: HistoryDirection, enabled: Bool) -> String {
         let isBack = direction == .back
@@ -410,14 +426,6 @@ final class NavigationArrow: ChromeButton {
         // Yield hit testing while disabled so `NavigationTitleBar`'s native `NSViewToolTipOwner`
         // rect shows the shortcut tooltip even when history cannot step in this direction.
         isEnabled ? super.hitTest(point) : nil
-    }
-
-    override func updateChromeAppearance(state: NativeChromeStyle.ControlState) {
-        if isPulsing {
-            contentTintColor = .controlAccentColor
-        } else {
-            super.updateChromeAppearance(state: state)
-        }
     }
 
     private func updateToolTip() {
@@ -476,12 +484,9 @@ final class NavigationArrow: ChromeButton {
             openHistory?()
             return
         }
-        cancelPulse()
         highlight(true)
         defer {
-            if !isPulsing {
-                highlight(false)
-            }
+            if isHighlighted { highlight(false) }
         }
         let deadline = Date(timeIntervalSinceNow: 0.42)
         while isEnabled, isHostWindowKey?() ?? (window?.isKeyWindow == true) {
@@ -492,8 +497,8 @@ final class NavigationArrow: ChromeButton {
                     matching: [.leftMouseDragged, .leftMouseUp], until: deadline, inMode: .eventTracking, dequeue: true)
             }
             guard let next else {
-                clearHover()
                 highlight(false)
+                clearHover()
                 openHistory?()
                 return
             }

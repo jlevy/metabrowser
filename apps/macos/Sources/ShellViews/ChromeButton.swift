@@ -329,6 +329,7 @@ open class ChromeButton: NSButton {
     override open var isEnabled: Bool {
         didSet {
             if !isEnabled {
+                if isHighlighted { super.highlight(false) }
                 isHovered = false
                 isMenuOpen = false
             } else if !oldValue {
@@ -366,6 +367,7 @@ open class ChromeButton: NSButton {
         super.init(frame: frameRect)
         isBordered = false
         setButtonType(.momentaryChange)
+        (cell as? NSButtonCell)?.highlightsBy = []
         refusesFirstResponder = true
         focusRingType = .none
         wantsLayer = true
@@ -542,6 +544,7 @@ open class ChromePushButton: NSButton {
     override open var isEnabled: Bool {
         didSet {
             if !isEnabled {
+                if isHighlighted { super.highlight(false) }
                 isHovered = false
             } else if !oldValue {
                 refreshHoverFromPointer()

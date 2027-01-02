@@ -165,6 +165,22 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSMen
         navigationBar.refit()
     }
 
+    func windowDidEndLiveResize(_ notification: Notification) {
+        navigationBar.refit()
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        navigationBar.refit()
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        navigationBar.refit()
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        navigationBar.refit()
+    }
+
     func windowWillClose(_ notification: Notification) {
         // A task waiting on this window may keep it alive past its closing.
         if let window { Self.lastPlaced.close(window) }
@@ -263,10 +279,6 @@ extension BrowserWindowController {
     @objc private func advance(_ sender: NavigationArrow) {
         clearNavigationHints()
         page.moveInHistory(sender.direction)
-    }
-
-    func pulseNavigationArrow(_ direction: HistoryDirection) {
-        navigationBar.pulse(direction)
     }
 
     @objc private func copyAddress(_ sender: NSButton) { copyCurrentURL() }
