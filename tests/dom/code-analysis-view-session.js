@@ -553,14 +553,47 @@ async function main() {
   dispatch(one(h.container, "ca-filter-clear"), "click");
   assert.equal(all(h.container, "ca-active-filter").length, 0);
 
-  // Open Cycle Inspector from the header cycle badge.
-  dispatch(one(h.container, "ca-cycle-badge"), "click");
+  // Dedicated Code Cycles section starts collapsed with a summary, expands from header badge,
+  // supports focus filtering, and collapses via its section disclosure trigger.
   assert.equal(one(h.container, "ca-cycle-host").hidden, false);
+  assert.equal(all(h.container, "ca-cycle-inspector").length, 0);
+  dispatch(one(h.container, "ca-cycle-badge"), "click");
+  assert.equal(all(h.container, "ca-cycle-inspector").length, 1);
   const cycleLink = all(one(h.container, "ca-cycle-inspector"), "ca-inline-file-link")[0];
   dispatch(cycleLink, "click");
   assert.equal(h.openedPaths.at(-1), "src/a.py");
-  dispatch(one(one(h.container, "ca-cycle-inspector"), "chip-clear"), "click");
-  assert.equal(one(h.container, "ca-cycle-host").hidden, true);
+  // Focus-filter a file inside the cycle table without navigating away.
+  const focusBtn = all(one(h.container, "ca-cycle-inspector"), "ca-cycle-focus-btn")[0];
+  dispatch(focusBtn, "click");
+  assert.equal(all(h.container, "ca-cycle-focus-bar").length, 1);
+  dispatch(one(one(h.container, "ca-cycle-focus-bar"), "chip-clear"), "click");
+  assert.equal(all(h.container, "ca-cycle-focus-bar").length, 0);
+  // Collapse via the dedicated Code Cycles disclosure heading.
+  dispatch(one(h.container, "ca-cycles-trigger"), "click");
+  assert.equal(all(h.container, "ca-cycle-inspector").length, 0);
+  assert.equal(one(h.container, "ca-cycle-host").hidden, false);
+
+  // Smooth same-scope refresh keeps rendered content mounted (no blanking) and ignores
+  // inventory chatter while an initial or active fetch is already in flight.
+  const inFlightRefresh = Promise.withResolvers();
+  h.respond(() => inFlightRefresh.promise);
+  const smoothRefresh = h.handle.refresh({ path: "" });
+  assert.ok(
+    one(h.container, "ca-summary").textContent.includes("134"),
+    "same-scope refresh keeps rendered summary mounted in place",
+  );
+  const reqCountDuringRefresh = h.requests.length;
+  h.inventory(["src/a.py"]);
+  h.inventory(["src/b.py"]);
+  assert.equal(
+    h.requests.length,
+    reqCountDuringRefresh,
+    "inventory chatter during an active fetch does not abort or stampede",
+  );
+  inFlightRefresh.resolve(recording.report_exclude);
+  h.respond((params) => recording[`report_${params.ignored}`]);
+  await smoothRefresh;
+  await flush();
 
   // Switch hotspot tabs (tangle -> deps -> largest).
   const hotspotBtns = [...walk(one(h.container, "ca-hotspots"))].filter(

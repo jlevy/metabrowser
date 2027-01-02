@@ -356,15 +356,74 @@
   visibility: hidden;
 }
 
-/* Code Cycle Inspector */
+/* Code Cycles dedicated collapsible section */
+.ca-root .ca-cycles-section {
+  scroll-margin-top: 16px;
+}
+
+.ca-root .ca-cycles-summary {
+  margin-top: 6px;
+}
+
 .ca-root .ca-cycle-inspector {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  margin-top: 10px;
   padding: 14px 16px;
   border: 1px solid var(--viz-border);
   border-radius: 0;
   background: var(--viz-surface-raised);
+}
+
+.ca-root .ca-cycle-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ca-root .ca-cycle-chooser {
+  position: relative;
+  max-width: 100%;
+}
+
+.ca-root .ca-cycle-chooser .chip-menu-panel {
+  max-width: min(36rem, 90vw);
+  max-height: 20rem;
+  overflow-y: auto;
+}
+
+.ca-root .ca-cycle-meta {
+  color: var(--muted);
+}
+
+.ca-root .ca-cycle-member-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.ca-root .ca-section-arrived {
+  animation: ca-section-arrive 0.9s ease-out;
+}
+
+@keyframes ca-section-arrive {
+  0% {
+    outline: 2px solid var(--link);
+    outline-offset: 4px;
+  }
+  100% {
+    outline: 2px solid transparent;
+    outline-offset: 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ca-root .ca-section-arrived {
+    animation: none;
+  }
 }
 
 /* Shared visualization toolbars, zoom controls, and tooltips */

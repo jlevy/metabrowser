@@ -172,7 +172,7 @@ const kdeCache = new WeakMap();
  */
 
 /**
- * @typedef {"circle" | "square" | "diamond" | "page" | "triangle"} ContourGlyphShape
+ * @typedef {"circle" | "square" | "diamond" | "hexagon" | "page" | "triangle"} ContourGlyphShape
  */
 
 /**
@@ -592,10 +592,13 @@ export function glyphShapeForFile(f) {
   if (f.role === "test") {
     return "square";
   }
+  if (f.is_monolith) {
+    return "hexagon";
+  }
   if (f.role === "doc") {
     return "page";
   }
-  if (f.role === "config-ci" || f.role === "fixture") {
+  if (f.role === "config-ci") {
     return "triangle";
   }
   return "circle";
@@ -675,6 +678,27 @@ export function drawContourGlyph(ctx, x, y, r, shape, col, theme, opts = {}) {
     }
     ctx.strokeStyle = ghost ? col : highlight ? theme.text : theme.surface;
     ctx.lineWidth = ghost ? 1.0 : highlight ? 1.4 : 0.85;
+    ctx.stroke();
+  } else if (shape === "hexagon") {
+    const hr = r * 1.12;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i += 1) {
+      const ang = (Math.PI / 3) * i - Math.PI / 6;
+      const hx = x + Math.cos(ang) * hr;
+      const hy = y + Math.sin(ang) * hr;
+      if (i === 0) {
+        ctx.moveTo(hx, hy);
+      } else {
+        ctx.lineTo(hx, hy);
+      }
+    }
+    ctx.closePath();
+    if (!ghost) {
+      ctx.fillStyle = hexWithAlpha(col, highlight ? 0.96 : 0.84);
+      ctx.fill();
+    }
+    ctx.strokeStyle = ghost ? col : highlight ? theme.text : theme.text;
+    ctx.lineWidth = ghost ? 1.0 : highlight ? 1.8 : 1.15;
     ctx.stroke();
   } else if (shape === "square") {
     const s = r * 1.62;
@@ -850,7 +874,7 @@ export function computeContoursLayout(graph, history, state, dims) {
   const requestedY = state.yAxis ?? "mass";
   const yAxis =
     requestedY === "churn" && gitAvailable ? "churn" : requestedY === "depth" ? "depth" : "mass";
-  const roleScope = state.roleScope === "all" ? "all" : "authored";
+  const roleScope = state.roleScope === "authored" ? "authored" : "all";
   const colorAxis = state.colorAxis ?? "filetype";
   const showReviewLens = state.showReviewLens !== false;
   const activeLanguage = state.activeLanguage || null;
@@ -1038,9 +1062,11 @@ export function computeContoursLayout(graph, history, state, dims) {
     const jy = (hash01(seed ^ 0x29) - 0.5) * depthJyAmp;
     const x = clamp(toX(xv) + jx, padL + 5, padL + plotW - 5);
     const y = clamp(toY(yv) + jy, padT + topGutter + 4, padT + plotH - botGutter - 4);
+    const shape = glyphShapeForFile(f);
     const baseR = clamp(3.0 + Math.sqrt(Math.max(0, f.symbol_count)) * 0.42, 3.2, 8.5);
     const isAnnTarget = showReviewLens && annTargetPaths.has(f.path);
-    const r = veryDenseTerrain && !isAnnTarget ? baseR * 0.85 : baseR;
+    const scaledR = veryDenseTerrain && !isAnnTarget ? baseR * 0.85 : baseR;
+    const r = shape === "circle" ? scaledR : Math.max(3.6, scaledR);
     /** @type {ContourPoint} */
     const pt = {
       f,
@@ -1049,7 +1075,7 @@ export function computeContoursLayout(graph, history, state, dims) {
       xv,
       yv,
       r,
-      shape: glyphShapeForFile(f),
+      shape,
       primaryAnn: null,
       primaryAnnIndex: null,
     };
@@ -2049,8 +2075,13 @@ export function paintContoursBase(ctx, layout, theme) {
     } else {
       const langDim = Boolean(activeLang && pt.f.family !== activeLang);
       const baseAlpha = layout.denseTerrain && !isAnn ? 0.72 : 1;
+      const inCycle = pt.f.scc_id !== null && !langDim;
       drawContourGlyph(ctx, pt.x, pt.y, pt.r, pt.shape, col, theme, {
         alpha: langDim ? 0.18 : baseAlpha,
+        ring: inCycle,
+        ringColor: inCycle
+          ? hexWithAlpha(theme.statusError, theme.isDark ? 0.62 : 0.52)
+          : undefined,
       });
     }
   }
@@ -2143,6 +2174,7 @@ export function paintContoursBase(ctx, layout, theme) {
  *   annotation?: ContourAnnotation | null,
  *   hoveredAnnotationId?: string | null,
  *   noteY?: number | null,
+ *   activeCyclePaths?: ReadonlyArray<string> | null,
  * } | null} hover
  * @param {VizThemePalette} theme
  */
@@ -2155,6 +2187,79 @@ export function paintContoursOverlay(ctx, layout, hover, theme) {
   const ptrAnnId = hover.type === "annotation" && hover.annotation ? hover.annotation.id : null;
   const extAnnId = hover.hoveredAnnotationId || null;
   const activeAnnId = ptrAnnId || (!hoverPt ? extAnnId : null);
+
+  if (
+    !activeAnnId &&
+    !hoverPt &&
+    Array.isArray(hover.activeCyclePaths) &&
+    hover.activeCyclePaths.length
+  ) {
+    const memberSet = new Set(hover.activeCyclePaths);
+    /** @type {ContourPoint[]} */
+    const memberPts = [];
+    for (const p of memberSet) {
+      const pt = layout.ptByPath.get(p);
+      if (pt) {
+        memberPts.push(pt);
+      }
+    }
+    if (!memberPts.length) {
+      return;
+    }
+    const cycCol = theme.statusError;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padL + 1, padT + 1, Math.max(0, plotW - 2), Math.max(0, plotH - 2));
+    ctx.clip();
+    drawCrispRect(ctx, padL, padT, plotW, plotH, {
+      fillStyle: theme.surface,
+      alpha: theme.isDark ? 0.72 : 0.74,
+      lineWidth: 0,
+    });
+    let drawnArcs = 0;
+    for (const e of layout.edges) {
+      if (!memberSet.has(e.source) || !memberSet.has(e.target) || e.source === e.target) {
+        continue;
+      }
+      const sp = layout.ptByPath.get(e.source);
+      const tp = layout.ptByPath.get(e.target);
+      if (!sp || !tp) {
+        continue;
+      }
+      drawGracefulArc(ctx, sp.x, sp.y, tp.x, tp.y, {
+        curvature: 0.14,
+        maxOffset: 38,
+        color: cycCol,
+        alpha: 0.65,
+        lineWidth: 1.4,
+        dash: [4, 3],
+        arrow: drawnArcs < 32 ? { size: 5, fill: true } : undefined,
+      });
+      drawnArcs += 1;
+      if (drawnArcs >= 80) {
+        break;
+      }
+    }
+    for (const pt of memberPts) {
+      const col = resolveContourFileColor(pt.f, layout.colorAxis, theme, layout.idx);
+      drawContourGlyph(
+        ctx,
+        pt.x,
+        pt.y,
+        pt.r + 1.1,
+        pt.shape,
+        hoverColor(col, theme.isDark),
+        theme,
+        {
+          highlight: true,
+          ring: true,
+          ringColor: cycCol,
+        },
+      );
+    }
+    ctx.restore();
+    return;
+  }
 
   if (activeAnnId) {
     const item = layout.annItems.find((a) => a.annotation.id === activeAnnId);

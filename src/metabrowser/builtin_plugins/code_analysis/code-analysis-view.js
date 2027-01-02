@@ -31,11 +31,32 @@ import { escHtml } from "./viz-canvas.js";
 
 /** @type {Promise<void> | null} */
 let stylesLoading = null;
-/** Coalesce inventory notifications before starting another refresh. */
-const INVENTORY_REFRESH_DEBOUNCE_MS = 400;
+/** Coalesce filesystem notifications calmly so heavy CLI scans never stampede. */
+const INVENTORY_REFRESH_DEBOUNCE_MS = 2000;
 /** Percentage widths encode the measured share, independent of the current theme. */
 const PERCENT_SCALE = 100;
 let diagnosticsIdSeq = 0;
+
+/**
+ * Mirror static/inventory-scope.js path intersection so inventory events outside the
+ * currently browsed folder never trigger unnecessary Code Analysis reloads.
+ * @param {unknown} changedPaths
+ * @param {string} scopePath
+ */
+function pathsIntersectScope(changedPaths, scopePath) {
+  if (!Array.isArray(changedPaths)) {
+    return true;
+  }
+  return changedPaths.some(
+    (changed) =>
+      typeof changed === "string" &&
+      (changed === scopePath ||
+        changed === "" ||
+        scopePath === "" ||
+        changed.startsWith(`${scopePath}/`) ||
+        scopePath.startsWith(`${changed}/`)),
+  );
+}
 
 /**
  * Load the stylesheet only when Code is opened; content remains usable on failure.
@@ -164,6 +185,12 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   let graphError = null;
   let graphPending = false;
   let historyPending = false;
+  let reportPending = false;
+  let hasCompletedInitialLoad = false;
+  let pendingInventoryRefresh = false;
+  let cycleMenuOpen = false;
+  /** @type {ReadonlyArray<string> | null} */
+  let activeCyclePaths = null;
   let disposed = false;
   let suspended = false;
   let dirtyWhileSuspended = false;
@@ -225,7 +252,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     });
     scopeLeft.append(checkSlot);
   } else {
-    controls.hidden = true;
+    scopeLeft.hidden = true;
   }
 
   const unbindControls = mb.filterControls?.bind(controls, {
@@ -238,7 +265,9 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         cycleInspectorOpen: false,
         cycleFocusPath: null,
       });
-      void fetchData({ fresh: false });
+      cycleMenuOpen = false;
+      activeCyclePaths = null;
+      void fetchData({ fresh: false, resetScope: true });
     },
   });
 
@@ -270,6 +299,44 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     void mb.navigation.open(target);
   }
 
+  /**
+   * Smoothly scroll the dedicated Code Cycles section into view, respecting reduced motion,
+   * and optionally hand focus to its heading disclosure trigger.
+   * @param {"start" | "nearest"} block
+   * @param {boolean} [moveFocus]
+   */
+  function scrollCyclesIntoView(block, moveFocus = false) {
+    const sectionEl =
+      typeof cycleHost.querySelector === "function"
+        ? cycleHost.querySelector(".ca-cycles-section")
+        : null;
+    if (!sectionEl) {
+      return;
+    }
+    const reduced =
+      typeof doc.defaultView?.matchMedia === "function" &&
+      doc.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (typeof sectionEl.scrollIntoView === "function") {
+      try {
+        sectionEl.scrollIntoView({ block, behavior: reduced ? "auto" : "smooth" });
+      } catch {
+        // Ignore environments without smooth scrollIntoView.
+      }
+    }
+    sectionEl.classList.remove("ca-section-arrived");
+    sectionEl.classList.add("ca-section-arrived");
+    if (moveFocus) {
+      const trigger = sectionEl.querySelector(".ca-cycles-trigger");
+      if (trigger && typeof (/** @type {HTMLElement} */ (trigger).focus) === "function") {
+        try {
+          /** @type {HTMLElement} */ (trigger).focus({ preventScroll: true });
+        } catch {
+          // Ignore non-focusable stubs.
+        }
+      }
+    }
+  }
+
   /** @param {string | null} focusPath */
   function openCycleInspector(focusPath = null) {
     state = withControl(state, {
@@ -277,7 +344,11 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       cycleFocusPath: focusPath,
       cycleShowAllEdges: false,
     });
+    cycleMenuOpen = false;
+    renderScopeMeta();
     renderCyclePanel();
+    syncVizPanels();
+    scrollCyclesIntoView("nearest", false);
   }
 
   /** @param {string} rawLanguage */
@@ -403,6 +474,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       graphError,
       activeLanguage: state.activeLanguage,
       playheadCutoffTs,
+      activeCyclePaths,
     };
   }
 
@@ -448,15 +520,19 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
           type: "button",
           class: "chip ca-cycle-badge ca-cycle-badge-warn",
           "aria-expanded": String(state.cycleInspectorOpen),
+          "data-tip-text": "Jump to Code Cycles section",
           text: `${mb.formatInteger(cycles)} code ${cycles === 1 ? "cycle" : "cycles"} (${mb.formatInteger(cycleFiles)} files)`,
         });
         btn.addEventListener("click", () => {
           state = withControl(state, {
-            cycleInspectorOpen: !state.cycleInspectorOpen,
+            cycleInspectorOpen: true,
             cycleFocusPath: null,
           });
+          cycleMenuOpen = false;
           renderScopeMeta();
           renderCyclePanel();
+          syncVizPanels();
+          scrollCyclesIntoView("start", true);
         });
         scopeRight.append(btn);
       } else {
@@ -671,13 +747,15 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   function renderCyclePanel() {
     unbindCycleInspector?.();
     unbindCycleInspector = null;
-    if (!state.cycleInspectorOpen || !graph) {
+    if (!report || !graph) {
+      activeCyclePaths = null;
       cycleHost.textContent = "";
       cycleHost.hidden = true;
       return;
     }
     const rawFiles = Array.isArray(graph.files) ? graph.files : [];
     const rawEdges = Array.isArray(graph.edges) ? graph.edges : [];
+    const backendCycles = Array.isArray(graph.cycles) ? graph.cycles : null;
     /** @type {Map<string, string>} */
     const servedPathByRel = new Map();
     for (const item of rawFiles) {
@@ -688,20 +766,52 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         );
       }
     }
-    const sccs = extractCodeCycleSccs(rawFiles, rawEdges);
+    const sccs = extractCodeCycleSccs(rawFiles, rawEdges, backendCycles);
+    if (!sccs.length) {
+      activeCyclePaths = null;
+      cycleHost.textContent = "";
+      cycleHost.hidden = true;
+      return;
+    }
+    const resolvedIdx = state.cycleFocusPath
+      ? Math.max(
+          0,
+          sccs.findIndex((s) => s.members.includes(state.cycleFocusPath ?? "")),
+        )
+      : Math.max(0, Math.min(sccs.length - 1, state.cycleSccIndex));
+    activeCyclePaths = state.cycleInspectorOpen ? (sccs[resolvedIdx]?.members ?? null) : null;
+
     unbindCycleInspector = renderCycleInspector(doc, cycleHost, mb, {
       sccs,
       servedPathByRel,
+      open: state.cycleInspectorOpen,
+      menuOpen: cycleMenuOpen,
       sccIndex: state.cycleSccIndex,
       focusPath: state.cycleFocusPath,
       showAllEdges: state.cycleShowAllEdges,
+      onToggleOpen(open) {
+        state = withControl(state, {
+          cycleInspectorOpen: open,
+          cycleFocusPath: open ? state.cycleFocusPath : null,
+        });
+        cycleMenuOpen = false;
+        renderScopeMeta();
+        renderCyclePanel();
+        syncVizPanels();
+      },
+      onMenuToggle(open) {
+        cycleMenuOpen = open;
+        renderCyclePanel();
+      },
       onSelectScc(index) {
         state = withControl(state, {
           cycleSccIndex: index,
           cycleFocusPath: null,
           cycleShowAllEdges: false,
         });
+        cycleMenuOpen = false;
         renderCyclePanel();
+        syncVizPanels();
       },
       onFocusFile(path) {
         state = withControl(state, { cycleFocusPath: path, cycleShowAllEdges: false });
@@ -716,8 +826,10 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       },
       onClose() {
         state = withControl(state, { cycleInspectorOpen: false, cycleFocusPath: null });
+        cycleMenuOpen = false;
         renderScopeMeta();
         renderCyclePanel();
+        syncVizPanels();
       },
     });
   }
@@ -982,7 +1094,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     root.setAttribute("aria-busy", String(!report && !loadError));
     if (loadError) {
       const retry = el(doc, "button", { class: "btn ca-retry-btn", type: "button", text: "Retry" });
-      retry.addEventListener("click", () => void fetchData({ fresh: true }));
+      retry.addEventListener("click", () => void fetchData({ fresh: true, resetScope: true }));
       const copy = el(doc, "div", { class: "ca-notice-copy" }, el(doc, "p", { text: loadError }));
       statusRegion.append(
         el(
@@ -1009,6 +1121,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     // only if the user has not moved elsewhere during the request.
     const hadFocus =
       content.contains(doc.activeElement) ||
+      cycleHost.contains(doc.activeElement) ||
       diagnosticsHost.contains(doc.activeElement) ||
       hotspotsHost.contains(doc.activeElement) ||
       statusRegion.contains(doc.activeElement);
@@ -1023,9 +1136,12 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     history = null;
     loadError = null;
     graphError = null;
+    reportPending = false;
     graphPending = false;
     historyPending = false;
     playheadCutoffTs = null;
+    cycleMenuOpen = false;
+    activeCyclePaths = null;
     renderScopeMeta();
     renderReport();
     renderCyclePanel();
@@ -1038,19 +1154,44 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     }
   }
 
-  /** @param {{ fresh: boolean }} requestOptions */
-  async function fetchSecondaryData(requestOptions) {
+  function maybeDrainPendingInventoryRefresh() {
+    if (disposed || suspended || !pendingInventoryRefresh) {
+      return;
+    }
+    if (reportPending || graphPending || historyPending) {
+      return;
+    }
+    pendingInventoryRefresh = false;
+    if (debounceTimer !== null) {
+      clearTimeout(debounceTimer);
+    }
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null;
+      if (!disposed && !suspended) {
+        void fetchData({ fresh: true, resetScope: false });
+      }
+    }, INVENTORY_REFRESH_DEBOUNCE_MS);
+  }
+
+  /**
+   * @param {{ fresh: boolean }} requestOptions
+   * @param {AbortController} [sharedController]
+   * @param {number} [sharedSeq]
+   */
+  async function fetchSecondaryData(requestOptions, sharedController, sharedSeq) {
     if (disposed || suspended) {
       return;
     }
-    const seq = requestSeq;
+    const seq = sharedSeq ?? requestSeq;
     const gSeq = ++graphRequestSeq;
-    const controller = activeAbort ?? new AbortController();
+    const controller = sharedController ?? activeAbort ?? new AbortController();
     graphPending = true;
     historyPending = true;
     graphError = null;
-    renderHotspots();
-    syncVizPanels();
+    if (report) {
+      renderHotspots();
+      syncVizPanels();
+    }
 
     const graphPromise = mb
       .fetchPluginData(
@@ -1071,11 +1212,13 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         graph = /** @type {Record<string, unknown>} */ (result);
         graphPending = false;
         graphError = null;
-        renderScopeMeta();
-        renderCyclePanel();
-        renderHotspots();
-        renderDiagnostics();
-        syncVizPanels();
+        if (report) {
+          renderScopeMeta();
+          renderCyclePanel();
+          renderHotspots();
+          renderDiagnostics();
+          syncVizPanels();
+        }
       })
       .catch((error) => {
         if (
@@ -1086,12 +1229,15 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         ) {
           return;
         }
-        graph = null;
         graphPending = false;
-        graphError = errorMessage(error);
-        renderScopeMeta();
-        renderHotspots();
-        syncVizPanels();
+        if (!graph) {
+          graphError = errorMessage(error);
+        }
+        if (report) {
+          renderScopeMeta();
+          renderHotspots();
+          syncVizPanels();
+        }
       });
 
     const historyPromise = mb
@@ -1107,28 +1253,47 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         }
         history = /** @type {Record<string, unknown>} */ (result);
         historyPending = false;
-        renderDiagnostics();
-        syncVizPanels();
+        if (report) {
+          renderDiagnostics();
+          syncVizPanels();
+        }
       })
       .catch(() => {
         if (disposed || seq !== requestSeq || controller.signal.aborted) {
           return;
         }
-        history = null;
         historyPending = false;
-        renderDiagnostics();
-        syncVizPanels();
+        if (report) {
+          renderDiagnostics();
+          syncVizPanels();
+        }
       });
 
     await Promise.allSettled([graphPromise, historyPromise]);
+    if (!disposed && seq === requestSeq) {
+      hasCompletedInitialLoad = true;
+      maybeDrainPendingInventoryRefresh();
+    }
   }
 
-  /** @param {{ fresh: boolean }} requestOptions */
+  /** @param {{ fresh: boolean, resetScope?: boolean }} requestOptions */
   async function fetchData(requestOptions) {
     if (disposed) {
       return;
     }
-    retireAll();
+    const resetScope = requestOptions.resetScope ?? !report;
+    if (resetScope) {
+      retireAll();
+    } else {
+      // Smooth same-scope refresh: keep existing rendered content & canvases mounted in place
+      // (docs/design-system.md, "Refreshing Content") instead of blanking the page.
+      activeAbort?.abort();
+      activeAbort = null;
+      activeLangGraphAbort?.abort();
+      activeLangGraphAbort = null;
+      requestSeq += 1;
+      loadError = null;
+    }
     if (suspended) {
       dirtyWhileSuspended = true;
       return;
@@ -1136,6 +1301,11 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     const controller = new AbortController();
     activeAbort = controller;
     const seq = requestSeq;
+    reportPending = true;
+
+    // Launch /graph and /history in parallel with /report on the same tick so cold load does
+    // not pay sequential latency; /report still paints first as soon as it resolves.
+    void fetchSecondaryData(requestOptions, controller, seq);
 
     try {
       const result = await mb.fetchPluginData(
@@ -1147,56 +1317,73 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       if (disposed || seq !== requestSeq || controller.signal.aborted) {
         return;
       }
+      reportPending = false;
       report = /** @type {Record<string, unknown>} */ (result);
       renderScopeMeta();
       renderReport();
+      renderCyclePanel();
+      renderHotspots();
       renderDiagnostics();
+      syncVizPanels();
       renderStatus();
-      // Start structural graph + Git history in parallel AFTER first paint so /report is never blocked.
-      void fetchSecondaryData(requestOptions);
+      maybeDrainPendingInventoryRefresh();
     } catch (error) {
       if (disposed || seq !== requestSeq || controller.signal.aborted) {
         return;
       }
-      report = null;
-      renderScopeMeta();
-      renderReport();
-      renderHotspots();
-      renderDiagnostics();
-      syncVizPanels();
-      loadError = errorMessage(error);
-      const errorCopy = renderStatus();
-      try {
-        const status = /** @type {{ remedy?: { text?: unknown, command?: unknown } }} */ (
-          await mb.fetchPluginData(
-            "code-analysis",
-            "status",
-            { fresh: "1" },
-            { signal: controller.signal },
-          )
-        );
-        if (!disposed && seq === requestSeq && !controller.signal.aborted) {
-          const remedy = status?.remedy;
-          if (typeof remedy?.text === "string") {
-            const text =
-              typeof remedy.command === "string"
-                ? `${remedy.text} Run: ${remedy.command}`
-                : remedy.text;
-            errorCopy?.append(el(doc, "p", { class: "ca-remedy", text }));
+      reportPending = false;
+      // Preserve existing content on passive refresh failure; only blank when nothing is rendered.
+      if (!report) {
+        renderScopeMeta();
+        renderReport();
+        renderCyclePanel();
+        renderHotspots();
+        renderDiagnostics();
+        syncVizPanels();
+        loadError = errorMessage(error);
+        const errorCopy = renderStatus();
+        try {
+          const status = /** @type {{ remedy?: { text?: unknown, command?: unknown } }} */ (
+            await mb.fetchPluginData(
+              "code-analysis",
+              "status",
+              { fresh: "1" },
+              { signal: controller.signal },
+            )
+          );
+          if (!disposed && seq === requestSeq && !controller.signal.aborted) {
+            const remedy = status?.remedy;
+            if (typeof remedy?.text === "string") {
+              const text =
+                typeof remedy.command === "string"
+                  ? `${remedy.text} Run: ${remedy.command}`
+                  : remedy.text;
+              errorCopy?.append(el(doc, "p", { class: "ca-remedy", text }));
+            }
           }
+        } catch {
+          // The original report error remains useful if the status probe also fails.
         }
-      } catch {
-        // The original report error remains useful if the status probe also fails.
       }
+      maybeDrainPendingInventoryRefresh();
     }
   }
 
-  const unsubscribeInventory = mb.onInventoryChange?.(() => {
-    if (disposed) {
+  const unsubscribeInventory = mb.onInventoryChange?.((changedPaths) => {
+    if (disposed || !pathsIntersectScope(changedPaths, currentPath)) {
       return;
     }
     if (suspended) {
       dirtyWhileSuspended = true;
+      return;
+    }
+    const busy = reportPending || graphPending || historyPending;
+    if (busy) {
+      // During initial load, fdu/git are already scanning the live filesystem directly;
+      // ignore initial directory-crawl progress chatter instead of aborting and storming.
+      if (hasCompletedInitialLoad) {
+        pendingInventoryRefresh = true;
+      }
       return;
     }
     if (debounceTimer !== null) {
@@ -1204,11 +1391,18 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     }
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
-      void fetchData({ fresh: true });
+      if (disposed || suspended) {
+        return;
+      }
+      if (reportPending || graphPending || historyPending) {
+        pendingInventoryRefresh = true;
+        return;
+      }
+      void fetchData({ fresh: true, resetScope: false });
     }, INVENTORY_REFRESH_DEBOUNCE_MS);
   });
 
-  const initialLoad = fetchData({ fresh: false });
+  const initialLoad = fetchData({ fresh: false, resetScope: true });
 
   return Object.freeze({
     ready: initialLoad,
@@ -1235,7 +1429,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       contoursPanel?.resume?.();
       if (dirtyWhileSuspended) {
         dirtyWhileSuspended = false;
-        void fetchData({ fresh: true });
+        void fetchData({ fresh: true, resetScope: false });
       }
     },
     dispose() {
@@ -1264,13 +1458,19 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       if (disposed) {
         return false;
       }
-      currentPath = normalizeFolderPath(next.path);
-      state = withControl(state, {
-        activeLanguage: null,
-        cycleInspectorOpen: false,
-        cycleFocusPath: null,
-      });
-      await fetchData({ fresh: true });
+      const nextPath = normalizeFolderPath(next.path);
+      const pathChanged = nextPath !== currentPath;
+      currentPath = nextPath;
+      if (pathChanged) {
+        state = withControl(state, {
+          activeLanguage: null,
+          cycleInspectorOpen: false,
+          cycleFocusPath: null,
+        });
+        cycleMenuOpen = false;
+        activeCyclePaths = null;
+      }
+      await fetchData({ fresh: true, resetScope: pathChanged });
       return !disposed;
     },
   });

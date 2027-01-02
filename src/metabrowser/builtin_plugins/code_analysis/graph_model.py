@@ -319,17 +319,31 @@ def classify_module_group(rel_path: str) -> str:
     return first
 
 
-def is_wrapper_file(rel_path: str, physical_lines: int | None) -> bool:
-    """Identify thin declaration/shim/barrel wrapper modules."""
+def is_wrapper_file(
+    rel_path: str,
+    physical_lines: int | None,
+    *,
+    role: FileRole = "authored-source",
+    size_bytes: int = 0,
+) -> bool:
+    """Identify thin authored declaration/shim/barrel wrapper modules.
+
+    Never classifies generated/vendored bundles (such as single-line minified ``.mjs``
+    chunks) or large declaration suites as thin wrappers.
+    """
+    if role != "authored-source":
+        return False
     base = posixpath.basename(rel_path).lower()
-    if _WRAPPER_RE.search(base):
-        return True
     lines = physical_lines or 0
+    if _WRAPPER_RE.search(base):
+        return lines <= 200
     if base == "__init__.py" and lines <= 5:
         return True
-    if base.startswith("index.") and lines <= 35:
+    if base.startswith("index.") and lines <= 35 and (size_bytes == 0 or size_bytes <= 4096):
         return True
-    return base.endswith((".mjs", ".cjs")) and lines <= 50
+    return (
+        base.endswith((".mjs", ".cjs")) and lines <= 50 and (size_bytes == 0 or size_bytes <= 4096)
+    )
 
 
 def parse_graph_languages(raw: str | None) -> tuple[GraphLanguage, ...] | None:
@@ -624,26 +638,15 @@ class GraphAccumulator:
         )
         total_files = len(ranked_paths)
         files_truncated = total_files > max_files
-        kept_paths = ranked_paths[:max_files]
-        kept_set = set(kept_paths)
 
-        # Build full-population metadata (for pre-truncation aggregates) and bounded file records.
-        subdir_stats: dict[str, dict[str, int]] = defaultdict(
-            lambda: {
-                "file_count": 0,
-                "total_sloc": 0,
-                "total_symbols": 0,
-                "internal_edges": 0,
-                "cycle_files": 0,
-            }
-        )
-        files_out: list[dict[str, object]] = []
+        # Build full-population metadata first so depth_profile, audit, annotations, and
+        # kept_paths pinning all see the complete selected repository graph.
         full_file_summaries: list[dict[str, Any]] = []
         region_counts: Counter[str] = Counter()
         total_symbols = 0
+        role_by_path: dict[str, FileRole] = {}
+        summary_by_path: dict[str, dict[str, Any]] = {}
 
-        # Graph totals, depth_profile, audit, and annotations describe the full selected
-        # population before max_files truncation; only `files` and `edges` are bounded.
         for path in ranked_paths:
             rec = source_files[path]
             node_i = path_to_idx[path]
@@ -664,11 +667,13 @@ class GraphAccumulator:
                 if hint and hint.physical_lines is not None
                 else (rec.max_line if rec.max_line > 0 else None)
             )
+            size_bytes = hint.bytes if hint and hint.bytes > 0 else rec.bytes
             family = family_for_graph_language(rec.language)
             dist_key = f"family:{family}" if family != "other" else "other"
             role = classify_file_role(path)
+            role_by_path[path] = role
             group = classify_module_group(path)
-            wrapper = is_wrapper_file(path, physical_lines)
+            wrapper = is_wrapper_file(path, physical_lines, role=role, size_bytes=size_bytes)
             monolith = (
                 role == "authored-source"
                 and physical_lines is not None
@@ -680,34 +685,95 @@ class GraphAccumulator:
             blast_loc = topo["blast_radius_loc"][node_i]
             downstream_cnt = topo["downstream_reach"][node_i]
 
-            full_file_summaries.append(
-                {
-                    "path": path,
-                    "served_path": _join_served_path(served_base_path, path),
-                    "family": family,
-                    "distribution_key": dist_key,
-                    "group": group,
-                    "role": role,
-                    "is_wrapper": wrapper,
-                    "is_monolith": monolith,
-                    "code_lines": code_lines,
-                    "physical_lines": physical_lines,
-                    "symbol_count": rec.symbol_count,
-                    "in_degree": in_deg,
-                    "out_degree": out_deg,
-                    "tangle_index": tangle_index,
-                    "blast_radius": blast_cnt,
-                    "blast_radius_loc": blast_loc,
-                    "downstream_reach": downstream_cnt,
-                    "layer": layer,
-                    "scc_id": scc_id,
-                }
-            )
+            summary: dict[str, Any] = {
+                "path": path,
+                "served_path": _join_served_path(served_base_path, path),
+                "family": family,
+                "distribution_key": dist_key,
+                "group": group,
+                "role": role,
+                "is_wrapper": wrapper,
+                "is_monolith": monolith,
+                "code_lines": code_lines,
+                "comment_lines": comment_lines,
+                "blank_lines": blank_lines,
+                "physical_lines": physical_lines,
+                "size_bytes": size_bytes,
+                "symbol_count": rec.symbol_count,
+                "in_degree": in_deg,
+                "out_degree": out_deg,
+                "tangle_index": tangle_index,
+                "blast_radius": blast_cnt,
+                "blast_radius_loc": blast_loc,
+                "downstream_reach": downstream_cnt,
+                "layer": layer,
+                "shell": shell,
+                "scc_id": scc_id,
+                "region": region,
+            }
+            full_file_summaries.append(summary)
+            summary_by_path[path] = summary
 
-            if path not in kept_set:
-                continue
+        depth_profile = _build_depth_profile(full_file_summaries)
+        audit = _build_audit(full_file_summaries)
+        annotations = _build_annotations(full_file_summaries, audit, cycles)
 
-            size_bytes = hint.bytes if hint and hint.bytes > 0 else rec.bytes
+        # Pin Spatial Review annotation targets and cycle members ahead of general ranking,
+        # and keep generated/vendored harness chunks from evicting real authored/test code.
+        pinned_set: set[str] = set()
+        for ann in annotations:
+            targets = ann.get("targets")
+            if isinstance(targets, list):
+                for tp in targets:
+                    if isinstance(tp, str) and tp in summary_by_path:
+                        pinned_set.add(tp)
+        for members in cycles[:MAX_CYCLES]:
+            for member in members:
+                if member in summary_by_path:
+                    pinned_set.add(member)
+
+        def _selection_tier(path: str) -> int:
+            is_low_signal = role_by_path[path] in ("generated-harness", "fixture")
+            if path in pinned_set and not is_low_signal:
+                return 0
+            if not is_low_signal:
+                return 1
+            if path in pinned_set:
+                return 2
+            return 3
+
+        prioritized_paths = sorted(
+            ranked_paths,
+            key=lambda p: (
+                _selection_tier(p),
+                -(len(in_adj[p]) + len(out_adj[p])),
+                -measured_sloc(p),
+                p,
+            ),
+        )
+        kept_set = set(prioritized_paths[:max_files])
+        kept_paths = [p for p in ranked_paths if p in kept_set]
+
+        # Build bounded file records and subdirectory stats for the kept subset.
+        subdir_stats: dict[str, dict[str, int]] = defaultdict(
+            lambda: {
+                "file_count": 0,
+                "total_sloc": 0,
+                "total_symbols": 0,
+                "internal_edges": 0,
+                "cycle_files": 0,
+            }
+        )
+        files_out: list[dict[str, object]] = []
+        for path in kept_paths:
+            rec = source_files[path]
+            hint = metrics.get(path)
+            summary = summary_by_path[path]
+            code_lines = summary["code_lines"]
+            comment_lines = summary["comment_lines"]
+            blank_lines = summary["blank_lines"]
+            physical_lines = summary["physical_lines"]
+            size_bytes = summary["size_bytes"]
             allocated = hint.allocated if hint and hint.allocated > 0 else rec.allocated
             denom_lines = physical_lines or rec.max_line or 1
 
@@ -734,21 +800,23 @@ class GraphAccumulator:
             sd["file_count"] += 1
             sd["total_sloc"] += code_lines or 0
             sd["total_symbols"] += rec.symbol_count
-            if scc_id is not None:
+            if summary["scc_id"] is not None:
                 sd["cycle_files"] += 1
 
+            in_deg = summary["in_degree"]
+            out_deg = summary["out_degree"]
             files_out.append(
                 {
                     "path": path,
-                    "served_path": _join_served_path(served_base_path, path),
+                    "served_path": summary["served_path"],
                     "dir": parent_dir,
-                    "group": group,
+                    "group": summary["group"],
                     "language": rec.language,
-                    "family": family,
-                    "distribution_key": dist_key,
-                    "role": role,
-                    "is_wrapper": wrapper,
-                    "is_monolith": monolith,
+                    "family": summary["family"],
+                    "distribution_key": summary["distribution_key"],
+                    "role": summary["role"],
+                    "is_wrapper": summary["is_wrapper"],
+                    "is_monolith": summary["is_monolith"],
                     "bytes": size_bytes,
                     "allocated": allocated,
                     "code_lines": code_lines,
@@ -760,23 +828,19 @@ class GraphAccumulator:
                     "in_degree": in_deg,
                     "out_degree": out_deg,
                     "coupling": in_deg + out_deg,
-                    "tangle_index": tangle_index,
-                    "blast_radius": blast_cnt,
-                    "blast_radius_loc": blast_loc,
-                    "downstream_reach": downstream_cnt,
-                    "layer": layer,
-                    "shell": shell,
-                    "scc_id": scc_id,
-                    "region": region,
+                    "tangle_index": summary["tangle_index"],
+                    "blast_radius": summary["blast_radius"],
+                    "blast_radius_loc": summary["blast_radius_loc"],
+                    "downstream_reach": summary["downstream_reach"],
+                    "layer": summary["layer"],
+                    "shell": summary["shell"],
+                    "scc_id": summary["scc_id"],
+                    "region": summary["region"],
                     "symbol_count": rec.symbol_count,
                     "symbols": symbols_json,
                     "barcode": barcode,
                 }
             )
-
-        depth_profile = _build_depth_profile(full_file_summaries)
-        audit = _build_audit(full_file_summaries)
-        annotations = _build_annotations(full_file_summaries, audit, cycles)
 
         edges_out: list[dict[str, object]] = []
         for (src, dst), weight in sorted(edge_weights.items()):

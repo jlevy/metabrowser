@@ -953,6 +953,125 @@ def test_history_route_handles_non_git_and_real_git_repo_with_pr_lineage(
     assert "tests/test_engine.py" not in sub_hist["file_churn"]
 
 
+def test_graph_truncation_pins_cycles_and_annotations_over_vendor_harness() -> None:
+    """Generated vendor bundles must not evict cycle members, review targets, or real code."""
+    from metabrowser.builtin_plugins.code_analysis.graph_model import (
+        FileMetricsHint,
+        GraphAccumulator,
+        is_wrapper_file,
+    )
+
+    assert not is_wrapper_file(
+        "src/static/vendor/mermaid/chunk-1.mjs",
+        1,
+        role="generated-harness",
+        size_bytes=85_000,
+    )
+    assert not is_wrapper_file("src/static/types.d.ts", 7760, role="authored-source")
+    assert is_wrapper_file("src/static/shim.d.ts", 42, role="authored-source")
+    assert is_wrapper_file("src/pkg/__init__.py", 3, role="authored-source")
+
+    records: list[dict[str, Any]] = [
+        {"record": "header", "schema": "fdu.graph/1", "inventory": {"roots": [], "scope": {}}},
+    ]
+    vendor_paths = [f"src/static/vendor/lib/chunk_{i}.mjs" for i in range(6)]
+    for i, vp in enumerate(vendor_paths):
+        records.append(
+            {
+                "record": "node",
+                "node": {
+                    "key": f"f:v{i}",
+                    "kind": "file",
+                    "root": "r0",
+                    "path": vp,
+                    "attrs": {"size": 90000, "allocated": 90112},
+                },
+            }
+        )
+    for i in range(len(vendor_paths)):
+        for j in range(len(vendor_paths)):
+            if i != j:
+                records.append(
+                    {
+                        "record": "relation",
+                        "relation": {
+                            "kind": "imports",
+                            "from": f"f:v{i}",
+                            "to": f"f:v{j}",
+                            "attrs": {},
+                        },
+                    }
+                )
+    authored_specs = [
+        ("f:ca", "src/cycle_a.py", 120),
+        ("f:cb", "src/cycle_b.py", 110),
+        ("f:mo", "src/monolith.py", 1400),
+        ("f:tm", "tests/test_monolith.py", 90),
+    ]
+    for key, path, lines in authored_specs:
+        records.append(
+            {
+                "record": "node",
+                "node": {
+                    "key": key,
+                    "kind": "file",
+                    "root": "r0",
+                    "path": path,
+                    "attrs": {"size": lines * 30, "allocated": lines * 32},
+                },
+            }
+        )
+    records.extend(
+        [
+            {
+                "record": "relation",
+                "relation": {"kind": "imports", "from": "f:ca", "to": "f:cb", "attrs": {}},
+            },
+            {
+                "record": "relation",
+                "relation": {"kind": "imports", "from": "f:cb", "to": "f:ca", "attrs": {}},
+            },
+            {
+                "record": "relation",
+                "relation": {"kind": "imports", "from": "f:tm", "to": "f:mo", "attrs": {}},
+            },
+            {"record": "summary", "summary": {"complete": True, "coverage": {}}},
+        ]
+    )
+
+    acc = GraphAccumulator()
+    consumer = acc.make_stream_consumer(root_prefixes={"r0": ""})
+    for line in _jsonl_bytes(records):
+        consumer.on_line(line)
+
+    hints = {
+        vp: FileMetricsHint(code_lines=1, physical_lines=1, bytes=90000) for vp in vendor_paths
+    }
+    hints["src/cycle_a.py"] = FileMetricsHint(code_lines=100, physical_lines=120, bytes=3600)
+    hints["src/cycle_b.py"] = FileMetricsHint(code_lines=95, physical_lines=110, bytes=3300)
+    hints["src/monolith.py"] = FileMetricsHint(code_lines=1200, physical_lines=1400, bytes=42000)
+    hints["tests/test_monolith.py"] = FileMetricsHint(code_lines=80, physical_lines=90, bytes=2700)
+
+    payload = acc.finalize(
+        served_base_path="",
+        ignored_mode="exclude",
+        requested_languages=None,
+        max_files=4,
+        max_symbols_per_file=20,
+        strategy="native",
+        metrics_by_path=hints,
+    )
+    shown_files: Any = payload["files"]
+    shown_paths = {str(f["path"]) for f in shown_files}
+    assert shown_paths == {
+        "src/cycle_a.py",
+        "src/cycle_b.py",
+        "src/monolith.py",
+        "tests/test_monolith.py",
+    }
+    assert all(not f["is_wrapper"] for f in shown_files)
+
+
 # ---------------------------------------------------------------------------
 # Live fdu integration test (auto-runs whenever host PATH has fdu >= 0.8.0)
 # ---------------------------------------------------------------------------
