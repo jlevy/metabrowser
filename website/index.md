@@ -9,8 +9,8 @@ examples:
     description: Navigate thousands of Lean 4 mathematical proofs and inspect file sizes across modules.
     search: Pi/Irrational.lean
 demos:
-  overview: [Overview, "See directory metrics, commit activity, file mix, and treemap at a glance."]
-  treemap: [Treemap, "Compare directories by file count or bytes with instant redraws."]
+  overview: [Overview, "Walk entire trees to tally folder sizes, file counts, commit activity, and file mix at a glance."]
+  treemap: [Treemap, "Compare directory usage by file count or bytes across huge trees with instant redraws."]
   pulls: [Pull requests, "Scan over a thousand cached PRs offline, with Guided Review and split diffs."]
   commits: [Commits, "Trace multi-branch Git history and open syntax-highlighted split diffs."]
   documents: [Documents, "Read Markdown with wide tables, LaTeX math, Mermaid diagrams, and a docked outline."]
@@ -69,7 +69,7 @@ colophon:
     is without warranty. Contact me if you are interested in a commercial license (Twitter DMs are
     best).
 ---
-# Effortlessly review thousands of PRs and millions of files.
+# Effortlessly review millions of files and thousands of PRs.
 
 Understand massive GitHub repos.
 See what your hundreds of agents are changing on local or remote filesystems.

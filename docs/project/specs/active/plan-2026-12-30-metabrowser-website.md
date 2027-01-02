@@ -83,7 +83,7 @@ backend server, user accounts, or hosted Metabrowser session.
      `/docs/`, Reading font `.menu-chooser` controls).
 2. **Compact Above-the-Fold Hero:**
    - Gelasio serif headline
-     (`Effortlessly review thousands of PRs and millions of files.`) paired with a
+     (`Effortlessly review millions of files and thousands of PRs.`) paired with a
      concise Public Sans subtitle.
    - One compact, unified **Get Started** band (`.mb-start-grid`) placing both start
      paths side by side on desktop (stacked on narrow screens) so the showcase begins

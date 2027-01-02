@@ -1,4 +1,4 @@
-"""Metabrowser: effortlessly review thousands of PRs and millions of files.
+"""Metabrowser: effortlessly review millions of files and thousands of PRs.
 
 Understand massive GitHub repos and see what your hundreds of agents are
 changing on local or remote filesystems. Web and native macOS app with fast

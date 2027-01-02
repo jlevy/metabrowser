@@ -1180,7 +1180,7 @@ def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(tmp_path: Path) -> 
     # Homepage /index.md structure, single-source content, and colophon ordering.
     home_md = (output / "index.md").read_text(encoding="utf-8")
     home_html = (output / "index.html").read_text(encoding="utf-8")
-    expected_headline = "Effortlessly review thousands of PRs and millions of files"
+    expected_headline = "Effortlessly review millions of files and thousands of PRs"
     expected_desc = (
         "Understand massive GitHub repos. See what your hundreds of agents are changing on "
         "local or remote filesystems. Web and native macOS app with fast offline caching."
