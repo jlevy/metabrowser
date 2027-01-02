@@ -56,12 +56,38 @@ status: 200
       3
     ]
   },
+  "node_count": 5,
+  "max_depth": 2,
+  "comments_supported": false,
+  "parse_error": null,
+  "truncated": false,
+  "yaml_available": true
+}
+? 0
+```
+
+## Test: structured canonical YAML serialized on demand
+
+Tree view fetches `?projection=yaml` only when the reader activates Copy as YAML,
+reusing the cached parse without re-shipping `parsed`.
+
+```console
+$ metab api '/api/plugin/structured/parsed?path=data.json&projection=yaml' -C hookroot
+api: /api/plugin/structured/parsed?path=data.json&projection=yaml
+status: 200
+{
+  "type": "structured_yaml",
+  "path": "data.json",
+  "ext": ".json",
+  "mtime_hash": "data_json_22_1700000000000000000_oxzwjuzo4dpggg9x1isunq5frrzx07a",
+  "size": 22,
   "pretty_yaml": "a: 1\nb:\n  - 2\n  - 3\n",
   "node_count": 5,
   "max_depth": 2,
   "comments_supported": false,
   "parse_error": null,
-  "truncated": false
+  "truncated": false,
+  "yaml_truncated": false
 }
 ? 0
 ```
@@ -88,12 +114,12 @@ status: 200
       3
     ]
   },
-  "pretty_yaml": "a: 1\nb:\n  - 2\n  - 3\n",
   "node_count": 5,
   "max_depth": 2,
   "comments_supported": false,
   "parse_error": null,
-  "truncated": false
+  "truncated": false,
+  "yaml_available": true
 }
 ? 0
 ```
@@ -115,12 +141,12 @@ status: 200
   "mtime_hash": "data_json_22_1700000000000000000_oxzwjuzo4dpggg9x1isunq5frrzx07a",
   "size": 22,
   "parsed": null,
-  "pretty_yaml": "",
   "node_count": 0,
   "max_depth": 0,
   "comments_supported": false,
   "parse_error": null,
-  "truncated": true
+  "truncated": true,
+  "yaml_available": false
 }
 ? 0
 ```

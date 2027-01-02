@@ -57,10 +57,21 @@ def test_parsed_endpoint_round_trips_json(tmp_path: Path, structured_app: TestCl
     assert payload["truncated"] is False
     assert payload["comments_supported"] is False
     assert payload["parsed"] == {"spec": "Demo/0.1", "n": 3, "items": ["a", "b"]}
-    assert "pretty_yaml" in payload
-    assert payload["pretty_yaml"].strip() != ""
+    assert "pretty_yaml" not in payload
+    assert payload["yaml_available"] is True
     assert payload["node_count"] >= 3
     assert payload["mtime_hash"]
+
+    yaml_resp = structured_app.get(
+        "/api/plugin/structured/parsed",
+        params={"path": "bundle%2520.json", "projection": "yaml"},
+    )
+    assert yaml_resp.status_code == 200, yaml_resp.text
+    yaml_payload = yaml_resp.json()
+    assert yaml_payload["type"] == "structured_yaml"
+    assert "parsed" not in yaml_payload
+    assert yaml_payload["pretty_yaml"].strip() != ""
+    assert yaml_payload["yaml_truncated"] is False
 
 
 def test_parsed_endpoint_surfaces_parse_error(tmp_path: Path, structured_app: TestClient) -> None:
@@ -167,8 +178,24 @@ def test_parsed_endpoint_reports_the_stored_size_and_truncation_past_the_cap(
         body = parsed(name)
         assert body["size"] == on_disk[name], name
         assert body["truncated"] is True, name
-        assert (body["parsed"], body["pretty_yaml"], body["parse_error"]) == (None, "", None), name
+        assert "pretty_yaml" not in body, name
+        assert (body["parsed"], body["yaml_available"], body["parse_error"]) == (
+            None,
+            False,
+            None,
+        ), name
         assert (body["node_count"], body["max_depth"]) == (0, 0), name
+        yaml_resp = structured_app.get(
+            "/api/plugin/structured/parsed",
+            params={"path": name, "projection": "yaml"},
+        )
+        assert yaml_resp.status_code == 200, (name, yaml_resp.text)
+        yaml_body = yaml_resp.json()
+        assert (yaml_body["truncated"], yaml_body["pretty_yaml"], yaml_body["yaml_truncated"]) == (
+            True,
+            "",
+            False,
+        ), name
     # A second request is answered from the payload cache, and says the same.
     assert [parsed(name)["size"] for name in on_disk] == list(on_disk.values())
 
@@ -256,7 +283,12 @@ def test_parsed_endpoint_reads_bytes_as_a_text_mode_open_does(
     for name in ("latin1.json", "latin1.json.gz", "latin1.json.zlib", "latin1.yaml"):
         body = _parsed(structured_app, name)
         assert (body["parsed"], body["parse_error"]) == ({"a": "calf\ufffd"}, None), name
-        assert body["pretty_yaml"] == "a: calf\ufffd\n", name
+        assert "pretty_yaml" not in body and body["yaml_available"] is True, name
+        yaml_resp = structured_app.get(
+            "/api/plugin/structured/parsed", params={"path": name, "projection": "yaml"}
+        )
+        assert yaml_resp.status_code == 200, name
+        assert yaml_resp.json()["pretty_yaml"] == "a: calf\ufffd\n", name
 
     # An encoded lone surrogate is three undecodable bytes; a byte order mark is kept
     # and the JSON5 fallback reads past it.
@@ -309,7 +341,12 @@ def test_parsed_endpoint_answers_a_compressed_file_it_cannot_decode_as_a_parse_e
         body = _parsed(structured_app, name)
         assert body["size"] == len(content), name
         assert body["parse_error"].startswith(f"ArtifactCompressionError: {reason}"), name
-        assert (body["parsed"], body["pretty_yaml"], body["truncated"]) == (None, "", False), name
+        assert "pretty_yaml" not in body, name
+        assert (body["parsed"], body["yaml_available"], body["truncated"]) == (
+            None,
+            False,
+            False,
+        ), name
         # No path on the host is part of the reason.
         assert str(tmp_path) not in body["parse_error"], name
 
@@ -435,7 +472,12 @@ def test_parsed_endpoint_answers_truncated_for_every_file_under_a_negative_cap(
         body = response.json()
         assert body["type"] == "structured", (name, body)
         assert (body["truncated"], body["parsed"], body["parse_error"]) == (True, None, None), name
-        assert (body["pretty_yaml"], body["node_count"], body["max_depth"]) == ("", 0, 0), name
+        assert "pretty_yaml" not in body, name
+        assert (body["yaml_available"], body["node_count"], body["max_depth"]) == (
+            False,
+            0,
+            0,
+        ), name
         assert body["size"] == (tmp_path / name).stat().st_size, name
         assert response.headers["ETag"], name
 

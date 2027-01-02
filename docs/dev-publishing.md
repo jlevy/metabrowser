@@ -13,16 +13,26 @@ See [Release Notes](#release-notes).
 
 ## Agent-Operated Releases
 
+Routine releases follow one core principle: **if we are sure the release is ready, cut
+it, monitor it on CI, and if it fails, remediate that problem after the fact.** Once
+`main` is green and the release-preparation pull request lands, tag directly and monitor
+`publish.yml` or `macos-release.yml` in CI. Both tag workflows run the full cache-free
+verification and qualification gates and fail closed before uploading to PyPI or
+touching Apple signing credentials, so running a separate rehearsal workflow before a
+routine version or notes bump duplicates the entire cloud matrix for zero extra safety.
+Reserve rehearsal workflows strictly for changes to `.github/workflows/*release*`,
+`publish.yml`, packaging, signing, or notarization scripts.
+
 For a Python package release, the coding agent lands the release-preparation pull
-request, runs the rehearsal and readiness checks, creates the immutable `vX.Y.Z` tag on
-GitHub, watches `publish.yml` publish and verify the package on PyPI, creates the public
-GitHub release with `--verify-tag`, and runs post-release verification.
+request, creates the immutable `vX.Y.Z` tag on GitHub, watches `publish.yml` gate,
+publish, and verify the package on PyPI, creates the public GitHub release with
+`--verify-tag`, and runs post-release verification.
 The maintainer reviews the release and controls the platform entitlements.
 
 Record the reviewed, gated full commit SHA as `RELEASE_COMMIT` before requesting
 approval. Obtain approval for that exact commit and the complete release notes.
-A branch name can advance after approval, so always use the recorded SHA when rehearsing
-or creating the tag.
+A branch name can advance after approval, so always use the recorded SHA when tagging
+(or rehearsing a pipeline change).
 
 Before publication, confirm the version tag is absent or resolves to that approved
 commit. Stop if an existing tag resolves elsewhere.
@@ -65,9 +75,9 @@ gh release create vX.Y.Z --verify-tag --title "CLI vX.Y.Z" --notes-file <notes>
 
 `.claude/scripts/ensure-gh-cli.sh` installs a checksum-pinned `gh` and authenticates
 from the session’s `GH_TOKEN`, which must carry `contents: write`. In proxied remote
-sessions, route GitHub hosts directly with `NO_PROXY` before running the script — the
-session’s HTTPS relay can intercept GitHub with its own 403 even when the environment’s
-egress policy allows it; `gh` honors `NO_PROXY` natively.
+sessions, route GitHub hosts directly with `NO_PROXY` before running the script, because
+the session’s HTTPS relay can intercept GitHub with its own 403 even when the
+environment’s egress policy allows it; `gh` honors `NO_PROXY` natively.
 Run `tbd shortcut setup-github-cli` for the verified recipe and the diagnostic decision
 tree. Never add `workflow_dispatch` to `publish.yml` (the supply-chain check rejects it)
 and never create tags from workflow `GITHUB_TOKEN` credentials, whose events do not
@@ -75,37 +85,54 @@ trigger workflows.
 
 ## Testing and Rehearsing the Release Process Safely
 
-Rehearse the product you plan to release at the candidate’s full commit SHA on `main`.
-The rehearsal workflows hold no publication or Apple signing credentials.
+Rehearsal workflows (`release-rehearsal.yml` and `macos-release-rehearsal.yml`) and
+`--require-rehearsal` are **for release-pipeline changes, not routine releases.** Run
+them when modifying `.github/workflows/*release*`, `publish.yml`, packaging, signing, or
+notarization scripts.
+For routine version and release-notes releases, skip rehearsals and tag `RELEASE_COMMIT`
+directly: `publish.yml` and `macos-release.yml` already run the exact same cache-free
+test and PyPI qualification gates *before* uploading to PyPI or touching Apple signing
+keys, so rehearsing a routine release duplicates hours of identical cloud matrices for
+zero extra safety.
+
+When testing a release-pipeline change, rehearse the product at the candidate’s full
+commit SHA on `main`. The rehearsal workflows hold no publication or Apple signing
+credentials.
 They validate the candidate’s files at that SHA even if `main` has advanced.
 
 ```shell
-# For a CLI release, run the cache-free gate and isolated wheel probes.
+# Pipeline changes only: CLI cache-free gate and isolated wheel probes.
 gh workflow run release-rehearsal.yml --ref main -f commit_sha="$RELEASE_COMMIT"
 
-# For an app release, run native CI if the push skipped its path filters.
+# If a macOS push skipped native CI path filters (docs-only commit):
 gh workflow run macos-app.yml --ref main -f commit_sha="$RELEASE_COMMIT"
 
-# Rehearse the app tests and ad hoc disk image separately.
+# Pipeline changes only: macOS app tests and ad hoc disk image rehearsal.
 gh workflow run macos-release-rehearsal.yml --ref main -f commit_sha="$RELEASE_COMMIT"
 ```
 
-Wait for the relevant workflows to pass.
-Run the matching check from a clean checkout with an up-to-date `origin/main` and `gh`
-access to Actions artifacts.
+Run `make release-check` from a clean checkout with an up-to-date `origin/main` and `gh`
+access to Actions artifacts:
 
 ```shell
+# Routine releases (no rehearsal required; missing rehearsal reports a non-blocking WARN).
+make release-check RELEASE_CHECK_FLAGS="--product python --version X.Y.Z --commit $RELEASE_COMMIT"
+make release-check RELEASE_CHECK_FLAGS="--product macos --commit $RELEASE_COMMIT"
+
+# Pipeline, packaging, or signing changes only (fails unless matching rehearsal evidence exists).
 make release-check RELEASE_CHECK_FLAGS="--product python --version X.Y.Z --commit $RELEASE_COMMIT --require-rehearsal"
 make release-check RELEASE_CHECK_FLAGS="--product macos --commit $RELEASE_COMMIT --require-rehearsal"
 ```
 
-Both checks require a successful `ci-ok` job for the push to `main`. The app also
-requires native CI at that commit.
-The checker verifies the evidence archive against the Actions digest and matches its
-product, mode, input SHA, checked-out SHA, artifact records and run attempt.
+Both checks require a successful `ci-ok` job for the push to `main` (which takes about
+2.5 minutes for a `CHANGELOG.md`-only commit because `ci.yml` runs only `plan` and
+`lint`). The macOS checker also checks `macos-app.yml` at that commit (from push or
+`workflow_dispatch` `native-ci` evidence).
+When `--require-rehearsal` is set, the checker verifies the evidence archive against the
+Actions digest and matches its product, mode, input SHA, checked-out SHA, artifact
+records, and run attempt.
 An earlier dispatch can qualify the commit even if a newer one tested another commit.
 If the evidence expires, repeat the rehearsal.
-Omit `--require-rehearsal` for an initial diagnostic run only.
 
 The Python build passes its manifest digest and build attempt to later jobs separately
 from the distributions.
@@ -116,27 +143,30 @@ On a retry, rerun the failed jobs to reuse the verified build.
 
 ## What Must Be Checked Before Every Release
 
-[Rehearse the candidate](#testing-and-rehearsing-the-release-process-safely) at
-`RELEASE_COMMIT` and require the matching readiness check to pass with
-`--require-rehearsal`. Use the checklist for the product being tagged.
+Confirm `main` is green, land the release-preparation pull request, and record
+`RELEASE_COMMIT`. Do not duplicate cloud test suites locally on trivial version- and
+notes-only prep PRs: run the fast targeted local checks named in each checklist below
+and let PR CI and the tag workflow run the full cloud matrix.
+Reserve full local `make verify` or `make macos-test` runs for prep PRs that also modify
+product code, tests, or scripts, and reserve rehearsal workflows (`--require-rehearsal`)
+for release-pipeline, packaging, or signing changes.
 
-| Product | Before tagging |
-| --- | --- |
-| [CLI](#before-tagging-the-cli) | Use `--product python --version X.Y.Z`. Require the cache-free [release gate](../.github/workflows/_release-gate.yml), `CHANGELOG.md` and macOS app-contract readiness, inspect the rehearsed wheel, compare performance and check upgrades. |
-| [macOS app](#app-release-checklist) | Use `--product macos`. Require native CI and the [app rehearsal](../.github/workflows/macos-release-rehearsal.yml), then check the app with its published CLI minimum. |
+| Product | Before tagging | Mandatory local check |
+| --- | --- | --- |
+| [CLI](#before-tagging-the-cli) | Confirm `CHANGELOG.md` (`## X.Y.Z`), app-contract rules (`devtools.check_app_contract check-release --version X.Y.Z`), public hygiene, and green CI (`make release-check --product python --version X.Y.Z --commit $RELEASE_COMMIT` without `--require-rehearsal`). Tag directly and monitor `publish.yml`. | None before tagging (run `make test-live-github` signed in when GitHub integration changed; run post-publish PyPI + Agent Skill smoke tests after `publish.yml` succeeds). |
+| [macOS app](#app-release-checklist) | Qualify against the published PyPI CLI (`devtools.check_app_contract qualify .venv/bin/metab --require-published`), confirm `apps/macos/VERSION`, `apps/macos/release-notes/<VERSION>.md`, `isReleased = true`, and green PR CI (`ci.yml` + `macos-app.yml`). Tag directly and monitor `macos-release.yml`. | **After `draft` completes, before `--draft=false`:** run `make macos-check-release` (~30 s) on a physical Mac. GitHub’s hosted `macos-26` VMs hit `Internal Xprotect Error` on `syspolicy_check distribution` and cannot run real Apple XProtect. |
 
-For either product, review Nightly’s `live-github` job.
-Confirm it passed public reads and refused to publish reader data with the Actions
-installation token.
-Then run the [signed-in GitHub checks](dev-e2e-testing.md#test-tiers)
-from the rehearsed checkout with `gh` signed in as a user.
+When GitHub integration behavior changed, review Nightly’s `live-github` job (confirming
+it passed public reads and refused to publish reader data with the Actions installation
+token) and run the [signed-in GitHub checks](dev-e2e-testing.md#test-tiers) with `gh`
+signed in as a user:
 
 ```shell
 make test-live-github
 ```
 
-Record both results with `RELEASE_COMMIT` before tagging.
-The readiness report treats Nightly failures as warnings and cannot verify the local
+Record the result with `RELEASE_COMMIT` when applicable.
+The readiness report treats Nightly failures as warnings and cannot verify local
 sign-in.
 
 ## First-Time PyPI Setup
@@ -157,36 +187,9 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
 
 ### Before Tagging the CLI
 
-1. Update local `main` and confirm the worktree is clean.
+1. Update local `main`, confirm `main` is green, and confirm the worktree is clean.
 
-2. Run the complete gate:
-
-   ```shell
-   make verify
-   ```
-
-3. Compare the candidate with the previous published release using the
-   [previous-release performance loop](../explorations/performance-loop/README.md#comparing-a-candidate-with-the-previous-release).
-   Record the ranges and verdict in a committed experiment and regenerate the
-   performance report. Every candidate run must pass the hard responsiveness and
-   correctness gates, and a repeatable wrong-way metric blocks the release until it is
-   fixed or explicitly accepted.
-   For the first release, record a baseline instead.
-
-   On a machine that has not run the loop before, build the corpus first — it is
-   gitignored and machine-local, so a fresh checkout has none:
-   [Building the corpus](../explorations/performance-loop/README.md#building-the-corpus).
-   Label the runs with the experiment number rather than `release` or `candidate`; a
-   label reused from an earlier round pools across corpora, and `compare` will refuse
-   it.
-
-   An intended change to a response makes the backend comparison report `valid: false` —
-   a schema bump moves `tallies`, and the harness cannot know it was deliberate.
-   Read `equivalence`: differing rows is a regression until shown otherwise, and
-   differing tallies confined to what the changelog describes is the explicit acceptance
-   this step allows.
-
-4. Review changes since the previous `v*` tag
+2. Review changes since the previous `v*` tag
    (`git log --first-parent <prev-tag>..HEAD`, path-scoped diffs across `src/`,
    `skills/`, and `docs/`, and referenced `tbd` beads), choose a semantic version
    ([Choosing a Version](#choosing-a-version)), verify the macOS app-contract version
@@ -204,30 +207,67 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
    `### Performance`, `### Guidelines and Content`, and `### Documentation` (omitting
    empty sections), excluding unreleased regressions and internal-only churn.
 
-5. Once that lands, record the full SHA as `RELEASE_COMMIT` and complete the
-   [rehearsal, readiness and live checks](#what-must-be-checked-before-every-release)
-   (passing `--version X.Y.Z` to `make release-check` so `CHANGELOG.md` and the macOS
-   app-contract version rules are checked against the previous `v*` tag).
-   Download `release-dist` from the successful Python rehearsal.
-   Match the wheel’s checksum to the rehearsal evidence and install it in a clean
-   environment. The rehearsed wheel may carry a development version.
-   The tag workflow builds the release version later.
+3. Run fast targeted local checks on a notes-only release-prep pull request rather than
+   duplicating the full cloud test matrix locally:
 
-6. Compare the candidate’s `metab docs installation`, `metab docs cli` and
-   `metab docs plugins` with the manuals at that commit.
-   Check `metab open`, `metab doctor` and `metab docs`. Review the
-   [walkthrough screenshots](guide-ui-walkthrough.md) against the running browser UI on
-   public or synthetic examples and run the
-   [macOS hand checks](project/qa/qa-macos-app-hand-checks.md) with the candidate CLI.
+   ```shell
+   uv --config-file uv.toml run --frozen python -m devtools.check_app_contract \
+     check-release --version X.Y.Z
+   uv --config-file uv.toml run --frozen python -m devtools.public_hygiene
+   uv --config-file uv.toml run --frozen pytest \
+     tests/test_release_plan.py tests/test_macos_app_pins.py tests/test_docs_discipline.py -q
+   ```
 
-7. Test an upgrade from the previous published version to the rehearsed wheel.
-   Start with a disposable cache populated by the previous version.
-   Check pull requests, issues and activity offline before the upgrade, after it, after
-   restart and again with the previous CLI. Keep the older plugin environment available
-   and check the [SDK migration](plugin-sdk-reference.md#the-sdk-version) before
-   announcing compatibility.
-   Record the versions tested and the
-   [rollback procedure](guide-installation.md#upgrade-and-roll-back).
+   Let PR CI and `publish.yml`’s cache-free `_release-gate.yml` run the full cloud
+   matrix. Run full `make verify` locally only if the prep PR also changes product code,
+   tests, or scripts.
+
+4. When performance-sensitive paths changed since the previous published release,
+   compare the candidate using the
+   [previous-release performance loop](../explorations/performance-loop/README.md#comparing-a-candidate-with-the-previous-release).
+   Record the ranges and verdict in a committed experiment and regenerate the
+   performance report. Every candidate run must pass the hard responsiveness and
+   correctness gates, and a repeatable wrong-way metric blocks the release until it is
+   fixed or explicitly accepted.
+   For the first release, record a baseline instead.
+
+   On a machine that has not run the loop before, build the corpus first: it is
+   gitignored and machine-local, so a fresh checkout has none
+   ([Building the corpus](../explorations/performance-loop/README.md#building-the-corpus)).
+   Label the runs with the experiment number rather than `release` or `candidate`; a
+   label reused from an earlier round pools across corpora, and `compare` will refuse
+   it.
+
+   An intended change to a response makes the backend comparison report `valid: false`,
+   because a schema bump moves `tallies` and the harness cannot know it was deliberate.
+   Read `equivalence`: differing rows is a regression until shown otherwise, and
+   differing tallies confined to what the changelog describes is the explicit acceptance
+   this step allows.
+
+5. Land the release-preparation pull request once PR CI is green, record the full commit
+   SHA on `main` as `RELEASE_COMMIT`, and run the routine readiness check once `ci.yml`
+   completes on `main` (~2.5 minutes for a `CHANGELOG.md`-only commit):
+
+   ```shell
+   make release-check RELEASE_CHECK_FLAGS="--product python --version X.Y.Z --commit $RELEASE_COMMIT"
+   ```
+
+   Skip `release-rehearsal.yml` and `--require-rehearsal` for routine releases.
+   Run `release-rehearsal.yml` (and inspect its `release-dist` wheel with
+   `--require-rehearsal`) only when modifying `.github/workflows/*release*`,
+   `publish.yml`, or packaging scripts.
+
+6. Run targeted spot checks when the corresponding areas changed since the last release:
+   - If CLI manuals or UI changed: compare `metab docs installation`, `metab docs cli`,
+     and `metab docs plugins` against the manuals, check `metab open`, `metab doctor`,
+     and `metab docs`, and run the
+     [macOS hand checks](project/qa/qa-macos-app-hand-checks.md).
+   - If cache format, offline storage, or the plugin SDK changed: test an upgrade from
+     the previous published version with a disposable cache (offline pull requests,
+     issues, and activity before upgrade, after upgrade, after restart, and with the
+     previous CLI), check the [SDK migration](plugin-sdk-reference.md#the-sdk-version),
+     and verify the [rollback procedure](guide-installation.md#upgrade-and-roll-back).
+   - If GitHub integration changed: run `make test-live-github` signed in as a user.
 
 ### Publish the CLI
 
@@ -241,7 +281,8 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
    ```
 
    Creating the `vX.Y.Z` tag triggers `publish.yml` (`plan` → cache-free parallel
-   `_release-gate.yml` → isolated `publish-pypi` → `verify-pypi`).
+   `_release-gate.yml` → isolated `publish-pypi` → `verify-pypi`), which fails closed
+   before uploading anything to PyPI if any check fails.
 
 2. Watch the `Publish to PyPI` workflow through completion, then create the public
    GitHub Release on that verified tag:
@@ -250,10 +291,13 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
    gh release create vX.Y.Z --verify-tag --title "CLI vX.Y.Z" --notes-file <notes>
    ```
 
-   If `publish.yml` fails after PyPI upload (for example during CDN propagation in
-   `verify-pypi`), rerunning the workflow is safe: `devtools/release_plan.py pypi-state`
-   detects identical SHA-256 digests on PyPI, skips re-uploading, and runs
-   `verify-pypi`, while failing closed if PyPI holds differing digests.
+   If `publish.yml` fails before PyPI upload for a code or test defect, remediate after
+   the fact on `main` and cut the next patch version
+   ([Failure Handling](#failure-handling)). If it fails for a transient reason or after
+   PyPI upload (for example during CDN propagation in `verify-pypi`), rerunning the
+   workflow is safe: `devtools/release_plan.py pypi-state` detects identical SHA-256
+   digests on PyPI, skips re-uploading, and runs `verify-pypi`, while failing closed if
+   PyPI holds differing digests.
 
 ### After Publication
 
@@ -422,12 +466,25 @@ and GitHub protections under O4 and O5.
    app preparation pull request set `MetabRequirement.minimumRelease` and
    `isReleased = true`, update `apps/macos/VERSION`, and write
    `apps/macos/release-notes/<VERSION>.md`
-   ([app notes](../apps/macos/README.md#release-notes)). Run `make verify` and
-   `make macos-test`.
+   ([app notes](../apps/macos/README.md#release-notes)). On a version-, pin-, and
+   notes-only prep PR, run the fast targeted local checks instead of duplicating the
+   full cloud suites locally:
 
-2. Record the landed commit’s full SHA as `RELEASE_COMMIT`, confirm O4 secrets and O5
-   tag protections are intact, and verify the `macos-v<VERSION>` tag is absent before
-   creating it via the GitHub API:
+   ```shell
+   uv --config-file uv.toml run --frozen python -m devtools.check_app_contract \
+     qualify .venv/bin/metab --require-published
+   uv --config-file uv.toml run --frozen python -m devtools.public_hygiene
+   uv --config-file uv.toml run --frozen pytest \
+     tests/test_macos_app_pins.py tests/test_docs_discipline.py -q
+   ```
+
+   Let PR CI (`ci.yml` and `macos-app.yml`) and `macos-release.yml` run the full cloud
+   suites. Run `make verify` and `make macos-test` locally only if the prep PR also
+   changes product code, tests, or scripts.
+
+2. Once PR CI is green and the prep PR lands on `main`, record the full SHA as
+   `RELEASE_COMMIT`, confirm O4 secrets and O5 tag protections are intact, and verify
+   the `macos-v<VERSION>` tag is absent before creating it directly via the GitHub API:
 
    ```shell
    V="$(cat apps/macos/VERSION)"
@@ -437,18 +494,40 @@ and GitHub protections under O4 and O5.
    gh api "repos/jlevy/metabrowser/git/ref/tags/macos-v$V" --jq .object.sha
    ```
 
-3. The tag automatically triggers
-   [the release workflow](../.github/workflows/macos-release.yml): `check` → cache-free
-   `test` (including PyPI wheel qualification) → `sign` (ephemeral keychain, Developer
-   ID signing, Apple notarization, stapling) → `draft` (build provenance attestation and
-   draft GitHub Release titled `macOS App v<VERSION>`).
+   Skip `macos-release-rehearsal.yml` and `--require-rehearsal` for routine releases.
+   You also do not need to wait for a duplicate `macos-app.yml` push re-run on `main`
+   after the prep PR already passed `macos-app.yml`, because `macos-release.yml` runs
+   the full cache-free native test and PyPI qualification gate on `RELEASE_COMMIT`
+   before touching Apple signing keys (if you run
+   `make release-check RELEASE_CHECK_FLAGS="--product macos --commit $RELEASE_COMMIT"`,
+   note that it checks for completed `ci.yml` and `macos-app.yml` runs on `main` and
+   reports a non-blocking `WARN` when no rehearsal ran).
+   Run `macos-release-rehearsal.yml` only when changing
+   `.github/workflows/macos-release*`, packaging, signing, or notarization scripts.
 
-4. From a physical Mac at `RELEASE_COMMIT`, verify the draft with
-   `make macos-check-release TAG="macos-v$V" BUILT=ci EXPECTED_TEAM_ID="$EXPECTED_TEAM_ID"`
-   (full local XProtect `syspolicy_check distribution`, `spctl`, stapled tickets,
-   `codesign --check-notarization`, checksum, and build provenance attestation).
-   Publish with `--draft=false --latest=false`, re-run `make macos-check-release` to
-   verify the immutable release attestation, and confirm the CLI remains Latest.
+3. Monitor [the release workflow](../.github/workflows/macos-release.yml): `check` →
+   cache-free `test` (including PyPI wheel qualification) → `sign` (ephemeral keychain,
+   Developer ID signing, Apple notarization, stapling) → `draft` (build provenance
+   attestation and draft GitHub Release titled `macOS App v<VERSION>`). If the workflow
+   fails before signing or during notarization, remediate after the fact
+   ([Failure Handling](#failure-handling)): retry transient outages at the same tag, or
+   fix forward under the next patch version.
+
+4. **Mandatory physical-Mac verification (~30 s):** From a physical Mac at
+   `RELEASE_COMMIT`, verify the notarized draft before publishing:
+
+   ```shell
+   make macos-check-release TAG="macos-v$V" BUILT=ci EXPECTED_TEAM_ID="$EXPECTED_TEAM_ID"
+   ```
+
+   This is the one genuinely local check that CI cannot replace: GitHub’s hosted
+   `macos-26` VMs hit `Internal Xprotect Error` on `syspolicy_check distribution` and
+   cannot run real Apple XProtect.
+   The check verifies real XProtect `syspolicy_check distribution`, `spctl`, stapled
+   tickets, `codesign --check-notarization`, checksum, and CI build provenance
+   attestation. Publish with `--draft=false --latest=false`, re-run
+   `make macos-check-release` to verify the immutable release attestation, and confirm
+   the CLI remains Latest.
 
 5. **Promote the published app release on `metabrowser.dev`:** Update
    `apps/macos/PUBLISHED_RELEASE.json` (`version` and `minimum_cli`) on `main` (small
@@ -464,14 +543,16 @@ and GitHub protections under O4 and O5.
 
 `README.md` and `website/` never hardcode CLI or macOS app version strings: the CLI
 commands always use `metabrowser@latest`, and the website’s **Download for Mac** button
-and `releases.json` read `apps/macos/PUBLISHED_RELEASE.json`. Only the files below
-change per release type:
+and `releases.json` read `apps/macos/PUBLISHED_RELEASE.json`. Routine releases skip
+rehearsal workflows and tag directly once PR CI is green, letting `publish.yml` and
+`macos-release.yml` enforce the cache-free gates in CI. Only the files below change per
+release type:
 
-| Release type | Pre-tag edits and release flow | Post-publish website / README step |
+| Release type | Pre-tag edits and fast routine flow | Post-publish website / README step |
 | --- | --- | --- |
-| **CLI only (`vX.Y.Z`)** | Edit `CHANGELOG.md` (`## X.Y.Z`), rehearse, tag `vX.Y.Z`, and wait for PyPI + GitHub Release. | **None.** `README.md` and `metabrowser.dev` already use `metabrowser@latest`; Render auto-rebuilds only if `docs/` or `README.md` changed. |
-| **macOS app only (`macos-vA.B.C`)** | Edit `apps/macos/VERSION` and `apps/macos/release-notes/A.B.C.md` (plus `MetabVersion.swift`, `Info.plist` `MetabrowserMinimumMetab`, and the single test-pinned minimum line in `docs/guide-installation.md` if the required CLI changed), rehearse, tag, verify on a physical Mac, and publish `--draft=false --latest=false`. | Update `apps/macos/PUBLISHED_RELEASE.json` (`version: A.B.C`, `minimum_cli`) on `main` after publishing the verified DMG; Render auto-deploys `metabrowser.dev` and `releases.json`. **Zero `README.md` edits.** |
-| **Paired CLI + macOS app (most common)** | 1) Land CLI prep PR (`CHANGELOG.md`), rehearse, tag `vX.Y.Z`, and wait for PyPI + GitHub Release. 2) Qualify the app against published PyPI `X.Y.Z`, then land the app prep PR (`apps/macos/VERSION`, `MetabVersion.swift` `minimumRelease = [X, Y, Z]` + `isReleased = true`, `Info.plist`, `docs/guide-installation.md` minimum line, `apps/macos/release-notes/A.B.C.md`), rehearse, tag `macos-vA.B.C`, verify on a physical Mac, and publish `--draft=false --latest=false`. | Update `apps/macos/PUBLISHED_RELEASE.json` (`version: A.B.C`, `minimum_cli: X.Y.Z`) on `main` after publishing `macos-vA.B.C`; confirm `https://metabrowser.dev` links to `Metabrowser-A.B.C-arm64.dmg` and `https://metabrowser.dev/releases.json` reports both fields. |
+| **CLI only (`vX.Y.Z`)** | Land CLI prep PR (`CHANGELOG.md` `## X.Y.Z`; run targeted local checks: `check_app_contract check-release`, `public_hygiene`, and release/doc tests), confirm CI is green, tag `vX.Y.Z` directly (no rehearsal), watch `publish.yml` (cache-free `_release-gate.yml` → PyPI → `verify-pypi`), and create the GitHub Release with `--verify-tag`. | **None.** `README.md` and `metabrowser.dev` already use `metabrowser@latest`; Render auto-rebuilds only if `docs/` or `README.md` changed. |
+| **macOS app only (`macos-vA.B.C`)** | Land app prep PR (`apps/macos/VERSION` and `apps/macos/release-notes/A.B.C.md`, plus `MetabVersion.swift`, `Info.plist` `MetabrowserMinimumMetab`, and the single test-pinned minimum line in `docs/guide-installation.md` if the required CLI changed; run targeted local checks), confirm PR CI is green, tag `macos-vA.B.C` directly (no rehearsal), watch `macos-release.yml`, run mandatory `make macos-check-release` (~30 s) on a physical Mac, and publish `--draft=false --latest=false` + re-check. | Update `apps/macos/PUBLISHED_RELEASE.json` (`version: A.B.C`, `minimum_cli`) on `main` after publishing the verified DMG; Render auto-deploys `metabrowser.dev` and `releases.json`. **Zero `README.md` edits.** |
+| **Paired CLI + macOS app (most common)** | 1) Land CLI prep PR (`CHANGELOG.md`), tag `vX.Y.Z` directly once green (no rehearsal), watch `publish.yml` finish on PyPI, and create the GitHub Release. 2) Qualify the app against published PyPI `X.Y.Z`, land the app prep PR (`apps/macos/VERSION`, `MetabVersion.swift` `minimumRelease = [X, Y, Z]` + `isReleased = true`, `Info.plist`, `docs/guide-installation.md` minimum line, `apps/macos/release-notes/A.B.C.md`), tag `macos-vA.B.C` directly once PR CI is green (no rehearsal), watch `macos-release.yml`, run mandatory `make macos-check-release` (~30 s) on a physical Mac, and publish `--draft=false --latest=false`. | Update `apps/macos/PUBLISHED_RELEASE.json` (`version: A.B.C`, `minimum_cli: X.Y.Z`) on `main` after publishing `macos-vA.B.C`; confirm `https://metabrowser.dev` links to `Metabrowser-A.B.C-arm64.dmg` and `https://metabrowser.dev/releases.json` reports both fields. |
 
 ## Release Notes
 
