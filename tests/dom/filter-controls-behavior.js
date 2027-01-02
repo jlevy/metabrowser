@@ -1045,6 +1045,82 @@ assertEqual(
   false,
 );
 
+// `fitJoinedGroups` must not double-subtract inherited `--pane-header-padding-x-raw` when
+// the toolbar row (`line`) itself has `padding-inline: 0` (because `.nav-toolbar` already
+// applied `--pane-header-padding-x`), and must stay strictly monotonic across 25 px
+// integer-snapping boundaries where `actualRoom` dips by -1 px.
+{
+  const runFit = ({ lineWidth, paddingX = 0, rawPad, snappedPad, joinedW }) => {
+    /** @type {Map<string, string>} */
+    const attrs = new Map();
+    const probe = {
+      style: { cssText: "" },
+      removeAttribute() {},
+      setAttribute() {},
+      querySelectorAll: () => [],
+      getBoundingClientRect: () => ({ width: joinedW }),
+      remove() {},
+    };
+    const style = {
+      paddingLeft: `${paddingX}px`,
+      paddingRight: `${paddingX}px`,
+      borderLeftWidth: "0px",
+      borderRightWidth: "0px",
+      getPropertyValue(name) {
+        if (name === "--pane-header-padding-x-raw") {
+          return `${rawPad}px`;
+        }
+        if (name === "--pane-header-padding-x") {
+          return `${snappedPad}px`;
+        }
+        return "";
+      },
+    };
+    const line = {
+      getBoundingClientRect: () => ({ width: lineWidth }),
+    };
+    const group = {
+      parentElement: line,
+      ownerDocument: { defaultView: { getComputedStyle: () => style } },
+      getClientRects: () => [{}],
+      cloneNode: () => probe,
+      after() {},
+      hasAttribute: (k) => attrs.has(k),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      setAttribute: (k, v) => attrs.set(k, v),
+      removeAttribute: (k) => attrs.delete(k),
+    };
+    const root = {
+      querySelectorAll: (sel) => (sel === '.chip-group[data-layout="joined"]' ? [group] : []),
+    };
+    fc.fitJoinedGroups(root);
+    return group.getAttribute("data-fit");
+  };
+
+  assertEqual(
+    "at default 300 px pane (row width 275 px, row padding 0), a 267.5 px joined chooser stays joined",
+    runFit({ lineWidth: 275, paddingX: 0, rawPad: 11.96, snappedPad: 12, joinedW: 267.5 }),
+    null,
+  );
+  assertEqual(
+    "at default 300 px pane, a 275.5 px joined chooser wraps",
+    runFit({ lineWidth: 275, paddingX: 0, rawPad: 11.96, snappedPad: 12, joinedW: 275.5 }),
+    "wrap",
+  );
+  // Across the 287 -> 288 px pane boundary, snapped padding jumps 11 -> 12 px (+2 px total),
+  // dipping `lineWidth` from 265 -> 264 px; `fitJoinedGroups` remains monotonic.
+  assertEqual(
+    "monotonic across 25 px snap boundary: wrapped at 287 px when joinedW=263.5",
+    runFit({ lineWidth: 265, paddingX: 0, rawPad: 11.48, snappedPad: 11, joinedW: 263.5 }),
+    "wrap",
+  );
+  assertEqual(
+    "monotonic across 25 px snap boundary: joined at 288 px when joinedW=263.5",
+    runFit({ lineWidth: 264, paddingX: 0, rawPad: 11.52, snappedPad: 12, joinedW: 263.5 }),
+    null,
+  );
+}
+
 // Bound in a navigation toolbar, the groups are fitted at once, on a change to the row's
 // text before the browser paints it, and on a change of size in the next frame, never in
 // the ResizeObserver's own callback. The disposer takes the observers and any waiting

@@ -41,7 +41,11 @@ const HTML = `<!doctype html>
 </style>
 </head>
 <body>
-  <div class="section nav-toolbar" id="nav-toolbar-pulls">
+  <div class="section tree-pane" id="sidebar-tree-pane">
+    <div class="nav-toolbar" id="nav-toolbar-pulls" data-nav-toolbar="pulls"></div>
+    <div class="nav-toolbar" id="nav-toolbar-issues" data-nav-toolbar="issues"></div>
+  </div>
+  <div class="section nav-toolbar" id="nav-toolbar-pulls-wide">
     <div class="github-pulls-filters nav-toolbar-row" id="pulls-filters"></div>
   </div>
   <div class="section nav-toolbar" id="nav-toolbar-pending">
@@ -68,6 +72,37 @@ const HTML = `<!doctype html>
   <div class="section" id="multi-chips"></div>
   <script>
     const fc = window.metabrowser.filterControls;
+    function mountSidebarChooser(toolbarId, key, counts) {
+      const toolbar = document.getElementById(toolbarId);
+      const filters = document.createElement("div");
+      filters.className = "github-pulls-filters nav-toolbar-row";
+      filters.innerHTML = fc.groupHtml({
+        key,
+        select: "one",
+        layout: "joined",
+        label: "Show",
+        options: [
+          { value: "open", label: "Open" },
+          { value: "closed", label: "Closed" },
+          { value: "all", label: "All" },
+        ],
+        value: "open",
+      });
+      for (const chip of filters.querySelectorAll("button.chip")) {
+        const tally = document.createElement("span");
+        tally.className = "control-tally";
+        tally.setAttribute("aria-hidden", "true");
+        tally.textContent = counts[chip.dataset.chipValue];
+        chip.append(tally);
+      }
+      toolbar.replaceChildren(filters);
+      fc.bind(filters, {});
+      return filters;
+    }
+    const sidebarCounts = { open: " 16", closed: " 1,428", all: " 1,444" };
+    mountSidebarChooser("nav-toolbar-pulls", "github-pulls-filter", sidebarCounts);
+    mountSidebarChooser("nav-toolbar-issues", "issues-filter", sidebarCounts);
+
     const pullsHost = document.getElementById("pulls-filters");
     pullsHost.innerHTML = fc.groupHtml({
       key: "pulls-filter",
@@ -313,6 +348,40 @@ const MEASURE = `(() => {
     actUntallied.firstChild.textContent.trimEnd().length,
   );
 
+  function measureJoinedSidebarChooser(toolbarId) {
+    const bar = document.getElementById(toolbarId);
+    const group = bar.querySelector(".chip-group");
+    const groupStyle = getComputedStyle(group);
+    const groupRect = group.getBoundingClientRect();
+    const chips = [...group.querySelectorAll("button.chip")].map((btn) => {
+      const rect = btn.getBoundingClientRect();
+      const cs = getComputedStyle(btn);
+      return {
+        value: btn.dataset.chipValue,
+        text: btn.textContent,
+        left: +rect.left.toFixed(2),
+        right: +rect.right.toFixed(2),
+        top: +rect.top.toFixed(2),
+        height: +rect.height.toFixed(2),
+        width: +rect.width.toFixed(2),
+        borderTopWidth: cs.borderTopWidth,
+        borderLeftWidth: cs.borderLeftWidth,
+        borderTopLeftRadius: parseFloat(cs.borderTopLeftRadius),
+        borderBottomRightRadius: parseFloat(cs.borderBottomRightRadius),
+      };
+    });
+    const adjacentGaps = chips.slice(1).map((c, i) => +(c.left - chips[i].right).toFixed(2));
+    return {
+      dataFit: group.getAttribute("data-fit"),
+      groupBorderTopWidth: groupStyle.borderTopWidth,
+      groupRadiusPx: parseFloat(groupStyle.borderTopLeftRadius),
+      groupWidth: +groupRect.width.toFixed(2),
+      adjacentGaps,
+      chips,
+      tallies: [...group.querySelectorAll("button.chip")].map(measureControlWithSpan),
+    };
+  }
+
   return {
     tokens: {
       gapPx: probePx("--control-tally-gap"),
@@ -320,6 +389,8 @@ const MEASURE = `(() => {
       text: probeColor("--text"),
       link: probeColor("--link"),
     },
+    sidebarPulls: measureJoinedSidebarChooser("nav-toolbar-pulls"),
+    sidebarIssues: measureJoinedSidebarChooser("nav-toolbar-issues"),
     pullsChooser: [...document.querySelectorAll("#pulls-filters button.chip")].map(
       measureControlWithSpan,
     ),
@@ -406,12 +477,105 @@ try {
       assert(expectedGap > 0, `${tag}: --control-tally-gap must resolve to positive px`);
 
       const groups = [
+        { name: "sidebarPulls", items: m.sidebarPulls.tallies, selectedInk: m.tokens.link },
+        { name: "sidebarIssues", items: m.sidebarIssues.tallies, selectedInk: m.tokens.link },
         { name: "pullsChooser", items: m.pullsChooser, selectedInk: m.tokens.link },
         { name: "listTabs", items: m.listTabs, selectedInk: m.tokens.text },
         { name: "prTabs", items: m.prTabs, selectedInk: m.tokens.text },
         { name: "activityChips", items: m.activityChips, selectedInk: m.tokens.link },
         { name: "multiChips", items: m.multiChips, selectedInk: m.tokens.link },
       ];
+
+      // Both Pulls and Issues sidebar `Open | Closed | All` choosers inside the default
+      // 300 px `.tree-pane` must render as one joined segmented control: zero gap between
+      // adjacent segments, single outer rounded border, no individual-pill border/radius
+      // split, single row, and pixel-identical geometry between Pulls and Issues.
+      for (const [sideName, chooser] of [
+        ["sidebarPulls", m.sidebarPulls],
+        ["sidebarIssues", m.sidebarIssues],
+      ]) {
+        assert.equal(
+          chooser.dataFit,
+          null,
+          `${tag} ${sideName}: must remain joined (data-fit=null) at default 300px sidebar width`,
+        );
+        assert.equal(
+          chooser.groupBorderTopWidth,
+          "1px",
+          `${tag} ${sideName}: outer .chip-group must draw the single 1px frame`,
+        );
+        assert(
+          chooser.groupRadiusPx > 0,
+          `${tag} ${sideName}: outer .chip-group must be rounded (got ${chooser.groupRadiusPx}px)`,
+        );
+        assert.equal(chooser.chips.length, 3, `${tag} ${sideName}: expected Open/Closed/All`);
+        for (let i = 0; i < chooser.chips.length; i += 1) {
+          const chip = chooser.chips[i];
+          assert.equal(
+            chip.borderTopWidth,
+            "0px",
+            `${tag} ${sideName} "${chip.text}": joined segment must not draw individual top border`,
+          );
+          assert.equal(
+            chip.borderTopLeftRadius,
+            0,
+            `${tag} ${sideName} "${chip.text}": joined segment must not split into rounded pill`,
+          );
+          assert.equal(
+            chip.borderBottomRightRadius,
+            0,
+            `${tag} ${sideName} "${chip.text}": joined segment must not split into rounded pill`,
+          );
+          assert.equal(
+            chip.borderLeftWidth,
+            i === 0 ? "0px" : "1px",
+            `${tag} ${sideName} "${chip.text}": expected hairline interior divider on adjacent segments`,
+          );
+          assert(
+            Math.abs(chip.top - chooser.chips[0].top) <= 0.5,
+            `${tag} ${sideName} "${chip.text}": wrapped onto second line (${chip.top} vs ${chooser.chips[0].top})`,
+          );
+        }
+        for (const gap of chooser.adjacentGaps) {
+          assert(
+            Math.abs(gap) <= 0.5,
+            `${tag} ${sideName}: adjacent joined segments must meet with 0px gap (got ${gap}px)`,
+          );
+        }
+      }
+      assert(
+        Math.abs(m.sidebarPulls.groupWidth - m.sidebarIssues.groupWidth) <= 0.5,
+        `${tag}: Pulls (${m.sidebarPulls.groupWidth}px) and Issues (${m.sidebarIssues.groupWidth}px) choosers must have identical joined width`,
+      );
+
+      // Narrowing the sidebar to 180 px must wrap BOTH Pulls and Issues cleanly to cluster,
+      // and widening back to default 300 px must restore BOTH to joined.
+      const narrowWrap = await chrome.evaluate(`(async () => {
+        const pane = document.getElementById("sidebar-tree-pane");
+        const step = () => new Promise((r) => {
+          let k = 4;
+          const next = () => (--k ? requestAnimationFrame(next) : r());
+          requestAnimationFrame(next);
+        });
+        pane.style.width = "180px";
+        await step();
+        const narrow = {
+          pulls: document.querySelector("#nav-toolbar-pulls .chip-group").getAttribute("data-fit"),
+          issues: document.querySelector("#nav-toolbar-issues .chip-group").getAttribute("data-fit"),
+        };
+        pane.style.width = "";
+        await step();
+        const restored = {
+          pulls: document.querySelector("#nav-toolbar-pulls .chip-group").getAttribute("data-fit"),
+          issues: document.querySelector("#nav-toolbar-issues .chip-group").getAttribute("data-fit"),
+        };
+        return { narrow, restored };
+      })()`);
+      assert.deepEqual(
+        narrowWrap,
+        { narrow: { pulls: "wrap", issues: "wrap" }, restored: { pulls: null, issues: null } },
+        `${tag}: both Pulls and Issues must wrap at 180px and restore to joined at default 300px`,
+      );
 
       for (const { name, items, selectedInk } of groups) {
         const gaps = items.map((item) => item.gapPx);

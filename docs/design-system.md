@@ -3979,10 +3979,10 @@ The one exception is a joined group in a navigation toolbar, whose pane can be d
 narrower than a short set: while its whole line cannot hold it joined, it takes the
 cluster layout, and it takes the joined layout back once its line can.
 `filterControls.bind` keeps every such group fitted, and `data-fit="wrap"` on the group
-is how it asks for the cluster; the Pulls tab’s Show group is one
-([Navigation Toolbars Wrap](#navigation-toolbars-wrap)). A `.chip-menu` costs a click to
-see the options but stays one trigger wide however many there are, so use it when the
-set is unbounded or the pane cannot afford the full group.
+is how it asks for the cluster; the Pulls and Issues tabs’ Show groups share this
+contract ([Navigation Toolbars Wrap](#navigation-toolbars-wrap)). A `.chip-menu` costs a
+click to see the options but stays one trigger wide however many there are, so use it
+when the set is unbounded or the pane cannot afford the full group.
 
 The nav filter bar uses dropdowns throughout, because its age windows and size steps as
 segmented ramps would leave no room for anything else in a navigation pane.
@@ -4927,12 +4927,16 @@ The Files, Commits, Pulls, and Issues rows are one primitive, `.nav-toolbar-row`
   `--nav-metadata-line-height`, as any metadata line’s are; a tab is its own line, so
   the tab bar’s lines are a tab’s height apart.
 - **A segmented group.** One that its whole line cannot hold joined takes the cluster
-  layout until it can ([Groups Or Dropdowns](#groups-or-dropdowns)). Whether it fits is
-  measured on a copy in the joined layout, so the answer at one width is the same
-  whichever layout the group shows, and the two cannot alternate near the break.
-  A change to its text, or its toolbar shown again on its tab, is fitted before it
-  paints, and a change of size in the next frame, which a drag across the break shows
-  for one frame.
+  layout until it can ([Groups Or Dropdowns](#groups-or-dropdowns)); whenever its line
+  holds it joined (including Pulls and Issues `Open | Closed | All` choosers at the
+  default pane width), it renders as one joined outer pill with hairline interior
+  dividers and zero gap between adjacent segments.
+  Whether it fits is measured on a copy in the joined layout against the row’s true
+  content width (never double-deducting `.nav-toolbar` padding), so the answer at one
+  width is the same whichever layout the group shows, and the two cannot alternate near
+  the break. A change to its text, or its toolbar shown again on its tab, is fitted
+  before it paints, and a change of size in the next frame, which a drag across the
+  break shows for one frame.
 - **Keys.** Wrapping keeps the controls’ order, so reading the lines top to bottom meets
   them in their Tab order, and their keyboard numbers stay theirs.
 

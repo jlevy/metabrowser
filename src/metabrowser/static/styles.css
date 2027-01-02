@@ -1737,10 +1737,13 @@
   initial-value: 12px;
 }
 
+/* Set only on `.tree-pane > *`; `0px` elsewhere so `fitJoinedGroups` in
+   `static/filter-controls.js` applies integer-snap slack solely inside the
+   navigation column. */
 @property --pane-header-padding-x-raw {
   syntax: "<length>";
   inherits: true;
-  initial-value: 12px;
+  initial-value: 0px;
 }
 
 @property --content-padding-x-shown {

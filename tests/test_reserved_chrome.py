@@ -170,7 +170,11 @@ def test_every_tab_fills_one_toolbar_slot_at_one_height() -> None:
     app = (STATIC / "app.js").read_text(encoding="utf-8")
     assert '<div class="nav-filter-bar-main nav-toolbar-row">' in app
     panel = (GITHUB / "pulls-panel.js").read_text(encoding="utf-8")
-    assert 'filters.classList.add("nav-toolbar-row");' in panel
+    issues_panel = (GITHUB / "issues-panel.js").read_text(encoding="utf-8")
+    list_chrome = (GITHUB / "github-list-chrome.js").read_text(encoding="utf-8")
+    assert "mountListNavStateChooser(" in panel
+    assert "mountListNavStateChooser(" in issues_panel
+    assert 'filters.classList.add("nav-toolbar-row");' in list_chrome
     # The Commits tally is a metadata line, and one line of that is the slot's height, so in
     # the slot it keeps its own padding above and below and gives up only its inset and rule;
     # it wraps as the line does.

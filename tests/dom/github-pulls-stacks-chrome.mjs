@@ -1427,9 +1427,10 @@ try {
     measured.wrap = {};
     for (const set of ["kpress", "system"]) {
       await font(set);
-      for (const [digits, texts] of [
-        ["3-digit", { open: "100", closed: "200", all: "300" }],
-        ["4-digit", { open: "1,234", closed: "5,678", all: "6,912" }],
+      for (const [digits, texts, mustFitDefaultPane] of [
+        ["3-digit", { open: "100", closed: "200", all: "300" }, true],
+        ["realistic-4-digit", { open: "16", closed: "1,428", all: "1,444" }, true],
+        ["4-digit", { open: "1,234", closed: "5,678", all: "6,912" }, false],
       ]) {
         const label = `${set} fonts, ${digits} tallies`;
         const swept = await evaluate(
@@ -1461,6 +1462,16 @@ try {
             ),
           JSON.stringify(fits),
         );
+        if (mustFitDefaultPane) {
+          // Default 300 px sidebar (`--tree-pane-width`, 299 px toolbar width): PR state
+          // chooser must render as one joined 3-way segmented control, never split into
+          // separate rounded buttons while its joined width fits the toolbar row.
+          check(
+            `${label}: stays joined at default 300 px pane (joinedFrom=${joinedFrom} <= 299)`,
+            joinedFrom !== null && joinedFrom <= 299,
+            `joinedFrom=${joinedFrom}`,
+          );
+        }
         measured.wrap[label] = { oneLineFrom: verdict.oneLineFrom, joinedFrom };
         // The row's own observers, with no sweep fitting for them: joined at a pane that
         // holds the group, the cluster at the narrowest, each a frame or two after the resize.

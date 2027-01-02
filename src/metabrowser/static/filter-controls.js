@@ -477,21 +477,26 @@
         continue;
       }
       const style = view.getComputedStyle(line);
-      // `--pane-header-padding-x` snaps to whole pixels (`round(nearest, 4cqi, 1px)`), so
-      // `paddingLeft + paddingRight` steps by +2 px on a +1 px pane increase, making the
-      // raw content width dip by -1 px at every 25 px step boundary. Bounding against
-      // `2 * (rawPad + 0.5)` is strictly monotonic in pane width and always <= real room.
-      const rawPad = parseFloat(style.getPropertyValue("--pane-header-padding-x-raw"));
-      const actualPadX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
-      const padX =
-        Number.isFinite(rawPad) && rawPad > 0
-          ? Math.max(actualPadX, 2 * (rawPad + 0.5))
-          : actualPadX;
-      const room =
+      const actualRoom =
         line.getBoundingClientRect().width -
-        padX -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight) -
         parseFloat(style.borderLeftWidth) -
         parseFloat(style.borderRightWidth);
+      // Inside `.tree-pane > *`, `--pane-header-padding-x` snaps `--pane-header-padding-x-raw`
+      // (`clamp(8px, 4cqi, 20px)`) to whole pixels (`round(nearest, 4cqi, 1px)`), so
+      // `actualRoom` dips by -1 px at every 25 px step boundary where padding jumps +1 px on
+      // each side. That padding is already deducted once (either on `line` itself or on its
+      // parent `.nav-toolbar`), so deduct only the rounding slack (`<= 2 px`) between the
+      // snapped padding and its continuous upper bound `rawPad + 0.5` — never the full
+      // padding a second time. `room` stays strictly monotonic in pane width and <= `actualRoom`.
+      const rawPad = parseFloat(style.getPropertyValue("--pane-header-padding-x-raw"));
+      const snappedPad = parseFloat(style.getPropertyValue("--pane-header-padding-x"));
+      const snapSlack =
+        Number.isFinite(rawPad) && rawPad > 0 && Number.isFinite(snappedPad) && snappedPad > 0
+          ? Math.max(0, 2 * (rawPad + 0.5 - snappedPad))
+          : 0;
+      const room = actualRoom - snapSlack;
       const fits = joinedGroupFits({ joined: joinedWidth(group), room });
       if (fits && group.hasAttribute("data-fit")) {
         group.removeAttribute("data-fit");

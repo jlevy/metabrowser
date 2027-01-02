@@ -692,6 +692,70 @@ export function renderListNavTotalLine(statusEl, summary, mb, doc) {
 }
 
 /**
+ * Build, mount, and bind the shared sidebar `Show [Open | Closed | All]` joined segmented
+ * state chooser used by both Pulls (`pulls-panel.js`) and Issues (`issues-panel.js`).
+ *
+ * When *toolbar* is provided, attaches `.github-pulls-filters.nav-toolbar-row` to *toolbar*
+ * **before** calling `controls.bind`, so `filterControls`'s joined/wrap fitter always sees
+ * the enclosing `[data-nav-toolbar]` and keeps Pulls and Issues identical by construction.
+ *
+ * @param {Document} doc
+ * @param {NonNullable<MetabrowserPublicSdk["filterControls"]>} controls
+ * @param {{
+ *   key: string,
+ *   value: string,
+ *   toolbar?: HTMLElement | null,
+ *   onSelect: (value: ListStateFilter) => void,
+ * }} options
+ * @returns {{
+ *   element: HTMLElement,
+ *   tallies: Array<{chip: HTMLButtonElement, value: ListStateFilter, tally: HTMLElement}>,
+ *   unbind: () => void,
+ * }}
+ */
+export function mountListNavStateChooser(doc, controls, options) {
+  const filters = doc.createElement("div");
+  filters.className = "github-pulls-filters";
+  filters.innerHTML = controls.groupHtml({
+    key: options.key,
+    select: "one",
+    layout: "joined",
+    label: "Show",
+    options: STATE_TABS.map(({ id, label }) => ({ value: id, label })),
+    value: options.value,
+  });
+  /** @type {Array<{chip: HTMLButtonElement, value: ListStateFilter, tally: HTMLElement}>} */
+  const tallies = [...filters.querySelectorAll("button")].flatMap((button) => {
+    const chip = /** @type {HTMLButtonElement} */ (button);
+    const value = chip.dataset?.chipValue;
+    if (value !== "open" && value !== "closed" && value !== "all") {
+      return [];
+    }
+    const tally = doc.createElement("span");
+    tally.className = "control-tally";
+    tally.setAttribute("aria-hidden", "true");
+    chip.append(tally);
+    return [{ chip, value, tally }];
+  });
+  if (options.toolbar) {
+    filters.classList.add("nav-toolbar-row");
+    options.toolbar.replaceChildren(filters);
+  }
+  const unbind = controls.bind(filters, {
+    onChange(key, value, select) {
+      if (
+        key === options.key &&
+        (select === undefined || select === "one") &&
+        (value === "open" || value === "closed" || value === "all")
+      ) {
+        options.onSelect(value);
+      }
+    },
+  });
+  return { element: filters, tallies, unbind };
+}
+
+/**
  * Build persistent Open / Closed / All `.tab-btn` buttons with tabular counts so live
  * updates never recreate buttons or drop keyboard focus.
  *
