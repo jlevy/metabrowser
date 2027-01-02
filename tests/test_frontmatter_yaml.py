@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import re
 from typing import Any
 
 import pytest
 from ruamel.yaml import YAML
+from ruamel.yaml import resolver as ruamel_resolver
 
 from metabrowser import frontmatter_yaml
 from metabrowser.builtin_plugins.structured import parser as structured_parser
@@ -514,3 +516,219 @@ def test_frontmatter_error_type_preserved_on_over_budget(monkeypatch: pytest.Mon
     assert exc_type is FrontmatterError
     assert over_budget is True
     assert f"more than {YAML_MAX_DEPTH} levels" in message
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("|\n#x\n", ["#x\n"]),
+        (">\n#x\n", ["#x\n"]),
+        ("a: 1\n---\n|\n#x\n", [{"a": 1}, "#x\n"]),
+        ("a: 1\n---\n>\n#x\n", [{"a": 1}, "#x\n"]),
+        ("a: 1\n--- |\n#x\n", [{"a": 1}, "#x\n"]),
+        ("a: 1\n---\n# c\n|\n#x\n", [{"a": 1}, "#x\n"]),
+        ("a: 1\r---\r|\r#x\r", [{"a": 1}, "#x\n"]),
+        ("a: 1\r---\r>\r#x\r", [{"a": 1}, "#x\n"]),
+        ("a: 1\n---\n|-\n#x\n", [{"a": 1}, "#x"]),
+        ("a: 1\n---\n>+\n#x\n\n", [{"a": 1}, "#x\n\n"]),
+    ],
+)
+def test_multi_document_root_block_scalar_parity(
+    monkeypatch: pytest.MonkeyPatch, text: str, expected: list[object]
+) -> None:
+    """Root block scalars starting with `#` must preserve content in doc 1 and doc 2+."""
+
+    docs = _assert_parity(
+        monkeypatch, lambda: load_bounded_yaml_documents(text, max_expanded_size=100_000)
+    )
+    assert docs == expected
+
+    native = _assert_parity(
+        monkeypatch,
+        lambda: load_bounded_native_yaml_documents(
+            text, max_expanded_size=100_000, max_nodes=10_000
+        ),
+    )
+    assert native == expected
+
+    if len(expected) == 1:
+        assert _assert_parity(monkeypatch, lambda: load_frontmatter_yaml(text)) == expected[0]
+        assert (
+            _assert_parity(monkeypatch, lambda: load_bounded_yaml(text, max_expanded_size=100_000))
+            == expected[0]
+        )
+
+
+@pytest.mark.parametrize(
+    ("text", "budget", "expected"),
+    [
+        ("a: 1e15\na: 1\n", 15, {"a": 1}),
+        ("a: [1e15, 1e15, 1e15]\na: 1\n", 30, {"a": 1}),
+        ("a: 1e15\nb: {}\na: 1\n", 24, {"a": 1, "b": {}}),
+        ("a: 1e15\nb: []\na: 1\n", 24, {"a": 1, "b": []}),
+    ],
+)
+def test_keep_last_duplicate_overwritten_value_exceeding_built_budget_parity(
+    monkeypatch: pytest.MonkeyPatch, text: str, budget: int, expected: dict[str, object]
+) -> None:
+    """``keep_last_duplicate=True`` must accept documents whose overwritten value overflows
+    built budget while the raw graph fits *max_expanded_size*."""
+
+    result = _assert_parity(
+        monkeypatch,
+        lambda: load_bounded_yaml(text, max_expanded_size=budget, keep_last_duplicate=True),
+    )
+    assert result == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "budget"),
+    [
+        # Raw graph size is 12 (> 11): both modes refuse with over_budget=True.
+        ("a: 1e15\na: 1\n", 11),
+        # Raw graph size already exceeds budget before any duplicate key.
+        ("a: 123456789012345\na: 1\n", 10),
+        # No overriding duplicate key: built size overflows budget in both modes.
+        ("a: 1e15\n", 15),
+    ],
+)
+def test_keep_last_duplicate_still_refuses_true_budget_overflows(
+    monkeypatch: pytest.MonkeyPatch, text: str, budget: int
+) -> None:
+    c_res, p_res = _run_both_modes(
+        monkeypatch,
+        lambda: load_bounded_yaml(text, max_expanded_size=budget, keep_last_duplicate=True),
+    )
+    assert c_res == p_res
+    assert c_res[0] is False
+    exc_type, over_budget, _message = c_res[1]  # type: ignore[misc]
+    assert exc_type is BoundedYamlError
+    assert over_budget is True
+
+
+@pytest.mark.parametrize(
+    ("text", "loader_name"),
+    [
+        ("a: 1234567890\nb: [1, 2\n", "bounded"),
+        ("a: 1234567890\nb: [1, 2\n", "documents"),
+        ("a: 1234567890\nb: [1, 2\n", "native"),
+        ("a: 1234567890\n---\nb: 2\n", "bounded"),
+        ("a: 1234567890\nb: *undef\n", "bounded"),
+        ("a: 1234567890\nb: *undef\n", "documents"),
+        ("a: 1234567890\nb: *undef\n", "native"),
+        ("a: 1234567890\nb: !custom 1\n", "native"),
+    ],
+)
+def test_c_first_streaming_budget_short_circuits_before_trailing_errors(
+    monkeypatch: pytest.MonkeyPatch, text: str, loader_name: str
+) -> None:
+    """``c-first`` enforces expansion budgets incrementally while streaming, refusing
+    already over-budget inputs with ``over_budget=True`` before scanning trailing parse
+    errors, extra documents, undefined aliases, or unsupported tags."""
+
+    def _run() -> object:
+        if loader_name == "bounded":
+            return load_bounded_yaml(text, max_expanded_size=5)
+        if loader_name == "documents":
+            return load_bounded_yaml_documents(text, max_expanded_size=5)
+        return load_bounded_native_yaml_documents(text, max_expanded_size=5, max_nodes=100)
+
+    c_res, p_res = _run_both_modes(monkeypatch, _run)
+    assert c_res[0] is False and p_res[0] is False
+    c_type, c_over_budget, _ = c_res[1]  # type: ignore[misc]
+    p_type, p_over_budget, _ = p_res[1]  # type: ignore[misc]
+    assert c_type is BoundedYamlError and c_over_budget is True
+    assert p_type is BoundedYamlError and p_over_budget is False
+
+
+def _strip_verbose_whitespace(pattern: str) -> str:
+    """Strip unescaped ``re.VERBOSE`` whitespace outside ``[...]`` character classes."""
+
+    out: list[str] = []
+    in_class = False
+    escaped = False
+    for ch in pattern:
+        if escaped:
+            out.append(ch)
+            escaped = False
+        elif ch == "\\":
+            out.append(ch)
+            escaped = True
+        elif in_class:
+            if ch == "]":
+                in_class = False
+            out.append(ch)
+        elif ch == "[":
+            in_class = True
+            out.append(ch)
+        elif ch in " \t\r\n":
+            continue
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _literal_alternatives(pattern: str) -> set[str]:
+    """Extract literal ``^(?:a|b|c)$`` alternatives from a normalized ruamel resolver regex."""
+
+    assert pattern.startswith("^(?:") and pattern.endswith(")$"), pattern
+    inner = pattern[4:-2]
+    return {re.sub(r"\\(.)", r"\1", part) for part in inner.split("|")}
+
+
+def test_yaml_12_resolver_patterns_match_ruamel_implicit_resolvers() -> None:
+    """Pin ``frontmatter_yaml``'s YAML 1.2 scalar tables and regexes against
+    ``ruamel.yaml.resolver.implicit_resolvers`` for ``(1, 2)`` so any future ``ruamel.yaml``
+    upgrade that changes implicit resolution fails loudly."""
+
+    resolvers_12: dict[str, tuple[re.Pattern[str], list[str]]] = {}
+    for versions, tag, regexp, first in ruamel_resolver.implicit_resolvers:
+        if (1, 2) in versions:
+            assert isinstance(regexp, re.Pattern), f"expected compiled Pattern for {tag}"
+            assert tag not in resolvers_12, f"duplicate (1, 2) implicit resolver for {tag}"
+            assert regexp.flags & ~(re.UNICODE | re.VERBOSE) == 0, (
+                f"unexpected regex flags {regexp.flags!r} on {tag}"
+            )
+            resolvers_12[tag] = (regexp, list(first))
+
+    tag_prefix = "tag:yaml.org,2002:"
+    assert set(resolvers_12) == {
+        tag_prefix + name
+        for name in ("bool", "float", "int", "merge", "null", "timestamp", "value", "yaml")
+    }
+
+    def _anchored_pattern(tag_name: str) -> str:
+        raw = _strip_verbose_whitespace(resolvers_12[tag_prefix + tag_name][0].pattern)
+        assert raw.startswith("^") and raw.endswith("$"), raw
+        return r"\A" + raw[1:-1] + r"\Z"
+
+    assert frontmatter_yaml._RUAMEL_INT_12.pattern == _anchored_pattern("int")
+    assert frontmatter_yaml._RUAMEL_FLOAT_12.pattern == _anchored_pattern("float")
+    assert frontmatter_yaml._RUAMEL_TIMESTAMP_12.pattern == _anchored_pattern("timestamp")
+
+    numeric_first = frozenset().union(
+        *(resolvers_12[tag_prefix + name][1] for name in ("int", "float", "timestamp"))
+    )
+    assert numeric_first == frontmatter_yaml._NUMERIC_FIRST
+
+    bool_literals = _literal_alternatives(
+        _strip_verbose_whitespace(resolvers_12[tag_prefix + "bool"][0].pattern)
+    )
+    null_literals = _literal_alternatives(
+        _strip_verbose_whitespace(resolvers_12[tag_prefix + "null"][0].pattern)
+    )
+    expected_plain: dict[str, object] = {
+        **{lit: (lit.lower() == "true") for lit in bool_literals},
+        **dict.fromkeys(null_literals, None),
+    }
+    assert expected_plain == frontmatter_yaml._PLAIN_LITERALS
+
+    fallback_literals = frozenset().union(
+        *(
+            _literal_alternatives(
+                _strip_verbose_whitespace(resolvers_12[tag_prefix + name][0].pattern)
+            )
+            for name in ("merge", "value", "yaml")
+        )
+    )
+    assert fallback_literals == frontmatter_yaml._FALLBACK_PLAIN_SCALARS

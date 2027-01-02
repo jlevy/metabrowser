@@ -34,11 +34,16 @@ The loader defaults to a guarded C-first fast path over PyYAML's bundled libyaml
 including free-threaded Python ``3.14t`` and Windows ARM64) with exact YAML 1.2 core
 scalar semantics and the same depth, node, and expansion bounds. Any construct outside
 the verified C-first subset (aliases, anchors, merge keys, explicit tags, directives,
-tabs, embedded BOMs, complex keys, ``typed=True``, ``METABROWSER_PURE_YAML=1``, or any
-C parser error) falls back cleanly to ruamel's pure-Python safe loader so accepted
-values and error messages stay identical. The pure-Python loader owns its YAML instance
-(so nothing registered on ``frontmatter_format``'s shared instances changes what it
-reads), reads YAML 1.2 only, and suppresses ruamel's reused-anchor warnings.
+root block scalars, tabs, embedded BOMs, complex keys, ``typed=True``,
+``METABROWSER_PURE_YAML=1``, or any C parser error) falls back cleanly to ruamel's
+pure-Python safe loader so accepted values and in-budget error messages stay identical.
+Depth, node, and expansion budgets are enforced incrementally while streaming, so an
+input that already exceeds a budget may be refused with ``over_budget=True`` before
+scanning trailing syntax errors, extra documents, undefined aliases, or unsupported
+tags (both modes refuse the input; early short-circuiting tightens DoS safety). The
+pure-Python loader owns its YAML instance (so nothing registered on
+``frontmatter_format``'s shared instances changes what it reads), reads YAML 1.2 only,
+and suppresses ruamel's reused-anchor warnings.
 
 :func:`load_bounded_native_yaml_documents` shares the same guarded C-first fast path
 and pure-Python composer/graph measurement, preserving native Python values (including
@@ -450,6 +455,7 @@ def _load(
                 stream=stream,
                 max_nodes=max_nodes,
                 native=False,
+                keep_last=keep_last,
             )
             if fast is not _FALLBACK:
                 return fast
@@ -516,9 +522,6 @@ _SURROGATE_RE: Final = re.compile("[\ud800-\udfff]")
 _BLOCK_HEADER_COMMENT: Final = re.compile(r"#(?:(?<=[|>]#)|(?<=[|>][-+0-9]#)|(?<=[|>][-+0-9]{2}#))")
 _SPACE_ONLY_LINE: Final = re.compile(r"(?:\r\n?|\n)( ++)(?=\r|\n)")
 _BLOCK_HEADER_AT_LINE_END: Final = re.compile(r"[|>][-+0-9]{0,2}(?: ++#| *+\Z)")
-_ROOT_BLOCK_SCALAR: Final = re.compile(
-    r"(?:[ \r\n]++|#[^\r\n]*+|(?:---|\.\.\.)(?=[ \r\n]|\Z))*+[|>]"
-)
 _FLOW_VALUE_COLON: Final = re.compile(r":(?<=[ \r\n\"']:)(?![ \r\n])")
 _DOCUMENT_END: Final = re.compile(r"\.\.\.(?=[ \r\n]|\Z)(?<![^\r\n]\.\.\.)")
 
@@ -590,9 +593,7 @@ def _needs_pure_parser(text: str) -> bool:
         return True
     if _FLOW_VALUE_COLON.search(text) is not None:
         return True
-    if "..." in text and _DOCUMENT_END.search(text) is not None:
-        return True
-    return _ROOT_BLOCK_SCALAR.match(text) is not None
+    return "..." in text and _DOCUMENT_END.search(text) is not None
 
 
 def _resolve_plain_scalar_12(raw: str, *, native: bool) -> tuple[object, int]:
@@ -678,14 +679,18 @@ def _load_c_fast(
     stream: bool,
     max_nodes: int | None,
     native: bool,
+    keep_last: bool = False,
 ) -> object:
     """Parse *text* directly over PyYAML's bundled libyaml :class:`yaml._yaml.CParser`.
 
     Enforces exact YAML 1.2 scalar semantics plus :data:`YAML_MAX_DEPTH`, *max_nodes*,
     and *budget*. Returns :data:`_FALLBACK` on any guarded construct (anchors, aliases,
-    explicit tags, directives, merge keys, complex keys, duplicate keys, tabs, embedded
-    BOMs, or any C parser error) so pure-Python ruamel answers with identical values and
-    diagnostics.
+    explicit tags, directives, merge keys, complex keys, duplicate keys, root block
+    scalars, ``keep_last`` built-size overflows whose raw graph fits *budget*, tabs,
+    embedded BOMs, or any C parser error) so pure-Python ruamel answers with identical
+    values and in-budget diagnostics. Budgets are enforced incrementally while streaming,
+    so an input that already exceeds a budget refuses immediately before scanning trailing
+    syntax errors, extra documents, undefined aliases, or unsupported tags.
     """
 
     if _CParser is None or os.environ.get(PURE_YAML_ENV, "") not in ("", "0"):
@@ -731,6 +736,8 @@ def _load_c_fast(
             if ev_type is scalar_event:
                 if event.anchor is not None or event.tag is not None or not in_doc:
                     return fallback
+                if not containers and event.style in ("|", ">"):
+                    return fallback
                 if nodes_left is not None:
                     nodes_left -= 1
                     if nodes_left < 0:
@@ -757,7 +764,11 @@ def _load_c_fast(
                         key = key_val if isinstance(key_val, str) else json_dumps(key_val)
                         doc_graph_size += raw_cost
                         remaining -= 1 + len(key)
-                        if doc_graph_size > doc_budget or remaining < 0:
+                        if doc_graph_size > doc_budget:
+                            raise _ExpansionBudgetError
+                        if remaining < 0:
+                            if keep_last:
+                                return fallback
                             raise _ExpansionBudgetError
                     if key in containers[-1]:
                         return fallback
@@ -777,7 +788,11 @@ def _load_c_fast(
                     else:
                         doc_graph_size += raw_cost
                         remaining -= 1 + built_size
-                        if doc_graph_size > doc_budget or remaining < 0:
+                        if doc_graph_size > doc_budget:
+                            raise _ExpansionBudgetError
+                        if remaining < 0:
+                            if keep_last:
+                                return fallback
                             raise _ExpansionBudgetError
                     if not containers:
                         doc_root = val
@@ -804,7 +819,11 @@ def _load_c_fast(
                 else:
                     doc_graph_size += 1
                     remaining -= 1
-                    if doc_graph_size > doc_budget or remaining < 0:
+                    if doc_graph_size > doc_budget:
+                        raise _ExpansionBudgetError
+                    if remaining < 0:
+                        if keep_last:
+                            return fallback
                         raise _ExpansionBudgetError
                 mapping: dict[str, Any] = {}
                 if not containers:
@@ -835,7 +854,11 @@ def _load_c_fast(
                 else:
                     doc_graph_size += 1
                     remaining -= 1
-                    if doc_graph_size > doc_budget or remaining < 0:
+                    if doc_graph_size > doc_budget:
+                        raise _ExpansionBudgetError
+                    if remaining < 0:
+                        if keep_last:
+                            return fallback
                         raise _ExpansionBudgetError
                 seq: list[Any] = []
                 if not containers:

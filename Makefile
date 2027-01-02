@@ -418,12 +418,12 @@ UV_RUN_YAML_ACCEL := $(UV) run --frozen --isolated --extra yaml-accelerator --gr
 
 test-yaml-accelerator:
 	$(UV_RUN_YAML_ACCEL) python -c \
-		"import softschema, metabrowser.frontmatter_yaml as fy; assert softschema.yaml_parser_mode() == 'c-first', softschema.yaml_parser_mode(); assert fy.yaml_parser_mode() == 'c-first', fy.yaml_parser_mode()"
+		"import frontmatter_format, softschema, metabrowser.frontmatter_yaml as fy; assert softschema.yaml_parser_mode() == 'c-first', softschema.yaml_parser_mode(); assert frontmatter_format.yaml_parser_mode() == 'c-first', frontmatter_format.yaml_parser_mode(); assert fy.yaml_parser_mode() == 'c-first', fy.yaml_parser_mode()"
 	$(STRICT_SKIPS) $(UV_RUN_YAML_ACCEL) pytest -rs -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0 \
 		$(YAML_ACCELERATOR_TESTS)
 	METABROWSER_PURE_YAML=1 SOFTSCHEMA_PURE_YAML=1 FRONTMATTER_FORMAT_PURE_YAML=1 \
 		$(UV_RUN_YAML_ACCEL) python -c \
-		"import softschema, metabrowser.frontmatter_yaml as fy; assert softschema.yaml_parser_mode() == 'pure', softschema.yaml_parser_mode(); assert fy.yaml_parser_mode() == 'pure', fy.yaml_parser_mode()"
+		"import frontmatter_format, softschema, metabrowser.frontmatter_yaml as fy; assert softschema.yaml_parser_mode() == 'pure', softschema.yaml_parser_mode(); assert frontmatter_format.yaml_parser_mode() == 'pure', frontmatter_format.yaml_parser_mode(); assert fy.yaml_parser_mode() == 'pure', fy.yaml_parser_mode()"
 	METABROWSER_PURE_YAML=1 SOFTSCHEMA_PURE_YAML=1 FRONTMATTER_FORMAT_PURE_YAML=1 \
 		$(STRICT_SKIPS) $(UV_RUN_YAML_ACCEL) pytest -rs -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0 \
 		$(YAML_ACCELERATOR_TESTS)

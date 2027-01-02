@@ -17,6 +17,7 @@ env:
   METABROWSER_STATE_DIR: "/tmp/metabrowser-doctor-golden-never-created/state"
   METABROWSER_EVENT_LOG: "1"
   METABROWSER_CACHE_RESERVE_MB: "0"
+  METABROWSER_PURE_YAML: "0"
   SOFTSCHEMA_PURE_YAML: "1"
 patterns:
   FAKE_GH: '[^\s"]+/fixtures/github-status/gh'
