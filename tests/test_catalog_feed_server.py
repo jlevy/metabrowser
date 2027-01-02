@@ -661,6 +661,276 @@ def test_api_catalog_coalesces_concurrent_requests_and_caches_pre_gzipped_body(
     assert not events_route._CATALOG_ETAG_BY_CHECKPOINT
 
 
+def test_api_catalog_coalesces_caller_arriving_during_in_flight_encode(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A caller arriving after read completes and while encode is in flight joins the encode."""
+
+    for index in range(60):
+        (tmp_path / f"item-{index:03d}.txt").write_text("x")
+
+    read_calls = 0
+    checkpoint_calls = 0
+    encode_calls = 0
+    gzip_calls = 0
+    real_encode = events_route._encode_catalog
+    real_gzip = events_route.delivery.gzip_bytes
+    real_to_thread = asyncio.to_thread
+
+    def counting_encode(
+        pages: tuple[tuple[CatalogRecord, ...], ...],
+        status: str,
+        revision: int,
+    ) -> bytes:
+        nonlocal encode_calls
+        encode_calls += 1
+        return real_encode(pages, status, revision)
+
+    def counting_gzip(data: bytes) -> bytes:
+        nonlocal gzip_calls
+        gzip_calls += 1
+        return real_gzip(data)
+
+    async def run() -> list[Any]:
+        nonlocal read_calls, checkpoint_calls
+        async with inventory_harness(tmp_path) as harness:
+            events_route._clear_catalog_caches()
+            encode_entered = asyncio.Event()
+            release_encode = asyncio.Event()
+            late_checkpoints_done = asyncio.Event()
+
+            async def gated_to_thread(func: Any, /, *args: Any, **kwargs: Any) -> Any:
+                if func is counting_encode:
+                    encode_entered.set()
+                    await release_encode.wait()
+                return await real_to_thread(func, *args, **kwargs)
+
+            monkeypatch.setattr(events_route, "_encode_catalog", counting_encode)
+            monkeypatch.setattr(events_route.delivery, "gzip_bytes", counting_gzip)
+            monkeypatch.setattr(asyncio, "to_thread", gated_to_thread)
+            real_read = harness.runtime.coordinator.read
+
+            async def counting_read(
+                request: ReadRequest,
+                *,
+                include_catalog_decorations: bool = False,
+            ) -> Any:
+                nonlocal read_calls, checkpoint_calls
+                is_catalog = any(isinstance(query, CatalogQuery) for query in request.queries)
+                if is_catalog:
+                    read_calls += 1
+                result = await real_read(
+                    request,
+                    include_catalog_decorations=include_catalog_decorations,
+                )
+                if not request.queries:
+                    checkpoint_calls += 1
+                    if checkpoint_calls >= 3:
+                        late_checkpoints_done.set()
+                return result
+
+            monkeypatch.setattr(harness.runtime.coordinator, "read", counting_read)
+            first = asyncio.create_task(
+                api_catalog(cast(Any, _FakeRequest(harness.app, {"Accept-Encoding": "gzip"})))
+            )
+            try:
+                await asyncio.wait_for(encode_entered.wait(), timeout=2.0)
+                assert not events_route._CATALOG_READ_IN_FLIGHT
+                assert not events_route._CATALOG_BODY_CACHE
+                assert events_route._CATALOG_ENCODE_IN_FLIGHT
+
+                second_gzip = asyncio.create_task(
+                    api_catalog(cast(Any, _FakeRequest(harness.app, {"Accept-Encoding": "gzip"})))
+                )
+                third_plain = asyncio.create_task(api_catalog(cast(Any, _FakeRequest(harness.app))))
+                await asyncio.wait_for(late_checkpoints_done.wait(), timeout=2.0)
+                await asyncio.sleep(0)
+                assert not second_gzip.done()
+                assert not third_plain.done()
+                assert not events_route._CATALOG_BODY_CACHE
+                assert read_calls == 1
+            finally:
+                release_encode.set()
+            return list(await asyncio.gather(first, second_gzip, third_plain))
+
+    responses = asyncio.run(run())
+    assert read_calls == 1
+    assert encode_calls == 1
+    assert gzip_calls == 1
+    first_gz, second_gz, plain = responses
+    expected_payload = json.loads(bytes(plain.body))
+    for gz_resp in (first_gz, second_gz):
+        assert gz_resp.status_code == 200
+        assert gz_resp.headers["Content-Encoding"] == "gzip"
+        assert gz_resp.headers["ETag"] == plain.headers["ETag"]
+        assert json.loads(gzip.decompress(bytes(gz_resp.body))) == expected_payload
+
+
+def test_api_catalog_cancelled_200_waiter_does_not_trigger_orphan_encode(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancelling a 200 waiter mid-read unregisters it so 304-only or empty flights skip encode."""
+
+    for index in range(60):
+        (tmp_path / f"item-{index:03d}.txt").write_text("x")
+
+    encode_calls = 0
+    gzip_calls = 0
+    real_encode = events_route._encode_catalog
+    real_gzip = events_route.delivery.gzip_bytes
+
+    def counting_encode(
+        pages: tuple[tuple[CatalogRecord, ...], ...], status: str, revision: int
+    ) -> bytes:
+        nonlocal encode_calls
+        encode_calls += 1
+        return real_encode(pages, status, revision)
+
+    def counting_gzip(data: bytes) -> bytes:
+        nonlocal gzip_calls
+        gzip_calls += 1
+        return real_gzip(data)
+
+    async def run() -> Any:
+        async with inventory_harness(tmp_path) as harness:
+            events_route._clear_catalog_caches()
+            seed = await api_catalog(cast(Any, _FakeRequest(harness.app)))
+            etag = seed.headers["ETag"]
+            events_route._clear_catalog_caches()
+            monkeypatch.setattr(events_route, "_encode_catalog", counting_encode)
+            monkeypatch.setattr(events_route.delivery, "gzip_bytes", counting_gzip)
+
+            real_read = harness.runtime.coordinator.read
+            entered = asyncio.Event()
+            release = asyncio.Event()
+            checkpoints = 0
+            both_checkpointed = asyncio.Event()
+
+            async def gated_read(
+                request: ReadRequest, *, include_catalog_decorations: bool = False
+            ) -> Any:
+                if any(isinstance(query, CatalogQuery) for query in request.queries):
+                    entered.set()
+                    await release.wait()
+                result = await real_read(
+                    request, include_catalog_decorations=include_catalog_decorations
+                )
+                if not request.queries:
+                    nonlocal checkpoints
+                    checkpoints += 1
+                    if checkpoints >= 2:
+                        both_checkpointed.set()
+                return result
+
+            monkeypatch.setattr(harness.runtime.coordinator, "read", gated_read)
+            cancelled_200 = asyncio.create_task(
+                api_catalog(cast(Any, _FakeRequest(harness.app, {"Accept-Encoding": "gzip"})))
+            )
+            live_304 = asyncio.create_task(
+                api_catalog(
+                    cast(
+                        Any,
+                        _FakeRequest(
+                            harness.app, {"If-None-Match": etag, "Accept-Encoding": "gzip"}
+                        ),
+                    )
+                )
+            )
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=2.0)
+                await asyncio.wait_for(both_checkpointed.wait(), timeout=2.0)
+                await asyncio.sleep(0)
+                cancelled_200.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await cancelled_200
+            finally:
+                release.set()
+            return await live_304
+
+    revalidated = asyncio.run(run())
+    assert revalidated.status_code == 304
+    assert encode_calls == 0
+    assert gzip_calls == 0
+
+
+def test_api_catalog_mixed_304_and_200_read_flight_coalesces_one_read_and_one_encode(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 304 caller and a 200 caller joining one read flight share one read and encode once."""
+
+    for index in range(60):
+        (tmp_path / f"item-{index:03d}.txt").write_text("x")
+
+    read_calls = 0
+    encode_calls = 0
+    real_encode = events_route._encode_catalog
+
+    def counting_encode(
+        pages: tuple[tuple[CatalogRecord, ...], ...], status: str, revision: int
+    ) -> bytes:
+        nonlocal encode_calls
+        encode_calls += 1
+        return real_encode(pages, status, revision)
+
+    async def run() -> tuple[Any, Any, str]:
+        nonlocal read_calls
+        async with inventory_harness(tmp_path) as harness:
+            events_route._clear_catalog_caches()
+            seed = await api_catalog(cast(Any, _FakeRequest(harness.app)))
+            etag = seed.headers["ETag"]
+            events_route._clear_catalog_caches()
+            monkeypatch.setattr(events_route, "_encode_catalog", counting_encode)
+
+            real_read = harness.runtime.coordinator.read
+            entered = asyncio.Event()
+            release = asyncio.Event()
+            checkpoints = 0
+            both_checkpointed = asyncio.Event()
+
+            async def gated_read(
+                request: ReadRequest, *, include_catalog_decorations: bool = False
+            ) -> Any:
+                nonlocal read_calls, checkpoints
+                is_catalog = any(isinstance(query, CatalogQuery) for query in request.queries)
+                if is_catalog:
+                    read_calls += 1
+                    entered.set()
+                    await release.wait()
+                result = await real_read(
+                    request, include_catalog_decorations=include_catalog_decorations
+                )
+                if not request.queries:
+                    checkpoints += 1
+                    if checkpoints >= 2:
+                        both_checkpointed.set()
+                return result
+
+            monkeypatch.setattr(harness.runtime.coordinator, "read", gated_read)
+            first_304 = asyncio.create_task(
+                api_catalog(cast(Any, _FakeRequest(harness.app, {"If-None-Match": etag})))
+            )
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=2.0)
+                second_200 = asyncio.create_task(api_catalog(cast(Any, _FakeRequest(harness.app))))
+                await asyncio.wait_for(both_checkpointed.wait(), timeout=2.0)
+                await asyncio.sleep(0)
+            finally:
+                release.set()
+            resp_304, resp_200 = await asyncio.gather(first_304, second_200)
+            return resp_304, resp_200, etag
+
+    resp_304, resp_200, etag = asyncio.run(run())
+    assert read_calls == 1
+    assert encode_calls == 1
+    assert resp_304.status_code == 304
+    assert resp_304.headers["ETag"] == etag
+    assert resp_200.status_code == 200
+    assert resp_200.headers["ETag"] == etag
+
+
 def test_api_catalog_cold_304_skips_json_encoding_and_gzip(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
