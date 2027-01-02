@@ -448,6 +448,108 @@ TABLE_PLUGIN = "table"
 # through [[table_source]]. Only "folder" takes an offer predicate.
 _CORE_TABLE_SOURCE_KINDS: frozenset[str] = frozenset({"folder", "unknown-jsonl"})
 
+_LOG_ADAPTER_ID = re.compile(r"^[a-z][a-z0-9_-]*$")
+_MAX_LOG_ADAPTER_PREDICATE_KEYS = 16
+_MAX_LOG_ADAPTER_IN_VALUES = 32
+_LOG_ADAPTER_SNIFF_LINES = 20
+
+LogScalar = str | int | bool | None
+
+
+class LogAdapterMatchHead(BaseModel):
+    """Bounded declarative JSONL head predicate evaluated over the first 20 lines.
+
+    Core evaluates these predicates locally without issuing any backend RPC
+    during adapter sniffing. A line satisfies the predicate when it parses as a
+    JSON object and satisfies every declared ``equals``, ``in``, ``prefix``, and
+    ``has_any_key`` constraint. The adapter matches a file when at least one of
+    its first 20 non-empty lines satisfies the predicate.
+    """
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    equals: dict[str, LogScalar] = Field(default_factory=dict)
+    in_: dict[str, list[LogScalar]] = Field(alias="in", default_factory=dict)
+    prefix: dict[str, str] = Field(default_factory=dict)
+    has_any_key: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_bounds(self) -> Self:
+        total_keys = len(self.equals) + len(self.in_) + len(self.prefix) + len(self.has_any_key)
+        if total_keys == 0:
+            raise ValueError(
+                "match_head must set at least one of equals, in, prefix, or has_any_key"
+            )
+        if total_keys > _MAX_LOG_ADAPTER_PREDICATE_KEYS:
+            raise ValueError(
+                f"match_head defines {total_keys} constraints; maximum is "
+                f"{_MAX_LOG_ADAPTER_PREDICATE_KEYS}"
+            )
+        for mapping in (self.equals, self.in_, self.prefix):
+            for key in mapping:
+                if not key or len(key) > 128:
+                    raise ValueError(f"invalid match_head key {key!r}")
+        for key, choices in self.in_.items():
+            if not choices:
+                raise ValueError(f"match_head.in[{key!r}] must be non-empty")
+            if len(choices) > _MAX_LOG_ADAPTER_IN_VALUES:
+                raise ValueError(
+                    f"match_head.in[{key!r}] exceeds limit of {_MAX_LOG_ADAPTER_IN_VALUES} values"
+                )
+        for key in self.has_any_key:
+            if not key or len(key) > 128:
+                raise ValueError(f"invalid match_head.has_any_key entry {key!r}")
+        return self
+
+    def matches_object(self, record: Mapping[str, Any]) -> bool:
+        for key, expected in self.equals.items():
+            if key not in record:
+                return False
+            actual = record[key]
+            # Avoid Python's bool-is-int quirk (`True == 1`).
+            if type(actual) is not type(expected) or actual != expected:
+                return False
+        for key, choices in self.in_.items():
+            if key not in record:
+                return False
+            actual = record[key]
+            if not any(type(actual) is type(c) and actual == c for c in choices):
+                return False
+        for key, pfx in self.prefix.items():
+            actual = record.get(key)
+            if not isinstance(actual, str) or not actual.startswith(pfx):
+                return False
+        return not (self.has_any_key and not any(key in record for key in self.has_any_key))
+
+    def matches_head(self, lines: Iterable[str]) -> bool:
+        import json
+
+        checked = 0
+        for line in lines:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            checked += 1
+            if checked > _LOG_ADAPTER_SNIFF_LINES:
+                break
+            try:
+                parsed = json.loads(stripped)
+            except (ValueError, TypeError):
+                continue
+            if isinstance(parsed, dict) and self.matches_object(parsed):
+                return True
+        return False
+
+
+class LogAdapterSpec(BaseModel):
+    """One ``[[log_adapter]]`` block for a remote ``mb-backend/v1`` JSONL adapter."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(..., pattern=_LOG_ADAPTER_ID.pattern)
+    label: str = Field(default="")
+    match_head: LogAdapterMatchHead
+
 
 # ── Plugin manifest ────────────────────────────────────────────
 
@@ -577,6 +679,10 @@ class PluginManifest(BaseModel):
     table_source: list[TableSourceSpec] = Field(
         default_factory=list, description="Table source adapters for this plugin's kinds."
     )
+    log_adapter: list[LogAdapterSpec] = Field(
+        default_factory=list,
+        description="Declarative JSONL log adapters served over mb-backend/v1.",
+    )
 
     def validate_consistency(self, *, remote: bool = False) -> list[str]:
         """Return a list of human-readable validation problems.
@@ -672,6 +778,12 @@ class PluginManifest(BaseModel):
                 f"plugin '{self.plugin.name}' declares a [[table_source]] but does not "
                 f"require '{TABLE_PLUGIN}', whose routes serve it"
             )
+
+        seen_adapters: set[str] = set()
+        for adapter_spec in self.log_adapter:
+            if adapter_spec.id in seen_adapters:
+                problems.append(f"log_adapter '{adapter_spec.id}' is declared more than once")
+            seen_adapters.add(adapter_spec.id)
 
         for kr in self.kind:
             content = [f for f in CONTENT_MATCH_FIELDS if getattr(kr.match, f) is not None]

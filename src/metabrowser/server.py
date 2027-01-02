@@ -4722,16 +4722,26 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
     # ``foo.ndjson.gz`` land in this branch the same as ``foo.jsonl``.
     if ext in JSONL_EXTS:
         try:
+            from metabrowser.backends.extensions import (
+                parse_jsonl_with_remote_adapter_async,
+            )
             from metabrowser.projections import (
                 parse_jsonl_file_cached,
             )
 
             with server_timing.phase("read"):
-                parsed = await asyncio.to_thread(
-                    parse_jsonl_file_cached,
-                    target,
-                    overlay_digest=plugin_runtime.overlay_digest,
-                )
+                if plugin_runtime.remote_log_adapters:
+                    parsed = await parse_jsonl_with_remote_adapter_async(
+                        target,
+                        plugin_runtime,
+                        manager=getattr(request.app.state, "backend_manager", None),
+                    )
+                else:
+                    parsed = await asyncio.to_thread(
+                        parse_jsonl_file_cached,
+                        target,
+                        overlay_digest=plugin_runtime.overlay_digest,
+                    )
                 adapter = parsed.get("summary", {}).get("adapter")
                 kind = await asyncio.to_thread(
                     _classify_with_plugins,

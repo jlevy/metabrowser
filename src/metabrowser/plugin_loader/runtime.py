@@ -50,7 +50,7 @@ from metabrowser.plugin_loader.classify import (
     collect_folder_markers,
 )
 from metabrowser.plugin_loader.discovery import LoadedPlugin
-from metabrowser.plugin_loader.manifest import merge_views, view_entry
+from metabrowser.plugin_loader.manifest import LogAdapterMatchHead, merge_views, view_entry
 from metabrowser.plugin_loader.static_assets import (
     DirectoryOffer,
     FileOffer,
@@ -101,6 +101,17 @@ class RemoteHookTarget:
 
 
 @dataclass(frozen=True, slots=True)
+class RemoteLogAdapterTarget:
+    """Routing and declarative head-matching metadata for one remote ``[[log_adapter]]``."""
+
+    backend_id: str
+    plugin_name: str
+    adapter_id: str
+    label: str
+    match_head: LogAdapterMatchHead
+
+
+@dataclass(frozen=True, slots=True)
 class PluginRuntimeSnapshot:
     """Frozen snapshot of active plugins, classifiers, views, and backend clients.
 
@@ -133,8 +144,25 @@ class PluginRuntimeSnapshot:
     backend_clients: Mapping[str, BackendClient]
     remote_hooks: Mapping[tuple[str, str], RemoteHookTarget]
     remote_table_sources: Mapping[str, tuple[str, str]]
-    remote_log_adapters: Mapping[str, tuple[str, str]]
+    remote_log_adapters: Mapping[str, RemoteLogAdapterTarget]
     diagnostics: tuple[str, ...] = ()
+
+    def match_remote_log_adapter(self, head_lines: Sequence[str]) -> RemoteLogAdapterTarget | None:
+        """Evaluate remote ``[[log_adapter]]`` head predicates in canonical order."""
+        if not self.remote_log_adapters:
+            return None
+        for adapter_id in sorted(
+            self.remote_log_adapters,
+            key=lambda key: (
+                self.remote_log_adapters[key].backend_id,
+                self.remote_log_adapters[key].plugin_name,
+                key,
+            ),
+        ):
+            target = self.remote_log_adapters[adapter_id]
+            if target.match_head.matches_head(head_lines):
+                return target
+        return None
 
     @property
     def has_remote_overlay(self) -> bool:
@@ -270,7 +298,7 @@ def _compile_snapshot(
     container_exts: dict[str, dict[str, str]] = {}
     remote_hooks: dict[tuple[str, str], RemoteHookTarget] = {}
     remote_table_sources: dict[str, tuple[str, str]] = {}
-    remote_log_adapters: dict[str, tuple[str, str]] = {}
+    remote_log_adapters: dict[str, RemoteLogAdapterTarget] = {}
 
     for idx, plugin in enumerate(base_tuple):
         for kr in plugin.manifest.kind:
@@ -320,6 +348,15 @@ def _compile_snapshot(
         for ts in rplugin.manifest.table_source:
             if ts.wire:
                 remote_table_sources[ts.kind] = (rplugin.backend_id, rplugin.name)
+        for la in rplugin.manifest.log_adapter:
+            if la.id not in remote_log_adapters:
+                remote_log_adapters[la.id] = RemoteLogAdapterTarget(
+                    backend_id=rplugin.backend_id,
+                    plugin_name=rplugin.name,
+                    adapter_id=la.id,
+                    label=la.label or la.id,
+                    match_head=la.match_head,
+                )
 
     for plugin_obj in (*base_tuple, *remote_tuple):
         for kr in plugin_obj.manifest.kind:
