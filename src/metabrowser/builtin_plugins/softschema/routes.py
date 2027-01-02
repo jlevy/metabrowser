@@ -56,7 +56,13 @@ if TYPE_CHECKING:
     from softschema.collection import CollectionFile, CollectionListing, CollectionRecord
 
 _SCHEMA_READ_MAX_BYTES: Final = 512 * 1024
-_RECORD_READ_MAX_BYTES: Final = 512 * 1024
+# Bounded single-record read cap for `/api/plugin/softschema/describe`.
+# Covers `indexer._DEFAULT_MAX_FILE_BYTES` (1 MiB) with 2x headroom for standalone records
+# and Markdown prose bodies while bounding cold pure-Python `ruamel.yaml` parses. Measured
+# 2027-01-02 on macOS (arm64, Python 3.14, softschema==0.11.0): 2 MiB prose YAML parsed in
+# 5.2 s, 2 MiB JSON in 382 ms, and 2 MiB Markdown in 21 ms (well inside the 30 s CLI
+# deadline; 8 MiB dense YAML would risk exceeding the deadline).
+_RECORD_READ_MAX_BYTES: Final = 2 * 1024 * 1024
 _SCHEMA_JSON_MAX_NODES: Final = 65_536
 
 
@@ -550,7 +556,9 @@ async def describe_handler(request: Request) -> JSONResponse:
         if window.has_more:
             return JSONResponse({"code": "softschema_not_found"}, status_code=404)
 
-        if is_schema_filename(name) or offers_schema_file(window.data, ext):
+        if is_schema_filename(name) or (
+            len(window.data) <= _SCHEMA_READ_MAX_BYTES and offers_schema_file(window.data, ext)
+        ):
             described = await session.lease.read(
                 run_in_threadpool(_describe_schema_bytes, path, ext, window.data)
             )

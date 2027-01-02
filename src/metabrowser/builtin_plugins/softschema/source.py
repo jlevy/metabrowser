@@ -16,6 +16,7 @@ from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
 from datetime import date, datetime
+from json.encoder import encode_basestring
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
@@ -251,33 +252,34 @@ def _key_str(value: object) -> str | None:
     return None
 
 
+def _sanitize_scalar(item: object) -> Any:
+    if item is None or isinstance(item, bool):
+        return item
+    if isinstance(item, int):
+        text = _safe_int_text(item)
+        return text if text.startswith(("0x", "-0x")) else item
+    if isinstance(item, float):
+        if math.isfinite(item):
+            return item
+        if math.isnan(item):
+            return "NaN"
+        return "Infinity" if item > 0 else "-Infinity"
+    if isinstance(item, str):
+        return item
+    if isinstance(item, (date, datetime)):
+        return item.isoformat()
+    if isinstance(item, (bytes, bytearray)):
+        return bytes(item[:256]).hex()
+    return str(item)
+
+
 def _json_safe(value: object, *, max_nodes: int = _JSON_CELL_MAX_NODES) -> tuple[Any, bool]:
     """Iteratively sanitize *value* for strict JSON serialization within *max_nodes*."""
     nodes = 0
     truncated = False
 
-    def sanitize_scalar(item: object) -> Any:
-        if item is None or isinstance(item, bool):
-            return item
-        if isinstance(item, int):
-            text = _safe_int_text(item)
-            return text if text.startswith(("0x", "-0x")) else item
-        if isinstance(item, float):
-            if math.isfinite(item):
-                return item
-            if math.isnan(item):
-                return "NaN"
-            return "Infinity" if item > 0 else "-Infinity"
-        if isinstance(item, str):
-            return item
-        if isinstance(item, (date, datetime)):
-            return item.isoformat()
-        if isinstance(item, (bytes, bytearray)):
-            return bytes(item[:256]).hex()
-        return str(item)
-
     if not isinstance(value, (Mapping, list)):
-        return sanitize_scalar(value), False
+        return _sanitize_scalar(value), False
 
     holder: list[Any] = [None]
     stack: list[tuple[Any, Any, Any]] = [(value, holder, 0)]
@@ -294,7 +296,7 @@ def _json_safe(value: object, *, max_nodes: int = _JSON_CELL_MAX_NODES) -> tuple
             pending: list[tuple[str, Any]] = []
             mapping: Mapping[Any, Any] = current
             for k, v in mapping.items():
-                key_name = k if isinstance(k, str) else str(sanitize_scalar(k))
+                key_name = k if isinstance(k, str) else str(_sanitize_scalar(k))
                 if isinstance(v, (Mapping, list)):
                     nodes += 1
                     if nodes > max_nodes:
@@ -309,7 +311,7 @@ def _json_safe(value: object, *, max_nodes: int = _JSON_CELL_MAX_NODES) -> tuple
                         out_map[key_name] = "…"
                         truncated = True
                         break
-                    out_map[key_name] = sanitize_scalar(v)
+                    out_map[key_name] = _sanitize_scalar(v)
             for key_name, child in reversed(pending):
                 stack.append((child, out_map, key_name))
         else:
@@ -332,10 +334,102 @@ def _json_safe(value: object, *, max_nodes: int = _JSON_CELL_MAX_NODES) -> tuple
                         out_list.append("…")
                         truncated = True
                         break
-                    out_list.append(sanitize_scalar(item))
+                    out_list.append(_sanitize_scalar(item))
             for idx, child in reversed(pending_list):
                 stack.append((child, out_list, idx))
     return holder[0], truncated
+
+
+_PREVIEW_END: Final[Any] = object()
+
+
+def _json_preview_string(text: str, limit: int) -> str:
+    return encode_basestring(text if len(text) <= limit else text[: limit + 1])
+
+
+def _json_preview_scalar(item: object, remaining: int) -> str:
+    if item is None:
+        return "null"
+    if isinstance(item, bool):
+        return "true" if item else "false"
+    if isinstance(item, int):
+        text = _safe_int_text(item)
+        return _json_preview_string(text, remaining) if text.startswith(("0x", "-0x")) else text
+    if isinstance(item, float):
+        if math.isfinite(item):
+            return float.__repr__(item)
+        if math.isnan(item):
+            return '"NaN"'
+        return '"Infinity"' if item > 0 else '"-Infinity"'
+    if isinstance(item, str):
+        return _json_preview_string(item, remaining)
+    if isinstance(item, (date, datetime)):
+        return encode_basestring(item.isoformat())
+    if isinstance(item, (bytes, bytearray)):
+        return encode_basestring(bytes(item[:256]).hex())
+    return _json_preview_string(str(item), remaining)
+
+
+def _json_preview_text(value: object, limit: int) -> str:
+    """Serialize *value* as compact JSON, stopping once output exceeds *limit* characters.
+
+    Returns the complete JSON text when it fits within *limit*, or the first ``limit + 1``
+    characters otherwise so grid previews stay strictly ``O(limit)`` regardless of nested
+    container size.
+    """
+    parts: list[str] = []
+    written = 0
+    members: list[Iterator[Any]] = []
+    mappings: list[bool] = []
+    firsts: list[bool] = []
+    closes: list[str] = []
+    item: Any = value
+    while True:
+        if isinstance(item, Mapping):
+            mapping: Mapping[Any, Any] = item
+            members.append(iter(mapping.items()))
+            mappings.append(True)
+            firsts.append(True)
+            closes.append("}")
+            piece = "{"
+        elif isinstance(item, list):
+            items: list[Any] = item
+            members.append(iter(items))
+            mappings.append(False)
+            firsts.append(True)
+            closes.append("]")
+            piece = "["
+        else:
+            piece = _json_preview_scalar(item, max(limit - written, 0))
+        parts.append(piece)
+        written += len(piece)
+        while members:
+            if written > limit:
+                return "".join(parts)[: limit + 1]
+            member = next(members[-1], _PREVIEW_END)
+            if member is _PREVIEW_END:
+                members.pop()
+                mappings.pop()
+                firsts.pop()
+                parts.append(closes.pop())
+                written += 1
+                continue
+            before = "" if firsts[-1] else ","
+            firsts[-1] = False
+            if mappings[-1]:
+                raw_key, item = member
+                key_name = raw_key if isinstance(raw_key, str) else str(_sanitize_scalar(raw_key))
+                before += _json_preview_string(key_name, max(limit - written, 0)) + ":"
+            else:
+                item = member
+            if before:
+                parts.append(before)
+                written += len(before)
+                if written > limit:
+                    return "".join(parts)[: limit + 1]
+            break
+        else:
+            return "".join(parts)[: limit + 1]
 
 
 def _json_value(value: object, *, max_nodes: int = _JSON_CELL_MAX_NODES) -> tuple[str, Any, bool]:
@@ -357,8 +451,7 @@ def _sort(value: object) -> memory.SortKey:
         return (2, value.casefold())
     if isinstance(value, (date, datetime)):
         return (2, value.isoformat().casefold())
-    encoded, _, _ = _json_value(value, max_nodes=512)
-    return (3, encoded[:TABLE_CELL_PREVIEW_CHARS])
+    return (3, _json_preview_text(value, TABLE_CELL_PREVIEW_CHARS)[:TABLE_CELL_PREVIEW_CHARS])
 
 
 def _number_operand(raw: str) -> int | float | None:
@@ -644,12 +737,28 @@ class _Memory:
                 continue
 
             if isinstance(value, (dict, list)):
-                encoded, wire, truncated = _json_value(value)
-                preview = text_cell(encoded, max_chars=max_chars, max_bytes=max_bytes)
-                if isinstance(preview, str) and not truncated:
-                    cell: Cell = {"json": wire, "preview": encoded}
+                if max_chars is not None:
+                    encoded = _json_preview_text(value, max_chars)
+                    if len(encoded) > max_chars:
+                        shown = encoded[:max_chars]
+                        if max_bytes is not None:
+                            shown = cut_utf8(shown, max_bytes)
+                        cell: Cell = {"text": shown}
+                    elif max_bytes is not None and len(encoded.encode("utf-8")) > max_bytes:
+                        cell = text_cell(encoded, max_chars=max_chars, max_bytes=max_bytes)
+                    else:
+                        wire, truncated = _json_safe(value)
+                        if truncated:
+                            cell = {"text": encoded}
+                        else:
+                            cell = {"json": wire, "preview": encoded}
                 else:
-                    cell = preview
+                    encoded, wire, truncated = _json_value(value)
+                    preview = text_cell(encoded, max_chars=max_chars, max_bytes=max_bytes)
+                    if isinstance(preview, str) and not truncated:
+                        cell = {"json": wire, "preview": encoded}
+                    else:
+                        cell = preview
             else:
                 cell = self._scalar_cell(value, max_chars=max_chars, max_bytes=max_bytes)
 

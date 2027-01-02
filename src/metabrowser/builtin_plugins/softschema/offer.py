@@ -92,6 +92,7 @@ DENIED_POINTER_DIRS: Final = IGNORED_DOT_DIRS | _SCOPED_NOISE_DIRS
 
 _YAML_LOADER: Any = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _JSON_SPACE: Final = frozenset(b" \t\r\n")
+_KEY_ESCAPE_MARKERS: Final = (b"\\u", b"\\x", b"\\U")
 _HIDDEN_SEGMENT_RE: Final = re.compile(rb'(?:^|[/"\'\s])\.(?!\.)[^/\s"\']+')
 _SCHEMA_KEYS: Final = frozenset({b"$schema", b"x-softschema", b"properties", b"$defs"})
 _SCHEMA_AND_RECORD_KEYS: Final = _SCHEMA_KEYS | frozenset({b"softschema"})
@@ -158,7 +159,75 @@ def _sniff(path: Path) -> bool:
     return has_schema_marker(path.suffix, prefix)
 
 
-def _is_top_level_yaml_key(line: bytes, key: bytes) -> bool:
+def _decode_double_quoted_key(raw: bytes) -> bytes | None:
+    """Decode JSON/YAML double-quoted escape sequences in a short mapping key."""
+    if len(raw) > 256:
+        return None
+    if b"\\" not in raw:
+        return raw
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    simple = {
+        '"': '"',
+        "\\": "\\",
+        "/": "/",
+        "b": "\b",
+        "f": "\f",
+        "n": "\n",
+        "r": "\r",
+        "t": "\t",
+    }
+    while i < n:
+        ch = text[i]
+        if ch != "\\":
+            out.append(ch)
+            i += 1
+            continue
+        if i + 1 >= n:
+            return None
+        esc = text[i + 1]
+        if esc in simple:
+            out.append(simple[esc])
+            i += 2
+        elif esc == "x" and i + 4 <= n:
+            try:
+                out.append(chr(int(text[i + 2 : i + 4], 16)))
+            except ValueError:
+                return None
+            i += 4
+        elif esc == "u" and i + 6 <= n:
+            try:
+                code = int(text[i + 2 : i + 6], 16)
+            except ValueError:
+                return None
+            if 0xD800 <= code <= 0xDFFF:
+                return None
+            out.append(chr(code))
+            i += 6
+        elif esc == "U" and i + 10 <= n:
+            try:
+                code = int(text[i + 2 : i + 10], 16)
+            except ValueError:
+                return None
+            if code > 0x10FFFF or 0xD800 <= code <= 0xDFFF:
+                return None
+            out.append(chr(code))
+            i += 10
+        else:
+            return None
+    return "".join(out).encode("utf-8")
+
+
+def _has_key_escape(raw: bytes) -> bool:
+    return any(marker in raw for marker in _KEY_ESCAPE_MARKERS)
+
+
+def _is_top_level_yaml_key(line: bytes, key: bytes, *, conservative_escaped: bool = False) -> bool:
     """True when *line* defines a zero-indent YAML mapping key equal to *key*."""
     if not line or line[0] in (0x20, 0x09):
         return False
@@ -173,6 +242,30 @@ def _is_top_level_yaml_key(line: bytes, key: bytes) -> bool:
         if line.startswith(quoted):
             rest = line[len(quoted) :].lstrip(b" \t")
             return rest.startswith(b":")
+    if line.startswith(b'"') and b"\\" in line:
+        end = _skip_json_string(line, 1)
+        if end < len(line):
+            rest = line[end + 1 :].lstrip(b" \t")
+            if rest.startswith(b":"):
+                raw_key = line[1:end]
+                decoded = _decode_double_quoted_key(raw_key)
+                if decoded is not None:
+                    return decoded == key
+                if conservative_escaped and _has_key_escape(raw_key):
+                    return True
+        elif conservative_escaped and _has_key_escape(line[1:]):
+            return True
+    if line.startswith((b"? ", b"?\t")):
+        candidate = line[1:].strip()
+        if candidate == key or candidate == b'"' + key + b'"' or candidate == b"'" + key + b"'":
+            return True
+        if candidate.startswith(b'"') and candidate.endswith(b'"') and b"\\" in candidate:
+            raw_key = candidate[1:-1]
+            decoded = _decode_double_quoted_key(raw_key)
+            if decoded is not None:
+                return decoded == key
+            if conservative_escaped and _has_key_escape(raw_key):
+                return True
     return False
 
 
@@ -191,8 +284,26 @@ def _skip_json_string(data: bytes, start: int) -> int:
     return n
 
 
+def _skip_single_quoted_yaml(data: bytes, start: int) -> int:
+    """Return index of closing ``'`` starting after opening ``'``, handling ``''`` escapes."""
+    n = len(data)
+    i = start
+    while i < n:
+        if data[i] == 0x27:  # "'"
+            if i + 1 < n and data[i + 1] == 0x27:
+                i += 2
+                continue
+            return i
+        i += 1
+    return n
+
+
 def _json_top_level_keys(
-    prefix: bytes, targets: frozenset[bytes], *, stop_on_any: bool = False
+    prefix: bytes,
+    targets: frozenset[bytes],
+    *,
+    stop_on_any: bool = False,
+    conservative_escaped_softschema: bool = False,
 ) -> set[bytes]:
     """Scan *prefix* for root-object (depth-1) JSON keys present in *targets*."""
     data = prefix.removeprefix(b"\xef\xbb\xbf")
@@ -220,23 +331,31 @@ def _json_top_level_keys(
                     break
                 end = _skip_json_string(data, i + 1)
                 if end >= n:
+                    if (
+                        conservative_escaped_softschema
+                        and b"softschema" in targets
+                        and _has_key_escape(data[i + 1 :])
+                    ):
+                        found.add(b"softschema")
                     break
                 raw_key = data[i + 1 : end]
-                key_bytes = raw_key
-                if b"\\" in raw_key and len(raw_key) <= 256:
-                    try:
-                        decoded = json.loads(data[i : end + 1].decode("utf-8"))
-                        if isinstance(decoded, str):
-                            key_bytes = decoded.encode("utf-8")
-                    except (UnicodeDecodeError, ValueError):
-                        pass
+                key_bytes: bytes | None = raw_key
+                if b"\\" in raw_key:
+                    key_bytes = _decode_double_quoted_key(raw_key)
+                    if (
+                        key_bytes is None
+                        and conservative_escaped_softschema
+                        and b"softschema" in targets
+                        and _has_key_escape(raw_key)
+                    ):
+                        key_bytes = b"softschema"
                 i = end + 1
                 while i < n and data[i] in _JSON_SPACE:
                     i += 1
                 if i >= n or data[i] != 0x3A:  # ':'
                     break
                 i += 1
-                if key_bytes in targets:
+                if key_bytes is not None and key_bytes in targets:
                     found.add(key_bytes)
                     if stop_on_any or len(found) == len(targets):
                         return found
@@ -273,12 +392,133 @@ def _json_top_level_keys(
     return found
 
 
-def _yaml_top_level_keys(prefix: bytes, targets: frozenset[bytes]) -> set[bytes]:
+def _yaml_flow_top_level_keys(
+    data: bytes,
+    targets: frozenset[bytes],
+    *,
+    stop_on_any: bool = False,
+    conservative_escaped_softschema: bool = False,
+) -> set[bytes]:
+    """Scan a root YAML flow mapping ``{...}`` for depth-1 keys in *targets*."""
+    n = len(data)
+    i = 0
+    while i < n and data[i] in _JSON_SPACE:
+        i += 1
+    if i >= n or data[i] != 0x7B:  # '{'
+        return set()
+    i += 1
+    depth = 1
+    expect_key = True
+    found: set[bytes] = set()
+    while i < n:
+        if depth == 1:
+            while i < n and data[i] in _JSON_SPACE:
+                i += 1
+            if i >= n:
+                break
+            byte = data[i]
+            if byte == 0x7D:  # '}'
+                break
+            if expect_key:
+                key_bytes: bytes | None = None
+                if byte == 0x22:  # '"'
+                    end = _skip_json_string(data, i + 1)
+                    if end >= n:
+                        if (
+                            conservative_escaped_softschema
+                            and b"softschema" in targets
+                            and _has_key_escape(data[i + 1 :])
+                        ):
+                            found.add(b"softschema")
+                        break
+                    raw_key = data[i + 1 : end]
+                    key_bytes = _decode_double_quoted_key(raw_key) if b"\\" in raw_key else raw_key
+                    if (
+                        key_bytes is None
+                        and conservative_escaped_softschema
+                        and b"softschema" in targets
+                        and _has_key_escape(raw_key)
+                    ):
+                        key_bytes = b"softschema"
+                    i = end + 1
+                elif byte == 0x27:  # "'"
+                    end = _skip_single_quoted_yaml(data, i + 1)
+                    if end >= n:
+                        break
+                    key_bytes = data[i + 1 : end].replace(b"''", b"'")
+                    i = end + 1
+                elif byte in (0x7B, 0x5B, 0x2C, 0x3A, 0x5D):
+                    break
+                else:
+                    start = i
+                    while i < n and data[i] not in (0x3A, 0x2C, 0x7D, 0x7B, 0x5B, 0x5D, 0x0A, 0x0D):
+                        i += 1
+                    key_bytes = data[start:i].strip()
+                while i < n and data[i] in _JSON_SPACE:
+                    i += 1
+                if i >= n or data[i] != 0x3A:  # ':'
+                    break
+                i += 1
+                if key_bytes is not None and key_bytes in targets:
+                    found.add(key_bytes)
+                    if stop_on_any or len(found) == len(targets):
+                        return found
+                expect_key = False
+                continue
+            if byte == 0x22:
+                end = _skip_json_string(data, i + 1)
+                if end >= n:
+                    break
+                i = end + 1
+            elif byte == 0x27:
+                end = _skip_single_quoted_yaml(data, i + 1)
+                if end >= n:
+                    break
+                i = end + 1
+            elif byte in (0x7B, 0x5B):
+                depth += 1
+                i += 1
+            elif byte == 0x2C:  # ','
+                expect_key = True
+                i += 1
+            else:
+                i += 1
+        else:
+            byte = data[i]
+            if byte == 0x22:
+                end = _skip_json_string(data, i + 1)
+                if end >= n:
+                    break
+                i = end + 1
+            elif byte == 0x27:
+                end = _skip_single_quoted_yaml(data, i + 1)
+                if end >= n:
+                    break
+                i = end + 1
+            elif byte in (0x7B, 0x5B):
+                depth += 1
+                i += 1
+            elif byte in (0x7D, 0x5D):
+                depth -= 1
+                i += 1
+            else:
+                i += 1
+    return found
+
+
+def _yaml_top_level_keys(
+    prefix: bytes,
+    targets: frozenset[bytes],
+    *,
+    conservative_escaped_softschema: bool = False,
+) -> set[bytes]:
     """Scan zero-indent YAML lines in *prefix* for any keys in *targets*."""
     data = prefix.removeprefix(b"\xef\xbb\xbf")
     found: set[bytes] = set()
     first_content = True
-    for line in data.splitlines():
+    offset = 0
+    for raw_line in data.splitlines(keepends=True):
+        line = raw_line.rstrip(b"\r\n")
         stripped = line.strip()
         if (
             not stripped
@@ -286,6 +526,7 @@ def _yaml_top_level_keys(prefix: bytes, targets: frozenset[bytes]) -> set[bytes]
             or stripped == b"---"
             or stripped.startswith(b"%")
         ):
+            offset += len(raw_line)
             continue
         if stripped == b"...":
             break
@@ -293,11 +534,22 @@ def _yaml_top_level_keys(prefix: bytes, targets: frozenset[bytes]) -> set[bytes]
             first_content = False
             if line[0] in (0x2D, 0x5B):  # '-' or '[': top-level sequence, not a mapping
                 return set()
+            if stripped.startswith(b"{"):
+                return _yaml_flow_top_level_keys(
+                    data[offset:],
+                    targets,
+                    conservative_escaped_softschema=conservative_escaped_softschema,
+                )
         for target in targets:
-            if _is_top_level_yaml_key(line, target):
+            if _is_top_level_yaml_key(
+                line,
+                target,
+                conservative_escaped=(conservative_escaped_softschema and target == b"softschema"),
+            ):
                 found.add(target)
                 if len(found) == len(targets):
                     return found
+        offset += len(raw_line)
     return found
 
 
@@ -306,7 +558,7 @@ def has_schema_marker(suffix: str, prefix: bytes) -> bool:
     ext = suffix.lower()
     head = prefix[:SNIFF_BYTES]
     data = head.removeprefix(b"\xef\xbb\xbf")
-    if b"softschema" not in data:
+    if b"softschema" not in data and not _has_key_escape(data):
         return False
     if ext == ".md":
         nl = data.find(b"\n")
@@ -318,14 +570,27 @@ def has_schema_marker(suffix: str, prefix: bytes) -> bool:
             if line.strip() in (b"---", b"..."):
                 closed = True
                 break
-            if _is_top_level_yaml_key(line, b"softschema"):
+            if _is_top_level_yaml_key(line, b"softschema", conservative_escaped=True):
                 found_key = True
         # Require a closing fence unless the snippet filled SNIFF_BYTES (long frontmatter).
         return found_key and (closed or len(prefix) >= SNIFF_BYTES)
     if ext in (".yaml", ".yml"):
-        return bool(_yaml_top_level_keys(data, frozenset({b"softschema"})))
+        return bool(
+            _yaml_top_level_keys(
+                data,
+                frozenset({b"softschema"}),
+                conservative_escaped_softschema=True,
+            )
+        )
     if ext == ".json":
-        return bool(_json_top_level_keys(data, frozenset({b"softschema"}), stop_on_any=True))
+        return bool(
+            _json_top_level_keys(
+                data,
+                frozenset({b"softschema"}),
+                stop_on_any=True,
+                conservative_escaped_softschema=True,
+            )
+        )
     return False
 
 
@@ -671,6 +936,149 @@ def _valid_relative_pointer(ref: object) -> str | None:
     return ref
 
 
+def _json_schema_pointer(prefix: bytes) -> str | None:
+    """Extract ``softschema.schema`` from the leading bytes of a JSON object without full parse."""
+    data = prefix.removeprefix(b"\xef\xbb\xbf")
+    n = len(data)
+    i = 0
+    while i < n and data[i] in _JSON_SPACE:
+        i += 1
+    if i >= n or data[i] != 0x7B:  # '{'
+        return None
+    i += 1
+    depth = 1
+    expect_key = True
+    while i < n:
+        if depth == 1:
+            while i < n and data[i] in _JSON_SPACE:
+                i += 1
+            if i >= n or data[i] == 0x7D:
+                return None
+            if expect_key:
+                if data[i] != 0x22:
+                    return None
+                end = _skip_json_string(data, i + 1)
+                if end >= n:
+                    return None
+                raw_key = data[i + 1 : end]
+                key_bytes = _decode_double_quoted_key(raw_key) if b"\\" in raw_key else raw_key
+                i = end + 1
+                while i < n and data[i] in _JSON_SPACE:
+                    i += 1
+                if i >= n or data[i] != 0x3A:
+                    return None
+                i += 1
+                if key_bytes == b"softschema":
+                    while i < n and data[i] in _JSON_SPACE:
+                        i += 1
+                    if i >= n or data[i] != 0x7B:
+                        return None
+                    i += 1
+                    sub_depth = 1
+                    sub_expect_key = True
+                    while i < n:
+                        if sub_depth == 1:
+                            while i < n and data[i] in _JSON_SPACE:
+                                i += 1
+                            if i >= n or data[i] == 0x7D:
+                                return None
+                            if sub_expect_key:
+                                if data[i] != 0x22:
+                                    return None
+                                sub_end = _skip_json_string(data, i + 1)
+                                if sub_end >= n:
+                                    return None
+                                raw_sub = data[i + 1 : sub_end]
+                                sub_key = (
+                                    _decode_double_quoted_key(raw_sub)
+                                    if b"\\" in raw_sub
+                                    else raw_sub
+                                )
+                                i = sub_end + 1
+                                while i < n and data[i] in _JSON_SPACE:
+                                    i += 1
+                                if i >= n or data[i] != 0x3A:
+                                    return None
+                                i += 1
+                                if sub_key == b"schema":
+                                    while i < n and data[i] in _JSON_SPACE:
+                                        i += 1
+                                    if i >= n or data[i] != 0x22:
+                                        return None
+                                    val_end = _skip_json_string(data, i + 1)
+                                    if val_end >= n:
+                                        return None
+                                    try:
+                                        decoded = json.loads(data[i : val_end + 1].decode("utf-8"))
+                                    except (UnicodeDecodeError, ValueError):
+                                        return None
+                                    return decoded if isinstance(decoded, str) else None
+                                sub_expect_key = False
+                                continue
+                            byte = data[i]
+                            if byte == 0x22:
+                                sub_end = _skip_json_string(data, i + 1)
+                                if sub_end >= n:
+                                    return None
+                                i = sub_end + 1
+                            elif byte in (0x7B, 0x5B):
+                                sub_depth += 1
+                                i += 1
+                            elif byte == 0x2C:
+                                sub_expect_key = True
+                                i += 1
+                            else:
+                                i += 1
+                        else:
+                            byte = data[i]
+                            if byte == 0x22:
+                                sub_end = _skip_json_string(data, i + 1)
+                                if sub_end >= n:
+                                    return None
+                                i = sub_end + 1
+                            elif byte in (0x7B, 0x5B):
+                                sub_depth += 1
+                                i += 1
+                            elif byte in (0x7D, 0x5D):
+                                sub_depth -= 1
+                                i += 1
+                            else:
+                                i += 1
+                    return None
+                expect_key = False
+                continue
+            byte = data[i]
+            if byte == 0x22:
+                end = _skip_json_string(data, i + 1)
+                if end >= n:
+                    return None
+                i = end + 1
+            elif byte in (0x7B, 0x5B):
+                depth += 1
+                i += 1
+            elif byte == 0x2C:
+                expect_key = True
+                i += 1
+            else:
+                i += 1
+        else:
+            byte = data[i]
+            if byte == 0x22:
+                end = _skip_json_string(data, i + 1)
+                if end >= n:
+                    return None
+                i = end + 1
+            elif byte in (0x7B, 0x5B):
+                depth += 1
+                i += 1
+            elif byte in (0x7D, 0x5D):
+                depth -= 1
+                i += 1
+            else:
+                i += 1
+    return None
+
+
 def relative_schema_pointer(name: str, content: bytes) -> str | None:
     """Extract a safe relative ``softschema.schema`` pointer without importing ``softschema``."""
     lower = name.lower()
@@ -691,17 +1099,13 @@ def relative_schema_pointer(name: str, content: bytes) -> str | None:
             return None
         return _valid_relative_pointer(_yaml_schema_pointer(fm))
 
-    if len(content) > POINTER_BYTES:
-        return None
-    try:
-        text = content.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return None
-
     if lower.endswith(".json"):
+        if len(content) > POINTER_BYTES:
+            return _valid_relative_pointer(_json_schema_pointer(content[:POINTER_BYTES]))
         try:
+            text = content.decode("utf-8-sig")
             document = json.loads(text)
-        except (ValueError, RecursionError):
+        except (UnicodeDecodeError, ValueError, RecursionError):
             return None
         if not isinstance(document, dict):
             return None
@@ -711,6 +1115,17 @@ def relative_schema_pointer(name: str, content: bytes) -> str | None:
         return _valid_relative_pointer(metadata.get("schema"))
 
     if lower.endswith((".yaml", ".yml")):
+        # Allow `.yaml`/`.yml` records > 64 KiB: `_yaml_schema_pointer` streams events and
+        # returns immediately once the leading `softschema.schema` scalar is parsed.
+        window = content[:POINTER_BYTES]
+        try:
+            text = (
+                window.decode("utf-8-sig", errors="ignore")
+                if len(content) > POINTER_BYTES
+                else window.decode("utf-8-sig")
+            )
+        except UnicodeDecodeError:
+            return None
         return _valid_relative_pointer(_yaml_schema_pointer(text))
 
     return None

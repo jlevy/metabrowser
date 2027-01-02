@@ -2390,3 +2390,126 @@ def test_committed_softschema_diagnostic_fixture_covers_all_shapes() -> None:
         assert "# Diagnostic Sample" in invalid_rec["body_markdown"]
         assert "role" in invalid_rec["field_diagnostics"]
         assert "tags" in invalid_rec["field_diagnostics"]
+
+
+def test_bounded_json_grid_preview_escaped_markers_and_large_record_describe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Grid previews stay O(limit) on 10k-node JSON values, escaped markers are sound, and >512 KiB records describe cleanly."""
+    # 1. Soundness of `has_schema_marker` on escaped keys vs ordinary JSON with escapes/big ints.
+    plain_json = (
+        b'{"title": "Quote \\"here\\"\\nLine 2 \\u2014 dash", '
+        b'"neg_zero": "-0", "big_int": 9007199254740993}'
+    )
+    assert offer.has_schema_marker(".json", plain_json) is False
+    assert (
+        offer.has_schema_marker(".json", b'{"\\u0073oftschema": {"contract": "ex:Item/v1"}}')
+        is True
+    )
+    assert (
+        offer.has_schema_marker(".json", b'{"\\x73oftschema": {"contract": "ex:Item/v1"}}') is True
+    )
+    assert (
+        offer.has_schema_marker(".json", b'{"\\U00000073oftschema": {"contract": "ex:Item/v1"}}')
+        is True
+    )
+    assert offer.has_schema_marker(".yaml", b'"\\u0073oftschema": ex:Item/v1\n') is True
+    assert offer.has_schema_marker(".yaml", b"{softschema: ex:Item/v1, id: 1}\n") is True
+    assert offer.has_schema_marker(".yaml", b'{a: 1, b: "em \\u2014 dash"}\n') is False
+    assert (
+        offer.has_schema_marker(".md", b'---\n"\\u0073oftschema": ex:Doc/v1\n---\nBody\n') is True
+    )
+
+    # 2. Bounded O(limit) grid previews on a 10,000-node nested array without walking `_json_safe`.
+    huge_nested: list[dict[str, Any]] = [
+        {"idx": i, "vals": [i, i + 1, "payload"]} for i in range(10_000)
+    ]
+    small_obj = {"a": 1, "b": [2, 3]}
+    expected_prefix = json.dumps(huge_nested, ensure_ascii=False, separators=(",", ":"))[:400]
+
+    preview_huge = source._json_preview_text(huge_nested, 400)
+    assert len(preview_huge) == 401
+    assert preview_huge[:400] == expected_prefix
+    assert source._json_preview_text(small_obj, 400) == '{"a":1,"b":[2,3]}'
+
+    # Exercise `_Memory.cells_for` and `_sort` directly and assert `_json_safe` is skipped for huge previews.
+    from metabrowser.table_source import TableField, TableSchema
+
+    schema = TableSchema(
+        table="ex:Payload/v1",
+        fields=(
+            TableField(name="id", type="text"),
+            TableField(name="small", type="json"),
+            TableField(name="huge", type="json"),
+        ),
+        key=("id",),
+        default_columns=("id", "small", "huge"),
+    )
+    row = source._Row(
+        path="p/r1.json",
+        values={"id": "r1", "small": small_obj, "huge": huge_nested},
+    )
+    mem = source._Memory(
+        schema,
+        (row,),
+        locations={},
+        table_keys={},
+        key_fields={},
+        ref_index={},
+        state_column="_state",
+        generation="gen-1",
+        complete=True,
+    )
+
+    json_safe_calls: list[object] = []
+    orig_json_safe = source._json_safe
+
+    def spy_json_safe(val: object, *, max_nodes: int = source._JSON_CELL_MAX_NODES) -> Any:
+        json_safe_calls.append(val)
+        return orig_json_safe(val, max_nodes=max_nodes)
+
+    monkeypatch.setattr(source, "_json_safe", spy_json_safe)
+
+    grid_cells = mem.cells(0, ("id", "small", "huge"), max_chars=400)
+    assert grid_cells["small"] == {"json": small_obj, "preview": '{"a":1,"b":[2,3]}'}
+    assert grid_cells["huge"] == {"text": expected_prefix}
+    # `_json_safe` ran ONLY for `small_obj`, NEVER for `huge_nested`!
+    assert json_safe_calls == [small_obj]
+
+    json_safe_calls.clear()
+    sort_rank, sort_val = source._sort(huge_nested)
+    assert sort_rank == 3 and sort_val == expected_prefix
+    assert json_safe_calls == []
+
+    # Full `record()` (`max_chars=None, max_bytes=64 KiB`) preserves full bounded JSON detail.
+    medium_nested = [{"idx": i, "text": "x" * 200} for i in range(400)]
+    medium_row = source._Row(
+        path="p/r2.json",
+        values={"id": "r2", "small": small_obj, "huge": medium_nested},
+    )
+    rec_cells = mem.cells_for(medium_row, ("small", "huge"), max_chars=None, max_bytes=65_536)
+    assert rec_cells["small"] == {"json": small_obj, "preview": '{"a":1,"b":[2,3]}'}
+    assert isinstance(rec_cells["huge"], dict) and "text" in rec_cells["huge"]
+    assert rec_cells["huge"]["length"] > 65_536
+    assert len(rec_cells["huge"]["text"].encode("utf-8")) <= 65_536
+
+    # 3. `/api/plugin/softschema/describe` reads records > 512 KiB cleanly (lifted `_RECORD_READ_MAX_BYTES`).
+    server._set_root_dir(tmp_path)
+    contracts = tmp_path / "contracts"
+    contracts.mkdir()
+    _schema(contracts, "BigDoc", {"blob": {"type": "string"}})
+    large_blob = "X" * (700 * 1024)
+    _record(tmp_path, "docs", "BigDoc", "big1", {"blob": large_blob})
+    assert (tmp_path / "docs" / "big1.json").stat().st_size > 512 * 1024
+
+    plugins = [p for p in server._LOADED_PLUGINS if p.name in ("table", "softschema")]
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        res = client.get(
+            "/api/plugin/softschema/describe",
+            params={"path": "docs/big1.json"},
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["scope"] == "record"
+        assert body["contract"] == "test.collection:BigDoc/v1"
+        assert body["state"] == "valid"
