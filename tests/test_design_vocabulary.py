@@ -1108,6 +1108,13 @@ def test_branch_chips_are_one_size_everywhere() -> None:
     assert table_ref["border"] == "var(--chip-border) solid var(--border)"
     assert table_ref["padding"] == chip["padding"]
     assert table_ref["border-radius"] == "var(--radius-pill)"
+    table_subtable = table[".table-subtable"]
+    assert (
+        table_subtable["line-height"] == "calc(var(--compact-chip-height) - 2 * var(--chip-border))"
+    )
+    assert table_subtable["border"] == "var(--chip-border) solid var(--border)"
+    assert table_subtable["padding"] == chip["padding"]
+    assert table_subtable["border-radius"] == "var(--radius-pill)"
     assert table[".table-chip"]["min-block-size"] == "var(--chip-height)"
     restyled = []
     for sheet in _stylesheets():
@@ -1800,6 +1807,7 @@ _SMALL_SIZE_ROLES: dict[tuple[str, str], str] = {
     ("table/styles.css", ".table-fit-note"): "a control: it opens the Columns menu",
     ("table/styles.css", ".table-stored-mark"): "a badge",
     ("table/styles.css", ".table-ref"): "a reference chip",
+    ("table/styles.css", ".table-subtable"): "a nested-table drill-down chip",
     ("table/styles.css", ".table-menu-note"): "a menu's line",
     (
         "folder/contributors.css",
@@ -5498,7 +5506,10 @@ def test_the_clickable_chip_rules_name_one_list_of_atoms() -> None:
     ]
     assert clickable_radius_rules == ["var(--radius-pill)", "var(--radius-pill)"]
     elsewhere = [rule for rule in layered if not rule.startswith("styles.css ")]
-    assert elsewhere == ["table/styles.css .table-ref:hover"], elsewhere
+    assert elsewhere == [
+        "table/styles.css .table-ref:hover",
+        "table/styles.css .table-subtable:hover",
+    ], elsewhere
 
 
 def test_status_text_inks_keep_their_fills_hue() -> None:

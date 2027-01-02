@@ -15,7 +15,8 @@ before: >-
   printf '[{"a": 1}, "two"]\n' > listroot/mixed.json &&
   printf '[{"a": ' > listroot/broken.json &&
   printf 'title: Roster\nitems:\n  - name: Ada\n    score: 10\n  - name: Bob\n    score: 20\n' > listroot/envelope.yaml &&
-  touch -t 202311142213.20 listroot/people.json listroot/cities.yaml listroot/package.json listroot/mixed.json listroot/broken.json listroot/envelope.yaml
+  printf '{"orgs":[{"name":"Northwind","teams":[{"team":"Core","size":4},{"team":"Data","size":3}]},{"name":"Solstice","teams":[]}]}\n' > listroot/nested.json &&
+  touch -t 202311142213.20 listroot/people.json listroot/cities.yaml listroot/package.json listroot/mixed.json listroot/broken.json listroot/envelope.yaml listroot/nested.json
 ---
 # Golden tests: the table routes over record lists
 
@@ -711,6 +712,161 @@ status: 200
       "cells": {
         "name": "Ada",
         "score": 10
+      }
+    }
+  ],
+  "next_after": null,
+  "complete": true,
+  "truncated": false,
+  "reason": null,
+  "count": 2,
+  "count_complete": true,
+  "estimate": null,
+  "skipped": 0,
+  "examined": null,
+  "searched": null,
+  "sort_refused": null,
+  "limit": 100
+}
+? 0
+```
+
+## Test: nested object-array columns emit `subtable` cells and resolve through JSON Pointer drill-down
+
+```console
+$ metab api '/api/plugin/table/rows?path=nested.json&table=/orgs' -C listroot
+api: /api/plugin/table/rows?path=nested.json&table=/orgs
+status: 200
+{
+  "type": "table_rows",
+  "path": "nested.json",
+  "table": "/orgs",
+  "generation": "[..]",
+  "columns": [
+    "name",
+    "teams"
+  ],
+  "rows": [
+    {
+      "key": "@1",
+      "cells": {
+        "name": "Northwind",
+        "teams": {
+          "subtable": {
+            "count": 2,
+            "columns": [
+              "team",
+              "size"
+            ],
+            "target": {
+              "path": "nested.json",
+              "table": "/orgs/0/teams"
+            }
+          }
+        }
+      }
+    },
+    {
+      "key": "@2",
+      "cells": {
+        "name": "Solstice",
+        "teams": {
+          "subtable": {
+            "count": 0,
+            "columns": [
+              "team",
+              "size"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "next_after": null,
+  "complete": true,
+  "truncated": false,
+  "reason": null,
+  "count": 2,
+  "count_complete": true,
+  "estimate": null,
+  "skipped": 0,
+  "examined": null,
+  "searched": null,
+  "sort_refused": null,
+  "limit": 100
+}
+? 0
+```
+
+```console
+$ metab api '/api/plugin/table/record?path=nested.json&table=/orgs&key=@1' -C listroot
+api: /api/plugin/table/record?path=nested.json&table=/orgs&key=@1
+status: 200
+{
+  "type": "table_record",
+  "path": "nested.json",
+  "table": "/orgs",
+  "key": "@1",
+  "positional": true,
+  "generation": "[..]",
+  "generation_moved": null,
+  "cells": {
+    "name": "Northwind",
+    "teams": {
+      "subtable": {
+        "count": 2,
+        "columns": [
+          "team",
+          "size"
+        ],
+        "target": {
+          "path": "nested.json",
+          "table": "/orgs/0/teams"
+        },
+        "preview_rows": [
+          {
+            "team": "Core",
+            "size": 4
+          },
+          {
+            "team": "Data",
+            "size": 3
+          }
+        ]
+      }
+    }
+  },
+  "referenced_by": []
+}
+? 0
+```
+
+```console
+$ metab api '/api/plugin/table/rows?path=nested.json&table=/orgs/0/teams' -C listroot
+api: /api/plugin/table/rows?path=nested.json&table=/orgs/0/teams
+status: 200
+{
+  "type": "table_rows",
+  "path": "nested.json",
+  "table": "/orgs/0/teams",
+  "generation": "[..]",
+  "columns": [
+    "team",
+    "size"
+  ],
+  "rows": [
+    {
+      "key": "@1",
+      "cells": {
+        "team": "Core",
+        "size": 4
+      }
+    },
+    {
+      "key": "@2",
+      "cells": {
+        "team": "Data",
+        "size": 3
       }
     }
   ],

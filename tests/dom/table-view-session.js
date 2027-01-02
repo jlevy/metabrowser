@@ -271,6 +271,9 @@ let dropPushes = 0;
 let shellTarget = null;
 const history = {
   state: null,
+  get length() {
+    return entries.length;
+  },
   back() {
     position -= 1;
     shellTarget = null;
@@ -324,7 +327,8 @@ const sdk = {
     current: () => shellTarget ?? (position >= 0 ? entries[position].target : null),
     href: (target) => `/view/${target.path}${target.query ? `?${target.query}` : ""}`,
     async open(target, how = {}) {
-      const entry = { target: { path: target.path, query: target.query ?? "" }, state: null };
+      const nextState = how.state !== undefined ? how.state : null;
+      const entry = { target: { path: target.path, query: target.query ?? "" }, state: nextState };
       shellTarget = null;
       if (!how.replace && dropPushes > 0) {
         dropPushes -= 1;
@@ -332,12 +336,14 @@ const sdk = {
         return;
       }
       if (how.replace && position >= 0) {
-        entries[position] = { ...entry, state: entries[position].state };
+        const preserved = how.state !== undefined ? how.state : entries[position].state;
+        entries[position] = { ...entry, state: preserved };
+        history.state = preserved;
       } else {
         entries.splice(position + 1);
         entries.push(entry);
         position += 1;
-        history.state = null;
+        history.state = nextState;
       }
     },
   },
@@ -5026,6 +5032,532 @@ async function boundedRetentionAndRebasingInvariants() {
   }
 }
 
+async function subtables({ recordSteps = true } = {}) {
+  const emitStep = (name, value) => {
+    if (recordSteps) {
+      step(name, value);
+    }
+  };
+  // 1. Model invariants for subtable cells, column widths, and export values.
+  const factsField = { name: "facts", type: "json" };
+  const zeroView = model.presentCell(
+    { subtable: { count: 0, columns: ["metric", "amount"] } },
+    factsField,
+  );
+  assert.equal(zeroView.kind, "subtable");
+  assert.equal(zeroView.text, "0");
+  assert.equal(zeroView.tip, null);
+  assert.equal(zeroView.literal, false);
+
+  const singleView = model.presentCell(
+    {
+      subtable: {
+        count: 1,
+        columns: ["metric"],
+        target: { path: "archive/sets/alpha.json", table: "/data/facts" },
+      },
+    },
+    factsField,
+  );
+  assert.equal(singleView.text, "1 row");
+  assert.equal(singleView.tip, "Open 1 row as table · metric");
+
+  const manyView = model.presentCell(
+    {
+      subtable: {
+        count: 14,
+        columns: ["c1", "c2", "c3", "c4", "c5", "c6", "c7"],
+        target: { path: "archive/sets/alpha.json", table: "/data/facts" },
+      },
+    },
+    factsField,
+  );
+  assert.equal(manyView.text, "14 rows");
+  assert.equal(manyView.tip, "Open 14 rows as table · c1, c2, c3, c4, c5, c6, …");
+
+  const inlineView = model.presentCell(
+    { subtable: { count: 3, columns: ["metric", "amount"] } },
+    factsField,
+  );
+  assert.equal(inlineView.text, "3 rows");
+  assert.equal(inlineView.tip, "View 3 rows in record · metric, amount");
+  assert.equal(inlineView.subtable.target, null);
+
+  const widths = model.columnWidths(
+    ["facts"],
+    [
+      {
+        key: "r.1",
+        cells: {
+          facts: {
+            subtable: {
+              count: 1250,
+              columns: ["metric"],
+              target: { path: "a.json", table: "/facts" },
+            },
+          },
+        },
+      },
+    ],
+    [factsField],
+  );
+  assert.equal(widths.widths.facts, 12);
+  assert.deepEqual(
+    model.cellExportValue({ subtable: { count: 0, columns: ["metric"] } }, factsField),
+    [],
+  );
+  assert.deepEqual(
+    model.cellExportValue(
+      { subtable: { count: 1, columns: ["metric"], preview_rows: [{ metric: "rev" }] } },
+      factsField,
+    ),
+    [{ metric: "rev" }],
+  );
+
+  // 2. Parent grid with addressable target chip, empty zero cell, and non-target inline chip.
+  const parentScope = { path: "archive/sets", table: "fact_sets" };
+  const alphaPath = "archive/sets/alpha.json";
+  const respond = (scope, route, params, body) => {
+    answers[keyOf(route, { ...scope, ...params })] = { status: 200, body };
+  };
+  const parentFields = [
+    { name: "name", type: "text", sortable: true, filterable: true },
+    { name: "facts", type: "json" },
+    { name: "notes", type: "json" },
+  ];
+  const rowAlpha = {
+    key: "r.alpha",
+    cells: {
+      name: "Alpha",
+      facts: {
+        subtable: {
+          count: 14,
+          columns: ["metric", "amount", "unit"],
+          target: { path: alphaPath, table: "/data/facts" },
+        },
+      },
+      notes: {
+        subtable: {
+          count: 2,
+          columns: ["author", "note"],
+          target: { path: alphaPath, table: "/data/notes" },
+        },
+      },
+    },
+  };
+  const rowBeta = {
+    key: "r.beta",
+    cells: {
+      name: "Beta",
+      facts: { subtable: { count: 0, columns: ["metric", "amount", "unit"] } },
+      notes: { subtable: { count: 0, columns: ["author", "note"] } },
+    },
+  };
+  const rowGamma = {
+    key: "r.gamma",
+    cells: {
+      name: "Gamma",
+      facts: { subtable: { count: 3, columns: ["metric", "amount"] } },
+      notes: { subtable: { count: 0, columns: ["author", "note"] } },
+    },
+  };
+  respond(parentScope, "schema", {}, { table: parentScope.table, fields: parentFields });
+  respond(
+    parentScope,
+    "rows",
+    { limit: 200 },
+    {
+      columns: ["name", "facts", "notes"],
+      rows: [rowAlpha, rowBeta, rowGamma],
+      count: 3,
+      count_complete: true,
+      complete: true,
+    },
+  );
+  const xssText = "<img src=x onerror=alert(1)>";
+  respond(
+    parentScope,
+    "record",
+    { key: "r.alpha" },
+    {
+      key: "r.alpha",
+      positional: false,
+      label: "Alpha",
+      referenced_by: [],
+      cells: {
+        name: "Alpha",
+        facts: {
+          subtable: {
+            count: 14,
+            columns: ["metric", "amount", "unit"],
+            target: { path: alphaPath, table: "/data/facts" },
+            preview_rows: Array.from({ length: 5 }, (_, i) => ({
+              metric: `m${i + 1}`,
+              amount: (i + 1) * 10,
+              unit: "USD",
+            })),
+          },
+        },
+        notes: {
+          subtable: {
+            count: 2,
+            columns: ["author", "note"],
+            target: { path: alphaPath, table: "/data/notes" },
+            preview_rows: [
+              { author: "Ada", note: xssText },
+              { author: "Bob", note: "verified" },
+            ],
+          },
+        },
+      },
+    },
+  );
+  respond(
+    parentScope,
+    "record",
+    { key: "r.beta" },
+    {
+      key: "r.beta",
+      positional: false,
+      label: "Beta",
+      referenced_by: [],
+      cells: rowBeta.cells,
+    },
+  );
+  respond(
+    parentScope,
+    "record",
+    { key: "r.gamma" },
+    {
+      key: "r.gamma",
+      positional: false,
+      label: "Gamma",
+      referenced_by: [],
+      cells: {
+        name: "Gamma",
+        facts: {
+          subtable: {
+            count: 3,
+            columns: ["metric", "amount"],
+            preview_rows: [
+              { metric: "users", amount: 420 },
+              { metric: "churn", amount: 2 },
+              { metric: "nps", amount: 61 },
+            ],
+          },
+        },
+        notes: { subtable: { count: 0, columns: ["author", "note"] } },
+      },
+    },
+  );
+
+  const openedTargets = [];
+  const parentView = mount(parentScope.path, "table=fact_sets", {
+    table: parentScope.table,
+    tableLabel: "Fact Sets",
+    catalogAddress: { path: parentScope.path },
+    openCollectionAddress: (target, options) => {
+      openedTargets.push({ target, state: options?.state ?? null });
+    },
+  });
+  await ready(parentView);
+
+  const gridRows = rowsOf(parentView);
+  const alphaChip = find(gridRows[0], hasClass("table-subtable"));
+  const betaZero = find(gridRows[1], hasClass("table-subtable-zero"));
+  const gammaInlineChip = find(gridRows[2], hasClass("table-subtable-inline"));
+  assert.equal(alphaChip.textContent, "14 rows");
+  assert.equal(
+    alphaChip.getAttribute("href"),
+    "/view/archive/sets/alpha.json?table=%2Fdata%2Ffacts",
+  );
+  assert.equal(alphaChip.dataset.tipText, "Open 14 rows as table · metric, amount, unit");
+  assert.equal(betaZero.localName, "span");
+  assert.equal(betaZero.textContent, "0");
+  assert.equal(find(gridRows[1], hasClass("table-subtable")), null);
+  assert.equal(gammaInlineChip.textContent, "3 rows");
+  assert.equal(gammaInlineChip.dataset.tipText, "View 3 rows in record · metric, amount");
+
+  // Cmd+Click preserves native new-tab link behavior.
+  const cmdClick = click(alphaChip, { metaKey: true });
+  assert.equal(cmdClick.prevented, false);
+  assert.equal(openedTargets.length, 0);
+
+  // Keyboard roving focus: Right moves onto the chip, Enter follows it with ephemeral return state.
+  gridRows[0].focus();
+  key(gridRows[0], "ArrowRight");
+  key(documentStandIn.activeElement, "ArrowRight");
+  assert.equal(documentStandIn.activeElement, alphaChip);
+  key(alphaChip, "Enter");
+  assert.equal(openedTargets.length, 1);
+  const drillCall = openedTargets[0];
+  assert.deepEqual(drillCall.target, { path: alphaPath, query: "table=%2Fdata%2Ffacts" });
+  assert.deepEqual(drillCall.state, {
+    metabrowserTableReturn: {
+      label: "Fact Sets",
+      path: parentScope.path,
+      query: "table=fact_sets",
+    },
+  });
+  emitStep("grid subtable chips and keyboard drill-down", {
+    targetChip: {
+      text: alphaChip.textContent,
+      href: alphaChip.getAttribute("href"),
+      tip: alphaChip.dataset.tipText,
+    },
+    zeroCell: { tag: betaZero.localName, text: betaZero.textContent },
+    inlineChip: { text: gammaInlineChip.textContent, tip: gammaInlineChip.dataset.tipText },
+    cmdClickPrevented: cmdClick.prevented,
+    keyboardDrill: drillCall,
+  });
+
+  // Clicking a non-target inline chip opens that row's Record Detail directly.
+  click(gammaInlineChip);
+  await settle();
+  const gammaRecord = find(parentView.container, hasClass("table-record"));
+  assert.equal(gammaRecord.hidden, false);
+  const gammaSubRows = findAll(gammaRecord, (n) => n.localName === "tbody")[0].childNodes.length;
+  assert.equal(gammaSubRows, 3);
+  assert.equal(find(gammaRecord, hasClass("table-subtable-open")), null);
+  key(documentStandIn.activeElement, "Escape");
+  await settle();
+  assert.equal(gammaRecord.hidden, true);
+
+  // 3. Record Detail for Alpha (>10 preview + <=10 inline with raw JSON toggle & safe text nodes).
+  click(find(rowsOf(parentView)[0], hasClass("table-row-link")));
+  await settle();
+  const alphaRecPane = find(parentView.container, hasClass("table-record"));
+  const subTables = findAll(alphaRecPane, hasClass("table-record-subtable"));
+  assert.equal(subTables.length, 2);
+  const previewRowsCount = find(subTables[0], (n) => n.localName === "tbody").childNodes.length;
+  const inlineRowsCount = find(subTables[1], (n) => n.localName === "tbody").childNodes.length;
+  assert.equal(previewRowsCount, 5);
+  assert.equal(inlineRowsCount, 2);
+  assert.equal(
+    find(subTables[1], (n) => n.localName === "img"),
+    null,
+  );
+  assert.ok(subTables[1].textContent.includes(xssText));
+  const summaryText = text(find(alphaRecPane, hasClass("table-record-subtable-summary")));
+  assert.equal(summaryText, "Showing 5 of 14 rows");
+  const openLinks = findAll(alphaRecPane, hasClass("table-subtable-open"));
+  assert.equal(openLinks[0].textContent, "Open full table");
+  assert.equal(openLinks[0].classes.has("btn"), true);
+  assert.equal(openLinks[1].textContent, "Open as table");
+  assert.equal(openLinks[1].classes.has("btn"), false);
+  const rawToggle = find(alphaRecPane, hasClass("table-subtable-raw-toggle"));
+  const rawPre = find(alphaRecPane, hasClass("table-record-subtable-raw"));
+  assert.equal(rawPre.hidden, true);
+  click(rawToggle);
+  assert.equal(rawPre.hidden, false);
+  assert.equal(rawToggle.textContent, "Hide raw JSON");
+  click(rawToggle);
+  assert.equal(rawPre.hidden, true);
+
+  // Beta Record Detail renders Empty (0 rows).
+  key(documentStandIn.activeElement, "Escape");
+  await settle();
+  click(find(rowsOf(parentView)[1], hasClass("table-row-link")));
+  await settle();
+  const emptyText = text(find(parentView.container, hasClass("table-record-subtable-empty")));
+  assert.equal(emptyText, "Empty (0 rows)");
+  emitStep("record detail subtable tiers", {
+    gammaInlineRows: gammaSubRows,
+    alphaPreviewRows: previewRowsCount,
+    alphaPreviewSummary: summaryText,
+    alphaPreviewCta: openLinks[0].textContent,
+    alphaInlineRows: inlineRowsCount,
+    alphaInlineLink: openLinks[1].textContent,
+    alphaXssRenderedAsText: find(subTables[1], (n) => n.localName === "img") === null,
+    betaEmpty: emptyText,
+  });
+  parentView.handle.dispose();
+  parentView.container.remove();
+
+  // 4. Child wrapped table: ephemeral history.state return nav, cold load fallback, and sibling switcher.
+  const childScope = { path: alphaPath, table: "/data/facts" };
+  respond(
+    childScope,
+    "schema",
+    {},
+    {
+      table: childScope.table,
+      fields: [
+        { name: "metric", type: "text", sortable: true, filterable: true },
+        { name: "amount", type: "integer", sortable: true, filterable: true, numeric: true },
+      ],
+    },
+  );
+  respond(
+    childScope,
+    "rows",
+    { limit: 200 },
+    {
+      columns: ["metric", "amount"],
+      rows: [
+        { key: "@1", cells: { metric: "m1", amount: 10 } },
+        { key: "@2", cells: { metric: "m2", amount: 20 } },
+      ],
+      count: 2,
+      count_complete: true,
+      complete: true,
+    },
+  );
+  respond(
+    childScope,
+    "rows",
+    { limit: 200, q: "m1" },
+    {
+      columns: ["metric", "amount"],
+      rows: [{ key: "@1", cells: { metric: "m1", amount: 10 } }],
+      count: 1,
+      count_complete: true,
+      complete: true,
+    },
+  );
+  respond(
+    childScope,
+    "rows",
+    { limit: 200, order: "asc", sort: "amount" },
+    {
+      columns: ["metric", "amount"],
+      rows: [
+        { key: "@1", cells: { metric: "m1", amount: 10 } },
+        { key: "@2", cells: { metric: "m2", amount: 20 } },
+      ],
+      count: 2,
+      count_complete: true,
+      complete: true,
+    },
+  );
+  const siblings = [
+    { id: "/data/facts", label: "data / facts", estimate: 14 },
+    { id: "/data/notes", label: "data / notes", estimate: 2 },
+  ];
+
+  // 4a. Drilled-down load: history has parent entry + pushed child entry with return state.
+  entries.splice(0);
+  position = -1;
+  await sdk.navigation.open({ path: parentScope.path, query: "table=fact_sets" });
+  await sdk.navigation.open(
+    { path: alphaPath, query: "table=%2Fdata%2Ffacts" },
+    { state: drillCall.state },
+  );
+  const childNavCalls = [];
+  const childHost = new Element("div");
+  documentStandIn.body.append(childHost);
+  const childHandle = mountTable(
+    childHost,
+    {
+      path: alphaPath,
+      table: "/data/facts",
+      tableLabel: "data / facts",
+      catalogAddress: { path: alphaPath },
+      catalogLabel: "Values",
+      siblingTables: siblings,
+      openCollectionAddress: (target) => childNavCalls.push(target),
+    },
+    { sdk, window: pageWindow, history, location, document: documentStandIn },
+  );
+  await childHandle.ready;
+  await settle();
+  const returnLink = find(childHost, hasClass("table-return-link"));
+  assert.equal(text(returnLink), "← Fact Sets");
+
+  // Search replace preserves history.state.metabrowserTableReturn.
+  const childSearch = find(childHost, hasClass("table-search"));
+  childSearch.value = "m1";
+  dispatch(childSearch, "keydown", { key: "Enter" });
+  await settle();
+  assert.equal(history.state?.metabrowserTableReturn?.label, "Fact Sets");
+
+  // Clicking ← Fact Sets on the initial entry runs history.back() directly to parent entry.
+  const posBeforeBack = position;
+  click(returnLink);
+  assert.equal(position, posBeforeBack - 1);
+  assert.equal(sdk.navigation.current().path, parentScope.path);
+  assert.equal(childNavCalls.length, 0);
+  childHandle.dispose();
+  childHost.remove();
+
+  // 4b. After pushing an intra-table sort (clearing return state on current entry), ← Fact Sets
+  // falls back to openCollectionAddress instead of only popping the sort.
+  entries.splice(0);
+  position = -1;
+  await sdk.navigation.open({ path: parentScope.path, query: "table=fact_sets" });
+  await sdk.navigation.open(
+    { path: alphaPath, query: "table=%2Fdata%2Ffacts" },
+    { state: drillCall.state },
+  );
+  const fallbackCalls = [];
+  const fallbackHost = new Element("div");
+  documentStandIn.body.append(fallbackHost);
+  const fallbackHandle = mountTable(
+    fallbackHost,
+    {
+      path: alphaPath,
+      table: "/data/facts",
+      tableLabel: "data / facts",
+      catalogAddress: { path: alphaPath },
+      catalogLabel: "Values",
+      siblingTables: siblings,
+      openCollectionAddress: (target) => fallbackCalls.push(target),
+    },
+    { sdk, window: pageWindow, history, location, document: documentStandIn },
+  );
+  await fallbackHandle.ready;
+  await settle();
+  click(headerButton({ container: fallbackHost }, "amount"));
+  await settle();
+  assert.equal(history.state, null);
+  click(find(fallbackHost, hasClass("table-return-link")));
+  assert.deepEqual(fallbackCalls, [{ path: parentScope.path, query: "table=fact_sets" }]);
+  fallbackHandle.dispose();
+  fallbackHost.remove();
+
+  // 4c. Cold/bookmarked load (no history.state) shows ← Values + multi-array sibling switcher.
+  const siblingNavCalls = [];
+  const coldView = mount(alphaPath, "table=%2Fdata%2Ffacts", {
+    table: "/data/facts",
+    tableLabel: "data / facts",
+    catalogAddress: { path: alphaPath },
+    catalogLabel: "Values",
+    siblingTables: siblings,
+    openCollectionAddress: (target) => siblingNavCalls.push(target),
+  });
+  await ready(coldView);
+  const coldBack = find(coldView.container, hasClass("table-catalog-link"));
+  assert.equal(text(coldBack), "← Values");
+  const switcher = find(coldView.container, hasClass("table-sibling-switcher"));
+  assert.equal(text(switcher).replace(/▾$/, "").trim(), "data / facts");
+  click(switcher);
+  const siblingMenu = find(coldView.container, hasClass("table-sibling-menu"));
+  const options = findAll(siblingMenu, hasClass("table-sibling-option"));
+  assert.equal(options.length, 2);
+  assert.equal(options[0].getAttribute("aria-current"), "page");
+  assert.equal(options[1].getAttribute("aria-current"), null);
+  assert.equal(click(options[1], { metaKey: true }).prevented, false);
+  assert.equal(siblingNavCalls.length, 0);
+  click(options[1]);
+  assert.deepEqual(siblingNavCalls, [{ path: alphaPath, query: "table=%2Fdata%2Fnotes" }]);
+  emitStep("return navigation and sibling table switcher", {
+    drilledReturnLabel: "← Fact Sets",
+    searchPreservedReturnState: true,
+    initialReturnUsedHistoryBack: true,
+    afterSortFallbackTarget: fallbackCalls[0],
+    coldLoadLabel: text(coldBack),
+    siblingOptions: options.map((opt) => ({
+      label: text(find(opt, hasClass("menu-item-label"))),
+      count: text(find(opt, hasClass("chip-menu-count"))),
+      current: opt.getAttribute("aria-current") === "page",
+    })),
+    switchedSibling: siblingNavCalls[0],
+  });
+  coldView.handle.dispose();
+  coldView.container.remove();
+  takeRequests();
+}
+
 async function main() {
   model = await import(pathToFileURL(path.join(plugin, "table-model.js")).href);
   const view = await import(pathToFileURL(path.join(plugin, "table-view.js")).href);
@@ -5038,6 +5570,11 @@ async function main() {
   }
   if (process.argv[2] === "relationships") {
     await relationshipFilter();
+    process.stdout.write(`${JSON.stringify(transcript, null, 2)}\n`);
+    return;
+  }
+  if (process.argv[2] === "subtables") {
+    await subtables();
     process.stdout.write(`${JSON.stringify(transcript, null, 2)}\n`);
     return;
   }
@@ -5057,6 +5594,7 @@ async function main() {
   await liveEdgeRegressions();
   await tableErgonomicsAndResilienceInvariants();
   await boundedRetentionAndRebasingInvariants();
+  await subtables({ recordSteps: false });
   step("requests asked of the server", { unrecorded });
   assert.deepEqual(unrecorded, [], "every request the page made is recorded");
   // Every scenario runs either way; the transcript prints the live table's steps as a

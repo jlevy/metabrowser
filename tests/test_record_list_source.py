@@ -1083,3 +1083,118 @@ def test_wrapped_tables_billed_by_slice_footprint_and_json_length_bounded(
     built = records.build_records(_payload([{"v": huge_nested}]), "g")
     cell = built.cells(0, ("v",), max_chars=40)["v"]
     assert isinstance(cell, dict) and "text" in cell and "length" not in cell
+
+
+def test_nested_object_array_subtable_cells_and_pointer_drilldown(
+    client: TestClient, tmp_path: Path
+) -> None:
+    # 1. Multi-array wrapped JSON file with nested object arrays two hops deep.
+    wrapped = {
+        "orgs": [
+            {
+                "name": "Northwind",
+                "tags": ["core"],
+                "teams": [
+                    {
+                        "team": "Platform",
+                        "members": [{"id": 1, "handle": "ada"}, {"id": 2, "handle": "bob"}],
+                    }
+                ],
+            },
+            {
+                "name": "Solstice",
+                "tags": [],
+                "teams": [],
+            },
+        ],
+        "footnotes": [{"code": "F1", "text": "Audited"}],
+    }
+    wpath = _write(tmp_path, "bundle.json", wrapped)
+
+    orgs_rows = _ok(client, "rows", wpath, table="/orgs")
+    org_cells = _cells(orgs_rows)
+    # Scalar list column stays plain json (not subtable).
+    assert org_cells[0]["tags"] == {"json": ["core"]}
+    assert org_cells[1]["tags"] == {"json": []}
+    # Nested object-array column emits lightweight subtable with addressable target.
+    assert org_cells[0]["teams"] == {
+        "subtable": {
+            "count": 1,
+            "columns": ["team", "members"],
+            "target": {"path": "bundle.json", "table": "/orgs/0/teams"},
+        }
+    }
+    assert org_cells[1]["teams"] == {"subtable": {"count": 0, "columns": ["team", "members"]}}
+
+    # Record detail includes inline preview_rows.
+    org_rec = _ok(client, "record", wpath, table="/orgs", key="@1")
+    assert org_rec["cells"]["teams"]["subtable"]["preview_rows"] == [
+        {"team": "Platform", "members": '[{"id":1,"handle":"ada"},{"id":2,"handle":"bob"}]'}
+    ]
+
+    # Drill down hop 1 (`/orgs/0/teams`) and hop 2 (`/orgs/0/teams/0/members`).
+    teams_rows = _ok(client, "rows", wpath, table="/orgs/0/teams")
+    assert _cells(teams_rows) == [
+        {
+            "team": "Platform",
+            "members": {
+                "subtable": {
+                    "count": 2,
+                    "columns": ["id", "handle"],
+                    "target": {"path": "bundle.json", "table": "/orgs/0/teams/0/members"},
+                }
+            },
+        }
+    ]
+    members_rows = _ok(client, "rows", wpath, table="/orgs/0/teams/0/members")
+    assert _cells(members_rows) == [{"id": 1, "handle": "ada"}, {"id": 2, "handle": "bob"}]
+
+    # 2. Top-level record list with >10 nested orders and a row containing an empty-dict item.
+    root_list = [
+        {
+            "customer": "Ada",
+            "orders": [
+                {"meta": {"v": i}, "sku": f"S{i}", "qty": i, "price": i * 2.5} for i in range(1, 13)
+            ],
+        },
+        {"customer": "Mixed", "orders": [{"sku": "S0"}, {}]},
+    ]
+    rpath = _write(tmp_path, "customers.json", root_list)
+    root_rows = _cells(_ok(client, "rows", rpath))
+    assert root_rows[0]["orders"] == {
+        "subtable": {
+            "count": 12,
+            "columns": ["sku", "qty", "price", "meta"],
+            "target": {"path": "customers.json", "table": "/0/orders"},
+        }
+    }
+    # Row with an empty mapping inside the array renders inline (no broken 404 target).
+    assert root_rows[1]["orders"] == {"subtable": {"count": 2, "columns": ["sku"]}}
+    # Record detail slices >10 items to 5 rows x scalar-first columns.
+    cust_rec = _ok(client, "record", rpath, key="@1")
+    orders_sub = cust_rec["cells"]["orders"]["subtable"]
+    assert orders_sub["count"] == 12
+    assert len(orders_sub["preview_rows"]) == 5
+    assert orders_sub["columns"] == ["sku", "qty", "price", "meta"]
+
+    # Drilling into `/0/orders` on the top-level list resolves all 12 rows.
+    drilled = _ok(client, "rows", rpath, table="/0/orders")
+    assert drilled["count"] == 12
+
+    # 3. Invalid nested pointers return 404 table_not_found.
+    for bad in ("/orgs/01/teams", "/orgs/99/teams", "/orgs/0", "/orgs/1/teams", "/orgs/0/tags"):
+        status, body = _get(client, "rows", wpath, table=bad)
+        assert (status, body["code"]) == (404, "table_not_found"), (bad, body)
+    for bad_root in ("/items", "/0", "/1/orders", "/0/customer"):
+        status, body = _get(client, "rows", rpath, table=bad_root)
+        assert (status, body["code"]) == (404, "table_not_found"), (bad_root, body)
+
+    # 4. Hop depth past _NESTED_TABLE_MAX_HOPS stops emitting targets and returns 404.
+    deep_leaf: Any = [{"leaf": 1}]
+    for level in range(5, 0, -1):
+        deep_leaf = [{"name": f"L{level}", f"c{level}": deep_leaf}]
+    dpath = _write(tmp_path, "deep_hops.json", {"root": deep_leaf})
+    hop4_rows = _cells(_ok(client, "rows", dpath, table="/root/0/c1/0/c2/0/c3/0/c4"))
+    assert hop4_rows[0]["c5"] == {"subtable": {"count": 1, "columns": ["leaf"]}}
+    status, body = _get(client, "rows", dpath, table="/root/0/c1/0/c2/0/c3/0/c4/0/c5")
+    assert (status, body["code"]) == (404, "table_not_found")

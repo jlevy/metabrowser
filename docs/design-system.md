@@ -2458,6 +2458,7 @@ is static by having no rule.
 | Label | `.github-pull-label` ([Label Colors](project/architecture/arch-plugin-github-interface.md#label-colors)) | Never | Its description is its tooltip |
 | Compact tag | `.source-ref-selector-badge`, `.github-pull-required` | Never | “checked out”, “default”, “Required” |
 | Table reference | `.table-ref`, a link to the referenced row | Always: the table plugin’s rule lays the same token, under its text ink | Never |
+| Table sub-table | `.table-subtable`, a nested-array drill-down chip | Always: the table plugin’s rule lays the same token, under its text ink | Never |
 | Table filter | `.table-chip` | Its remove control, `.table-chip-remove`, is a control of its own | The chip |
 | Key hint | `.kbd-badge` ([Badge Targets and the Shift Reveal](#badge-targets-and-the-shift-reveal)) | Never | It takes no pointer |
 

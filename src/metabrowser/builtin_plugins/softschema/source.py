@@ -40,16 +40,22 @@ from metabrowser.plugin_api import (
     TablePage,
     TableQuery,
     TableRecord,
+    TableRow,
     TableSchema,
     coerce_filter_value,
     cut_utf8,
     integer_cell,
+    is_nonempty_object_array,
+    is_object_array,
     parse_position_key,
     real_cell,
     register_root_callback,
     stored_cell,
+    subtable_columns_from_items,
+    subtable_from_items,
     text_cell,
 )
+from metabrowser.structured_nodes import encode_json_pointer
 
 from .indexer import INDEX_WAIT_SECONDS, CollectionVersion, index_for
 from .offer import (
@@ -492,6 +498,79 @@ def _label(row: _Row, key_field: str | None = None) -> str:
     return row.path
 
 
+_STRUCTURED_RECORD_EXTS: Final = (".json", ".yaml", ".yml")
+
+
+def _is_valid_utf8_key(key: str) -> bool:
+    if key.isascii():
+        return True
+    try:
+        key.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _record_subtable_pointer(row: _Row, field_name: str) -> str | None:
+    """JSON Pointer for a nested object-array field in a JSON/YAML SoftSchema record.
+
+    Returns ``None`` for Markdown frontmatter records (which have no standalone wrapped
+    table view and render inline in Record Detail) and for invalid UTF-8 keys.
+    """
+    rec = row.record
+    if rec is None or not row.path.lower().endswith(_STRUCTURED_RECORD_EXTS):
+        return None
+    if not _is_valid_utf8_key(field_name):
+        return None
+    if rec.envelope:
+        if not _is_valid_utf8_key(rec.envelope):
+            return None
+        return encode_json_pointer((rec.envelope, field_name))
+    return encode_json_pointer((field_name,))
+
+
+def _infer_object_array_columns(
+    values: Sequence[Any],
+    *,
+    schema_object_array: bool,
+) -> tuple[str, ...] | None:
+    """Return fallback subtable columns when *values* represent an object-array column."""
+    non_null = [v for v in values if v is not None and not _is_nan(v)]
+    sample_items: list[Mapping[Any, Any]] = []
+    observed_object_array = False
+    if non_null and all(isinstance(v, list) for v in non_null):
+        all_compatible = True
+        for lst in non_null:
+            if not lst:
+                continue
+            if not is_object_array(lst):
+                all_compatible = False
+                break
+            observed_object_array = True
+            if len(sample_items) < 32:
+                for item in lst:
+                    if isinstance(item, Mapping):
+                        sample_items.append(item)
+                        if len(sample_items) >= 32:
+                            break
+        if not all_compatible:
+            observed_object_array = False
+            sample_items = []
+    if not (schema_object_array or observed_object_array):
+        return None
+    if not sample_items and schema_object_array:
+        for v in non_null:
+            if is_object_array(v):
+                for item in v:
+                    if isinstance(item, Mapping):
+                        sample_items.append(item)
+                        if len(sample_items) >= 32:
+                            break
+            if len(sample_items) >= 32:
+                break
+    return subtable_columns_from_items(sample_items) if sample_items else ()
+
+
 class _Memory:
     def __init__(
         self,
@@ -505,6 +584,7 @@ class _Memory:
         state_column: str,
         generation: str,
         complete: bool,
+        object_array_cols: Mapping[str, tuple[str, ...]] | None = None,
     ) -> None:
         self._schema = schema
         self.rows = rows
@@ -514,6 +594,9 @@ class _Memory:
         self.ref_index = ref_index
         self.state_column = state_column
         self.generation = generation
+        self.object_array_cols: Mapping[str, tuple[str, ...]] = (
+            dict(object_array_cols) if object_array_cols else {}
+        )
         self.rows_cut = self.truncated = not complete
         self.sort_indexes: dict[str, array[int]] = {}
         self.lock = threading.Lock()
@@ -630,7 +713,13 @@ class _Memory:
         return self.cells_for(self.rows[index], names, max_chars=max_chars, max_bytes=max_bytes)
 
     def cells_for(
-        self, row: _Row, names: Sequence[str], *, max_chars: int | None, max_bytes: int | None
+        self,
+        row: _Row,
+        names: Sequence[str],
+        *,
+        max_chars: int | None,
+        max_bytes: int | None,
+        source_wire: Callable[[str], str] | None = None,
     ) -> dict[str, Cell]:
         cells: dict[str, Cell] = {}
         for name in names:
@@ -737,6 +826,33 @@ class _Memory:
                 continue
 
             if isinstance(value, (dict, list)):
+                if (
+                    not field.list
+                    and field.type in ("json", "unknown")
+                    and isinstance(value, list)
+                    and (is_object_array(value) or (not value and name in self.object_array_cols))
+                ):
+                    pointer = (
+                        _record_subtable_pointer(row, name)
+                        if is_nonempty_object_array(value)
+                        else None
+                    )
+                    target_path = (
+                        (source_wire(row.path) if source_wire is not None else row.path)
+                        if pointer is not None
+                        else None
+                    )
+                    sub = subtable_from_items(
+                        value,
+                        include_preview=(max_chars is None),
+                        target_path=target_path,
+                        target_table=pointer if target_path is not None else None,
+                        label=field.title if field.title and field.title != field.name else None,
+                        fallback_columns=self.object_array_cols.get(name, ()),
+                    )
+                    if sub is not None:
+                        cells[name] = sub
+                        continue
                 if max_chars is not None:
                     encoded = _json_preview_text(value, max_chars)
                     if len(encoded) > max_chars:
@@ -1388,7 +1504,7 @@ def _build_schema(
     state_column: str,
     global_keys: Mapping[str, _Location],
     key_fields: Mapping[str, str | None],
-) -> tuple[TableSchema, dict[str, ResolvedFieldMeta]]:
+) -> tuple[TableSchema, dict[str, ResolvedFieldMeta], dict[str, tuple[str, ...]]]:
     if name == _PROBLEMS:
         observed_names = list(dict.fromkeys(k for row in rows for k in row.values))
         ordered_names = [
@@ -1407,6 +1523,7 @@ def _build_schema(
         )
         return (
             TableSchema(name, problem_fields, (), tuple(ordered_names[:_PAGE_COLUMNS])),
+            {},
             {},
         )
 
@@ -1478,6 +1595,7 @@ def _build_schema(
 
     fields: list[TableField] = []
     references: list[FieldRef] = []
+    object_array_cols: dict[str, tuple[str, ...]] = {}
     for field_name in ordered_field_names:
         meta = descriptions.get(field_name)
         observed_vals = values_by_field.get(field_name, ())
@@ -1495,6 +1613,16 @@ def _build_schema(
                 kind, is_list = _infer_unbound_field(observed_vals)
         else:
             kind, is_list = _infer_unbound_field(observed_vals)
+
+        if not field_name.startswith("$") and not is_list and kind in ("json", "unknown"):
+            schema_obj_arr = bool(
+                meta is not None and meta.json_type == "array" and meta.item_type == "object"
+            )
+            sub_cols = _infer_object_array_columns(
+                observed_vals, schema_object_array=schema_obj_arr
+            )
+            if sub_cols is not None:
+                object_array_cols[field_name] = sub_cols
 
         link = _infer_field_ref(
             name,
@@ -1568,10 +1696,12 @@ def _build_schema(
     if not all_valid and state_column in eligible:
         add_default(state_column)
 
-    # 3. Well-populated (>= 50%) scalar/list columns in authored order.
+    # 3. Well-populated (>= 50%) scalar/list and object-array columns in authored order.
     for col in eligible:
         f = fields_by_name[col]
-        if col in default_list or col == state_column or f.type == "json":
+        if col in default_list or col == state_column:
+            continue
+        if f.type == "json" and col not in object_array_cols:
             continue
         if non_null_counts.get(col, 0) * 2 >= total_rows:
             add_default(col)
@@ -1597,6 +1727,7 @@ def _build_schema(
     return (
         TableSchema(name, tuple(fields), key_tuple, tuple(default_list), tuple(references)),
         descriptions,
+        object_array_cols,
     )
 
 
@@ -1706,6 +1837,7 @@ class _Projection:
                 state_column=full.state_column,
                 generation=full.generation,
                 complete=not full.truncated,
+                object_array_cols=full.object_array_cols,
             )
         with self._slice_lock:
             existing = self._slices.get(prefix)
@@ -1813,8 +1945,9 @@ class CollectionSource:
 
             raw_schemas: dict[str, TableSchema] = {}
             field_meta: dict[str, dict[str, ResolvedFieldMeta]] = {}
+            object_array_by_table: dict[str, dict[str, tuple[str, ...]]] = {}
             for name, all_rows in groups.items():
-                schema, meta = _build_schema(
+                schema, meta, obj_arr_cols = _build_schema(
                     name,
                     all_rows,
                     schemas_by_table.get(name, ()),
@@ -1825,6 +1958,7 @@ class CollectionSource:
                 )
                 raw_schemas[name] = schema
                 field_meta[name] = meta
+                object_array_by_table[name] = obj_arr_cols
 
             incoming_edges: dict[str, list[FieldRef]] = defaultdict(list)
             for src_name, src_schema in raw_schemas.items():
@@ -1863,6 +1997,7 @@ class CollectionSource:
                     state_column=state_col,
                     generation=version.generation,
                     complete=snapshot.complete,
+                    object_array_cols=object_array_by_table.get(name),
                 )
                 if ref_index:
                     rel_by_pair = {(rel.table, rel.fields[0]): rel for rel in schema.references}
@@ -2138,12 +2273,35 @@ class CollectionSource:
         result = memory.page(model, query, budget, row_subset=subset)
         if query.sort is not None:
             _PROJECTIONS.trim()
+
+        def _wire_row(table_row: TableRow) -> TableRow:
+            row_obj = model.rows[cast(int, parse_position_key(table_row.key)) - 1]
+            raw_cells = table_row.cells
+            updated: dict[str, Cell] | None = None
+            for col_name, cell_val in raw_cells.items():
+                if not isinstance(cell_val, Mapping):
+                    continue
+                sub = cell_val.get("subtable")
+                if not isinstance(sub, Mapping):
+                    continue
+                target = sub.get("target")
+                if isinstance(target, Mapping) and isinstance(target.get("path"), str):
+                    if updated is None:
+                        updated = dict(raw_cells)
+                    new_target = dict(target)
+                    new_target["path"] = self.source_wire(new_target["path"])
+                    new_sub = dict(sub)
+                    new_sub["target"] = new_target
+                    updated[col_name] = {"subtable": new_sub}
+            return replace(
+                table_row,
+                key=row_obj.key,
+                cells=updated if updated is not None else raw_cells,
+            )
+
         return replace(
             result,
-            rows=tuple(
-                replace(row, key=model.rows[cast(int, parse_position_key(row.key)) - 1].key)
-                for row in result.rows
-            ),
+            rows=tuple(_wire_row(row) for row in result.rows),
         )
 
     def _record(self, table: str, key: str) -> tuple[_Memory, _Row]:
@@ -2157,7 +2315,11 @@ class CollectionSource:
         model, selected = self._record(table, key)
         incoming = self._projection().incoming_refs.get((table, selected.key), ())
         cells = model.cells_for(
-            selected, tuple(model.fields), max_chars=None, max_bytes=TABLE_RECORD_VALUE_BYTES
+            selected,
+            tuple(model.fields),
+            max_chars=None,
+            max_bytes=TABLE_RECORD_VALUE_BYTES,
+            source_wire=self.source_wire,
         )
         body_markdown: str | None = None
         if selected.record is not None:
@@ -2184,7 +2346,13 @@ class CollectionSource:
     def card(self, table: str, key: str, budget: Budget) -> TableCard:
         model, selected = self._record(table, key)
         names = model.schema().default_columns[:TABLE_CARD_MAX_FIELDS]
-        cells = model.cells_for(selected, names, max_chars=TABLE_CELL_PREVIEW_CHARS, max_bytes=None)
+        cells = model.cells_for(
+            selected,
+            names,
+            max_chars=TABLE_CELL_PREVIEW_CHARS,
+            max_bytes=None,
+            source_wire=self.source_wire,
+        )
         key_field = model.schema().key[0] if model.schema().key else None
         return TableCard(key, _label(selected, key_field), cells, self.generation())
 

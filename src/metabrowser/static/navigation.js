@@ -396,7 +396,9 @@
     if (!options || typeof options !== "object") {
       throw new TypeError("navigation options must be an object");
     }
-    const candidate = /** @type {{replace?: unknown, viewId?: unknown}} */ (options);
+    const candidate = /** @type {{replace?: unknown, viewId?: unknown, state?: unknown}} */ (
+      options
+    );
     if (
       candidate.viewId !== undefined &&
       (typeof candidate.viewId !== "string" || !candidate.viewId)
@@ -405,6 +407,13 @@
     }
     if (candidate.replace !== undefined && typeof candidate.replace !== "boolean") {
       throw new TypeError("navigation options.replace must be a boolean");
+    }
+    if (
+      candidate.state !== undefined &&
+      candidate.state !== null &&
+      (typeof candidate.state !== "object" || Array.isArray(candidate.state))
+    ) {
+      throw new TypeError("navigation options.state must be an object or null");
     }
   }
 
@@ -1425,7 +1434,7 @@
       },
       /**
        * @param {NavigationTarget} target
-       * @param {{replace?: boolean, viewId?: string}=} openOptions
+       * @param {{replace?: boolean, viewId?: string, state?: Record<string, unknown> | null}=} openOptions
        */
       async open(target, openOptions = {}) {
         if (disposed) {
@@ -1435,10 +1444,13 @@
         const normalized = normalizeTarget(target);
         const routeHref = href(normalized);
         const currentHref = `${browserLocation.pathname}${browserLocation.search}${browserLocation.hash}`;
+        const nextState = openOptions.state ?? null;
         if (openOptions.replace) {
-          browserHistory.replaceState(null, "", routeHref);
+          browserHistory.replaceState(nextState, "", routeHref);
         } else if (routeHref !== currentHref) {
-          browserHistory.pushState(null, "", routeHref);
+          browserHistory.pushState(nextState, "", routeHref);
+        } else if (openOptions.state !== undefined) {
+          browserHistory.replaceState(nextState, "", routeHref);
         }
         return applyTarget(normalized, "user", openOptions.viewId);
       },
@@ -1504,7 +1516,7 @@
     rawHref: (address) => window.MetabrowserSourceRoutes?.rawHref(address) ?? address,
     /**
      * @param {NavigationTarget} target
-     * @param {{viewId?: string}=} options
+     * @param {{replace?: boolean, viewId?: string, state?: Record<string, unknown> | null}=} options
      */
     async open(target, options) {
       if (!attachedController) {

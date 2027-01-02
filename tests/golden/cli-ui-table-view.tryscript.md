@@ -97,6 +97,80 @@ $ node tests/dom/table-view-session.js relationships
 ? 0
 ```
 
+## Test: nested object arrays render drill-down chips, inline/preview sub-tables, sibling switcher, and return navigation
+
+```console
+$ node tests/dom/table-view-session.js subtables
+{
+  "grid subtable chips and keyboard drill-down": {
+    "targetChip": {
+      "text": "14 rows",
+      "href": "/view/archive/sets/alpha.json?table=%2Fdata%2Ffacts",
+      "tip": "Open 14 rows as table · metric, amount, unit"
+    },
+    "zeroCell": {
+      "tag": "span",
+      "text": "0"
+    },
+    "inlineChip": {
+      "text": "3 rows",
+      "tip": "View 3 rows in record · metric, amount"
+    },
+    "cmdClickPrevented": false,
+    "keyboardDrill": {
+      "target": {
+        "path": "archive/sets/alpha.json",
+        "query": "table=%2Fdata%2Ffacts"
+      },
+      "state": {
+        "metabrowserTableReturn": {
+          "label": "Fact Sets",
+          "path": "archive/sets",
+          "query": "table=fact_sets"
+        }
+      }
+    }
+  },
+  "record detail subtable tiers": {
+    "gammaInlineRows": 3,
+    "alphaPreviewRows": 5,
+    "alphaPreviewSummary": "Showing 5 of 14 rows",
+    "alphaPreviewCta": "Open full table",
+    "alphaInlineRows": 2,
+    "alphaInlineLink": "Open as table",
+    "alphaXssRenderedAsText": true,
+    "betaEmpty": "Empty (0 rows)"
+  },
+  "return navigation and sibling table switcher": {
+    "drilledReturnLabel": "← Fact Sets",
+    "searchPreservedReturnState": true,
+    "initialReturnUsedHistoryBack": true,
+    "afterSortFallbackTarget": {
+      "path": "archive/sets",
+      "query": "table=fact_sets"
+    },
+    "coldLoadLabel": "← Values",
+    "siblingOptions": [
+      {
+        "label": "data / facts",
+        "count": "14",
+        "current": true
+      },
+      {
+        "label": "data / notes",
+        "count": "2",
+        "current": false
+      }
+    ],
+    "switchedSibling": {
+      "path": "archive/sets/alpha.json",
+      "query": "table=%2Fdata%2Fnotes"
+    }
+  }
+}
+? 0
+```
+
 The table plugin draws one table of a tabular source.
 The server sorts, filters, searches, pages, and counts, and each of those is a route
 that `metab --api` reads (`cli-api-table.tryscript.md`); this session pins what the page

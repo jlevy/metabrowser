@@ -88,10 +88,14 @@ from metabrowser.plugin_api import (
     coerce_filter_value,
     content_generation,
     integer_cell,
+    is_nonempty_object_array,
+    is_object_array,
     real_cell,
     register_root_callback,
     resolve_content,
     stored_cell,
+    subtable_columns_from_items,
+    subtable_from_items,
     text_cell,
 )
 from metabrowser.structured_nodes import (
@@ -642,6 +646,7 @@ class _Field:
     name: str
     key: Hashable
     type: FieldType
+    subtable_columns: tuple[str, ...] | None = None
 
 
 @dataclass
@@ -661,6 +666,8 @@ class _Records:
     fields_cut: bool
     parsed_bytes: int
     table: str = ""
+    path: str | None = None
+    nested_hops: int = 0
     sort_indexes: dict[str, array[int]] = field(default_factory=dict[str, array[int]])
     lock: threading.Lock = field(default_factory=threading.Lock)
     _schema: TableSchema | None = None
@@ -755,8 +762,35 @@ class _Records:
             value = self.raw(index, number)
             if value is _ABSENT:
                 continue
+            column = self.columns[number]
+            if (
+                column.type in ("json", "unknown")
+                and isinstance(value, list)
+                and (is_object_array(value) or (not value and column.subtable_columns is not None))
+            ):
+                target_path: str | None = None
+                target_table: str | None = None
+                if (
+                    self.path is not None
+                    and self.nested_hops < _NESTED_TABLE_MAX_HOPS
+                    and is_nonempty_object_array(value)
+                    and isinstance(column.key, str)
+                    and _is_valid_utf8_key(column.key)
+                ):
+                    target_path = self.path
+                    target_table = f"{self.table}{encode_json_pointer((str(index), column.key))}"
+                sub = subtable_from_items(
+                    value,
+                    include_preview=(max_chars is None),
+                    target_path=target_path,
+                    target_table=target_table,
+                    fallback_columns=column.subtable_columns or (),
+                )
+                if sub is not None:
+                    cells[name] = sub
+                    continue
             cells[name] = _cell(
-                self.columns[number].type,
+                column.type,
                 value,
                 max_chars=max_chars,
                 max_bytes=max_bytes,
@@ -1026,29 +1060,122 @@ def discover_wrapped_tables(root: Mapping[Any, Any]) -> tuple[_WrappedTable, ...
     return tuple(found)
 
 
-def _resolve_wrapped_list(root: Mapping[Any, Any], pointer: str) -> list[Any] | None:
-    segments = decode_json_pointer(pointer)
-    if segments is None or not (1 <= len(segments) <= WRAPPED_TABLE_MAX_DEPTH):
+# Maximum nested `(array_index, field_key)` drill-down hops addressed from one
+# structured file's Table view (`<file>?table=/items/0/orders/1/lines`).
+_NESTED_TABLE_MAX_HOPS = 4
+_ARRAY_INDEX_RE = re.compile(r"^(?:0|[1-9][0-9]{0,17})$")
+
+
+def _parse_array_index(segment: str) -> int | None:
+    if not _ARRAY_INDEX_RE.match(segment):
         return None
+    return int(segment)
+
+
+def _resolve_wrapped_table(root: Any, pointer: str) -> tuple[list[Any], int] | None:
+    """Resolve *pointer* to ``(rows, nested_hops)`` across wrapped and nested object arrays.
+
+    From a root mapping, descends ``1..WRAPPED_TABLE_MAX_DEPTH`` UTF-8 keys to a wrapped
+    record list; from a root record list, requires at least one ``(index, key)`` hop.
+    Followed by up to ``_NESTED_TABLE_MAX_HOPS`` ``(array_index, key)`` drill-down hops.
+    """
+    segments = decode_json_pointer(pointer)
+    if not segments:
+        return None
+    idx = 0
     current: Any = root
-    for segment in segments:
-        if not _is_valid_utf8_key(segment):
+    if isinstance(current, Mapping):
+        steps = 0
+        while idx < len(segments) and isinstance(current, Mapping):
+            if steps >= WRAPPED_TABLE_MAX_DEPTH:
+                return None
+            segment = segments[idx]
+            if not _is_valid_utf8_key(segment):
+                return None
+            if type(current) is dict:
+                if segment not in current:
+                    return None
+                current = current[segment]
+            else:
+                mapping: Mapping[Any, Any] = current  # pyright: ignore[reportUnknownVariableType]
+                if segment not in mapping:
+                    return None
+                current = mapping[segment]
+            idx += 1
+            steps += 1
+        if not _is_wrapped_list(current):
             return None
-        if type(current) is dict:
-            if segment not in current:
+    elif _is_wrapped_list(current):
+        if len(segments) < 2:
+            return None
+    else:
+        return None
+
+    hops = 0
+    while idx < len(segments):
+        if hops >= _NESTED_TABLE_MAX_HOPS or idx + 1 >= len(segments):
+            return None
+        row_idx = _parse_array_index(segments[idx])
+        if row_idx is None or row_idx >= len(current):
+            return None
+        row_obj = current[row_idx]
+        if not isinstance(row_obj, Mapping):
+            return None
+        key_seg = segments[idx + 1]
+        if not _is_valid_utf8_key(key_seg):
+            return None
+        if type(row_obj) is dict:
+            if key_seg not in row_obj:
                 return None
-            current = current[segment]
-        elif isinstance(current, Mapping):
-            mapping: Mapping[Any, Any] = current  # pyright: ignore[reportUnknownVariableType]
-            if segment not in mapping:
-                return None
-            current = mapping[segment]
+            child = row_obj[key_seg]
         else:
+            row_mapping: Mapping[Any, Any] = row_obj  # pyright: ignore[reportUnknownVariableType]
+            if key_seg not in row_mapping:
+                return None
+            child = row_mapping[key_seg]
+        if not _is_wrapped_list(child):
             return None
-    return current if _is_wrapped_list(current) else None
+        current = child
+        idx += 2
+        hops += 1
+    return (current, hops) if isinstance(current, list) and _is_wrapped_list(current) else None
 
 
-def build_records(payload: StructuredPayload, generation: str, *, table: str = "") -> _Records:
+def _resolve_wrapped_list(root: Any, pointer: str) -> list[Any] | None:
+    resolved = _resolve_wrapped_table(root, pointer)
+    return resolved[0] if resolved is not None else None
+
+
+def _infer_subtable_columns(values: Sequence[Any]) -> tuple[str, ...] | None:
+    present = [v for v in values if v is not None and not _is_nan(v)]
+    if not present or not all(isinstance(v, list) for v in present):
+        return None
+    sample_items: list[Mapping[Any, Any]] = []
+    found_nonempty = False
+    for lst in present:
+        if not lst:
+            continue
+        if not is_object_array(lst):
+            return None
+        found_nonempty = True
+        if len(sample_items) < 32:
+            for item in lst:
+                if isinstance(item, Mapping):
+                    sample_items.append(item)
+                    if len(sample_items) >= 32:
+                        break
+    if not found_nonempty:
+        return None
+    return subtable_columns_from_items(sample_items)
+
+
+def build_records(
+    payload: StructuredPayload,
+    generation: str,
+    *,
+    table: str = "",
+    path: str | None = None,
+) -> _Records:
     """The table a parse holds, or a refusal saying why it holds none."""
 
     if payload.truncated:
@@ -1067,16 +1194,13 @@ def build_records(payload: StructuredPayload, generation: str, *, table: str = "
     if payload.parse_error is not None:
         raise SourceUnreadableError("This file could not be parsed.", detail=payload.parse_error)
     parsed = payload.parsed
+    nested_hops = 0
     if table:
-        if not isinstance(parsed, Mapping):
-            raise TableNotFoundError(
-                f"a record list is one table and has no table {table!r}", table=table
-            )
-        mapping_root: Mapping[Any, Any] = parsed  # pyright: ignore[reportUnknownVariableType]
-        wrapped = _resolve_wrapped_list(mapping_root, table)
-        if wrapped is None:
+        resolved = _resolve_wrapped_table(parsed, table)
+        if resolved is None:
             raise TableNotFoundError(f"no wrapped record table {table!r}", table=table)
-        items: list[Any] = wrapped
+        items: list[Any]
+        items, nested_hops = resolved
     else:
         if not isinstance(parsed, list):
             raise _not_records(f"its top level is {_describe(parsed)}, not a list")
@@ -1105,14 +1229,15 @@ def build_records(payload: StructuredPayload, generation: str, *, table: str = "
                 keys[key] = None
     ordered = list(keys)
     sample = rows[:RECORDS_TYPE_SAMPLE_ROWS]
-    columns = tuple(
-        _Field(
-            name=name,
-            key=key,
-            type=_infer_type([row[key] for row in sample if key in row]),
+    built_columns: list[_Field] = []
+    for key, name in zip(ordered, _field_names(ordered), strict=True):
+        sampled_values = [row[key] for row in sample if key in row]
+        inferred = _infer_type(sampled_values)
+        sub_cols = (
+            _infer_subtable_columns(sampled_values) if inferred in ("json", "unknown") else None
         )
-        for key, name in zip(ordered, _field_names(ordered), strict=True)
-    )
+        built_columns.append(_Field(name=name, key=key, type=inferred, subtable_columns=sub_cols))
+    columns = tuple(built_columns)
     full_bytes = (
         payload.source_bytes * _HELD_BYTES_PER_SOURCE_BYTE
         + min(payload.node_count, payload.source_bytes) * _HELD_BYTES_PER_NODE
@@ -1141,6 +1266,8 @@ def build_records(payload: StructuredPayload, generation: str, *, table: str = "
         # took at least one of the file's bytes.
         parsed_bytes=parsed_bytes,
         table=table,
+        path=path,
+        nested_hops=nested_hops,
     )
 
 
@@ -1241,7 +1368,7 @@ class RecordListSource:
         except RecursionError:
             return _Refusal(generation=generation, reason=_TOO_DEEP)
         try:
-            return build_records(payload, generation, table=table)
+            return build_records(payload, generation, table=table, path=self._handle.ref.identity)
         except SourceUnreadableError as exc:
             detail = exc.details.get("detail")
             return _Refusal(

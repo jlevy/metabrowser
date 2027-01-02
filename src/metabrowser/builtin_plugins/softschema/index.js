@@ -1042,12 +1042,19 @@ export function renderFolderTable(container, ctx) {
   container.replaceChildren(initial, progress, statusRow, content);
 
   /** @param {NavTarget} target */
-  function open(target) {
+  /** @param {NavTarget} target @param {{state?: Record<string, unknown> | null}} [options] */
+  function open(target, options) {
     /** @type {NavTarget} */
     const dest = target.fragment
       ? { path: target.path, query: target.query ?? "", fragment: target.fragment }
       : { path: target.path, query: target.query ?? "" };
-    void mb.navigation.open(dest, { viewId: "table" }).then(show).catch(showFailure);
+    void mb.navigation
+      .open(dest, {
+        viewId: "table",
+        ...(options?.state !== undefined ? { state: options.state } : {}),
+      })
+      .then(show)
+      .catch(showFailure);
   }
 
   /** @param {string} id @returns {NavTarget} */
@@ -1469,6 +1476,7 @@ export function renderFolderTable(container, ctx) {
     const handle = mountTable(host, {
       path,
       table: selected.id,
+      tableLabel: selected.label,
       collectionRoot: view.root,
       catalogAddress: catalogAddress(),
       openCollectionAddress: open,

@@ -562,6 +562,25 @@ function normalizePath(value) {
   return value.replace(/^\/+|\/+$/g, "");
 }
 
+/** @param {string} value */
+function pathBasename(value) {
+  const clean = normalizePath(value);
+  const slash = clean.lastIndexOf("/");
+  return slash >= 0 ? clean.slice(slash + 1) : clean;
+}
+
+/** @param {string} pointer */
+function pointerLabel(pointer) {
+  if (!pointer.startsWith("/")) {
+    return pointer;
+  }
+  return pointer
+    .slice(1)
+    .split("/")
+    .map((seg) => seg.replace(/~1/g, "/").replace(/~0/g, "~") || '""')
+    .join(" / ");
+}
+
 mb.registerView("structured", "table", {
   /** @param {HTMLElement} container @param {{path?: string, raw?: unknown}} ctx */
   async render(container, ctx) {
@@ -570,11 +589,35 @@ mb.registerView("structured", "table", {
     let revision = readParsedRevision(ctx.raw) || undefined;
     /** @type {ReturnType<typeof mb.createStructuredPageReader> | undefined} */
     let reader;
+    /** @type {{revision: string | undefined, items: ReadonlyArray<{id: string, label: string, estimate?: number | null}>} | null} */
+    let cachedSiblings = null;
     const pages = () => (reader ??= mb.createStructuredPageReader(path, { revision }));
     const resetReader = () => {
       revision = undefined;
       reader = undefined;
+      cachedSiblings = null;
     };
+    async function loadSiblingTables() {
+      if (cachedSiblings && cachedSiblings.revision === revision) {
+        return cachedSiblings.items;
+      }
+      try {
+        const answer = await mb.fetchPluginData("table", "tables", { path });
+        const raw = Array.isArray(answer?.tables) ? answer.tables : [];
+        const items = raw
+          .filter((entry) => entry && typeof entry.id === "string" && entry.id.startsWith("/"))
+          .map((entry) => ({
+            id: entry.id,
+            label:
+              typeof entry.label === "string" && entry.label ? entry.label : pointerLabel(entry.id),
+            estimate: typeof entry.estimate === "number" ? entry.estimate : null,
+          }));
+        cachedSiblings = { revision, items };
+        return items;
+      } catch {
+        return [];
+      }
+    }
     /** @returns {string | null} */
     function selectedTable() {
       const current = mb.navigation?.current?.();
@@ -590,12 +633,17 @@ mb.registerView("structured", "table", {
       return { path, query: new URLSearchParams({ table: pointer }).toString() };
     }
 
-    /** @param {{path: string, query?: string}} target */
-    function openTarget(target) {
+    /** @param {{path: string, query?: string}} target @param {{state?: Record<string, unknown> | null}} [options] */
+    function openTarget(target, options) {
+      const navOptions =
+        options?.state !== undefined
+          ? { viewId: "table", state: options.state }
+          : { viewId: "table" };
       void mb.navigation
-        .open(target.query ? { path: target.path, query: target.query } : { path: target.path }, {
-          viewId: "table",
-        })
+        .open(
+          target.query ? { path: target.path, query: target.query } : { path: target.path },
+          navOptions,
+        )
         .then(() => sync())
         .catch((err) => {
           console.warn("structured table navigation failed", err);
@@ -636,7 +684,10 @@ mb.registerView("structured", "table", {
       mountingTable = pointer;
       try {
         if (pointer !== null) {
-          const { mountTable } = await loadTableModule();
+          const [{ mountTable }, siblings] = await Promise.all([
+            loadTableModule(),
+            loadSiblingTables(),
+          ]);
           if (disposed || suspended || seq !== mountSeq) {
             return;
           }
@@ -646,10 +697,15 @@ mb.registerView("structured", "table", {
           host.className = "table-view-mount";
           container.replaceChildren(host);
           currentTable = pointer;
+          const matchedSibling = siblings.find((item) => item.id === pointer);
+          const siblingTables = siblings.length > 1 && matchedSibling ? siblings : undefined;
           active = mountTable(host, {
             path,
             table: pointer,
+            tableLabel: matchedSibling?.label ?? pointerLabel(pointer),
             catalogAddress: { path },
+            catalogLabel: "Values",
+            siblingTables,
             openCollectionAddress: openTarget,
             renderJson: renderRecordValue,
             onGenerationChange: resetReader,
@@ -688,6 +744,8 @@ mb.registerView("structured", "table", {
               const { mountTable } = await loadTableModule();
               return mountTable(recordHost, {
                 path,
+                tableLabel: pathBasename(path),
+                openCollectionAddress: openTarget,
                 renderJson: renderRecordValue,
                 onGenerationChange: resetReader,
                 rowAction: createRowCopy
