@@ -508,13 +508,18 @@ def test_yaml_preview_exposes_only_proven_siblings(indent: str) -> None:
     assert corrupt["status"] == "invalid"
 
 
-def test_large_yaml_route_previews_complete_mapping_children(tmp_path: Path) -> None:
+def test_large_yaml_route_previews_complete_mapping_children(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from starlette.applications import Starlette
     from starlette.testclient import TestClient
 
     from metabrowser import server
+    from metabrowser.frontmatter_yaml import PURE_YAML_ENV
     from metabrowser.plugin_loader.static_assets import build_plugin_routes
 
+    # Under forced pure YAML mode, files past 48 KiB stay on Tier A's bounded prefix preview.
+    monkeypatch.setenv(PURE_YAML_ENV, "1")
     data = b"summary: ordinary\nitems:\n" + b"- name: " + b"x" * 50 + b"\n"
     data += (b"- name: " + b"y" * 64 + b"\n") * 800
     (tmp_path / "inventory.yaml").write_bytes(data)
@@ -549,13 +554,17 @@ def test_yaml_preview_observes_node_budget(monkeypatch: pytest.MonkeyPatch) -> N
     assert 0 < page["node"]["child_count"] < 8
 
 
-def test_large_yaml_nested_mapping_keeps_complete_entry_ranges(tmp_path: Path) -> None:
+def test_large_yaml_nested_mapping_keeps_complete_entry_ranges(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from starlette.applications import Starlette
     from starlette.testclient import TestClient
 
     from metabrowser import server
+    from metabrowser.frontmatter_yaml import PURE_YAML_ENV
     from metabrowser.plugin_loader.static_assets import build_plugin_routes
 
+    monkeypatch.setenv(PURE_YAML_ENV, "1")
     header = "title: Café\r\nentries:\r\n  first:\r\n    note: |\r\n      possible: key\r\n"
     entries = [f"  item-{n}: {'x' * 64}\r\n" for n in range(900)]
     data = (header + "".join(entries) + "later: true\r\n").encode()
@@ -582,13 +591,17 @@ def test_large_yaml_nested_mapping_keeps_complete_entry_ranges(tmp_path: Path) -
 
 
 @pytest.mark.parametrize(("items", "past_expanded"), [(1100, False), (3600, True)])
-def test_explicit_larger_yaml_window(tmp_path: Path, items: int, past_expanded: bool) -> None:
+def test_explicit_larger_yaml_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, items: int, past_expanded: bool
+) -> None:
     from starlette.applications import Starlette
     from starlette.testclient import TestClient
 
     from metabrowser import server
+    from metabrowser.frontmatter_yaml import PURE_YAML_ENV
     from metabrowser.plugin_loader.static_assets import build_plugin_routes
 
+    monkeypatch.setenv(PURE_YAML_ENV, "1")
     name = "catalog.yaml"
     source = b"title: sample\nentries:\n" + (b"- " + b"x" * 60 + b"\n") * items
     (tmp_path / name).write_bytes(source)
@@ -615,13 +628,17 @@ def test_explicit_larger_yaml_window(tmp_path: Path, items: int, past_expanded: 
         assert client.get(url, params={**params, "values_window": "larger"}).status_code == 400
 
 
-def test_larger_window_can_complete_first_scalar(tmp_path: Path) -> None:
+def test_larger_window_can_complete_first_scalar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from starlette.applications import Starlette
     from starlette.testclient import TestClient
 
     from metabrowser import server
+    from metabrowser.frontmatter_yaml import PURE_YAML_ENV
     from metabrowser.plugin_loader.static_assets import build_plugin_routes
 
+    monkeypatch.setenv(PURE_YAML_ENV, "1")
     (tmp_path / "large.yml").write_bytes(b"note: " + b"x" * 50000 + b"\nnext: done\n")
     server._set_root_dir(tmp_path)
     plugins = [p for p in server._LOADED_PLUGINS if p.name == "structured"]
@@ -684,7 +701,10 @@ def test_wrapped_record_tables_metadata_and_json_pointer_escaping(fmt: Format) -
         ],
         "roster": {
             "companies": [{"company": "Acme", "seats": 10}],
-            "deep": {"level3": [{"ignored": True}]},
+            "deep": {
+                "level3": [{"found": True}],
+                "deeper": {"level4": [{"ignored": True}]},
+            },
         },
         "a/b": {
             "c~d": [{"k": "v"}],
@@ -711,6 +731,12 @@ def test_wrapped_record_tables_metadata_and_json_pointer_escaping(fmt: Format) -
             "columns": ["company", "seats"],
         },
         {
+            "pointer": "/roster/deep/level3",
+            "label": "roster / deep / level3",
+            "row_count": 1,
+            "columns": ["found"],
+        },
+        {
             "pointer": "/a~1b/c~0d",
             "label": "a/b / c~d",
             "row_count": 1,
@@ -728,6 +754,15 @@ def test_wrapped_record_tables_metadata_and_json_pointer_escaping(fmt: Format) -
     direct = project_structured(data, fmt, path=["a/b", "c~d"], presentation=fmt)
     assert direct["node"]["record_table_pointer"] == "/a~1b/c~0d"
     assert direct["node"]["record_table_columns"] == ["k"]
+
+    depth3 = project_structured(data, fmt, path=["roster", "deep", "level3"], presentation=fmt)
+    assert depth3["node"]["record_table_pointer"] == "/roster/deep/level3"
+    assert depth3["node"]["record_table_columns"] == ["found"]
+
+    depth4 = project_structured(
+        data, fmt, path=["roster", "deep", "deeper", "level4"], presentation=fmt
+    )
+    assert "record_table_pointer" not in depth4["node"]
 
 
 def test_excerpts_do_not_expose_wrapped_record_tables(tmp_path: Path) -> None:
@@ -796,13 +831,568 @@ def test_oversized_uncompressed_record_list_does_not_offer_record_table(
     with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
         url = "/api/plugin/structured/parsed"
         mid = client.get(url, params={"path": "mid.json", "projection": "nodes"}).json()
-        assert mid["status"] == "too_large" and mid["record_table"] is True
+        assert mid["status"] == "ready" and mid["record_table"] is True
+        assert "source_range" not in mid["node"] and mid["node"]["child_count"] == 8
 
         huge_j = client.get(url, params={"path": "huge.json", "projection": "nodes"}).json()
         assert huge_j["status"] == "too_large" and huge_j["record_table"] is False
+        assert "1 KiB" in huge_j["diagnostic"]
 
         huge_y = client.get(url, params={"path": "huge.yaml", "projection": "nodes"}).json()
         assert huge_y["status"] == "too_large" and huge_y["record_table"] is False
+        assert "1 KiB" in huge_y["diagnostic"]
 
         gz = client.get(url, params={"path": "mid.json.gz", "projection": "nodes"}).json()
-        assert gz["status"] == "too_large" and gz["record_table"] is True
+        assert gz["status"] == "ready" and gz["record_table"] is True
+        assert "source_range" not in gz["node"] and gz["node"]["child_count"] == 8
+
+
+def test_tier_b_large_json_and_yaml_values_paging_wrapped_tables_and_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Standalone JSON (>128 KiB) and C-first YAML (>48 KiB) serve full Values via Tier B."""
+    from ruamel.yaml import YAML
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import server, structured_nodes
+    from metabrowser.builtin_plugins.structured import nodes_route
+    from metabrowser.builtin_plugins.structured import parser as parser_mod
+    from metabrowser.frontmatter_yaml import PURE_YAML_ENV, yaml_parser_mode
+    from metabrowser.plugin_loader.static_assets import build_plugin_routes
+
+    monkeypatch.delenv(PURE_YAML_ENV, raising=False)
+    assert yaml_parser_mode() == "c-first"
+    nodes_route._NODES_PARSE_CACHE.clear()
+    parser_mod._PAYLOAD_CACHE.clear()
+
+    rows = [
+        {"id": i, "metric": f"rev_{i:04d}", "amount": 100.5 + i, "note": "x" * 70}
+        for i in range(1_200)
+    ]
+    envelope = {
+        "meta": {"source": "synthetic", "count": len(rows)},
+        "response": {
+            "data": {
+                "items": rows,
+                "too_deep": {"level4": [{"ignored": True}]},
+            }
+        },
+    }
+    json_bytes = json.dumps(envelope).encode("utf-8")
+    assert len(json_bytes) > projection_byte_limit("json")
+
+    yaml_lines = [
+        "meta:\n  source: synthetic\n  count: 600\n",
+        "response:\n  data:\n    items:\n",
+    ]
+    for i in range(600):
+        yaml_lines.append(
+            f"      - id: {i}\n"
+            f"        metric: rev_{i:04d}\n"
+            f"        amount: {100.5 + i}\n"
+            f"        note: {'y' * 50}\n"
+        )
+    yaml_lines.append("    too_deep:\n      level4:\n        - ignored: true\n")
+    yaml_bytes = "".join(yaml_lines).encode("utf-8")
+    assert len(yaml_bytes) > projection_byte_limit("yaml")
+
+    (tmp_path / "large.json").write_bytes(json_bytes)
+    (tmp_path / "large.yaml").write_bytes(yaml_bytes)
+    server._set_root_dir(tmp_path)
+    plugins = [p for p in server._LOADED_PLUGINS if p.name == "structured"]
+    url = "/api/plugin/structured/parsed"
+
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        for name, fmt, total_rows in (
+            ("large.json", "json", 1_200),
+            ("large.yaml", "yaml", 600),
+        ):
+            root = client.get(
+                url,
+                params={
+                    "path": name,
+                    "projection": "nodes",
+                    "presentation": "values",
+                    "depth": "3",
+                    "limit": "16",
+                },
+            )
+            assert root.status_code == 200, (name, root.text)
+            body = root.json()
+            assert body["status"] == "ready"
+            assert body["document_count"] == 1
+            assert "preview" not in body
+            assert body["record_table"] is False
+            assert "source_range" not in body["node"]
+            assert body["node"]["preview"] and body["node"]["preview_tokens"]
+            assert body["record_tables"] == [
+                {
+                    "pointer": "/response/data/items",
+                    "label": "response / data / items",
+                    "row_count": total_rows,
+                    "columns": ["id", "metric", "amount", "note"],
+                }
+            ]
+
+            # O(page) deep paging into the depth-3 wrapped array.
+            deep = client.get(
+                url,
+                params={
+                    "path": name,
+                    "projection": "nodes",
+                    "presentation": "values",
+                    "node": json.dumps(["response", "data", "items"]),
+                    "offset": str(total_rows - 10),
+                    "limit": "5",
+                },
+            ).json()
+            assert deep["status"] == "ready"
+            assert deep["node"]["record_table_pointer"] == "/response/data/items"
+            assert "source_range" not in deep["node"]
+            assert [c["segment"] for c in deep["children"]] == list(
+                range(total_rows - 10, total_rows - 5)
+            )
+            assert deep["next_offset"] == total_rows - 5
+
+            # Depth-4 array is NOT advertised as a wrapped record table.
+            lvl4 = client.get(
+                url,
+                params={
+                    "path": name,
+                    "projection": "nodes",
+                    "node": json.dumps(["response", "data", "too_deep", "level4"]),
+                },
+            ).json()
+            assert lvl4["status"] == "ready"
+            assert "record_table_pointer" not in lvl4["node"]
+
+            # copy=row on an object member and on an array item round-trip canonically.
+            copied_member = client.get(
+                url,
+                params={
+                    "path": name,
+                    "projection": "nodes",
+                    "node": json.dumps(["meta"]),
+                    "copy": "row",
+                },
+            ).json()
+            assert copied_member["status"] == "ready"
+            if fmt == "json":
+                assert json.loads(copied_member["copy_text"]) == {
+                    "meta": {"source": "synthetic", "count": total_rows}
+                }
+            else:
+                assert YAML(typ="safe", pure=True).load(copied_member["copy_text"]) == {
+                    "meta": {"source": "synthetic", "count": total_rows}
+                }
+
+            copied_item = client.get(
+                url,
+                params={
+                    "path": name,
+                    "projection": "nodes",
+                    "node": json.dumps(["response", "data", "items", 3]),
+                    "copy": "row",
+                },
+            ).json()
+            assert copied_item["status"] == "ready"
+            parsed_item = (
+                json.loads(copied_item["copy_text"])
+                if fmt == "json"
+                else YAML(typ="safe", pure=True).load(copied_item["copy_text"])
+            )
+            assert parsed_item["id"] == 3 and parsed_item["metric"] == "rev_0003"
+
+            # Over-budget copy=row refuses cleanly without stalling or emitting copy_text.
+            with monkeypatch.context() as mp:
+                mp.setattr(structured_nodes, "NATIVE_COPY_MAX_BYTES", 4096)
+                refused = client.get(
+                    url,
+                    params={
+                        "path": name,
+                        "projection": "nodes",
+                        "node": "[]",
+                        "copy": "row",
+                    },
+                ).json()
+                assert refused["status"] == "too_large"
+                assert "copy_text" not in refused
+                assert "copy limit" in refused["diagnostic"]
+
+
+def test_tier_b_shares_single_parse_across_values_tree_and_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Values Tier B, Tree, Copy-as-YAML, and Table all share ONE _PAYLOAD_CACHE parse."""
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import server
+    from metabrowser.builtin_plugins import structured as structured_pkg
+    from metabrowser.builtin_plugins.structured import nodes_route, records
+    from metabrowser.builtin_plugins.structured import parser as parser_mod
+    from metabrowser.frontmatter_yaml import PURE_YAML_ENV, yaml_parser_mode
+    from metabrowser.plugin_loader.static_assets import build_plugin_routes
+
+    monkeypatch.delenv(PURE_YAML_ENV, raising=False)
+    assert yaml_parser_mode() == "c-first"
+    nodes_route._NODES_PARSE_CACHE.clear()
+    parser_mod._PAYLOAD_CACHE.clear()
+    records.RECORDS_CACHE.clear()
+
+    json_env = {
+        "response": {"data": {"items": [{"id": i, "pad": "a" * 110} for i in range(1_200)]}}
+    }
+    json_raw = json.dumps(json_env).encode("utf-8")
+    assert len(json_raw) > projection_byte_limit("json")
+    (tmp_path / "shared.json").write_bytes(json_raw)
+
+    yaml_raw = (
+        "response:\n  data:\n    items:\n"
+        + "".join(f"      - id: {i}\n        pad: {'b' * 64}\n" for i in range(700))
+    ).encode("utf-8")
+    assert len(yaml_raw) > projection_byte_limit("yaml")
+    (tmp_path / "shared.yaml").write_bytes(yaml_raw)
+
+    parse_calls: list[str] = []
+    real_parse = structured_pkg.parse_structured_bytes
+
+    def counted_parse(
+        data: bytes, ext: str, *, serialize: bool = False
+    ) -> parser_mod.StructuredPayload:
+        parse_calls.append(ext)
+        return real_parse(data, ext, serialize=serialize)
+
+    monkeypatch.setattr(structured_pkg, "parse_structured_bytes", counted_parse)
+    server._set_root_dir(tmp_path)
+    plugins = [p for p in server._LOADED_PLUGINS if p.name in ("structured", "table")]
+
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        # 1. Values first -> Tree -> Table -> Copy-as-YAML: only ONE parse for shared.json.
+        v1 = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "shared.json", "projection": "nodes", "presentation": "values"},
+        )
+        assert v1.status_code == 200 and v1.json()["status"] == "ready"
+        v2 = client.get(
+            "/api/plugin/structured/parsed",
+            params={
+                "path": "shared.json",
+                "projection": "nodes",
+                "node": '["response","data","items"]',
+                "offset": "100",
+                "limit": "20",
+            },
+        )
+        assert v2.status_code == 200 and len(v2.json()["children"]) == 20
+        t1 = client.get("/api/plugin/structured/parsed", params={"path": "shared.json"})
+        assert t1.status_code == 200 and t1.json()["parse_error"] is None
+        tbl = client.get(
+            "/api/plugin/table/rows",
+            params={"path": "shared.json", "table": "/response/data/items", "limit": "5"},
+        )
+        assert tbl.status_code == 200 and len(tbl.json()["rows"]) == 5
+        assert parse_calls == [".json"]
+
+        # 2. Tree first -> Values -> Table -> Copy-as-YAML: only ONE parse for shared.yaml.
+        t_yaml = client.get("/api/plugin/structured/parsed", params={"path": "shared.yaml"})
+        assert t_yaml.status_code == 200 and t_yaml.json()["parse_error"] is None
+        v_yaml = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "shared.yaml", "projection": "nodes", "presentation": "values"},
+        )
+        assert v_yaml.status_code == 200
+        assert v_yaml.json()["record_tables"][0]["pointer"] == "/response/data/items"
+        tbl_yaml = client.get(
+            "/api/plugin/table/rows",
+            params={"path": "shared.yaml", "table": "/response/data/items", "limit": "5"},
+        )
+        assert tbl_yaml.status_code == 200 and len(tbl_yaml.json()["rows"]) == 5
+        y_copy = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "shared.yaml", "projection": "yaml"},
+        )
+        assert y_copy.status_code == 200 and y_copy.json()["pretty_yaml"].strip()
+        assert parse_calls == [".json", ".yaml"]
+
+
+def test_tier_b_pinned_git_revision_released_lease_and_toctou(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tier B works on pinned Git revisions, enforces lease on 200/304, and handles TOCTOU."""
+    import asyncio
+
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import server
+    from metabrowser.builtin_plugins import structured as structured_pkg
+    from metabrowser.builtin_plugins.structured import nodes_route
+    from metabrowser.builtin_plugins.structured import parser as parser_mod
+    from metabrowser.frontmatter_yaml import PURE_YAML_ENV, yaml_parser_mode
+    from metabrowser.git.tree_source import GitPath
+    from metabrowser.plugin_loader.static_assets import build_plugin_routes
+    from metabrowser.source import ContentRef, SourceLease
+    from tests.git_pin_harness import fast_import_store, pinned_client
+
+    monkeypatch.delenv(PURE_YAML_ENV, raising=False)
+    assert yaml_parser_mode() == "c-first"
+
+    big_json = json.dumps(
+        {"response": {"data": {"items": [{"id": i, "text": "z" * 100} for i in range(1_200)]}}}
+    ).encode("utf-8")
+    big_yaml = (
+        "response:\n  data:\n    items:\n"
+        + "".join(f"      - id: {i}\n        text: {'w' * 60}\n" for i in range(700))
+    ).encode("utf-8")
+    assert len(big_json) > projection_byte_limit("json")
+    assert len(big_yaml) > projection_byte_limit("yaml")
+
+    store, commit = fast_import_store(
+        tmp_path / "git",
+        files={b"dir/big.json": big_json, b"dir/big.yaml": big_yaml},
+    )
+    wire_json = GitPath.from_segments(b"dir", b"big.json").to_wire()
+    wire_yaml = GitPath.from_segments(b"dir", b"big.yaml").to_wire()
+
+    async def run_pin() -> None:
+        nodes_route._NODES_PARSE_CACHE.clear()
+        parser_mod._PAYLOAD_CACHE.clear()
+        async with pinned_client(store, commit) as (client, _subject):
+            for wire in (wire_json, wire_yaml):
+                resp = await client.get(
+                    "/api/plugin/structured/parsed",
+                    params={"path": wire, "projection": "nodes", "presentation": "values"},
+                )
+                assert resp.status_code == 200
+                body = resp.json()
+                assert body["status"] == "ready"
+                assert "source_range" not in body["node"]
+                assert body["record_tables"][0]["pointer"] == "/response/data/items"
+                hit = await client.get(
+                    "/api/plugin/structured/parsed",
+                    params={"path": wire, "projection": "nodes", "presentation": "values"},
+                    headers={"if-none-match": resp.headers["etag"]},
+                )
+                assert hit.status_code == 304
+
+            # Released lease must return 409 on both 304 and warm-cache 200 Tier B reads.
+            lease = SourceLease(generation=1)
+            real_resolve = structured_pkg.resolve_content
+
+            async def leased_resolve(raw_path: str) -> ContentRef | None:
+                ref = await real_resolve(raw_path)
+                if ref is None:
+                    return None
+                return ContentRef(
+                    identity=ref.identity,
+                    logical_ext=ref.logical_ext,
+                    fingerprint=ref.fingerprint,
+                    stored_size=ref.stored_size,
+                    reader=ref.reader,
+                    lease=lease,
+                    storage_tag=ref.storage_tag,
+                )
+
+            with monkeypatch.context() as mp:
+                mp.setattr(structured_pkg, "resolve_content", leased_resolve)
+                warm = await client.get(
+                    "/api/plugin/structured/parsed",
+                    params={"path": wire_json, "projection": "nodes"},
+                )
+                assert warm.status_code == 200
+                lease.release()
+                assert (
+                    await client.get(
+                        "/api/plugin/structured/parsed",
+                        params={"path": wire_json, "projection": "nodes"},
+                        headers={"if-none-match": warm.headers["etag"]},
+                    )
+                ).status_code == 409
+                assert (
+                    await client.get(
+                        "/api/plugin/structured/parsed",
+                        params={"path": wire_json, "projection": "nodes"},
+                    )
+                ).status_code == 409
+        parser_mod._PAYLOAD_CACHE.clear()
+        nodes_route._NODES_PARSE_CACHE.clear()
+
+    asyncio.run(run_pin())
+
+    # Filesystem mid-read TOCTOU replacement during Tier B read answers 409 structured_nodes.
+    fs_root = tmp_path / "fs"
+    fs_root.mkdir()
+    target = fs_root / "raced.json"
+    target.write_bytes(big_json)
+    server._set_root_dir(fs_root)
+    parser_mod._PAYLOAD_CACHE.clear()
+    nodes_route._NODES_PARSE_CACHE.clear()
+
+    real_read = structured_pkg.read_content_window
+    replaced = False
+
+    async def racing_read(*args: object, **kwargs: object) -> object:
+        nonlocal replaced
+        if not replaced:
+            replaced = True
+            target.write_bytes(big_json + b"\n")
+        return await real_read(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(structured_pkg, "read_content_window", racing_read)
+    plugins = [p for p in server._LOADED_PLUGINS if p.name == "structured"]
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        raced = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "raced.json", "projection": "nodes"},
+        )
+        assert raced.status_code == 409
+        assert raced.json()["type"] == "structured_nodes"
+        assert raced.json()["status"] == "changed"
+
+
+def test_tier_b_yaml_mode_toggle_moves_etag_and_switches_tier(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Toggling METABROWSER_PURE_YAML moves the ETag and cleanly switches Tier B vs preview."""
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import server
+    from metabrowser.builtin_plugins.structured import nodes_route
+    from metabrowser.builtin_plugins.structured import parser as parser_mod
+    from metabrowser.frontmatter_yaml import PURE_YAML_ENV
+    from metabrowser.plugin_loader.static_assets import build_plugin_routes
+
+    data = b"title: mode-check\nentries:\n" + (b"- " + b"k" * 60 + b"\n") * 1_100
+    (tmp_path / "mode.yaml").write_bytes(data)
+    server._set_root_dir(tmp_path)
+    nodes_route._NODES_PARSE_CACHE.clear()
+    parser_mod._PAYLOAD_CACHE.clear()
+
+    plugins = [p for p in server._LOADED_PLUGINS if p.name == "structured"]
+    url = "/api/plugin/structured/parsed"
+    params = {"path": "mode.yaml", "projection": "nodes", "node": '["entries"]'}
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        monkeypatch.delenv(PURE_YAML_ENV, raising=False)
+        c_resp = client.get(url, params=params)
+        assert c_resp.status_code == 200
+        c_body = c_resp.json()
+        assert c_body["status"] == "ready"
+        assert "preview" not in c_body
+        assert c_body["node"]["child_count"] == 1_100
+
+        monkeypatch.setenv(PURE_YAML_ENV, "1")
+        p_resp = client.get(url, params=params, headers={"if-none-match": c_resp.headers["etag"]})
+        assert p_resp.status_code == 200
+        assert p_resp.headers["etag"] != c_resp.headers["etag"]
+        p_body = p_resp.json()
+        assert p_body["status"] == "ready"
+        assert p_body["preview"] is True
+        assert p_body["can_load_more"] is True
+        assert p_body["node"]["child_count"] < 1_100
+
+
+def test_tier_b_native_adapter_handles_exotic_scalars_surrogates_and_non_string_keys() -> None:
+    """slice_native_structured produces strictly JSON/UTF-8 safe output for all Python values."""
+    import datetime as dt
+
+    from metabrowser.structured_nodes import slice_native_structured
+
+    huge_int = int("f" * 4_000, 16)
+    exotic: dict[Any, Any] = {
+        "day": dt.date(2026, 11, 17),
+        "at": dt.datetime(2026, 11, 17, 10, 0, tzinfo=dt.UTC),
+        "bin": b"hello",
+        "tags": {"beta", "alpha"},
+        "nan": float("nan"),
+        "inf": float("inf"),
+        "ninf": float("-inf"),
+        "huge": huge_int,
+        "big_safe": 2**53 + 7,
+        "surrogate_val": "bad\ud800text",
+        "bad\ud800key": [{"a": 1}],
+        "good": [{"ok": 1, "bad\ud800col": 2}],
+        1: "int_key_val",
+    }
+
+    page = slice_native_structured(
+        exotic, "yaml", depth=2, limit=50, presentation="yaml", tree=True
+    )
+    assert page["status"] == "ready"
+    # Strictly JSON/UTF-8 encodable with allow_nan=False.
+    encoded = json.dumps(page, allow_nan=False).encode("utf-8")
+    assert encoded
+    # Surrogate and non-string keys are excluded from record_tables (matching records.py).
+    assert page["record_tables"] == [
+        {
+            "pointer": "/good",
+            "label": "good",
+            "row_count": 1,
+            "columns": ["ok", "bad\ufffdcol"],
+        }
+    ]
+    by_seg = {row["segment"]: row["node"] for row in page["children"]}
+    assert by_seg["day"]["value"] == "2026-11-17"
+    assert by_seg["at"]["value"] == "2026-11-17T10:00:00+00:00"
+    assert by_seg["bin"]["value"] == "aGVsbG8="
+    assert by_seg["tags"]["kind"] == "array" and by_seg["tags"]["child_count"] == 2
+    assert by_seg["nan"]["value"] == ".nan"
+    assert by_seg["inf"]["value"] == ".inf"
+    assert by_seg["ninf"]["value"] == "-.inf"
+    assert by_seg["huge"]["kind"] == "string" and by_seg["huge"]["value"].startswith("0x")
+    assert by_seg["big_safe"]["kind"] == "number" and by_seg["big_safe"]["value"] == str(2**53 + 7)
+    assert by_seg["surrogate_val"]["value"] == "bad\ufffdtext"
+    assert "record_table_pointer" not in by_seg["bad\ufffdkey"]
+    assert by_seg["good"]["record_table_pointer"] == "/good"
+    assert by_seg["1"]["value"] == "int_key_val"
+    assert page["tree_value"]["big_safe"] == str(2**53 + 7)
+
+    # Direct addressing of coerced non-string key and copy=row succeed cleanly.
+    int_child = slice_native_structured(exotic, "yaml", path=["1"], copy_row=True)
+    assert int_child["status"] == "ready"
+    assert int_child["node"]["value"] == "int_key_val"
+    assert "int_key_val" in int_child["copy_text"]
+
+
+def test_structured_page_reader_surfaces_specific_too_large_diagnostic() -> None:
+    """structuredFailure surfaces server byte-limit diagnostics while keeping generic fallbacks."""
+    import subprocess
+
+    from tests.required_tools import require_node
+
+    require_node()
+    repo_root = Path(__file__).resolve().parent.parent
+    reader_url = (repo_root / "src/metabrowser/static/structured-page-reader.js").as_uri()
+    script = f"""
+import assert from "node:assert/strict";
+import {{ structuredFailure }} from {json.dumps(reader_url)};
+
+assert.equal(
+  structuredFailure({{ status: "too_large" }}, "Values"),
+  "This file exceeds the Values view’s parsing limit.",
+);
+assert.equal(
+  structuredFailure({{ status: "too_large", diagnostic: "Projection input exceeds its budget" }}, "Values"),
+  "This file exceeds the Values view’s parsing limit.",
+);
+assert.equal(
+  structuredFailure({{ status: "too_large", diagnostic: "Projection exceeds its node or depth budget" }}, "Values"),
+  "This value exceeds the Values view’s size or nesting limit.",
+);
+assert.equal(
+  structuredFailure({{ status: "too_large", diagnostic: "This file exceeds the 8 MiB structured parsing limit." }}, "Values"),
+  "This file exceeds the 8 MiB structured parsing limit.",
+);
+console.log("structuredFailure OK");
+"""
+    result = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert "structuredFailure OK" in result.stdout

@@ -5,14 +5,15 @@ from __future__ import annotations
 import codecs
 import io
 import json
+import math
 import re
 from array import array
 from collections import deque
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from itertools import islice
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from ruamel.yaml import YAML
 from ruamel.yaml.composer import MaxDepthExceededError
@@ -38,18 +39,37 @@ from metabrowser.diff.structured_projection import (
 from metabrowser.diff.structured_projection import (
     _MAX_YAML_NODES as STRUCTURED_YAML_MAX_NODES,
 )
-from metabrowser.frontmatter_yaml import YAML_MAX_DEPTH, _Composer, _NodeBudgetError
+from metabrowser.frontmatter_yaml import (
+    YAML_MAX_DEPTH,
+    _Composer,
+    _NodeBudgetError,
+    json_safe_scalar,
+)
 
 type Format = Literal["json", "yaml"]
 type Segment = str | int
 
 PAGE_MAX = 100
 INLINE_DEPTH_MAX = 4
-WRAPPED_TABLE_MAX_DEPTH = 2
+# Envelopes like `{response: {data: {items: [...]}}}` place record tables three
+# mappings deep; keep discovery bounded by WRAPPED_TABLE_MAX_SCAN_KEYS and
+# WRAPPED_TABLE_MAX_TABLES so scanning stays sub-millisecond.
+WRAPPED_TABLE_MAX_DEPTH = 3
 WRAPPED_TABLE_MAX_TABLES = 64
 WRAPPED_TABLE_MAX_SCAN_KEYS = 1024
 WRAPPED_TABLE_PREVIEW_COLUMNS = 5
 WRAPPED_TABLE_COLUMN_SAMPLE_ROWS = 32
+# Bounds for Tier B canonical `copy=row` serialization over the shared native
+# `_PAYLOAD_CACHE` parse. Measured 2027-01-02 on Apple Silicon macOS, CPython 3.14.7,
+# ruamel.yaml 0.19.1 (4-field record arrays):
+# - JSON (`json.dumps(..., indent=2)`): 20k nodes -> 352 KiB in 2.2 ms; 40k -> 707 KiB in 4.5 ms.
+# - YAML (`YAML(typ="safe", pure=True)`): 5k nodes -> 65 KiB in 141 ms; 10k -> 132 KiB in 281 ms;
+#   20k -> 266 KiB in 570 ms; 40k -> 535 KiB in 1,162 ms.
+# Pre-checking node and raw-character budgets before serialization guarantees clicking
+# Copy on a multi-MiB root refuses in < 1 ms instead of stalling the server or clipboard.
+NATIVE_COPY_MAX_BYTES = 512 * 1024
+NATIVE_COPY_JSON_MAX_NODES = 65_536
+NATIVE_COPY_YAML_MAX_NODES = 16_384
 _JSON_SPACE = re.compile(r"[ \t\r\n]*")
 _NUMERIC = re.compile(r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?")
 _PREFIX = "tag:yaml.org,2002:"
@@ -57,6 +77,344 @@ _PREFIX = "tag:yaml.org,2002:"
 # tokens as soon as this many code points and one lookahead establish its prefix.
 _PREVIEW_CHARS = 80
 _YAML_FLOW_PUNCTUATION = re.compile(r"[][{},]|:\s|\s#")
+_NATIVE_CONTAINERS = (Mapping, list, tuple, set, frozenset)
+_NATIVE_FAST_SCALARS = (str, int, float, bool, type(None))
+
+
+class _NodeView(Protocol):
+    """Minimal node interface shared by Tier A ``_Value`` and Tier B ``_NativeNode``."""
+
+    @property
+    def kind(self) -> str: ...
+
+    @property
+    def value(self) -> str | bool | None: ...
+
+    @property
+    def is_container(self) -> bool: ...
+
+    @property
+    def child_count(self) -> int: ...
+
+    @property
+    def partial(self) -> bool: ...
+
+    def source_range(self, offsets: _Offsets) -> dict[str, int] | None: ...
+
+    def iter_children(
+        self, offset: int = 0, limit: int | None = None
+    ) -> Iterator[tuple[Segment, _NodeView, bool]]: ...
+
+    def iter_raw_mapping_entries(self) -> Iterator[tuple[Any, _NodeView]]: ...
+
+    def is_wrapped_record_array(self) -> bool: ...
+
+    def leading_columns(self, max_columns: int = WRAPPED_TABLE_PREVIEW_COLUMNS) -> list[str]: ...
+
+
+def _is_valid_utf8_key(key: Any) -> bool:
+    if type(key) is not str:
+        return False
+    if key.isascii():
+        return True
+    try:
+        key.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _safe_text(text: str) -> str:
+    if text.isascii():
+        return text
+    coerced = json_safe_scalar(text)
+    return coerced if isinstance(coerced, str) else str(coerced)
+
+
+def _fast_json_safe_scalar(value: Any) -> Any:
+    vtype = type(value)
+    if vtype is str:
+        return value if value.isascii() else json_safe_scalar(value)
+    if vtype is bool or value is None:
+        return value
+    if vtype is int:
+        return value if value.bit_length() < 12_000 else json_safe_scalar(value)
+    if vtype is float:
+        return value if math.isfinite(value) else json_safe_scalar(value)
+    return json_safe_scalar(value)
+
+
+def _native_key(key: Any) -> str:
+    if type(key) is str:
+        return _safe_text(key)
+    if isinstance(key, str):
+        return _safe_text(str(key))
+    if isinstance(key, _NATIVE_CONTAINERS):
+        return json.dumps(_native_json_safe(key), ensure_ascii=False, sort_keys=True)
+    coerced = json_safe_scalar(key)
+    return coerced if isinstance(coerced, str) else json.dumps(coerced)
+
+
+def _native_json_safe(value: Any, *, preserve_large_ints: bool = False) -> Any:
+    """Iteratively convert a native parsed Python value into a strictly JSON-safe tree."""
+    if type(value) in _NATIVE_FAST_SCALARS:
+        coerced = _fast_json_safe_scalar(value)
+        if preserve_large_ints and type(coerced) is int and abs(coerced) > 2**53 - 1:
+            return str(coerced)
+        return coerced
+    if not isinstance(value, _NATIVE_CONTAINERS):
+        return json_safe_scalar(value)
+
+    root_holder: list[Any] = [None]
+    sets_to_sort: list[list[Any]] = []
+    stack: list[tuple[Any, Any, Any]] = [(value, root_holder, 0)]
+    while stack:
+        current, parent, slot = stack.pop()
+        cur_type = type(current)
+        if cur_type is dict or isinstance(current, Mapping):
+            out_map: dict[str, Any] = {}
+            parent[slot] = out_map
+            pending_map: dict[str, Any] = {}
+            for raw_key, raw_val in current.items():
+                safe_key = (
+                    raw_key if type(raw_key) is str and raw_key.isascii() else _native_key(raw_key)
+                )
+                val_type = type(raw_val)
+                if val_type in _NATIVE_FAST_SCALARS:
+                    pending_map.pop(safe_key, None)
+                    scalar = _fast_json_safe_scalar(raw_val)
+                    if preserve_large_ints and type(scalar) is int and abs(scalar) > 2**53 - 1:
+                        scalar = str(scalar)
+                    out_map[safe_key] = scalar
+                elif (
+                    val_type is dict or val_type is list or isinstance(raw_val, _NATIVE_CONTAINERS)
+                ):
+                    out_map[safe_key] = None
+                    pending_map[safe_key] = raw_val
+                else:
+                    pending_map.pop(safe_key, None)
+                    out_map[safe_key] = json_safe_scalar(raw_val)
+            for safe_key, child_val in reversed(list(pending_map.items())):
+                stack.append((child_val, out_map, safe_key))
+        elif cur_type is list:
+            out_list: list[Any] = [None] * len(current)
+            parent[slot] = out_list
+            for idx in range(len(current) - 1, -1, -1):
+                item = current[idx]
+                item_type = type(item)
+                if item_type in _NATIVE_FAST_SCALARS:
+                    scalar = _fast_json_safe_scalar(item)
+                    if preserve_large_ints and type(scalar) is int and abs(scalar) > 2**53 - 1:
+                        scalar = str(scalar)
+                    out_list[idx] = scalar
+                elif item_type is dict or item_type is list or isinstance(item, _NATIVE_CONTAINERS):
+                    stack.append((item, out_list, idx))
+                else:
+                    out_list[idx] = json_safe_scalar(item)
+        elif cur_type is set or cur_type is frozenset or isinstance(current, (set, frozenset)):
+            members = list(current)
+            out_set: list[Any] = [None] * len(members)
+            parent[slot] = out_set
+            sets_to_sort.append(out_set)
+            for idx in range(len(members) - 1, -1, -1):
+                member = members[idx]
+                if type(member) not in _NATIVE_FAST_SCALARS and isinstance(
+                    member, _NATIVE_CONTAINERS
+                ):
+                    stack.append((member, out_set, idx))
+                else:
+                    scalar = _fast_json_safe_scalar(member)
+                    if preserve_large_ints and type(scalar) is int and abs(scalar) > 2**53 - 1:
+                        scalar = str(scalar)
+                    out_set[idx] = scalar
+        else:
+            seq = list(current)
+            out_seq: list[Any] = [None] * len(seq)
+            parent[slot] = out_seq
+            for idx in range(len(seq) - 1, -1, -1):
+                item = seq[idx]
+                if type(item) not in _NATIVE_FAST_SCALARS and isinstance(item, _NATIVE_CONTAINERS):
+                    stack.append((item, out_seq, idx))
+                else:
+                    scalar = _fast_json_safe_scalar(item)
+                    if preserve_large_ints and type(scalar) is int and abs(scalar) > 2**53 - 1:
+                        scalar = str(scalar)
+                    out_seq[idx] = scalar
+
+    for unsorted in reversed(sets_to_sort):
+        unsorted.sort(key=lambda member: json.dumps(member, sort_keys=True, ensure_ascii=False))
+    return root_holder[0]
+
+
+def _classify_native(raw: Any) -> tuple[str, str | bool | None]:
+    rtype = type(raw)
+    if raw is None:
+        return "null", None
+    if rtype is bool:
+        return "boolean", raw
+    if rtype is str:
+        return "string", _safe_text(raw)
+    if rtype is int:
+        if raw.bit_length() < 12_000:
+            return "number", str(raw)
+        coerced = json_safe_scalar(raw)
+        return ("number", str(coerced)) if type(coerced) is int else ("string", str(coerced))
+    if rtype is float:
+        return (
+            ("number", repr(raw)) if math.isfinite(raw) else ("string", str(json_safe_scalar(raw)))
+        )
+    if rtype is dict:
+        return "object", None
+    if rtype is list:
+        return "array", None
+    if isinstance(raw, bool):
+        return "boolean", bool(raw)
+    if isinstance(raw, int):
+        if raw.bit_length() < 12_000:
+            return "number", str(int(raw))
+        coerced = json_safe_scalar(int(raw))
+        return ("number", str(coerced)) if type(coerced) is int else ("string", str(coerced))
+    if isinstance(raw, float):
+        fval = float(raw)
+        return (
+            ("number", repr(fval))
+            if math.isfinite(fval)
+            else ("string", str(json_safe_scalar(fval)))
+        )
+    if isinstance(raw, str):
+        return "string", _safe_text(str(raw))
+    if isinstance(raw, Mapping):
+        return "object", None
+    if isinstance(raw, (list, tuple, set, frozenset)):
+        return "array", None
+    return "string", str(json_safe_scalar(raw))
+
+
+def _sorted_set_items(raw: set[Any] | frozenset[Any]) -> list[Any]:
+    return sorted(
+        raw,
+        key=lambda member: json.dumps(
+            _native_json_safe(member), sort_keys=True, ensure_ascii=False
+        ),
+    )
+
+
+@dataclass(slots=True)
+class _NativeNode:
+    """Zero-copy lazy adapter projecting one native parsed Python value for Tier B."""
+
+    raw: Any
+    kind: str
+    value: str | bool | None
+
+    @property
+    def is_container(self) -> bool:
+        return self.kind in ("object", "array")
+
+    @property
+    def child_count(self) -> int:
+        if not self.is_container:
+            return 0
+        return len(self.raw)
+
+    @property
+    def partial(self) -> bool:
+        return False
+
+    def source_range(self, offsets: _Offsets) -> dict[str, int] | None:
+        return None
+
+    def iter_children(
+        self, offset: int = 0, limit: int | None = None
+    ) -> Iterator[tuple[Segment, _NodeView, bool]]:
+        if not self.is_container:
+            return
+        raw = self.raw
+        size = len(raw)
+        start = min(offset, size)
+        stop = size if limit is None else min(start + limit, size)
+        if self.kind == "object":
+            for raw_key, child in islice(raw.items(), start, stop):
+                valid = _is_valid_utf8_key(raw_key)
+                safe_key = raw_key if valid else _native_key(raw_key)
+                yield safe_key, _wrap_native(child), valid
+            return
+        if type(raw) is list or isinstance(raw, (list, tuple)):
+            for idx in range(start, stop):
+                yield idx, _wrap_native(raw[idx]), False
+            return
+        ordered = _sorted_set_items(raw)
+        for idx in range(start, stop):
+            yield idx, _wrap_native(ordered[idx]), False
+
+    def iter_raw_mapping_entries(self) -> Iterator[tuple[Any, _NodeView]]:
+        if self.kind != "object":
+            return
+        for raw_key, child in self.raw.items():
+            yield raw_key, _wrap_native(child)
+
+    def get_child(self, segment: Segment) -> tuple[_NativeNode, bool] | None:
+        if not self.is_container:
+            return None
+        raw = self.raw
+        if self.kind == "object":
+            if type(segment) is not str:
+                return None
+            if segment in raw:
+                return _wrap_native(raw[segment]), _is_valid_utf8_key(segment)
+            matched: Any = None
+            found = False
+            for raw_key, child in raw.items():
+                if type(raw_key) is str and raw_key.isascii():
+                    continue
+                if _native_key(raw_key) == segment:
+                    matched = child
+                    found = True
+            return (_wrap_native(matched), False) if found else None
+        if type(segment) is not int or segment < 0 or segment >= len(raw):
+            return None
+        if type(raw) is list or isinstance(raw, (list, tuple)):
+            return _wrap_native(raw[segment]), False
+        ordered = _sorted_set_items(raw)
+        return _wrap_native(ordered[segment]), False
+
+    def is_wrapped_record_array(self) -> bool:
+        raw = self.raw
+        if type(raw) is not list and not isinstance(raw, list):
+            return False
+        if not raw:
+            return False
+        for item in raw:
+            if type(item) is dict:
+                if not item:
+                    return False
+            elif not isinstance(item, Mapping) or len(item) < 1:
+                return False
+        return True
+
+    def leading_columns(self, max_columns: int = WRAPPED_TABLE_PREVIEW_COLUMNS) -> list[str]:
+        raw = self.raw
+        if not isinstance(raw, list) or not raw:
+            return []
+        columns: list[str] = []
+        seen: set[str] = set()
+        for item in islice(raw, WRAPPED_TABLE_COLUMN_SAMPLE_ROWS):
+            if not isinstance(item, Mapping):
+                continue
+            for key in item:
+                if isinstance(key, str):
+                    safe = _safe_text(key)
+                    if safe not in seen:
+                        seen.add(safe)
+                        columns.append(safe)
+                        if len(columns) >= max_columns:
+                            return columns
+        return columns
+
+
+def _wrap_native(raw: Any) -> _NativeNode:
+    kind, value = _classify_native(raw)
+    return _NativeNode(raw=raw, kind=kind, value=value)
 
 
 @dataclass(slots=True)
@@ -69,6 +427,64 @@ class _Value:
     key_start: int | None = field(default=None, compare=False)
     yaml_node: Node | None = field(default=None, compare=False, repr=False)
     partial: bool = field(default=False, compare=False)
+
+    @property
+    def is_container(self) -> bool:
+        return self.children is not None
+
+    @property
+    def child_count(self) -> int:
+        return len(self.children) if self.children is not None else 0
+
+    def source_range(self, offsets: _Offsets) -> dict[str, int] | None:
+        if self.partial:
+            return None
+        return {
+            "start_byte": _offset_at(offsets, self.start),
+            "end_byte": _offset_at(offsets, self.end),
+        }
+
+    def iter_children(
+        self, offset: int = 0, limit: int | None = None
+    ) -> Iterator[tuple[Segment, _NodeView, bool]]:
+        if self.children is None:
+            return
+        size = len(self.children)
+        start = min(offset, size)
+        stop = size if limit is None else min(start + limit, size)
+        for segment, child in islice(self.children.items(), start, stop):
+            yield segment, child, isinstance(segment, str)
+
+    def iter_raw_mapping_entries(self) -> Iterator[tuple[Any, _NodeView]]:
+        if self.kind != "object" or self.children is None:
+            return
+        yield from self.children.items()
+
+    def is_wrapped_record_array(self) -> bool:
+        return (
+            not self.partial
+            and self.kind == "array"
+            and bool(self.children)
+            and all(
+                child.kind == "object" and bool(child.children) for child in self.children.values()
+            )
+        )
+
+    def leading_columns(self, max_columns: int = WRAPPED_TABLE_PREVIEW_COLUMNS) -> list[str]:
+        if not self.children:
+            return []
+        columns: list[str] = []
+        seen: set[str] = set()
+        for item in islice(self.children.values(), WRAPPED_TABLE_COLUMN_SAMPLE_ROWS):
+            if not item.children:
+                continue
+            for key in item.children:
+                if isinstance(key, str) and key not in seen:
+                    seen.add(key)
+                    columns.append(key)
+                    if len(columns) >= max_columns:
+                        return columns
+        return columns
 
 
 class _Refusal(ValueError):
@@ -370,9 +786,9 @@ class _ValuesPreview:
                 yield json.dumps(char)[1:-1], quoted, kind
         yield '"', closing, kind
 
-    def _parts(self, node: _Value, closing: str) -> Iterator[_PreviewPart]:
+    def _parts(self, node: _NodeView, closing: str) -> Iterator[_PreviewPart]:
         """Yield indivisible parts. Visit only the visible prefix."""
-        if node.children is None:
+        if not node.is_container:
             if isinstance(node.value, str) and node.kind == "string":
                 yield from self._string_parts(node.value, closing, "string")
             elif isinstance(node.value, str):
@@ -384,7 +800,7 @@ class _ValuesPreview:
         opening, end = ("{", "}") if node.kind == "object" else ("[", "]")
         nested = end + closing
         yield opening, nested, "punct"
-        for i, (key, child) in enumerate(node.children.items()):
+        for i, (key, child, _valid) in enumerate(node.iter_children()):
             if i:
                 yield ", ", nested, "punct"
             if isinstance(key, str):
@@ -392,10 +808,10 @@ class _ValuesPreview:
                 yield ": ", nested, "punct"
             yield from self._parts(child, nested)
         if node.partial:
-            yield ", …" if node.children else "…", nested, "summary"
+            yield ", …" if node.child_count else "…", nested, "summary"
         yield end, closing, "punct"
 
-    def branch(self, node: _Value) -> tuple[str, list[_PreviewToken]]:
+    def branch(self, node: _NodeView) -> tuple[str, list[_PreviewToken]]:
         """Return the label and its token ranges in Unicode code points."""
         text = closing = ""
         keep = 0
@@ -465,79 +881,74 @@ def encode_json_pointer(segments: Sequence[str]) -> str:
     return "".join("/" + segment.replace("~", "~0").replace("/", "~1") for segment in segments)
 
 
-def _is_wrapped_record_array(node: _Value) -> bool:
+def _is_wrapped_record_array(node: _NodeView) -> bool:
     """True for a complete, non-empty array whose elements are all non-empty mappings."""
-    return (
-        not node.partial
-        and node.kind == "array"
-        and bool(node.children)
-        and all(child.kind == "object" and bool(child.children) for child in node.children.values())
-    )
+    return node.is_wrapped_record_array()
 
 
 def _leading_columns(
-    node: _Value, *, max_columns: int = WRAPPED_TABLE_PREVIEW_COLUMNS
+    node: _NodeView, *, max_columns: int = WRAPPED_TABLE_PREVIEW_COLUMNS
 ) -> list[str]:
     """Collect up to *max_columns* leading field names across the opening rows."""
-    if not node.children:
-        return []
-    columns: list[str] = []
-    seen: set[str] = set()
-    for item in islice(node.children.values(), WRAPPED_TABLE_COLUMN_SAMPLE_ROWS):
-        if not item.children:
-            continue
-        for key in item.children:
-            if isinstance(key, str) and key not in seen:
-                seen.add(key)
-                columns.append(key)
-                if len(columns) >= max_columns:
-                    return columns
-    return columns
+    return node.leading_columns(max_columns)
 
 
 def _wrapped_table_label(segments: Sequence[str]) -> str:
     return " / ".join(segment if segment else '""' for segment in segments)
 
 
-def _discover_wrapped_tables(root: _Value) -> list[dict[str, Any]]:
-    """Discover homogeneous arrays of non-empty mappings nested 1-2 levels under *root*."""
-    if root.partial or root.kind != "object" or not root.children:
+def _discover_wrapped_tables(root: _NodeView) -> list[dict[str, Any]]:
+    """Discover homogeneous arrays of non-empty mappings nested up to WRAPPED_TABLE_MAX_DEPTH."""
+    if root.partial or root.kind != "object" or root.child_count == 0:
         return []
     found: list[dict[str, Any]] = []
     scanned = 0
-    for key1, child1 in root.children.items():
-        if scanned >= WRAPPED_TABLE_MAX_SCAN_KEYS or len(found) >= WRAPPED_TABLE_MAX_TABLES:
-            break
-        scanned += 1
-        if not isinstance(key1, str):
-            continue
-        if _is_wrapped_record_array(child1):
-            found.append(
-                {
-                    "pointer": encode_json_pointer((key1,)),
-                    "label": _wrapped_table_label((key1,)),
-                    "row_count": len(child1.children or {}),
-                    "columns": _leading_columns(child1),
-                }
-            )
-            continue
-        if not child1.partial and child1.kind == "object" and child1.children:
-            for key2, child2 in child1.children.items():
-                if scanned >= WRAPPED_TABLE_MAX_SCAN_KEYS or len(found) >= WRAPPED_TABLE_MAX_TABLES:
-                    break
-                scanned += 1
-                if not isinstance(key2, str):
-                    continue
-                if _is_wrapped_record_array(child2):
-                    found.append(
-                        {
-                            "pointer": encode_json_pointer((key1, key2)),
-                            "label": _wrapped_table_label((key1, key2)),
-                            "row_count": len(child2.children or {}),
-                            "columns": _leading_columns(child2),
-                        }
-                    )
+
+    def walk(current: _NodeView, prefix: tuple[str, ...]) -> None:
+        nonlocal scanned
+        depth = len(prefix) + 1
+        for raw_key, child in current.iter_raw_mapping_entries():
+            if scanned >= WRAPPED_TABLE_MAX_SCAN_KEYS or len(found) >= WRAPPED_TABLE_MAX_TABLES:
+                return
+            scanned += 1
+            if not _is_valid_utf8_key(raw_key):
+                continue
+            segments = (*prefix, raw_key)
+            if _is_wrapped_record_array(child):
+                found.append(
+                    {
+                        "pointer": encode_json_pointer(segments),
+                        "label": _wrapped_table_label(segments),
+                        "row_count": child.child_count,
+                        "columns": _leading_columns(child),
+                    }
+                )
+                continue
+            if (
+                depth < WRAPPED_TABLE_MAX_DEPTH
+                and not child.partial
+                and child.kind == "object"
+                and child.child_count > 0
+            ):
+                walk(child, segments)
+
+    walk(root, ())
     return found
+
+
+def _is_native_record_table(
+    raw: Any,
+    *,
+    document: int,
+    path: Sequence[Segment],
+) -> bool:
+    if path or document != 0:
+        return False
+    if type(raw) is not list and not isinstance(raw, list):
+        return False
+    if not raw:
+        return False
+    return all(type(item) is dict or isinstance(item, Mapping) for item in raw)
 
 
 def _is_record_table(
@@ -562,25 +973,23 @@ def _is_record_table(
 
 
 def _summary(
-    node: _Value,
+    node: _NodeView,
     offsets: _Offsets,
     presentation: _ValuesPreview | None,
     *,
     node_path: Sequence[Segment] = (),
     allow_wrapped: bool = False,
+    valid_pointer_path: bool = True,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {
         "kind": node.kind,
-        "child_count": len(node.children or {}),
+        "child_count": node.child_count,
     }
     if node.partial:
         result["partial"] = True
-    else:
-        result["source_range"] = {
-            "start_byte": _offset_at(offsets, node.start),
-            "end_byte": _offset_at(offsets, node.end),
-        }
-    if node.children is None:
+    elif (span := node.source_range(offsets)) is not None:
+        result["source_range"] = span
+    if not node.is_container:
         result["value"] = node.value
         if (
             presentation
@@ -589,10 +998,11 @@ def _summary(
             and presentation.yaml_needs_quotes(node.value)
         ):
             result["quoted"] = True
-    elif presentation and node.children:
+    elif presentation and node.child_count:
         result["preview"], result["preview_tokens"] = presentation.branch(node)
     if (
         allow_wrapped
+        and valid_pointer_path
         and 1 <= len(node_path) <= WRAPPED_TABLE_MAX_DEPTH
         and all(isinstance(part, str) for part in node_path)
         and _is_wrapped_record_array(node)
@@ -603,29 +1013,38 @@ def _summary(
     return result
 
 
-type _Branch = tuple[dict[str, Any], tuple[Segment, ...], Iterator[tuple[Segment, _Value]]]
+type _Branch = tuple[
+    dict[str, Any], tuple[Segment, ...], bool, Iterator[tuple[Segment, _NodeView, bool]]
+]
 
 
 def _inline_rows(
-    page: Iterable[tuple[Segment, _Value]],
+    page: Iterable[tuple[Segment, _NodeView, bool]],
     offsets: _Offsets,
     depth: int,
     presentation: _ValuesPreview | None,
     *,
     parent_path: Sequence[Segment] = (),
     allow_wrapped: bool = False,
+    parent_valid_pointer: bool = True,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     level: deque[_Branch] = deque()
     base = tuple(parent_path)
-    for segment, value in page:
+    for segment, value, seg_valid in page:
         child_path = (*base, segment)
+        child_valid = parent_valid_pointer and seg_valid
         node = _summary(
-            value, offsets, presentation, node_path=child_path, allow_wrapped=allow_wrapped
+            value,
+            offsets,
+            presentation,
+            node_path=child_path,
+            allow_wrapped=allow_wrapped,
+            valid_pointer_path=child_valid,
         )
         rows.append({"segment": segment, "node": node})
-        if depth > 1 and value.children:
-            level.append((node, child_path, iter(value.children.items())))
+        if depth > 1 and value.child_count:
+            level.append((node, child_path, child_valid, value.iter_children()))
 
     # Reserve the full root page before sharing its remaining row budget. At each
     # depth a branch draws one row per turn, so a wide first branch cannot crowd
@@ -634,22 +1053,103 @@ def _inline_rows(
     for layer in range(2, depth + 1):
         next_level: deque[_Branch] = deque()
         while level and remaining:
-            parent, branch_path, entries = level.popleft()
+            parent, branch_path, branch_valid, entries = level.popleft()
             entry = next(entries, None)
             if entry is None:
                 continue
-            segment, value = entry
+            segment, value, seg_valid = entry
             child_path = (*branch_path, segment)
+            child_valid = branch_valid and seg_valid
             node = _summary(
-                value, offsets, presentation, node_path=child_path, allow_wrapped=allow_wrapped
+                value,
+                offsets,
+                presentation,
+                node_path=child_path,
+                allow_wrapped=allow_wrapped,
+                valid_pointer_path=child_valid,
             )
             parent.setdefault("children", []).append({"segment": segment, "node": node})
             remaining -= 1
-            level.append((parent, branch_path, entries))
-            if layer < depth and value.children:
-                next_level.append((node, child_path, iter(value.children.items())))
+            level.append((parent, branch_path, branch_valid, entries))
+            if layer < depth and value.child_count:
+                next_level.append((node, child_path, child_valid, value.iter_children()))
         level = next_level
     return rows
+
+
+def _fits_copy_budget(value: Any, *, max_nodes: int, max_chars: int) -> bool:
+    """Iteratively verify *value* fits *max_nodes* and *max_chars* before serializing."""
+    nodes = 0
+    chars = 0
+    stack: list[Any] = [value]
+    while stack:
+        current = stack.pop()
+        nodes += 1
+        if nodes > max_nodes:
+            return False
+        ctype = type(current)
+        if ctype is str:
+            chars += len(current)
+        elif ctype is dict:
+            chars += 2 + max(len(current) - 1, 0)
+            for k, v in current.items():
+                chars += (len(k) if type(k) is str else 16) + 3
+                if chars > max_chars:
+                    return False
+                stack.append(v)
+        elif ctype is list:
+            chars += 2 + max(len(current) - 1, 0)
+            if chars > max_chars:
+                return False
+            stack.extend(current)
+        elif ctype is int:
+            chars += current.bit_length() // 3 + 1
+        elif ctype is float or ctype is bool or current is None:
+            chars += 8
+        elif isinstance(current, Mapping):
+            chars += 2 + max(len(current) - 1, 0)
+            for k, v in current.items():
+                chars += (len(k) if isinstance(k, str) else 16) + 3
+                if chars > max_chars:
+                    return False
+                stack.append(v)
+        elif isinstance(current, (list, tuple, set, frozenset)):
+            chars += 2 + max(len(current) - 1, 0)
+            if chars > max_chars:
+                return False
+            stack.extend(current)
+        elif isinstance(current, (bytes, bytearray)):
+            chars += 4 * (len(current) // 3 + 1)
+        elif isinstance(current, str):
+            chars += len(current)
+        else:
+            chars += 24
+        if chars > max_chars:
+            return False
+    return True
+
+
+def _native_copy_row(raw: Any, format: Format, key: Segment | None) -> str | None:
+    """Canonically serialize one addressed Tier B node, or return ``None`` past copy bounds."""
+    target: Any = {key: raw} if isinstance(key, str) else raw
+    max_nodes = NATIVE_COPY_YAML_MAX_NODES if format == "yaml" else NATIVE_COPY_JSON_MAX_NODES
+    if not _fits_copy_budget(target, max_nodes=max_nodes, max_chars=NATIVE_COPY_MAX_BYTES):
+        return None
+    safe_target = _native_json_safe(target)
+    if format == "json":
+        rendered = json.dumps(safe_target, ensure_ascii=False, indent=2)
+    else:
+        yaml = YAML(typ="safe", pure=True)
+        yaml.indent(mapping=2, sequence=4, offset=2)
+        yaml.width = 4096
+        yaml.default_flow_style = False
+        yaml.allow_unicode = True
+        buf = io.StringIO()
+        yaml.dump(safe_target, buf)
+        rendered = re.sub(r"\n{3,}", "\n\n", buf.getvalue())
+    if len(rendered.encode("utf-8")) > NATIVE_COPY_MAX_BYTES:
+        return None
+    return rendered
 
 
 def _yaml_preview_boundary(text: str) -> tuple[int, str | None] | None:
@@ -957,8 +1457,7 @@ def slice_structured(
         if type(part) not in (str, int) or node.children is None or part not in node.children:
             return unavailable if parsed.truncated_yaml else missing
         parent, node = node, node.children[part]
-    children = node.children or {}
-    page = islice(children.items(), min(offset, len(children)), min(offset + limit, len(children)))
+    page = node.iter_children(offset, limit)
     values = _ValuesPreview(presentation) if presentation else None
     meaningful_docs = [doc for doc in docs if doc.kind != "null"]
     allow_wrapped = (
@@ -990,7 +1489,107 @@ def slice_structured(
         **({"record_tables": wrapped_tables} if wrapped_tables else {}),
         "node": summary,
         "children": rows,
-        "next_offset": offset + limit if offset + limit < len(children) else None,
+        "next_offset": offset + limit if offset + limit < node.child_count else None,
+    }
+
+
+def slice_native_structured(
+    parsed_value: Any,
+    format: Format,
+    *,
+    document: int = 0,
+    path: Sequence[Segment] = (),
+    offset: int = 0,
+    limit: int = 50,
+    depth: int = 1,
+    copy_row: bool = False,
+    tree: bool = False,
+    presentation: Format | None = None,
+    allow_record_tables: bool = True,
+) -> dict[str, Any]:
+    """Project one addressed node and O(page) children from a cached native Python parse.
+
+    Tier B counterpart to :func:`slice_structured`: reads the shared
+    ``structured/parser.py`` native parse directly without constructing a byte-span
+    ``_Value`` AST. Nodes omit ``source_range``, ``copy_row`` serializes canonically
+    within :data:`NATIVE_COPY_MAX_BYTES`, and previews, inline expansion, and wrapped
+    record-table discovery share the exact Tier A helpers.
+    """
+    if (
+        format not in ("json", "yaml")
+        or document < 0
+        or offset < 0
+        or not 1 <= limit <= PAGE_MAX
+        or type(depth) is not int
+        or not 1 <= depth <= INLINE_DEPTH_MAX
+    ):
+        return {"status": "invalid", "diagnostic": "Invalid projection parameters"}
+    if len(path) > YAML_MAX_DEPTH:
+        return {"status": "too_large", "diagnostic": "Projection input exceeds its budget"}
+    missing = {"status": "missing", "document_count": 1}
+    if document != 0:
+        return missing
+
+    root = _wrap_native(parsed_value)
+    node = root
+    valid_pointer_path = True
+    for part in path:
+        if type(part) not in (str, int):
+            return missing
+        resolved = node.get_child(part)
+        if resolved is None:
+            return missing
+        node, seg_valid = resolved
+        valid_pointer_path = valid_pointer_path and seg_valid
+
+    copy_text: str | None = None
+    if copy_row:
+        copy_text = _native_copy_row(node.raw, format, path[-1] if path else None)
+        if copy_text is None:
+            return {
+                "status": "too_large",
+                "diagnostic": (
+                    f"Selected value exceeds the {NATIVE_COPY_MAX_BYTES // 1024} KiB copy limit."
+                ),
+            }
+
+    page = node.iter_children(offset, limit)
+    values = _ValuesPreview(presentation) if presentation else None
+    allow_wrapped = allow_record_tables and root.kind == "object"
+    record_table = allow_record_tables and _is_native_record_table(
+        parsed_value, document=document, path=path
+    )
+    wrapped_tables = (
+        _discover_wrapped_tables(node) if allow_wrapped and not path and not record_table else []
+    )
+    summary = _summary(
+        node,
+        None,
+        values,
+        node_path=path,
+        allow_wrapped=allow_wrapped,
+        valid_pointer_path=valid_pointer_path,
+    )
+    rows = _inline_rows(
+        page,
+        None,
+        depth,
+        values,
+        parent_path=path,
+        allow_wrapped=allow_wrapped,
+        parent_valid_pointer=valid_pointer_path,
+    )
+    return {
+        **({"copy_text": copy_text} if copy_row and copy_text is not None else {}),
+        **({"tree_value": _native_json_safe(node.raw, preserve_large_ints=True)} if tree else {}),
+        "status": "ready",
+        **({"format": presentation, "page_limit": PAGE_MAX} if presentation else {}),
+        "document_count": 1,
+        "record_table": record_table,
+        **({"record_tables": wrapped_tables} if wrapped_tables else {}),
+        "node": summary,
+        "children": rows,
+        "next_offset": offset + limit if offset + limit < node.child_count else None,
     }
 
 

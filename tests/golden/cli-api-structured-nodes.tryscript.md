@@ -732,13 +732,37 @@ status: 200
 ? 0
 ```
 
+## Test: Tier B serves large standalone YAML and JSON up to the parse limit while pure YAML keeps preview expansion
+
 ```console
 $ (printf 'inventory: demo\nentries:\n'; awk 'BEGIN {for(i=1;i<=1200;i++) printf "  entry_%04d: generated member for the documented inventory\n",i}') > corpus/large.yaml
 ? 0
 ```
 
 ```console
-$ metab api '/api/plugin/structured/parsed?projection=nodes&path=large.yaml&depth=2' -C corpus --json > oversized-preview.json
+$ metab api '/api/plugin/structured/parsed?projection=nodes&path=large.yaml&depth=2' -C corpus --json > tier-b-yaml.json
+? 0
+```
+
+```console
+$ jq -c '{status,preview:(.preview // false),can_load_more:(.can_load_more // false),entries:(.children[]|select(.segment=="entries")|.node.child_count),has_source_range:(.node|has("source_range"))}' tier-b-yaml.json
+{"status":"ready","preview":false,"can_load_more":false,"entries":1200,"has_source_range":false}
+? 0
+```
+
+```console
+$ metab api '/api/plugin/structured/parsed?projection=nodes&path=large.yaml&node=%5B%22entries%22,%22entry_0001%22%5D&copy=row' -C corpus --json > tier-b-yaml-copy.json
+? 0
+```
+
+```console
+$ jq -c '{status,copy_text}' tier-b-yaml-copy.json
+{"status":"ready","copy_text":"entry_0001: generated member for the documented inventory\n"}
+? 0
+```
+
+```console
+$ METABROWSER_PURE_YAML=1 metab api '/api/plugin/structured/parsed?projection=nodes&path=large.yaml&depth=2' -C corpus --json > oversized-preview.json
 ? 0
 ```
 
@@ -749,7 +773,7 @@ $ jq -c '{status,preview,can_load_more,partial:.node.partial,child_preview:(.chi
 ```
 
 ```console
-$ metab api '/api/plugin/structured/parsed?projection=nodes&path=large.yaml&node=%5B%22entries%22,%22entry_0001%22%5D&copy=row' -C corpus --json > oversized-copy.json
+$ METABROWSER_PURE_YAML=1 metab api '/api/plugin/structured/parsed?projection=nodes&path=large.yaml&node=%5B%22entries%22,%22entry_0001%22%5D&copy=row' -C corpus --json > oversized-copy.json
 ? 0
 ```
 
@@ -760,13 +784,40 @@ $ jq -c '{status,copy_text}' oversized-copy.json
 ```
 
 ```console
-$ metab api '/api/plugin/structured/parsed?projection=nodes&path=large.yaml&depth=2&values_window=expanded' -C corpus --json > expanded-values.json
+$ METABROWSER_PURE_YAML=1 metab api '/api/plugin/structured/parsed?projection=nodes&path=large.yaml&depth=2&values_window=expanded' -C corpus --json > expanded-values.json
 ? 0
 ```
 
 ```console
 $ jq -c '{status,preview:(.preview // false),can_load_more:(.can_load_more // false),entries:(.children[]|select(.segment=="entries")|.node.child_count)}' expanded-values.json
 {"status":"ready","preview":false,"can_load_more":false,"entries":1200}
+? 0
+```
+
+```console
+$ awk 'BEGIN {printf "{\"response\":{\"data\":{\"items\":["; for(i=1;i<=2200;i++) {if(i>1) printf ","; printf "{\"id\":%d,\"note\":\"generated row %04d padding payload text for tier b json\"}", i, i} printf "]}}}\n"}' > corpus/large.json
+? 0
+```
+
+```console
+$ metab api '/api/plugin/structured/parsed?projection=nodes&path=large.json&depth=3&presentation=values' -C corpus --json > tier-b-json.json
+? 0
+```
+
+```console
+$ jq -c '{status,has_source_range:(.node|has("source_range")),record_tables}' tier-b-json.json
+{"status":"ready","has_source_range":false,"record_tables":[{"pointer":"/response/data/items","label":"response / data / items","row_count":2200,"columns":["id","note"]}]}
+? 0
+```
+
+```console
+$ STRUCTURED_PARSE_MAX_BYTES=65536 metab api '/api/plugin/structured/parsed?projection=nodes&path=large.json' -C corpus --json > oversized-json.json
+? 0
+```
+
+```console
+$ jq -c '{status,record_table,diagnostic}' oversized-json.json
+{"status":"too_large","record_table":false,"diagnostic":"This file exceeds the 64 KiB structured parsing limit."}
 ? 0
 ```
 

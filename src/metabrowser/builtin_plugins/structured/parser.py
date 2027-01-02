@@ -28,7 +28,12 @@ from typing import Any, Final
 from cachetools import LRUCache
 
 from metabrowser.diff.structured_projection import JSONC_MAX_BYTES
-from metabrowser.frontmatter_yaml import YAML_MAX_DEPTH, json_safe_scalar
+from metabrowser.frontmatter_yaml import (
+    YAML_MAX_DEPTH,
+    BoundedYamlError,
+    json_safe_scalar,
+    yaml_parser_mode,
+)
 from metabrowser.paths_safe import register_root_callback
 from metabrowser.source import SubjectNotOpenError, get_source_session
 from metabrowser.structured_text import collapse_yaml_documents, decode_text
@@ -42,10 +47,33 @@ LOG = logging.getLogger(__name__)
 # _TEXT_PREVIEW_MAX_CHUNK_BYTES) but bounded so a 1 GB JSON dump
 # doesn't OOM the server.
 STRUCTURED_PARSE_MAX_BYTES = int(os.environ.get("STRUCTURED_PARSE_MAX_BYTES", str(8 * 1024 * 1024)))
-# A four-field YAML record grid of 7,281 rows (393,174 bytes, 65,530 nodes)
-# composed, measured and constructed in 1.48 s on 2026-11-28 (Python 3.14).
-# The legacy grid reads the whole list to sort it; this bounds that initial parse.
-STRUCTURED_NATIVE_YAML_MAX_NODES = 65_536
+# Composed-node ceiling for guarded C-first YAML loads (`yaml._yaml.CParser` raw event
+# stream in `frontmatter_yaml.py`). Measured 2027-01-02 on Apple Silicon macOS, CPython
+# 3.14.7, pyyaml 6.0.3 (best of 3 `time.process_time()`, separate `tracemalloc` peak):
+# - 8-field nested record YAML:
+#   - 0.87 MiB ( 4,000 rows, ~ 68k composed nodes):  94.2 ms CPU,  4.5 MiB peak
+#   - 2.17 MiB (10,000 rows, ~170k composed nodes): 229.8 ms CPU, 11.3 MiB peak
+#   - 4.35 MiB (20,000 rows, ~340k composed nodes): 463.2 ms CPU, 22.7 MiB peak
+#   - 7.63 MiB (35,000 rows, ~595k composed nodes): 870.9 ms CPU, 39.7 MiB peak
+# - Dense flow integer sequences:
+#   - 100k items (0.37 MiB): 109.0 ms CPU, 1.1 MiB peak
+#   - 300k items (1.12 MiB): 313.2 ms CPU, 3.6 MiB peak
+#   - 600k items (2.23 MiB): 625.2 ms CPU, 7.3 MiB peak
+# - #542 adversarial 1 MiB 61-deep flow plateau (524k nodes): 681.2 ms CPU.
+# 600,000 admits realistic 7-8 MiB YAML datasets under ~0.9 s CPU and ~40 MiB peak.
+STRUCTURED_NATIVE_YAML_MAX_NODES = 600_000
+# Composed-node ceiling retained whenever pure-Python `ruamel.yaml` runs
+# (`METABROWSER_PURE_YAML=1`, libyaml unavailable, or `_load_c_fast` fallback on aliases,
+# merge keys, explicit tags, directives, or tabs). Measured 2026-11-28 (7,281 four-field
+# rows, 393 KiB, 65,530 nodes: 1.48 s) and 2027-01-02 (tab-in-comment 300k-item dense
+# fallback refused at 65,536 nodes in 1.23 s; alias-7 bomb refused at 1 MiB in 3.12 ms).
+STRUCTURED_NATIVE_YAML_PURE_MAX_NODES = 65_536
+# Expansion-size ceiling for guarded C-first YAML loads (`4 * STRUCTURED_PARSE_MAX_BYTES`,
+# 32 MiB at the default 8 MiB file cap). Alias-free native YAML expands at most ~2x its
+# input byte count, so 4x refuses no valid alias-free document up to the parse cap while
+# pure-Python fallback keeps `FRONTMATTER_MAX_EXPANDED_SIZE` (1 MiB) to bound alias bombs.
+STRUCTURED_NATIVE_YAML_MAX_EXPANDED_SIZE = 4 * STRUCTURED_PARSE_MAX_BYTES
+_INITIAL_NATIVE_YAML_MAX_EXPANDED_SIZE: Final = STRUCTURED_NATIVE_YAML_MAX_EXPANDED_SIZE
 # Maximum node count for on-demand canonical YAML re-serialization
 # (`?projection=yaml` Copy-as-YAML buffer). Pure-Python `ruamel.yaml.YAML(pure=True).dump()`
 # scales linearly at ~85 us/node on expanded YAML alias DAGs and ~24-50 us/node on plain
@@ -109,9 +137,15 @@ class StructuredPayload:
     serialized: bool = True
     # True when parsing was refused specifically for exceeding nesting depth.
     depth_exceeded: bool = False
+    # True when parsing was refused because a depth, node, expansion, or JSONC budget
+    # was exceeded (as opposed to malformed syntax), so Tier B Values answers `too_large`.
+    over_budget: bool = False
     # Active byte cap when truncation was decided, so runtime cap changes invalidate
     # cached truncated entries cleanly.
     parse_limit: int | None = None
+    # Active YAML parser mode ("c-first" or "pure") for YAML parses so runtime toggles of
+    # `METABROWSER_PURE_YAML` invalidate cached YAML parses cleanly.
+    yaml_mode: str | None = None
 
 
 _FAST_SCALAR_TYPES: Final = (str, int, float, bool, type(None))
@@ -386,17 +420,32 @@ def _parse_text(text: str, ext: str, *, source_bytes: int | None = None) -> Any:
                 raise StructuredDepthError(
                     f"JSONC nests past {STRUCTURED_MAX_DEPTH} levels"
                 ) from exc2
-    from metabrowser.frontmatter_yaml import (
-        FRONTMATTER_MAX_EXPANDED_SIZE,
-        load_bounded_native_yaml_documents,
-    )
+    from metabrowser import frontmatter_yaml
 
-    # The Tree serializer, node count and record grid all walk an expanded value.
-    # Share the measured expansion budget across the stream before any of them run.
-    docs = load_bounded_native_yaml_documents(
+    # The Tree serializer, node count, Values Tier B adapter, and record grid all walk
+    # the parsed value. Under guarded C-first (`yaml._yaml.CParser`), lift the 1 MiB /
+    # 65,536-node ceiling to cover files up to STRUCTURED_PARSE_MAX_BYTES (8 MiB), while
+    # keeping the tighter pure-Python bounds whenever pure ruamel runs (forced
+    # `METABROWSER_PURE_YAML=1`, unavailable CParser, or fallback on aliases/merges/tabs).
+    pure_expanded = frontmatter_yaml.FRONTMATTER_MAX_EXPANDED_SIZE
+    pure_nodes = min(STRUCTURED_NATIVE_YAML_MAX_NODES, STRUCTURED_NATIVE_YAML_PURE_MAX_NODES)
+    if yaml_parser_mode() == "c-first":
+        c_expanded = (
+            STRUCTURED_NATIVE_YAML_MAX_EXPANDED_SIZE
+            if STRUCTURED_NATIVE_YAML_MAX_EXPANDED_SIZE != _INITIAL_NATIVE_YAML_MAX_EXPANDED_SIZE
+            else 4 * STRUCTURED_PARSE_MAX_BYTES
+        )
+        max_expanded = max(pure_expanded, c_expanded)
+        max_nodes = STRUCTURED_NATIVE_YAML_MAX_NODES
+    else:
+        max_expanded = pure_expanded
+        max_nodes = pure_nodes
+    docs = frontmatter_yaml.load_bounded_native_yaml_documents(
         text,
-        max_expanded_size=FRONTMATTER_MAX_EXPANDED_SIZE,
-        max_nodes=STRUCTURED_NATIVE_YAML_MAX_NODES,
+        max_expanded_size=max_expanded,
+        max_nodes=max_nodes,
+        pure_max_expanded_size=min(max_expanded, pure_expanded),
+        pure_max_nodes=min(max_nodes, pure_nodes),
     )
     return collapse_yaml_documents(docs)
 
@@ -565,7 +614,12 @@ def _pretty_yaml(parsed: Any, label: str, *, node_count: int | None = None) -> s
 
 
 def _payload_from_parsed(
-    parsed: Any, *, label: str, source_bytes: int, serialize: bool
+    parsed: Any,
+    *,
+    label: str,
+    source_bytes: int,
+    serialize: bool,
+    yaml_mode: str | None = None,
 ) -> StructuredPayload:
     node_count, max_depth = _count_nodes_and_depth(
         parsed,
@@ -583,6 +637,7 @@ def _payload_from_parsed(
         truncated=False,
         source_bytes=source_bytes,
         serialized=did_serialize,
+        yaml_mode=yaml_mode,
     )
 
 
@@ -608,9 +663,17 @@ def serialize_structured_payload(payload: StructuredPayload) -> StructuredPayloa
     )
 
 
-def error_payload(exc: Exception, *, source_bytes: int = 0) -> StructuredPayload:
+def error_payload(
+    exc: Exception, *, source_bytes: int = 0, yaml_mode: str | None = None
+) -> StructuredPayload:
     """Content that could not be read as a tree, with the reason the client shows."""
 
+    depth_exceeded = isinstance(exc, (StructuredDepthError, RecursionError))
+    over_budget = (
+        depth_exceeded
+        or isinstance(exc, StructuredBudgetError)
+        or (isinstance(exc, BoundedYamlError) and exc.over_budget)
+    )
     return StructuredPayload(
         parsed=None,
         pretty_yaml="",
@@ -619,7 +682,9 @@ def error_payload(exc: Exception, *, source_bytes: int = 0) -> StructuredPayload
         parse_error=f"{type(exc).__name__}: {exc}",
         truncated=False,
         source_bytes=source_bytes,
-        depth_exceeded=isinstance(exc, (StructuredDepthError, RecursionError)),
+        depth_exceeded=depth_exceeded,
+        over_budget=over_budget,
+        yaml_mode=yaml_mode,
     )
 
 
@@ -628,7 +693,7 @@ def parse_structured_bytes(data: bytes, ext: str, *, serialize: bool = False) ->
 
     ``serialize=False`` (the default) skips canonical YAML emission: writing
     ``pretty_yaml`` with pure-Python ``ruamel.yaml`` is >99% of mid-sized JSON load CPU,
-    so default Tree-view and record-list table loads parse alone and
+    so default Tree-view, Values Tier B, and record-list table loads parse alone and
     ``serialize_structured_payload`` materializes YAML on demand for ``?projection=yaml``.
 
     The caller reads through the bounded content reader, so the bytes that
@@ -636,12 +701,17 @@ def parse_structured_bytes(data: bytes, ext: str, *, serialize: bool = False) ->
     than an assumption for a caller that read from somewhere else.
     """
 
+    yaml_mode = yaml_parser_mode() if ext in (".yaml", ".yml") else None
     if len(data) > STRUCTURED_PARSE_MAX_BYTES:
         return truncated_payload(parse_limit=STRUCTURED_PARSE_MAX_BYTES)
     try:
         parsed = _parse_text(decode_text(data), ext, source_bytes=len(data))
         return _payload_from_parsed(
-            parsed, label="bytes", source_bytes=len(data), serialize=serialize
+            parsed,
+            label="bytes",
+            source_bytes=len(data),
+            serialize=serialize,
+            yaml_mode=yaml_mode,
         )
     except Exception as exc:
-        return error_payload(exc, source_bytes=len(data))
+        return error_payload(exc, source_bytes=len(data), yaml_mode=yaml_mode)

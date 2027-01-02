@@ -372,9 +372,23 @@ def yaml_parser_mode() -> Literal["c-first", "pure"]:
 
 
 def load_bounded_native_yaml_documents(
-    text: str, *, max_expanded_size: int, max_nodes: int
+    text: str,
+    *,
+    max_expanded_size: int,
+    max_nodes: int,
+    pure_max_expanded_size: int | None = None,
+    pure_max_nodes: int | None = None,
 ) -> list[object]:
-    """Read native safe-loader values for the record grid, sizing each graph first."""
+    """Read native safe-loader values for the record grid, sizing each graph first.
+
+    When *pure_max_expanded_size* or *pure_max_nodes* is given, the pure-Python
+    ``ruamel.yaml`` path (used under ``METABROWSER_PURE_YAML=1``, when libyaml's
+    ``CParser`` is unavailable, or when ``_load_c_fast`` falls back on aliases,
+    merges, directives, tabs, or explicit tags) enforces the tighter bound so an
+    untrusted file that triggers fallback cannot inherit C-first limits.
+    """
+    effective_expanded = max_expanded_size
+    effective_nodes = max_nodes
     try:
         fast = _load_c_fast(
             text,
@@ -385,23 +399,27 @@ def load_bounded_native_yaml_documents(
         )
         if fast is not _FALLBACK:
             return fast  # type: ignore[return-value]
+        if pure_max_expanded_size is not None:
+            effective_expanded = min(max_expanded_size, pure_max_expanded_size)
+        if pure_max_nodes is not None:
+            effective_nodes = min(max_nodes, pure_max_nodes)
         yaml = YAML(typ="safe", pure=True)
         yaml.Composer = _Composer
         yaml.max_depth = YAML_MAX_DEPTH
-        yaml.composer.nodes_left = max_nodes
-        remaining = max_expanded_size
+        yaml.composer.nodes_left = effective_nodes
+        remaining = effective_expanded
         documents: list[object] = []
         for node in yaml.compose_all(text):
             remaining -= _written_out_size(node, remaining, native_value=True)
             documents.append(yaml.constructor.construct_document(node))
     except _ExpansionBudgetError as exc:
         raise BoundedYamlError(
-            f"YAML written out without its aliases is larger than {max_expanded_size:,} characters",
+            f"YAML written out without its aliases is larger than {effective_expanded:,} characters",
             over_budget=True,
         ) from exc
     except _NodeBudgetError as exc:
         raise BoundedYamlError(
-            f"YAML holds more than {max_nodes:,} values", over_budget=True
+            f"YAML holds more than {effective_nodes:,} values", over_budget=True
         ) from exc
     except _CycleError as exc:
         raise BoundedYamlError("A YAML alias refers to a value that contains it") from exc
