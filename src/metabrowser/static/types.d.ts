@@ -617,7 +617,7 @@ type MetabrowserNavigationApi = Readonly<{
    * loaded, and the caller then lets the browser follow the link. The shell's tab
    * controller opens it (static/main-tabs.js, `openRoute`).
    */
-  openRoute(href: string): boolean;
+  openRoute(href: string, options?: { replace?: boolean }): boolean;
 }>;
 
 type MetabrowserNavigationTarget = Readonly<{
@@ -6445,7 +6445,7 @@ declare global {
     onHistory(): void;
     open(id: string, options?: { fromClick?: boolean }): void;
     /** Open an address Pulls or Commits holds in place, as a link names it; see the SDK's. */
-    openRoute(href: string): boolean;
+    openRoute(href: string, options?: { replace?: boolean }): boolean;
     register(panel: MetabrowserNavPanel): void;
     remember(): void;
     remove(id: string): void;
@@ -7341,7 +7341,7 @@ declare global {
     MetabrowserMainTabs?: Readonly<{
       create(deps: MetabrowserMainTabsDeps): MetabrowserMainTabsController;
       /** The shell's controller's `openRoute`, false before the shell has made one. */
-      openRoute(href: string): boolean;
+      openRoute(href: string, options?: { replace?: boolean }): boolean;
       REVEAL_ROUTES: readonly MetabrowserRevealRoute[];
       landingRoute(
         source: "startup" | "user" | "popstate",
