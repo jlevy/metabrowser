@@ -1315,6 +1315,8 @@ export function mountIssuesPanel(container, ctx, mb) {
 
   // Toolbar filter chip group (`Show [Open] [Closed] [All]`), shared with `pulls-panel.js`.
   const controls = mb.filterControls;
+  /** @type {HTMLElement | null} */
+  let filtersEl = null;
   /** @type {(() => void) | null} */
   let unbindFilters = null;
   if (
@@ -1332,6 +1334,7 @@ export function mountIssuesPanel(container, ctx, mb) {
         controller.setFilter(value);
       },
     });
+    filtersEl = chooser.element;
     filterTallies = chooser.tallies;
     unbindFilters = chooser.unbind;
     // Attach situational 1-9 numbers to the sidebar state chips, matching `pulls-panel.js`.
@@ -2334,6 +2337,8 @@ export function mountIssuesPanel(container, ctx, mb) {
       warmupOf(mb)?.cancelScope?.("panel:issues");
       unbindFilters?.();
       unbindFilters = null;
+      filtersEl?.remove?.();
+      filtersEl = null;
       unsub();
       releaseRefresh?.();
       releaseTip?.();

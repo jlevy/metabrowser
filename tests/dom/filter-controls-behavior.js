@@ -1119,6 +1119,90 @@ assertEqual(
     runFit({ lineWidth: 264, paddingX: 0, rawPad: 11.52, snappedPad: 12, joinedW: 263.5 }),
     null,
   );
+  // Non-nested row where `line` itself owns `--pane-header-padding-x` (`paddingX: 12`):
+  // `actualRoom = 299 - 24 = 275`, `snapSlack = 0.92`, effective room = `274.08` (no double subtraction).
+  assertEqual(
+    "non-nested row owning padding keeps 274 px chooser joined at 299 px toolbar width",
+    runFit({ lineWidth: 299, paddingX: 12, rawPad: 11.96, snappedPad: 12, joinedW: 274 }),
+    null,
+  );
+  assertEqual(
+    "non-nested row owning padding wraps 274.5 px chooser at 299 px toolbar width",
+    runFit({ lineWidth: 299, paddingX: 12, rawPad: 11.96, snappedPad: 12, joinedW: 274.5 }),
+    "wrap",
+  );
+  // Outside `.tree-pane`, `@property --pane-header-padding-x-raw` defaults to `0px`,
+  // so `snapSlack === 0` and exact `actualRoom` governs the fit boundary.
+  assertEqual(
+    "outside .tree-pane (rawPad=0), snapSlack is 0 so exact line width fits",
+    runFit({ lineWidth: 275, paddingX: 0, rawPad: 0, snappedPad: 12, joinedW: 275 }),
+    null,
+  );
+  assertEqual(
+    "outside .tree-pane (rawPad=0), a 64th of a pixel over line width wraps",
+    runFit({ lineWidth: 275, paddingX: 0, rawPad: 0, snappedPad: 12, joinedW: 275.015625 }),
+    "wrap",
+  );
+  // Sweep W = 180..520 across both clamp boundaries (200 px and 500 px) and every 25 px
+  // snap step: effective room must stay <= actualRoom, within 2 px of actualRoom, and
+  // strictly non-decreasing, so every joined width transitions monotonically from wrap -> joined.
+  let prevRoom = -Infinity;
+  /** @type {Array<{w: number, effRoom: number, actualRoom: number}>} */
+  const sweepViolations = [];
+  for (let w = 180; w <= 520; w += 1) {
+    const rawPad = Math.min(20, Math.max(8, 0.04 * w));
+    const snappedPad = Math.round(rawPad);
+    const actualRoom = w - 2 * snappedPad;
+    // Binary-search the exact effective room accepted by `fitJoinedGroups` at width `w`.
+    let lo = 0;
+    let hi = w;
+    for (let step = 0; step < 30; step += 1) {
+      const mid = (lo + hi) / 2;
+      if (
+        runFit({ lineWidth: actualRoom, paddingX: 0, rawPad, snappedPad, joinedW: mid }) === null
+      ) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    const effRoom = lo;
+    if (effRoom > actualRoom + 1e-6 || actualRoom - effRoom > 2.001 || effRoom < prevRoom - 1e-6) {
+      sweepViolations.push({ w, effRoom, actualRoom });
+    }
+    prevRoom = effRoom;
+  }
+  assertEqual(
+    "W=180..520 sweep across 200/500 clamp boundaries has monotonic room <= actualRoom with <= 2 px slack",
+    sweepViolations,
+    [],
+  );
+  for (const targetW of [183.5, 263.5, 267.5, 458.5]) {
+    let seenJoined = false;
+    let flippedBack = false;
+    for (let w = 180; w <= 520; w += 1) {
+      const rawPad = Math.min(20, Math.max(8, 0.04 * w));
+      const snappedPad = Math.round(rawPad);
+      const actualRoom = w - 2 * snappedPad;
+      const fit = runFit({
+        lineWidth: actualRoom,
+        paddingX: 0,
+        rawPad,
+        snappedPad,
+        joinedW: targetW,
+      });
+      if (fit === null) {
+        seenJoined = true;
+      } else if (seenJoined) {
+        flippedBack = true;
+      }
+    }
+    assertEqual(
+      `monotonic fit transition across W=180..520 for joinedW=${targetW}`,
+      [seenJoined, flippedBack],
+      [true, false],
+    );
+  }
 }
 
 // Bound in a navigation toolbar, the groups are fitted at once, on a change to the row's

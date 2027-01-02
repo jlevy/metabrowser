@@ -1070,7 +1070,10 @@ try {
   await browser.evaluate(
     `window.__clickVisible('.nav-tab-bar .tab-btn[data-tab="issues"]', 'restore Issues tab')`,
   );
-  await browser.waitFor(`location.pathname === '/issues'`, 10000);
+  await browser.waitFor(
+    `location.pathname === '/issues' && document.querySelector('#preview-pane .mb-object-item a[href^="/issue/"]') !== null`,
+    10000,
+  );
 
   // Direct non-retained URL load of `/issue/<n>`: U binds on frame 0 and returns to `/issues`,
   // and `/issues` overview `owner/repo` eyebrow link renders without default underline.
