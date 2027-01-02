@@ -79,6 +79,34 @@
         }
       ]
     },
+    "fdu": {
+      "version": "0.8.1",
+      "capabilities_probed": false,
+      "supported_graph_languages": [
+        "python",
+        "javascript",
+        "jsx",
+        "typescript",
+        "tsx",
+        "rust",
+        "lean"
+      ],
+      "capabilities": {
+        "graph_supported": true,
+        "graph_ignored_flag_supported": false,
+        "graph_languages": [
+          "python",
+          "javascript",
+          "jsx",
+          "typescript",
+          "tsx",
+          "rust",
+          "lean"
+        ],
+        "graph_embeds_metrics": false,
+        "capabilities_probed": false
+      }
+    },
     "views": {
       "summary": {
         "view": "summary",
@@ -543,6 +571,34 @@
           "version": 6
         }
       ]
+    },
+    "fdu": {
+      "version": "0.8.1",
+      "capabilities_probed": false,
+      "supported_graph_languages": [
+        "python",
+        "javascript",
+        "jsx",
+        "typescript",
+        "tsx",
+        "rust",
+        "lean"
+      ],
+      "capabilities": {
+        "graph_supported": true,
+        "graph_ignored_flag_supported": false,
+        "graph_languages": [
+          "python",
+          "javascript",
+          "jsx",
+          "typescript",
+          "tsx",
+          "rust",
+          "lean"
+        ],
+        "graph_embeds_metrics": false,
+        "capabilities_probed": false
+      }
     },
     "views": {
       "summary": {

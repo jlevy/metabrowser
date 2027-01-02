@@ -67,7 +67,17 @@ $ metab api /api/tools -C toolsroot --json
       "remedy": null,
       "capabilities": {
         "graph_supported": true,
-        "graph_ignored_flag_supported": false
+        "graph_ignored_flag_supported": false,
+        "graph_languages": [
+          "python",
+          "javascript",
+          "jsx",
+          "typescript",
+          "tsx",
+          "rust",
+          "lean"
+        ],
+        "capabilities_probed": false
       },
       "plugins": [
         "code-analysis"
@@ -120,7 +130,17 @@ $ FAKE_FDU_STATUS=ok-graph-ignored metab api '/api/tools?fresh=1' -C toolsroot -
       "remedy": null,
       "capabilities": {
         "graph_supported": true,
-        "graph_ignored_flag_supported": true
+        "graph_ignored_flag_supported": true,
+        "graph_languages": [
+          "python",
+          "javascript",
+          "jsx",
+          "typescript",
+          "tsx",
+          "rust",
+          "lean"
+        ],
+        "capabilities_probed": false
       },
       "plugins": [
         "code-analysis"

@@ -9,6 +9,8 @@ are declared once in ``manifest.toml`` under ``[[external_tool]]`` and owned by
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import re
 import shlex
@@ -16,11 +18,15 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 from typing import Any, Final, Literal
 
+from metabrowser.builtin_plugins.code_analysis.graph_model import (
+    GRAPH_LANGUAGE_ALIASES,
+    GraphLanguage,
+)
 from metabrowser.event_log_semantics import RowSemantics, format_full_command
 from metabrowser.external_tools import (
     TOOL_STATUS_TTL_S,
@@ -52,8 +58,20 @@ FDU_MINIMUM_LABEL: Final = ".".join(str(part) for part in FDU_MINIMUM)
 # failing under heavy machine load.
 FDU_VERSION_TIMEOUT_S: Final[float] = TOOL_VERSION_TIMEOUT_S
 FDU_CAPABILITY_TIMEOUT_S: Final[float] = 5.0
+FDU_CAPABILITIES_MAX_BYTES: Final[int] = 256 * 1024
 FDU_VERSION_MAX_BYTES: Final[int] = TOOL_VERSION_MAX_BYTES
 FDU_STATUS_TTL_S: Final[float] = TOOL_STATUS_TTL_S
+
+# Fallback graph dialects for fdu 0.8.1, which predates `fdu --capabilities`.
+DEFAULT_FDU_081_GRAPH_LANGUAGES: Final[tuple[GraphLanguage, ...]] = (
+    "python",
+    "javascript",
+    "jsx",
+    "typescript",
+    "tsx",
+    "rust",
+    "lean",
+)
 
 INSTALL_PAGE: Final = "https://github.com/jlevy/fdu"
 INSTALL_COMMAND: Final = "uv tool install --no-build fdu"
@@ -113,6 +131,11 @@ _FDU_LANGUAGE_LABELS: Final[Mapping[str, str]] = {
     "rust": "Rust",
     "lean": "Lean",
     "lean4": "Lean",
+    "c": "C",
+    "cpp": "C++",
+    "c++": "C++",
+    "cxx": "C++",
+    "cc": "C++",
 }
 
 _FDU_SORT_LABELS: Final[Mapping[str, str]] = {
@@ -187,9 +210,167 @@ def fdu_install_remedy() -> Remedy:
     return remedy
 
 
-def probe_fdu_capabilities(path: str) -> dict[str, object]:
-    """Lazily probe ``fdu`` graph capability flags (never run during server import)."""
-    supported = False
+def _normalize_graph_languages(raw: object) -> tuple[GraphLanguage, ...] | None:
+    """Normalize reported graph language names into canonical :type:`GraphLanguage` tuples."""
+    tokens: list[str] = []
+    if isinstance(raw, (list, tuple)):
+        for item in raw:
+            if isinstance(item, str):
+                tokens.append(item)
+            elif isinstance(item, Mapping):
+                name = item.get("id") or item.get("name") or item.get("language")
+                if isinstance(name, str) and item.get("supported", True) is not False:
+                    tokens.append(name)
+    elif isinstance(raw, Mapping):
+        for key, val in raw.items():
+            if not isinstance(key, str):
+                continue
+            if val is False:
+                continue
+            if isinstance(val, Mapping) and (
+                val.get("supported") is False or val.get("enabled") is False
+            ):
+                continue
+            tokens.append(key)
+    else:
+        return None
+
+    seen: list[GraphLanguage] = []
+    for token in tokens:
+        mapped = GRAPH_LANGUAGE_ALIASES.get(token.strip().lower())
+        if mapped is not None and mapped not in seen:
+            seen.append(mapped)
+    return tuple(seen)
+
+
+def _normalize_str_list(raw: object) -> list[str]:
+    if isinstance(raw, str):
+        val = raw.strip()
+        return [val] if val else []
+    if isinstance(raw, (list, tuple)):
+        out: list[str] = []
+        for item in raw:
+            if isinstance(item, str):
+                val = item.strip()
+                if val and val not in out:
+                    out.append(val)
+        return out
+    return []
+
+
+def _parse_bool_capability(raw: object) -> bool | None:
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, Mapping):
+        for key in ("supported", "enabled"):
+            val = raw.get(key)
+            if isinstance(val, bool):
+                return val
+        modes = raw.get("modes")
+        if isinstance(modes, list):
+            return any(isinstance(m, str) and m.lower() == "exclude" for m in modes)
+        return None
+    if isinstance(raw, list):
+        return any(isinstance(m, str) and m.lower() == "exclude" for m in raw)
+    return None
+
+
+def _parse_capabilities_payload(raw: Mapping[str, Any]) -> dict[str, object]:
+    """Parse flat or nested ``fdu --capabilities`` JSON into normalized capability fields."""
+    extract_obj = raw.get("extract") if isinstance(raw.get("extract"), Mapping) else None
+    extract_graph_raw = extract_obj.get("graph") if extract_obj is not None else None
+    graph_obj = (
+        extract_graph_raw
+        if isinstance(extract_graph_raw, Mapping)
+        else (raw.get("graph") if isinstance(raw.get("graph"), Mapping) else None)
+    )
+    schemas_obj = raw.get("schemas") if isinstance(raw.get("schemas"), Mapping) else None
+    cache_obj = raw.get("cache") if isinstance(raw.get("cache"), Mapping) else None
+
+    graph_supported = True
+    if isinstance(raw.get("graph_supported"), bool):
+        graph_supported = raw["graph_supported"]
+    elif isinstance(extract_graph_raw, bool):
+        graph_supported = extract_graph_raw
+    elif graph_obj is not None:
+        parsed_gs = _parse_bool_capability(graph_obj)
+        if parsed_gs is not None:
+            graph_supported = parsed_gs
+
+    raw_langs: object = None
+    for candidate in (
+        raw.get("graph_languages"),
+        graph_obj.get("languages") if graph_obj is not None else None,
+        extract_obj.get("languages") if extract_obj is not None else None,
+    ):
+        if candidate is not None:
+            raw_langs = candidate
+            break
+    parsed_langs = _normalize_graph_languages(raw_langs)
+    if parsed_langs is not None:
+        graph_languages = parsed_langs
+    elif graph_supported:
+        graph_languages = DEFAULT_FDU_081_GRAPH_LANGUAGES
+    else:
+        graph_languages = ()
+
+    graph_ignored: bool | None = None
+    for candidate in (
+        raw.get("graph_ignored_flag_supported"),
+        raw.get("graph_ignored"),
+        graph_obj.get("ignored_flag_supported") if graph_obj is not None else None,
+        graph_obj.get("ignored") if graph_obj is not None else None,
+    ):
+        parsed_ign = _parse_bool_capability(candidate)
+        if parsed_ign is not None:
+            graph_ignored = parsed_ign
+            break
+
+    report_schemas = _normalize_str_list(
+        raw.get("report_schemas")
+        or (schemas_obj.get("report") if schemas_obj is not None else None)
+    )
+    graph_schemas = _normalize_str_list(
+        raw.get("graph_schemas")
+        or (schemas_obj.get("graph") if schemas_obj is not None else None)
+        or (graph_obj.get("schemas") if graph_obj is not None else None)
+    )
+    content_units = _normalize_str_list(
+        raw.get("content_units")
+        or (cache_obj.get("content_units") if cache_obj is not None else None)
+        or raw.get("units")
+    )
+
+    graph_embeds_metrics: bool | None = None
+    for candidate in (
+        raw.get("graph_embeds_metrics"),
+        graph_obj.get("embeds_metrics") if graph_obj is not None else None,
+        graph_obj.get("embedded_metrics") if graph_obj is not None else None,
+    ):
+        if isinstance(candidate, bool):
+            graph_embeds_metrics = candidate
+            break
+
+    result: dict[str, object] = {
+        "graph_supported": graph_supported,
+        "graph_languages": list(graph_languages),
+        "capabilities_probed": True,
+    }
+    if graph_ignored is not None:
+        result["graph_ignored_flag_supported"] = graph_ignored
+    if graph_embeds_metrics is not None:
+        result["graph_embeds_metrics"] = graph_embeds_metrics
+    if report_schemas:
+        result["report_schemas"] = report_schemas
+    if graph_schemas:
+        result["graph_schemas"] = graph_schemas
+    if content_units:
+        result["content_units"] = content_units
+    return result
+
+
+def _probe_graph_ignored_flag(path: str) -> bool:
+    """Fallback empty-dir probe for ``fdu --extract=graph --ignored=exclude``."""
     with tempfile.TemporaryDirectory(prefix="metab-fdu-probe-") as probe_dir:
         try:
             completed = subprocess.run(
@@ -207,13 +388,64 @@ def probe_fdu_capabilities(path: str) -> dict[str, object]:
                 check=False,
                 env=tool_environment(),
             )
-            supported = completed.returncode == 0
+            return completed.returncode == 0
         except (OSError, subprocess.TimeoutExpired):
-            supported = False
+            return False
+
+
+def probe_fdu_capabilities(path: str) -> dict[str, object]:
+    """Lazily probe ``fdu`` capabilities (never run during server import).
+
+    Tries ``fdu --capabilities`` (JSON stdout) first; when unsupported or unreadable
+    (as in ``fdu 0.8.1``), falls back deterministically to the empty-dir
+    ``--extract=graph --ignored=exclude`` probe and :data:`DEFAULT_FDU_081_GRAPH_LANGUAGES`.
+    """
+    try:
+        completed = subprocess.run(
+            [path, "--capabilities"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=FDU_CAPABILITY_TIMEOUT_S,
+            check=False,
+            env=tool_environment(),
+        )
+        if (
+            completed.returncode == 0
+            and completed.stdout
+            and len(completed.stdout) <= FDU_CAPABILITIES_MAX_BYTES
+        ):
+            parsed = json.loads(completed.stdout)
+            if isinstance(parsed, Mapping):
+                caps = _parse_capabilities_payload(parsed)
+                if "graph_ignored_flag_supported" not in caps:
+                    caps["graph_ignored_flag_supported"] = _probe_graph_ignored_flag(path)
+                if "graph_embeds_metrics" not in caps:
+                    raw_units = caps.get("content_units")
+                    units = (
+                        {u.lower() for u in raw_units if isinstance(u, str)}
+                        if isinstance(raw_units, list)
+                        else set()
+                    )
+                    caps["graph_embeds_metrics"] = bool(
+                        caps.get("graph_ignored_flag_supported")
+                        and {"structure", "metrics"} <= units
+                    )
+                return caps
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError, ValueError):
+        pass
+
+    supported = _probe_graph_ignored_flag(path)
     return {
         "graph_supported": True,
         "graph_ignored_flag_supported": supported,
+        "graph_languages": list(DEFAULT_FDU_081_GRAPH_LANGUAGES),
+        "capabilities_probed": False,
     }
+
+
+async def probe_fdu_capabilities_async(path: str) -> dict[str, object]:
+    """Async wrapper around :func:`probe_fdu_capabilities`."""
+    return await asyncio.to_thread(probe_fdu_capabilities, path)
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +458,13 @@ class FduStatus:
     fdu_version: str | None = None
     graph_supported: bool = False
     graph_ignored_flag_supported: bool = False
+    graph_languages: tuple[GraphLanguage, ...] = DEFAULT_FDU_081_GRAPH_LANGUAGES
+    capabilities_probed: bool = False
+    graph_embeds_metrics: bool = False
+    report_schemas: tuple[str, ...] = ()
+    graph_schemas: tuple[str, ...] = ()
+    content_units: tuple[str, ...] = ()
+    capabilities: Mapping[str, object] = field(default_factory=dict)
     remedy: Remedy | None = None
     _tool_status: ToolStatus | None = None
 
@@ -259,6 +498,16 @@ class FduStatus:
             if self.state == "fdu_too_old"
             else "failed"
         )
+        caps: dict[str, object] = (
+            dict(self.capabilities)
+            if self.capabilities
+            else {
+                "graph_supported": self.graph_supported,
+                "graph_ignored_flag_supported": self.graph_ignored_flag_supported,
+                "graph_languages": list(self.graph_languages),
+                "capabilities_probed": self.capabilities_probed,
+            }
+        )
         return ToolStatus(
             id=spec.id,
             binary=spec.binary,
@@ -272,25 +521,66 @@ class FduStatus:
             missing_state=spec.missing_state,
             message=self.message,
             remedy=self.remedy,
-            capabilities={
-                "graph_supported": self.graph_supported,
-                "graph_ignored_flag_supported": self.graph_ignored_flag_supported,
-            },
+            capabilities=caps,
             plugins=("code-analysis",),
             unaffected=spec.unaffected,
         ).to_availability()
 
 
 def _from_tool_status(status: ToolStatus) -> FduStatus:
+    caps = dict(status.capabilities)
+    if status.state != "ok":
+        return FduStatus(
+            state=_TOOL_TO_FDU_STATE[status.state],
+            message=status.message,
+            fdu_path=status.path,
+            fdu_version=status.version,
+            graph_supported=False,
+            graph_ignored_flag_supported=False,
+            graph_languages=(),
+            capabilities_probed=False,
+            graph_embeds_metrics=False,
+            report_schemas=(),
+            graph_schemas=(),
+            content_units=(),
+            capabilities=caps,
+            remedy=status.remedy,
+            _tool_status=status,
+        )
+
+    graph_supported = bool(caps.get("graph_supported", True))
+    graph_ignored = bool(caps.get("graph_ignored_flag_supported", False))
+    parsed_langs = _normalize_graph_languages(caps.get("graph_languages"))
+    graph_languages = (
+        parsed_langs
+        if parsed_langs is not None
+        else (DEFAULT_FDU_081_GRAPH_LANGUAGES if graph_supported else ())
+    )
+    capabilities_probed = bool(caps.get("capabilities_probed", False))
+    report_schemas = tuple(_normalize_str_list(caps.get("report_schemas")))
+    graph_schemas = tuple(_normalize_str_list(caps.get("graph_schemas")))
+    content_units = tuple(_normalize_str_list(caps.get("content_units")))
+    raw_embeds = caps.get("graph_embeds_metrics")
+    if isinstance(raw_embeds, bool):
+        graph_embeds_metrics = raw_embeds
+    else:
+        lower_units = {u.lower() for u in content_units}
+        graph_embeds_metrics = graph_ignored and {"structure", "metrics"} <= lower_units
+
     return FduStatus(
         state=_TOOL_TO_FDU_STATE[status.state],
         message=status.message,
         fdu_path=status.path,
         fdu_version=status.version,
-        graph_supported=bool(status.capabilities.get("graph_supported", status.state == "ok")),
-        graph_ignored_flag_supported=bool(
-            status.capabilities.get("graph_ignored_flag_supported", False)
-        ),
+        graph_supported=graph_supported,
+        graph_ignored_flag_supported=graph_ignored,
+        graph_languages=graph_languages,
+        capabilities_probed=capabilities_probed,
+        graph_embeds_metrics=graph_embeds_metrics,
+        report_schemas=report_schemas,
+        graph_schemas=graph_schemas,
+        content_units=content_units,
+        capabilities=caps,
         remedy=status.remedy,
         _tool_status=status,
     )
@@ -602,6 +892,8 @@ def plugin_availability() -> PluginAvailability:
 
 __all__ = [
     "CODE_ANALYSIS_ENABLED",
+    "DEFAULT_FDU_081_GRAPH_LANGUAGES",
+    "FDU_CAPABILITIES_MAX_BYTES",
     "FDU_CAPABILITY_TIMEOUT_S",
     "FDU_MINIMUM",
     "FDU_MINIMUM_LABEL",
@@ -623,4 +915,5 @@ __all__ = [
     "parse_fdu_version",
     "plugin_availability",
     "probe_fdu_capabilities",
+    "probe_fdu_capabilities_async",
 ]

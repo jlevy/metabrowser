@@ -209,6 +209,12 @@ $ node tests/dom/code-analysis-view-session.js
       "viewId": "code"
     }
   },
+  "cpp_capability_gating": {
+    "fdu_081_cpp_filterable": false,
+    "fdu_081_cpp_requests_sent": 0,
+    "fdu_v2_cpp_filterable": true,
+    "fdu_v2_cpp_lang_param": "c,cpp"
+  },
   "error": "fdu report unavailableInstall compatible fdu. Run: brew install fduRetry",
   "lifecycle": {
     "report_first_non_blocking": true,

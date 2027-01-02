@@ -179,7 +179,14 @@
         ".h",
         ".cc",
         ".cpp",
-        ".hpp"
+        ".cppm",
+        ".cxx",
+        ".hh",
+        ".hpp",
+        ".hxx",
+        ".ipp",
+        ".ixx",
+        ".tpp"
       ],
       "group_id": "code",
       "hue": 6.9,
@@ -981,7 +988,7 @@
       "order": 100
     }
   ],
-  "fingerprint": "543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3513c6",
+  "fingerprint": "ffbd5b3273c5710e600316a7e0abd1a835654253e3d08040af03f407e04bee15",
   "groups": [
     {
       "icon": "alignLeft",
@@ -1177,7 +1184,14 @@
       "extensions": [
         ".cc",
         ".cpp",
-        ".hpp"
+        ".cppm",
+        ".cxx",
+        ".hh",
+        ".hpp",
+        ".hxx",
+        ".ipp",
+        ".ixx",
+        ".tpp"
       ],
       "family_id": "c-cpp",
       "filenames": [],
@@ -1911,7 +1925,7 @@
     }
   ],
   "max_extension_components": 2,
-  "revision": 6,
+  "revision": 7,
   "schema": "file-type-registry-v5",
   "schema_version": 5
 }

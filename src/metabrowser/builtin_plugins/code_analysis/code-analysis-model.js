@@ -41,7 +41,7 @@ const HOTSPOT_ROW_LIMIT = 12;
 const PERCENT_SCALE = 100;
 /** @typedef {MetabrowserPublicSdk["formatInteger"]} FormatInteger */
 
-/** Canonical family -> fdu graph dialect query list (preserves TSX under TypeScript, JSX under JavaScript). */
+/** Canonical family -> fdu graph dialect query list (preserves TSX under TypeScript, JSX under JavaScript, C & C++ under c-cpp). */
 const GRAPH_FAMILY_DIALECTS = Object.freeze(
   /** @type {Readonly<Record<string, string>>} */ ({
     python: "python",
@@ -49,8 +49,20 @@ const GRAPH_FAMILY_DIALECTS = Object.freeze(
     typescript: "typescript,tsx",
     rust: "rust",
     lean: "lean",
+    "c-cpp": "c,cpp",
   }),
 );
+
+/** Dialects supported by fdu 0.8.1 when capability metadata is absent. */
+const DEFAULT_SUPPORTED_GRAPH_LANGUAGES = Object.freeze([
+  "python",
+  "javascript",
+  "jsx",
+  "typescript",
+  "tsx",
+  "rust",
+  "lean",
+]);
 
 /** @returns {CodeAnalysisState} */
 export function createInitialState() {
@@ -143,15 +155,53 @@ export function historyParams(path, options = {}) {
 }
 
 /**
- * Return the `lang` query string for a canonical language family if supported by fdu.graph/1.
+ * Extract the active fdu binary's supported graph dialects from `/graph` or `/report`.
+ * Falls back to fdu 0.8.1's 7 dialects when neither payload advertises capabilities.
+ *
+ * @param {Record<string, unknown> | null | undefined} report
+ * @param {Record<string, unknown> | null | undefined} [graph]
+ * @returns {ReadonlyArray<string>}
+ */
+export function supportedGraphLanguages(report, graph = null) {
+  const fromGraph = Array.isArray(graph?.supported_languages) ? graph.supported_languages : null;
+  if (fromGraph) {
+    return fromGraph.filter((item) => typeof item === "string").map((s) => s.toLowerCase());
+  }
+  const fdu = record(report?.fdu);
+  const caps = record(fdu?.capabilities);
+  const fromReport = Array.isArray(fdu?.supported_graph_languages)
+    ? fdu.supported_graph_languages
+    : Array.isArray(caps?.graph_languages)
+      ? caps.graph_languages
+      : null;
+  if (fromReport) {
+    return fromReport.filter((item) => typeof item === "string").map((s) => s.toLowerCase());
+  }
+  return DEFAULT_SUPPORTED_GRAPH_LANGUAGES;
+}
+
+/**
+ * Return the `lang` query string for a canonical language family when supported by the
+ * active fdu binary's graph dialects.
+ *
  * @param {string | null | undefined} familyId
+ * @param {ReadonlyArray<string> | null | undefined} [supportedLanguages]
  * @returns {string | null}
  */
-export function graphDialectsForFamily(familyId) {
+export function graphDialectsForFamily(familyId, supportedLanguages) {
   if (!familyId) {
     return null;
   }
-  return GRAPH_FAMILY_DIALECTS[familyId.toLowerCase()] ?? null;
+  const raw = GRAPH_FAMILY_DIALECTS[familyId.toLowerCase()];
+  if (!raw) {
+    return null;
+  }
+  if (!supportedLanguages) {
+    return raw;
+  }
+  const supported = new Set(supportedLanguages.map((lang) => lang.trim().toLowerCase()));
+  const matching = raw.split(",").filter((dialect) => supported.has(dialect));
+  return matching.length > 0 ? matching.join(",") : null;
 }
 
 /** @param {unknown} value @returns {Record<string, unknown> | null} */
@@ -251,6 +301,8 @@ const FAMILY_ALIASES = Object.freeze(
     c: "c-cpp",
     cpp: "c-cpp",
     "c++": "c-cpp",
+    cxx: "c-cpp",
+    cc: "c-cpp",
     objc: "c-cpp",
     "objective-c": "c-cpp",
     "c#": "csharp",
@@ -527,13 +579,15 @@ export function buildHotspotsModel(graph, activeLanguageFamily, formatInteger) {
     })
     .slice(0, HOTSPOT_ROW_LIMIT);
 
+  const supported = supportedGraphLanguages(null, graph);
   /** @type {string | null} */
   let scopeNote = null;
   if (filesTruncated) {
     scopeNote = `Ranked from top ${formatInteger(shownFiles)} of ${formatInteger(totalFiles)} graph files by coupling and measured code lines.`;
-  } else if (activeLanguageFamily && !graphDialectsForFamily(activeLanguageFamily)) {
-    scopeNote =
-      "Structural import graph supports Python, JavaScript/JSX, TypeScript/TSX, Rust, and Lean 4.";
+  } else if (activeLanguageFamily && !graphDialectsForFamily(activeLanguageFamily, supported)) {
+    scopeNote = supported.some((lang) => lang === "c" || lang === "cpp")
+      ? "Structural import graph supports Python, JavaScript/JSX, TypeScript/TSX, Rust, Lean 4, and C/C++."
+      : "Structural import graph supports Python, JavaScript/JSX, TypeScript/TSX, Rust, and Lean 4.";
   }
 
   return {

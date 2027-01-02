@@ -28,8 +28,8 @@
           "others": null
         },
         "registry": {
-          "fingerprint": "543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3513c6",
-          "revision": 6,
+          "fingerprint": "ffbd5b3273c5710e600316a7e0abd1a835654253e3d08040af03f407e04bee15",
+          "revision": 7,
           "schema_version": 5
         },
         "remaining_types": {
@@ -465,8 +465,8 @@
           }
         },
         "registry": {
-          "fingerprint": "543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3513c6",
-          "revision": 6,
+          "fingerprint": "ffbd5b3273c5710e600316a7e0abd1a835654253e3d08040af03f407e04bee15",
+          "revision": 7,
           "schema_version": 5
         },
         "remaining_types": {
@@ -1473,6 +1473,48 @@
     },
     {
       "expected": {
+        "canonical_extension": ".cppm",
+        "confidence": "exact",
+        "content_family": "code",
+        "detection_source": "extension",
+        "family_id": "c-cpp",
+        "group_id": "code",
+        "kind_id": "cpp",
+        "logical_extension": ".cppm"
+      },
+      "logical_extension": ".cppm",
+      "name": "sample.cppm"
+    },
+    {
+      "expected": {
+        "canonical_extension": ".cxx",
+        "confidence": "exact",
+        "content_family": "code",
+        "detection_source": "extension",
+        "family_id": "c-cpp",
+        "group_id": "code",
+        "kind_id": "cpp",
+        "logical_extension": ".cxx"
+      },
+      "logical_extension": ".cxx",
+      "name": "sample.cxx"
+    },
+    {
+      "expected": {
+        "canonical_extension": ".hh",
+        "confidence": "exact",
+        "content_family": "code",
+        "detection_source": "extension",
+        "family_id": "c-cpp",
+        "group_id": "code",
+        "kind_id": "cpp",
+        "logical_extension": ".hh"
+      },
+      "logical_extension": ".hh",
+      "name": "sample.hh"
+    },
+    {
+      "expected": {
         "canonical_extension": ".hpp",
         "confidence": "exact",
         "content_family": "code",
@@ -1484,6 +1526,62 @@
       },
       "logical_extension": ".hpp",
       "name": "sample.hpp"
+    },
+    {
+      "expected": {
+        "canonical_extension": ".hxx",
+        "confidence": "exact",
+        "content_family": "code",
+        "detection_source": "extension",
+        "family_id": "c-cpp",
+        "group_id": "code",
+        "kind_id": "cpp",
+        "logical_extension": ".hxx"
+      },
+      "logical_extension": ".hxx",
+      "name": "sample.hxx"
+    },
+    {
+      "expected": {
+        "canonical_extension": ".ipp",
+        "confidence": "exact",
+        "content_family": "code",
+        "detection_source": "extension",
+        "family_id": "c-cpp",
+        "group_id": "code",
+        "kind_id": "cpp",
+        "logical_extension": ".ipp"
+      },
+      "logical_extension": ".ipp",
+      "name": "sample.ipp"
+    },
+    {
+      "expected": {
+        "canonical_extension": ".ixx",
+        "confidence": "exact",
+        "content_family": "code",
+        "detection_source": "extension",
+        "family_id": "c-cpp",
+        "group_id": "code",
+        "kind_id": "cpp",
+        "logical_extension": ".ixx"
+      },
+      "logical_extension": ".ixx",
+      "name": "sample.ixx"
+    },
+    {
+      "expected": {
+        "canonical_extension": ".tpp",
+        "confidence": "exact",
+        "content_family": "code",
+        "detection_source": "extension",
+        "family_id": "c-cpp",
+        "group_id": "code",
+        "kind_id": "cpp",
+        "logical_extension": ".tpp"
+      },
+      "logical_extension": ".tpp",
+      "name": "sample.tpp"
     },
     {
       "expected": {
@@ -3335,8 +3433,8 @@
     }
   ],
   "registry": {
-    "fingerprint": "543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3513c6",
-    "revision": 6,
+    "fingerprint": "ffbd5b3273c5710e600316a7e0abd1a835654253e3d08040af03f407e04bee15",
+    "revision": 7,
     "schema_version": 5
   },
   "schema": "file-type-conformance-v1"

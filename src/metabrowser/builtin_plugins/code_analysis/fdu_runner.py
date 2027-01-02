@@ -1,4 +1,4 @@
-"""Bounded ``fdu.report/14`` and ``fdu.graph/1`` runners and 64-bit JSON normalization.
+"""Bounded ``fdu.report/14–15`` and ``fdu.graph/1–2`` runners and 64-bit JSON normalization.
 
 All invocations run with fixed argv (no shell), ``stdin=DEVNULL``, ``NO_COLOR=1``, private
 cache directories (degrading cleanly to ``--cache=off`` when unavailable), process-group
@@ -55,6 +55,8 @@ type CodeAnalysisErrorCode = Literal[
     "fdu_failed",
     "unsupported_schema",
 ]
+
+SUPPORTED_REPORT_SCHEMAS: Final[tuple[str, ...]] = ("fdu.report/14", "fdu.report/15")
 
 IGNORED_MODES: Final[tuple[IgnoredMode, ...]] = ("exclude", "include", "only")
 SIZE_MODES: Final[tuple[SizeMode, ...]] = ("allocated", "apparent")
@@ -290,7 +292,7 @@ def _parse_fdu_report_json(
     if not isinstance(raw, dict):
         raise CodeAnalysisError("fdu report root must be a JSON object", code="unsupported_schema")
     schema = raw.get("schema")
-    if schema != "fdu.report/14":
+    if not isinstance(schema, str) or schema not in SUPPORTED_REPORT_SCHEMAS:
         raise CodeAnalysisError(
             f"unsupported fdu report schema: {schema!r}",
             code="unsupported_schema",
@@ -352,6 +354,7 @@ def _extract_compact_file_row(row: Mapping[str, Any], *, served_base_path: str) 
 def _normalize_report_payload(
     raw: Mapping[str, Any],
     *,
+    status: FduStatus,
     served_base_path: str,
     ignored: IgnoredMode,
     size: SizeMode,
@@ -395,6 +398,18 @@ def _normalize_report_payload(
         "provenance": normalized.get("provenance"),
         "ignore_rules": normalized.get("ignore_rules"),
         "analysis": normalized.get("analysis"),
+        "fdu": {
+            "version": status.fdu_version,
+            "capabilities_probed": status.capabilities_probed,
+            "supported_graph_languages": list(status.graph_languages),
+            "capabilities": {
+                "graph_supported": status.graph_supported,
+                "graph_ignored_flag_supported": status.graph_ignored_flag_supported,
+                "graph_languages": list(status.graph_languages),
+                "graph_embeds_metrics": status.graph_embeds_metrics,
+                "capabilities_probed": status.capabilities_probed,
+            },
+        },
         "views": views,
     }
     if files_slice is not None:
@@ -407,6 +422,7 @@ def _normalize_report_payload(
 def _build_report_request(
     target_dir: Path,
     *,
+    status: FduStatus,
     fdu_path: str,
     served_base_path: str,
     ignored: IgnoredMode,
@@ -432,6 +448,8 @@ def _build_report_request(
         words_per_page,
         include_files,
         viz_limit if include_files else 0,
+        status.fdu_version,
+        status.graph_languages,
     )
 
     async def _compute(_reporter: ProgressReporter) -> dict[str, object]:
@@ -531,6 +549,7 @@ def _build_report_request(
 
         return _normalize_report_payload(
             raw,
+            status=status,
             served_base_path=served_base_path,
             ignored=ignored,
             size=size,
@@ -561,10 +580,11 @@ async def stream_fdu_report(
     viz_limit: int = DEFAULT_VIZ_FILES_LIMIT,
     fresh: bool = False,
 ) -> AsyncIterator[dict[str, object]]:
-    """Stream progress frames and final normalized ``fdu.report/14`` metrics."""
-    _, fdu_path = await _require_ready_fdu(fresh=fresh)
+    """Stream progress frames and final normalized ``fdu.report/14–15`` metrics."""
+    status, fdu_path = await _require_ready_fdu(fresh=fresh)
     cache_key, compute = _build_report_request(
         target_dir,
+        status=status,
         fdu_path=fdu_path,
         served_base_path=served_base_path,
         ignored=ignored,
@@ -600,10 +620,11 @@ async def run_fdu_report(
     viz_limit: int = DEFAULT_VIZ_FILES_LIMIT,
     fresh: bool = False,
 ) -> dict[str, object]:
-    """Run ``fdu.report/14`` across all 11 views with caching and single-flight dedup."""
-    _, fdu_path = await _require_ready_fdu(fresh=fresh)
+    """Run ``fdu.report/14–15`` across all 11 views with caching and single-flight dedup."""
+    status, fdu_path = await _require_ready_fdu(fresh=fresh)
     cache_key, compute = _build_report_request(
         target_dir,
+        status=status,
         fdu_path=fdu_path,
         served_base_path=served_base_path,
         ignored=ignored,
@@ -654,7 +675,16 @@ def _extract_metrics_hints_and_dirs(
             lang = language_for_path(clean)
             if lang is None:
                 continue
-            if allowed_langs is not None and lang not in allowed_langs:
+            if (
+                allowed_langs is not None
+                and lang not in allowed_langs
+                # `.h` defaults to "c" by extension, but fdu may disambiguate it as C++
+                # from file contents. Always admit `.h` whenever C or C++ is requested.
+                and not (
+                    clean.lower().endswith(".h")
+                    and ("c" in allowed_langs or "cpp" in allowed_langs)
+                )
+            ):
                 continue
             graph_files.add(clean)
 
@@ -875,6 +905,65 @@ async def _stream_graph_invocation(
         raise CodeAnalysisError(msg, code="fdu_failed")
 
 
+def _can_use_single_pass_graph(status: FduStatus) -> bool:
+    """Return True when ``fdu`` can satisfy ``/graph`` in one native pass without ``--view=files``."""
+    if not status.graph_ignored_flag_supported:
+        return False
+    if status.graph_embeds_metrics:
+        return True
+    if status.capabilities.get("graph_embeds_metrics") is True:
+        return True
+    units = {u.lower() for u in status.content_units}
+    return {"structure", "metrics"} <= units
+
+
+async def _fetch_graph_population(
+    target_dir: Path,
+    *,
+    fdu_path: str,
+    cache_dir: Path | None,
+    ignored: IgnoredMode,
+    requested_languages: Sequence[GraphLanguage] | None,
+) -> tuple[dict[str, FileMetricsHint], set[str], set[str]]:
+    pop_args = [
+        str(target_dir),
+        "--view=files",
+        "--full",
+        "--analyze=code",
+        *_selection_flags(ignored),
+        *_cache_flags(cache_dir),
+        "--allow-partial",
+        "--format=json",
+        "--quiet",
+    ]
+    try:
+        pop_res = await run_plugin_cli(
+            "fdu",
+            pop_args,
+            plugin_name="code-analysis",
+            executable=fdu_path,
+            timeout_s=FDU_REPORT_TIMEOUT_S,
+            max_stdout_bytes=FDU_REPORT_MAX_BYTES,
+            span_name="fdu graph population",
+            log_args=pop_args[1:],
+            redact_paths=(target_dir, cache_dir, fdu_path),
+        )
+    except ToolExecutionError as exc:
+        raise _map_tool_error(exc, target_dir=target_dir, fdu_path=fdu_path) from exc
+
+    pop_raw = _parse_fdu_report_json(
+        pop_res.stdout,
+        pop_res.stderr,
+        pop_res.returncode,
+        target_dir=target_dir,
+        fdu_path=fdu_path,
+    )
+    return _extract_metrics_hints_and_dirs(
+        pop_raw,
+        requested_languages=requested_languages,
+    )
+
+
 def _build_graph_request(
     target_dir: Path,
     *,
@@ -887,6 +976,7 @@ def _build_graph_request(
     max_symbols_per_file: int,
 ) -> tuple[tuple[object, ...], Callable[[ProgressReporter], Awaitable[dict[str, object]]]]:
     lang_key = tuple(requested_languages) if requested_languages else ()
+    single_pass = _can_use_single_pass_graph(status)
     cache_key: tuple[object, ...] = (
         "graph",
         str(target_dir),
@@ -895,52 +985,63 @@ def _build_graph_request(
         lang_key,
         max_files,
         max_symbols_per_file,
+        status.fdu_version,
+        status.graph_ignored_flag_supported,
+        single_pass,
+        status.graph_languages,
     )
 
     async def _compute(reporter: ProgressReporter) -> dict[str, object]:
         cache_dir = await asyncio.to_thread(resolve_fdu_cache_dir)
+        acc = GraphAccumulator(max_symbols_per_file=max_symbols_per_file)
+
+        # Single-pass fdu.graph/2 optimization: skip the duplicate `--view=files` pre-pass
+        # when fdu advertises embedded file metrics and native `--ignored` support.
+        if single_pass:
+            await _stream_graph_invocation(
+                acc,
+                fdu_path=fdu_path,
+                target_dir=target_dir,
+                rel_roots=[""],
+                cache_dir=cache_dir,
+                ignored=ignored,
+                requested_languages=requested_languages,
+                scan_depth=None,
+                allowed_files=None,
+                reporter=reporter,
+            )
+            metrics_by_path: dict[str, FileMetricsHint] = {}
+            if acc.file_count > 0 and (
+                not acc.has_embedded_metrics or acc.fdu_schema == "fdu.graph/1"
+            ):
+                metrics_by_path, _, _ = await _fetch_graph_population(
+                    target_dir,
+                    fdu_path=fdu_path,
+                    cache_dir=cache_dir,
+                    ignored=ignored,
+                    requested_languages=requested_languages,
+                )
+            return acc.finalize(
+                served_base_path=served_base_path,
+                ignored_mode=ignored,
+                requested_languages=requested_languages,
+                metrics_by_path=metrics_by_path,
+                max_files=max_files,
+                max_symbols_per_file=max_symbols_per_file,
+                strategy="native" if acc.file_count > 0 else "empty",
+                supported_languages=status.graph_languages,
+            )
 
         # Fetch retained population membership and code-line metrics in one fast pass
         # (reusing fdu's content sidecars from `/report`).
-        pop_args = [
-            str(target_dir),
-            "--view=files",
-            "--full",
-            "--analyze=code",
-            *_selection_flags(ignored),
-            *_cache_flags(cache_dir),
-            "--allow-partial",
-            "--format=json",
-            "--quiet",
-        ]
-        try:
-            pop_res = await run_plugin_cli(
-                "fdu",
-                pop_args,
-                plugin_name="code-analysis",
-                executable=fdu_path,
-                timeout_s=FDU_REPORT_TIMEOUT_S,
-                max_stdout_bytes=FDU_REPORT_MAX_BYTES,
-                span_name="fdu graph population",
-                log_args=pop_args[1:],
-                redact_paths=(target_dir, cache_dir, fdu_path),
-            )
-        except ToolExecutionError as exc:
-            raise _map_tool_error(exc, target_dir=target_dir, fdu_path=fdu_path) from exc
-
-        pop_raw = _parse_fdu_report_json(
-            pop_res.stdout,
-            pop_res.stderr,
-            pop_res.returncode,
-            target_dir=target_dir,
+        metrics_by_path, allowed_files, retained_dirs = await _fetch_graph_population(
+            target_dir,
             fdu_path=fdu_path,
-        )
-        metrics_by_path, allowed_files, retained_dirs = _extract_metrics_hints_and_dirs(
-            pop_raw,
+            cache_dir=cache_dir,
+            ignored=ignored,
             requested_languages=requested_languages,
         )
 
-        acc = GraphAccumulator(max_symbols_per_file=max_symbols_per_file)
         if not allowed_files:
             return acc.finalize(
                 served_base_path=served_base_path,
@@ -950,6 +1051,7 @@ def _build_graph_request(
                 max_files=max_files,
                 max_symbols_per_file=max_symbols_per_file,
                 strategy="empty",
+                supported_languages=status.graph_languages,
             )
 
         reporter.set_total(len(allowed_files))
@@ -975,6 +1077,7 @@ def _build_graph_request(
                 max_files=max_files,
                 max_symbols_per_file=max_symbols_per_file,
                 strategy="native",
+                supported_languages=status.graph_languages,
             )
 
         # Fallback for fdu 0.8.1 when `--extract=graph` refuses `--ignored`.
@@ -1056,6 +1159,7 @@ def _build_graph_request(
             max_files=max_files,
             max_symbols_per_file=max_symbols_per_file,
             strategy="subtree_fallback",
+            supported_languages=status.graph_languages,
         )
 
     return cache_key, _compute
@@ -1150,6 +1254,7 @@ __all__ = [
     "REPORT_INITIAL_PROGRESS",
     "REPORT_VIEWS",
     "SIZE_MODES",
+    "SUPPORTED_REPORT_SCHEMAS",
     "TIME_MODES",
     "CodeAnalysisError",
     "CodeAnalysisErrorCode",

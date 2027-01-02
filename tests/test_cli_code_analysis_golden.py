@@ -230,3 +230,18 @@ def test_golden_code_analysis_graph(tmp_path: Path) -> None:
         ),
     ]
     check_golden("cli-code-analysis-graph.txt", "".join(blocks))
+
+
+def test_golden_code_analysis_graph_v2(tmp_path: Path) -> None:
+    """Pin single-pass ``fdu.graph/2`` metrics embedding and C/C++ header disambiguation."""
+    coderoot = _make_coderoot(tmp_path)
+
+    blocks = [
+        _run_block(
+            tmp_path,
+            "FAKE_FDU_STATUS=ok-v2 FAKE_FDU_FORBID_FILES_VIEW=1 metab api '/api/plugin/code-analysis/graph?fresh=1' -C coderoot --json",
+            ["api", "/api/plugin/code-analysis/graph?fresh=1", "-C", str(coderoot), "--json"],
+            env={"FAKE_FDU_STATUS": "ok-v2", "FAKE_FDU_FORBID_FILES_VIEW": "1"},
+        ),
+    ]
+    check_golden("cli-code-analysis-graph-v2.txt", "".join(blocks))

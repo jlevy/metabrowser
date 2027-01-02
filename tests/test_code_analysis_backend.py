@@ -2025,3 +2025,644 @@ def test_fdu_runner_routes_through_run_plugin_cli_with_redaction_and_error_mappi
             asyncio.run(run_fdu_report(tmp_path, served_base_path="", fresh=True))
         assert exc_info.value.code == expected_code
         assert str(tmp_path) not in str(exc_info.value)
+
+
+# ---------------------------------------------------------------------------
+# Layer 11: fdu --capabilities probing, report/15, graph/2 single-pass, & C/C++
+# ---------------------------------------------------------------------------
+
+
+def _write_fake_fdu_script(path: Path, body: str) -> Path:
+    path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def test_probe_fdu_capabilities_json_flat_nested_and_081_fallback(tmp_path: Path) -> None:
+    from metabrowser.builtin_plugins.code_analysis.fdu_status import (
+        DEFAULT_FDU_081_GRAPH_LANGUAGES,
+        probe_fdu_capabilities,
+        probe_fdu_capabilities_async,
+    )
+
+    # 1. Flat JSON capabilities with dialect aliases.
+    flat_fdu = _write_fake_fdu_script(
+        tmp_path / "fdu-flat",
+        """
+if [ "$1" = "--capabilities" ]; then
+  printf '{"graph_languages":["py","c","c++","cxx","rs","lean4","unknown_lang"],"graph_ignored":true,"report_schemas":["fdu.report/14","fdu.report/15"],"graph_schemas":["fdu.graph/1","fdu.graph/2"],"content_units":["lines","metrics","structure"]}\\n'
+  exit 0
+fi
+exit 2
+""",
+    )
+    flat_caps = probe_fdu_capabilities(str(flat_fdu))
+    assert flat_caps["capabilities_probed"] is True
+    assert flat_caps["graph_supported"] is True
+    assert flat_caps["graph_ignored_flag_supported"] is True
+    assert flat_caps["graph_embeds_metrics"] is True
+    assert flat_caps["graph_languages"] == ["python", "c", "cpp", "rust", "lean"]
+    assert flat_caps["report_schemas"] == ["fdu.report/14", "fdu.report/15"]
+    assert flat_caps["graph_schemas"] == ["fdu.graph/1", "fdu.graph/2"]
+    assert flat_caps["content_units"] == ["lines", "metrics", "structure"]
+
+    # Async wrapper returns identical capabilities.
+    assert asyncio.run(probe_fdu_capabilities_async(str(flat_fdu))) == flat_caps
+
+    # 2. Nested JSON capabilities (`extract.graph.*`, `schemas.*`, `cache.content_units`).
+    nested_fdu = _write_fake_fdu_script(
+        tmp_path / "fdu-nested",
+        """
+if [ "$1" = "--capabilities" ]; then
+  printf '{"schemas":{"report":["fdu.report/15"],"graph":["fdu.graph/2"]},"cache":{"content_units":["code","structure"]},"extract":{"graph":{"supported":true,"ignored":{"supported":true},"embeds_metrics":true,"languages":["python","c","cpp"]}}}\\n'
+  exit 0
+fi
+exit 2
+""",
+    )
+    nested_caps = probe_fdu_capabilities(str(nested_fdu))
+    assert nested_caps["capabilities_probed"] is True
+    assert nested_caps["graph_ignored_flag_supported"] is True
+    assert nested_caps["graph_embeds_metrics"] is True
+    assert nested_caps["graph_languages"] == ["python", "c", "cpp"]
+    assert nested_caps["report_schemas"] == ["fdu.report/15"]
+    assert nested_caps["graph_schemas"] == ["fdu.graph/2"]
+
+    # 3. Non-zero `--capabilities` (fdu 0.8.1) falls back cleanly to empty-dir probe + 7 dialects.
+    legacy_fdu = _write_fake_fdu_script(
+        tmp_path / "fdu-081",
+        """
+if [ "$1" = "--capabilities" ]; then
+  echo "unexpected argument '--capabilities'" >&2
+  exit 2
+fi
+exit 2
+""",
+    )
+    legacy_caps = probe_fdu_capabilities(str(legacy_fdu))
+    assert legacy_caps == {
+        "graph_supported": True,
+        "graph_ignored_flag_supported": False,
+        "graph_languages": list(DEFAULT_FDU_081_GRAPH_LANGUAGES),
+        "capabilities_probed": False,
+    }
+
+    # 4. Non-JSON stdout on `--capabilities` also falls back cleanly.
+    garbled_fdu = _write_fake_fdu_script(
+        tmp_path / "fdu-garbled",
+        """
+if [ "$1" = "--capabilities" ]; then
+  printf 'not json\\n'
+  exit 0
+fi
+exit 0
+""",
+    )
+    garbled_caps = probe_fdu_capabilities(str(garbled_fdu))
+    assert garbled_caps["capabilities_probed"] is False
+    assert garbled_caps["graph_ignored_flag_supported"] is True
+    assert garbled_caps["graph_languages"] == list(DEFAULT_FDU_081_GRAPH_LANGUAGES)
+
+    # 5. Event Log language labels handle C and C++.
+    cpp_sem = describe_fdu_command("fdu", ["--extract=graph", "--graph-lang=c,cpp"])
+    assert cpp_sem.summary == "Extract C & C++ code graph"
+
+
+def test_fdu_report_15_accepted_normalized_and_exposes_fdu_capabilities(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("def main(): pass\n")
+
+    # On fdu 0.8.1, report advertises only the 7 v0.8.1 graph dialects.
+    _prepend_fixture_fdu(monkeypatch, "ok")
+    client = _build_client(tmp_path)
+    rep_081 = client.get("/api/plugin/code-analysis/report").json()
+    _assert_js_safe_ints(rep_081)
+    assert rep_081["fdu_schema"] == "fdu.report/14"
+    assert rep_081["fdu"]["capabilities_probed"] is False
+    assert "c" not in rep_081["fdu"]["supported_graph_languages"]
+    assert "cpp" not in rep_081["fdu"]["supported_graph_languages"]
+    assert (
+        rep_081["fdu"]["capabilities"]["graph_languages"]
+        == rep_081["fdu"]["supported_graph_languages"]
+    )
+
+    # On fdu v2, fdu.report/15 is accepted and C/C++ graph dialects are advertised on /report.
+    _prepend_fixture_fdu(monkeypatch, "ok-v2")
+    rep_v2 = client.get("/api/plugin/code-analysis/report?fresh=1").json()
+    _assert_js_safe_ints(rep_v2)
+    assert rep_v2["fdu_schema"] == "fdu.report/15"
+    assert rep_v2["fdu"]["version"] == "0.10.0"
+    assert rep_v2["fdu"]["capabilities_probed"] is True
+    assert "c" in rep_v2["fdu"]["supported_graph_languages"]
+    assert "cpp" in rep_v2["fdu"]["supported_graph_languages"]
+    assert rep_v2["fdu"]["capabilities"]["graph_embeds_metrics"] is True
+
+
+def test_fdu_graph_v2_single_pass_embedded_metrics_skips_files_prepass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.builtin_plugins.code_analysis import fdu_runner as runner_mod
+    from metabrowser.plugin_api import BoundedToolResult
+
+    (tmp_path / "include").mkdir()
+    (tmp_path / "src").mkdir()
+    (tmp_path / "include" / "widget.h").write_text("class Widget {};\n")
+    (tmp_path / "src" / "widget.cpp").write_text('#include "widget.h"\n')
+    (tmp_path / "src" / "main.c").write_text("#include <stdio.h>\nint main(void) { return 0; }\n")
+
+    _prepend_fixture_fdu(monkeypatch, "ok-v2")
+    monkeypatch.setenv("FAKE_FDU_FORBID_FILES_VIEW", "1")
+    client = _build_client(tmp_path)
+
+    resp = client.get("/api/plugin/code-analysis/graph?fresh=1")
+    assert resp.status_code == 200
+    graph = resp.json()
+    _assert_js_safe_ints(graph)
+    assert graph["fdu_schema"] == "fdu.graph/2"
+    assert graph["strategy"] == "native"
+    assert "c" in graph["supported_languages"]
+    assert "cpp" in graph["supported_languages"]
+
+    by_path = {f["path"]: f for f in graph["files"]}
+    # Content-disambiguated `.h` emitted as "cpp" stays "cpp" with embedded metrics!
+    assert by_path["include/widget.h"]["language"] == "cpp"
+    assert by_path["include/widget.h"]["family"] == "c-cpp"
+    assert by_path["include/widget.h"]["distribution_key"] == "family:c-cpp"
+    assert by_path["include/widget.h"]["code_lines"] == 32
+    assert by_path["include/widget.h"]["comment_lines"] == 5
+    assert by_path["include/widget.h"]["blank_lines"] == 4
+    assert by_path["include/widget.h"]["physical_lines"] == 41
+    assert by_path["include/widget.h"]["time_s"] == 1798600000.0
+    assert by_path["src/widget.cpp"]["code_lines"] == 60
+    assert by_path["src/main.c"]["language"] == "c"
+    assert by_path["src/main.c"]["family"] == "c-cpp"
+    assert by_path["src/main.c"]["code_lines"] == 18
+
+    edges = {(e["source"], e["target"]) for e in graph["edges"]}
+    assert ("src/widget.cpp", "include/widget.h") in edges
+    ext_pkgs = {(d["language"], d["package"]) for d in graph["external_deps"]}
+    assert ("cpp", "vector") in ext_pkgs
+    assert ("c", "stdio.h") in ext_pkgs
+
+    # If a v2 binary emits fdu.graph/2 WITHOUT embedded metrics, single-pass falls back to --view=files.
+    fallback_calls: list[list[str]] = []
+
+    async def _fake_stream_no_metrics(
+        _tool_id: str,
+        _args: Any,
+        *,
+        on_line: Any,
+        **_kwargs: Any,
+    ) -> tuple[int, bytes]:
+        on_line(
+            json.dumps(
+                {"record": "header", "schema": "fdu.graph/2", "inventory": {"roots": []}}
+            ).encode("utf-8")
+        )
+        on_line(
+            json.dumps(
+                {
+                    "record": "node",
+                    "node": {
+                        "key": "f:0",
+                        "kind": "file",
+                        "root": "r0",
+                        "path": "src/main.c",
+                        "language": "c",
+                        "attrs": {"size": 420, "allocated": 4096, "mtime_ns": 1798600000000000000},
+                    },
+                }
+            ).encode("utf-8")
+        )
+        on_line(
+            json.dumps({"record": "summary", "summary": {"complete": True, "coverage": {}}}).encode(
+                "utf-8"
+            )
+        )
+        return 0, b""
+
+    async def _fake_run_files_fallback(
+        _tool_id: str,
+        args: Any,
+        **_kwargs: Any,
+    ) -> BoundedToolResult:
+        fallback_calls.append(list(args))
+        payload = json.dumps(
+            {
+                "schema": "fdu.report/15",
+                "generator": "fdu 0.10.0",
+                "reports": [
+                    {
+                        "view": "files",
+                        "files": [
+                            {
+                                "path": "src/main.c",
+                                "kind": "file",
+                                "bytes": 420,
+                                "allocated": 4096,
+                                "metrics": {"all": {"code_lines": 18, "physical_lines": 23}},
+                            }
+                        ],
+                    }
+                ],
+            }
+        ).encode("utf-8")
+        return BoundedToolResult(returncode=0, stdout=payload, stderr=b"")
+
+    monkeypatch.setattr(runner_mod, "stream_plugin_cli_lines", _fake_stream_no_metrics)
+    monkeypatch.setattr(runner_mod, "run_plugin_cli", _fake_run_files_fallback)
+    fallback_graph = asyncio.run(
+        run_fdu_graph(tmp_path, served_base_path="", ignored="exclude", fresh=True)
+    )
+    assert len(fallback_calls) == 1
+    assert "--view=files" in fallback_calls[0]
+    fb_files: Any = fallback_graph["files"]
+    assert fb_files[0]["code_lines"] == 18
+
+
+def test_c_cpp_header_disambiguation_extensions_and_lang_cpp_admission() -> None:
+    from metabrowser.builtin_plugins.code_analysis.fdu_runner import (
+        _extract_metrics_hints_and_dirs,
+    )
+    from metabrowser.builtin_plugins.code_analysis.graph_model import language_for_path
+
+    # All 14 C/C++ extensions map accurately.
+    assert language_for_path("a.c") == "c"
+    assert language_for_path("a.h") == "c"
+    for ext in (
+        ".cc",
+        ".cpp",
+        ".cxx",
+        ".c++",
+        ".hh",
+        ".hpp",
+        ".hxx",
+        ".h++",
+        ".ipp",
+        ".tpp",
+        ".ixx",
+        ".cppm",
+    ):
+        assert language_for_path(f"dir/file{ext}") == "cpp"
+    assert parse_graph_languages("c, c++, cxx, cc, cpp") == ("c", "cpp")
+
+    # `_extract_metrics_hints_and_dirs` admits `.h` whenever "cpp" (or "c") is requested.
+    raw_files_report = {
+        "reports": [
+            {
+                "view": "files",
+                "files": [
+                    {
+                        "path": "include/cpp_widget.h",
+                        "kind": "file",
+                        "bytes": 100,
+                        "allocated": 4096,
+                    },
+                    {"path": "include/pure_c.h", "kind": "file", "bytes": 100, "allocated": 4096},
+                    {"path": "src/widget.cpp", "kind": "file", "bytes": 200, "allocated": 4096},
+                    {"path": "src/script.py", "kind": "file", "bytes": 50, "allocated": 4096},
+                ],
+            }
+        ]
+    }
+    hints, allowed_cpp, _ = _extract_metrics_hints_and_dirs(
+        raw_files_report, requested_languages=("cpp",)
+    )
+    assert allowed_cpp == {"include/cpp_widget.h", "include/pure_c.h", "src/widget.cpp"}
+    assert "include/cpp_widget.h" in hints
+    _, allowed_py, _ = _extract_metrics_hints_and_dirs(
+        raw_files_report, requested_languages=("python",)
+    )
+    assert allowed_py == {"src/script.py"}
+
+    # Content-disambiguated `.h` overrides work via file node, entity node, and edge node.
+    records: list[dict[str, Any]] = [
+        {"record": "header", "schema": "fdu.graph/2", "inventory": {"roots": []}},
+        {
+            "record": "node",
+            "node": {
+                "key": "f:cpp_h",
+                "kind": "file",
+                "root": "r0",
+                "path": "include/cpp_widget.h",
+                "language": "cpp",
+                "attrs": {"size": 100, "allocated": 4096},
+            },
+        },
+        {
+            "record": "node",
+            "node": {
+                "key": "f:ent_h",
+                "kind": "file",
+                "root": "r0",
+                "path": "include/entity_cpp.h",
+                "attrs": {"size": 100, "allocated": 4096},
+            },
+        },
+        {
+            "record": "node",
+            "node": {
+                "key": "e:ent_h:0",
+                "kind": "class",
+                "name": "EntityCpp",
+                "file": "f:ent_h",
+                "language": "c++",
+                "line_span": [1, 10],
+                "modifiers": [],
+            },
+        },
+        {
+            "record": "node",
+            "node": {
+                "key": "f:edge_h",
+                "kind": "file",
+                "root": "r0",
+                "path": "include/edge_cpp.h",
+                "attrs": {"size": 100, "allocated": 4096},
+            },
+        },
+        {
+            "record": "edge",
+            "edge": {
+                "kind": "imports",
+                "source": "f:edge_h",
+                "target": "<vector>",
+                "language": "cpp",
+            },
+        },
+        {
+            "record": "node",
+            "node": {
+                "key": "f:c_h",
+                "kind": "file",
+                "root": "r0",
+                "path": "include/pure_c.h",
+                "language": "c",
+                "attrs": {"size": 80, "allocated": 4096},
+            },
+        },
+        {"record": "summary", "summary": {"complete": True, "coverage": {}}},
+    ]
+    acc = GraphAccumulator()
+    consumer = acc.make_stream_consumer(root_prefixes={"r0": ""})
+    for line in _jsonl_bytes(records):
+        consumer.on_line(line)
+
+    # Under requested_languages=("cpp",), all 3 C++-disambiguated `.h` files stay and pure_c.h is filtered out.
+    res_cpp = acc.finalize(
+        served_base_path="",
+        ignored_mode="exclude",
+        requested_languages=("cpp",),
+    )
+    cpp_files: Any = res_cpp["files"]
+    by_path = {f["path"]: f for f in cpp_files}
+    assert set(by_path) == {"include/cpp_widget.h", "include/entity_cpp.h", "include/edge_cpp.h"}
+    for info in by_path.values():
+        assert info["language"] == "cpp"
+        assert info["family"] == "c-cpp"
+        assert info["distribution_key"] == "family:c-cpp"
+
+
+def test_c_cpp_includes_cpp20_imports_cycles_and_external_deps() -> None:
+    records: list[dict[str, Any]] = [
+        {"record": "header", "schema": "fdu.graph/2", "inventory": {"roots": []}},
+        # Files across quoted, relative, angled include/, unique suffix, C++20 modules, and cycle.
+        *(
+            {
+                "record": "node",
+                "node": {
+                    "key": key,
+                    "kind": "file",
+                    "root": "r0",
+                    "path": path,
+                    "language": lang,
+                    "attrs": {
+                        "size": 100,
+                        "allocated": 4096,
+                        "code_lines": 20,
+                        "physical_lines": 25,
+                    },
+                },
+            }
+            for key, path, lang in (
+                ("f:app", "src/app/main.cpp", "cpp"),
+                ("f:util", "src/app/util.h", "c"),
+                ("f:base", "src/core/base.hpp", "cpp"),
+                ("f:api", "include/mylib/api.hpp", "cpp"),
+                ("f:nested_hdr", "libs/sub/include/sub/extra.hpp", "cpp"),
+                ("f:nested_src", "libs/sub/src/impl.cpp", "cpp"),
+                ("f:suffix_hdr", "third/vendor_api/net/sock.hpp", "cpp"),
+                ("f:mod_core", "src/mymod/core.ixx", "cpp"),
+                ("f:mod_part", "src/mymod/core-part.cppm", "cpp"),
+                ("f:cyc_a", "src/cyc/a.hpp", "cpp"),
+                ("f:cyc_b", "src/cyc/b.hpp", "cpp"),
+            )
+        ),
+        # Edges
+        *(
+            {
+                "record": "edge",
+                "edge": {"kind": "imports", "source": src, "target": tgt, "language": lang},
+            }
+            for src, tgt, lang in (
+                ("f:app", '"util.h"', "cpp"),
+                ("f:app", '"../core/base.hpp"', "cpp"),
+                ("f:app", '"../../../../etc/passwd"', "cpp"),
+                ("f:app", '"./missing_local.h"', "cpp"),
+                ("f:app", "<mylib/api.hpp>", "cpp"),
+                ("f:app", "<net/sock.hpp>", "cpp"),
+                ("f:app", "<vector>", "cpp"),
+                ("f:app", "<boost/asio.hpp>", "cpp"),
+                ("f:app", "<openssl/ssl.h>", "cpp"),
+                ("f:app", "mymod.core", "cpp"),
+                ("f:app", "std", "cpp"),
+                ("f:nested_src", "<sub/extra.hpp>", "cpp"),
+                ("f:nested_src", "<sys/types.h>", "c"),
+                ("f:mod_core", ":part", "cpp"),
+                ("f:cyc_a", '"b.hpp"', "cpp"),
+                ("f:cyc_b", '"a.hpp"', "cpp"),
+            )
+        ),
+        {"record": "summary", "summary": {"complete": True, "coverage": {}}},
+    ]
+
+    acc = GraphAccumulator()
+    consumer = acc.make_stream_consumer(root_prefixes={"r0": ""})
+    for line in _jsonl_bytes(records):
+        consumer.on_line(line)
+
+    res = acc.finalize(served_base_path="", ignored_mode="exclude", requested_languages=None)
+    assert res["fdu_schema"] == "fdu.graph/2"
+    edges = {(e["source"], e["target"]) for e in res["edges"]}  # type: ignore[index]
+    assert ("src/app/main.cpp", "src/app/util.h") in edges
+    assert ("src/app/main.cpp", "src/core/base.hpp") in edges
+    assert ("src/app/main.cpp", "include/mylib/api.hpp") in edges
+    assert ("src/app/main.cpp", "third/vendor_api/net/sock.hpp") in edges
+    assert ("src/app/main.cpp", "src/mymod/core.ixx") in edges
+    assert ("libs/sub/src/impl.cpp", "libs/sub/include/sub/extra.hpp") in edges
+    assert ("src/mymod/core.ixx", "src/mymod/core-part.cppm") in edges
+    assert ("src/cyc/a.hpp", "src/cyc/b.hpp") in edges
+    assert ("src/cyc/b.hpp", "src/cyc/a.hpp") in edges
+
+    totals: Any = res["totals"]
+    assert totals["cycles"] == 1
+    cycles: Any = res["cycles"]
+    assert cycles[0]["files"] == ["src/cyc/a.hpp", "src/cyc/b.hpp"]
+
+    ext = {(d["language"], d["package"]) for d in res["external_deps"]}  # type: ignore[index]
+    assert ("cpp", "vector") in ext
+    assert ("cpp", "boost") in ext
+    assert ("cpp", "openssl") in ext
+    assert ("cpp", "std") in ext
+    assert ("c", "sys") in ext
+    # Relative unresolved includes must not pollute external packages.
+    assert not any("missing_local" in pkg or "passwd" in pkg for _, pkg in ext)
+
+
+def test_c_cpp_namespace_union_macro_independent_type_resolution_and_test_roles() -> None:
+    from metabrowser.builtin_plugins.code_analysis.graph_model import classify_file_role
+
+    records: list[dict[str, Any]] = [
+        {"record": "header", "schema": "fdu.graph/2", "inventory": {"roots": []}},
+        {
+            "record": "node",
+            "node": {
+                "key": "f:base",
+                "kind": "file",
+                "root": "r0",
+                "path": "include/big_macros.hpp",
+                "language": "cpp",
+                "attrs": {
+                    "size": 4000,
+                    "allocated": 4096,
+                    "code_lines": 120,
+                    "physical_lines": 140,
+                },
+            },
+        },
+        # 95 macros preceding `class Base`, `union Variant`, and `namespace detail` (past 80-symbol cap!).
+        *(
+            {
+                "record": "node",
+                "node": {
+                    "key": f"e:m:{i}",
+                    "kind": "macro",
+                    "name": f"MACRO_{i}",
+                    "file": "f:base",
+                    "language": "cpp",
+                    "line_span": [i + 1, i + 1],
+                    "modifiers": [],
+                },
+            }
+            for i in range(95)
+        ),
+        {
+            "record": "node",
+            "node": {
+                "key": "e:cls",
+                "kind": "class",
+                "name": "Base",
+                "file": "f:base",
+                "language": "cpp",
+                "line_span": [100, 115],
+                "modifiers": [],
+            },
+        },
+        {
+            "record": "node",
+            "node": {
+                "key": "e:uni",
+                "kind": "union",
+                "name": "Variant",
+                "file": "f:base",
+                "language": "cpp",
+                "line_span": [116, 125],
+                "modifiers": [],
+            },
+        },
+        {
+            "record": "node",
+            "node": {
+                "key": "e:ns",
+                "kind": "namespace",
+                "name": "detail",
+                "file": "f:base",
+                "language": "cpp",
+                "line_span": [126, 138],
+                "modifiers": [],
+            },
+        },
+        {
+            "record": "node",
+            "node": {
+                "key": "f:derived",
+                "kind": "file",
+                "root": "r0",
+                "path": "src/derived.cpp",
+                "language": "cpp",
+                "attrs": {"size": 600, "allocated": 4096, "code_lines": 25, "physical_lines": 30},
+            },
+        },
+        {
+            "record": "edge",
+            "edge": {
+                "kind": "inherits",
+                "source": "f:derived",
+                "target": "detail::Base",
+                "language": "cpp",
+            },
+        },
+        {
+            "record": "edge",
+            "edge": {
+                "kind": "inherits",
+                "source": "f:derived",
+                "target": "Variant",
+                "language": "cpp",
+            },
+        },
+        {"record": "summary", "summary": {"complete": True, "coverage": {}}},
+    ]
+
+    acc = GraphAccumulator()
+    consumer = acc.make_stream_consumer(root_prefixes={"r0": ""})
+    for line in _jsonl_bytes(records):
+        consumer.on_line(line)
+
+    res = acc.finalize(served_base_path="", ignored_mode="exclude", requested_languages=None)
+    files_by_path = {f["path"]: f for f in res["files"]}  # type: ignore[index]
+    base_file = files_by_path["include/big_macros.hpp"]
+    # Display symbol cap remains 80, while symbol_count tracks all 98 entities.
+    assert len(base_file["symbols"]) == 80
+    assert base_file["symbol_count"] == 98
+    # Namespace & union near the end of the file encode as barcode code 1.
+    assert 1 in base_file["barcode"][-6:]
+
+    # Both inherits edges resolve despite Base (#96) and Variant (#97) sitting past the 80-symbol cap!
+    edges = {(e["source"], e["target"]): e for e in res["edges"]}  # type: ignore[index]
+    assert ("src/derived.cpp", "include/big_macros.hpp") in edges
+    assert edges[("src/derived.cpp", "include/big_macros.hpp")]["weight"] == 2
+    assert edges[("src/derived.cpp", "include/big_macros.hpp")]["kinds"] == ["inherits"]
+
+    # C/C++ test file role classification.
+    for path in (
+        "src/foo_test.c",
+        "src/foo_test.cc",
+        "src/foo_test.cpp",
+        "src/foo_test.cxx",
+        "src/foo_test.h",
+        "src/foo_test.hpp",
+        "src/foo_test.hxx",
+        "src/foo_test.hh",
+        "src/bar_unittest.c",
+        "src/bar_unittest.cc",
+        "src/bar_unittest.cpp",
+        "src/bar_unittest.cxx",
+        "src/test_engine.cpp",
+        "src/test_engine.c",
+    ):
+        assert classify_file_role(path) == "test", path
+    assert classify_file_role("src/engine.cpp") == "authored-source"
+    assert classify_file_role("include/engine.hpp") == "authored-source"

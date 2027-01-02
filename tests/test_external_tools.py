@@ -711,6 +711,16 @@ def test_api_tools_returns_core_git_first_plus_enabled_and_disabled_plugin_tools
                 assert fdu_entry["capabilities"] == {
                     "graph_supported": True,
                     "graph_ignored_flag_supported": False,
+                    "graph_languages": [
+                        "python",
+                        "javascript",
+                        "jsx",
+                        "typescript",
+                        "tsx",
+                        "rust",
+                        "lean",
+                    ],
+                    "capabilities_probed": False,
                 }
 
                 # Invalid fresh parameter returns 400.
