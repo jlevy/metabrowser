@@ -5,7 +5,7 @@ title: "PR #1441 (merge): SoftSchema prefix pre-filter, schemas-first, warm cach
 kind: task
 status: in_progress
 priority: 1
-version: 19
+version: 23
 spec_path: docs/project/specs/active/plan-2027-01-01-scalable-softschema-and-structured-browsing.md
 delegate: antigravity-969a4d86@spud10.local
 labels: []
@@ -29,9 +29,13 @@ child_order_hints:
   - is-01mba7q80hxbw53c6b8xst7txr
   - is-01mba7q9z0p0wjp2btaxqs1ctp
   - is-01mba7qbqtghmzmj8y8sje829a
+  - is-01mbabejtkar9haxxkc86wdadt
+  - is-01mbabems8mjxpysgzacg4xh1j
+  - is-01mbabetan5mskkw5aq74mpmx7
+  - is-01mbabew1wzj3tps5ghm8jsa8y
 hold: null
 hold_until: null
 created_at: 2027-01-02T01:43:35.155Z
-updated_at: 2027-01-02T03:40:05.239Z
+updated_at: 2027-01-02T04:45:21.338Z
 started_at: 2027-01-02T01:43:58.956Z
 ---

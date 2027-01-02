@@ -3,9 +3,9 @@ type: is
 id: is-01mba1dym7gpyne3af8wkyn44c
 title: "PR #1442 (merge): guarded C-first YAML acceleration and CI parity lane"
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 15
+version: 16
 spec_path: docs/project/specs/active/plan-2027-01-01-scalable-softschema-and-structured-browsing.md
 delegate: antigravity-969a4d86@spud10.local
 labels: []
@@ -27,7 +27,12 @@ child_order_hints:
   - is-01mba8b2yhqvtjvfcfbd43ww38
 hold: null
 hold_until: null
+review: null
 created_at: 2027-01-02T01:50:05.445Z
-updated_at: 2027-01-02T03:50:51.592Z
+updated_at: 2027-01-02T04:51:40.039Z
 started_at: 2027-01-02T01:50:31.547Z
+closed_at: 2027-01-02T04:51:40.039Z
+close_reason: "Merged PR #1442 as 2f953feddfa222d67b9fa963dbb48ce353811f09 (triple-reviewed A/B/C, 26/26 PR CI green)"
+resolution: null
+duplicate_of: null
 ---
