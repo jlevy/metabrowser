@@ -1651,14 +1651,15 @@ def render(output: Path, media: Path | None, *, include_mirrors: bool = True) ->
 
     # Schedule largest documents first so worker tails overlap, then merge in route order.
     # Never fork() (unsafe under multi-threaded pytest-timeout); pass doc_ctx once per worker.
+    # forkserver does not re-import __main__, so it works under pytest-xdist (<string> __main__).
+    start_methods = multiprocessing.get_all_start_methods()
+    has_forkserver = "forkserver" in start_methods
     main_file = getattr(sys.modules.get("__main__"), "__file__", None)
     can_spawn = isinstance(main_file, str) and Path(main_file).is_file()
+    mp_method = "forkserver" if has_forkserver else ("spawn" if can_spawn else None)
     max_workers = min(os.cpu_count() or 1, 4 if os.environ.get("PYTEST_XDIST_WORKER") else 8)
-    if can_spawn and max_workers > 1 and len(doc_jobs) >= 32:
+    if mp_method is not None and max_workers > 1 and len(doc_jobs) >= 32:
         scheduled = sorted(doc_jobs, key=lambda job: (-len(job[2]), job[1]))
-        mp_method = (
-            "forkserver" if "forkserver" in multiprocessing.get_all_start_methods() else "spawn"
-        )
         mp_ctx = multiprocessing.get_context(mp_method)
         with ProcessPoolExecutor(
             max_workers=max_workers,
@@ -1786,5 +1787,16 @@ if __name__ == "__main__":
         action="store_true",
         help="Keep previously published hashed assets alongside the new build",
     )
+    parser.add_argument(
+        "--no-mirrors",
+        action="store_false",
+        dest="include_mirrors",
+        help="Skip mirroring linked repository files outside the curated manuals",
+    )
     args = parser.parse_args()
-    build(args.output, args.media, retain_previous=args.retain_previous)
+    build(
+        args.output,
+        args.media,
+        retain_previous=args.retain_previous,
+        include_mirrors=args.include_mirrors,
+    )
