@@ -326,6 +326,18 @@ def _history_db(home: Home) -> Path | None:
     return _generation(home, "thread_history")
 
 
+def state_db(home: Home) -> Path | None:
+    """Newest ``state_<n>.sqlite`` inside *home*, if present."""
+
+    return _state_db(home)
+
+
+def history_db(home: Home) -> Path | None:
+    """Newest ``thread_history_<n>.sqlite`` inside *home*, if present."""
+
+    return _history_db(home)
+
+
 def _query(
     conn: sqlite3.Connection,
     sql: str,
@@ -536,6 +548,97 @@ def discover(
         )
     sessions.sort(key=lambda s: (-(s.last_activity or 0.0), s.session_id))
     return sessions[:limit]
+
+
+def file_summary(home: Home, file: Path) -> SessionSummary | None:
+    """Read one addressed Codex rollout and its thread metadata without scanning the home."""
+
+    if not is_transcript_path(home, file):
+        return None
+    identifier = rollout_thread_id(file.name)
+    if identifier is None:
+        return None
+    try:
+        info = os.lstat(file)
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+
+    record: dict[str, object] = {}
+    parent_id: str | None = None
+    child_ids: set[str] = set()
+    state = _state_db(home)
+    if state is not None and not is_within(state, home.path):
+        state = None
+    conn = open_readonly(state) if state is not None else None
+    if conn is not None:
+        try:
+            actual = check_table(
+                conn, "state", "threads", THREADS_EXPECTED, THREADS_REQUIRED, DriftCollector()
+            )
+            if actual is not None:
+                columns = [column for column in _THREAD_COLUMNS if column in actual]
+                rows = _query(
+                    conn,
+                    f"SELECT {_select_list(columns)} FROM threads WHERE id = ? LIMIT 1",
+                    (identifier,),
+                )
+                if rows:
+                    record = dict(zip(columns, rows[0], strict=True))
+            edge_cols = check_table(
+                conn,
+                "state",
+                "thread_spawn_edges",
+                EDGES_EXPECTED,
+                EDGES_REQUIRED,
+                DriftCollector(),
+            )
+            if edge_cols is not None and edge_cols >= EDGES_REQUIRED:
+                for (parent,) in _query(
+                    conn,
+                    "SELECT parent_thread_id FROM thread_spawn_edges WHERE child_thread_id = ? LIMIT 1",
+                    (identifier,),
+                ):
+                    if (parent_str := as_str(parent)) is not None:
+                        parent_id = parent_str
+                for (child,) in _query(
+                    conn,
+                    "SELECT child_thread_id FROM thread_spawn_edges WHERE parent_thread_id = ? LIMIT ?",
+                    (identifier, EDGE_LIMIT),
+                ):
+                    if (child_str := as_str(child)) is not None:
+                        child_ids.add(child_str)
+        finally:
+            conn.close()
+    model = as_str(record.get("model"))
+    source = as_str(record.get("thread_source"))
+    origin = (
+        "subagent"
+        if parent_id is not None
+        else "review"
+        if source == "guardian_review"
+        else "human"
+        if record
+        else "unknown"
+    )
+    return SessionSummary(
+        agent=AGENT,
+        session_id=identifier,
+        title=as_str(record.get("name")) or as_str(record.get("title")),
+        parent_id=parent_id,
+        child_ids=tuple(sorted(child_ids)),
+        origin=origin,
+        cwd=as_str(record.get("cwd")),
+        git_branch=as_str(record.get("git_branch")),
+        started_at=_seconds(record.get("created_at_ms"), record.get("created_at")),
+        last_activity=_seconds(record.get("updated_at_ms"), record.get("updated_at"))
+        or info.st_mtime,
+        size_bytes=info.st_size,
+        models=(model,) if model else (),
+        status="unknown",
+        source_paths=(str(file),),
+    )
 
 
 def schema_drift(home: Home) -> DriftSummary:

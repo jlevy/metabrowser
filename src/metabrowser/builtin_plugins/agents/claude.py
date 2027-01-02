@@ -18,6 +18,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import re
 import stat
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -196,6 +197,53 @@ def discover(home: Home) -> list[SessionSummary]:
     sessions = [_fast(item, children.get(item.session_id, ())) for item in items]
     sessions.sort(key=lambda s: (-(s.last_activity or 0.0), s.session_id))
     return sessions
+
+
+def file_summary(home: Home, file: Path) -> SessionSummary | None:
+    """Read one addressed transcript in the same layout as discovery without scanning projects."""
+
+    if not is_transcript_path(home, file):
+        return None
+    projects = home.path / "projects"
+    try:
+        parts = file.relative_to(projects).parts
+    except ValueError:
+        return None
+    name = file.name
+    if len(parts) == 2 and name.endswith((".jsonl", ".jsonl.zst")):
+        return _fast(_Found(name.removesuffix(".zst").removesuffix(".jsonl"), file, None, None), ())
+    if (
+        len(parts) == 4
+        and parts[2] == "subagents"
+        and name.startswith(_AGENT_PREFIX)
+        and name.endswith(".jsonl")
+    ):
+        meta_path = file.with_suffix(".meta.json")
+        meta = read_small_json(meta_path) if is_within(meta_path, home.path) else None
+        return _fast(_Found(name.removesuffix(".jsonl"), file, parts[1], meta), ())
+    return None
+
+
+def result_child_source(home: Home, source: Path, identifier: str) -> Path | None:
+    """Exact same-bundle child path named by an explicit tool result, without I/O.
+
+    The caller must authorize the candidate before reading it. A nested agent's siblings
+    share its root session's bundle; no other project or bundle is searched.
+    """
+
+    if re.fullmatch(r"agent-[A-Za-z0-9_-]+", identifier) is None:
+        return None
+    projects = home.path / "projects"
+    if source.suffix != ".jsonl" or not source.is_relative_to(projects):
+        return None
+    parts = source.relative_to(projects).parts
+    if len(parts) == 2:
+        bundle = source.with_suffix("")
+    elif len(parts) == 4 and parts[2] == "subagents" and source.name.startswith(_AGENT_PREFIX):
+        bundle = source.parent.parent
+    else:
+        return None
+    return bundle / "subagents" / f"{identifier}.jsonl"
 
 
 def _fast(item: _Found, child_ids: Iterable[str]) -> SessionSummary:

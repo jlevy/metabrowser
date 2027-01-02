@@ -609,6 +609,10 @@ def _build_codex(home: Path, omit_thread_columns: tuple[str, ...]) -> None:
     with _db(home / "thread_history_1.sqlite") as conn:
         _create(conn, "thread_turns", TURNS_SCHEMA)
         _create(conn, "thread_items", ITEMS_SCHEMA, ("zz_new_col",))
+        conn.execute(
+            "CREATE UNIQUE INDEX idx_thread_items_unique "
+            "ON thread_items(thread_id, rollout_ordinal)"
+        )
         _insert(conn, "thread_turns", turn(T1, 1, "completed"))
         _insert(conn, "thread_turns", turn(T1, 8, "failed", json.dumps({"message": "boom"})))
         for ordinal, kind, body in T1_ITEMS:

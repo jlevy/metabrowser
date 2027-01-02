@@ -2443,6 +2443,9 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
         '"chip chip-menu-trigger counterpart-more disclosure-toggle"',
     ),
     "agents/agent-log.js": ('class="log-event-header disclosure-toggle"',),
+    "agents/conversation.js": (
+        'summary.className = "section-disclosure-trigger disclosure-toggle"',
+    ),
     "agents/session.js": (
         'class="section-disclosure-trigger disclosure-toggle agents-children-summary"',
     ),
@@ -2556,6 +2559,12 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
         ),
     ),
     "agents/agent-log.js": (("mb.icons.toggle +", 'class="log-event-header disclosure-toggle"'),),
+    "agents/conversation.js": (
+        (
+            'createElement("summary")',
+            'summary.className = "section-disclosure-trigger disclosure-toggle"',
+        ),
+    ),
     "agents/session.js": (
         (
             "<summary",
@@ -4362,6 +4371,7 @@ _DOCUMENT_FACES = {
 # Every element that holds chrome prose, by the file that builds it.
 _CHROME_PROSE_BUILDERS = {
     "static/git-panel.js": 1,  # a commit's body
+    "builtin_plugins/agents/conversation.js": 1,  # assistant replies and plans
     "builtin_plugins/folder/pulse-view.js": 1,  # notesHost: GitHub release notes
     "builtin_plugins/github/pull-page.js": 1,  # textBlock: a pull request's every text
     "builtin_plugins/github/issue-page.js": 1,  # makeTextSlot: an issue's description and comments

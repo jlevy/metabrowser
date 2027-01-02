@@ -283,7 +283,8 @@ def _sessions_from_rows(
     children: dict[str, set[str]] = {}
     for record in records:
         cid = as_str(record.get("conversation_id"))
-        parent = as_str(record.get("parent_conversation_id"))
+        raw_parent = as_str(record.get("parent_conversation_id"))
+        parent = raw_parent if raw_parent is not None and _is_safe_id(raw_parent) else None
         if cid and parent:
             children.setdefault(parent, set()).add(cid)
 
@@ -293,7 +294,8 @@ def _sessions_from_rows(
         if cid is None:
             continue
         transcript, size_bytes, mtime = _transcript_path(home, cid)
-        parent = as_str(record.get("parent_conversation_id"))
+        raw_parent = as_str(record.get("parent_conversation_id"))
+        parent = raw_parent if raw_parent is not None and _is_safe_id(raw_parent) else None
         depth = as_int(record.get("nesting_depth")) or 0
         is_subagent = bool(parent or depth > 0)
         agent_name = as_str(record.get("agent_name"))
@@ -915,3 +917,119 @@ def locate_by_path(
         if entry.summary.session_id == cid:
             return entry
     return None
+
+
+def file_summary(home: Home, file: Path) -> SessionSummary | None:
+    """Read one addressed Antigravity transcript without waiting for full home discovery."""
+
+    if not is_transcript_path(home, file):
+        return None
+    cid = conversation_id_from_path(file)
+    if cid is None:
+        return None
+    try:
+        info = os.lstat(file)
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+
+    record: dict[str, object] = {}
+    child_ids: list[str] = []
+    db_path = _summaries_db(home)
+    if db_path is not None:
+        conn = open_readonly(db_path)
+        if conn is not None:
+            try:
+                actual = check_table(
+                    conn,
+                    "summaries",
+                    "conversation_summaries",
+                    SUMMARIES_EXPECTED,
+                    SUMMARIES_REQUIRED,
+                    DriftCollector(),
+                )
+                if actual is not None and actual >= SUMMARIES_REQUIRED:
+                    wanted = [c for c in _SUMMARY_COLUMNS if c in actual]
+                    rows = _query(
+                        conn,
+                        f"SELECT {_select_list(wanted)} FROM conversation_summaries "
+                        "WHERE conversation_id = ? LIMIT 1",
+                        (cid,),
+                    )
+                    if rows:
+                        record = dict(zip(wanted, rows[0], strict=True))
+                    if "parent_conversation_id" in actual:
+                        child_rows = _query(
+                            conn,
+                            "SELECT conversation_id FROM conversation_summaries "
+                            "WHERE parent_conversation_id = ? LIMIT ?",
+                            (cid, DISCOVER_LIMIT),
+                        )
+                        child_ids = sorted(
+                            val
+                            for (raw,) in child_rows
+                            if isinstance(val := as_str(raw), str) and _is_safe_id(val)
+                        )
+            finally:
+                conn.close()
+
+    raw_parent = as_str(record.get("parent_conversation_id"))
+    parent = raw_parent if raw_parent is not None and _is_safe_id(raw_parent) else None
+    depth = as_int(record.get("nesting_depth")) or 0
+    is_subagent = bool(parent or depth > 0)
+    agent_name = as_str(record.get("agent_name"))
+    title = as_str(record.get("title")) or as_str(record.get("preview"))
+    if title is None and is_subagent and agent_name:
+        title = f"{agent_name}{_SUBAGENT_PLACEHOLDER_SUFFIX}"
+
+    first_ts: float | None = None
+    last_ts: float | None = None
+    models: list[str] = []
+    head, tail = edge_records(file)
+    for rec in head:
+        first_ts = first_ts if first_ts is not None else parse_timestamp(rec.get("created_at"))
+        if title is None and rec.get("type") == "USER_INPUT":
+            text = as_str(rec.get("content"))
+            if text:
+                title = clip(text)
+        elif title is None and is_subagent and rec.get("type") == "SYSTEM_MESSAGE":
+            text = as_str(rec.get("content"))
+            if text:
+                title = _extract_system_message_prompt(text)
+        model = as_str(rec.get("model"))
+        if model and model not in models:
+            models.append(model)
+    for rec in tail:
+        stamp = parse_timestamp(rec.get("created_at"))
+        last_ts = stamp if stamp is not None else last_ts
+    modified = parse_timestamp(record.get("last_modified_time"))
+    return SessionSummary(
+        agent=AGENT,
+        session_id=cid,
+        title=title,
+        parent_id=parent,
+        child_ids=tuple(child_ids),
+        origin="subagent" if is_subagent else "human",
+        cwd=_workspace_cwd(record.get("workspace_uris")),
+        started_at=first_ts,
+        ended_at=last_ts,
+        last_activity=modified if modified is not None else (last_ts or info.st_mtime),
+        size_bytes=info.st_size,
+        models=tuple(models),
+        status="unknown",
+        source_paths=(str(file),),
+        family_versions={},
+    )
+
+
+def extract_system_message_prompt(content: str) -> str | None:
+    """First substantive line of an Antigravity subagent task envelope, if present."""
+
+    return _extract_system_message_prompt(content)
+
+
+def is_safe_id(value: str) -> bool:
+    """Return True if *value* is a safe single-segment Antigravity conversation ID."""
+
+    return _is_safe_id(value)

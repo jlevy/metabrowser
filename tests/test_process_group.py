@@ -101,6 +101,7 @@ SLACK_S = 0.5
 # bounds.
 CHROME_TESTS = (
     "tests.test_activity_chrome",
+    "tests.test_agents_conversation_chrome",
     "tests.test_agents_views_chrome",
     "tests.test_badge_alignment_chrome",
     "tests.test_changed_file_rows_chrome",

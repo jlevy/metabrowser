@@ -219,6 +219,20 @@ _LISTENERS: dict[str, tuple[Listener, ...]] = {
             unmounted="the row's own guard, which this PR did not change",
         ),
     ),
+    "builtin_plugins/agents/conversation.js": (
+        Listener(
+            "Enter and Shift-Enter stepping matches in the Conversation find input",
+            _GUARD,
+            checks=("tests/dom/agents-conversation-chrome.mjs",),
+        ),
+    ),
+    "builtin_plugins/agents/session.js": (
+        Listener(
+            "ArrowLeft, ArrowRight, Home, and End across the Session Conversation/Events tabs",
+            "if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) { return; }",
+            checks=("tests/dom/agents-conversation-chrome.mjs",),
+        ),
+    ),
     "builtin_plugins/folder/treemap-map.js": (
         Listener(
             "the tree map's cells, in the Treemap view",
