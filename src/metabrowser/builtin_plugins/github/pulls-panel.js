@@ -62,7 +62,7 @@ import {
   normalizeCommentCount,
   renderCommentTally,
 } from "./entity-presentation.js";
-import { renderListNavTotalLine } from "./github-list-chrome.js";
+import { mountListNavStateChooser, renderListNavTotalLine } from "./github-list-chrome.js";
 import {
   browserRequests,
   VISIBLE_METADATA_TIMEOUT_MS as CORE_VISIBLE_TIMEOUT_MS,
@@ -5366,27 +5366,18 @@ export function mountPullsPanel(container, ctx, mb) {
   if (controls === undefined) {
     throw new Error("metabrowser github plugin: the shared filter controls are unavailable");
   }
-  const filters = h("div", { class: "github-pulls-filters" });
-  filters.innerHTML = controls.groupHtml({
+  const toolbar = nav.toolbar ?? null;
+  const band = nav.metadata ?? null;
+  const doc = container.ownerDocument ?? document;
+  const {
+    element: filters,
+    tallies,
+    unbind: unbindFilters,
+  } = mountListNavStateChooser(doc, controls, {
     key: FILTER_GROUP,
-    select: "one",
-    layout: "joined",
-    label: "Show",
-    options: LISTS.map((value) => ({
-      value,
-      label: LIST_LABELS[/** @type {keyof typeof LIST_LABELS} */ (value)],
-    })),
     value: nav.filter,
-  });
-  /** @type {{chip: HTMLButtonElement, value: keyof typeof LIST_LABELS, tally: HTMLElement}[]} */
-  const tallies = [...filters.querySelectorAll("button")].flatMap((chip) => {
-    const value = chip.dataset.chipValue;
-    if (value !== "open" && value !== "closed" && value !== "all") {
-      return [];
-    }
-    const tally = h("span", { class: "count", "aria-hidden": "true" });
-    chip.append(" ", tally);
-    return [{ chip, value, tally }];
+    toolbar,
+    onSelect: (value) => controller.setFilter(value),
   });
   // The count and the connection are the shell's navigation metadata line (`.nav-metadata`,
   // docs/design-system.md, "Navigation Metadata Line"): two lines of one band under the
@@ -5443,13 +5434,9 @@ export function mountPullsPanel(container, ctx, mb) {
   // when the host has one (`.nav-metadata-band`), outside the scroller that holds the list,
   // so their rule runs the pane's width and they stay in view while the list scrolls, as
   // the Files totals do.
-  const toolbar = nav.toolbar ?? null;
-  const band = nav.metadata ?? null;
   const lines = band ? [] : [status];
   band?.replaceChildren(status);
   if (toolbar) {
-    filters.classList.add("nav-toolbar-row");
-    toolbar.replaceChildren(filters);
     container.replaceChildren(...lines, list, empty, foot, live);
   } else {
     container.replaceChildren(filters, ...lines, list, empty, foot, live);
@@ -7122,7 +7109,7 @@ export function mountPullsPanel(container, ctx, mb) {
         (model.connection?.state === "working" || model.connection?.refreshing === true);
       tally.classList.toggle("tally-pending", pending);
       tally.classList.toggle("tally-pending-narrow", pending);
-      const text = count === null ? (pending ? "" : "—") : mb.formatInteger(count);
+      const text = count === null ? (pending ? "" : " —") : ` ${mb.formatInteger(count)}`;
       if (tally.textContent !== text) {
         tally.textContent = text;
       }
@@ -7624,13 +7611,6 @@ export function mountPullsPanel(container, ctx, mb) {
           },
         });
 
-  const unbindFilters = controls.bind(filters, {
-    onChange(key, value, select) {
-      if (key === FILTER_GROUP && select === "one") {
-        controller.setFilter(String(value));
-      }
-    },
-  });
   // The navigation's one Refresh (static/refresh-plan.js) refreshes the pull request page
   // beside the tab and this list, each as a part of its own, for as long as the list is
   // mounted: the page `currentRow` names through its own `refresh` while it has something to

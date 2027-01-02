@@ -1059,7 +1059,7 @@ def test_a_server_that_says_where_it_serves_runs_detached(
         assert log.parent == tmp_path / "logs" and log.name.startswith(SERVER_LOG_PREFIX)
         assert log.stat().st_mode & 0o777 == 0o600
         assert log.read_text().startswith(f"Serving {value} at ")
-        assert f"stop it with kill {delivery.pid}" in delivery.message
+        assert f"stop with kill {delivery.pid}" in delivery.message
     finally:
         _stop(delivery.pid)
 
@@ -1196,7 +1196,7 @@ def test_a_server_that_has_not_said_where_by_the_deadline_is_still_starting(
             0,
         )
         assert delivery.url is None and delivery.pid is not None
-        assert f"stop it with kill {delivery.pid}" in delivery.message
+        assert f"stop with kill {delivery.pid}" in delivery.message
         assert os.waitpid(delivery.pid, os.WNOHANG) == (0, 0)
     finally:
         _stop(delivery.pid)
@@ -1654,3 +1654,549 @@ def test_doctor_reports_a_preference_it_cannot_read_and_still_looks(
     )
     assert report.line.startswith("metab doctor: open_in unreadable; the app: none")
     assert asked == list(DEFAULT_BUNDLE_IDS)
+
+
+# ── TTY-aware foreground serve and explicit --detach opt-in ─────────
+
+
+def _invoke_open(args: Sequence[str]) -> tuple[int, str, str]:
+    """Run `metab <args>` in-process and return (exit_code, stdout, stderr)."""
+
+    from tests.golden_harness import run_metab
+
+    result = run_metab(list(args))
+    return result.exit_code, result.stdout, result.stderr
+
+
+@pytest.mark.parametrize("interactive", [True, False])
+@pytest.mark.parametrize("detach", [False, True])
+@posix_only
+def test_open_with_native_app_always_hands_off_under_auto(
+    monkeypatch: pytest.MonkeyPatch,
+    home: Path,
+    tmp_path: Path,
+    interactive: bool,
+    detach: bool,
+) -> None:
+    """When the native app is available under auto, both TTY and non-TTY (and --detach)
+    hand off via LaunchServices and report what happened concisely."""
+
+    bundle = _installed(home, _CURRENT_INFO)
+    _lookup_from(monkeypatch, {DEV_BUNDLE_ID: bundle})
+    log = _record_open(monkeypatch, tmp_path)
+    monkeypatch.setattr(present, "interactive_tty", lambda: interactive)
+    monkeypatch.setattr(
+        present,
+        "serve_foreground",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("must not serve foreground")),
+    )
+    monkeypatch.setattr(
+        present,
+        "serve_detached",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("must not serve detached")),
+    )
+    notes = tmp_path / "notes"
+    notes.mkdir()
+
+    args = ["open", str(notes), *(["--detach"] if detach else [])]
+    status, stdout, stderr = _invoke_open(args)
+
+    assert status == 0, stderr
+    assert stderr == ""
+    assert f"Opening {notes.resolve()} in Metabrowser.app (native app found" in stdout
+    assert log.read_text() == f"-b {DEV_BUNDLE_ID} {notes.resolve()}\n"
+
+    # JSON output stays pure structured JSON with a concise reason.
+    status_j, stdout_j, stderr_j = _invoke_open([*args, "--json"])
+    assert status_j == 0, stderr_j
+    assert stderr_j == ""
+    payload = json.loads(stdout_j)
+    assert payload["delivered_to"] == "app"
+    assert payload["code"] == "not_confirmed"
+    assert "Metabrowser.app" in payload["reason"]
+
+
+def test_open_without_app_on_interactive_tty_runs_foreground_serve(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Without a native app on an interactive TTY (and no --detach), `metab open` prints a
+    concise what-and-why line and runs foreground serve forwarding target, --path, and
+    --offline, never spawning a detached server."""
+
+    _lookup_from(monkeypatch, {})
+    monkeypatch.setattr(present, "interactive_tty", lambda: True)
+    monkeypatch.setattr(
+        present,
+        "serve_detached",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("must not call serve_detached")),
+    )
+    calls: list[dict[str, object]] = []
+
+    def fake_foreground(
+        target: Presentable,
+        value: str,
+        path: str,
+        *,
+        log_level: str = "",
+        offline: bool = False,
+    ) -> None:
+        calls.append(
+            {
+                "target": target,
+                "value": value,
+                "path": path,
+                "log_level": log_level,
+                "offline": offline,
+            }
+        )
+
+    monkeypatch.setattr(present, "serve_foreground", fake_foreground)
+    notes = tmp_path / "notes"
+    (notes / "docs").mkdir(parents=True)
+    (notes / "docs" / "guide.md").write_text("# Guide\n")
+
+    status, stdout, stderr = _invoke_open(
+        ["open", str(notes), "--path", "docs/guide.md", "--offline"]
+    )
+
+    assert status == 0, stderr
+    assert stderr == ""
+    assert (
+        "Metabrowser.app not found; starting local server in the foreground and opening "
+        "your browser (Ctrl-C to stop)."
+    ) in stdout
+    assert len(calls) == 1
+    assert calls[0]["value"] == str(notes)
+    assert calls[0]["path"] == "docs/guide.md"
+    assert calls[0]["offline"] is True
+
+    # Explicit --open-in browser on an interactive TTY also runs foreground serve and names
+    # why it bypassed the native app.
+    calls.clear()
+    status_b, stdout_b, stderr_b = _invoke_open(["open", str(notes), "--open-in", "browser"])
+    assert status_b == 0, stderr_b
+    assert stderr_b == ""
+    assert (
+        "Browser selected (--open-in browser); starting local server in the "
+        "foreground and opening your browser (Ctrl-C to stop)."
+    ) in stdout_b
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("interactive", "extra_args"),
+    [
+        (False, []),
+        (False, ["--json"]),
+        (False, ["--open-in", "browser"]),
+        (False, ["--open-in", "browser", "--json"]),
+        # Structured output (--json / --yaml) requires --detach even on a TTY so stdout
+        # stays pure machine-readable structured data.
+        (True, ["--json"]),
+        (True, ["--yaml"]),
+    ],
+)
+def test_open_without_app_and_without_detach_refuses_cleanly_in_non_interactive_or_structured_mode(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    interactive: bool,
+    extra_args: list[str],
+) -> None:
+    """Never spawn an implicit detached server when non-interactive or structured output is
+    requested without --detach; report detach_required with actionable --detach and
+    `metab serve` commands."""
+
+    _lookup_from(monkeypatch, {})
+    monkeypatch.setattr(present, "interactive_tty", lambda: interactive)
+    monkeypatch.setattr(
+        present,
+        "serve_foreground",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("must not serve foreground")),
+    )
+    monkeypatch.setattr(
+        present,
+        "serve_detached",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("must not spawn detached server")),
+    )
+    notes = tmp_path / "notes"
+    notes.mkdir()
+
+    status, stdout, stderr = _invoke_open(["open", str(notes), *extra_args])
+
+    assert status == PRESENT_NO_APP_EXIT_CODE
+    if "--json" in extra_args:
+        assert stderr == ""
+        payload = json.loads(stdout)
+        assert payload["delivered_to"] == "none"
+        assert payload["code"] == "detach_required"
+        assert "--detach" in payload["reason"]
+        assert "metab serve" in payload["reason"]
+    elif "--yaml" in extra_args:
+        assert stderr == ""
+        assert "code: detach_required" in stdout
+        assert "--detach" in stdout
+        assert "metab serve" in stdout
+    else:
+        assert stdout == ""
+        assert "(detach_required)" in stderr
+        assert "--detach" in stderr
+        assert "metab serve" in stderr
+
+
+@posix_only
+def test_open_with_detach_starts_detached_server_and_reports_url_pid_log(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Explicit --detach starts a detached server, forwards --offline, and concisely reports
+    why it opened in a browser plus URL, PID, log, and kill instruction."""
+
+    _lookup_from(monkeypatch, {})
+    monkeypatch.setattr(present, "interactive_tty", lambda: False)
+    record = _server(monkeypatch, tmp_path, _SERVES)
+    notes = tmp_path / "notes"
+    notes.mkdir()
+
+    status, stdout, stderr = _invoke_open(
+        ["open", str(notes), "--detach", "--offline", "--log-level", "debug", "--json"]
+    )
+    payload = json.loads(stdout)
+    pid = payload["pid"]
+    try:
+        assert status == 0, stderr
+        assert stderr == ""
+        assert payload["delivered_to"] == "browser"
+        assert payload["code"] == "server_started"
+        assert payload["url"] and _LOOPBACK_VIEW.fullmatch(payload["url"])
+        assert isinstance(pid, int)
+        assert payload["log"]
+        assert "Metabrowser.app not found" in payload["reason"]
+        assert "(--detach)" in payload["reason"]
+        assert f"stop with kill {pid}" in payload["reason"]
+        assert record.read_text() == f"serve --log-level DEBUG --offline -- {notes}\n"
+    finally:
+        _stop(pid)
+
+    # Human text mode also prints a single concise status line with URL, PID, log, and kill.
+    status_t, stdout_t, stderr_t = _invoke_open(["open", str(notes), "--detach"])
+    match = re.search(r"kill (\d+)", stdout_t)
+    pid_t = int(match.group(1)) if match else None
+    try:
+        assert status_t == 0, stderr_t
+        assert stderr_t == ""
+        assert len(stdout_t.strip().splitlines()) == 1
+        assert "Metabrowser.app not found; started detached local server (--detach) at " in stdout_t
+        assert pid_t is not None
+    finally:
+        _stop(pid_t)
+
+
+def test_open_rejects_detach_with_open_in_app(tmp_path: Path) -> None:
+    """--detach is strictly rejected when --open-in app is explicitly passed."""
+
+    notes = tmp_path / "notes"
+    notes.mkdir()
+
+    status, _stdout, stderr = _invoke_open(["open", str(notes), "--open-in", "app", "--detach"])
+    assert status == 2
+    assert "--detach is only valid when opening in a browser" in stderr
+
+    status_logs, _stdout_logs, stderr_logs = _invoke_open(
+        ["logs", "open", "--open-in", "app", "--detach"]
+    )
+    assert status_logs == 2
+    assert "--detach is only valid when opening in a browser" in stderr_logs
+
+
+def test_open_dry_run_reports_all_four_decisions_without_starting_anything(
+    monkeypatch: pytest.MonkeyPatch, home: Path, tmp_path: Path
+) -> None:
+    """--dry-run reports app, browser_foreground, browser_detached, and detach_required."""
+
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    monkeypatch.setattr(
+        present,
+        "serve_foreground",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("dry-run must not serve")),
+    )
+    monkeypatch.setattr(
+        present,
+        "serve_detached",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("dry-run must not detach")),
+    )
+    _refuse_to_open(monkeypatch, tmp_path)
+
+    # 1. Native app found -> app
+    bundle = _installed(home, _CURRENT_INFO)
+    _lookup_from(monkeypatch, {DEV_BUNDLE_ID: bundle})
+    monkeypatch.setattr(present, "interactive_tty", lambda: False)
+    status, stdout, _stderr = _invoke_open(["open", str(notes), "--dry-run", "--json"])
+    assert status == 0
+    assert json.loads(stdout)["decision"]["delivers_to"] == "app"
+
+    # 2. No app + interactive TTY + text -> browser_foreground
+    _lookup_from(monkeypatch, {})
+    monkeypatch.setattr(present, "interactive_tty", lambda: True)
+    status, stdout, _stderr = _invoke_open(["open", str(notes), "--dry-run"])
+    assert status == 0
+    assert "delivers_to: browser_foreground" in stdout
+    assert "code: browser_fallback" in stdout
+
+    # 3. No app + --detach -> browser_detached
+    monkeypatch.setattr(present, "interactive_tty", lambda: False)
+    status, stdout, _stderr = _invoke_open(["open", str(notes), "--detach", "--dry-run", "--json"])
+    assert status == 0
+    decision = json.loads(stdout)["decision"]
+    assert decision["delivers_to"] == "browser_detached"
+    assert decision["code"] == "browser_fallback"
+
+    # 4. No app + non-TTY without --detach -> none / detach_required
+    status, stdout, _stderr = _invoke_open(["open", str(notes), "--dry-run", "--json"])
+    assert status == 0
+    decision = json.loads(stdout)["decision"]
+    assert decision["delivers_to"] == "none"
+    assert decision["code"] == "detach_required"
+
+
+def test_present_browser_false_takes_precedence_over_detach_required(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """When present_browser: false is set in config.yml, report browser_off rather than
+    suggesting --detach (which config.yml also disallows)."""
+
+    _lookup_from(monkeypatch, {})
+    monkeypatch.setattr(present, "interactive_tty", lambda: False)
+    _configured(configuration_directory(), "  present_browser: false\n")
+    notes = tmp_path / "notes"
+    notes.mkdir()
+
+    status, stdout, _stderr = _invoke_open(["open", str(notes), "--json"])
+    assert status == PRESENT_NO_APP_EXIT_CODE
+    assert json.loads(stdout)["code"] == "browser_off"
+
+    status_d, stdout_d, _stderr_d = _invoke_open(["open", str(notes), "--detach", "--json"])
+    assert status_d == PRESENT_NO_APP_EXIT_CODE
+    assert json.loads(stdout_d)["code"] == "browser_off"
+
+
+def test_serve_foreground_dispatches_local_and_github_targets(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``serve_foreground`` dispatches local targets to ``run_serve`` and GitHub URLs to
+    ``run_serve_pin`` with path, offline connectivity, and log level."""
+
+    from metabrowser.cli import git_pin_cli
+    from metabrowser.cli import serve as serve_mod
+    from metabrowser.connectivity import is_manual_offline
+
+    local_calls: list[dict[str, object]] = []
+    pin_calls: list[dict[str, object]] = []
+
+    def fake_run_serve(
+        root: Path,
+        *,
+        path: str = "",
+        port: int = 0,
+        host: str = "",
+        no_open: bool = False,
+        log_level: str = "",
+        **kwargs: object,
+    ) -> None:
+        local_calls.append(
+            {
+                "root": root,
+                "path": path,
+                "no_open": no_open,
+                "log_level": log_level,
+                "offline": is_manual_offline(),
+            }
+        )
+
+    def fake_run_serve_pin(
+        source: object,
+        *,
+        path: str = "",
+        port: int = 0,
+        host: str = "",
+        no_open: bool = False,
+        log_level: str = "",
+        **kwargs: object,
+    ) -> None:
+        pin_calls.append(
+            {
+                "source": source,
+                "path": path,
+                "no_open": no_open,
+                "log_level": log_level,
+                "offline": is_manual_offline(),
+            }
+        )
+
+    monkeypatch.setattr(serve_mod, "run_serve", fake_run_serve)
+    monkeypatch.setattr(git_pin_cli, "run_serve_pin", fake_run_serve_pin)
+
+    notes = tmp_path / "notes"
+    notes.mkdir()
+    local_target = resolve_target(str(notes), "", local=True)
+    assert isinstance(local_target, Presentable)
+    present.serve_foreground(
+        local_target, str(notes), "README.md", log_level="WARNING", offline=True
+    )
+    assert len(local_calls) == 1
+    assert local_calls[0] == {
+        "root": notes,
+        "path": "README.md",
+        "no_open": False,
+        "log_level": "WARNING",
+        "offline": True,
+    }
+
+    url = "https://github.com/octo/demo/pull/7"
+    remote_target = resolve_target(url, "", local=False)
+    assert isinstance(remote_target, Presentable)
+    present.serve_foreground(remote_target, url, "", log_level="INFO", offline=False)
+    assert len(pin_calls) == 1
+    assert pin_calls[0]["no_open"] is False
+    assert pin_calls[0]["log_level"] == "INFO"
+    assert pin_calls[0]["offline"] is False
+    assert getattr(pin_calls[0]["source"], "normalized", None) == "https://github.com/octo/demo"
+
+
+def test_interactive_tty_checks_both_streams_and_handles_closed_streams(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``interactive_tty`` returns True only when both stdin and stdout are TTYs, and False
+    when either is piped or raises on ``isatty()``."""
+
+    class _BrokenStream:
+        def __init__(self, exc: Exception) -> None:
+            self._exc = exc
+
+        def isatty(self) -> bool:
+            raise self._exc
+
+    monkeypatch.setattr(sys, "stdin", _Stdin(True))
+    monkeypatch.setattr(sys, "stdout", _Stdin(True))
+    assert present.interactive_tty() is True
+
+    monkeypatch.setattr(sys, "stdin", _Stdin(True))
+    monkeypatch.setattr(sys, "stdout", _Stdin(False))
+    assert present.interactive_tty() is False
+
+    monkeypatch.setattr(sys, "stdin", _Stdin(False))
+    monkeypatch.setattr(sys, "stdout", _Stdin(True))
+    assert present.interactive_tty() is False
+
+    for exc in (ValueError("I/O operation on closed file"), OSError("bad fd")):
+        monkeypatch.setattr(sys, "stdin", _BrokenStream(exc))
+        monkeypatch.setattr(sys, "stdout", _Stdin(True))
+        assert present.interactive_tty() is False
+
+
+def test_suggested_commands_place_double_dash_before_leading_hyphen_target() -> None:
+    """When TARGET begins with '-', suggested commands put --path before '--' and TARGET
+    after '--' so copying them does not misparse TARGET as an option."""
+
+    decision = present.choose_browser_mode(
+        present.Decision(
+            OpenInPreference("browser", "flag"),
+            "browser",
+            "browser_preferred",
+            "browser preferred",
+            None,
+        ),
+        value="-weird",
+        path="docs/guide.md",
+        detach=False,
+        interactive=False,
+        output_format="text",
+    )
+
+    assert decision.code == "detach_required"
+    assert (
+        "metab open --detach --open-in browser --path docs/guide.md -- -weird" in decision.message
+    )
+    assert "metab serve --path docs/guide.md -- -weird" in decision.message
+
+
+@posix_only
+def test_env_open_in_app_with_detach_respects_app_preference(
+    monkeypatch: pytest.MonkeyPatch, home: Path, tmp_path: Path
+) -> None:
+    """With METABROWSER_OPEN_IN=app and --detach, hand off to an installed app and refuse
+    with app_not_found (exit 4) when missing, never spawning a detached server."""
+
+    monkeypatch.setenv(OPEN_IN_ENV, "app")
+    monkeypatch.setattr(present, "interactive_tty", lambda: False)
+    monkeypatch.setattr(
+        present,
+        "serve_detached",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("must not start detached server")),
+    )
+    notes = tmp_path / "notes"
+    notes.mkdir()
+
+    # Installed app -> hands off cleanly.
+    bundle = _installed(home, _CURRENT_INFO)
+    _lookup_from(monkeypatch, {DEV_BUNDLE_ID: bundle})
+    log = _record_open(monkeypatch, tmp_path)
+    status_ok, stdout_ok, stderr_ok = _invoke_open(["open", str(notes), "--detach", "--json"])
+    assert status_ok == 0, stderr_ok
+    assert json.loads(stdout_ok)["delivered_to"] == "app"
+    assert log.read_text() == f"-b {DEV_BUNDLE_ID} {notes.resolve()}\n"
+
+    # Missing app -> refuses with app_not_found (exit 4), never starts detached server.
+    _lookup_from(monkeypatch, {})
+    status_no, stdout_no, _stderr_no = _invoke_open(["open", str(notes), "--detach", "--json"])
+    assert status_no == PRESENT_NO_APP_EXIT_CODE
+    assert json.loads(stdout_no)["code"] == "app_not_found"
+
+
+@posix_only
+def test_logs_open_follows_tty_foreground_and_detach_rules(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``metab logs open`` shares the exact TTY foreground, non-TTY detach_required, and
+    explicit --detach behavior of ``metab open``."""
+
+    log_dir = tmp_path / "events"
+    log_dir.mkdir()
+    (log_dir / "events-20261119T210201Z-p1-000.jsonl").write_text('{"event":"start"}\n')
+    monkeypatch.setenv("METABROWSER_STATE_DIR", str(tmp_path))
+    _lookup_from(monkeypatch, {})
+
+    # 1. Interactive TTY without --detach -> foreground serve.
+    fg_calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(present, "interactive_tty", lambda: True)
+    monkeypatch.setattr(
+        present,
+        "serve_foreground",
+        lambda target, value, path, **kw: fg_calls.append((value, path)),
+    )
+    status_fg, stdout_fg, stderr_fg = _invoke_open(["logs", "open"])
+    assert status_fg == 0, stderr_fg
+    assert stderr_fg == ""
+    assert "starting local server in the foreground" in stdout_fg
+    assert fg_calls == [(str(log_dir), "events-20261119T210201Z-p1-000.jsonl")]
+
+    # 2. Non-TTY without --detach -> detach_required (exit 4).
+    monkeypatch.setattr(present, "interactive_tty", lambda: False)
+    status_ref, stdout_ref, _stderr_ref = _invoke_open(["logs", "open", "--json"])
+    assert status_ref == PRESENT_NO_APP_EXIT_CODE
+    assert json.loads(stdout_ref)["code"] == "detach_required"
+
+    # 3. Non-TTY with --detach -> starts detached server.
+    record = _server(monkeypatch, tmp_path, _SERVES)
+    status_det, stdout_det, stderr_det = _invoke_open(["logs", "open", "--detach", "--json"])
+    payload = json.loads(stdout_det)
+    pid = payload["pid"]
+    try:
+        assert status_det == 0, stderr_det
+        assert payload["delivered_to"] == "browser"
+        assert payload["code"] == "server_started"
+        assert (
+            record.read_text()
+            == f"serve --path events-20261119T210201Z-p1-000.jsonl -- {log_dir}\n"
+        )
+    finally:
+        _stop(pid)

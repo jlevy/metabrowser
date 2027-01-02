@@ -723,11 +723,11 @@ try {
   await paneWidth(NARROWEST);
   await browser.evaluate(frames);
   result.narrow = await browser.evaluate(NARROW);
-  await press("2");
+  await press("1");
   result.narrowGroupKey = await browser.evaluate(OPEN_MENU);
   await press("Escape");
   await browser.waitFor(`!document.querySelector('.chip-menu[aria-expanded="true"]')`);
-  await press("4");
+  await press("3");
   await browser.waitFor(`document.getElementById("filter-drawer").dataset.open === "true"`);
   await browser.evaluate(BAR_SETTLED);
   result.narrowTypesKey = await browser.evaluate(OPEN_MENU);
@@ -777,7 +777,7 @@ try {
   // Every key that opens a menu focuses its checked row, and Escape and a choice that
   // closes it give focus back to its trigger (docs/design-system.md, "Keys in a Menu").
   result.focus = {};
-  await press("2");
+  await press("1");
   result.groupKeyOpens = await browser.evaluate(OPEN_MENU);
   result.focus.group = await browser.evaluate(FOCUS);
   // Group by's rows read as its trigger does: "By age", not "Age".
@@ -801,7 +801,7 @@ try {
     ["t", "By file type", "> 1"],
     ["n", "No grouping", "=== 0"],
   ]) {
-    await press("2");
+    await press("1");
     result.focus[`group before ${letter}`] = await browser.evaluate(FOCUS);
     await press(letter);
     await browser.waitFor(
@@ -823,8 +823,8 @@ try {
     `document.querySelectorAll('.chip-menu[data-chip-menu="types"] .chip-menu-item').length > 30`,
     30000,
   );
-  // 4 is File type: it opens the closed drawer with its menu.
-  await press("4");
+  // 3 is File type: it opens the closed drawer with its menu.
+  await press("3");
   await browser.waitFor(`document.getElementById("filter-drawer").dataset.open === "true"`);
   await browser.evaluate(BAR_SETTLED);
   result.typesKeyOpens = await browser.evaluate(OPEN_MENU);
@@ -862,8 +862,8 @@ try {
   await press("Escape");
   await browser.waitFor(`!document.querySelector('.chip-menu[aria-expanded="true"]')`);
   result.focus.typesEscaped = await browser.evaluate(FOCUS);
-  // 3 is Modified within, in the drawer 4 left open.
-  await press("3");
+  // 2 is Modified within, in the drawer 3 left open.
+  await press("2");
   result.focus.recency = await browser.evaluate(FOCUS);
   await press("Escape");
   await browser.waitFor(`!document.querySelector('.chip-menu[aria-expanded="true"]')`);

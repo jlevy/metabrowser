@@ -3050,8 +3050,8 @@
     // Alike"), and opening it, by its button or its key, closes any other.
     // A press on the navigation's Refresh is not a press away from the list: Refresh reads
     // what is on screen again, the open list with it (`reread`), so the list stays open
-    // to be read, where any other press beside it closes it.
-    const refreshButton = document.getElementById("nav-refresh");
+    // to be read, where any other press beside it closes it. Look up `#nav-refresh`
+    // dynamically because `health-status.js` mounts it inside `#network-status-panel`.
     // What last had focus in the list, which a pointer's press on Refresh takes: it is
     // given back once the list is read again, so the reader goes on from where they were.
     /** @type {HTMLElement | null} */
@@ -3066,7 +3066,9 @@
     const dismissal = menus().dismissible({
       name: "source-ref-selector-panel",
       trigger: parts.toggle,
-      inside: (node) => parts.panel.contains(node) || refreshButton?.contains(node) === true,
+      inside: (node) =>
+        parts.panel.contains(node) ||
+        document.getElementById("nav-refresh")?.contains(node) === true,
       isOpen: () => !parts.panel.hidden,
       close: () => mounted.close(),
     });
@@ -3230,7 +3232,10 @@
         } else {
           await mounted.reread(options);
         }
-        if (parts.panel.hidden || refreshButton?.contains(document.activeElement) !== true) {
+        if (
+          parts.panel.hidden ||
+          document.getElementById("nav-refresh")?.contains(document.activeElement) !== true
+        ) {
           return;
         }
         const back =

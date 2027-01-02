@@ -1363,7 +1363,7 @@ try {
       const row = document.querySelector("${ROW}");
       const pin = () => {
         for (const [value, text] of Object.entries(texts)) {
-          const tally = row.querySelector('[data-chip-value="' + value + '"] .count');
+          const tally = row.querySelector('[data-chip-value="' + value + '"] .control-tally');
           if (tally.textContent !== text) tally.textContent = text;
         }
       };
@@ -1372,7 +1372,7 @@ try {
       window.pinnedTallies.observe(row, { childList: true, characterData: true, subtree: true });
     }`;
     const shown = await evaluate(
-      `Object.fromEntries([...document.querySelectorAll('${ROW} .chip-group .chip')].map((chip) => [chip.dataset.chipValue, chip.querySelector(".count").textContent]))`,
+      `Object.fromEntries([...document.querySelectorAll('${ROW} .chip-group .chip')].map((chip) => [chip.dataset.chipValue, chip.querySelector(".control-tally").textContent]))`,
     );
     const initialFont =
       (await evaluate('document.documentElement.getAttribute("data-app-font")')) || "public";
@@ -1427,9 +1427,10 @@ try {
     measured.wrap = {};
     for (const set of ["kpress", "system"]) {
       await font(set);
-      for (const [digits, texts] of [
-        ["3-digit", { open: "100", closed: "200", all: "300" }],
-        ["4-digit", { open: "1,234", closed: "5,678", all: "6,912" }],
+      for (const [digits, texts, mustFitDefaultPane] of [
+        ["3-digit", { open: "100", closed: "200", all: "300" }, true],
+        ["realistic-4-digit", { open: "16", closed: "1,428", all: "1,444" }, true],
+        ["4-digit", { open: "1,234", closed: "5,678", all: "6,912" }, false],
       ]) {
         const label = `${set} fonts, ${digits} tallies`;
         const swept = await evaluate(
@@ -1461,6 +1462,16 @@ try {
             ),
           JSON.stringify(fits),
         );
+        if (mustFitDefaultPane) {
+          // Default 300 px sidebar (`--tree-pane-width`, 299 px toolbar width): PR state
+          // chooser must render as one joined 3-way segmented control, never split into
+          // separate rounded buttons while its joined width fits the toolbar row.
+          check(
+            `${label}: stays joined at default 300 px pane (joinedFrom=${joinedFrom} <= 299)`,
+            joinedFrom !== null && joinedFrom <= 299,
+            `joinedFrom=${joinedFrom}`,
+          );
+        }
         measured.wrap[label] = { oneLineFrom: verdict.oneLineFrom, joinedFrom };
         // The row's own observers, with no sweep fitting for them: joined at a pane that
         // holds the group, the cluster at the narrowest, each a frame or two after the resize.
@@ -1560,7 +1571,7 @@ try {
     }
     await evaluate(`(${TALLIES})(null), true`);
     await evaluate(
-      `(() => { for (const [value, text] of Object.entries(${JSON.stringify(shown)})) document.querySelector('${ROW} [data-chip-value="' + value + '"] .count').textContent = text; return true; })()`,
+      `(() => { for (const [value, text] of Object.entries(${JSON.stringify(shown)})) document.querySelector('${ROW} [data-chip-value="' + value + '"] .control-tally').textContent = text; return true; })()`,
     );
     await font(initialFont);
     // Bound, the observers fit a group; disposed, nothing of them fires.
@@ -1729,8 +1740,8 @@ try {
           // line (mb-3n21), so the icon and the line are read by their classes.
           const icon = link.querySelector(":scope > .github-pull-state-icon");
           const copy = link.querySelector(":scope > .github-pull-row-copy");
-          const end = link.querySelector(":scope > .github-pull-row-end");
-          const [title, position, by] = copy.children;
+          const end = copy.querySelector(":scope > .github-pull-row-end");
+          const [, title, position, by] = copy.children;
           const cell = end.querySelector(".github-pull-stack-member-readiness");
           const shown = end.querySelector(".github-pull-stack-member-number");
           const dot = position.querySelector(".github-pull-stack-dot");
@@ -1766,7 +1777,7 @@ try {
             // The place, the dot, and the number are together at the line's end, the place
             // after the title (mb-pw8t).
             placeAfterTitle: title.nextElementSibling === position,
-            placeBeforeNumber: position.nextElementSibling === by && copy.nextElementSibling === end,
+            placeBeforeNumber: position.nextElementSibling === by && end.nextElementSibling === title,
             height: Math.round(box(link).height * 100) / 100,
             copyHeight: Math.round(box(copy).height * 100) / 100,
             fontSize,
@@ -1794,7 +1805,7 @@ try {
               hidden: by.hidden,
               name: by.querySelector(".github-pull-stack-member-author")?.textContent ?? null,
               rowName: rowAuthor?.textContent ?? null,
-              beforeNumber: by.nextElementSibling === null && copy.nextElementSibling === end,
+              beforeNumber: by.nextElementSibling === null && copy.firstElementChild === end,
               endGap: Math.round((box(copy).right - box(by).right) * 100) / 100,
               dot: by.firstElementChild ? getComputedStyle(by.firstElementChild).color : null,
               whole: (() => {
@@ -1906,7 +1917,6 @@ try {
                 "github-pull-state-icon",
                 "sr-only github-pull-readiness-said",
                 "github-pull-row-copy",
-                "github-pull-row-end",
               ]) &&
             line.readinessCell !== null &&
             Math.abs(line.readinessCell.width - line.readinessCell.glyph) <= 0.5 &&
@@ -1914,6 +1924,7 @@ try {
             Math.abs(line.readinessCell.endGap) <= 0.5 &&
             JSON.stringify(line.line) ===
               JSON.stringify([
+                "github-pull-row-end",
                 "github-pull-stack-member-title",
                 "github-pull-stack-member-position",
                 "github-pull-stack-member-by",
@@ -1977,7 +1988,7 @@ try {
           menu.names[at]
             .replace(/\s+/g, " ")
             .trim()
-            .endsWith(`${line.titleText} ${line.positionText} ${line.by?.name} #${line.number}`),
+            .endsWith(`#${line.number} ${line.titleText} ${line.positionText} ${line.by?.name}`),
       ),
       JSON.stringify({
         shown: lines.map(({ number, shown }) => ({ number, shown })),

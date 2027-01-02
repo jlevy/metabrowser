@@ -286,7 +286,12 @@ async def _read_page(
             if exc.state == "not_found_or_private"
             else str(exc)
         )
-        raise PullDataError(refresh_outcome_for_error(exc), message, reset_at=exc.reset_at) from exc
+        raise PullDataError(
+            refresh_outcome_for_error(exc),
+            message,
+            reset_at=exc.reset_at,
+            connectivity_recorded=exc.connectivity_recorded,
+        ) from exc
     try:
         if as_dict(data["viewer"])["login"] != login:
             raise PullDataError("account_changed", "the active gh account changed during the read")

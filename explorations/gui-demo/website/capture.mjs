@@ -229,9 +229,40 @@ async function hold(frames) {
   }
 }
 
-/** Capture and record the named poster frame after settling and hygiene checks. */
+/**
+ * Enforce the pre-capture health gate: #nav-network-btn must be online (green), never
+ * degraded, offline, disconnected, or manually offline.
+ */
+async function assertOnlineHealth() {
+  await waitFor(
+    `(() => {
+      const btn = document.querySelector("#nav-network-btn");
+      return (
+        !!btn &&
+        btn.getAttribute("data-health") === "online" &&
+        btn.getAttribute("data-manual-offline") !== "true"
+      );
+    })()`,
+    15_000,
+  );
+  const health = await evaluate(`(() => {
+    const btn = document.querySelector("#nav-network-btn");
+    return {
+      health: btn?.getAttribute("data-health") ?? null,
+      manualOffline: btn?.getAttribute("data-manual-offline") ?? null,
+    };
+  })()`);
+  if (health.health !== "online" || health.manualOffline === "true") {
+    throw new Error(
+      `Health gate failed: #nav-network-btn must be online (green), got ${JSON.stringify(health)}`,
+    );
+  }
+}
+
+/** Capture and record the named poster frame after settling, health, and hygiene checks. */
 async function capturePoster({ blur = true, holdFrames = 45 } = {}) {
   await waitSettled();
+  await assertOnlineHealth();
   if (blur) {
     await blurActive();
   }
@@ -279,18 +310,6 @@ async function press(key, code, windowsVirtualKeyCode) {
   for (const type of ["rawKeyDown", "keyUp"]) {
     await send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode });
   }
-}
-
-async function enableManualOffline() {
-  const ok = await evaluate(`fetch("/api/source/connectivity", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ manual_offline: true, reason: "website capture" })
-  }).then(r => r.ok)`);
-  if (!ok) {
-    throw new Error("Could not enable Work offline via /api/source/connectivity");
-  }
-  await waitFor("!!document.querySelector('[data-manual-offline=\"true\"]')", 15_000);
 }
 
 /** 1. Repository Overview — poster framed at the top showing metrics, sparkline, and summary. */
@@ -351,67 +370,144 @@ async function treemap() {
   await movePointerAway();
 }
 
-/** 3. Offline Pull Requests & Guided Review — PR list scroll -> Guided Review -> Split Diff. */
+/** Scroll an element into view inside its own scroll container without scrolling `window`. */
+async function scrollSidebarTo(selector) {
+  await evaluate(`(() => {
+    const container = document.querySelector("#tree-content");
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!container || !el) return;
+    const cRect = container.getBoundingClientRect();
+    const eRect = el.getBoundingClientRect();
+    const target = container.scrollTop + (eRect.top - cRect.top) - Math.round(cRect.height * 0.25);
+    container.scrollTop = Math.max(0, target);
+    window.scrollTo(0, 0);
+  })()`);
+  await pause(120);
+}
+
+/** 3. Pull Requests & Native GitHub Stacked PRs — nav scroll -> Stack Overview -> multiple PRs (Docs, Split Diff, Guided Review). */
 async function pulls() {
-  if (!(await evaluate("!!document.querySelector('[data-manual-offline=\"true\"]')"))) {
-    await enableManualOffline();
-  }
+  await click('.nav-tab-bar [data-tab="pulls"]');
+  await visible(".github-pulls-row[data-number]");
+  await click('[data-pulls-filter="all"]');
+  await visible('[data-pulls-filter="all"][aria-selected="true"]');
+  await waitSettled();
+  await assertOnlineHealth();
+
   if (!cli.posterOnly) {
-    await click('.nav-tab-bar [data-tab="pulls"]');
-    await visible(".github-pulls-row[data-number]");
-    await click('[data-pulls-filter="all"]');
-    await visible('[data-pulls-filter="all"][aria-selected="true"]');
-    await waitSettled();
-    const distance = 620;
-    await waitFor(
-      `document.querySelector("#preview-pane").scrollHeight > ${distance + HEIGHT}`,
-      READY_MS,
-    );
     await blurActive();
     await assertHygiene();
-    await hold(30);
-    await scroll("#preview-pane", distance, 72);
-    await hold(24);
+    await hold(18);
+    // Scroll the Pulls nav column to showcase real PR volume and native GitHub stacked PR groups.
+    await scroll("#tree-content", 460, 42);
+    await hold(14);
+    await scroll("#tree-content", 140, 28);
+    await hold(10);
   }
-  await send("Page.navigate", { url: `${base}/pull/974` });
+
+  // Locate and expand the 7-PR native GitHub stack (#1416) inside #tree-content (never scrolling window).
   await waitFor(
-    'document.querySelector(".github-pull-header .github-pull-number")?.innerText.includes("#974")',
+    "!!document.querySelector('.github-pulls-stack-row[data-stack=\"1416\"]')",
     READY_MS,
   );
-  await visible('.github-pulls-row.selected[data-number="974"]');
-  await visible(".github-pull-guided-review .github-pull-guide-steps-number");
+  await scrollSidebarTo('.github-pulls-stack-row[data-stack="1416"]');
+  if (
+    !(await evaluate("!!document.querySelector('.github-pulls-whole-row[data-stack=\"1416\"]')"))
+  ) {
+    await click('.github-pulls-stack-row[data-stack="1416"]');
+    await visible('.github-pulls-whole-row[data-stack="1416"]');
+  }
   await waitSettled();
-  // Select Guided Review Step 1 so the poster showcases the outline + cited syntax-highlighted diff.
-  await evaluate(`(() => {
-    const links = [...document.querySelectorAll('.preview-surface-host[data-surface-state="active"] .github-pull-guided-review .github-pull-guide-steps-link, .github-pull-guided-review .github-pull-guide-steps-link')];
-    links[1]?.click();
-  })()`);
-  await waitFor(
-    '!!document.querySelector(".github-pull-guided-review .diff-file-view, .github-pull-guided-review .metabrowser-diff-host, .github-pull-guided-review pre")',
-    READY_MS,
-  );
+
+  // Open Stack Overview (/stack/1416) to showcase native multi-PR stack navigation and combined diff.
+  await click('.github-pulls-whole-row[data-stack="1416"]');
+  await visible(".pull-stack-host > .github-pull-header");
   await waitSettled();
-  await pause(450);
-  await capturePoster({ blur: true, holdFrames: 54 });
+  await assertOnlineHealth();
+  // Expand the stack members card inside Stack Overview so all 7 stacked PR layers are clearly visible.
+  if (
+    await evaluate(
+      '!!document.querySelector(".pull-stack-host .github-pull-stack-members-body-collapsed")',
+    )
+  ) {
+    await click(".pull-stack-host .github-pull-stack-members-toggle");
+    await waitSettled();
+  }
+  await evaluate('document.querySelector("#preview-pane").scrollTop = 0; window.scrollTo(0, 0);');
+  await scrollSidebarTo('.github-pulls-stack-row[data-stack="1416"]');
+  await waitSettled();
+  await pause(350);
+
+  // Poster showcases green Cloud Status, expanded 7-PR Stack #1416 in nav, Stack Overview, and combined Split Diff.
+  await capturePoster({ blur: true, holdFrames: 48 });
   if (cli.posterOnly) {
     return;
   }
-  // Advance to Guided Review Step 2, then switch to Changes (Split Diff).
-  await evaluate(`(() => {
-    const links = [...document.querySelectorAll('.preview-surface-host[data-surface-state="active"] .github-pull-guided-review .github-pull-guide-steps-link, .github-pull-guided-review .github-pull-guide-steps-link')];
-    links[2]?.click();
-  })()`);
+
+  // Scroll through Stack #1416's combined Split Diff.
+  await scroll("#preview-pane", 540, 44);
+  await hold(20);
+
+  // Click into stacked pull request 1425 (7/7 in stack 1416) and browse its rendered Markdown Docs diff.
+  await scrollSidebarTo('.github-pulls-row[data-number="1425"]');
+  await click('.github-pulls-row[data-number="1425"]');
+  await waitFor(
+    'document.querySelector(".github-pull-header .github-pull-number")?.innerText.includes("#1425")',
+    READY_MS,
+  );
   await waitSettled();
-  await pause(400);
-  await hold(36);
+  await evaluate("window.scrollTo(0, 0)");
+  await hold(18);
+  await press("d", "KeyD", 68);
+  await waitSettled();
+  await pause(300);
+  await hold(26);
+  await scroll("#preview-pane", 340, 34);
+  await hold(16);
+
+  // Click a second PR in the same stack (#1421, 4/7) and browse its syntax-highlighted Split Diff.
+  await scrollSidebarTo('.github-pulls-row[data-number="1421"]');
+  await click('.github-pulls-row[data-number="1421"]');
+  await waitFor(
+    'document.querySelector(".github-pull-header .github-pull-number")?.innerText.includes("#1421")',
+    READY_MS,
+  );
+  await waitSettled();
   await press("g", "KeyG", 71);
   await waitFor(
     "!!document.querySelector('.preview-surface-host[data-surface-state=\"active\"] .metabrowser-diff-host .diff-file-view, .metabrowser-diff-host .diff-file-view')",
     READY_MS,
   );
   await waitSettled();
-  await pause(450);
-  await hold(54);
+  await evaluate("window.scrollTo(0, 0)");
+  await pause(300);
+  await hold(26);
+  await scroll("#preview-pane", 420, 36);
+  await hold(16);
+
+  // Jump to Guided Review pull request 974 and step into Step 1 with its cited syntax-highlighted diff.
+  await send("Page.navigate", { url: `${base}/pull/974` });
+  await waitFor(
+    'document.querySelector(".github-pull-header .github-pull-number")?.innerText.includes("#974")',
+    READY_MS,
+  );
+  await visible(".github-pull-guided-review .github-pull-guide-steps-number");
+  await waitSettled();
+  await evaluate(`(() => {
+    const links = [...document.querySelectorAll('.preview-surface-host[data-surface-state="active"] .github-pull-guided-review .github-pull-guide-steps-link, .github-pull-guided-review .github-pull-guide-steps-link')];
+    links[1]?.click();
+    window.scrollTo(0, 0);
+  })()`);
+  await waitFor(
+    '!!document.querySelector(".github-pull-guided-review .diff-file-view, .github-pull-guided-review .metabrowser-diff-host, .github-pull-guided-review pre")',
+    READY_MS,
+  );
+  await waitSettled();
+  await assertOnlineHealth();
+  await pause(300);
+  await hold(34);
+  await scroll("#preview-pane", 320, 30);
+  await hold(22);
 }
 
 /** 4. Git Commit Graph & Local Diffs — multi-branch graph + syntax-highlighted Split Diff. */
@@ -419,13 +515,14 @@ async function commits() {
   await click('.nav-tab-bar [data-tab="git"]');
   await visible("#tab-git .git-graph-row[data-ordinal]");
   await waitSettled();
-  // Pick a recent commit with a compact header and clean syntax-highlighted code Split Diff.
+  // Pick a visible recent code commit with a compact header and clean syntax-highlighted Split Diff.
   const ordinal = await evaluate(`(() => {
-    const rows = [...document.querySelectorAll("#tab-git .git-graph-row[data-ordinal]")];
+    const rows = [...document.querySelectorAll("#tab-git .git-graph-row[data-ordinal]")].slice(0, 15);
     const match =
-      rows.find(row => /\\bfix\\(macos\\): handle CI VM/i.test(row.textContent || "")) ||
-      rows.find(row => /\\b(perf|fix|feat)\\((table|diff|syntax|cache)/i.test(row.textContent || "")) ||
+      rows.find(row => /\\b(feat|fix)\\(macos\\):/i.test(row.textContent || "")) ||
+      rows.find(row => /\\b(perf|fix|feat)\\((table|diff|syntax|cache|github|ui|plugins)/i.test(row.textContent || "")) ||
       rows[0];
+    if (match) match.scrollIntoView({ block: "nearest" });
     return match ? match.getAttribute("data-ordinal") : "0";
   })()`);
   await click(`#tab-git .git-graph-row[data-ordinal="${ordinal}"]`);
@@ -510,13 +607,14 @@ async function search() {
   await click('.nav-tab-bar [data-tab="git"]');
   await visible("#tab-git .git-graph-row[data-ordinal]");
   await waitSettled();
-  // Select a code commit in the background so the palette floats over code + commit graph.
+  // Select a visible recent code commit in the background so the palette floats over code + commit graph.
   const ordinal = await evaluate(`(() => {
-    const rows = [...document.querySelectorAll("#tab-git .git-graph-row[data-ordinal]")];
+    const rows = [...document.querySelectorAll("#tab-git .git-graph-row[data-ordinal]")].slice(0, 15);
     const match =
-      rows.find(row => /\\bfix\\(macos\\): handle CI VM/i.test(row.textContent || "")) ||
-      rows.find(row => /\\b(perf|fix|feat)\\((table|diff|syntax|cache)/i.test(row.textContent || "")) ||
+      rows.find(row => /\\b(feat|fix)\\(macos\\):/i.test(row.textContent || "")) ||
+      rows.find(row => /\\b(perf|fix|feat)\\((table|diff|syntax|cache|github|ui|plugins)/i.test(row.textContent || "")) ||
       rows[0];
+    if (match) match.scrollIntoView({ block: "nearest" });
     return match ? match.getAttribute("data-ordinal") : "0";
   })()`);
   await click(`#tab-git .git-graph-row[data-ordinal="${ordinal}"]`);
@@ -605,7 +703,8 @@ try {
   if (cli.useCorpus) {
     buildCorpus();
     restoreCache();
-    demoServer = await startServer({ github: "cache" });
+    // Always film with live `gh` so Cloud Status stays online (green) across every clip and poster.
+    demoServer = await startServer({ github: "live" });
     port = String(demoServer.port);
   }
   base = `http://127.0.0.1:${port}`;
@@ -640,6 +739,7 @@ try {
   await waitFor('document.readyState === "complete"', READY_MS);
   await visible("#tab-files .tree-item");
   await waitSettled();
+  await assertOnlineHealth();
   await pause(450);
   await shoot();
   mark("end");

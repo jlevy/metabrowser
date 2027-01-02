@@ -4,6 +4,75 @@ All notable changes to Metabrowser are documented here.
 Release sections are written at release time from Git history and project beads; see
 [Release Notes](docs/dev-publishing.md#release-notes).
 
+## 0.22.0
+
+### Features
+
+- **Bundled Agent Skill and `metab skill` self-installer:** Bundled
+  `skills/metabrowser/SKILL.md` inside the `metabrowser` wheel and added
+  `metab skill install` (`--global`, `--project`, `--claude`), `status`, `show`, and
+  `uninstall` so coding agents keep their installed skill aligned with the active CLI
+  release.
+- **Release update checker (`metab updates`):** Added `metab updates` (including
+  `--json`) to check available CLI and macOS app releases and power the native app’s
+  Check for Updates UI.
+- **TTY-aware `metab open` and explicit `--detach` opt-in:** Updated `metab open` and
+  `metab logs open` to hand off to `Metabrowser.app` when installed, run a foreground
+  browser server on interactive terminals without the app, report what it is doing and
+  why, and require explicit `--detach` (returning exit status 4 in non-interactive runs
+  without `--detach`) before spawning a detached background server.
+- **Cloud Status host diagnostics and connectivity hardening:** Surfaced per-host
+  reachability diagnostics, recent recovery history, retry countdown timers, manual
+  Check-now and Refresh controls inside the Cloud Status popover, correlated network
+  probes in the Errors tab, and automatic canary recovery while preventing false offline
+  flashes and double-counted failures.
+- **Typography, reading width, and nav header refinements:** Calibrated the default
+  reading width to 98 characters with unified boxed-prose measure and compact card
+  insets, unified tab and chooser tally styling via `.control-tally` while keeping the
+  Pulls and Issues `Open`/`Closed`/`All` chooser joined at default widths, aligned
+  header activity meter bars with the cloud baseline, and moved Refresh into the Cloud
+  Status popover.
+- **Built-in Code Analysis plugin paused by default:** Disabled the experimental
+  `code-analysis` (`fdu`) built-in plugin by default while it stabilizes in progress.
+
+### Fixes
+
+- **Issues tab redirect loop on `/issue/<pr>` links:** Replaced history
+  (`history.replaceState`) and restored the prior Issues tab destination when `#N`
+  autolinks or `/issue/<pr>` URLs redirect to `/pull/<pr>`, preventing the Issues nav
+  tab from reverting to Pulls and fixing Back-button traps and silent `openRoute`
+  fallbacks.
+- **Wrapped PR/Issue titles and menu URL wrapping:** Allowed multi-line Pull Request and
+  Issue titles to flow full width beneath the upper-right `#number`, and wrapped long
+  URLs cleanly at delimiters across all dropdown menus and popovers.
+- **Root record-table arrays in Structured view:** Rendered root JSON and YAML
+  record-list arrays as compact subtables and forwarded **Open as table** directly to
+  the Table view.
+
+### Performance
+
+- **Guarded C-first YAML acceleration:** Added guarded PyYAML `CSafeLoader` fast paths
+  with automatic fallback and pure-emitter parity verification for faster structured
+  YAML browsing.
+
+### Guidelines and Content
+
+- **Agent Skill updates:** Updated
+  [skills/metabrowser/SKILL.md](skills/metabrowser/SKILL.md) to document `metab skill`
+  self-installation and status checks, bidirectional CLI/app discovery, and TTY-aware
+  `metab open` / `metab open --detach` guidance.
+
+### Documentation
+
+- **Self-hosted website manuals, Markdown mirrors, and updated demos:** Added
+  agent-friendly `.md` twins and `llms.txt` across
+  [metabrowser.dev](https://metabrowser.dev), self-hosted the Agent Skill
+  (`/docs/skill.html`, `/docs/skill.md`) and bounded checked-in repository mirrors
+  (`/repo/*`, `/raw/*`), rewrote System Design and aligned installation and
+  uninstallation guides, added optional cookieless analytics support, highlighted
+  full-tree usage stats and native GitHub PR stacks, and regenerated all website and
+  README demo videos and posters.
+
 ## 0.21.0
 
 ### Features

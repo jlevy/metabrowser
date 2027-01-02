@@ -528,7 +528,8 @@ export function pendingSection(named) {
 }
 
 /**
- * Build a page title heading: state icon, two-line clamped title, and bold `#N` number.
+ * Build a page title heading: state icon, floated upper-right `#N` number, and wrapping title
+ * text so wrapped lines flow across the full header width below the line-1 corner elements.
  *
  * @param {Node} icon
  * @param {Array<Node | string>} words
@@ -536,10 +537,11 @@ export function pendingSection(named) {
  */
 export function titleHeading(icon, words, number) {
   const titleText = h("span", { class: "github-pull-title-text" }, words);
+  const numberEl = h("span", { class: "github-pull-number" }, [`#${number}`]);
   const heading = h(
     "h1",
     { class: "page-heading github-pull-title github-pull-title-with-state" },
-    [icon, titleText, " ", h("span", { class: "github-pull-number" }, [`#${number}`])],
+    [icon, numberEl, " ", titleText],
   );
   return { heading, titleText };
 }
@@ -772,7 +774,9 @@ export function tabCountPill(count, mb) {
   if (typeof count !== "number" || !Number.isFinite(count) || count < 0) {
     return null;
   }
-  return h("span", { class: "github-section-count" }, [mb.formatInteger(Math.trunc(count))]);
+  return h("span", { class: "control-tally github-section-count" }, [
+    ` ${mb.formatInteger(Math.trunc(count))}`,
+  ]);
 }
 
 /**

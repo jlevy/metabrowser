@@ -617,7 +617,7 @@ type MetabrowserNavigationApi = Readonly<{
    * loaded, and the caller then lets the browser follow the link. The shell's tab
    * controller opens it (static/main-tabs.js, `openRoute`).
    */
-  openRoute(href: string): boolean;
+  openRoute(href: string, options?: { replace?: boolean }): boolean;
 }>;
 
 type MetabrowserNavigationTarget = Readonly<{
@@ -1023,6 +1023,14 @@ type MetabrowserFormatterRuntime = Readonly<{
     epochSeconds: number | null | undefined,
     options?: MetabrowserAgeLabelOptions,
   ): string;
+  /** Split a URL, path, or slashed ref into segments for `<wbr>` wrapping. */
+  breakableUrlParts(text: string): string[];
+  /** A URL, path, or slashed ref as nodes interleaved with `<wbr>` at natural breakpoints. */
+  breakableUrlNodes(doc: Document, text: string): Array<Node | string>;
+  /** `breakableUrlNodes` as escaped HTML with `<wbr>` between segments. */
+  breakableUrlHtml(text: string): string;
+  /** Populate an element with a wrap-friendly URL, path, or slashed ref using `<wbr>`. */
+  setBreakableUrlContent(element: Element, text: string, doc?: Document): void;
   countClass(value: number): "" | "count-large";
   /** What a change set's summary says, in a count summary's parts: "35 files changed · 2 A,
    *  3 D, 30 M · +1,234 −3,423", its file count and its brief change line, its text, and its
@@ -1705,6 +1713,8 @@ type MetabrowserFilterOption = {
   /** In a dropdown, the letter that chooses this row while the menu is open and has focus. */
   key?: string;
   label: string;
+  /** Optional inline numeric tally rendered inside a `.chip` via `.control-tally`. */
+  tally?: number | string;
   /** The chip's tooltip, its `data-tip-text` (`ChipOption` in filter-controls.js). */
   tip?: string;
   title?: string;
@@ -2667,6 +2677,11 @@ type MetabrowserSdk = {
     options?: MetabrowserAgeOptions,
   ): { label: string; className: string };
   formatTimestamp(secondsSinceEpoch: number): string;
+  /** A URL, path, or slashed ref as nodes interleaved with `<wbr>` at natural breakpoints
+   *  (docs/design-system.md, "URLs in Menus and Narrow Surfaces"). */
+  breakableUrlNodes(text: string): Array<Node | string>;
+  /** Populate an element with a wrap-friendly URL, path, or slashed ref using `<wbr>`. */
+  setBreakableUrlContent(element: Element, text: string): void;
   /** A commit's or pull request's title as nodes for its element: a conventional-commit
    *  prefix in `span.title-prefix`, at regular weight, then the rest. */
   titleNodes(title: string): Array<Node | string>;
@@ -3630,6 +3645,7 @@ type MetabrowserCatalogFeedRuntime = Readonly<{
     yieldControl(): Promise<void>;
   }>;
   BULK_APPLY_SLICE_ITEMS: number;
+  PARTIAL_REFETCH_COOLDOWN_MS: number;
   create(options: {
     catalog: Pick<
       MetabrowserKnownFileCatalogApi,
@@ -3646,6 +3662,10 @@ type MetabrowserCatalogFeedRuntime = Readonly<{
     scheduleRetry?: (callback: () => void, delayMs: number) => number;
     cancelRetry?: (handle: number) => void;
     yieldControl?: () => Promise<void>;
+    isVisible?: () => boolean;
+    timeoutMs?: number;
+    now?: () => number;
+    partialRefetchCooldownMs?: number;
   }): MetabrowserCatalogFeedApi;
 }>;
 
@@ -6455,7 +6475,7 @@ declare global {
     onHistory(): void;
     open(id: string, options?: { fromClick?: boolean }): void;
     /** Open an address Pulls or Commits holds in place, as a link names it; see the SDK's. */
-    openRoute(href: string): boolean;
+    openRoute(href: string, options?: { replace?: boolean }): boolean;
     register(panel: MetabrowserNavPanel): void;
     remember(): void;
     remove(id: string): void;
@@ -7351,7 +7371,7 @@ declare global {
     MetabrowserMainTabs?: Readonly<{
       create(deps: MetabrowserMainTabsDeps): MetabrowserMainTabsController;
       /** The shell's controller's `openRoute`, false before the shell has made one. */
-      openRoute(href: string): boolean;
+      openRoute(href: string, options?: { replace?: boolean }): boolean;
       REVEAL_ROUTES: readonly MetabrowserRevealRoute[];
       landingRoute(
         source: "startup" | "user" | "popstate",

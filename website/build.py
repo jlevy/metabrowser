@@ -2,9 +2,13 @@
 
 import argparse
 import json
+import multiprocessing
 import os
+import posixpath
 import re
+import sys
 from collections.abc import Mapping
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from html import escape, unescape
@@ -39,23 +43,43 @@ from metabrowser.table_breaks import insert_table_cell_breaks
 from website import visuals
 from website.manuals import (
     MANUAL_DESCRIPTIONS,
+    MANUAL_TITLE_OVERRIDES,
     MANUALS,
+    NAV_GROUPS,
     REPO,
     FeatureCard,
+    QuickStart,
+    RepoMirrorPlan,
+    discover_repo_mirrors,
+    extract_markdown_title,
     published_macos_release,
     quick_start,
     readme_built_for_note_html,
+    readme_built_for_note_markdown,
+    readme_feature_bullets,
     readme_feature_cards,
     readme_intro_html,
+    readme_intro_markdown,
+    readme_intro_paragraphs,
     readme_sections,
+    relative_href,
+    render_directory_index_markdown,
     render_sidebar,
+    render_stub_markdown,
     rewrite,
+    rewrite_markdown,
+    strip_yaml_frontmatter,
 )
 
 SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
 APP = ROOT / "src/metabrowser"
 HOME = "website/index.md"
+PUBLIC_REPO_EXAMPLES_NOTE = (
+    "Pass any public GitHub URL to `uvx` or `metab open` "
+    "(requires Git; macOS, Linux, or WSL for GitHub URLs). "
+    "The first run mirrors the repository locally; subsequent opens are instant."
+)
 _CF_TOKEN_RE = re.compile(r"^[A-Za-z0-9]{16,64}$")
 _UUID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -187,13 +211,19 @@ def fonts(output: Path) -> str:
     return css_text
 
 
-def build(output: Path, media: Path | None = None, *, retain_previous: bool = False) -> None:
+def build(
+    output: Path,
+    media: Path | None = None,
+    *,
+    retain_previous: bool = False,
+    include_mirrors: bool = True,
+) -> None:
     """Publish only complete builds. Never delete a directory supplied on the CLI."""
     output.mkdir(parents=True, exist_ok=True)
     assets = output / "assets"
     with TemporaryDirectory(dir=output.parent) as work:
         staged = Path(work)
-        render(staged, media)
+        render(staged, media, include_mirrors=include_mirrors)
         files = [path.relative_to(staged) for path in staged.rglob("*") if path.is_file()]
         for path in files:
             if any((output / p).is_symlink() for p in path.parents):
@@ -219,7 +249,10 @@ def build(output: Path, media: Path | None = None, *, retain_previous: bool = Fa
 
 OG_WIDTH = 1200
 OG_HEIGHT = 630
-DEFAULT_DESCRIPTION = "Fast local browser for files, Git history, and offline PRs."
+DEFAULT_DESCRIPTION = (
+    "Effortlessly review millions of files and thousands of PRs. "
+    "Web and native macOS app with fast offline caching."
+)
 TWITTER_CREATOR = "@ojoshe"
 DARK_THEME_COLOR = "#15171e"
 EARLY_FONT_OVERRIDE_STYLE = (
@@ -245,6 +278,15 @@ SPECULATION_RULES = (
     '{"prefetch":[{"where":{"href_matches":"/*"},"eagerness":"moderate"}]}'
     "</script>"
 )
+# Render Static Sites serve physical index.html files directly without applying
+# routes redirects, so normalize direct /index.html and /docs/index.html visits
+# before paint while preserving file:// local previews, queries, and fragments.
+CANONICAL_INDEX_SCRIPT = (
+    "<script>(function(){"
+    "if(location.protocol!=='file:'&&location.pathname.endsWith('/index.html'))"
+    "history.replaceState(null,'',location.pathname.slice(0,-10)+location.search+location.hash);"
+    "})();</script>"
+)
 ICO_SIZES = (16, 32)
 FAVICON_PNG_SIZE = 32
 APPLE_TOUCH_ICON_SIZE = 180
@@ -257,6 +299,235 @@ class _FaviconBundle:
     svg: str
     png_32: str
     apple_touch: str
+
+
+@dataclass(frozen=True)
+class _DocPageContext:
+    """Immutable inputs shared by every non-homepage document render (serial or worker)."""
+
+    root: Path
+    header_template: str
+    glyphs: dict[str, str]
+    icon: str
+    css: str
+    script: str
+    og_image: str
+    og_alt: str
+    favicons: _FaviconBundle
+    face_paths: dict[tuple[str, int | None, str], str]
+    kpress_dir: str
+    analytics_snippet: str
+    uvx_cli: str
+    mirror_plan: RepoMirrorPlan | None
+
+
+@dataclass(frozen=True)
+class _RenderedDocPage:
+    """Deterministic output produced for a single document page."""
+
+    route: str
+    html: str
+    markdown: str
+    images: tuple[tuple[str, bytes], ...]
+    asset_manifest: AssetManifest
+
+
+_worker_doc_ctx: _DocPageContext | None = None
+
+
+def _init_doc_worker(ctx: _DocPageContext) -> None:
+    global _worker_doc_ctx
+    _worker_doc_ctx = ctx
+
+
+def _hashed_asset_path(name: str, data: bytes) -> str:
+    path = Path(name)
+    return f"assets/{path.stem}-{sha256(data).hexdigest()[:20]}{path.suffix}"
+
+
+def _render_doc_page(
+    ctx: _DocPageContext,
+    source: str,
+    route: str,
+    markdown: str,
+    mirrored: bool,
+) -> _RenderedDocPage:
+    """Render one non-homepage Markdown page into HTML, Markdown twin, and asset records."""
+    route_dir = posixpath.dirname(route)
+    depth = 0 if not route_dir else route_dir.count("/") + 1
+    base = "../" * depth
+    start = relative_href("index.html", route_dir)
+    docs_href = relative_href(MANUALS["docs/README.md"], route_dir)
+    drawer_btn = (
+        '<button type="button" class="icon-btn mb-drawer-toggle" id="doc-drawer-toggle" '
+        'aria-controls="doc-sidebar" aria-expanded="false" aria-label="Toggle manuals menu" '
+        f'title="Manuals">{ctx.glyphs["list"]}</button>'
+    )
+    nav = Template(ctx.header_template).substitute(
+        github=ctx.glyphs["github"],
+        gear=ctx.glyphs["gear"],
+        icon=base + ctx.icon,
+        home=start,
+        repo=REPO,
+        docs=docs_href,
+        header_class=" mb-docs-header",
+        drawer_btn=drawer_btn,
+        start_state="",
+        docs_state=" active",
+        start_current="",
+        docs_current=' aria-current="page"',
+    )
+    html_markdown = strip_yaml_frontmatter(markdown)
+    title = MANUAL_TITLE_OVERRIDES.get(route) or extract_markdown_title(markdown, fallback=source)
+    page_title = f"{title} | Metabrowser"
+    if route in MANUAL_DESCRIPTIONS:
+        description = MANUAL_DESCRIPTIONS[route]
+    else:
+        derived = _extract_description(html_markdown)
+        description = (
+            f"Mirrored repository document {source} from Metabrowser."
+            if derived == DEFAULT_DESCRIPTION
+            else derived
+        )
+    canonical = route.removesuffix("index.html")
+    page_url = f"https://metabrowser.dev/{canonical}"
+    og_url = f"https://metabrowser.dev/{ctx.og_image}"
+    md_name = Path(route).with_suffix(".md").name
+    alt_md = (
+        f'<link rel="alternate" type="text/markdown" href="{escape(md_name)}">\n'
+        f'<link rel="describedby" type="text/markdown" href="{base}llms.txt">\n'
+    )
+    robots_meta = '<meta name="robots" content="noindex">\n' if mirrored else ""
+    preload_keys = (("sans", None, "normal"), ("sans", 0, "normal"), ("mono", None, "normal"))
+    early_head = (
+        EARLY_FONT_OVERRIDE_STYLE
+        + "\n"
+        + "\n".join(
+            f'<link rel="preload" as="font" type="font/woff2" href="{base}{ctx.face_paths[key]}" crossorigin>'
+            for key in preload_keys
+        )
+        + "\n"
+    )
+    head = (
+        f'<meta name="description" content="{escape(description)}">\n'
+        f"{robots_meta}"
+        f'<link rel="canonical" href="{page_url}">\n'
+        f"{CANONICAL_INDEX_SCRIPT}\n"
+        f"{alt_md}"
+        f'<link rel="icon" href="{base}favicon.ico" sizes="32x32">\n'
+        f'<link rel="icon" type="image/png" sizes="32x32" href="{base}{ctx.favicons.png_32}">\n'
+        f'<link rel="icon" type="image/svg+xml" href="{base}{ctx.favicons.svg}">\n'
+        f'<link rel="apple-touch-icon" sizes="180x180" href="{base}{ctx.favicons.apple_touch}">\n'
+        f'<link rel="manifest" href="{base}site.webmanifest">\n'
+        '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">\n'
+        f'<meta name="theme-color" media="(prefers-color-scheme: dark)" content="{DARK_THEME_COLOR}">\n'
+        '<meta property="og:site_name" content="Metabrowser">\n'
+        f'<meta property="og:description" content="{escape(description)}">\n'
+        f'<meta property="og:url" content="{page_url}">\n'
+        f'<meta property="og:image" content="{og_url}">\n'
+        '<meta property="og:image:type" content="image/png">\n'
+        f'<meta property="og:image:width" content="{OG_WIDTH}">\n'
+        f'<meta property="og:image:height" content="{OG_HEIGHT}">\n'
+        f'<meta property="og:image:alt" content="{escape(ctx.og_alt)}">\n'
+        f'<meta name="twitter:creator" content="{TWITTER_CREATOR}">\n'
+        f'<meta name="twitter:description" content="{escape(description)}">\n'
+        f'<meta name="twitter:image" content="{og_url}">\n'
+        f'<meta name="twitter:image:alt" content="{escape(ctx.og_alt)}">\n'
+        f'<link rel="stylesheet" href="{base}{ctx.css}">\n'
+        f'<script defer src="{base}{ctx.script}"></script>\n'
+        f"{ctx.analytics_snippet}"
+        f"{SPECULATION_RULES}"
+    )
+
+    collected_images: dict[str, bytes] = {}
+
+    def record_image(name: str, data: bytes) -> str:
+        rel = _hashed_asset_path(name, data)
+        collected_images[rel] = data
+        return rel
+
+    def transform(tree: DocumentTree) -> DocumentTree:
+        tree = rewrite(tree, source, record_image, target_route=route, mirror_plan=ctx.mirror_plan)
+        broken = insert_table_cell_breaks(tree.html)
+        return replace(tree, html=broken) if broken is not tree.html else tree
+
+    page = render_page(
+        DocumentInput(
+            title=page_title,
+            source_path=source,
+            logical_path=route,
+            source_text=html_markdown,
+            trust_mode="sanitized",
+        ),
+        RenderOptions(
+            **document_options(),
+            mono_font="system",
+            prose_font="sans",
+            content_card=True,
+            widgets={
+                "settings": "off",
+                "doc-actions": {
+                    "print": False,
+                    "markdown": True,
+                    "markdown_url": md_name,
+                },
+            },
+            include_toc="auto",
+            asset_mode="linked",
+            asset_url_prefix=f"{base}{ctx.kpress_dir}/",
+            head_extra_html=head,
+            header_html="",
+            transform_tree=transform,
+            footer_html=_render_footer_html(uvx_cli=ctx.uvx_cli, base=base),
+        ),
+    )
+    if page.diagnostics:
+        if not mirrored:
+            raise ValueError(f"{source}: {page.diagnostics}")
+        errors = [diag for diag in page.diagnostics if diag.get("severity") == "error"]
+        if errors:
+            raise ValueError(f"{source}: {errors}")
+    html = page.html
+    html = re.sub(
+        r'(<link\s+rel="stylesheet"\s+href="[^"]*style-tokens\.css"[^>]*>)',
+        lambda m: f"{early_head}{m.group(1)}",
+        html,
+        count=1,
+    )
+    html = re.sub(
+        r'<link\s+rel="stylesheet"\s+href="([^"]*(?:print|print-fonts)\.css)"\s*/?>',
+        r'<link rel="stylesheet" href="\1" media="print">',
+        html,
+    )
+    html = html.replace(
+        '<meta property="og:type" content="website">',
+        '<meta property="og:type" content="article">',
+        1,
+    )
+    html = _wrap_doc_shell(html, nav, render_sidebar(route))
+    menu_html = _render_settings_menu(ctx.glyphs, include_reading_font=True)
+    html = html.replace("</body>", f"  {menu_html}\n</body>", 1)
+    html = _decorate_directional_links(html, ctx.glyphs, docs_external_only=True)
+    local_assets = [replace(item, public_url=None) for item in page.assets.assets]
+    rewritten_md = rewrite_markdown(
+        markdown, source, record_image, target_route=route, mirror_plan=ctx.mirror_plan
+    )
+    footer_md = _render_footer_markdown(uvx_cli=ctx.uvx_cli, base=base)
+    return _RenderedDocPage(
+        route=route,
+        html=html,
+        markdown=f"{rewritten_md.rstrip()}\n\n{footer_md}",
+        images=tuple(sorted(collected_images.items())),
+        asset_manifest=replace(page.assets, assets=local_assets),
+    )
+
+
+def _render_doc_page_worker(
+    args: tuple[str, str, str, bool],
+) -> _RenderedDocPage:
+    if _worker_doc_ctx is None:
+        raise RuntimeError("Document worker context was not initialized")
+    return _render_doc_page(_worker_doc_ctx, *args)
 
 
 def _verify_png(data: bytes, expected_size: tuple[int, int], label: str) -> None:
@@ -300,17 +571,34 @@ def _verify_svg(data: bytes, label: str) -> None:
 
 
 def _extract_description(markdown: str, *, limit: int = 180) -> str:
-    """Derive a clean plain-text page description from the first real prose paragraph."""
-    html = parse_markdown(markdown, title="", trust_mode="sanitized").html
+    """Derive a clean plain-text page description from opening prose paragraphs."""
+    # Only the opening paragraphs contribute to a 180-char meta description; avoid
+    # parsing multi-hundred-KB mirrored documents twice just to read the lead.
+    sample = markdown[:8192]
+    if len(markdown) > 8192:
+        cutoff = sample.rfind("\n\n")
+        if cutoff > 256:
+            sample = sample[:cutoff]
+    html = parse_markdown(sample, title="", trust_mode="sanitized").html
+    paragraphs: list[str] = []
     for match in re.finditer(r"<p>(.*?)</p>", html, flags=re.DOTALL):
         plain = re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", "", match.group(1)))).strip()
         if len(plain) < 20 or plain == "METABROWSER_GALLERY":
             continue
-        if len(plain) <= limit:
-            return plain
-        cut = plain[:limit].rsplit(" ", 1)[0].rstrip(".,;:-\u2014")
-        return f"{cut}…"
-    return DEFAULT_DESCRIPTION
+        paragraphs.append(plain)
+    if not paragraphs:
+        return DEFAULT_DESCRIPTION
+    combined = paragraphs[0]
+    for extra in paragraphs[1:]:
+        candidate = f"{combined} {extra}"
+        if len(candidate) <= limit:
+            combined = candidate
+        else:
+            break
+    if len(combined) <= limit:
+        return combined
+    cut = combined[:limit].rsplit(" ", 1)[0].rstrip(".,;:-\u2014")
+    return f"{cut}…"
 
 
 def _load_og_image(output: Path) -> str:
@@ -385,9 +673,10 @@ def _render_inline_markdown(markdown: str) -> str:
 
 
 def _render_intro_section(intro_html: str) -> str:
-    """Render the two README orientation paragraphs in the homepage overview flow."""
+    """Render the README orientation paragraphs under the How Does It Work? heading."""
     return (
-        '<section class="mb-section mb-intro" id="overview" aria-label="Overview">'
+        '<section class="mb-section mb-intro" id="overview" aria-labelledby="overview-heading">'
+        '<h2 id="overview-heading">How Does It Work?</h2>'
         f'<div class="mb-intro-body">{intro_html}</div>'
         "</section>"
     )
@@ -436,7 +725,7 @@ def _render_home_sections(
     command_prefix: str,
     copy_svg: str,
     manuals_highlights: list[list[str]],
-    colophon: list[str],
+    colophon: list[str | list[str]],
 ) -> str:
     """Build reusable hairline card grids for repo examples, manuals, and colophon."""
     example_cards: list[str] = []
@@ -466,23 +755,25 @@ def _render_home_sections(
             f'<span class="mb-card-body">{escape(summary)}</span>'
             "</a>"
         )
-    colophon_paragraphs = "".join(
-        f"<p>{_render_inline_markdown(paragraph)}</p>" for paragraph in colophon
-    )
+    colophon_blocks: list[str] = []
+    for item in colophon:
+        if isinstance(item, list):
+            lines_html = "<br>".join(_render_inline_markdown(line) for line in item)
+            colophon_blocks.append(f'<p class="mb-colophon-credits">{lines_html}</p>')
+        else:
+            colophon_blocks.append(f"<p>{_render_inline_markdown(item)}</p>")
+    colophon_paragraphs = "".join(colophon_blocks)
     return (
         '<section class="mb-section" id="examples" aria-labelledby="examples-heading">'
         '<h2 id="examples-heading">Try Metabrowser on a Large Public Repository</h2>'
-        '<p class="mb-editorial-note">'
-        "Pass any public GitHub URL directly to <code>uvx</code> or <code>metab serve</code> "
-        "(requires Git; macOS, Linux, or WSL for GitHub URLs). First run mirrors the repo locally; subsequent opens are instant."
-        "</p>"
+        f'<p class="mb-editorial-note">{_render_inline_markdown(PUBLIC_REPO_EXAMPLES_NOTE)}</p>'
         f'<div class="mb-card-grid">{"".join(example_cards)}</div>'
         "</section>"
         '<section class="mb-section" id="manuals" aria-labelledby="manuals-heading">'
-        '<h2 id="manuals-heading">Read the Same Manuals Shipped with <code>metab docs</code></h2>'
+        '<h2 id="manuals-heading">Read More</h2>'
         '<p class="mb-editorial-note">'
-        "Every guide below is rendered directly from the checked-in repository Markdown: "
-        "one source for GitHub, the CLI, the Mac app, and the web."
+        "All the documentation below is also in the built-in manual, the Metabrowser "
+        "skill, and the CLI for agents (via <code>metab docs</code>)."
         "</p>"
         f'<div class="mb-card-grid mb-manual-grid">{"".join(manual_cards)}</div>'
         "</section>"
@@ -491,6 +782,239 @@ def _render_home_sections(
         f"{colophon_paragraphs}"
         "</section>"
     )
+
+
+def _render_home_markdown(
+    *,
+    headline: str,
+    subtitle: str,
+    launch: QuickStart,
+    uvx_cli: str,
+    raw_readme: str,
+    story_heading: str,
+    story_paragraphs: list[str],
+    examples: list[dict[str, str]],
+    colophon: list[str | list[str]],
+    mirror_plan: RepoMirrorPlan | None = None,
+) -> str:
+    """Build pure Markdown for /index.md from the exact same sources as index.html."""
+
+    def _no_images(_name: str, _data: bytes) -> str:
+        raise ValueError("Unexpected image in homepage Markdown")
+
+    release_url = f"{REPO}/releases/tag/macos-v{launch.version}"
+    dmg_name = Path(urlsplit(launch.dmg).path).name
+    rewritten_subtitle = rewrite_markdown(
+        subtitle, HOME, _no_images, target_route="index.html", mirror_plan=mirror_plan
+    ).strip()
+    intro_md = readme_intro_markdown(raw_readme, _no_images, mirror_plan=mirror_plan)
+    rewritten_story = [
+        rewrite_markdown(
+            paragraph, HOME, _no_images, target_route="index.html", mirror_plan=mirror_plan
+        ).strip()
+        for paragraph in story_paragraphs
+    ]
+    feature_lines = [
+        rewrite_markdown(
+            f"- **{title}.** {' '.join(body_md.split())}",
+            "README.md",
+            _no_images,
+            target_route="index.html",
+            mirror_plan=mirror_plan,
+        )
+        for title, body_md in readme_feature_bullets(raw_readme)
+    ]
+    note_raw = readme_built_for_note_markdown(raw_readme)
+    note_md = (
+        rewrite_markdown(
+            note_raw, "README.md", _no_images, target_route="index.html", mirror_plan=mirror_plan
+        ).strip()
+        if note_raw
+        else ""
+    )
+
+    example_lines: list[str] = []
+    for item in examples:
+        full_cmd = f"{launch.command} {item['target']}"
+        search_tip = f" Press `T` and search for `{item['search']}`." if item.get("search") else ""
+        example_lines.append(
+            f"- **{item['name']}:** {item['description']}{search_tip} Run `{full_cmd}`."
+        )
+
+    manual_sections: list[str] = []
+    for group_title, items in NAV_GROUPS:
+        group_lines = [f"### {group_title}", ""]
+        for label, route in items:
+            md_href = Path(route).with_suffix(".md").as_posix()
+            group_lines.append(f"- [{label}]({md_href}): {MANUAL_DESCRIPTIONS[route]}")
+        manual_sections.append("\n".join(group_lines))
+
+    colophon_blocks: list[str] = []
+    for item in colophon:
+        if isinstance(item, list):
+            colophon_blocks.append(
+                "\n".join(
+                    rewrite_markdown(
+                        f"- {entry}",
+                        HOME,
+                        _no_images,
+                        target_route="index.html",
+                        mirror_plan=mirror_plan,
+                    ).strip()
+                    for entry in item
+                )
+            )
+        else:
+            colophon_blocks.append(
+                rewrite_markdown(
+                    item, HOME, _no_images, target_route="index.html", mirror_plan=mirror_plan
+                ).strip()
+            )
+
+    parts: list[str] = [
+        f"# Metabrowser: {headline}",
+        (
+            "> Machine-readable index: [llms.txt](llms.txt). "
+            f"From a shell, run `{uvx_cli} docs` to list and read the manuals offline."
+        ),
+        rewritten_subtitle,
+        "\n".join(
+            [
+                "## Try Metabrowser",
+                "",
+                "### Native app for macOS",
+                "",
+                f"- Requirement: macOS {launch.macos}+ (Apple silicon), version `{launch.version}`",
+                f"- Download: [{dmg_name}]({launch.dmg})",
+                (
+                    "- Links: [Installation guide](docs/installation.md#the-macos-app) | "
+                    f"[Release notes]({release_url})"
+                ),
+                "",
+                "### CLI and web for macOS, Windows, and Linux",
+                "",
+                "Requires [uv](docs/installation.md#install-uv):",
+                "",
+                "```shell",
+                f"{launch.command} .",
+                "```",
+                "",
+                (
+                    "Browse your current folder, try a public repository below, or "
+                    "[install permanently](docs/installation.md#install-metab) with `uv tool install`."
+                ),
+            ]
+        ),
+        f"## How Does It Work?\n\n{intro_md}",
+        f"## {story_heading}\n\n" + "\n\n".join(rewritten_story),
+        "## What It’s Built For\n\n"
+        + "\n".join(feature_lines)
+        + (f"\n\n{note_md}" if note_md else ""),
+        "\n".join(
+            [
+                "## Try Metabrowser on a Large Public Repository",
+                "",
+                PUBLIC_REPO_EXAMPLES_NOTE,
+                "",
+                *example_lines,
+            ]
+        ),
+        "## Manuals\n\n"
+        f"All documentation below is also available offline via `metab docs` or `{uvx_cli} docs`.\n\n"
+        + "\n\n".join(manual_sections),
+        "## Colophon\n\n" + "\n\n".join(colophon_blocks),
+        _render_footer_markdown(uvx_cli=uvx_cli, base="").rstrip("\n"),
+    ]
+    return "\n\n".join(parts) + "\n"
+
+
+SITE_COPYRIGHT = "© 2027 Joshua Levy"
+
+
+def _render_footer_html(*, uvx_cli: str, base: str) -> str:
+    """Build the two-line HTML footer shared by the homepage and every manual page."""
+    return (
+        f'<p class="mb-footer-meta">{SITE_COPYRIGHT}</p>'
+        '<p class="mb-footer-agent">'
+        f"Agents: run <code>{escape(uvx_cli)} docs</code> or read "
+        f'<a href="{base}llms.txt">llms.txt</a> '
+        "(every page also serves <code>.md</code>)."
+        "</p>"
+    )
+
+
+def _render_footer_markdown(*, uvx_cli: str, base: str) -> str:
+    """Build the matching plain Markdown footer appended to every published .md twin."""
+    return (
+        "---\n\n"
+        f"{SITE_COPYRIGHT}\n\n"
+        f"Agents: run `{uvx_cli} docs` or read [llms.txt]({base}llms.txt) "
+        "(every page also serves `.md`).\n"
+    )
+
+
+def _render_llms_txt(uvx_cli: str) -> str:
+    """Build /llms.txt following llmstxt.org conventions from NAV_GROUPS and MANUAL_DESCRIPTIONS."""
+    base_url = "https://metabrowser.dev"
+    sections: list[str] = [
+        "# Metabrowser",
+        (
+            "> Effortlessly review millions of files and thousands of PRs. Understand massive "
+            "GitHub repos and see what hundreds of agents are changing on local or remote "
+            "filesystems. Web and native macOS app with fast offline caching, backed by one "
+            "Python CLI (`metab`)."
+        ),
+        f"Base URL: {base_url}",
+        (
+            "Every HTML page on metabrowser.dev has a plain Markdown twin at the same path with "
+            f"`.md` instead of `.html` (the homepage is {base_url}/index.md)."
+        ),
+        "\n".join(
+            [
+                (
+                    "From a shell or coding agent with terminal access, you can read the bundled "
+                    "manuals and Agent Skill offline with `uvx` (or `metab` once installed):"
+                ),
+                "",
+                f"- `{uvx_cli} docs`: list all manual topics with approximate sizes",
+                f"- `{uvx_cli} docs <topic>`: print any manual topic as clean Markdown",
+                f"- `{uvx_cli} skill show`: print the bundled Metabrowser Agent Skill",
+            ]
+        ),
+        "\n".join(
+            [
+                "## Overview",
+                "",
+                (
+                    f"- [Homepage]({base_url}/index.md): Download links, quick-start commands, "
+                    "overview, feature summary, public repository examples, and manual directory."
+                ),
+            ]
+        ),
+    ]
+    for group_title, items in NAV_GROUPS:
+        lines = [f"## {group_title}", ""]
+        for label, route in items:
+            md_url = f"{base_url}/{Path(route).with_suffix('.md').as_posix()}"
+            lines.append(f"- [{label}]({md_url}): {MANUAL_DESCRIPTIONS[route]}")
+        sections.append("\n".join(lines))
+    sections.append(
+        "\n".join(
+            [
+                "## Optional",
+                "",
+                (
+                    f"- [License (AGPL-3.0-or-later)]({base_url}/raw/LICENSE): "
+                    "Full GNU Affero General Public License v3.0 text."
+                ),
+                (
+                    f"- [GitHub Repository]({REPO}): Source code, issue tracker, macOS releases, "
+                    "and full documentation tree."
+                ),
+            ]
+        )
+    )
+    return "\n\n".join(sections) + "\n"
 
 
 def _render_settings_menu(glyphs: dict[str, str], *, include_reading_font: bool) -> str:
@@ -505,10 +1029,7 @@ def _render_settings_menu(glyphs: dict[str, str], *, include_reading_font: bool)
         else ""
     )
     return (
-        '<div class="settings-menu menu" id="settings-menu" role="menu" aria-label="Metabrowser" hidden>'
-        f'<a class="menu-title menu-title-link" href="{REPO}" target="_blank" rel="noopener noreferrer" '
-        'aria-label="Metabrowser on GitHub">Metabrowser<span class="menu-title-arrow" aria-hidden="true">→</span></a>'
-        '<div class="menu-separator"></div>'
+        '<div class="settings-menu menu" id="settings-menu" role="menu" aria-label="Settings" hidden>'
         '<div class="menu-chooser" role="group" aria-label="Theme">'
         f'<button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="system" aria-checked="true" aria-label="System theme" title="System theme">{glyphs["monitor"]}</button>'
         f'<button class="menu-seg" type="button" role="menuitemradio" data-theme-choice="light" aria-checked="false" aria-label="Light theme" title="Light theme">{glyphs["sun"]}</button>'
@@ -550,7 +1071,6 @@ _EXCLUDED_LINK_CLASSES = frozenset(
         "mb-cta",
         "mb-action-link",
         "mb-tour-btn",
-        "menu-title-link",
     }
 )
 _TRAILING_INLINE_ELEMENT = re.compile(r"(<(code|strong|em|b|i|kbd|span)\b[^>]*>[^<]*</\2>)$")
@@ -750,7 +1270,7 @@ def _wrap_doc_shell(html: str, nav: str, sidebar: str) -> str:
     return html.replace(close_body, "  </div>\n</body>", 1)
 
 
-def render(output: Path, media: Path | None) -> None:
+def render(output: Path, media: Path | None, *, include_mirrors: bool = True) -> None:
     """A checkout has a still gallery. A filmed build requires the complete local set."""
     source = (SITE / "index.md").read_text(encoding="utf-8")
     _, front, body = source.split("---\n", 2)
@@ -760,7 +1280,9 @@ def render(output: Path, media: Path | None) -> None:
     sections = readme_sections(raw_readme)
     manuals["README.md"] = "\n\n".join(sections.values()) + "\n"
     launch = quick_start(sections["Quick Start"], manuals["docs/guide-installation.md"])
+    uvx_cli = launch.command.removesuffix(" open")
 
+    # Validate demo posters and filmed clips up front so missing/corrupt media fails fast.
     if next(iter(settings["demos"])) != "overview":
         raise ValueError("The no-script default demo must be the repository overview")
     tabs: list[str] = []
@@ -790,11 +1312,37 @@ def render(output: Path, media: Path | None) -> None:
         )
         tour = release["base_url"] + release["assets"]["video"]["name"]
 
+    mirror_plan: RepoMirrorPlan | None = None
+    if include_mirrors:
+        home_seed_parts: list[str] = [body]
+        home_seed_parts.extend(settings["story"]["paragraphs"])
+        colophon_items: list[str | list[str]] = settings["colophon"]
+        for item in colophon_items:
+            if isinstance(item, list):
+                home_seed_parts.extend(item)
+            else:
+                home_seed_parts.append(item)
+        for title, href, _summary in settings["manuals_highlights"]:
+            home_seed_parts.append(f"[{title}]({href})")
+        readme_seed = (
+            "\n\n".join(readme_intro_paragraphs(raw_readme)) + "\n\n" + manuals["README.md"]
+        )
+        mirror_plan = discover_repo_mirrors(
+            {
+                HOME: "\n\n".join(home_seed_parts),
+                **manuals,
+                "README.md": readme_seed,
+            },
+            root=ROOT,
+        )
+
     def _no_images(_name: str, _data: bytes) -> str:
         raise ValueError("Unexpected image in homepage card")
 
     glyphs = visuals.icons(APP)
-    intro_section = _render_intro_section(readme_intro_html(raw_readme))
+    intro_section = _render_intro_section(
+        readme_intro_html(raw_readme, _no_images, mirror_plan=mirror_plan)
+    )
     story_section = rewrite(
         DocumentTree(
             title="",
@@ -806,6 +1354,7 @@ def render(output: Path, media: Path | None) -> None:
         ),
         HOME,
         _no_images,
+        mirror_plan=mirror_plan,
     ).html
     release_url = f"{REPO}/releases/tag/macos-v{launch.version}"
     gallery = Template((SITE / "template.html").read_text(encoding="utf-8")).substitute(
@@ -825,8 +1374,8 @@ def render(output: Path, media: Path | None) -> None:
     )
 
     features_section = _render_features_section(
-        readme_feature_cards(raw_readme, _no_images),
-        readme_built_for_note_html(raw_readme, _no_images),
+        readme_feature_cards(raw_readme, _no_images, mirror_plan=mirror_plan),
+        readme_built_for_note_html(raw_readme, _no_images, mirror_plan=mirror_plan),
     )
     home_sections = (
         features_section
@@ -844,6 +1393,7 @@ def render(output: Path, media: Path | None) -> None:
             ),
             HOME,
             _no_images,
+            mirror_plan=mirror_plan,
         ).html
     )
     font_css, face_paths = _compile_fonts(output)
@@ -888,8 +1438,9 @@ def render(output: Path, media: Path | None) -> None:
         + kpress_notices
         + "\n"
     )
-    credits = asset(output, "credits.txt", notices.encode())
-    header = Template((SITE / "header.html").read_text(encoding="utf-8"))
+    _ = asset(output, "credits.txt", notices.encode())
+    header_text = (SITE / "header.html").read_text(encoding="utf-8")
+    header = Template(header_text)
 
     def save_image(name: str, data: bytes) -> str:
         return asset(output, name, data)
@@ -903,78 +1454,81 @@ def render(output: Path, media: Path | None) -> None:
     manifest = AssetManifest()
 
     analytics_snippet = analytics_head_html()
+    doc_ctx = _DocPageContext(
+        root=ROOT,
+        header_template=header_text,
+        glyphs=glyphs,
+        icon=icon,
+        css=css,
+        script=script,
+        og_image=og_image,
+        og_alt=og_alt,
+        favicons=favicons,
+        face_paths=face_paths,
+        kpress_dir=directory,
+        analytics_snippet=analytics_snippet,
+        uvx_cli=uvx_cli,
+        mirror_plan=mirror_plan,
+    )
 
-    def publish(source: str, route: str, markdown: str) -> None:
+    def _write_rendered_doc(rendered: _RenderedDocPage) -> None:
         nonlocal manifest
-        home = source == HOME
-        base = "" if home else "../"
-        start = "index.html" if home else "../index.html"
-        drawer_btn = (
-            ""
-            if home
-            else (
-                '<button type="button" class="icon-btn mb-drawer-toggle" id="doc-drawer-toggle" '
-                'aria-controls="doc-sidebar" aria-expanded="false" aria-label="Toggle manuals menu" '
-                f'title="Manuals">{glyphs["list"]}</button>'
-            )
-        )
+        for rel_img, img_bytes in rendered.images:
+            img_target = output / rel_img
+            img_target.parent.mkdir(parents=True, exist_ok=True)
+            img_target.write_bytes(img_bytes)
+        manifest = manifest.merged(rendered.asset_manifest)
+        target = output / rendered.route
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(rendered.html, encoding="utf-8")
+        target.with_suffix(".md").write_text(rendered.markdown, encoding="utf-8")
+
+    def publish_home(markdown: str) -> None:
+        nonlocal manifest
+        route = "index.html"
+        start = relative_href("index.html", "")
+        docs_href = relative_href(MANUALS["docs/README.md"], "")
         nav = header.substitute(
             github=glyphs["github"],
             gear=glyphs["gear"],
-            icon=base + icon,
+            icon=icon,
             home=start,
             repo=REPO,
-            docs=base + MANUALS["docs/README.md"],
-            header_class=" mb-home-header" if home else " mb-docs-header",
-            drawer_btn=drawer_btn,
-            start_state=" active" if home else "",
-            docs_state="" if home else " active",
-            start_current=' aria-current="page"' if home else "",
-            docs_current="" if home else ' aria-current="page"',
+            docs=docs_href,
+            header_class=" mb-home-header",
+            drawer_btn="",
+            start_state=" active",
+            docs_state="",
+            start_current=' aria-current="page"',
+            docs_current="",
         )
-        title = (
-            markdown.splitlines()[0]
-            .removeprefix("# ")
-            .replace("**", "")
-            .replace("*", "")
-            .rstrip(".")
-        )
-        page_title = og_alt if home else f"{title} | Metabrowser"
-        description = _extract_description(markdown) if home else MANUAL_DESCRIPTIONS[route]
-        canonical = route.removesuffix("index.html")
-        page_url = f"https://metabrowser.dev/{canonical}"
+        description = _extract_description(markdown)
+        page_url = "https://metabrowser.dev/"
         og_url = f"https://metabrowser.dev/{og_image}"
-        md_name = Path(route).with_suffix(".md").name
         alt_md = (
-            ""
-            if home
-            else f'<link rel="alternate" type="text/markdown" href="{escape(md_name)}">\n'
+            '<link rel="alternate" type="text/markdown" href="index.md">\n'
+            '<link rel="describedby" type="text/markdown" href="llms.txt">\n'
         )
-        preload_keys = (
-            (("sans", None, "normal"), ("serif", None, "normal"), ("sans", 0, "normal"))
-            if home
-            else (("sans", None, "normal"), ("sans", 0, "normal"), ("mono", None, "normal"))
-        )
+        preload_keys = (("sans", None, "normal"), ("serif", None, "normal"), ("sans", 0, "normal"))
         early_head = (
             EARLY_FONT_OVERRIDE_STYLE
             + "\n"
             + "\n".join(
-                f'<link rel="preload" as="font" type="font/woff2" href="{base}{face_paths[key]}" crossorigin>'
+                f'<link rel="preload" as="font" type="font/woff2" href="{face_paths[key]}" crossorigin>'
                 for key in preload_keys
             )
             + "\n"
         )
-        # KPress emits og:title, og:type, twitter:card, and twitter:title; emit
-        # only the remaining canonical, Open Graph, and Twitter Card tags here.
         head = (
             f'<meta name="description" content="{escape(description)}">\n'
             f'<link rel="canonical" href="{page_url}">\n'
+            f"{CANONICAL_INDEX_SCRIPT}\n"
             f"{alt_md}"
-            f'<link rel="icon" href="{base}favicon.ico" sizes="32x32">\n'
-            f'<link rel="icon" type="image/png" sizes="32x32" href="{base}{favicons.png_32}">\n'
-            f'<link rel="icon" type="image/svg+xml" href="{base}{favicons.svg}">\n'
-            f'<link rel="apple-touch-icon" sizes="180x180" href="{base}{favicons.apple_touch}">\n'
-            f'<link rel="manifest" href="{base}site.webmanifest">\n'
+            '<link rel="icon" href="favicon.ico" sizes="32x32">\n'
+            f'<link rel="icon" type="image/png" sizes="32x32" href="{favicons.png_32}">\n'
+            f'<link rel="icon" type="image/svg+xml" href="{favicons.svg}">\n'
+            f'<link rel="apple-touch-icon" sizes="180x180" href="{favicons.apple_touch}">\n'
+            '<link rel="manifest" href="site.webmanifest">\n'
             '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">\n'
             f'<meta name="theme-color" media="(prefers-color-scheme: dark)" content="{DARK_THEME_COLOR}">\n'
             '<meta property="og:site_name" content="Metabrowser">\n'
@@ -989,8 +1543,8 @@ def render(output: Path, media: Path | None) -> None:
             f'<meta name="twitter:description" content="{escape(description)}">\n'
             f'<meta name="twitter:image" content="{og_url}">\n'
             f'<meta name="twitter:image:alt" content="{escape(og_alt)}">\n'
-            f'<link rel="stylesheet" href="{base}{css}">\n'
-            f'<script defer src="{base}{script}"></script>\n'
+            f'<link rel="stylesheet" href="{css}">\n'
+            f'<script defer src="{script}"></script>\n'
             f"{analytics_snippet}"
             f"{SPECULATION_RULES}"
         )
@@ -999,10 +1553,7 @@ def render(output: Path, media: Path | None) -> None:
 
         def transform(tree: DocumentTree) -> DocumentTree:
             nonlocal hero_html
-            tree = rewrite(tree, source, save_image)
-            if not home:
-                broken = insert_table_cell_breaks(tree.html)
-                return replace(tree, html=broken) if broken is not tree.html else tree
+            tree = rewrite(tree, HOME, save_image, target_route=route, mirror_plan=mirror_plan)
             slot = "<p>METABROWSER_GALLERY</p>"
             if tree.html.count(slot) != 1:
                 raise ValueError("Expected one <!-- demos --> slot")
@@ -1011,8 +1562,8 @@ def render(output: Path, media: Path | None) -> None:
 
         page = render_page(
             DocumentInput(
-                title=page_title,
-                source_path=source,
+                title=og_alt,
+                source_path=HOME,
                 logical_path=route,
                 source_text=markdown,
                 trust_mode="sanitized",
@@ -1021,42 +1572,20 @@ def render(output: Path, media: Path | None) -> None:
                 **document_options(),
                 mono_font="system",
                 prose_font="sans",
-                content_card=not home,
-                widgets=(
-                    {"settings": "off"}
-                    if home
-                    else {
-                        "settings": "off",
-                        "doc-actions": {
-                            "print": False,
-                            "markdown": True,
-                            "markdown_url": md_name,
-                        },
-                    }
-                ),
-                include_toc="off" if home else "auto",
+                content_card=False,
+                widgets={"settings": "off"},
+                include_toc="off",
                 asset_mode="linked",
-                asset_url_prefix=f"{base}{directory}/",
+                asset_url_prefix=f"{directory}/",
                 head_extra_html=head,
                 header_html="",
                 transform_tree=transform,
-                footer_html=f'<a href="{start}">Overview</a>'
-                f'<a href="{base}docs/quick-start.html">Quick Start</a>'
-                f'<a href="{base}docs/installation.html">Installation</a>'
-                f'<a href="{base}docs/interface.html">UI Walkthrough</a>'
-                f'<a href="{REPO}">GitHub</a>'
-                f'<a href="{REPO}/blob/main/LICENSE">License</a>'
-                f'<a href="{base}{credits}">Credits</a>',
+                footer_html=_render_footer_html(uvx_cli=uvx_cli, base=""),
             ),
         )
         if page.diagnostics:
-            raise ValueError(f"{source}: {page.diagnostics}")
+            raise ValueError(f"{HOME}: {page.diagnostics}")
         html = page.html
-        # Upstream KPress hygiene workarounds tracked in jlevy/kpress#112 (mb-hx82):
-        # 1. Declare host font overrides and font preloads before style-tokens.css so Blink
-        #    never race-downloads KPress's unused fallback Source Sans 3 / PT Serif faces.
-        # 2. Mark print.css and print-fonts.css media="print" so they never render-block.
-        # 3. Omit unused syntax.css and KPress theme.js module chain on the homepage.
         html = re.sub(
             r'(<link\s+rel="stylesheet"\s+href="[^"]*style-tokens\.css"[^>]*>)',
             lambda m: f"{early_head}{m.group(1)}",
@@ -1068,47 +1597,91 @@ def render(output: Path, media: Path | None) -> None:
             r'<link rel="stylesheet" href="\1" media="print">',
             html,
         )
-        if home:
-            html = re.sub(
-                r'\s*<link\s+rel="stylesheet"\s+href="[^"]*syntax\.css"\s*/?>',
-                "",
-                html,
-            )
-            html = re.sub(
-                r'\s*<script\s+type="module"\s+src="[^"]*js/theme\.js"\s*></script>',
-                "",
-                html,
-            )
-        menu_html = _render_settings_menu(glyphs, include_reading_font=not home)
-        if home:
-            hero_block = (
-                '<section class="mb-hero">'
-                f'<img class="mb-hero-logo" src="{icon}" width="64" height="64" alt="">'
-                f"{hero_html}"
-                "</section>"
-            )
-            html = _wrap_home_shell(html, nav, f"{hero_block}\n{gallery}\n{home_sections}")
-        else:
-            html = html.replace(
-                '<meta property="og:type" content="website">',
-                '<meta property="og:type" content="article">',
-                1,
-            )
-            html = _wrap_doc_shell(html, nav, render_sidebar(route))
+        html = re.sub(r'\s*<link\s+rel="stylesheet"\s+href="[^"]*syntax\.css"\s*/?>', "", html)
+        html = re.sub(
+            r'\s*<script\s+type="module"\s+src="[^"]*js/theme\.js"\s*></script>', "", html
+        )
+        menu_html = _render_settings_menu(glyphs, include_reading_font=False)
+        hero_block = (
+            '<section class="mb-hero">'
+            f'<img class="mb-hero-logo" src="{icon}" width="64" height="64" alt="">'
+            '<span class="mb-hero-wordmark">METABROWSER</span>'
+            f"{hero_html}"
+            "</section>"
+        )
+        html = _wrap_home_shell(html, nav, f"{hero_block}\n{gallery}\n{home_sections}")
         html = html.replace("</body>", f"  {menu_html}\n</body>", 1)
-        html = _decorate_directional_links(html, glyphs, docs_external_only=not home)
-        # Different page depths address the same output files.
+        html = _decorate_directional_links(html, glyphs, docs_external_only=False)
         local = [replace(item, public_url=None) for item in page.assets.assets]
         manifest = manifest.merged(replace(page.assets, assets=local))
-        target = output / route
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(html, encoding="utf-8")
-        if not home:
-            target.with_suffix(".md").write_text(markdown, encoding="utf-8")
+        (output / route).write_text(html, encoding="utf-8")
 
-    publish(HOME, "index.html", body.strip().replace("<!-- demos -->", "METABROWSER_GALLERY"))
-    for path, route in MANUALS.items():
-        publish(path, route, manuals[path])
+    home_subtitle = "\n".join(
+        line.strip() for line in body.split("<!-- demos -->", 1)[0].strip().splitlines()[1:]
+    ).strip()
+    publish_home(body.strip().replace("<!-- demos -->", "METABROWSER_GALLERY"))
+    (output / "index.md").write_text(
+        _render_home_markdown(
+            headline=home_headline,
+            subtitle=home_subtitle,
+            launch=launch,
+            uvx_cli=uvx_cli,
+            raw_readme=raw_readme,
+            story_heading=settings["story"]["heading"],
+            story_paragraphs=settings["story"]["paragraphs"],
+            examples=settings["examples"],
+            colophon=settings["colophon"],
+            mirror_plan=mirror_plan,
+        ),
+        encoding="utf-8",
+    )
+    (output / "llms.txt").write_text(_render_llms_txt(uvx_cli), encoding="utf-8")
+
+    doc_jobs: list[tuple[str, str, str, bool]] = [
+        (path, route, manuals[path], False) for path, route in MANUALS.items()
+    ]
+    if mirror_plan is not None:
+        for rel, route in mirror_plan.markdown_files.items():
+            doc_jobs.append((rel, route, (ROOT / rel).read_text(encoding="utf-8"), True))
+        for rel, stub in mirror_plan.stub_files.items():
+            doc_jobs.append((rel, stub.html_route, render_stub_markdown(rel, stub), True))
+        for dir_rel, route in mirror_plan.directories.items():
+            dir_md = render_directory_index_markdown(dir_rel, mirror_plan)
+            doc_jobs.append((f"{dir_rel}/index.md", route, dir_md, True))
+
+    # Schedule largest documents first so worker tails overlap, then merge in route order.
+    # Never fork() (unsafe under multi-threaded pytest-timeout); pass doc_ctx once per worker.
+    # forkserver does not re-import __main__, so it works under pytest-xdist (<string> __main__).
+    start_methods = multiprocessing.get_all_start_methods()
+    has_forkserver = "forkserver" in start_methods
+    main_file = getattr(sys.modules.get("__main__"), "__file__", None)
+    can_spawn = isinstance(main_file, str) and Path(main_file).is_file()
+    mp_method = "forkserver" if has_forkserver else ("spawn" if can_spawn else None)
+    max_workers = min(os.cpu_count() or 1, 4 if os.environ.get("PYTEST_XDIST_WORKER") else 8)
+    if mp_method is not None and max_workers > 1 and len(doc_jobs) >= 32:
+        scheduled = sorted(doc_jobs, key=lambda job: (-len(job[2]), job[1]))
+        mp_ctx = multiprocessing.get_context(mp_method)
+        with ProcessPoolExecutor(
+            max_workers=max_workers,
+            mp_context=mp_ctx,
+            initializer=_init_doc_worker,
+            initargs=(doc_ctx,),
+        ) as pool:
+            rendered_pages = list(pool.map(_render_doc_page_worker, scheduled, chunksize=1))
+    else:
+        rendered_pages = [
+            _render_doc_page(doc_ctx, src, route, md, mirrored)
+            for src, route, md, mirrored in doc_jobs
+        ]
+    for rendered in sorted(rendered_pages, key=lambda item: item.route):
+        _write_rendered_doc(rendered)
+
+    if mirror_plan is not None:
+        for rel, route in mirror_plan.raw_files.items():
+            raw_text = (ROOT / rel).read_bytes().decode("utf-8")
+            target = output / route
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(raw_text, encoding="utf-8")
     kpress_dir = output / directory
     materialize_package_assets(manifest, kpress_dir)
     # Normalize KPress materialized permissions (tracked upstream in jlevy/kpress#112).
@@ -1214,5 +1787,16 @@ if __name__ == "__main__":
         action="store_true",
         help="Keep previously published hashed assets alongside the new build",
     )
+    parser.add_argument(
+        "--no-mirrors",
+        action="store_false",
+        dest="include_mirrors",
+        help="Skip mirroring linked repository files outside the curated manuals",
+    )
     args = parser.parse_args()
-    build(args.output, args.media, retain_previous=args.retain_previous)
+    build(
+        args.output,
+        args.media,
+        retain_previous=args.retain_previous,
+        include_mirrors=args.include_mirrors,
+    )

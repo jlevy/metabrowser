@@ -451,6 +451,23 @@ def test_structured_table_lifecycle_and_prototype_safe_table_model() -> None:
     assert "structured table lifecycle OK" in result.stdout
 
 
+def test_structured_excerpt_root_array_subtable_and_open_record_table_forwarding() -> None:
+    """Root record-table arrays render .structured-subtable and forward Open as table options."""
+    require_node()
+    script = Path(__file__).resolve().parent / "dom" / "structured-excerpt-root-array-behavior.js"
+    result = subprocess.run(
+        ["node", str(script), str(REPO_ROOT)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, (
+        f"structured excerpt root array failed:\nstdout: {result.stdout!r}\nstderr: {result.stderr!r}"
+    )
+    assert "structured excerpt root array OK" in result.stdout
+
+
 def test_jsonc_limit_error_utf8_bom_and_strict_json_syntax_errors() -> None:
     from metabrowser.diff.structured_projection import JSONC_MAX_BYTES
 

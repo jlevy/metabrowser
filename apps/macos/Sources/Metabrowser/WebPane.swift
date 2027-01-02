@@ -1,5 +1,6 @@
 import AppKit
 import ShellCore
+import ShellViews
 import WebKit
 
 /// What shows a web pane: a popover over a folder's page today (`WebPopover`), and, as the
@@ -66,7 +67,7 @@ final class WebPane: NSViewController, NSMenuItemValidation {
     private let errorTitle = NSTextField.selectableWrappingLabel()
     private let errorSummary = NSTextField.selectableWrappingLabel()
     private let errorLocation = NSTextField.selectableLabel()
-    private let reloadButton = NSButton(title: "Reload", target: nil, action: nil)
+    private let reloadButton = ChromePushButton(title: "Reload", target: nil, action: nil)
 
     init(isInspectable: Bool) {
         self.isInspectable = isInspectable
@@ -174,20 +175,27 @@ final class WebPane: NSViewController, NSMenuItemValidation {
         ])
     }
 
-    private static func button(symbol: String, label: String) -> NSButton {
-        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage()
-        let button = NSButton(image: image, target: nil, action: nil)
-        button.bezelStyle = .accessoryBarAction
+    private static func button(symbol: String, label: String) -> ChromeButton {
+        let button = ChromeButton()
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label) ?? NSImage()
+        button.imagePosition = .imageOnly
         button.controlSize = .small
+        button.minimumIntrinsicSize = NSSize(
+            width: NativeChromeStyle.titleBarControlHeight,
+            height: NativeChromeStyle.titleBarControlHeight)
         button.toolTip = label
+        button.setAccessibilityLabel(label)
+        button.syncChromeState(animated: false)
         return button
     }
 
-    private static func button(title: String) -> NSButton {
-        let button = NSButton(title: title, target: nil, action: nil)
-        button.bezelStyle = .accessoryBarAction
+    private static func button(title: String) -> ChromeButton {
+        let button = ChromeButton()
+        button.title = title
         button.controlSize = .small
         button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        button.contentPadding = NSEdgeInsets(top: 3, left: 7, bottom: 3, right: 7)
+        button.syncChromeState(animated: false)
         return button
     }
 

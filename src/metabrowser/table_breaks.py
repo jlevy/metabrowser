@@ -334,6 +334,46 @@ class _TableBreakInserter(HTMLParser):
         self.parts.append(f"<?{data}>")
 
 
+def split_breakable_url(text: str) -> list[str]:
+    """Split a URL, filesystem path, or slashed ref into segments for `<wbr>` wrapping.
+
+    Mirrors ``MetabrowserFormatters.breakableUrlParts`` in ``static/formatters.js``:
+    breaks cleanly after ``/`` or ``\\`` (keeping consecutive slashes such as ``://``
+    together and never orphaning a leading or trailing slash) and before ``?``, ``&``,
+    or ``#``, preserving exact characters when concatenated.
+    """
+    if not text:
+        return []
+    parts: list[str] = []
+    start = 0
+    length = len(text)
+    seen_non_slash = False
+    for i, ch in enumerate(text):
+        if ch in "?&#" and i > start and i + 1 < length:
+            parts.append(text[start:i])
+            start = i
+            seen_non_slash = True
+            continue
+        if ch in "/\\":
+            if not seen_non_slash or i + 1 >= length or text[i + 1] in "/\\":
+                continue
+            parts.append(text[start : i + 1])
+            start = i + 1
+            continue
+        seen_non_slash = True
+    if start < length:
+        parts.append(text[start:])
+    return parts
+
+
+def format_breakable_url_html(text: str) -> str:
+    """Return HTML-escaped *text* with zero-width `<wbr>` opportunities at URL/path delimiters."""
+    parts = split_breakable_url(text)
+    if not parts:
+        return ""
+    return "<wbr>".join(escape(part, quote=True) for part in parts)
+
+
 def insert_table_cell_breaks(html: str) -> str:
     """Return *html* with `<wbr>` opportunities inserted inside `<th>`/`<td>` technical tokens."""
     if not html:
@@ -354,6 +394,8 @@ __all__ = [
     "MIN_CAMEL_SEGMENT_LEN",
     "MIN_SIDE_CHARS",
     "MIN_SLASH_SIDE_CHARS",
+    "format_breakable_url_html",
     "insert_table_cell_breaks",
     "split_breakable_token",
+    "split_breakable_url",
 ]

@@ -1,7 +1,8 @@
-"""Metabrowser: an extensible, web-based file browser.
+"""Metabrowser: effortlessly review millions of files and thousands of PRs.
 
-Browse local files from your web browser, with extensible plugin-based rendering
-of Markdown, code, JSON, YAML, logs, and other files.
+Understand massive GitHub repos and see what hundreds of agents are
+changing on local or remote filesystems. Web and native macOS app with fast
+offline caching and extensible plugin-based rendering.
 
 Pluggable via JS modules dynamically discovered at server startup. See
 ``metabrowser.plugin_loader`` for the discovery mechanism.

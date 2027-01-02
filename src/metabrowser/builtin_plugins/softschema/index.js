@@ -466,7 +466,7 @@ function homogeneousObjectColumns(list) {
 /** @param {ReadonlyArray<string | number>} segments */
 function jsonPointer(segments) {
   if (segments.length === 0) {
-    return "/";
+    return "";
   }
   return `/${segments.map((s) => String(s).replace(/~/g, "~0").replace(/\//g, "~1")).join("/")}`;
 }

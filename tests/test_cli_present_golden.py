@@ -174,6 +174,7 @@ class _Sandbox:
         self.apps: dict[str, Path] = {}
         self.platform = True
         self.unreachable = False
+        self.foreground_calls: list[str] = []
         # What the server stand-in is told to do: serve, or one of _SERVER_MODES.
         self.server_mode = ""
         server = tmp_path / "server" / "metab"
@@ -205,6 +206,25 @@ class _Sandbox:
             return bundle
 
         self._lookup = lookup
+
+        def fake_foreground(
+            target: present.Presentable,
+            value: str,
+            path: str,
+            *,
+            log_level: str = "",
+            offline: bool = False,
+        ) -> None:
+            del target, log_level
+            parts = ["metab", "serve"]
+            if path:
+                parts += ["--path", path]
+            if offline:
+                parts.append("--offline")
+            parts += ["--", value]
+            self.foreground_calls.append(" ".join(parts) + "  [foreground]")
+
+        self._foreground = fake_foreground
 
     def configure(self, settings: str | None) -> list[str]:
         """Write config.yml's ``config`` mapping with *settings* appended, or remove it."""
@@ -238,15 +258,19 @@ class _Sandbox:
         env: dict[str, str] | None = None,
         home: Path | None = None,
         doctor: bool = False,
+        interactive: bool = False,
     ) -> str:
         """Run one command, with *home* as the account's home folder, and render its block."""
 
         self.home = home or self.root
         self.looked_up.clear()
+        self.foreground_calls.clear()
         self.log.write_text("")
         self.served.write_text("")
         self.pids.write_text("")
         self.monkeypatch.setattr(present, "bundle_lookup", self._lookup if self.platform else None)
+        self.monkeypatch.setattr(present, "interactive_tty", lambda: interactive)
+        self.monkeypatch.setattr(present, "serve_foreground", self._foreground)
         self.monkeypatch.setattr(
             present,
             "server_announce_timeout_s",
@@ -266,7 +290,10 @@ class _Sandbox:
             pids = self._stop_servers()
         opened = self.log.read_text().splitlines()
         mode = f"  [stand-in {_SERVER_MODES[self.server_mode]}]" if self.server_mode else ""
-        served = [line + mode for line in self.served.read_text().splitlines()]
+        served = [
+            *(line + mode for line in self.served.read_text().splitlines()),
+            *self.foreground_calls,
+        ]
         lookups = self.looked_up if self.platform else ["no LaunchServices on this platform"]
         prefix = _PORT.sub(
             rf"\g<1>{_SHOWN_PORT}",
@@ -322,7 +349,7 @@ class _Sandbox:
         return text
 
 
-_PID_FIELDS: Final = re.compile(r'("pid": |pid: |kill )(\d+)')
+_PID_FIELDS: Final = re.compile(r'("pid": |pid:? |kill )(\d+)')
 
 
 def _masked(text: str, pids: set[str]) -> str:
@@ -394,9 +421,11 @@ def test_golden_present_hands_targets_to_the_app(
     blocks.append(sandbox.run(["open", "git@github.com:octo/demo.git"]))
 
     # A folder inside the root is not sent: the app opens every folder as its own window.
-    # Under `auto` it opens in a browser instead, on a server started for it.
+    # Under `auto` without `--detach`, non-interactive mode refuses with `detach_required`;
+    # with `--detach` it starts a detached server for a browser.
     blocks.append(sandbox.run(["open", "notes", "--path", "docs", *app_only, *as_json]))
     blocks.append(sandbox.run(["open", "notes", "--path", "docs", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--path", "docs", "--detach", *as_json]))
 
     # A development build where `make macos-app` leaves it is not installed, and is sent
     # nothing unless a developer says so with METABROWSER_ALLOW_UNINSTALLED_APP=1.
@@ -478,8 +507,13 @@ def test_golden_present_hands_targets_to_the_app(
     blocks.append(sandbox.run(["open", "notes", "--dry-run", *as_json]))
     blocks.append(sandbox.run(["open", "notes", "--dry-run"]))
     blocks.append(sandbox.run(["open", "notes", "--dry-run", "--open-in", "browser", *as_json]))
+    blocks.append(
+        sandbox.run(["open", "notes", "--dry-run", "--open-in", "browser", "--detach", *as_json])
+    )
     sandbox.apps = {}
+    blocks.append(sandbox.run(["open", "notes", "--dry-run"], interactive=True))
     blocks.append(sandbox.run(["open", "notes", "--dry-run", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--dry-run", "--detach", *as_json]))
     blocks.append(sandbox.run(["open", "notes", "--dry-run", *app_only, *as_json]))
     sandbox.unreachable = True
     blocks.append(sandbox.run(["open", "notes", "--dry-run", *as_json]))
@@ -494,6 +528,7 @@ def test_golden_present_hands_targets_to_the_app(
     # each status the skill tells apart; `tests/test_skill_commands.py` holds the skill
     # to these commands and to the fields their reports carry.
     skill = ["open", "notes", *as_json]
+    skill_detach = ["open", "notes", "--detach", *as_json]
     sandbox.apps = {DEV_BUNDLE_ID: sandbox.current}
     blocks.append(sandbox.run(skill))
     blocks.append(sandbox.run(["open", "notes", "--path", "docs/guide.md", *as_json]))
@@ -504,19 +539,22 @@ def test_golden_present_hands_targets_to_the_app(
     sandbox.unreachable = False
     sandbox.apps = {}
     blocks.append(sandbox.run(skill))
+    blocks.append(sandbox.run(skill_detach))
     blocks.append(sandbox.run(["open", "notes", "--open-in", "app", *as_json]))
-    blocks.append(sandbox.run(["open", "notes", "--open-in", "browser", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--open-in", "browser", "--detach", *as_json]))
     sandbox.server_mode = "slow"
-    blocks.append(sandbox.run(skill))
+    blocks.append(sandbox.run(skill_detach))
     sandbox.server_mode = "fail"
-    blocks.append(sandbox.run(skill))
+    blocks.append(sandbox.run(skill_detach))
     sandbox.server_mode = ""
 
-    # Off macOS there is no LaunchServices to ask: `auto` serves for a browser.
+    # Off macOS there is no LaunchServices to ask: non-interactive `auto` refuses with
+    # `detach_required` unless `--detach` is passed.
     sandbox.platform = False
     blocks.append(sandbox.run(["open", "notes", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--detach", *as_json]))
     blocks.append(sandbox.run(["open", "notes", *app_only, *as_json]))
-    blocks.append(sandbox.run(skill))
+    blocks.append(sandbox.run(skill_detach))
 
     rendered = "".join(blocks)
     assert str(tmp_path) not in rendered
@@ -530,26 +568,37 @@ def test_golden_present_opens_a_browser(tmp_path: Path, monkeypatch: pytest.Monk
     as_json = ["--json"]
     sandbox.apps = {}
 
-    # Under `auto`, the default, a target no app takes opens in a browser: `open`
-    # starts `metab serve ROOT` detached, with its --path, and reports its address, process,
-    # and log; the server opens the page in a browser once it answers. A development
-    # build that is not installed is passed over as well.
+    # Without a native app, interactive TTY text mode serves directly in the foreground;
+    # non-interactive or structured mode without `--detach` refuses cleanly with
+    # `detach_required` rather than spawning an implicit background daemon.
+    blocks.append(sandbox.run(["open", "notes"], interactive=True))
+    blocks.append(sandbox.run(["open", "notes", "--open-in", "browser"], interactive=True))
+    blocks.append(sandbox.run(["open", "notes"]))
     blocks.append(sandbox.run(["open", "notes", *as_json]))
-    blocks.append(sandbox.run(["open", "notes", "--path", "docs/guide.md"]))
-    blocks.append(sandbox.run(["open", "https://github.com/octo/demo/pull/7", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--open-in", "browser", *as_json]))
+
+    # With explicit `--detach`, a target no app takes starts `metab serve TARGET` detached,
+    # with its --path, and reports its address, process, and log; the server opens the page
+    # in a browser once it answers. A development build that is not installed is passed over
+    # as well.
+    blocks.append(sandbox.run(["open", "notes", "--detach", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--path", "docs/guide.md", "--detach"]))
+    blocks.append(
+        sandbox.run(["open", "https://github.com/octo/demo/pull/7", "--detach", *as_json])
+    )
     sandbox.apps = {DEV_BUNDLE_ID: sandbox.build}
-    blocks.append(sandbox.run(["open", "notes", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--detach", *as_json]))
 
     # A server that exits before it says where it serves fails the command, naming its
     # last line and its log; one that has not said by the deadline, as a first clone
     # may not, is still starting, and opens the page once it answers.
     sandbox.apps = {}
     sandbox.server_mode = "fail"
-    blocks.append(sandbox.run(["open", "notes", *as_json]))
-    blocks.append(sandbox.run(["open", "notes"]))
+    blocks.append(sandbox.run(["open", "notes", "--detach", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--detach"]))
     sandbox.server_mode = "slow"
-    blocks.append(sandbox.run(["open", "https://github.com/octo/demo", *as_json]))
-    blocks.append(sandbox.run(["open", "https://github.com/octo/demo"]))
+    blocks.append(sandbox.run(["open", "https://github.com/octo/demo", "--detach", *as_json]))
+    blocks.append(sandbox.run(["open", "https://github.com/octo/demo", "--detach"]))
     sandbox.server_mode = ""
 
     # Two servers started together can find the same port free and both say they serve
@@ -566,7 +615,7 @@ def test_golden_present_opens_a_browser(tmp_path: Path, monkeypatch: pytest.Monk
         assert taken is not None
         blocks.append(
             sandbox.run(
-                ["open", "notes", "--open-in", "browser", *as_json],
+                ["open", "notes", "--open-in", "browser", "--detach", *as_json],
                 env={"SERVER_STAND_IN_TAKEN_URL": taken},
             )
         )
@@ -575,18 +624,22 @@ def test_golden_present_opens_a_browser(tmp_path: Path, monkeypatch: pytest.Monk
         other.wait()
 
     # `browser` looks for no app, from the flag, the environment, or config.yml, in that
-    # order; `--app-bundle-id` names an app it would never look for.
+    # order; `--app-bundle-id` names an app it would never look for, and `--open-in app`
+    # refuses `--detach`.
     sandbox.apps = {DEV_BUNDLE_ID: sandbox.current}
-    blocks.append(sandbox.run(["open", "notes", "--open-in", "browser", *as_json]))
-    blocks.append(sandbox.run(["open", "notes", *as_json], env={OPEN_IN_ENV: "browser"}))
+    blocks.append(sandbox.run(["open", "notes", "--open-in", "browser", "--detach", *as_json]))
+    blocks.append(
+        sandbox.run(["open", "notes", "--detach", *as_json], env={OPEN_IN_ENV: "browser"})
+    )
     sandbox.configure("  open_in: browser")
-    blocks.append(sandbox.run(["open", "notes", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--detach", *as_json]))
     blocks.append(sandbox.run(["open", "notes", *as_json], env={OPEN_IN_ENV: "auto"}))
     blocks.append(sandbox.run(["open", "notes", "--open-in", "app", *as_json]))
     sandbox.configure(None)
     blocks.append(
         sandbox.run(["open", "notes", "--open-in", "browser", "--app-bundle-id", OTHER_BUNDLE_ID])
     )
+    blocks.append(sandbox.run(["open", "notes", "--open-in", "app", "--detach"]))
 
     # `present_browser: false` in config.yml starts no server, whatever open_in says and
     # wherever it was read: a target no app takes goes nowhere, with the status of no
@@ -595,13 +648,17 @@ def test_golden_present_opens_a_browser(tmp_path: Path, monkeypatch: pytest.Monk
     sandbox.apps = {}
     sandbox.configure("  present_browser: false")
     blocks.append(sandbox.run(["open", "notes", *as_json]))
-    blocks.append(sandbox.run(["open", "notes", "--open-in", "browser"]))
-    blocks.append(sandbox.run(["open", "notes", *as_json], env={OPEN_IN_ENV: "browser"}))
-    blocks.append(sandbox.run(["open", "notes", "--dry-run", "--open-in", "browser", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--open-in", "browser", "--detach"]))
+    blocks.append(
+        sandbox.run(["open", "notes", "--detach", *as_json], env={OPEN_IN_ENV: "browser"})
+    )
+    blocks.append(
+        sandbox.run(["open", "notes", "--dry-run", "--open-in", "browser", "--detach", *as_json])
+    )
     sandbox.apps = {DEV_BUNDLE_ID: sandbox.current}
     blocks.append(sandbox.run(["open", "notes", *as_json]))
     sandbox.configure("  present_browser: maybe")
-    blocks.append(sandbox.run(["open", "notes", "--open-in", "browser", *as_json]))
+    blocks.append(sandbox.run(["open", "notes", "--open-in", "browser", "--detach", *as_json]))
     blocks.append(sandbox.run(["open", "notes", "--open-in", "app", *as_json]))
     sandbox.configure(None)
 

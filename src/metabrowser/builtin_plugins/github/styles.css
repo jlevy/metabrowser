@@ -49,21 +49,17 @@
 .github-detail-eyebrow {
   flex: none;
 }
-/* The title and, on line 1 beside the upper-right number, optional stack button(s) and View
-   on GitHub (docs/design-system.md, "View on GitHub"). Column 1 keeps a readable floor
-   (`7.5rem`) so a single stack chip stays whole at 320 px while two named stack buttons
-   beside View on GitHub shrink inside their `minmax(0, auto)` track without collapsing the
-   title, overlapping `#N`, or pushing `.view-header-end` past the header edge
-   (`mb-wzpf`). `align-items: start` locks `#N`, `.github-pull-stacks`, and
-   `.view-header-end` to line 1 across single- and two-line titles (`mb-2zu1`, `mb-wzpf`). */
+/* The title and, floated upper-right on line 1 beside `#N`, optional stack button(s) and View
+   on GitHub (docs/design-system.md, "View on GitHub"). `display: flow-root` contains the
+   line-1 floats strictly inside the title block so lines 2+ of wrapped PR and Issue titles
+   flow across the full header width below `#N`, stack buttons, and View on GitHub without
+   leaving dead trailing whitespace (`mb-892r`). `.github-pull-title-actions` keeps a readable
+   `7.5rem` title floor so two named stack buttons beside View on GitHub shrink cleanly on
+   narrow panes without collapsing the title, overlapping `#N`, or pushing `.view-header-end`
+   past the header edge (`mb-wzpf`). */
 .github-pull-title-row {
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(min(100%, 7.5rem), 1fr);
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, auto);
-  align-items: start;
-  column-gap: 8px;
+  display: flow-root;
 }
 /* A cold header seen with its title "Pull request #7", held at two lines (below) for want
    of the Pulls tab's row to title it with, has the record's title keep the two lines for
@@ -78,19 +74,39 @@
 .github-pull-title-row:has(> .github-pull-title:not(.github-pull-title-with-state)) {
   min-height: calc(2 * var(--page-title-font-size) * var(--page-title-line-height));
 }
+/* Line-1 trailing controls (optional stack buttons + View on GitHub) floated inline-end on
+   the title's first line box (`--page-title-font-size * --page-title-line-height`) so both
+   controls share exact 0.00 px vertical parity while wrapped title lines flow underneath. */
+.github-pull-title-actions {
+  float: inline-end;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-inline-size: calc(100% - 7.5rem - 8px);
+  margin-inline-start: 8px;
+  block-size: calc(var(--page-title-font-size) * var(--page-title-line-height));
+  white-space: nowrap;
+}
+.github-pull-title-actions:not(:has(> .github-pull-stacks:not([hidden]))):not(
+  :has(> .view-header-end:not(:empty))
+):not(:has(> .view-header-end[data-counterpart]:not([data-counterpart-state="none"]))) {
+  display: none;
+}
 /* Center View on GitHub on line 1's box (`--page-title-font-size * --page-title-line-height`),
    sharing exact 0.00 px vertical parity with `.github-pull-stacks` across fonts and browsers. */
-.github-pull-title-row > .view-header-end {
+.github-pull-title-actions > .view-header-end {
   display: inline-flex;
+  flex: none;
   align-items: center;
   block-size: calc(var(--page-title-font-size) * var(--page-title-line-height));
   white-space: nowrap;
 }
-.github-pull-title-row > .view-header-end:empty:not([data-counterpart]),
-.github-pull-title-row > .view-header-end[data-counterpart-state="none"]:empty {
+.github-pull-title-actions > .view-header-end:empty:not([data-counterpart]),
+.github-pull-title-actions > .view-header-end[data-counterpart-state="none"]:empty {
   display: none;
 }
-.github-pull-title-row > .view-header-end > .counterpart {
+.github-pull-title-actions > .view-header-end > .counterpart {
   font-size: var(--body-font-size);
   line-height: normal;
 }
@@ -117,39 +133,26 @@
     opacity: 0;
   }
 }
-/* The icon, the title cut short at two lines, and the number at the upper-right content
-   edge, aligned with line 1: the number is outside the clamp, so a title cut short keeps
-   it. The text's track takes the spare width, so the icon and the text start at the
-   header's left edge and the number ends on its right edge, over the end of the row of
-   ages, which the stack chip ends (mb-z416, mb-646g, mb-ablv), whatever the title's
-   length. With the spare width shared by
-   the icon's and the number's tracks, a short title sat centred with its icon alone at the
-   left: at 980 px in Chrome 152, "Count to two in the app" spanned 361 to 608 px and "#7"
-   started at 616. */
+/* The state icon sits in its leading `1em` slot anchored to line 1 against `.github-pull-title-row`
+   (`position: relative`, never positioning `<h1>` itself so `<h1>` never paints over the floated
+   `.github-pull-title-actions` controls), `#N` floats inline-end on line 1 beside
+   `.github-pull-title-actions`, and the wrapping title text flows around line 1 before reclaiming
+   the full header width on lines 2+ (`mb-892r`). Staying in `.github-pull-title-row`'s block
+   formatting context (no independent grid/box BFC) lets lines 2+ extend underneath `#N`, stack
+   buttons, and View on GitHub. */
 .github-pull-title-with-state {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-content: start;
-  align-items: start;
-  column-gap: 0.35em;
+  display: block;
+  padding-inline-start: calc(1em + 0.35em);
+  overflow-wrap: anywhere;
 }
 .github-pull-title-text {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  overflow: hidden;
+  display: inline;
 }
-/* The title while the record is on its way, "Pull request #7", is cut short at the record's
-   two lines, the most a record's title takes, which its row holds (above). In a narrow pane
-   it wrapped to three beside the button: at 320 px, 90 px tall where a record's title is 60,
-   so the tab bar moved 30 px as the record landed (Chrome 152, mb-4wqh). */
+/* The title while the record is on its way, "Pull request #7", wraps cleanly inside the
+   two-line cold hold envelope. */
 .github-pull-title:not(.github-pull-title-with-state) {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  overflow: hidden;
+  display: block;
+  overflow-wrap: anywhere;
 }
 .github-pull-number {
   color: var(--text);
@@ -163,7 +166,9 @@
   font-weight: var(--pull-number-weight);
 }
 .github-pull-title-with-state > .github-pull-number {
-  align-self: start;
+  float: inline-end;
+  margin-inline-start: 0.35em;
+  line-height: var(--page-title-line-height);
   white-space: nowrap;
 }
 /* Tier 2 (Who opened & when): one line uniting the actor sentence, ages, optional
@@ -1328,6 +1333,12 @@
   height: auto;
   white-space: nowrap;
 }
+.github-pull-title-with-state > .github-pull-state-icon,
+.github-pull-title-with-state > .github-issue-state-icon {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 0;
+}
 .github-pull-title > .github-pull-state-icon::before,
 .github-pull-title > .github-issue-state-icon::before {
   content: "\200b";
@@ -1578,26 +1589,15 @@
 .github-pulls-row.selected {
   border-left-color: var(--highlight-bar);
 }
-/* A count that arrives, or changes, keeps its chip's width up to three digits, and so
-   does its pending pulse: at the tally's own 22 px the chips moved 4 to 8 px when the
-   counts landed. */
-.github-pulls-filters .count {
-  display: inline-block;
-  margin-inline-start: 2px;
-  min-width: 3ch;
-  font-variant-numeric: var(--tabular-numerals);
-  text-align: end;
-}
-.github-pulls-filters .count.tally-pending {
-  width: 3ch;
-}
-/* The icon has its own slot, the title wraps in the middle column, and readiness + `#N`
-   anchor cleanly to the upper-right of line 1, matching Issues nav, `/pulls`, `/issues`,
-   and Activity (`mb-2zu1`). */
+/* Inline filter-chip tallies use the shell's shared `.control-tally` primitive
+   (`static/styles.css`, docs/design-system.md, "Control Tallies"). */
+/* The icon has its own slot, and `.github-pull-row-copy` spans the full remaining width
+   as a `flow-root` container with readiness + `#N` floated inline-end on line 1, so wrapped
+   lines flow full width below `#N` while Row 2 metadata stays completely unaffected (`mb-892r`). */
 .github-pulls-row > .github-pulls-heading,
 .github-pull-stack-member {
   display: grid;
-  grid-template-columns: var(--tree-icon-slot) minmax(0, 1fr) auto;
+  grid-template-columns: var(--tree-icon-slot) minmax(0, 1fr);
   align-items: start;
   column-gap: var(--github-pull-row-gap);
 }
@@ -1606,16 +1606,18 @@
   height: 1lh;
 }
 .github-pull-row-copy {
+  display: flow-root;
   min-inline-size: 0;
   overflow-wrap: anywhere;
   white-space: normal;
 }
 .github-pull-row-end {
+  float: inline-end;
   display: inline-flex;
   align-items: center;
-  align-self: start;
   gap: 0.25em;
   block-size: 1lh;
+  margin-inline-start: var(--github-pull-row-gap);
   white-space: nowrap;
 }
 .github-pull-row-end > :is(.github-pulls-readiness, .github-pull-stack-member-readiness) {
@@ -1848,6 +1850,7 @@
    Hidden when the PR is not in a stack so non-stacked PRs leave zero gap. */
 .github-pull-stacks {
   display: flex;
+  flex: 0 1 auto;
   flex-wrap: nowrap;
   align-items: center;
   gap: var(--chip-cluster-gap);
@@ -2950,10 +2953,6 @@
 .github-pulls-page .mb-object-row--compact .github-pull-wide-changes {
   order: 1;
 }
-.github-pulls-filter-count {
-  color: var(--muted);
-  font-variant-numeric: var(--tabular-numerals);
-}
 
 /* ── Shared GitHub list toolbar (`/issues` and `/pulls`) ─────────────────────────────────── */
 
@@ -3209,11 +3208,12 @@
   background: var(--highlight-bg);
   border-left-color: var(--highlight-bar);
 }
-/* Mirror `.github-pulls-heading`: dedicated icon slot, wrapping title, and upper-right `#N`
-   aligned to line 1 (`mb-2zu1`). */
+/* Mirror `.github-pulls-heading`: dedicated icon slot and a `flow-root` title block with
+   upper-right `#N` floated inline-end on line 1 so wrapped lines flow full width below `#N`
+   while Row 2 metadata stays unaffected (`mb-892r`). */
 .github-issues-row-top {
   display: grid;
-  grid-template-columns: var(--tree-icon-slot) minmax(0, 1fr) auto;
+  grid-template-columns: var(--tree-icon-slot) minmax(0, 1fr);
   align-items: start;
   column-gap: var(--github-pull-row-gap);
   min-width: 0;
@@ -3224,18 +3224,22 @@
   justify-content: center;
   height: 1lh;
 }
-.github-issues-row-title {
-  min-width: 0;
-  color: var(--text);
-  font-weight: var(--weight-bold);
+.github-issues-row-copy {
+  display: flow-root;
+  min-inline-size: 0;
   overflow-wrap: anywhere;
   white-space: normal;
 }
-.github-issues-row-top > .github-issue-row-number {
+.github-issues-row-title {
+  color: var(--text);
+  font-weight: var(--weight-bold);
+}
+.github-issues-row-copy > .github-issue-row-number {
+  float: inline-end;
   display: inline-flex;
   align-items: center;
-  align-self: start;
   block-size: 1lh;
+  margin-inline-start: var(--github-pull-row-gap);
 }
 .github-issues-row-meta {
   display: flex;
@@ -3286,15 +3290,15 @@
    to include `--companion-rail-span` when the wide 15rem companion rail is shown, while
    full-pane tabs (Changes) leave `--reading-unit` unset so Split diffs fill the pane. */
 .github-pull:has(.github-pull-body.page-reading-column) {
-  --reading-unit: calc(var(--doc-measure) + 2 * var(--pane-header-padding-x));
+  --reading-unit: calc(var(--reading-column-measure) + 2 * var(--boxed-prose-frame-inline));
 }
 
 @container kpress-doc (width >= 70rem) {
   .github-pull:has(.github-detail-layout > .github-rail-slot:not([hidden]):not(:empty)) {
     --reading-unit: calc(
-      var(--doc-measure) +
+      var(--reading-column-measure) +
       2 *
-      var(--pane-header-padding-x) +
+      var(--boxed-prose-frame-inline) +
       var(--companion-rail-span)
     );
   }
@@ -3406,14 +3410,23 @@
   .github-pull:has(.github-detail-layout > .github-rail-slot:not([hidden]):not(:empty))
     > .github-pull-header {
     max-width: min(
-      calc(var(--doc-measure) + 2 * (var(--pane-header-padding-x) + var(--content-padding-x))),
+      calc(
+        var(--reading-column-measure) +
+        2 *
+        (var(--boxed-prose-frame-inline) + var(--content-padding-x))
+      ),
       calc(100% - var(--companion-rail-span))
     );
   }
   .github-pull:has(.github-detail-layout > .github-rail-slot:not([hidden]):not(:empty))
     > .page-reading-column:has(> .tab-bar) {
     max-width: min(
-      calc(var(--doc-measure) + 2 * var(--pane-header-padding-x) + var(--content-padding-x)),
+      calc(
+        var(--reading-column-measure) +
+        2 *
+        var(--boxed-prose-frame-inline) +
+        var(--content-padding-x)
+      ),
       calc(100% - var(--companion-rail-span) - var(--content-padding-x))
     );
   }
@@ -3421,7 +3434,12 @@
     display: grid;
     grid-template-columns:
       min(
-        calc(var(--doc-measure) + 2 * var(--pane-header-padding-x) + var(--content-padding-x)),
+        calc(
+          var(--reading-column-measure) +
+          2 *
+          var(--boxed-prose-frame-inline) +
+          var(--content-padding-x)
+        ),
         calc(100% - var(--companion-rail-span) - var(--content-padding-x))
       )
       var(--companion-rail-width);
@@ -3587,19 +3605,6 @@
   margin: 0;
   color: var(--muted);
   font-size: var(--body-font-size);
-}
-
-.github-section-count {
-  margin-left: 6px;
-  color: var(--muted);
-  font-variant-numeric: var(--tabular-numerals);
-}
-
-.github-pull [role="tab"][data-count]::after {
-  content: " " attr(data-count);
-  margin-left: 4px;
-  color: var(--muted);
-  font-variant-numeric: var(--tabular-numerals);
 }
 
 .github-edited-cue {
