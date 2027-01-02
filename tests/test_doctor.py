@@ -177,6 +177,7 @@ def _metab(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str) -> Non
     (tmp_path / UV_RECEIPT).write_text("[tool]\n", encoding="utf-8")
     monkeypatch.setattr(doctor, "__version__", version)
     monkeypatch.setattr(doctor, "display_version", lambda shown: shown)
+    monkeypatch.delenv("METABROWSER_PURE_YAML", raising=False)
     monkeypatch.setattr("softschema.yaml_parser_mode", lambda: "pure")
 
 

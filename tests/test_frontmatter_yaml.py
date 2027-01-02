@@ -732,3 +732,189 @@ def test_yaml_12_resolver_patterns_match_ruamel_implicit_resolvers() -> None:
         )
     )
     assert fallback_literals == frontmatter_yaml._FALLBACK_PLAIN_SCALARS
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("[?:]", [{":": None}]),
+        ("[?::a]", [{"::a": None}]),
+        ("[?,:x]", [{"null": None}, ":x"]),
+        ("[?:,a]", [{":": None}, "a"]),
+        ("a: [?,:x]\n", {"a": [{"null": None}, ":x"]}),
+    ],
+)
+def test_flow_sequence_empty_plain_mapping_key_value_parity(
+    monkeypatch: pytest.MonkeyPatch, text: str, expected: object
+) -> None:
+    """LibYAML's flow-sequence ``?`` bug emits an empty plain key while swallowing ``]``,
+    ``,``, or ``:``; falling back on empty plain mapping keys preserves exact parity."""
+
+    assert _assert_parity(monkeypatch, lambda: load_frontmatter_yaml(text)) == expected
+    assert (
+        _assert_parity(
+            monkeypatch,
+            lambda: load_bounded_yaml(
+                text, max_expanded_size=FRONTMATTER_MAX_EXPANDED_SIZE, keep_last_duplicate=False
+            ),
+        )
+        == expected
+    )
+    assert (
+        _assert_parity(
+            monkeypatch,
+            lambda: load_bounded_yaml(
+                text, max_expanded_size=FRONTMATTER_MAX_EXPANDED_SIZE, keep_last_duplicate=True
+            ),
+        )
+        == expected
+    )
+    assert _assert_parity(
+        monkeypatch,
+        lambda: load_bounded_yaml_documents(text, max_expanded_size=FRONTMATTER_MAX_EXPANDED_SIZE),
+    ) == [expected]
+    _assert_parity(
+        monkeypatch,
+        lambda: load_bounded_native_yaml_documents(
+            text, max_expanded_size=FRONTMATTER_MAX_EXPANDED_SIZE, max_nodes=1_000
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[?]]",
+        "[? #c\n]]",
+        "a: [?]]\n",
+        "{a: [?]]}",
+        "[?,,]",
+        "[?,,a]",
+        "[?,: ]",
+    ],
+)
+def test_flow_sequence_empty_plain_mapping_key_invalid_yaml_parity(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    """Malformed flow-sequence ``?`` inputs that libyaml accepts by swallowing a delimiter
+    must be rejected identically in ``c-first`` and ``pure`` across all four loaders."""
+
+    for loader in (
+        lambda: load_frontmatter_yaml(text),
+        lambda: load_bounded_yaml(
+            text, max_expanded_size=FRONTMATTER_MAX_EXPANDED_SIZE, keep_last_duplicate=False
+        ),
+        lambda: load_bounded_yaml(
+            text, max_expanded_size=FRONTMATTER_MAX_EXPANDED_SIZE, keep_last_duplicate=True
+        ),
+        lambda: load_bounded_yaml_documents(text, max_expanded_size=FRONTMATTER_MAX_EXPANDED_SIZE),
+        lambda: load_bounded_native_yaml_documents(
+            text, max_expanded_size=FRONTMATTER_MAX_EXPANDED_SIZE, max_nodes=1_000
+        ),
+    ):
+        c_res, p_res = _run_both_modes(monkeypatch, loader)
+        assert c_res == p_res and c_res[0] is False
+
+
+def test_empty_quoted_mapping_keys_stay_on_c_fast_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Quoted empty keys (``""`` / ``''``) are unaffected by the plain-key fallback."""
+
+    monkeypatch.delenv(PURE_YAML_ENV, raising=False)
+
+    def _forbid(*_args: object, **_kwargs: object) -> Any:
+        raise AssertionError("pure ruamel fallback ran unexpectedly on empty quoted key")
+
+    monkeypatch.setattr(frontmatter_yaml, "_new_yaml", _forbid)
+    monkeypatch.setattr(frontmatter_yaml, "YAML", _forbid)
+
+    assert load_frontmatter_yaml('{"": 1}\n') == {"": 1}
+    assert load_frontmatter_yaml("{'': 2}\n") == {"": 2}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a: " + "9" * 1_000 + "\n",
+        "a: 1." + "0" * 1_000 + "1\n",
+        "a: 0" + "7" * 1_000 + "x\n",
+        "9" * 1_000 + ": 1\n",
+    ],
+)
+def test_c_fast_checks_raw_cost_before_resolving_over_budget_plain_scalars(
+    monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    """Over-budget plain scalars must refuse on raw-graph budget before running
+    ``_resolve_plain_scalar_12`` or falling back to pure ``ruamel.yaml``."""
+
+    monkeypatch.delenv(PURE_YAML_ENV, raising=False)
+    real_resolve = frontmatter_yaml._resolve_plain_scalar_12
+    resolved_scalars: list[str] = []
+
+    def _recording_resolve(raw: str, *, native: bool) -> tuple[object, int]:
+        resolved_scalars.append(raw)
+        if len(raw) >= 1_000:
+            raise AssertionError("resolve_plain ran on an already over-budget scalar")
+        return real_resolve(raw, native=native)
+
+    def _forbid_ruamel(*_args: object, **_kwargs: object) -> Any:
+        raise AssertionError("pure ruamel fallback ran on an already over-budget scalar")
+
+    monkeypatch.setattr(frontmatter_yaml, "_resolve_plain_scalar_12", _recording_resolve)
+    monkeypatch.setattr(frontmatter_yaml, "_new_yaml", _forbid_ruamel)
+    monkeypatch.setattr(frontmatter_yaml, "YAML", _forbid_ruamel)
+
+    for loader in (
+        lambda: load_bounded_yaml(text, max_expanded_size=100, keep_last_duplicate=False),
+        lambda: load_bounded_yaml(text, max_expanded_size=100, keep_last_duplicate=True),
+        lambda: load_bounded_yaml_documents(text, max_expanded_size=100),
+        lambda: load_bounded_native_yaml_documents(text, max_expanded_size=100, max_nodes=1_000),
+    ):
+        with pytest.raises(BoundedYamlError) as refused:
+            loader()
+        assert refused.value.over_budget is True
+
+    assert all(len(raw) < 1_000 for raw in resolved_scalars)
+
+
+def test_raw_cost_precheck_preserves_json_safe_built_shrink_after_built_growth(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In JSON-safe mode, raw-graph budget is compared against ``doc_budget`` rather than
+    ``remaining``, so a scalar whose built cost shrinks (``0000000000000001``) still fits
+    after an earlier scalar whose built cost grew (``1e15``)."""
+
+    text = "a: 1e15\nb: 0000000000000001\n"
+    result = _assert_parity(
+        monkeypatch,
+        lambda: load_bounded_yaml(text, max_expanded_size=30, keep_last_duplicate=False),
+    )
+    assert result == {"a": 1e15, "b": 1}
+
+
+def test_needs_pure_parser_skips_block_scalar_space_scan_without_block_indicators(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Space-only lines without ``|`` or ``>`` must skip ``_block_scalar_before_space_line``."""
+
+    def _forbid_scan(_text: str) -> bool:
+        raise AssertionError("_block_scalar_before_space_line ran without | or >")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(frontmatter_yaml, "_block_scalar_before_space_line", _forbid_scan)
+        assert frontmatter_yaml._needs_pure_parser("a: 1\n \n  \nb: 2\n \r\n") is False
+        assert frontmatter_yaml._needs_pure_parser(" \n" * 1_000) is False
+
+    # Actual block scalar headers followed by space-only lines still trigger pure ruamel.
+    for sample in (
+        "a: |\n \n  x\n",
+        "a: >-\n  \r\n   x\r\n",
+        "a: |2  # note\n \n  x\n",
+        "a: |\r \r  x\r",
+    ):
+        assert frontmatter_yaml._needs_pure_parser(sample) is True
+
+    # Non-header | or > alongside space-only lines stays eligible for CParser.
+    assert frontmatter_yaml._needs_pure_parser("a: '|'\n \n  \n") is False
+    assert frontmatter_yaml._needs_pure_parser("a: '>'\n \n  \n") is False

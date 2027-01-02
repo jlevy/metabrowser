@@ -34,7 +34,7 @@ The loader defaults to a guarded C-first fast path over PyYAML's bundled libyaml
 including free-threaded Python ``3.14t`` and Windows ARM64) with exact YAML 1.2 core
 scalar semantics and the same depth, node, and expansion bounds. Any construct outside
 the verified C-first subset (aliases, anchors, merge keys, explicit tags, directives,
-root block scalars, tabs, embedded BOMs, complex keys, ``typed=True``,
+root block scalars, empty plain mapping keys, tabs, embedded BOMs, complex keys, ``typed=True``,
 ``METABROWSER_PURE_YAML=1``, or any C parser error) falls back cleanly to ruamel's
 pure-Python safe loader so accepted values and in-budget error messages stay identical.
 Depth, node, and expansion budgets are enforced incrementally while streaming, so an
@@ -520,8 +520,9 @@ _SAFE_FAST_INT_CHARS: Final = 256
 _PURE_ONLY_CHARACTERS: Final = ("\x85", "\u2028", "\u2029", "\ufeff")
 _SURROGATE_RE: Final = re.compile("[\ud800-\udfff]")
 _BLOCK_HEADER_COMMENT: Final = re.compile(r"#(?:(?<=[|>]#)|(?<=[|>][-+0-9]#)|(?<=[|>][-+0-9]{2}#))")
-_SPACE_ONLY_LINE: Final = re.compile(r"(?:\r\n?|\n)( ++)(?=\r|\n)")
-_BLOCK_HEADER_AT_LINE_END: Final = re.compile(r"[|>][-+0-9]{0,2}(?: ++#| *+\Z)")
+_BLOCK_SCALAR_BEFORE_SPACE_LINE: Final = re.compile(
+    r"[|>][-+0-9]{0,2}+(?: ++#[^\r\n]*+| *+)(?:\r\n?+|\n) ++(?=\r|\n)"
+)
 _FLOW_VALUE_COLON: Final = re.compile(r":(?<=[ \r\n\"']:)(?![ \r\n])")
 _DOCUMENT_END: Final = re.compile(r"\.\.\.(?=[ \r\n]|\Z)(?<![^\r\n]\.\.\.)")
 
@@ -565,14 +566,7 @@ _TIMESTAMP_RE: Final = SafeConstructor.timestamp_regexp
 def _block_scalar_before_space_line(text: str) -> bool:
     """Whether a block scalar header is immediately followed by a space-only line."""
 
-    low = 0
-    for match in _SPACE_ONLY_LINE.finditer(text):
-        line_end = match.start()
-        line_start = max(text.rfind("\n", low, line_end), text.rfind("\r", low, line_end)) + 1
-        if _BLOCK_HEADER_AT_LINE_END.search(text, line_start, line_end) is not None:
-            return True
-        low = line_end
-    return False
+    return _BLOCK_SCALAR_BEFORE_SPACE_LINE.search(text) is not None
 
 
 def _needs_pure_parser(text: str) -> bool:
@@ -589,7 +583,11 @@ def _needs_pure_parser(text: str) -> bool:
         return True
     if _BLOCK_HEADER_COMMENT.search(text) is not None:
         return True
-    if (" \n" in text or " \r" in text) and _block_scalar_before_space_line(text):
+    if (
+        ("|" in text or ">" in text)
+        and (" \n" in text or " \r" in text)
+        and _block_scalar_before_space_line(text)
+    ):
         return True
     if _FLOW_VALUE_COLON.search(text) is not None:
         return True
@@ -685,10 +683,10 @@ def _load_c_fast(
 
     Enforces exact YAML 1.2 scalar semantics plus :data:`YAML_MAX_DEPTH`, *max_nodes*,
     and *budget*. Returns :data:`_FALLBACK` on any guarded construct (anchors, aliases,
-    explicit tags, directives, merge keys, complex keys, duplicate keys, root block
-    scalars, ``keep_last`` built-size overflows whose raw graph fits *budget*, tabs,
-    embedded BOMs, or any C parser error) so pure-Python ruamel answers with identical
-    values and in-budget diagnostics. Budgets are enforced incrementally while streaming,
+    explicit tags, directives, merge keys, complex keys, duplicate keys, empty plain
+    mapping keys, root block scalars, ``keep_last`` built-size overflows whose raw graph
+    fits *budget*, tabs, embedded BOMs, or any C parser error) so pure-Python ruamel
+    answers with identical values and in-budget diagnostics. Budgets are enforced incrementally while streaming,
     so an input that already exceeds a budget refuses immediately before scanning trailing
     syntax errors, extra documents, undefined aliases, or unsupported tags.
     """
@@ -747,6 +745,16 @@ def _load_c_fast(
                 raw: str = event.value
                 raw_cost = 1 + len(raw)
                 if containers and is_maps[-1] and pending_keys[-1] is no_key:
+                    if not event.style and not raw:
+                        return fallback
+                    if native:
+                        remaining -= raw_cost
+                        if remaining < 0:
+                            raise _ExpansionBudgetError
+                    else:
+                        doc_graph_size += raw_cost
+                        if doc_graph_size > doc_budget:
+                            raise _ExpansionBudgetError
                     if event.style:
                         key_val: object = raw
                     else:
@@ -757,15 +765,9 @@ def _load_c_fast(
                         if type(key_val) is not str:
                             return fallback
                         key = key_val
-                        remaining -= raw_cost
-                        if remaining < 0:
-                            raise _ExpansionBudgetError
                     else:
                         key = key_val if isinstance(key_val, str) else json_dumps(key_val)
-                        doc_graph_size += raw_cost
                         remaining -= 1 + len(key)
-                        if doc_graph_size > doc_budget:
-                            raise _ExpansionBudgetError
                         if remaining < 0:
                             if keep_last:
                                 return fallback
@@ -774,6 +776,14 @@ def _load_c_fast(
                         return fallback
                     pending_keys[-1] = key
                 else:
+                    if native:
+                        remaining -= raw_cost
+                        if remaining < 0:
+                            raise _ExpansionBudgetError
+                    else:
+                        doc_graph_size += raw_cost
+                        if doc_graph_size > doc_budget:
+                            raise _ExpansionBudgetError
                     if event.style:
                         val: object = raw
                         built_size = 0 if native else len(raw)
@@ -781,15 +791,8 @@ def _load_c_fast(
                         val, built_size = resolve_plain(raw, native=native)
                         if val is fallback:
                             return fallback
-                    if native:
-                        remaining -= raw_cost
-                        if remaining < 0:
-                            raise _ExpansionBudgetError
-                    else:
-                        doc_graph_size += raw_cost
+                    if not native:
                         remaining -= 1 + built_size
-                        if doc_graph_size > doc_budget:
-                            raise _ExpansionBudgetError
                         if remaining < 0:
                             if keep_last:
                                 return fallback
