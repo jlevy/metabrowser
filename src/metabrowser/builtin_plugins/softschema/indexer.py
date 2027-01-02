@@ -752,7 +752,7 @@ def _ensure_schemas_scanned_and_bound(
         return snapshot
 
     prior_files = getattr(previous, "_files", None) if previous is not None else None
-    reused_entries: dict[str, Any] = {}
+    reused_schemas: dict[str, Any] = {}
     to_scan: list[CollectionFile] = []
     for item in missed_schemas:
         prior_entry = prior_files.get(item.path) if isinstance(prior_files, dict) else None
@@ -761,7 +761,7 @@ def _ensure_schemas_scanned_and_bound(
             and prior_entry.stamp == item.fingerprint
             and (prior_entry.schema is not None or prior_entry.problem == "schema_invalid")
         ):
-            reused_entries[item.path] = prior_entry
+            reused_schemas[item.path] = prior_entry
         else:
             to_scan.append(item)
 
@@ -784,9 +784,9 @@ def _ensure_schemas_scanned_and_bound(
         schema_problems = schema_scan.problems
         schemas_pass_complete = schema_scan.complete
 
-    merged_files = {**scanned_files, **reused_entries, **new_schema_files}
+    merged_files = {**scanned_files, **reused_schemas, **new_schema_files}
     extra_problems: list[dict[str, str]] = list(schema_problems)
-    for rel, entry in reused_entries.items():
+    for rel, entry in reused_schemas.items():
         if entry.problem is not None:
             extra_problems.append({"path": rel, "code": entry.problem})
 
@@ -839,7 +839,7 @@ def _ensure_schemas_scanned_and_bound(
     merged_known = dict(getattr(snapshot, "_known_stamps", {}))
     added_set = set(snapshot.added)
     changed_set = set(snapshot.changed)
-    for rel, entry in (*reused_entries.items(), *new_schema_files.items()):
+    for rel, entry in (*reused_schemas.items(), *new_schema_files.items()):
         merged_known[rel] = entry.stamp
         if listing.complete and rel not in prior_known:
             added_set.add(rel)
