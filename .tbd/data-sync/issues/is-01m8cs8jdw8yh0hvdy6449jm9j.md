@@ -5,7 +5,7 @@ title: Refresh the post-load navigation and fetch performance campaign
 kind: epic
 status: in_progress
 priority: 1
-version: 36
+version: 37
 spec_path: docs/project/specs/active/plan-2026-11-26-post-load-performance.md
 refs:
   - kind: pr
@@ -35,6 +35,9 @@ refs:
   - kind: pr
     url: https://github.com/jlevy/metabrowser/pull/920
     at: 2026-11-27T11:50:17.650Z
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1462
+    at: 2027-01-02T05:34:28.972Z
 delegate: null
 labels:
   - linear
@@ -66,7 +69,7 @@ child_order_hints:
 hold: null
 hold_until: null
 created_at: 2026-11-26T20:37:58.326Z
-updated_at: 2027-01-02T03:52:57.830Z
+updated_at: 2027-01-02T05:34:29.002Z
 started_at: 2026-11-26T20:38:34.641Z
 extensions:
   linear:
