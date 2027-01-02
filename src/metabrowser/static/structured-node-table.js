@@ -78,8 +78,8 @@ function total(node) {
  * @param {{
  *   mountRecords?: (container: HTMLElement, createRowCopy?: CreateRowCopy) => Promise<{dispose: () => void, suspend?: () => void, resume?: () => void}>,
  *   openSource?: (position: Position) => void,
- *   openRecordTable?: (pointer: string) => void,
- *   recordTableHref?: (pointer: string) => string,
+ *   openRecordTable?: (pointer: string) => void, // RFC 6901 JSON Pointer ("" for root array; "/" for root key "")
+ *   recordTableHref?: (pointer: string) => string, // RFC 6901 JSON Pointer ("" for root array; "/" for root key "")
  *   onSelect?: (position: Position) => void,
  *   copyRow?: (position: Position, signal: AbortSignal) => Promise<string>,
  *   loadMore?: ReadPage,
@@ -163,6 +163,114 @@ export function mountNodeTable(host, readPage, options = {}) {
       : "btn structured-open-table-btn";
     control.setAttribute("aria-label", `Open ${subject} as table`);
     return control;
+  }
+
+  /**
+   * Derive up to `SUBTABLE_PREVIEW_COLS` leading string field names from loaded object items.
+   * Returns an empty list if any item is not an object.
+   * @param {Child[]} items
+   * @returns {string[]}
+   */
+  function inferSubtableColumns(items) {
+    if (!items.length || !items.every((item) => item.node.kind === "object")) {
+      return [];
+    }
+    /** @type {string[]} */
+    const cols = [];
+    /** @type {Set<string>} */
+    const seen = new Set();
+    for (const item of items) {
+      for (const field of item.node.children ?? []) {
+        if (typeof field.segment === "string" && !seen.has(field.segment)) {
+          seen.add(field.segment);
+          cols.push(field.segment);
+          if (cols.length >= SUBTABLE_PREVIEW_COLS) {
+            return cols;
+          }
+        }
+      }
+    }
+    return cols;
+  }
+
+  /**
+   * Build the compact inline sub-table preview and its footer controls.
+   * Shared by both root record-table arrays and nested wrapped record arrays.
+   * @param {{
+   *   node: ProjectionNode,
+   *   items: Child[],
+   *   columns: ReadonlyArray<string>,
+   *   format: Format | undefined,
+   *   pointer?: string,
+   *   subject: string,
+   *   onShowItems: () => void,
+   * }} subtable
+   */
+  function buildSubtableWrap({ node, items, columns, format, pointer, subject, onShowItems }) {
+    const wrap = doc.createElement("div");
+    wrap.className = "structured-subtable-wrap";
+    const subTable = doc.createElement("table");
+    subTable.className = "data-grid structured-subtable";
+    const subHead = doc.createElement("thead");
+    const headRow = doc.createElement("tr");
+    for (const col of columns) {
+      const th = doc.createElement("th");
+      th.scope = "col";
+      th.textContent = col === "" ? '""' : col;
+      headRow.append(th);
+    }
+    subHead.append(headRow);
+    const subBody = doc.createElement("tbody");
+    const previewRows = items.slice(0, SUBTABLE_PREVIEW_ROWS);
+    for (const item of previewRows) {
+      const tr = doc.createElement("tr");
+      /** @type {Map<Segment, ProjectionNode>} */
+      const byKey = new Map();
+      for (const field of item.node.children ?? []) {
+        byKey.set(field.segment, field.node);
+      }
+      const loadedCount = item.node.children?.length ?? 0;
+      const rowIncomplete = loadedCount < (item.node.child_count ?? 0);
+      for (const col of columns) {
+        const td = doc.createElement("td");
+        const cellNode = byKey.get(col);
+        if (cellNode) {
+          td.append(literal(describe(cellNode, format), cellNode.kind));
+        } else {
+          const marker = doc.createElement("span");
+          marker.className = "structured-subtable-empty";
+          marker.textContent = rowIncomplete ? "…" : "—";
+          if (rowIncomplete) {
+            marker.setAttribute("aria-label", "Field not loaded");
+            marker.setAttribute("data-tip-text", "Field not loaded");
+          }
+          td.append(marker);
+        }
+        tr.append(td);
+      }
+      subBody.append(tr);
+    }
+    subTable.append(subHead, subBody);
+    const footer = doc.createElement("div");
+    footer.className = "structured-subtable-footer";
+    const summaryLabel = doc.createElement("span");
+    summaryLabel.className = "structured-branch-count";
+    summaryLabel.textContent =
+      node.child_count > previewRows.length
+        ? `Showing ${previewRows.length} of ${node.child_count} rows`
+        : `${node.child_count} ${node.child_count === 1 ? "row" : "rows"}`;
+    footer.append(summaryLabel);
+    if (typeof pointer === "string") {
+      const footerOpen = createOpenTableControl(pointer, subject);
+      if (footerOpen) {
+        footer.append(footerOpen);
+      }
+    }
+    const rawToggle = button("Show items", onShowItems);
+    rawToggle.className = "btn structured-subtable-toggle";
+    footer.append(rawToggle);
+    wrap.append(subTable, footer);
+    return { wrap, rawToggle };
   }
 
   /** @param {Child[]} items */
@@ -420,8 +528,8 @@ export function mountNodeTable(host, readPage, options = {}) {
         failure = structuredFailure(error, "Values");
       } finally {
         loading = false;
-        options.busy?.(false);
         if (!signal.aborted && options.alive()) {
+          options.busy?.(false);
           render();
         }
       }
@@ -430,6 +538,9 @@ export function mountNodeTable(host, readPage, options = {}) {
       row,
       load,
       render,
+      get next() {
+        return next;
+      },
       get empty() {
         return count === 0;
       },
@@ -502,8 +613,9 @@ export function mountNodeTable(host, readPage, options = {}) {
       const end = doc.createComment("");
       body.insertBefore(end, before);
       const tablePointer = node.record_table_pointer;
+      const hasTablePointer = typeof tablePointer === "string";
       const tableColumns = node.record_table_columns?.slice(0, SUBTABLE_PREVIEW_COLS) ?? [];
-      const canSubtable = Boolean(tablePointer && tableColumns.length);
+      const canSubtable = hasTablePointer && tableColumns.length > 0;
       let showRawItems = false;
       const initial = node.children ?? [];
       const firstPageSize = Math.min(node.child_count, VALUES_PAGE_SIZE);
@@ -557,7 +669,9 @@ export function mountNodeTable(host, readPage, options = {}) {
       opener.replaceChildren(preview, countLabel, chevron);
       const text = inlineValue(opener);
       addValueCopy(text, node, address, signal);
-      const openTableControl = tablePointer ? createOpenTableControl(tablePointer, subject) : null;
+      const openTableControl = hasTablePointer
+        ? createOpenTableControl(tablePointer, subject)
+        : null;
       if (openTableControl) {
         const valueRow = doc.createElement("div");
         valueRow.className = "structured-node-value-actions";
@@ -608,73 +722,23 @@ export function mountNodeTable(host, readPage, options = {}) {
       function drawSubtable() {
         const { row: subRow, content: subContent } = controlCell(body, address.path.length, end);
         subRow.className = "structured-subtable-row";
-        const wrap = doc.createElement("div");
-        wrap.className = "structured-subtable-wrap";
-        const subTable = doc.createElement("table");
-        subTable.className = "data-grid structured-subtable";
-        const subHead = doc.createElement("thead");
-        const headRow = doc.createElement("tr");
-        for (const col of tableColumns) {
-          const th = doc.createElement("th");
-          th.scope = "col";
-          th.textContent = col === "" ? '""' : col;
-          headRow.append(th);
-        }
-        subHead.append(headRow);
-        const subBody = doc.createElement("tbody");
-        const previewRows = visible.slice(0, SUBTABLE_PREVIEW_ROWS);
-        for (const item of previewRows) {
-          const tr = doc.createElement("tr");
-          /** @type {Map<Segment, ProjectionNode>} */
-          const byKey = new Map();
-          for (const field of item.node.children ?? []) {
-            byKey.set(field.segment, field.node);
-          }
-          const loadedCount = item.node.children?.length ?? 0;
-          const rowIncomplete = loadedCount < (item.node.child_count ?? 0);
-          for (const col of tableColumns) {
-            const td = doc.createElement("td");
-            const cellNode = byKey.get(col);
-            if (cellNode) {
-              td.append(literal(describe(cellNode, format), cellNode.kind));
-            } else {
-              const marker = doc.createElement("span");
-              marker.className = "structured-subtable-empty";
-              marker.textContent = rowIncomplete ? "…" : "—";
-              if (rowIncomplete) {
-                marker.setAttribute("aria-label", "Field not loaded");
-                marker.setAttribute("data-tip-text", "Field not loaded");
+        subContent.append(
+          buildSubtableWrap({
+            node,
+            items: visible,
+            columns: tableColumns,
+            format,
+            pointer: tablePointer,
+            subject,
+            onShowItems: () => {
+              if (signal.aborted) {
+                return;
               }
-              td.append(marker);
-            }
-            tr.append(td);
-          }
-          subBody.append(tr);
-        }
-        subTable.append(subHead, subBody);
-        const footer = doc.createElement("div");
-        footer.className = "structured-subtable-footer";
-        const summaryLabel = doc.createElement("span");
-        summaryLabel.className = "structured-branch-count";
-        summaryLabel.textContent =
-          node.child_count > previewRows.length
-            ? `Showing ${previewRows.length} of ${node.child_count} rows`
-            : `${node.child_count} ${node.child_count === 1 ? "row" : "rows"}`;
-        footer.append(summaryLabel);
-        if (tablePointer) {
-          const footerOpen = createOpenTableControl(tablePointer, subject);
-          if (footerOpen) {
-            footer.append(footerOpen);
-          }
-        }
-        const rawToggle = button("Show items", () => {
-          showRawItems = true;
-          redraw(false);
-        });
-        rawToggle.className = "btn structured-subtable-toggle";
-        footer.append(rawToggle);
-        wrap.append(subTable, footer);
-        subContent.append(wrap);
+              showRawItems = true;
+              redraw(false);
+            },
+          }).wrap,
+        );
       }
 
       redraw(false);
@@ -781,6 +845,9 @@ export function mountNodeTable(host, readPage, options = {}) {
             if (showRawItems && canSubtable && hasSubtableFields(visible)) {
               const { content: modeContent } = controlCell(body, address.path.length, end);
               const compactToggle = button("Compact table", () => {
+                if (signal.aborted) {
+                  return;
+                }
                 showRawItems = false;
                 redraw(false);
               });
@@ -944,6 +1011,9 @@ export function mountNodeTable(host, readPage, options = {}) {
         }
         picker.value = String(address.document);
         picker.addEventListener("change", () => {
+          if (request.signal.aborted) {
+            return;
+          }
           position = { document: Number(picker.value), path: [], offset: 0 };
           void show();
         });
@@ -1009,72 +1079,192 @@ export function mountNodeTable(host, readPage, options = {}) {
         ).expanded;
       }
       const container = isContainer(node);
-      const table = doc.createElement("table");
-      table.className = "data-grid structured-node-grid";
-      table.tabIndex = -1;
-      const header = doc.createElement("tr");
       const hasChildren = container && node.child_count > 0;
-      const headers = hasChildren
-        ? [node.kind === "object" ? "Field" : "Index", "Value"]
-        : ["Value"];
-      for (const title of headers) {
-        const cell = doc.createElement("th");
-        cell.scope = "col";
-        cell.textContent = title;
-        header.append(cell);
+      const rootVisible = [...(page.children ?? [])];
+      /** @type {number | null} */
+      let rootNextOffset = page.next_offset ?? null;
+      let rootPageLimit = page.page_limit;
+      const rootSegment = address.path.at(-1);
+      const rootSubject =
+        rootSegment === undefined
+          ? "values"
+          : typeof rootSegment === "number"
+            ? `item ${rootSegment}`
+            : rootSegment || '""';
+      const rootTableEligible =
+        hasChildren && node.kind === "array" && !node.partial && !page.preview;
+      const rootTablePointer = rootTableEligible
+        ? (node.record_table_pointer ?? (page.record_table ? "" : undefined))
+        : undefined;
+      const hasRootTablePointer = typeof rootTablePointer === "string";
+      const explicitRootColumns = node.record_table_columns?.slice(0, SUBTABLE_PREVIEW_COLS);
+      const rootTableColumns = rootTableEligible
+        ? explicitRootColumns && explicitRootColumns.length > 0
+          ? explicitRootColumns
+          : hasRootTablePointer && explicitRootColumns === undefined
+            ? inferSubtableColumns(rootVisible)
+            : []
+        : [];
+      const rootPreview = rootVisible.slice(0, SUBTABLE_PREVIEW_ROWS);
+      const canRootSubtable =
+        rootTableColumns.length > 0 &&
+        (hasRootTablePointer || Boolean(node.record_table_columns?.length)) &&
+        rootVisible.length > 0 &&
+        rootVisible.every((item) => item.node.kind === "object") &&
+        hasSubtableFields(rootPreview);
+
+      /**
+       * Build the standard Values grid (`table.data-grid.structured-node-grid`).
+       * @param {AbortSignal} gridSignal
+       * @param {(() => void) | undefined} onCompactTable
+       */
+      function buildRootGrid(gridSignal, onCompactTable) {
+        const table = doc.createElement("table");
+        table.className = "data-grid structured-node-grid";
+        table.tabIndex = -1;
+        const header = doc.createElement("tr");
+        const headers = hasChildren
+          ? [node.kind === "object" ? "Field" : "Index", "Value"]
+          : ["Value"];
+        for (const title of headers) {
+          const cell = doc.createElement("th");
+          cell.scope = "col";
+          cell.textContent = title;
+          header.append(cell);
+        }
+        const head = doc.createElement("thead");
+        head.append(header);
+        const body = doc.createElement("tbody");
+        /** @type {HTMLButtonElement | undefined} */
+        let compactToggle;
+        if (onCompactTable) {
+          const { content: modeContent } = controlCell(body, 0, null);
+          const modeActions = doc.createElement("div");
+          modeActions.className = "structured-subtable-footer";
+          compactToggle = button("Compact table", onCompactTable);
+          compactToggle.className = "btn structured-subtable-toggle";
+          modeActions.append(compactToggle);
+          if (hasRootTablePointer) {
+            const openControl = createOpenTableControl(rootTablePointer, rootSubject);
+            if (openControl) {
+              modeActions.append(openControl);
+            }
+          }
+          modeContent.append(modeActions);
+        }
+        if (hasChildren) {
+          drawChildren(body, rootVisible, address, null, gridSignal, page.format, rootPageLimit);
+        } else {
+          const row = doc.createElement("tr");
+          const value = doc.createElement("td");
+          const text = inlineValue(
+            literal(
+              container
+                ? `Empty ${node.kind === "object" ? "mapping" : "sequence"}`
+                : describe(node, page.format),
+              node.kind,
+            ),
+          );
+          addValueCopy(text, node, address, gridSignal);
+          cellContent(value, 0).append(text);
+          row.append(value);
+          body.append(row);
+        }
+        if (rootNextOffset != null) {
+          const pager = continuation(body, address, null, gridSignal, {
+            count: rootVisible.length,
+            next: rootNextOffset,
+            pageLimit: rootPageLimit,
+            depth: initialDepth,
+            context: "values",
+            focus: table,
+            visible: () => true,
+            alive: () => body.parentNode === table && table.parentNode === content,
+            blocked: () => loadingMore,
+            busy(loading) {
+              if (gridSignal.aborted || table.parentNode !== content) {
+                return;
+              }
+              paging = loading;
+              table.setAttribute("aria-busy", String(loading));
+            },
+            append(children, limit) {
+              rootVisible.push(...children);
+              rootNextOffset = pager.next;
+              rootPageLimit = limit;
+              drawChildren(body, children, address, pager.row, gridSignal, page.format, limit);
+            },
+          });
+          pager.render();
+        }
+        table.append(head, body);
+        return { table, compactToggle };
       }
-      const head = doc.createElement("thead");
-      head.append(header);
-      const body = doc.createElement("tbody");
-      if (hasChildren) {
-        drawChildren(
-          body,
-          page.children ?? [],
-          address,
-          null,
-          request.signal,
-          page.format,
-          page.page_limit,
-        );
+
+      if (canRootSubtable) {
+        let showRawItems = false;
+        /** @type {AbortController | undefined} */
+        let gridDescendants;
+        /** @type {HTMLElement | undefined} */
+        let rootElement;
+        const rootEnd = doc.createComment("");
+        content.append(rootEnd);
+
+        /** @param {boolean} [restoreFocus] */
+        function renderRoot(restoreFocus = false) {
+          if (request.signal.aborted) {
+            return;
+          }
+          const hadFocus = restoreFocus && Boolean(rootElement?.contains(doc.activeElement));
+          gridDescendants?.abort();
+          gridDescendants = undefined;
+          paging = false;
+          rootElement?.remove();
+          if (!showRawItems) {
+            const { wrap, rawToggle } = buildSubtableWrap({
+              node,
+              items: rootVisible,
+              columns: rootTableColumns,
+              format: page.format,
+              pointer: rootTablePointer,
+              subject: rootSubject,
+              onShowItems: () => {
+                if (request.signal.aborted) {
+                  return;
+                }
+                showRawItems = true;
+                renderRoot(true);
+              },
+            });
+            rootElement = wrap;
+            content.insertBefore(wrap, rootEnd);
+            if (hadFocus) {
+              rawToggle.focus({ preventScroll: true });
+            }
+            return;
+          }
+          renderedBranches.clear();
+          gridDescendants = new AbortController();
+          const gridSignal = AbortSignal.any([request.signal, gridDescendants.signal]);
+          const { table, compactToggle } = buildRootGrid(gridSignal, () => {
+            if (request.signal.aborted || gridSignal.aborted) {
+              return;
+            }
+            showRawItems = false;
+            options.onSelect?.(address);
+            renderRoot(true);
+          });
+          rootElement = table;
+          content.insertBefore(table, rootEnd);
+          if (hadFocus) {
+            compactToggle?.focus({ preventScroll: true });
+          }
+        }
+
+        renderRoot(false);
       } else {
-        const row = doc.createElement("tr");
-        const value = doc.createElement("td");
-        const text = inlineValue(
-          literal(
-            container
-              ? `Empty ${node.kind === "object" ? "mapping" : "sequence"}`
-              : describe(node, page.format),
-            node.kind,
-          ),
-        );
-        addValueCopy(text, node, address, request.signal);
-        cellContent(value, 0).append(text);
-        row.append(value);
-        body.append(row);
+        content.append(buildRootGrid(request.signal, undefined).table);
       }
-      if (page.next_offset != null) {
-        const pager = continuation(body, address, null, request.signal, {
-          count: page.children?.length ?? 0,
-          next: page.next_offset,
-          pageLimit: page.page_limit,
-          depth: initialDepth,
-          context: "values",
-          focus: table,
-          visible: () => true,
-          alive: () => body.parentNode === table,
-          blocked: () => loadingMore,
-          busy(loading) {
-            paging = loading;
-            table.setAttribute("aria-busy", String(loading));
-          },
-          append(children, limit) {
-            drawChildren(body, children, address, pager.row, request.signal, page.format, limit);
-          },
-        });
-        pager.render();
-      }
-      table.append(head, body);
-      content.append(table);
       if (page.preview) {
         showPartial("bottom", page);
       }

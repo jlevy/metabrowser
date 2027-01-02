@@ -753,13 +753,14 @@ function rowShape(r) {
     // The run is as tall as its lines, and never cut short (mb-pw8t).
     runIsItsLines:
       lines.every((line) => line !== null) && near(r.heading.height, n * r.lh) && !r.clamped,
-    // Every line of it starts in the text column, past the state icon, as a tree's title wraps,
-    // and ends inside the row: no line's start rests on a first line's indent (mb-ma3f).
+    // Every line starts in the text column, past the state icon; line 1 leaves room for the
+    // floated upper-right `[readiness] #N` while wrapped lines 2+ extend across the full row
+    // width below `#N` (`mb-ma3f`, `mb-892r`).
     linesInTextColumn: lines.every(
-      (line) =>
+      (line, idx) =>
         line !== null &&
         line.left >= r.column - TOLERANCE_PX &&
-        line.right <= (r.end ? r.end.left : r.heading.right) + TOLERANCE_PX,
+        line.right <= (idx === 0 && r.end ? r.end.left : r.heading.right) + TOLERANCE_PX,
     ),
     iconOnFirst: near(r.icon.top, r.heading.top) && near(r.icon.height, r.lh),
     iconOnInset:

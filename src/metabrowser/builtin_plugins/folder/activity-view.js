@@ -2436,7 +2436,8 @@ export async function renderActivityView(container, _ctx, mb, options = {}) {
           className: "folder-activity-kind-group",
           options: feed.kindChips.map((chip) => ({
             value: chip.id,
-            label: chip.count > 0 ? `${chip.label} ${mb.formatInteger(chip.count)}` : chip.label,
+            label: chip.label,
+            tally: chip.count > 0 ? mb.formatInteger(chip.count) : undefined,
             className: "folder-activity-kind-chip",
           })),
           value: activeKindGroup,

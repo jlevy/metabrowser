@@ -63,6 +63,7 @@ def test_plugin_sdk_behavior_contracts() -> None:
     assert payload["cachedPluginStylesheet"]["ok"] is True, payload["cachedPluginStylesheet"]
     # Load more runs only the shell's registered loader, and only from a notice's button.
     assert payload["loadMore"] == {"ok": True, "calls": ["shell"]}, payload["loadMore"]
+    assert payload["structuredNodeTableCss"]["ok"] is True, payload["structuredNodeTableCss"]
 
 
 def test_plugin_sdk_syntax_token_contracts() -> None:

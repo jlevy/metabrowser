@@ -524,6 +524,7 @@ export function reconcileState(state, fields) {
  * - `cut`: the whole value's length in characters, when the page holds a preview;
  * - `size`: the whole value's size in bytes, when the page holds a preview and the source
  *   knows only that (a SQLite text read in part);
+ * - `truncated`: true when a preview was cut without walking the full value for an exact length;
  * - `missing`: a reference no row of the referenced table holds, drawn as its value;
  * - `stored`: the stored type of a value whose type differs from its column's;
  * - `invalid`: the text was not valid UTF-8 and was decoded with replacement characters;
@@ -547,6 +548,7 @@ export function reconcileState(state, fields) {
  *   tip: string | null,
  *   cut: number | null,
  *   size: number | null,
+ *   truncated: boolean,
  *   missing: boolean,
  *   stored: string | null,
  *   invalid: boolean,
@@ -617,6 +619,7 @@ export function presentCell(cell, field) {
     tip: null,
     cut: null,
     size: null,
+    truncated: false,
     missing: false,
     stored: null,
     invalid: false,
@@ -692,21 +695,26 @@ export function presentCell(cell, field) {
   if (typeof cell.text === "string") {
     const length = typeof cell.length === "number" ? cell.length : null;
     const size = typeof cell.bytes === "number" ? cell.bytes : null;
+    const truncated = cell.truncated === true && length === null && size === null;
     const invalid = cell.invalid_utf8 === true;
     const notes = [
       length !== null ? `${formatCount(length)} characters; the record shows more` : null,
       size !== null ? `${formatCount(size)} bytes; the record shows more` : null,
+      truncated ? "Truncated; the record shows more" : null,
       invalid ? "Not valid UTF-8: unreadable bytes are shown as �" : null,
     ];
     return {
       ...view,
-      kind: cell.text === "" && length === null && size === null ? "empty" : "text",
+      kind: cell.text === "" && length === null && size === null && !truncated ? "empty" : "text",
       text: cell.text,
       cut: length,
       size,
+      truncated,
       invalid,
       href:
-        length === null && size === null && isUrlField(field) ? safeExternalHref(cell.text) : null,
+        length === null && size === null && !truncated && isUrlField(field)
+          ? safeExternalHref(cell.text)
+          : null,
       tip: joinTips(cell.text, ...notes),
     };
   }
@@ -1126,7 +1134,7 @@ export function columnWidths(columns, rows, fields, known = Object.create(null),
     for (const row of rows) {
       const view = presentCell(ownProp(row.cells, name), field);
       let extra = view.kind === "ref" ? 2 : 0;
-      if ((view.cut !== null || view.size !== null) && view.kind === "text") {
+      if ((view.cut !== null || view.size !== null || view.truncated) && view.kind === "text") {
         extra += 1;
       }
       if (view.missing) {
@@ -1147,7 +1155,7 @@ export function columnWidths(columns, rows, fields, known = Object.create(null),
       }
       const longestLine = Math.max(...view.text.split("\n").map((line) => line.length)) + extra;
       longest = Math.max(longest, longestLine);
-      if (view.text.includes("\n") || view.cut !== null || view.size !== null) {
+      if (view.text.includes("\n") || view.cut !== null || view.size !== null || view.truncated) {
         lines = 2;
       }
     }

@@ -4,11 +4,12 @@ import Testing
 @testable import ShellCore
 
 @Suite struct ProjectLinksTests {
-    @Test func theMarkLeadsToTheRepositoryOnGitHub() {
+    @Test func theRepositoryLinkIsCanonicalOnGitHub() {
         #expect(ProjectLinks.repository.absoluteString == "https://github.com/jlevy/metabrowser")
         #expect(ProjectLinks.repository.scheme == "https")
         #expect(ProjectLinks.repository.host() == "github.com")
-        #expect(ProjectLinks.repositoryLabel == "Metabrowser on GitHub")
+        #expect(PresentPlan.repositoryURL(ProjectLinks.repository.absoluteString) == ProjectLinks.repository)
+        #expect(ProjectLinks.markMenuLabel == "Metabrowser")
     }
 
     @Test func theCreditLeadsToTheAuthorsPage() {
@@ -17,11 +18,25 @@ import Testing
         #expect(ProjectLinks.author.scheme == "https")
     }
 
-    @Test func theOtherLinksAreUnderTheRepository() {
-        #expect(ProjectLinks.readme.absoluteString == "https://github.com/jlevy/metabrowser#readme")
+    @Test func theProjectMenuItemsExposeWebsiteDocsAndCloudMirrorInOrder() {
+        #expect(ProjectMenuItem.allCases == [.website, .documentation, .code])
+        #expect(
+            ProjectMenuItem.allCases.map(\.title) == [
+                "Metabrowser Website",
+                "Metabrowser Documentation",
+                "Metabrowser Code",
+            ])
+        #expect(ProjectMenuItem.website.action == .openExternalURL(URL(string: "https://metabrowser.dev/")!))
+        #expect(ProjectMenuItem.documentation.action == .openExternalURL(URL(string: "https://metabrowser.dev/docs/")!))
+        #expect(
+            ProjectMenuItem.code.action
+                == .openRepositoryMirror(URL(string: "https://github.com/jlevy/metabrowser")!))
+    }
+
+    @Test func theWebsiteDocsAndSetupLinksMatchTheirDestinations() {
         #expect(ProjectLinks.installationGuide.absoluteString
             == "https://metabrowser.dev/docs/installation.html")
-        #expect(ProjectLinks.website.absoluteString == "https://metabrowser.dev")
+        #expect(ProjectLinks.website.absoluteString == "https://metabrowser.dev/")
         #expect(ProjectLinks.docs.absoluteString == "https://metabrowser.dev/docs/")
         #expect(ProjectLinks.setupHelp.absoluteString
             == "https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup")
@@ -56,21 +71,27 @@ import Testing
         let layout = TitleBarMarkLayout(markAspectRatio: aspectRatio, barHeight: barHeight)
         // A whole-point accessory and a whole-point stem: 14.19 points from the edge.
         #expect(TitleBarMarkLayout.edgeGap == 14)
-        #expect(layout.width == 36)
-        #expect(layout.mark.minX == 3)
+        #expect(layout.width == 38)
+        #expect(layout.mark.minX == 5)
         #expect(layout.trailingGap >= TitleBarMarkLayout.edgeGap && layout.trailingGap < TitleBarMarkLayout.edgeGap + 0.5)
         #expect(abs(layout.trailingGap - 14.186) < 0.001)
     }
 
-    @Test func theSquareHighlightSurroundsTheMarkClearOfTheEdge() {
+    @Test func theRoundedHighlightMatchesSharedTitleBarControlHeightAndClearsTheEdge() {
         let layout = TitleBarMarkLayout(markAspectRatio: aspectRatio, barHeight: barHeight)
         #expect(layout.highlight.contains(layout.mark))
-        // Three points past the ink on every side, with square corners, as the web page's
-        // hover on the folder's heading.
-        #expect(layout.highlight == layout.mark.insetBy(dx: -3, dy: -3))
-        #expect(TitleBarMarkLayout.highlightCornerRadius == 0)
-        // It never reaches the window's trailing edge: 11.19 points short of it.
-        #expect(abs(layout.highlightTrailingGap - 11.186) < 0.001)
+        // Matches the unified title-bar hover-plate height (`NativeChromeStyle.titleBarControlHeight`)
+        // and corner radius (`NativeChromeStyle.cornerRadius`), centered on the title bar.
+        #expect(TitleBarMarkLayout.highlightHeight == NativeChromeStyle.titleBarControlHeight)
+        #expect(layout.highlight.height == NativeChromeStyle.titleBarControlHeight)
+        #expect(layout.highlight.midY == barHeight / 2)
+        #expect(layout.highlight.minY == (barHeight - NativeChromeStyle.titleBarControlHeight) / 2)
+        #expect(layout.highlight == layout.mark.insetBy(
+            dx: -TitleBarMarkLayout.highlightPadding.width,
+            dy: -TitleBarMarkLayout.highlightPadding.height))
+        #expect(TitleBarMarkLayout.highlightCornerRadius == NativeChromeStyle.cornerRadius)
+        // Clear of the window's rounded trailing corner: 9.19 points short of the edge.
+        #expect(abs(layout.highlightTrailingGap - 9.186) < 0.001)
         #expect(layout.highlight.minX >= 0 && layout.highlight.maxX <= layout.width)
         #expect(layout.highlight.minY >= 0 && layout.highlight.maxY <= barHeight)
     }

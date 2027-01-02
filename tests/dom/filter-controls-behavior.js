@@ -194,6 +194,30 @@ assertMissing(
   "chip-badge",
 );
 
+const tallied = fc.groupHtml({
+  key: "state",
+  select: "one",
+  layout: "joined",
+  label: "State",
+  options: [
+    { value: "open", label: "Open", tally: 23 },
+    { value: "closed", label: "Closed", tally: "1,237" },
+    { value: "all", label: "All" },
+  ],
+  value: "open",
+});
+assertContains(
+  "a chip option tally uses the shared control-tally span with a semantic leading space",
+  tallied,
+  '>Open<span class="control-tally"> 23</span></button>',
+);
+assertContains(
+  "string tallies pass through formatted inside control-tally",
+  tallied,
+  '>Closed<span class="control-tally"> 1,237</span></button>',
+);
+assertContains("options without a tally emit no control-tally span", tallied, ">All</button>");
+
 // Icon variant: every icon-only control in the app is the same
 // control, so this renders on .icon-btn rather than as a pill with a
 // glyph in it. A glyph says nothing to a screen reader, so the
@@ -1020,6 +1044,166 @@ assertEqual(
   fc.joinedGroupFits({ joined: 193.015625, room: 193 }),
   false,
 );
+
+// `fitJoinedGroups` must not double-subtract inherited `--pane-header-padding-x-raw` when
+// the toolbar row (`line`) itself has `padding-inline: 0` (because `.nav-toolbar` already
+// applied `--pane-header-padding-x`), and must stay strictly monotonic across 25 px
+// integer-snapping boundaries where `actualRoom` dips by -1 px.
+{
+  const runFit = ({ lineWidth, paddingX = 0, rawPad, snappedPad, joinedW }) => {
+    /** @type {Map<string, string>} */
+    const attrs = new Map();
+    const probe = {
+      style: { cssText: "" },
+      removeAttribute() {},
+      setAttribute() {},
+      querySelectorAll: () => [],
+      getBoundingClientRect: () => ({ width: joinedW }),
+      remove() {},
+    };
+    const style = {
+      paddingLeft: `${paddingX}px`,
+      paddingRight: `${paddingX}px`,
+      borderLeftWidth: "0px",
+      borderRightWidth: "0px",
+      getPropertyValue(name) {
+        if (name === "--pane-header-padding-x-raw") {
+          return `${rawPad}px`;
+        }
+        if (name === "--pane-header-padding-x") {
+          return `${snappedPad}px`;
+        }
+        return "";
+      },
+    };
+    const line = {
+      getBoundingClientRect: () => ({ width: lineWidth }),
+    };
+    const group = {
+      parentElement: line,
+      ownerDocument: { defaultView: { getComputedStyle: () => style } },
+      getClientRects: () => [{}],
+      cloneNode: () => probe,
+      after() {},
+      hasAttribute: (k) => attrs.has(k),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      setAttribute: (k, v) => attrs.set(k, v),
+      removeAttribute: (k) => attrs.delete(k),
+    };
+    const root = {
+      querySelectorAll: (sel) => (sel === '.chip-group[data-layout="joined"]' ? [group] : []),
+    };
+    fc.fitJoinedGroups(root);
+    return group.getAttribute("data-fit");
+  };
+
+  assertEqual(
+    "at default 300 px pane (row width 275 px, row padding 0), a 267.5 px joined chooser stays joined",
+    runFit({ lineWidth: 275, paddingX: 0, rawPad: 11.96, snappedPad: 12, joinedW: 267.5 }),
+    null,
+  );
+  assertEqual(
+    "at default 300 px pane, a 275.5 px joined chooser wraps",
+    runFit({ lineWidth: 275, paddingX: 0, rawPad: 11.96, snappedPad: 12, joinedW: 275.5 }),
+    "wrap",
+  );
+  // Across the 287 -> 288 px pane boundary, snapped padding jumps 11 -> 12 px (+2 px total),
+  // dipping `lineWidth` from 265 -> 264 px; `fitJoinedGroups` remains monotonic.
+  assertEqual(
+    "monotonic across 25 px snap boundary: wrapped at 287 px when joinedW=263.5",
+    runFit({ lineWidth: 265, paddingX: 0, rawPad: 11.48, snappedPad: 11, joinedW: 263.5 }),
+    "wrap",
+  );
+  assertEqual(
+    "monotonic across 25 px snap boundary: joined at 288 px when joinedW=263.5",
+    runFit({ lineWidth: 264, paddingX: 0, rawPad: 11.52, snappedPad: 12, joinedW: 263.5 }),
+    null,
+  );
+  // Non-nested row where `line` itself owns `--pane-header-padding-x` (`paddingX: 12`):
+  // `actualRoom = 299 - 24 = 275`, `snapSlack = 0.92`, effective room = `274.08` (no double subtraction).
+  assertEqual(
+    "non-nested row owning padding keeps 274 px chooser joined at 299 px toolbar width",
+    runFit({ lineWidth: 299, paddingX: 12, rawPad: 11.96, snappedPad: 12, joinedW: 274 }),
+    null,
+  );
+  assertEqual(
+    "non-nested row owning padding wraps 274.5 px chooser at 299 px toolbar width",
+    runFit({ lineWidth: 299, paddingX: 12, rawPad: 11.96, snappedPad: 12, joinedW: 274.5 }),
+    "wrap",
+  );
+  // Outside `.tree-pane`, `@property --pane-header-padding-x-raw` defaults to `0px`,
+  // so `snapSlack === 0` and exact `actualRoom` governs the fit boundary.
+  assertEqual(
+    "outside .tree-pane (rawPad=0), snapSlack is 0 so exact line width fits",
+    runFit({ lineWidth: 275, paddingX: 0, rawPad: 0, snappedPad: 12, joinedW: 275 }),
+    null,
+  );
+  assertEqual(
+    "outside .tree-pane (rawPad=0), a 64th of a pixel over line width wraps",
+    runFit({ lineWidth: 275, paddingX: 0, rawPad: 0, snappedPad: 12, joinedW: 275.015625 }),
+    "wrap",
+  );
+  // Sweep W = 180..520 across both clamp boundaries (200 px and 500 px) and every 25 px
+  // snap step: effective room must stay <= actualRoom, within 2 px of actualRoom, and
+  // strictly non-decreasing, so every joined width transitions monotonically from wrap -> joined.
+  let prevRoom = -Infinity;
+  /** @type {Array<{w: number, effRoom: number, actualRoom: number}>} */
+  const sweepViolations = [];
+  for (let w = 180; w <= 520; w += 1) {
+    const rawPad = Math.min(20, Math.max(8, 0.04 * w));
+    const snappedPad = Math.round(rawPad);
+    const actualRoom = w - 2 * snappedPad;
+    // Binary-search the exact effective room accepted by `fitJoinedGroups` at width `w`.
+    let lo = 0;
+    let hi = w;
+    for (let step = 0; step < 30; step += 1) {
+      const mid = (lo + hi) / 2;
+      if (
+        runFit({ lineWidth: actualRoom, paddingX: 0, rawPad, snappedPad, joinedW: mid }) === null
+      ) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    const effRoom = lo;
+    if (effRoom > actualRoom + 1e-6 || actualRoom - effRoom > 2.001 || effRoom < prevRoom - 1e-6) {
+      sweepViolations.push({ w, effRoom, actualRoom });
+    }
+    prevRoom = effRoom;
+  }
+  assertEqual(
+    "W=180..520 sweep across 200/500 clamp boundaries has monotonic room <= actualRoom with <= 2 px slack",
+    sweepViolations,
+    [],
+  );
+  for (const targetW of [183.5, 263.5, 267.5, 458.5]) {
+    let seenJoined = false;
+    let flippedBack = false;
+    for (let w = 180; w <= 520; w += 1) {
+      const rawPad = Math.min(20, Math.max(8, 0.04 * w));
+      const snappedPad = Math.round(rawPad);
+      const actualRoom = w - 2 * snappedPad;
+      const fit = runFit({
+        lineWidth: actualRoom,
+        paddingX: 0,
+        rawPad,
+        snappedPad,
+        joinedW: targetW,
+      });
+      if (fit === null) {
+        seenJoined = true;
+      } else if (seenJoined) {
+        flippedBack = true;
+      }
+    }
+    assertEqual(
+      `monotonic fit transition across W=180..520 for joinedW=${targetW}`,
+      [seenJoined, flippedBack],
+      [true, false],
+    );
+  }
+}
 
 // Bound in a navigation toolbar, the groups are fitted at once, on a change to the row's
 // text before the browser paints it, and on a change of size in the next frame, never in

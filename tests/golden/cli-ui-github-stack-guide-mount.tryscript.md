@@ -122,8 +122,8 @@ $ node tests/dom/github-stack-guide-mount-session.js
           "held": false,
           "expanded": "false",
           "rows": [
-            "WIP: draft the next page · 2/2 · maintainer #10",
-            "Say more in the guide · 1/2 #8"
+            "#10 WIP: draft the next page · 2/2 · maintainer",
+            "#8 Say more in the guide · 1/2"
           ]
         }
       },
@@ -157,8 +157,8 @@ $ node tests/dom/github-stack-guide-mount-session.js
           "held": false,
           "expanded": "false",
           "rows": [
-            "WIP: draft the next page · 2/2 · maintainer #10",
-            "Say more in the guide · 1/2 · maintainer #8"
+            "#10 WIP: draft the next page · 2/2 · maintainer",
+            "#8 Say more in the guide · 1/2 · maintainer"
           ]
         }
       },
@@ -309,8 +309,8 @@ $ node tests/dom/github-stack-guide-mount-session.js
           "held": false,
           "expanded": "false",
           "rows": [
-            "WIP: draft the next page · 2/2 · maintainer #10",
-            "Say more in the guide · 1/2 · maintainer #8"
+            "#10 WIP: draft the next page · 2/2 · maintainer",
+            "#8 Say more in the guide · 1/2 · maintainer"
           ]
         }
       },
@@ -341,8 +341,8 @@ $ node tests/dom/github-stack-guide-mount-session.js
           "held": false,
           "expanded": "false",
           "rows": [
-            "WIP: draft the next page · 2/2 · maintainer #10",
-            "Say more in the guide · 1/2 · maintainer #8"
+            "#10 WIP: draft the next page · 2/2 · maintainer",
+            "#8 Say more in the guide · 1/2 · maintainer"
           ]
         }
       },
@@ -404,8 +404,8 @@ $ node tests/dom/github-stack-guide-mount-session.js
           "held": false,
           "expanded": "false",
           "rows": [
-            "WIP: draft the next page · 2/2 · maintainer #10",
-            "Say more in the guide · 1/2 · maintainer #8"
+            "#10 WIP: draft the next page · 2/2 · maintainer",
+            "#8 Say more in the guide · 1/2 · maintainer"
           ]
         }
       },

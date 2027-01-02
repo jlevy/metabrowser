@@ -1,5 +1,6 @@
 import AppKit
 import ShellCore
+import ShellViews
 
 /// File > Open URL… displays the submission's progress and errors under the field.
 /// It stays open until the app presents the repository's window. Editing or closing
@@ -15,9 +16,10 @@ final class OpenURLWindowController: NSWindowController, NSWindowDelegate, NSTex
     private let errorRow = NSStackView()
     private let spinner = NSProgressIndicator()
     private let progressLabel = NSTextField.selectableLabel()
-    private let recoveryButton = NSButton(title: SetupRecoveryAction.openCLISetup.buttonTitle, target: nil, action: nil)
-    private let openButton = NSButton(title: "Open", target: nil, action: nil)
-    private let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
+    private let recoveryButton = ChromePushButton(
+        title: SetupRecoveryAction.openCLISetup.buttonTitle, target: nil, action: nil)
+    private let openButton = ChromePushButton(title: "Open", target: nil, action: nil)
+    private let cancelButton = ChromePushButton(title: "Cancel", target: nil, action: nil)
     private let content = NSStackView()
     private let onOpen: (OpenURLPanel.Request) -> Void
     private let onDrop: (OpenURLPanel.Request) -> Void

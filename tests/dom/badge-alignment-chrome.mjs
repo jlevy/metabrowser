@@ -1353,18 +1353,24 @@ try {
         ]) {
           const nodeId = await nodeOf(sel);
           await chrome.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: ["hover"] });
-          await finishTransitions();
-          const hovered = await chrome.evaluate(`(() => {
-            const el = document.querySelector(${JSON.stringify(sel)});
-            const group = el.parentElement;
-            const chips = [...group.querySelectorAll(":scope > .chip")];
-            return {
-              bg: getComputedStyle(el).backgroundColor,
-              leftColors: chips.map((c) => getComputedStyle(c).borderLeftColor),
-            };
-          })()`);
-          await chrome.send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
-          await finishTransitions();
+          let hovered;
+          try {
+            await finishTransitions();
+            hovered = await chrome.evaluate(`(() => {
+              const el = document.querySelector(${JSON.stringify(sel)});
+              const group = el.parentElement;
+              const chips = [...group.querySelectorAll(":scope > .chip")];
+              return {
+                bg: getComputedStyle(el).backgroundColor,
+                leftColors: chips.map((c) => getComputedStyle(c).borderLeftColor),
+              };
+            })()`);
+          } finally {
+            await chrome
+              .send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] })
+              .catch(() => {});
+            await finishTransitions();
+          }
           assert.equal(hovered.bg, expectBg, `${label} ${desc} background`);
           if (sel.includes("#seg-joined-mid")) {
             assert.equal(hovered.leftColors[1], subtle, `${label} ${desc} left divider`);

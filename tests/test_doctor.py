@@ -177,6 +177,7 @@ def _metab(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, version: str) -> Non
     (tmp_path / UV_RECEIPT).write_text("[tool]\n", encoding="utf-8")
     monkeypatch.setattr(doctor, "__version__", version)
     monkeypatch.setattr(doctor, "display_version", lambda shown: shown)
+    monkeypatch.delenv("METABROWSER_PURE_YAML", raising=False)
     monkeypatch.setattr("softschema.yaml_parser_mode", lambda: "pure")
 
 
@@ -942,13 +943,34 @@ def test_an_accelerated_uv_install_gets_one_upgrade_path_that_preserves_its_opti
         app_path="/Applications/Metabrowser.app", app_minimum="0.13.0", looked_up=True
     )
     assert check.state == "warning"
-    assert dict(check.details)["SoftSchema YAML parser"] == "c-first"
+    details = dict(check.details)
+    assert details["Metabrowser YAML parser"] == "c-first"
+    assert details["SoftSchema YAML parser"] == "c-first"
     assert check.remedy is not None
     assert (
         check.remedy.command
         == "uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'"
     )
     assert check.remedy.url is None
+
+
+def test_doctor_reports_yaml_parser_modes_and_pure_softschema_guidance(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _metab(monkeypatch, tmp_path, "0.22.0")
+    monkeypatch.delenv("METABROWSER_PURE_YAML", raising=False)
+    check = metab_check(app_path=None, app_minimum=None, looked_up=False)
+    details = dict(check.details)
+    assert details["Metabrowser YAML parser"] == "c-first"
+    assert details["SoftSchema YAML parser"].startswith("pure (")
+    assert (
+        "uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'"
+        in details["SoftSchema YAML parser"]
+    )
+
+    monkeypatch.setenv("METABROWSER_PURE_YAML", "1")
+    pure_check = metab_check(app_path=None, app_minimum=None, looked_up=False)
+    assert dict(pure_check.details)["Metabrowser YAML parser"] == "pure"
 
 
 @pytest.mark.parametrize(

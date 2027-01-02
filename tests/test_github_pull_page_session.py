@@ -968,7 +968,7 @@ def test_failed_diff_mount_offers_retry_and_settles_readiness() -> None:
             "its record lands: header shown, tab column shown",
             "mounted with its record in hand: header shown, tab column shown",
             'no Pulls row in hand, mounted with no record in hand: title "Pull request #7", plain',
-            'its Pulls row in hand, mounted with no record in hand: title "Count to two in the app #7", the record\'s shape',
+            'its Pulls row in hand, mounted with no record in hand: title "#7 Count to two in the app", the record\'s shape',
             "its Pulls row in hand, mounted with no record in hand: header github-pull-cold, tab column github-pull-cold",
             'two repositories\' rows for its number, mounted with no record in hand: title "Pull request #7", plain',
         ],
@@ -1288,10 +1288,10 @@ def test_description_is_final_at_first_paint_and_on_a_revisit() -> None:
             "whileHeld": {
                 "holding": True,
                 "blocks": False,
-                "heading": "Count to two in the app #7",
+                "heading": "#7 Count to two in the app",
             },
             "final": True,
-            "heading": "Count to two in the app #7",
+            "heading": "#7 Count to two in the app",
         },
         # Blocks that had shown stay, the same node, over the held conversation until it shows,
         # so the body never blinks empty between them (review C2).
@@ -1300,13 +1300,13 @@ def test_description_is_final_at_first_paint_and_on_a_revisit() -> None:
                 "holding": True,
                 "sameBlocks": True,
                 "cover": True,
-                "heading": "Count to two in the app #7",
+                "heading": "#7 Count to two in the app",
             },
             "shown": {
                 "blocks": False,
                 "holding": False,
                 "final": True,
-                "heading": "Count to two in the app #7",
+                "heading": "#7 Count to two in the app",
             },
         },
         # A page replaced during its hold stays out of sight; it never shows plain (review C7).

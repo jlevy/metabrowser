@@ -1039,34 +1039,31 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy",
-            "github-pull-row-end"
+            "github-pull-row-copy"
           ],
           "glyph": null,
           "hidden": true,
-          "name": "Merged Stack change 8 3/3 #8"
+          "name": "Merged #8 Stack change 8 3/3"
         },
         "#7": {
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy",
-            "github-pull-row-end"
+            "github-pull-row-copy"
           ],
           "glyph": "checks_pending (attention)",
           "hidden": true,
-          "name": "Open Checks pending Follow up 2/3 #7"
+          "name": "Open Checks pending #7 Follow up 2/3"
         },
         "#6": {
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy",
-            "github-pull-row-end"
+            "github-pull-row-copy"
           ],
           "glyph": null,
           "hidden": true,
-          "name": "Count to two 1/3 #6"
+          "name": "#6 Count to two 1/3"
         }
       },
       "asked": []
@@ -1078,34 +1075,31 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy",
-            "github-pull-row-end"
+            "github-pull-row-copy"
           ],
           "glyph": null,
           "hidden": true,
-          "name": "Merged Stack change 8 3/3 #8"
+          "name": "Merged #8 Stack change 8 3/3"
         },
         "#7": {
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy",
-            "github-pull-row-end"
+            "github-pull-row-copy"
           ],
           "glyph": "checks_pending (attention)",
           "hidden": true,
-          "name": "Open Checks pending Follow up 2/3 #7"
+          "name": "Open Checks pending #7 Follow up 2/3"
         },
         "#6": {
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy",
-            "github-pull-row-end"
+            "github-pull-row-copy"
           ],
           "glyph": "ready (success)",
           "hidden": true,
-          "name": "Ready to merge Count to two 1/3 #6"
+          "name": "Ready to merge #6 Count to two 1/3"
         }
       },
       "asked": [
@@ -1122,34 +1116,31 @@ $ node tests/dom/github-pulls-readiness-surfaces-session.js
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy",
-            "github-pull-row-end"
+            "github-pull-row-copy"
           ],
           "glyph": null,
           "hidden": true,
-          "name": "Merged Stack change 8 3/3 #8"
+          "name": "Merged #8 Stack change 8 3/3"
         },
         "#7": {
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy",
-            "github-pull-row-end"
+            "github-pull-row-copy"
           ],
           "glyph": "checks_pending (attention)",
           "hidden": true,
-          "name": "Open Checks pending Follow up 2/3 #7"
+          "name": "Open Checks pending #7 Follow up 2/3"
         },
         "#6": {
           "parts": [
             "github-pull-state-icon",
             "github-pull-readiness-said",
-            "github-pull-row-copy",
-            "github-pull-row-end"
+            "github-pull-row-copy"
           ],
           "glyph": "ready (success)",
           "hidden": true,
-          "name": "Ready to merge Count to two 1/3 #6"
+          "name": "Ready to merge #6 Count to two 1/3"
         }
       },
       "asked": []

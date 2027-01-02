@@ -33,7 +33,7 @@ NAME          SOURCE  STATUS KINDS                  REQUIRES                VIEW
 ------------- ------- ------ ---------------------- ----------------------- ----- -----
 agents        builtin active agent-log,agent-thread structured                  8    10
 binary        builtin active -                      -                           1     1
-code-analysis builtin active -                      -                           1     3
+code-analysis builtin off    -                      -                           1     3
 delimited     builtin active delimited              table                       2     -
 diff          builtin active diff                   structured,pdf,markdown     1     3
 event-log     builtin active event-log              agents                      5     4
@@ -51,6 +51,9 @@ structured    builtin active structured             table                       
 table         builtin active -                      -                           0     5
 text          builtin active -                      -                           1     -
 unknown-jsonl builtin active -                      agents,table                3     -
+
+Disabled plugins:
+  code-analysis: Disabled while in progress
 ? 0
 ```
 
@@ -134,8 +137,8 @@ $ metab plugins list --json
       "display_name": "Code Analysis",
       "version": "0.0.1",
       "source": "builtin",
-      "enabled": true,
-      "availability_summary": "fdu 0.8.1 is available; the Code Analysis tab is enabled.",
+      "enabled": false,
+      "availability_summary": "Disabled while in progress",
       "remedy": null,
       "static_root": "[BUILTIN]/code_analysis",
       "kinds": [],
@@ -850,7 +853,7 @@ recorded on its own: the answer is on stdout, and stderr is empty.
 ```console
 $ metab doctor 2>/dev/null
 metab doctor: open_in browser (environment); metab open looks for no app
-metab doctor: 19 plugin(s) OK
+metab doctor: 18 plugin(s) OK (1 disabled)
 plugin requirements:
   agents: requires structured
   delimited: requires table
@@ -884,7 +887,7 @@ $ metab doctor >/dev/null
 $ metab doctor --json 2>/dev/null
 {
   "ok": true,
-  "plugin_count": 19,
+  "plugin_count": 18,
   "problems": [],
   "open_in": {
     "value": "browser",

@@ -106,7 +106,7 @@ def test_document_width_default_reaches_the_shell_from_client_settings() -> None
     src = _read_app_js()
     css = _read_styles_css()
 
-    assert DOC_MAX_CHARS_DEFAULT == 102
+    assert DOC_MAX_CHARS_DEFAULT == 98
     assert client_settings_dict()["DOC_MAX_CHARS_DEFAULT"] == DOC_MAX_CHARS_DEFAULT
     assert f'<html lang="en" style="--doc-max-chars: {DOC_MAX_CHARS_DEFAULT}">' in html
     assert f'"DOC_MAX_CHARS_DEFAULT": {DOC_MAX_CHARS_DEFAULT}' in html

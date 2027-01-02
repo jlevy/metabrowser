@@ -23,7 +23,7 @@ BUILD_ARGS=(--output "$OUT_DIR" --retain-previous)
 if [ -n "$MEDIA_DIR" ] && [ -d "$MEDIA_DIR" ]; then
   BUILD_ARGS+=(--media "$MEDIA_DIR")
 fi
-uv --config-file uv.toml run --frozen --no-sync python -m website.build "${BUILD_ARGS[@]}"
+uv --config-file uv.toml run --frozen --no-sync python -m website.build "${BUILD_ARGS[@]}" "$@"
 
 # 4. Preserve mtimes when updating the persistent Render cache so freshly emitted files
 #    carry now while untouched historical assets keep their original age and expire at 30d.

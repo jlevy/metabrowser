@@ -2915,9 +2915,9 @@ async function headerShape(page) {
       const remedy = container.querySelector(".github-pull-remedy");
       assert.ok(end.classes.has("github-pull-status-end"), `${name} ${tab}: offers end the row`);
       assert.equal(
-        titleRow.children[1],
+        titleRow.children[0].children[0],
         stacks,
-        `${name} ${tab}: the stack slot sits in the title row beside View on GitHub`,
+        `${name} ${tab}: the stack slot sits in the title row's actions beside View on GitHub`,
       );
       assert.equal(
         meta.children.at(-1),
@@ -3073,22 +3073,12 @@ async function headerShape(page) {
     ]),
     JSON.stringify(shapes, null, 2),
   );
-  // A title cut short at two lines carries the whole of it in its tooltip, and only then.
+  // Titles wrap naturally at full width below the floated actions (mb-892r) without clamping,
+  // so no truncation pointerenter tooltip is attached.
   const { container, handle } = await mountOn(page, variants["three labels"], "", age);
   const title = container.querySelector(".github-pull-title");
-  const text = title.children[1];
-  text.scrollHeight = 60;
-  text.clientHeight = 40;
-  title.events.get("pointerenter")();
-  assert.equal(title.dataset.tipText, "Count to two in the app #7");
-  text.scrollHeight = 40;
-  title.events.get("pointerenter")();
-  assert.equal(title.dataset.tipText, undefined);
-  // Two lines that fit overhang their box by a descender's pixels, and are not cut short.
-  text.scrollHeight = 62;
-  text.clientHeight = 60;
-  title.events.get("pointerenter")();
-  assert.equal(title.dataset.tipText, undefined, "a whole two-line title has no tooltip");
+  assert.equal(title.events.get("pointerenter"), undefined);
+  assert.equal(container.querySelector(".github-pull-title-actions")?.tagName, "DIV");
   handle.dispose();
 }
 
@@ -3909,7 +3899,7 @@ async function headerSummary(page) {
   retitled.record.pull.title = "Count to two in the app, retitled";
   await refused.poll(retitled);
   assert.equal(
-    refused.container.querySelector(".github-pull-title").children[1].textContent,
+    refused.container.querySelector(".github-pull-title-text").textContent,
     "Count to two in the app, retitled",
     "the poll repainted the page",
   );
@@ -4343,7 +4333,7 @@ async function coldHold(page) {
   conversation.idle();
   await settle();
   assert.equal(
-    conversation.container.querySelector(".github-pull-title").children[1].textContent,
+    conversation.container.querySelector(".github-pull-title-text").textContent,
     "Count to two in the app",
     "the header paints its record while the conversation's first paint waits",
   );
@@ -4429,17 +4419,20 @@ async function counterpartSteps(page) {
     assert.equal(slots.length, 1, "the header has one slot");
     const [shown] = slots;
     assert.ok(
-      shown.parentNode.classes.has("github-pull-title-row"),
-      "the slot sits in the title row",
+      shown.parentNode.classes.has("github-pull-title-actions") &&
+        shown.parentNode.parentNode.classes.has("github-pull-title-row"),
+      "the slot sits in the title row's actions wrapper",
     );
     assert.equal(shown.getAttribute("data-counterpart"), "", "the slot holds the button's width");
-    const slotIndex = shown.parentNode.children.indexOf(shown);
-    const stacks = shown.parentNode.children[slotIndex - 1];
+    const actions = shown.parentNode;
+    const slotIndex = actions.children.indexOf(shown);
+    const stacks = actions.children[slotIndex - 1];
     assert.ok(stacks.classes.has("github-pull-stacks"), "the stack slot precedes View on GitHub");
-    const before = shown.parentNode.children[slotIndex - 2];
-    const after = before.classes.has("github-pull-title")
-      ? `the title "${before.children[1]?.textContent ?? before.textContent}"`
-      : before.className;
+    const titleRow = actions.parentNode;
+    const titleEl = titleRow.children[titleRow.children.indexOf(actions) + 1];
+    const after = titleEl.classes.has("github-pull-title")
+      ? `the title "${titleEl.querySelector(".github-pull-title-text")?.textContent ?? titleEl.textContent}"`
+      : titleEl.className;
     const kept = slot === null ? "" : shown === slot ? ", the same slot" : ", a new slot";
     slot = shown;
     told.push(`${step}: the slot after ${after}${kept}; ${asks}`);
@@ -4591,28 +4584,31 @@ async function run() {
     assert.ok(titleRow.parentNode.classes.has("page-reading-column"));
     assert.ok(container.querySelector(".tab-bar").parentNode.classes.has("page-reading-column"));
     assert.ok(!container.querySelector(".github-pull-body").classes.has("page-reading-column"));
-    const [icon, titleText, , number] = title.children;
+    const [icon, number, , titleText] = title.children;
     assert.equal(icon.className, "github-pull-state-icon");
     assert.equal(icon.dataset.state, "open");
     assert.equal(icon.children[0].tag, "svg");
     assert.equal(icon.getAttribute("aria-hidden"), "true");
     assert.equal(icon.getAttribute("aria-label"), null);
-    // The number is outside the text a long title is clamped in, so it is never cut off.
+    // `#N` floats inline-end on line 1 while wrapped title lines flow full width below (`mb-892r`).
     assert.equal(titleText.textContent, "Count to two in the app");
     assert.ok(number.classes.has("github-pull-number"));
-    assert.equal(title.textContent.endsWith("Count to two in the app #7"), true);
+    assert.equal(title.textContent.trim(), "#7 Count to two in the app");
     const meta = container.querySelector(".github-pull-meta");
-    // Stack slot and View on GitHub sit right after the title inside `.github-pull-title-row`.
+    // Actions wrapper (stack slot + View on GitHub) floats inline-end inside `.github-pull-title-row`
+    // before the heading so wrapped lines span full header width (`mb-892r`).
     // 5-tier order: Title -> Who & when (`meta`) -> Badges & labels (`labels`) -> Branches (`branches`).
     const labels = container.querySelector(".github-pull-labels");
     const branches = container.querySelector(".github-pull-branches");
     const titleRowIndex = titleRow.parentNode.children.indexOf(titleRow);
-    assert.equal(titleRow.children[0], title);
-    const stackSlot = titleRow.children[1];
+    const titleActions = titleRow.children[0];
+    assert.ok(titleActions.classes.has("github-pull-title-actions"));
+    const stackSlot = titleActions.children[0];
     assert.ok(stackSlot.classes.has("github-pull-stacks"));
     assert.equal(stackSlot.hidden, true);
-    const slot = titleRow.children[2];
+    const slot = titleActions.children[1];
     assert.ok(slot.classes.has("view-header-end"));
+    assert.equal(titleRow.children[1], title);
     assert.equal(titleRow.parentNode.children[titleRowIndex + 1], meta);
     assert.equal(titleRow.parentNode.children[titleRowIndex + 2], labels);
     assert.equal(titleRow.parentNode.children[titleRowIndex + 3], branches);
@@ -4668,7 +4664,7 @@ async function run() {
     );
     assert.equal(readinessRest.length, 0);
     const stateBadge = stateBadgeSlot.children[0];
-    assert.equal(titleRow.children[1], container.querySelector(".github-pull-stacks"));
+    assert.equal(titleRow.children[0].children[0], container.querySelector(".github-pull-stacks"));
     assert.equal(meta.children.at(-1), container.querySelector(".github-pull-stack-strut"));
     assert.equal(stateBadge.getAttribute("data-state"), "open");
     assert.deepEqual(stateBadge.children, ["Open"]);

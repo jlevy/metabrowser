@@ -10,6 +10,7 @@ import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
+from metabrowser.builtin_plugins.code_analysis import fdu_status as fdu_status_mod
 from metabrowser.builtin_plugins.code_analysis.cache import forget_code_analysis_caches
 from metabrowser.builtin_plugins.code_analysis.fdu_status import forget_fdu_status
 from metabrowser.paths_safe import _set_root_dir
@@ -31,6 +32,7 @@ def _record_answers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str
     (root / "src" / "app.py").write_text("def main():\n    pass\n", encoding="utf-8")
     (root / "vendor" / "dep.py").write_text("def dep():\n    pass\n", encoding="utf-8")
 
+    monkeypatch.setattr(fdu_status_mod, "CODE_ANALYSIS_ENABLED", True)
     monkeypatch.setenv("PATH", f"{_FIXTURE_FDU_DIR}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.setenv("FAKE_FDU_STATUS", "ok")
     monkeypatch.delenv("FAKE_FDU_RUN_ERROR", raising=False)

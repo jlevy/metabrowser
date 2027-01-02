@@ -6,6 +6,7 @@ import json
 import subprocess
 from pathlib import Path
 
+from metabrowser.settings import DOC_MAX_CHARS_DEFAULT
 from tests.required_tools import require_node
 
 SESSION_JS = Path(__file__).resolve().parent / "dom" / "document-width-session.js"
@@ -24,6 +25,10 @@ def test_document_width_session() -> None:
         f"Document-width session failed:\nstdout: {result.stdout!r}\nstderr: {result.stderr!r}"
     )
     payload = json.loads(result.stdout)
-    assert payload["authority"]["default"] == 102
-    assert payload["storedProfiles"] == {"existing": 118, "fresh": 102, "malformed": 102}
-    assert payload["committedApply"]["persisted"] == "102"
+    assert payload["authority"]["default"] == DOC_MAX_CHARS_DEFAULT
+    assert payload["storedProfiles"] == {
+        "existing": 118,
+        "fresh": DOC_MAX_CHARS_DEFAULT,
+        "malformed": DOC_MAX_CHARS_DEFAULT,
+    }
+    assert payload["committedApply"]["persisted"] == str(DOC_MAX_CHARS_DEFAULT)
