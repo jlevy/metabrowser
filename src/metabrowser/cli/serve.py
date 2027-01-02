@@ -531,6 +531,7 @@ def _serve_on(
         )
         server.app.state.prepare_initial_history = True
         server.app.state.enable_control_listener = mode == "folder"
+        server.app.state.auto_start_approved_backends = mode == "folder"
         server.app.state.server_url = url
         server._BACKEND_MANAGER.set_startup_specs(startup_backends)  # type: ignore[arg-type]
         if _run_until_interrupted(uvicorn_server, listener):
@@ -547,6 +548,7 @@ def _serve_on(
     finally:
         server.app.state.prepare_initial_history = False
         server.app.state.enable_control_listener = False
+        server.app.state.auto_start_approved_backends = False
         server.app.state.server_url = ""
         server._BACKEND_MANAGER.set_startup_specs(())
         uvicorn_logger.removeFilter(_shutdown_noise_filter)

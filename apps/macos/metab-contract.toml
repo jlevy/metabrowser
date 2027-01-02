@@ -164,6 +164,41 @@ values = { "plugins[].source" = ["builtin"] }
 note = "Settings > Plugins uses the selected metab and the server's environment, when the tab first shows it and on Refresh. Built-in static roots must agree on a parent before Open Built-in Plugins Folder opens it in Metabrowser. A partial discovery exits 1 and still prints the plugin list with its errors. Optional availability fields (`enabled`, `availability_summary`, `remedy`) allow plugins that self-disable via `[plugin] availability` to surface their reason and fix."
 
 [[command]]
+id = "backends-list"
+argv = ["backends", "list", "--root", "{root}", "--json"]
+source = "Sources/ShellCore/Setup/BackendInventory.swift"
+json = [
+    "root",
+    "primary_checkout",
+    "is_linked_worktree",
+    "backends[].id",
+    "backends[].name",
+    "backends[].description",
+    "backends[].source",
+    "backends[].exec_cwd",
+    "backends[].served_root",
+    "backends[].launch_digest",
+    "backends[].status",
+    "backends[].error",
+    "backends[].inherited_from_primary",
+    "backends[].trust_status",
+    "backends[].approved_digest",
+    "backends[].decision",
+    "count",
+]
+shown = [
+    "backends[].name",
+    "backends[].description",
+    "backends[].error",
+]
+opaque = [
+    "backends[].launch_digest",
+    "backends[].approved_digest",
+]
+values = { "backends[].trust_status" = ["approved", "unapproved"] }
+note = "Passively discovers plugin backends for a served folder and reports each candidate's trust status in `backends.toml` without executing repository code."
+
+[[command]]
 id = "doctor"
 argv = ["doctor", "--json"]
 source = "Sources/ShellCore/Setup/DoctorReport.swift"
@@ -701,6 +736,7 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 
 [files.launch]
 "Sources/ShellCore/Setup/PluginInventory.swift" = { sites = 1, runs = ["plugins"] }
+"Sources/ShellCore/Setup/BackendInventory.swift" = { sites = 1, runs = ["backends-list"] }
 "Sources/ShellCore/Runtime/RuntimeDiscovery.swift" = { sites = 2, runs = ["version-probe", "version", "own: the login shell, for its PATH"] }
 "Sources/ShellCore/Setup/SetupGuide.swift" = { sites = 1, runs = ["own: uv tool dir --bin"] }
 "Sources/ShellCore/Supervision/ServerLaunch.swift" = { sites = 1, runs = ["serve"] }
@@ -717,6 +753,7 @@ values = ["metabrowser.cli.present:OPENS_URLS_KEY"]
 # something of the app's own in such a file ends its line `// not-contract: <why>`.
 [files.json]
 "Sources/ShellCore/Setup/PluginInventory.swift" = ["plugins"]
+"Sources/ShellCore/Setup/BackendInventory.swift" = ["backends-list"]
 "Sources/ShellCore/Folders/PresentPlan.swift" = ["present-dry-run"]
 "Sources/ShellCore/Folders/RecentTargets.swift" = ["recent-list"]
 "Sources/ShellCore/Folders/EventLogLocation.swift" = ["event-log"]

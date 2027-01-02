@@ -12,7 +12,8 @@ patterns:
   HEX: '[0-9a-f]+'
 before: >-
   mkdir -p workroot &&
-  printf '{"hello": "world"}\n' > workroot/sample.json
+  printf '{"hello": "world"}\n' > workroot/sample.json &&
+  printf '{}\n' > empty.json
 ---
 # Golden tests: plugin backend overlay routes and CLI
 
@@ -90,4 +91,42 @@ $ metab backends ps --json
   "count": 0
 }
 ? 0
+```
+
+## Test: metab backends list discovers candidates passively and loopback toggle routes refuse unknown/unapproved backends
+
+```console
+$ metab backends list --root workroot --json > backends.json
+? 0
+```
+
+```console
+$ python3 -c "import json; d=json.load(open('backends.json')); print(d['count'], d['is_linked_worktree'], d['backends'])"
+0 False []
+? 0
+```
+
+```console
+$ metab api /api/backends/missing/enable -C workroot --data empty.json
+api: /api/backends/missing/enable
+status: 404
+{
+  "code": "not_found",
+  "error": "Backend 'missing' was not found for this checkout.",
+  "detail": "backend 'missing' was not discovered for [..]"
+}
+Error: /api/backends/missing/enable returned HTTP 404
+? 1
+```
+
+```console
+$ metab api /api/backends/missing/disable -C workroot --data empty.json
+api: /api/backends/missing/disable
+status: 404
+{
+  "code": "not_found",
+  "error": "backend 'missing' is not running"
+}
+Error: /api/backends/missing/disable returned HTTP 404
+? 1
 ```

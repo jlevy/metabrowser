@@ -1,4 +1,4 @@
-"""`metab backends`: inspect, attach, detach, and verify ``mb-backend/v1`` plugin backends."""
+"""`metab backends`: discover, approve, supervise, attach, and verify ``mb-backend/v1`` backends."""
 
 from __future__ import annotations
 
@@ -27,6 +27,146 @@ def _backends_ps(
     from metabrowser.cli.backends_cli import run_backends_ps
 
     run_backends_ps(root=root, output=OutputManager(context))
+
+
+def _backends_list(
+    ctx: typer.Context,
+    root: Path = typer.Option(
+        Path("."),
+        "-C",
+        "--root",
+        metavar="<dir>",
+        help="Directory to inspect passively for plugin backends (default: `.`).",
+    ),
+) -> None:
+    """Passively list discovered plugin backends and their trust status."""
+    context = prepare_command_context(ctx)
+    from metabrowser.cli.backends_cli import run_backends_list
+
+    run_backends_list(root=root, output=OutputManager(context))
+
+
+def _backends_enable(
+    ctx: typer.Context,
+    backend_id: str = typer.Argument(
+        ...,
+        metavar="ID",
+        help="Discovered backend ID to approve and enable.",
+    ),
+    root: Path = typer.Option(
+        Path("."),
+        "-C",
+        "--root",
+        metavar="<dir>",
+        help="Repository or folder containing the backend (default: `.`).",
+    ),
+    yes: bool = typer.Option(
+        False,
+        "--yes",
+        "-y",
+        help="Confirm approval non-interactively after reviewing the launch digest.",
+    ),
+) -> None:
+    """Review and explicitly approve a discovered backend in `backends.toml`."""
+    context = prepare_command_context(ctx)
+    from metabrowser.cli.backends_cli import run_backends_enable
+
+    run_backends_enable(
+        backend_id=backend_id,
+        root=root,
+        yes=yes,
+        output=OutputManager(context),
+    )
+
+
+def _backends_disable(
+    ctx: typer.Context,
+    backend_id: str = typer.Argument(..., metavar="ID", help="Backend ID to disable."),
+    root: Path = typer.Option(
+        Path("."),
+        "-C",
+        "--root",
+        metavar="<dir>",
+        help="Repository or folder containing the backend (default: `.`).",
+    ),
+) -> None:
+    """Disable a backend and stop any live instance serving this checkout."""
+    context = prepare_command_context(ctx)
+    from metabrowser.cli.backends_cli import run_backends_disable
+
+    run_backends_disable(backend_id=backend_id, root=root, output=OutputManager(context))
+
+
+def _backends_revoke(
+    ctx: typer.Context,
+    backend_id: str = typer.Argument(..., metavar="ID", help="Backend ID to revoke."),
+    root: Path = typer.Option(
+        Path("."),
+        "-C",
+        "--root",
+        metavar="<dir>",
+        help="Repository or folder containing the backend (default: `.`).",
+    ),
+) -> None:
+    """Revoke approval in `backends.toml` and stop every live server instance immediately."""
+    context = prepare_command_context(ctx)
+    from metabrowser.cli.backends_cli import run_backends_revoke
+
+    run_backends_revoke(backend_id=backend_id, root=root, output=OutputManager(context))
+
+
+def _backends_add(
+    ctx: typer.Context,
+    backend_id: str = typer.Argument(..., metavar="ID", help="Backend ID to register."),
+    command: list[str] = typer.Argument(
+        ...,
+        metavar="COMMAND...",
+        help="Command argv to launch the backend (pass after `--`).",
+    ),
+    root: Path = typer.Option(
+        Path("."),
+        "-C",
+        "--root",
+        metavar="<dir>",
+        help="Repository or folder to bind this manual backend to (default: `.`).",
+    ),
+    env: list[str] | None = typer.Option(
+        None,
+        "--env",
+        metavar="<var>",
+        help="Environment variable name approved for passthrough (repeatable).",
+        show_default=False,
+    ),
+) -> None:
+    """Register and approve an explicit operator-configured backend command."""
+    context = prepare_command_context(ctx)
+    from metabrowser.cli.backends_cli import run_backends_add
+
+    run_backends_add(
+        backend_id=backend_id,
+        root=root,
+        command=command,
+        env_passthrough=env or (),
+        output=OutputManager(context),
+    )
+
+
+def _backends_remove(
+    ctx: typer.Context,
+    backend_id: str = typer.Argument(..., metavar="ID", help="Backend ID to remove."),
+    root: Path = typer.Option(
+        Path("."),
+        "-C",
+        "--root",
+        metavar="<dir>",
+        help="Repository or folder whose trust record to remove (default: `.`).",
+    ),
+) -> None:
+    """Remove a backend entry from `backends.toml` and stop live instances."""
+    context = prepare_command_context(ctx)
+    from metabrowser.cli.backends_cli import run_backends_remove
+
+    run_backends_remove(backend_id=backend_id, root=root, output=OutputManager(context))
 
 
 def _backends_attach(
@@ -179,8 +319,14 @@ def _backends_check(
 def build_backends_command() -> Any:
     return build_resource_group(
         "backends",
-        help="Manage plugin backends (ps, attach, detach, check).",
+        help="Manage plugin backends (list, enable, disable, revoke, add, remove, ps, attach, detach, check).",
         subcommands=(
+            ("list", _backends_list, True),
+            ("enable", _backends_enable, True),
+            ("disable", _backends_disable, True),
+            ("revoke", _backends_revoke, True),
+            ("add", _backends_add, True),
+            ("remove", _backends_remove, True),
             ("ps", _backends_ps, True),
             ("attach", _backends_attach, True),
             ("detach", _backends_detach, True),
