@@ -1721,11 +1721,26 @@ import Testing
         openDoctor.performClick(nil)
         #expect(await eventually(within: .seconds(10)) { disconnected.controller.selected == .checkSetup })
 
-        // 2. Connected hub across gh states (missing, too old, logged out, missing scope, ready, offline)
-        //    and skill states (absent/pre-Phase-1, info, ok, outdated, modified).
+        // 2. Connected hub across gh states (missing, too old, logged out, missing scope, ready, offline/network)
+        //    and skill states (unchecked, unreadable, absent/pre-Phase-1, info, unmanaged-info, ok, outdated, modified).
         let connected = await fixture()
         connected.controller.show(.cliSetup)
         defer { connected.window.orderOut(nil) }
+
+        // Before Doctor has answered, skill badge honestly reports "Not Checked" (not "Not Installed").
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: connected.window.contentView).contains {
+                $0.stringValue == "Not Checked"
+            }
+        })
+
+        // When Doctor returns `.unreadable`, skill badge reports "Unavailable".
+        connected.checkSetup.answer = .unreadable(reason: "timed out", output: [])
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: connected.window.contentView).contains {
+                $0.stringValue == "Unavailable"
+            }
+        })
 
         // Pre-Phase-1 Doctor payload (no skill row) + gh_missing
         connected.checkSetup.answer = .report(DoctorReport(
@@ -1735,7 +1750,7 @@ import Testing
             ],
             hasChecks: true,
             github: .init(
-                state: "gh_missing",
+                state: .ghMissing,
                 message: "Metabrowser could not find GitHub CLI (gh).",
                 ghMinimum: "2.81.0",
                 remedy: .init(text: "Install GitHub CLI.", command: "brew install gh", url: ProjectLinks.ghInstallation))))
@@ -1749,7 +1764,7 @@ import Testing
                 }
         })
 
-        // gh_too_old + skill info (post-Phase-1 uninstalled)
+        // gh_too_old (Homebrew remedy) + skill info (post-Phase-1 uninstalled)
         connected.checkSetup.answer = .report(DoctorReport(
             ok: true,
             rows: [
@@ -1760,7 +1775,7 @@ import Testing
             ],
             hasChecks: true,
             github: .init(
-                state: "gh_too_old",
+                state: .ghTooOld,
                 message: "gh 2.80.0 is too old.",
                 ghPath: "/opt/homebrew/bin/gh",
                 ghVersion: "2.80.0",
@@ -1775,6 +1790,34 @@ import Testing
                 }
         })
 
+        // gh_too_old (URL-only non-Homebrew remedy: never fabricates `brew upgrade gh`)
+        // + unmanaged skill info row (`metab skill status`: renders summary and omits install-flag helper text).
+        connected.checkSetup.answer = .report(DoctorReport(
+            ok: true,
+            rows: [
+                .init(
+                    id: "skill", title: "Agent skill", state: .info,
+                    summary: "Found unmanaged skill directory at ~/.agents/skills/metabrowser.",
+                    remedy: .init(text: "Inspect skill status:", command: "metab skill status")),
+            ],
+            hasChecks: true,
+            github: .init(
+                state: .ghTooOld,
+                message: "gh 2.80.0 is too old.",
+                ghPath: "/usr/local/custom/gh",
+                ghVersion: "2.80.0",
+                ghMinimum: "2.81.0",
+                remedy: .init(text: "Download a newer gh from cli.github.com.", command: nil, url: ProjectLinks.ghInstallation))))
+        try #require(await eventually(within: .seconds(10)) {
+            let texts = views(NSTextField.self, in: connected.window.contentView).map(\.stringValue)
+            let buttons = views(NSButton.self, in: connected.window.contentView)
+            return texts.contains("Download a newer gh from cli.github.com.")
+                && !buttons.contains { $0.accessibilityLabel() == "Copy brew upgrade gh" }
+                && texts.contains("Found unmanaged skill directory at ~/.agents/skills/metabrowser.")
+                && buttons.contains { $0.accessibilityLabel() == "Copy metab skill status" }
+                && !texts.contains { $0.contains("Use --project for a repository-local install") }
+        })
+
         // not_logged_in + skill outdated
         connected.checkSetup.answer = .report(DoctorReport(
             ok: true,
@@ -1786,7 +1829,7 @@ import Testing
             ],
             hasChecks: true,
             github: .init(
-                state: "not_logged_in",
+                state: .notLoggedIn,
                 message: "GitHub CLI is not signed in to github.com.",
                 ghPath: "/opt/homebrew/bin/gh",
                 ghVersion: "2.98.0",
@@ -1807,7 +1850,7 @@ import Testing
             ],
             hasChecks: true,
             github: .init(
-                state: "ok",
+                state: .ok,
                 message: "Signed in as octo-reader.",
                 ghPath: "/opt/homebrew/bin/gh",
                 ghVersion: "2.98.0",
@@ -1831,8 +1874,8 @@ import Testing
             ],
             hasChecks: true,
             github: .init(
-                state: "network_error",
-                message: "Offline mode skipped check.",
+                state: .networkError,
+                message: "Offline mode skipped checking GitHub CLI authentication.",
                 ghPath: "/opt/homebrew/bin/gh",
                 ghVersion: "2.98.0",
                 ghMinimum: "2.81.0",
@@ -1840,8 +1883,25 @@ import Testing
         try #require(await eventually(within: .seconds(10)) {
             let texts = views(NSTextField.self, in: connected.window.contentView).map(\.stringValue)
             return texts.contains("Offline")
-                && texts.contains("Offline — skipped GitHub sign-in check.")
+                && texts.contains("Offline mode skipped checking GitHub CLI authentication.")
                 && texts.contains("Local modifications")
+        })
+
+        // Real network/DNS error keeps its message and reports "Network Error" instead of "Offline".
+        connected.checkSetup.answer = .report(DoctorReport(
+            ok: true,
+            rows: [],
+            hasChecks: true,
+            github: .init(
+                state: .networkError,
+                message: "Could not reach api.github.com (DNS lookup failed).",
+                ghPath: "/opt/homebrew/bin/gh",
+                ghVersion: "2.98.0",
+                ghMinimum: "2.81.0")))
+        try #require(await eventually(within: .seconds(10)) {
+            let texts = views(NSTextField.self, in: connected.window.contentView).map(\.stringValue)
+            return texts.contains("Network Error")
+                && texts.contains("Could not reach api.github.com (DNS lookup failed).")
         })
 
         // Check Setup tab renders local-only note on GitHub CLI warning and Open CLI Setup button.
@@ -1915,6 +1975,19 @@ import Testing
         doctorButton.performClick(nil)
         #expect(openedSetup.all == [true])
         #expect(openedDoctor.all == [true])
+
+        // At minimum browser window width (480pt), the two-row button layout stays completely
+        // inside contentView bounds with zero horizontal overflow.
+        window.setContentSize(NSSize(width: 480, height: 520))
+        try #require(await eventually(within: .seconds(10)) {
+            guard let contentView = window.contentView else { return false }
+            contentView.layoutSubtreeIfNeeded()
+            let buttons = views(NSButton.self, in: contentView)
+            return buttons.count >= 5 && buttons.allSatisfy { button in
+                let rect = button.convert(button.bounds, to: contentView)
+                return rect.minX >= 0 && rect.maxX <= contentView.bounds.width + 0.5
+            }
+        })
     }
 
     /// `tests/golden/cli-doctor.tryscript.md`'s `metab --doctor --json`, as `DoctorReportTests` reads it.

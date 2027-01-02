@@ -153,7 +153,7 @@ nonisolated enum ContractGolden {
         "event-log/found", "event-log/empty",
         "font-pull-all",
         "updates/offline-behind", "updates-refresh/offline-clean",
-        "doctor/clean", "doctor/offline", "doctor/as-the-app",
+        "doctor/clean", "doctor/offline", "doctor/no-gh", "doctor/as-the-app",
         "acquire/in-terminal", "help/in-terminal", "open-with-destination/in-terminal",
         "skill-install-global/in-terminal", "skill-install-project/in-terminal",
     ]
@@ -593,6 +593,16 @@ nonisolated enum ContractGolden {
         #expect(fduRow.remedy == DoctorReport.Remedy(text: ContractGolden.text, command: ContractGolden.text))
         #expect(offlineReport.rows.last?.state == .info)
         #expect(offlineReport.attentionRows.isEmpty)
+
+        let noGh = try block("doctor/no-gh")
+        #expect(noGh.words == spec.arguments)
+        guard case .report(let noGhReport) = DoctorRun.answer(noGh.result) else {
+            Issue.record("a no-gh report was not read")
+            return
+        }
+        #expect(noGhReport.ok && noGhReport.hasChecks)
+        #expect(noGhReport.github?.state == .ghMissing)
+        #expect(noGhReport.rows.last?.state == .warning)
 
         let app = try block("doctor/as-the-app")
         #expect(app.words == spec.arguments)

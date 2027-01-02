@@ -241,4 +241,81 @@ import Testing
         let pathEntries = specs.all[0].environment["PATH"]?.split(separator: ":").map(String.init) ?? []
         #expect(pathEntries.contains(brewBinPath))
     }
+
+    /// `refreshTools` must never mutate or persist a runtime that is unverified or while a
+    /// search/choice/recheck operation is already in flight.
+    @Test func refreshToolsSkipsWhenRuntimeIsUnverifiedOrBusy() {
+        let initial = RuntimeSetup(
+            runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .chosen),
+            tools: ToolPaths(git: "/usr/bin/git", gh: nil))
+        let selection = RuntimeSelection(
+            settings: RuntimeSettings(defaults: UserDefaults(suiteName: "doctor-guard-\(UUID().uuidString)")!),
+            setup: initial)
+        let upgradedTools = ToolPaths(git: "/usr/bin/git", gh: "/opt/homebrew/bin/gh")
+
+        // Unverified runtime: refused.
+        selection.markUnverified()
+        #expect(selection.isUnverified)
+        #expect(!selection.refreshTools { _ in upgradedTools })
+        #expect(selection.setup?.tools.gh == nil)
+
+        // Busy (search in flight): refused.
+        let clean = RuntimeSelection(
+            settings: RuntimeSettings(defaults: UserDefaults(suiteName: "doctor-busy-\(UUID().uuidString)")!),
+            setup: initial)
+        _ = clean.startSearch()
+        #expect(clean.isBusy)
+        #expect(!clean.refreshTools { _ in upgradedTools })
+        #expect(clean.setup?.tools.gh == nil)
+    }
+
+    /// Adopting a runtime via Choose metab… (`.choice`) or in-place upgrade (`.recheck`)
+    /// re-runs Doctor when CLI Setup or Check Setup is visible, not only after `.search`.
+    @Test func choiceAndRecheckAdoptionReRunDoctorWhenSetupTabIsVisible() async throws {
+        #expect(AppDelegate.shouldRefreshDoctorOnAdoption(isSettingsVisible: true, selectedTab: .cliSetup))
+        #expect(AppDelegate.shouldRefreshDoctorOnAdoption(isSettingsVisible: true, selectedTab: .checkSetup))
+        #expect(!AppDelegate.shouldRefreshDoctorOnAdoption(isSettingsVisible: true, selectedTab: .general))
+        #expect(!AppDelegate.shouldRefreshDoctorOnAdoption(isSettingsVisible: false, selectedTab: .cliSetup))
+        #expect(!AppDelegate.shouldRefreshDoctorOnAdoption(isSettingsVisible: true, selectedTab: nil))
+
+        let initial = RuntimeSetup(
+            runtime: Runtime(executable: "/opt/v1/metab", version: MetabRequirement.minimum, source: .chosen),
+            tools: ToolPaths(git: "/usr/bin/git", gh: nil))
+        let selection = RuntimeSelection(
+            settings: RuntimeSettings(defaults: UserDefaults(suiteName: "doctor-adopt-\(UUID().uuidString)")!),
+            setup: initial)
+        let app = AppIdentity(infoDictionary: ["CFBundleName": "Metabrowser"])
+        let model = CheckSetupModel()
+        let ranFor = Recorder<String>()
+        let operations = RuntimeOperations(
+            selection: selection,
+            work: .init(
+                discover: { DiscoveryReport(setup: nil, tried: []) },
+                validate: { path, _ in
+                    let version = path == "/opt/v2/metab" ? "0.99.0" : MetabRequirement.minimum
+                    return (nil, .valid(version: version))
+                },
+                tools: { _ in ToolPaths(git: "/usr/bin/git", gh: "/opt/homebrew/bin/gh") }))
+        operations.onChange = { model.withholdUnless(selection.launchableSetup, app: app) }
+        operations.onFinish = { finish in
+            guard case .adopted = finish.outcome,
+                AppDelegate.shouldRefreshDoctorOnAdoption(isSettingsVisible: true, selectedTab: .cliSetup)
+            else { return }
+            model.refresh(
+                app: app, inherited: [:], appBundle: "/Applications/Metabrowser.app",
+                eligible: { operations.launchableSetup() },
+                execute: { spec, _ in
+                    ranFor.append(spec.executable)
+                    return CommandResult(status: 0, output: [#"{"ok":true,"checks":[]}"#])
+                })
+        }
+
+        // 1. Choose metab… (.choice) triggers Doctor for the newly chosen executable.
+        await operations.choose("/opt/v2/metab")
+        try #require(await eventually { ranFor.all == ["/opt/v2/metab"] && !model.isRunning })
+
+        // 2. In-place upgrade (.recheck) triggers Doctor again for the updated runtime.
+        operations.beginRecheck()
+        try #require(await eventually { ranFor.all == ["/opt/v2/metab", "/opt/v2/metab"] && !model.isRunning })
+    }
 }

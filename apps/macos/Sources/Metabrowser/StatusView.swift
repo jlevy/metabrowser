@@ -194,18 +194,21 @@ private struct FailureView: View {
                     }
                 }
             }
-            HStack {
-                NativePushButton(title: "Retry", keyEquivalent: "\r", isProminent: true, action: retry)
-                if let gitHub = failure.gitHub {
-                    NativePushButton(title: "Copy Message") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(gitHub.copiedText(location: folderPath), forType: .string)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    NativePushButton(title: "Retry", keyEquivalent: "\r", isProminent: true, action: retry)
+                    if let gitHub = failure.gitHub {
+                        NativePushButton(title: "Copy Message") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(gitHub.copiedText(location: folderPath), forType: .string)
+                        }
                     }
+                    NativePushButton(title: "Open Server Log", action: openServerLog)
                 }
-                NativePushButton(title: "Open Server Log", action: openServerLog)
-                Spacer()
-                NativePushButton(title: "Check Setup…", action: openCheckSetup)
-                NativePushButton(title: "CLI Setup…", action: showSettings)
+                HStack(spacing: 8) {
+                    NativePushButton(title: "CLI Setup…", action: showSettings)
+                    NativePushButton(title: "Check Setup…", action: openCheckSetup)
+                }
             }
             if let finderRecovery {
                 Text("You can reveal this diagnostic in Finder while repairing metab.")

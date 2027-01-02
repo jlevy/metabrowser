@@ -7,7 +7,6 @@ import SwiftUI
 /// is selected.
 struct SetupGuideView: View {
     let guide: SetupGuide
-    let app: AppIdentity
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {

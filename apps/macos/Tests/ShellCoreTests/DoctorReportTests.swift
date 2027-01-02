@@ -408,7 +408,8 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
               }
             }
             """))
-        #expect(missingUrlOnly.github?.state == "gh_missing")
+        #expect(missingUrlOnly.github?.state == .ghMissing)
+        #expect(missingUrlOnly.github?.state.rawValue == "gh_missing")
         #expect(missingUrlOnly.github?.remedy?.command == nil)
         #expect(missingUrlOnly.github?.remedy?.url == ProjectLinks.ghInstallation)
         #expect(missingUrlOnly.rows.first { $0.id == "github" }?.state == .warning)
@@ -448,7 +449,7 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
             }
             """))
         #expect(tooOld.github == DoctorReport.GitHubSummary(
-            state: "gh_too_old",
+            state: .ghTooOld,
             message: "GitHub CLI 2.80.0 cannot report the signed-in account; needs gh 2.81.0 or later.",
             ghPath: "/opt/homebrew/bin/gh",
             ghVersion: "2.80.0",
@@ -472,7 +473,7 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
               }
             }
             """))
-        #expect(loggedOut.github?.state == "not_logged_in")
+        #expect(loggedOut.github?.state == .notLoggedIn)
         #expect(loggedOut.github?.remedy?.command == "gh auth login --hostname github.com")
 
         let missingScope = try report(lines("""
@@ -490,7 +491,7 @@ private func report(_ output: [String], code: Int32 = 0) throws -> DoctorReport 
               }
             }
             """))
-        #expect(missingScope.github?.state == "missing_scope")
+        #expect(missingScope.github?.state == .missingScope)
         #expect(missingScope.github?.account == "octo-reader")
         #expect(missingScope.github?.remedy?.command == "gh auth refresh --hostname github.com --scopes repo")
     }

@@ -245,7 +245,7 @@ if [[ "${1:-}" == "--version" ]]; then
   exit 0
 fi
 echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2
-exit 1
+exit 4
 EOF
     chmod 755 "$home/.local/bin/gh"
     launch "$copy" "$folder"

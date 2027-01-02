@@ -95,11 +95,46 @@ public nonisolated struct DoctorReport: Equatable, Sendable {
         }
     }
 
+    /// Typed GitHub CLI status state decoded from Doctor's `github.state`.
+    public enum GitHubState: Equatable, Sendable {
+        case ok
+        case ghMissing
+        case ghTooOld
+        case notLoggedIn
+        case missingScope
+        case networkError
+        case other(String)
+
+        public init(_ named: String) {
+            switch named {
+            case "ok": self = .ok
+            case "gh_missing": self = .ghMissing
+            case "gh_too_old": self = .ghTooOld
+            case "not_logged_in": self = .notLoggedIn
+            case "missing_scope": self = .missingScope
+            case "network_error", "offline": self = .networkError
+            default: self = .other(named)
+            }
+        }
+
+        public var rawValue: String {
+            switch self {
+            case .ok: "ok"
+            case .ghMissing: "gh_missing"
+            case .ghTooOld: "gh_too_old"
+            case .notLoggedIn: "not_logged_in"
+            case .missingScope: "missing_scope"
+            case .networkError: "network_error"
+            case .other(let named): named
+            }
+        }
+    }
+
     /// Structured GitHub CLI status decoded from Doctor's `github` object so both Check
     /// Setup and the 3-part Settings > CLI Setup hub read live `gh` health without parsing
     /// display prose.
     public struct GitHubSummary: Equatable, Sendable {
-        public var state: String
+        public var state: GitHubState
         public var message: String
         public var ghPath: String?
         public var ghVersion: String?
@@ -108,7 +143,7 @@ public nonisolated struct DoctorReport: Equatable, Sendable {
         public var remedy: Remedy?
 
         public init(
-            state: String,
+            state: GitHubState,
             message: String,
             ghPath: String? = nil,
             ghVersion: String? = nil,
@@ -412,7 +447,7 @@ public nonisolated enum DoctorRun {
         case .read(let github):
             rows.append(gitHubRow(github))
             githubSummary = DoctorReport.GitHubSummary(
-                state: github.state,
+                state: DoctorReport.GitHubState(github.state),
                 message: github.message,
                 ghPath: github.ghPath,
                 ghVersion: github.ghVersion,
@@ -458,10 +493,10 @@ public nonisolated enum DoctorRun {
         }
         if let account = github.account { details.append(DoctorReport.Detail(name: "account", value: account)) }
         let state: DoctorReport.State
-        switch github.state {
-        case "ok": state = .ok
-        case "offline", "network_error": state = .info
-        default: state = .warning
+        switch DoctorReport.GitHubState(github.state) {
+        case .ok: state = .ok
+        case .networkError: state = .info
+        case .ghMissing, .ghTooOld, .notLoggedIn, .missingScope, .other: state = .warning
         }
         return DoctorReport.Row(
             id: "github", title: "GitHub CLI", state: state,

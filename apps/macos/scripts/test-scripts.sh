@@ -451,6 +451,22 @@ if ! stops refuse_ambient old-metab "$globbed" && grep -qF "$work/ambient/g[l]ob
 else
   fail "a metab in a directory with glob characters in its name: $(cat "$work/out")"
 fi
+mkdir -p "$work/ambient/gh-tools/bin"
+: >"$work/ambient/gh-tools/bin/gh"
+with_gh="$work/ambient/plain/bin
+$work/ambient/gh-tools/bin"
+for gh_scenario in no-gh old-gh logged-out-gh; do
+  if ! stops refuse_ambient "$gh_scenario" "$with_gh" && grep -q "$work/ambient/gh-tools/bin/gh would be found" "$work/out"; then
+    pass "an ambient gh stops $gh_scenario"
+  else
+    fail "an ambient gh did not stop $gh_scenario: $(cat "$work/out")"
+  fi
+done
+if (refuse_ambient old-metab "$with_gh") >"$work/out" 2>&1; then
+  pass "an ambient gh does not stop old-metab"
+else
+  fail "old-metab stopped for an ambient gh: $(cat "$work/out")"
+fi
 
 # ── The quarantine helper ──────────────────────────────────────
 # The first call sets a quarantine attribute. A second call leaves its bytes intact.

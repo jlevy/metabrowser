@@ -125,7 +125,7 @@ struct CLISetupView: View {
                     }
                 }
             } else if let guide = model.guide {
-                SetupGuideView(guide: guide, app: app)
+                SetupGuideView(guide: guide)
                 noticeAndRestartBlock
             } else {
                 activity(RuntimeActivity(
@@ -238,19 +238,24 @@ struct CLISetupView: View {
     private func gitHubBadge(doctor: DoctorReport.GitHubSummary?, fallbackPath: String?) -> StatusBadge {
         if let github = doctor {
             switch github.state {
-            case "ok":
+            case .ok:
                 return StatusBadge("Ready", symbol: "checkmark.circle.fill", color: .green)
-            case "gh_missing":
+            case .ghMissing:
                 return StatusBadge("Not Installed", symbol: "info.circle", color: .secondary)
-            case "gh_too_old":
+            case .ghTooOld:
                 return StatusBadge("Update Needed", symbol: "exclamationmark.triangle.fill", color: .orange)
-            case "not_logged_in":
+            case .notLoggedIn:
                 return StatusBadge("Not Signed In", symbol: "exclamationmark.triangle.fill", color: .orange)
-            case "missing_scope":
+            case .missingScope:
                 return StatusBadge("Missing Scope", symbol: "exclamationmark.triangle.fill", color: .orange)
-            case "network_error", "offline":
-                return StatusBadge("Offline", symbol: "info.circle", color: .secondary)
-            default:
+            case .networkError:
+                let isOffline = github.message.isEmpty
+                    || github.message.localizedCaseInsensitiveContains("offline")
+                return StatusBadge(
+                    isOffline ? "Offline" : "Network Error",
+                    symbol: "info.circle",
+                    color: .secondary)
+            case .other:
                 return StatusBadge("Needs Attention", symbol: "exclamationmark.triangle.fill", color: .orange)
             }
         }
@@ -272,7 +277,7 @@ struct CLISetupView: View {
     ) -> some View {
         let resolvedPath = github.ghPath ?? fallbackPath
         switch github.state {
-        case "ok":
+        case .ok:
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
                 if let account = github.account {
                     GridRow {
@@ -294,12 +299,12 @@ struct CLISetupView: View {
                 }
             }
 
-        case "gh_missing":
+        case .ghMissing:
             gitHubInstallInstructions(
                 installCommand: github.remedy?.command ?? SetupGuide.ghInstallCommand,
                 installURL: github.remedy?.url ?? ProjectLinks.ghInstallation)
 
-        case "gh_too_old":
+        case .ghTooOld:
             VStack(alignment: .leading, spacing: 8) {
                 if let version = github.ghVersion {
                     Text("Found gh \(version); Metabrowser needs gh \(minimum)+ for GitHub features.")
@@ -316,11 +321,21 @@ struct CLISetupView: View {
                         PathText(path: path)
                     }
                 }
-                CopyableCommand(text: github.remedy?.command ?? SetupGuide.ghUpgradeCommand)
+                if let remedy = github.remedy {
+                    if let command = remedy.command {
+                        CopyableCommand(text: command)
+                    } else if !remedy.text.isEmpty {
+                        Text(remedy.text)
+                            .font(SettingsTypography.body).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    CopyableCommand(text: SetupGuide.ghUpgradeCommand)
+                }
                 ExternalLink("cli.github.com", destination: github.remedy?.url ?? ProjectLinks.ghInstallation)
             }
 
-        case "not_logged_in", "missing_scope":
+        case .notLoggedIn, .missingScope:
             VStack(alignment: .leading, spacing: 8) {
                 if let account = github.account {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -345,15 +360,16 @@ struct CLISetupView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     CopyableCommand(
-                        text: github.state == "missing_scope"
+                        text: github.state == .missingScope
                             ? SetupGuide.ghRefreshScopeCommand
                             : SetupGuide.ghLoginCommand)
                 }
             }
 
-        case "network_error", "offline":
+        case .networkError:
+            let message = github.message.trimmingCharacters(in: .whitespacesAndNewlines)
             VStack(alignment: .leading, spacing: 6) {
-                Text("Offline — skipped GitHub sign-in check.")
+                Text(message.isEmpty ? "Offline — skipped GitHub sign-in check." : message)
                     .font(SettingsTypography.body).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if github.account != nil || github.ghVersion != nil || resolvedPath != nil {
@@ -380,7 +396,7 @@ struct CLISetupView: View {
                 }
             }
 
-        default:
+        case .other:
             VStack(alignment: .leading, spacing: 8) {
                 if let path = resolvedPath {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -472,7 +488,9 @@ struct CLISetupView: View {
                     .font(SettingsTypography.body).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                if let skillRow, skillRow.state != .info {
+                if let skillRow,
+                    skillRow.state != .info || skillRow.remedy?.command != SetupGuide.skillInstallCommand
+                {
                     Text(skillRow.summary)
                         .font(SettingsTypography.body)
                         .fixedSize(horizontal: false, vertical: true)
@@ -484,9 +502,11 @@ struct CLISetupView: View {
                     return SetupGuide.skillInstallCommand
                 }()
                 CopyableCommand(text: command)
-                Text("Use --project for a repository-local install, or add --claude to link Claude Code.")
-                    .font(SettingsTypography.body).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if command.hasPrefix("metab skill install") {
+                    Text("Use --project for a repository-local install, or add --claude to link Claude Code.")
+                        .font(SettingsTypography.body).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             Divider()
@@ -501,6 +521,14 @@ struct CLISetupView: View {
         }
         if checkSetup.isRunning && checkSetup.answer == nil {
             return StatusBadge("Checking…", symbol: "info.circle", color: .secondary)
+        }
+        switch checkSetup.answer {
+        case .none:
+            return StatusBadge("Not Checked", symbol: "info.circle", color: .secondary)
+        case .unreadable:
+            return StatusBadge("Unavailable", symbol: "info.circle", color: .secondary)
+        case .report:
+            break
         }
         guard let row else {
             return StatusBadge("Not Installed", symbol: "info.circle", color: .secondary)
@@ -641,10 +669,13 @@ struct CLISetupView: View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 6) {
             GridRow {
                 Text("Version").foregroundStyle(.secondary)
-                HStack(spacing: 6) {
-                    Text("metab \(setup.runtime.version)").bold()
-                    Text("· app recommends \(MetabRequirement.minimum)+")
-                        .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("metab \(setup.runtime.version)")
+                        .bold()
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("app recommends \(MetabRequirement.minimum)+")
+                        .font(SettingsTypography.body).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             GridRow {

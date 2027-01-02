@@ -468,9 +468,10 @@ stop_listed() {
   [[ -z "$($list)" ]] || check_fail "$what still running after SIGKILL: $($list | tr '\n' ' ')"
 }
 
-# Stops a setup check where the app would find a metab, or, for "$1" no-metab, a uv, in
-# one of the directories "$2" lists, one per line. Each line is one directory, however
-# it is spelled: spaces and glob characters are part of its name.
+# Stops a setup check where the app would find a metab, a uv (for no-metab), or a gh (for
+# no-gh, old-gh, and logged-out-gh) in one of the directories "$2" lists, one per line.
+# Each line is one directory, however it is spelled: spaces and glob characters are part
+# of its name.
 refuse_ambient() {
   local scenario="$1" dir
   while IFS= read -r dir; do

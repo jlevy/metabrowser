@@ -1186,16 +1186,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let request = waitingEnteredLink { checkEnteredLink(request) }
             switch finish.operation {
             case .search(let report):
-                lastLoginPath = report.loginPath
+                if let loginPath = report.loginPath { lastLoginPath = loginPath }
                 // Refresh also invalidates a cached inventory if the same paths
                 // now contain a newly installed or upgraded tool.
                 if pluginList.setup != nil { pluginList.refresh(found) }
-                if settingsWindow?.isWindowVisible == true,
-                    let selected = settingsWindow?.selected,
-                    selected == .cliSetup || selected == .checkSetup
-                {
-                    runCheckSetup()
-                }
                 if showPanelAfterDiscovery, sessions.openServers.isEmpty, selection.waitingFolders.isEmpty,
                    linksAreIdle, !hasPendingEnteredLink {
                     openFolder(nil)
@@ -1218,11 +1212,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .recheck:
                 break
             }
+            if Self.shouldRefreshDoctorOnAdoption(
+                isSettingsVisible: settingsWindow?.isWindowVisible == true,
+                selectedTab: settingsWindow?.selected)
+            {
+                runCheckSetup()
+            }
         case (.search(let report), .notFound):
             // Folders already open keep their servers; new ones wait for a runtime.
             AppLog.app.error("no usable metab in \(report.tried.count) places")
             updatesModel.invalidate()
-            lastLoginPath = report.loginPath
+            if let loginPath = report.loginPath { lastLoginPath = loginPath }
             failEnteredRuntimeWait()
             await prepareGuide()
             // A runtime may have been adopted while `prepareGuide()` awaited `uv`.
@@ -1577,7 +1577,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showSettings(tab: .checkSetup)
     }
 
+    /// Whether adopting a runtime (via Refresh, Choose metab…, or in-place recheck) should
+    /// immediately re-run Doctor to refresh `CLI Setup` Sections 2 & 3 or `Check Setup`.
+    static func shouldRefreshDoctorOnAdoption(
+        isSettingsVisible: Bool, selectedTab: SettingsTab?
+    ) -> Bool {
+        guard isSettingsVisible, let selectedTab else { return false }
+        return selectedTab == .cliSetup || selectedTab == .checkSetup
+    }
+
     private func runCheckSetup() {
+        guard !isQuitting else { return }
         operations.refreshTools()
         checkSetupModel.refresh(
             app: appIdentity, inherited: ProcessInfo.processInfo.environment, appBundle: Bundle.main.bundlePath,

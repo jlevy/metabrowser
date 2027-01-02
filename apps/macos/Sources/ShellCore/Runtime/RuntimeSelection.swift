@@ -188,7 +188,7 @@ public final class RuntimeSelection {
     /// restarting discovery, saving and reporting whether any tool path changed.
     @discardableResult
     public func refreshTools(_ resolve: (ToolPaths?) -> ToolPaths) -> Bool {
-        guard var current = setup else { return false }
+        guard !isUnverified, !isBusy, var current = setup else { return false }
         let updated = resolve(current.tools)
         guard updated != current.tools else { return false }
         current.tools = updated

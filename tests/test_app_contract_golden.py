@@ -459,17 +459,22 @@ def _connectivity_body(directory: Path) -> str:
     return str(body)
 
 
-def _path_without_fdu(raw_path: str) -> str:
-    """Return *raw_path* stripped of any directory containing an ``fdu`` executable."""
+def _path_without(raw_path: str, executable: str) -> str:
+    """Return *raw_path* stripped of any directory containing *executable*."""
     kept: list[str] = []
     for entry in raw_path.split(os.pathsep):
         if not entry:
             continue
-        candidate = Path(entry) / "fdu"
+        candidate = Path(entry) / executable
         if candidate.is_file() and os.access(candidate, os.X_OK):
             continue
         kept.append(entry)
     return os.pathsep.join(kept)
+
+
+def _path_without_fdu(raw_path: str) -> str:
+    """Return *raw_path* stripped of any directory containing an ``fdu`` executable."""
+    return _path_without(raw_path, "fdu")
 
 
 @posix_only
@@ -696,9 +701,13 @@ def _doctor(sandbox: _Sandbox) -> list[str]:
             with sandbox.monkeypatch.context() as no_fdu:
                 no_fdu.setenv("PATH", _path_without_fdu(os.environ["PATH"]))
                 doctor_offline = sandbox.run("doctor/offline", env={"FAKE_GH_STATUS": "offline"})
+            with sandbox.monkeypatch.context() as no_gh:
+                no_gh.setenv("PATH", _path_without(os.environ["PATH"], "gh"))
+                doctor_no_gh = sandbox.run("doctor/no-gh")
             return [
                 sandbox.run("doctor/clean"),
                 doctor_offline,
+                doctor_no_gh,
                 sandbox.run(
                     "doctor/as-the-app",
                     env={DOCTOR_APP_ENV: str(bundle), "FAKE_GH_STATUS": "signed-out"},
