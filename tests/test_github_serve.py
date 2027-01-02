@@ -170,8 +170,47 @@ def test_a_pull_request_with_no_gh_stops_before_anything_is_cloned(
     message = str(result.exception)
     assert message.startswith(f"pull request 7 of {REPO} cannot be read: "), message
     assert "Install it from https://cli.github.com/" in message
+    assert "metab doctor" in message
     assert message.endswith("(gh_missing); nothing was cloned")
     assert not any((tmp_path / "home").rglob("objects"))
+
+
+@pytest.mark.parametrize(
+    ("variant", "expected_state"),
+    [
+        ("too-old", "gh_too_old"),
+        ("signed-out", "not_logged_in"),
+    ],
+)
+def test_serve_public_repo_succeeds_while_pr_url_blocks_for_old_or_signed_out_gh(
+    origin: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    variant: str,
+    expected_state: str,
+) -> None:
+    """Public repository URLs serve cleanly when ``gh`` is outdated or signed out, while PR
+    URLs stop before cloning with ``metab doctor`` guidance and the exact ``(<state>)``."""
+
+    from metabrowser.builtin_plugins.github import gh_status
+
+    fixture_gh = Path(__file__).parent / "fixtures" / "github-status" / "gh"
+    for module in _GH_LOOKUPS:
+        monkeypatch.setattr(f"{module}.gh_executable", lambda: str(fixture_gh))
+    monkeypatch.setenv("FAKE_GH_STATUS", variant)
+    gh_status.forget_github_status()
+
+    pr_result = _serve(f"{REPO}/pull/7")
+    assert pr_result.exit_code == 1, pr_result.output
+    pr_message = str(pr_result.exception)
+    assert "metab doctor" in pr_message
+    assert pr_message.endswith(f"({expected_state}); nothing was cloned")
+    assert not any((tmp_path / "home").rglob("objects"))
+
+    # Public repo URL clones and serves cleanly without gh auth.
+    repo_result = _serve(REPO)
+    assert repo_result.exit_code == 0, repo_result.output
+    assert _served_line(repo_result.stdout).startswith(f"Serving {REPO} at http://127.0.0.1:8411/")
 
 
 @pytest.mark.usefixtures("offline_gh")

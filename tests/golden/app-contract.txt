@@ -1100,6 +1100,18 @@ exit: 0
       "remedy": null
     },
     {
+      "id": "skill",
+      "title": "<text>",
+      "state": "info",
+      "summary": "<text>",
+      "details": [],
+      "remedy": {
+        "text": "<text>",
+        "command": "<text>",
+        "url": null
+      }
+    },
+    {
       "id": "fdu",
       "title": "<text>",
       "state": "ok",
@@ -1435,6 +1447,18 @@ exit: 0
       "remedy": null
     },
     {
+      "id": "skill",
+      "title": "<text>",
+      "state": "info",
+      "summary": "<text>",
+      "details": [],
+      "remedy": {
+        "text": "<text>",
+        "command": "<text>",
+        "url": null
+      }
+    },
+    {
       "id": "fdu",
       "title": "<text>",
       "state": "info",
@@ -1724,6 +1748,18 @@ exit: 1
         }
       ],
       "remedy": null
+    },
+    {
+      "id": "skill",
+      "title": "<text>",
+      "state": "info",
+      "summary": "<text>",
+      "details": [],
+      "remedy": {
+        "text": "<text>",
+        "command": "<text>",
+        "url": null
+      }
     },
     {
       "id": "fdu",

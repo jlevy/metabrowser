@@ -1063,7 +1063,8 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       "out_of_sight": "another tab is shown",
       "fault": "refused",
       "unseen": {
-        "asked": []
+        "asked": [],
+        "health": "degraded: The server did not answer."
       },
       "seen": {
         "asked": [
@@ -1080,7 +1081,8 @@ $ node tests/dom/github-issues-unanswered-session.js polls
       "unseen": {
         "asked": [
           " 10 s given up: GET issues open"
-        ]
+        ],
+        "health": "degraded: The server did not answer."
       },
       "seen": {
         "asked": [
@@ -1165,8 +1167,7 @@ $ node tests/dom/github-issues-unanswered-session.js asks
         "reads": 15,
         "asks_at_s": "0 61.5 123 184.5 246",
         "tabs": "Open 2 · Closed 1 · All 3",
-        "notice": "Could not reach GitHub.",
-        "retry": "ready",
+        "health": "offline: Could not reach GitHub.",
         "rows": "#12 #11"
       },
       "at_last": {
@@ -1199,8 +1200,7 @@ $ node tests/dom/github-issues-unanswered-session.js asks
         "reads": 15,
         "asks_at_s": "0 61.5 123 184.5 246",
         "counts": "3 issues · ,2 open",
-        "notice": "Could not reach GitHub.",
-        "retry": "ready",
+        "health": "offline: Could not reach GitHub.",
         "rows": "#12 #11"
       },
       "at_last": {
@@ -1280,8 +1280,7 @@ $ node tests/dom/github-issues-unanswered-session.js asks
         "reads": 15,
         "asks_at_s": "10 71.5 133 194.5 256",
         "tabs": "Open 2 · Closed 1 · All 3",
-        "notice": "Could not reach GitHub.",
-        "retry": "ready",
+        "health": "offline: Could not reach GitHub.",
         "rows": "#12 #11"
       },
       "at_last": {
@@ -1317,8 +1316,7 @@ $ node tests/dom/github-issues-unanswered-session.js asks
           "  0 s GET issues open -> current"
         ],
         "tabs": "Open 2 · Closed 1 · All 3",
-        "notice": "Could not reach GitHub.",
-        "retry": "ready",
+        "health": "offline: Could not reach GitHub.",
         "rows": "#12 #11"
       },
       "at_last": {
@@ -1386,7 +1384,8 @@ $ node tests/dom/github-issues-unanswered-session.js asks
       "ten_minutes": {
         "reads": 3,
         "asks_at_s": "0",
-        "notice": "Run gh auth login --hostname github.com to sign in to GitHub."
+        "notice": "Run gh auth login --hostname github.com to sign in to GitHub.",
+        "retry": "ready"
       },
       "refreshed": {
         "reads": 2,
@@ -1446,8 +1445,7 @@ $ node tests/dom/github-issues-unanswered-session.js asks
         "reads": 3,
         "asks_at_s": "0",
         "tabs": "Open 2 · Closed 1 · All 3",
-        "notice": "GitHub rate limit reached. Next attempt after 5:03 PM.",
-        "retry": "ready",
+        "health": "degraded: GitHub rate limit reached. Next attempt after 5:03 PM.",
         "rows": "#12 #11"
       },
       "once_it_lifts": {
@@ -1463,8 +1461,7 @@ $ node tests/dom/github-issues-unanswered-session.js asks
         "reads": 3,
         "asks_at_s": "0",
         "tabs": "Open 2 · Closed 1 · All 3",
-        "notice": "GitHub rate limit reached. Next attempt after 1/29/27, 5:03 PM.",
-        "retry": "ready",
+        "health": "degraded: GitHub rate limit reached. Next attempt after 1/29/27, 5:03 PM.",
         "rows": "#12 #11"
       },
       "once_it_lifts": {
@@ -1485,15 +1482,13 @@ $ node tests/dom/github-issues-unanswered-session.js asks
           "  5 s GET issues open, the first 150 -> current"
         ],
         "counts": "151 issues · ,150 open",
-        "notice": "GitHub rate limit reached. Next attempt after 5:13 PM.",
-        "retry": "ready",
+        "health": "degraded: GitHub rate limit reached. Next attempt after 5:13 PM.",
         "rows": "150, #160 to #11"
       },
       "at_last": {
         "asked": [],
         "counts": "151 issues · ,150 open",
-        "notice": "GitHub rate limit reached. Next attempt after 5:13 PM.",
-        "retry": "ready",
+        "health": "degraded: GitHub rate limit reached. Next attempt after 5:13 PM.",
         "rows": "150, #160 to #11"
       }
     },
@@ -1505,8 +1500,7 @@ $ node tests/dom/github-issues-unanswered-session.js asks
           "  5 s POST issues-refresh by the reader -> not due"
         ],
         "counts": "151 issues · ,150 open",
-        "notice": "GitHub rate limit reached. Next attempt after 5:13 PM.",
-        "retry": "ready",
+        "health": "degraded: GitHub rate limit reached. Next attempt after 5:13 PM.",
         "rows": "100, #160 to #61"
       },
       "at_last": {
@@ -1515,8 +1509,7 @@ $ node tests/dom/github-issues-unanswered-session.js asks
           "7.5 s GET issues open, the first 150 -> current"
         ],
         "counts": "151 issues · ,150 open",
-        "notice": "GitHub rate limit reached. Next attempt after 5:13 PM.",
-        "retry": "ready",
+        "health": "degraded: GitHub rate limit reached. Next attempt after 5:13 PM.",
         "rows": "150, #160 to #11"
       }
     }
@@ -1555,7 +1548,8 @@ $ node tests/dom/github-issues-unanswered-session.js asks
         "retry": "ready"
       },
       "unseen": {
-        "asked": []
+        "asked": [],
+        "health": "offline: Could not reach GitHub."
       },
       "seen": {
         "asked": [
@@ -1577,8 +1571,7 @@ $ node tests/dom/github-issues-unanswered-session.js asks
           " 30 s GET issues closed -> current"
         ],
         "tabs": "Open 2 · Closed 1 · All 3",
-        "notice": "Could not reach GitHub.",
-        "retry": "ready",
+        "health": "offline: Could not reach GitHub.",
         "rows": "#9"
       }
     },

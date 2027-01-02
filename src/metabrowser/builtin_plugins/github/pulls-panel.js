@@ -379,6 +379,7 @@ export const AMBIENT_PULLS_OUTCOMES = new Set([
   "github_unavailable",
   "timeout",
 ]);
+export const OPTIONAL_GH_SETUP_OUTCOMES = new Set(["gh_missing", "gh_too_old", "not_logged_in"]);
 
 const NO_GITHUB = "This server serves no GitHub repository.";
 // A checkout's tab is drawn for an `origin` on github.com that the plugin's grammar may still
@@ -443,6 +444,7 @@ const CHECKOUT_NOT_LISTED =
 /**
  * @typedef {{
  *   filter: string,
+ *   checkout?: boolean,
  *   status: "loading" | "absent" | "pending" | "current" | "stale" | "unavailable",
  *   rows: PullRow[],
  *   rowsVersion: number,
@@ -629,6 +631,11 @@ export function describeOperationalStatus(connection, holding) {
   const busy = connection.retrying === true || connection.refreshing === true;
   const help = connection.help;
   const reset = connection.action === "reset_data";
+  const outcome = connection.outcome ?? null;
+  const setupOutcome =
+    outcome !== null && OPTIONAL_GH_SETUP_OUTCOMES.has(outcome)
+      ? /** @type {"gh_missing" | "gh_too_old" | "not_logged_in"} */ (outcome)
+      : null;
   return {
     state: holding
       ? "degraded"
@@ -659,6 +666,7 @@ export function describeOperationalStatus(connection, holding) {
               }
             : null,
     details: null,
+    ...(setupOutcome !== null ? { setupOutcome } : {}),
   };
 }
 
@@ -668,8 +676,9 @@ export function describeOperationalStatus(connection, holding) {
  *
  * @param {PullsModel | null} model
  * @param {PullsEnvelope | null} [envelope]
+ * @param {{ checkout?: boolean }} [options]
  */
-export function describePullsHealth(model, envelope = null) {
+export function describePullsHealth(model, envelope = null, options = {}) {
   if (model === null) {
     return Object.freeze({
       id: "github-pulls",
@@ -708,7 +717,19 @@ export function describePullsHealth(model, envelope = null) {
       dependsOnRemote: true,
     });
   }
+  const checkout = options.checkout ?? model.checkout === true;
   const outcome = conn.outcome ?? null;
+  if (checkout && outcome !== null && OPTIONAL_GH_SETUP_OUTCOMES.has(outcome)) {
+    return Object.freeze({
+      id: "github-pulls",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: lastOkAt,
+      refreshing,
+      reset_at: null,
+      dependsOnRemote: false,
+    });
+  }
   const level =
     outcome === "offline" || outcome === "network_error" || outcome === "timeout"
       ? "offline"
@@ -762,6 +783,7 @@ export function describePulls(envelope, page) {
   /** @type {PullsModel} */
   const model = {
     filter: page.filter,
+    checkout: page.checkout === true,
     status: envelope?.state ?? "loading",
     rows: page.rows,
     rowsVersion: page.rowsVersion,
@@ -5258,7 +5280,10 @@ export function createPullsController(deps, options = {}) {
     /** A returning tab restores its status even when its unchanged model needs no paint. */
     operation: () => (disposed ? null : model().operation),
     /** Cloud Status subsystem snapshot for `registerHealthProvider("github-pulls", ...)`. */
-    health: () => describePullsHealth(disposed ? null : model(), disposed ? null : held().envelope),
+    health: () =>
+      describePullsHealth(disposed ? null : model(), disposed ? null : held().envelope, {
+        checkout,
+      }),
     snapshot: () => ({
       filter,
       current,

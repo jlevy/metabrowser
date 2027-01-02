@@ -4234,6 +4234,26 @@ html.theme-anim .menu {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.operational-status-setup {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  color: var(--muted);
+  font-size: var(--nav-font-size);
+  line-height: 1.35;
+}
+.operational-status-setup-command {
+  font-family: var(--font-mono);
+  font-size: var(--mono-block-font-size);
+  font-size-adjust: var(--mono-block-font-size-adjust);
+  color: var(--text);
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: var(--radius-chrome);
+  padding: 1px 4px;
+}
 .source-freshness {
   flex: 0 0 auto;
   display: flex;

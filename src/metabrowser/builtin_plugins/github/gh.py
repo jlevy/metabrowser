@@ -844,6 +844,8 @@ def _failure_without_response(completed: _Completed) -> GhError:
 
     if completed.returncode == _GH_EXIT_AUTH:
         return _noted(GhError(_SIGN_IN_MESSAGE, state="not_logged_in", cause="not_signed_in"))
+    if b"unknown flag" in completed.stderr:
+        return _noted(GhError(_TOO_OLD_MESSAGE, state="gh_too_old"))
     diagnostic = completed.stderr.decode("utf-8", errors="replace")
     return _diagnosed_failure(diagnostic) or GhError(
         f"gh exited {completed.returncode} without an HTTP response"

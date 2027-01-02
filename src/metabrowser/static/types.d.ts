@@ -2330,6 +2330,33 @@ type OperationalAction =
 /** Event-log query anchor (retained in type for caller compatibility; surfaced via Cloud Status). */
 type OperationalDetails = Readonly<{ at: string | null }>;
 
+type GithubSetupOutcome = "gh_missing" | "gh_too_old" | "not_logged_in" | "missing_scope";
+
+type GithubSetupRemedy = Readonly<{
+  text: string;
+  command: string | null;
+  url: string | null;
+}>;
+
+type GithubSetupStatus = Readonly<{
+  state: string;
+  gh_version: string | null;
+  gh_minimum: string | null;
+  account: string | null;
+  token_source: string | null;
+  fix: string | null;
+  remedy: GithubSetupRemedy | null;
+}>;
+
+type GithubSetupGuidance = Readonly<{
+  summary: string;
+  command: string | null;
+  url: string | null;
+  urlLabel: string | null;
+  reassurance: string;
+  doctorHint: string;
+}>;
+
 /** One scoped operation's reader-facing state and available recovery action. */
 type OperationalStatus = Readonly<{
   state: "working" | "degraded" | "failed" | "paused";
@@ -2338,6 +2365,7 @@ type OperationalStatus = Readonly<{
   retrying: boolean;
   action: OperationalAction | null;
   details?: OperationalDetails | null;
+  setupOutcome?: GithubSetupOutcome | null;
 }>;
 
 type MetabrowserDirectoryTotalsStore = Readonly<{
@@ -2925,6 +2953,17 @@ type MetabrowserSdk = {
   shouldPauseRefreshWatch(outcome: string): boolean;
   /** The page's one reset of a repository's saved GitHub data (`createSavedDataReset`). */
   savedGitHubData: MetabrowserSavedGitHubData;
+  fetchGithubSetupStatus(options?: {
+    fresh?: boolean;
+    signal?: AbortSignal;
+  }): Promise<GithubSetupStatus | null>;
+  forgetGithubSetupStatus(): void;
+  peekGithubSetupStatus(nowMs?: number): GithubSetupStatus | null;
+  describeGithubSetupGuidance(
+    outcome: string,
+    status?: GithubSetupStatus | null,
+    options?: { inMacosApp?: boolean },
+  ): GithubSetupGuidance;
   failureDetailsQuery(at: string | null): MetabrowserEventDetailsQuery;
   partialNoticeHtml(
     progress: { loaded: string; total: string } | { readout: string },
@@ -6852,6 +6891,8 @@ declare global {
     hold: RefreshHold | null;
   }>;
   type MetabrowserOperationalStatus = OperationalStatus;
+  type MetabrowserGithubSetupStatus = GithubSetupStatus;
+  type MetabrowserGithubSetupGuidance = GithubSetupGuidance;
   type KpressStructuredFence = Readonly<{
     id: string;
     opening_line: number;

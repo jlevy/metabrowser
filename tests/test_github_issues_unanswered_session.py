@@ -104,7 +104,12 @@ def _asked_at(scene: Scene) -> list[float]:
 
 
 def _says_a_failure(scene: Scene) -> bool:
-    return bool(scene.get("notice")) and scene.get("retry") == "ready"
+    if bool(scene.get("notice")) and scene.get("retry") == "ready":
+        return True
+    # Tier 1 Two-Tier Error UX Grammar: ambient connectivity failures over cached rows
+    # surface via Cloud Status (`registerHealthProvider("github-issues", ...)`) instead of
+    # an inline error banner, matching `pulls-panel.js`.
+    return bool(scene.get("rows")) and bool(scene.get("health"))
 
 
 def test_the_stories_cover_both_views_and_every_fault(

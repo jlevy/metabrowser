@@ -1475,3 +1475,50 @@ def test_api_health_exposes_per_host_probe_summary_and_recent_transitions() -> N
         assert rec_transitions[-1]["duration_s"] == pytest.approx(6.0)
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "setup_state",
+    ["gh_missing", "gh_too_old", "not_logged_in", "missing_scope"],
+)
+def test_github_provider_health_stays_calm_on_local_checkout_for_optional_gh_setup(
+    monkeypatch: pytest.MonkeyPatch,
+    setup_state: str,
+) -> None:
+    """Optional ``gh`` setup states never flip a local checkout's ``/api/health`` to
+    ``degraded``, while real ``network_error`` still surfaces as ``offline``."""
+
+    coord = ConnectivityCoordinator(manual_offline=False)
+    fake_app = SimpleNamespace(
+        state=SimpleNamespace(
+            connectivity=coord,
+            source_mirror=None,
+            refresh_jobs=None,
+            checkout_store=None,
+        )
+    )
+    checkout_ctx = ProviderHealthContext(
+        app=fake_app,
+        connectivity=coord,
+        mode="checkout",
+        repository_url="https://github.com/octo/demo",
+    )
+    provider = GithubProvider()
+
+    monkeypatch.setattr(
+        "metabrowser.builtin_plugins.github.provider.kept_github_status",
+        lambda: gh_status.GithubStatus(setup_state, "setup needed"),  # pyright: ignore[reportArgumentType]
+    )
+    calm = provider.health_summary(checkout_ctx)
+    assert calm is not None
+    assert calm["level"] == "online"
+    assert "without it" in calm["summary"]
+
+    # Real network errors still surface as `offline` on a local checkout.
+    monkeypatch.setattr(
+        "metabrowser.builtin_plugins.github.provider.kept_github_status",
+        lambda: gh_status.GithubStatus("network_error", "GitHub could not be reached."),
+    )
+    offline = provider.health_summary(checkout_ctx)
+    assert offline is not None
+    assert offline["level"] == "offline"

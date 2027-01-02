@@ -5718,6 +5718,292 @@
     };
   }
 
+  // ── GitHub CLI setup status enrichment (`POST /api/plugin/github/status`) ──
+
+  const GITHUB_STATUS_ROUTE = "/api/plugin/github/status";
+  // Matches `GH_STATUS_TTL_S` in `builtin_plugins/github/gh_status.py`.
+  const GITHUB_STATUS_TTL_MS = 10_000;
+  // Matches `GH_STATUS_TIMEOUT_S` + headroom for one bounded status probe.
+  const GITHUB_STATUS_TIMEOUT_MS = 12_000;
+  const GITHUB_SETUP_OUTCOMES = new Set([
+    "gh_missing",
+    "gh_too_old",
+    "not_logged_in",
+    "missing_scope",
+  ]);
+  const GITHUB_INSTALL_URL_RE = /^https:\/\/cli\.github\.com(?:\/[^\s]*)?$/;
+
+  /** @type {{ at: number, status: MetabrowserGithubSetupStatus } | null} */
+  let keptGithubStatus = null;
+  /** @type {Promise<MetabrowserGithubSetupStatus | null> | null} */
+  let inflightGithubStatus = null;
+  let githubStatusGeneration = 0;
+
+  /** @param {unknown} raw @returns {MetabrowserGithubSetupStatus | null} */
+  function parseGithubSetupStatus(raw) {
+    if (!raw || typeof raw !== "object") {
+      return null;
+    }
+    const rec = /** @type {Record<string, unknown>} */ (raw);
+    if (typeof rec.state !== "string" || !rec.state) {
+      return null;
+    }
+    const rawRemedy =
+      rec.remedy && typeof rec.remedy === "object"
+        ? /** @type {Record<string, unknown>} */ (rec.remedy)
+        : null;
+    const remedy =
+      rawRemedy !== null
+        ? Object.freeze({
+            text: typeof rawRemedy.text === "string" ? rawRemedy.text : "",
+            command:
+              typeof rawRemedy.command === "string" && rawRemedy.command.trim()
+                ? rawRemedy.command.trim()
+                : null,
+            url:
+              typeof rawRemedy.url === "string" && GITHUB_INSTALL_URL_RE.test(rawRemedy.url.trim())
+                ? rawRemedy.url.trim()
+                : null,
+          })
+        : null;
+    return Object.freeze({
+      state: rec.state,
+      gh_version:
+        typeof rec.gh_version === "string" && rec.gh_version.trim() ? rec.gh_version.trim() : null,
+      gh_minimum:
+        typeof rec.gh_minimum === "string" && rec.gh_minimum.trim() ? rec.gh_minimum.trim() : null,
+      account: typeof rec.account === "string" && rec.account.trim() ? rec.account.trim() : null,
+      token_source:
+        typeof rec.token_source === "string" && rec.token_source.trim()
+          ? rec.token_source.trim()
+          : null,
+      fix: typeof rec.fix === "string" && rec.fix.trim() ? rec.fix.trim() : null,
+      remedy,
+    });
+  }
+
+  function forgetGithubSetupStatus() {
+    githubStatusGeneration += 1;
+    keptGithubStatus = null;
+    inflightGithubStatus = null;
+  }
+
+  /** @param {number} [nowMs] @returns {MetabrowserGithubSetupStatus | null} */
+  function peekGithubSetupStatus(nowMs = Date.now()) {
+    if (keptGithubStatus === null) {
+      return null;
+    }
+    if (nowMs - keptGithubStatus.at >= GITHUB_STATUS_TTL_MS) {
+      return null;
+    }
+    return keptGithubStatus.status;
+  }
+
+  /**
+   * Lazily query `POST /api/plugin/github/status` (bounded, deduplicated, single-flight,
+   * non-blocking, safe fallback to `null` if unavailable).
+   *
+   * @param {{ fresh?: boolean, signal?: AbortSignal }} [options]
+   * @returns {Promise<MetabrowserGithubSetupStatus | null>}
+   */
+  async function fetchGithubSetupStatus(options = {}) {
+    const fresh = options.fresh === true;
+    if (!fresh) {
+      const cached = peekGithubSetupStatus();
+      if (cached !== null) {
+        return cached;
+      }
+      if (inflightGithubStatus !== null) {
+        return inflightGithubStatus;
+      }
+    } else {
+      forgetGithubSetupStatus();
+    }
+    if (typeof global.fetch !== "function") {
+      return null;
+    }
+    const gen = githubStatusGeneration;
+    /** @type {Promise<MetabrowserGithubSetupStatus | null>} */
+    const run = (async () => {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timer =
+        controller !== null
+          ? global.setTimeout(() => controller.abort(), GITHUB_STATUS_TIMEOUT_MS)
+          : null;
+      const onExternalAbort = () => controller?.abort();
+      if (options.signal?.aborted) {
+        controller?.abort();
+      } else {
+        options.signal?.addEventListener("abort", onExternalAbort, { once: true });
+      }
+      try {
+        const response = await global.fetch(GITHUB_STATUS_ROUTE, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Metabrowser-Same-Origin": "1",
+          },
+          cache: "no-store",
+          body: JSON.stringify(fresh ? { fresh: true } : {}),
+          signal: controller?.signal,
+        });
+        if (!response.ok) {
+          return null;
+        }
+        const decoded = await response.json().catch(() => null);
+        const parsed = parseGithubSetupStatus(decoded);
+        if (parsed !== null && gen === githubStatusGeneration) {
+          keptGithubStatus = { at: Date.now(), status: parsed };
+        }
+        return parsed;
+      } catch {
+        return null;
+      } finally {
+        if (timer !== null) {
+          global.clearTimeout(timer);
+        }
+        options.signal?.removeEventListener("abort", onExternalAbort);
+      }
+    })();
+    inflightGithubStatus = run;
+    void run.finally(() => {
+      if (inflightGithubStatus === run) {
+        inflightGithubStatus = null;
+      }
+    });
+    return run;
+  }
+
+  /** @returns {boolean} */
+  function isMacosAppHost() {
+    const win = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (global));
+    if (win.metabrowserHost && typeof win.metabrowserHost === "object") {
+      return true;
+    }
+    const webkit =
+      win.webkit && typeof win.webkit === "object"
+        ? /** @type {{ messageHandlers?: Record<string, unknown> }} */ (win.webkit)
+        : null;
+    return Boolean(webkit?.messageHandlers?.metabrowserOpenEventLog);
+  }
+
+  /**
+   * Project a GitHub setup outcome plus an optional `POST /api/plugin/github/status`
+   * answer into exact reader-facing setup guidance (remedy command/URL, calm reassurance
+   * that local files and Git work fine without `gh`, and `metab doctor` / Help → Check
+   * Setup… diagnostics hint). Pure.
+   *
+   * @param {string} outcome
+   * @param {MetabrowserGithubSetupStatus | null} [status]
+   * @param {{ inMacosApp?: boolean }} [options]
+   * @returns {MetabrowserGithubSetupGuidance}
+   */
+  function describeGithubSetupGuidance(outcome, status = null, options = {}) {
+    const inApp = options.inMacosApp ?? isMacosAppHost();
+    const reassurance = "Local files and Git work fine without gh.";
+    const doctorHint = inApp
+      ? "Open Help → Check Setup… or run metab doctor for full setup diagnostics."
+      : "Run metab doctor for full setup diagnostics.";
+    const effectiveState =
+      status !== null && typeof status.state === "string" ? status.state : outcome;
+    const remedyCmd = status?.remedy?.command ?? null;
+    const remedyUrl = status?.remedy?.url ?? null;
+    const ghVersion = status?.gh_version ?? null;
+    const ghMinimum = status?.gh_minimum ?? "2.81.0";
+    const tokenSource = status?.token_source ?? null;
+
+    if (effectiveState === "ok") {
+      return Object.freeze({
+        summary: "GitHub CLI is signed in and ready. Click Retry to load GitHub data.",
+        command: null,
+        url: null,
+        urlLabel: null,
+        reassurance,
+        doctorHint,
+      });
+    }
+    if (effectiveState === "gh_missing") {
+      const summary = remedyCmd
+        ? `Install GitHub CLI with ${remedyCmd} or from cli.github.com, then sign in with gh auth login --hostname github.com.`
+        : "Install GitHub CLI from cli.github.com, then sign in with gh auth login --hostname github.com.";
+      return Object.freeze({
+        summary,
+        command: remedyCmd,
+        url: remedyUrl ?? "https://cli.github.com/",
+        urlLabel: "Install GitHub CLI",
+        reassurance,
+        doctorHint,
+      });
+    }
+    if (effectiveState === "gh_too_old") {
+      const versionLine = ghVersion
+        ? `GitHub CLI ${ghVersion} is older than ${ghMinimum}.`
+        : `GitHub CLI needs ${ghMinimum} or later.`;
+      const summary = remedyCmd
+        ? `${versionLine} Update with ${remedyCmd}.`
+        : `${versionLine} Update from cli.github.com.`;
+      const url = remedyUrl ?? (remedyCmd ? null : "https://cli.github.com/");
+      return Object.freeze({
+        summary,
+        command: remedyCmd,
+        url,
+        urlLabel: url ? "Update GitHub CLI" : null,
+        reassurance,
+        doctorHint,
+      });
+    }
+    if (effectiveState === "missing_scope") {
+      if (tokenSource === "GH_TOKEN" || tokenSource === "GITHUB_TOKEN") {
+        return Object.freeze({
+          summary: `The token in ${tokenSource} lacks the repo scope (public repositories only). Give ${tokenSource} a token with the repo scope, or unset it and run gh auth login --hostname github.com.`,
+          command: null,
+          url: null,
+          urlLabel: null,
+          reassurance,
+          doctorHint,
+        });
+      }
+      const cmd = remedyCmd ?? "gh auth refresh --hostname github.com --scopes repo";
+      return Object.freeze({
+        summary: `GitHub CLI’s token lacks the repo scope (public repositories only). Run ${cmd} to access private repositories.`,
+        command: cmd,
+        url: null,
+        urlLabel: null,
+        reassurance,
+        doctorHint,
+      });
+    }
+    if (effectiveState === "not_logged_in") {
+      if (tokenSource === "GH_TOKEN" || tokenSource === "GITHUB_TOKEN") {
+        return Object.freeze({
+          summary: `GitHub refused the token in ${tokenSource}. Replace the token in ${tokenSource}, or unset it and run gh auth login --hostname github.com.`,
+          command: null,
+          url: null,
+          urlLabel: null,
+          reassurance,
+          doctorHint,
+        });
+      }
+      const cmd = remedyCmd ?? "gh auth login --hostname github.com";
+      return Object.freeze({
+        summary: `Sign in with ${cmd}, then click Retry.`,
+        command: cmd,
+        url: null,
+        urlLabel: null,
+        reassurance,
+        doctorHint,
+      });
+    }
+    return Object.freeze({
+      summary: "Check GitHub CLI setup, then click Retry.",
+      command: remedyCmd,
+      url: remedyUrl,
+      urlLabel: remedyUrl ? "GitHub CLI" : null,
+      reassurance,
+      doctorHint,
+    });
+  }
+
   /**
    * A scoped operational status, separate from notices about the content. A detached
    * host stages the same component before a lazy view joins the shell. Diagnostics and
@@ -5747,6 +6033,9 @@
     link.rel = "noopener noreferrer";
     const pending = createLoadingProgress("updating", "");
     element.append(message, retry, link, pending);
+    /** @type {HTMLDivElement | null} */
+    let setupBox = null;
+    let setupRequestToken = 0;
     let disposed = false;
     /** @type {MetabrowserOperationalStatus | null} */
     let current = null;
@@ -5762,9 +6051,57 @@
     }
     retry.addEventListener("click", () => {
       if (!disposed && current?.action?.kind === "activate" && current.action.disabled === false) {
+        if (current.setupOutcome) {
+          forgetGithubSetupStatus();
+        }
         options.activate();
       }
     });
+
+    /**
+     * Render enriched setup guidance inside `.operational-status-setup` without ever
+     * attaching extra DOM nodes on non-setup operational statuses.
+     *
+     * @param {string} setupOutcome
+     * @param {MetabrowserGithubSetupStatus | null} status
+     */
+    function paintSetupGuidance(setupOutcome, status) {
+      const guidance = describeGithubSetupGuidance(setupOutcome, status);
+      if (setupBox === null) {
+        setupBox = document.createElement("div");
+        setupBox.className = "operational-status-setup";
+        element.append(setupBox);
+      } else if (setupBox.parentNode !== element) {
+        element.append(setupBox);
+      }
+      setupBox.dataset.setupState = status?.state ?? setupOutcome;
+      /** @type {Array<Node | string>} */
+      const parts = [];
+      const summaryEl = document.createElement("span");
+      summaryEl.className = "operational-status-setup-summary";
+      summaryEl.textContent = guidance.summary;
+      parts.push(summaryEl);
+      if (guidance.command) {
+        const codeEl = document.createElement("code");
+        codeEl.className = "operational-status-setup-command";
+        codeEl.textContent = guidance.command;
+        parts.push(" ", codeEl);
+      }
+      const noteEl = document.createElement("span");
+      noteEl.className = "operational-status-setup-note";
+      noteEl.textContent = `${guidance.reassurance} ${guidance.doctorHint}`;
+      parts.push(" ", noteEl);
+      setupBox.replaceChildren(...parts);
+    }
+
+    function clearSetupGuidance() {
+      setupRequestToken += 1;
+      if (setupBox !== null) {
+        setupBox.remove();
+        setupBox = null;
+      }
+    }
+
     /** @param {MetabrowserOperationalStatus | null} model */
     function update(model) {
       const owners = host === null ? null : operationalOwners.get(host);
@@ -5826,6 +6163,32 @@
       } else {
         link.removeAttribute("href");
       }
+      const setupOutcome =
+        !working &&
+        typeof model?.setupOutcome === "string" &&
+        GITHUB_SETUP_OUTCOMES.has(model.setupOutcome)
+          ? model.setupOutcome
+          : null;
+      if (setupOutcome !== null) {
+        const cached = peekGithubSetupStatus();
+        paintSetupGuidance(setupOutcome, cached);
+        if (cached === null && typeof global.fetch === "function") {
+          const token = ++setupRequestToken;
+          void fetchGithubSetupStatus().then((liveStatus) => {
+            if (
+              disposed ||
+              token !== setupRequestToken ||
+              current?.setupOutcome !== setupOutcome ||
+              liveStatus === null
+            ) {
+              return;
+            }
+            paintSetupGuidance(setupOutcome, liveStatus);
+          });
+        }
+      } else {
+        clearSetupGuidance();
+      }
       if ((focused === retry && retry.hidden) || (focused === link && link.hidden)) {
         options.restoreFocus();
       }
@@ -5835,6 +6198,7 @@
       element,
       update,
       dispose() {
+        clearSetupGuidance();
         update(null);
         disposed = true;
         if (host !== null) {
@@ -14532,6 +14896,10 @@
     setupHelp,
     shouldPauseRefreshWatch,
     savedGitHubData,
+    fetchGithubSetupStatus,
+    forgetGithubSetupStatus,
+    peekGithubSetupStatus,
+    describeGithubSetupGuidance,
     failureDetailsQuery,
     anchoredScrollTop,
     createLoadingProgress,

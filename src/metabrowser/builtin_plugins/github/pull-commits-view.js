@@ -10,6 +10,7 @@
 // Loaded on demand inside `builtin_plugins/github/` (zero eager startup bytes; built purely
 // with DOM nodes).
 
+import { refreshFailureText } from "./copy.js";
 import {
   authorLabel,
   avatarUrl,
@@ -610,6 +611,23 @@ export function findCommitInList(commits, wantedSha) {
   return null;
 }
 
+const COMMITS_FAILURES = Object.freeze({
+  rate_limited:
+    "GitHub’s rate limit temporarily paused fetching commits. Try again after the limit resets.",
+  not_logged_in:
+    "Sign in with the GitHub CLI (gh auth login) to fetch commits for this pull request.",
+  gh_missing: "Install and sign in to the GitHub CLI (gh) to fetch commits for this pull request.",
+  gh_too_old: "Update the GitHub CLI (gh) to fetch commits for this pull request.",
+  not_found_or_private:
+    "Could not read commits for this pull request; check repository access in gh.",
+  github_unavailable: "GitHub is temporarily unavailable. Try again shortly.",
+  account_changed: "The active GitHub CLI account changed while reading commits. Retry to refresh.",
+  cache_unwritable: "Could not save commits locally.",
+  newer_cache: "Could not save commits locally.",
+  unknown_cache: "Could not save commits locally.",
+});
+const COMMITS_REFRESH_FAILED = "Could not read the commits for this pull request.";
+
 /**
  * Map a failed `last_refresh.outcome` to concise, actionable reader guidance.
  *
@@ -617,26 +635,7 @@ export function findCommitInList(commits, wantedSha) {
  * @returns {string}
  */
 function failureNoticeForOutcome(outcome) {
-  switch (outcome) {
-    case "rate_limited":
-      return "GitHub’s rate limit temporarily paused fetching commits. Try again after the limit resets.";
-    case "not_logged_in":
-      return "Sign in with the GitHub CLI (gh auth login) to fetch commits for this pull request.";
-    case "gh_missing":
-      return "Install and sign in to the GitHub CLI (gh) to fetch commits for this pull request.";
-    case "not_found_or_private":
-      return "Could not read commits for this pull request; check repository access in gh.";
-    case "github_unavailable":
-      return "GitHub is temporarily unavailable. Try again shortly.";
-    case "account_changed":
-      return "The active GitHub CLI account changed while reading commits. Retry to refresh.";
-    case "cache_unwritable":
-    case "newer_cache":
-    case "unknown_cache":
-      return "Could not save commits locally.";
-    default:
-      return "Could not read the commits for this pull request.";
-  }
+  return refreshFailureText(outcome, COMMITS_FAILURES, COMMITS_REFRESH_FAILED);
 }
 
 /**

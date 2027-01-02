@@ -354,7 +354,7 @@ async function view() {
   assert.equal(detailDesc.mode, "detail");
   assert.deepEqual(detailDesc.days, []);
 
-  // Actionable failure mapping for rate_limited / not_logged_in.
+  // Actionable failure mapping for rate_limited / gh_too_old / not_logged_in.
   const rateLimitedDesc = mod.describePullCommitsView(
     {
       ...SAMPLE_ENVELOPE,
@@ -367,6 +367,19 @@ async function view() {
   );
   assert.match(rateLimitedDesc.noticeText ?? "", /rate limit/i);
   assert.equal(rateLimitedDesc.canRetry, true);
+
+  const tooOldDesc = mod.describePullCommitsView(
+    {
+      ...SAMPLE_ENVELOPE,
+      state: "absent",
+      commits: [],
+      total: 0,
+      last_refresh: { outcome: "gh_too_old", at: "2026-12-24T12:00:00Z" },
+    },
+    "",
+  );
+  assert.match(tooOldDesc.noticeText ?? "", /Update.*GitHub CLI/i);
+  assert.equal(tooOldDesc.canRetry, true);
 
   // Commit-scoped rendered_route / image_route helper rewrites left & right cleanly.
   assert.equal(
