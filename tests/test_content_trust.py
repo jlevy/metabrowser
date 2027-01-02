@@ -565,14 +565,14 @@ def test_compressed_raw_branches_are_sandboxed_on_the_wire(
     (tmp_path / "oversized.html.gz").write_bytes(gzip.compress(b"<p>payload</p>", mtime=0))
     server._set_root_dir(tmp_path)
 
-    def _raise_limit(_path: Path) -> int:
+    def _raise_limit(_codec: Any, _path: Path) -> int:
         raise gz_io.ArtifactDecompressionLimitError("decompressed content exceeds test limit")
 
     with TestClient(app) as client:
         identity = client.get("/raw/page.html.gz", headers={"accept-encoding": "identity"})
         malformed = client.get("/raw/malformed.html.gz", headers={"accept-encoding": "identity"})
         with monkeypatch.context() as patch:
-            patch.setattr(gz_io, "_gzip_uncompressed_size", _raise_limit)
+            patch.setattr(gz_io, "_uncompressed_size", _raise_limit)
             oversized = client.get(
                 "/raw/oversized.html.gz", headers={"accept-encoding": "identity"}
             )
