@@ -3,9 +3,9 @@ type: is
 id: is-01m78ftefp9ks9100ebsm7sm29
 title: Plugin sources, process isolation, and out-of-process plugin environments
 kind: epic
-status: in_progress
+status: closed
 priority: 1
-version: 44
+version: 45
 spec_path: docs/project/specs/active/plan-2026-11-12-plugin-sources.md
 refs:
   - kind: pr
@@ -58,9 +58,14 @@ child_order_hints:
   - is-01m8j5x3es6vv0rc476xwc52nj
 hold: null
 hold_until: null
+review: null
 created_at: 2026-11-12T18:20:18.805Z
-updated_at: 2026-12-03T05:41:52.647Z
+updated_at: 2027-01-02T04:29:27.232Z
 started_at: 2026-12-03T05:41:47.149Z
+closed_at: 2027-01-02T04:29:27.232Z
+close_reason: "Superseded: archiving plan-2026-11-12-plugin-sources.md and retiring PR stack #944-#949 in favor of a new end-to-end plan for separate trusted HTTP plugin backends."
+resolution: null
+duplicate_of: null
 extensions:
   linear:
     id: 2c899caa-16c3-454c-acd8-d66b8a42baf7

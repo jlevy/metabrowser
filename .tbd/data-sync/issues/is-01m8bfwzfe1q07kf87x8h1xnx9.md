@@ -3,9 +3,9 @@ type: is
 id: is-01m8bfwzfe1q07kf87x8h1xnx9
 title: "macOS spike: the three plugins in a worker under a confinement profile"
 kind: task
-status: in_progress
+status: closed
 priority: 1
-version: 12
+version: 13
 spec_path: docs/project/specs/active/plan-2026-11-12-plugin-sources.md
 refs:
   - kind: pr
@@ -19,9 +19,14 @@ dependencies:
 parent_id: is-01m78ftefp9ks9100ebsm7sm29
 hold: null
 hold_until: null
+review: null
 created_at: 2026-11-26T08:35:06.862Z
-updated_at: 2026-11-28T22:46:47.460Z
+updated_at: 2027-01-02T04:29:27.491Z
 started_at: 2026-11-26T09:20:28.198Z
+closed_at: 2027-01-02T04:29:27.490Z
+close_reason: "Superseded: archiving plan-2026-11-12-plugin-sources.md and retiring PR stack #944-#949 in favor of a new end-to-end plan for separate trusted HTTP plugin backends."
+resolution: null
+duplicate_of: null
 ---
 Phase 0 spike, macOS (plan: Key Decision 11, How It Fits the macOS App). Decides Key Decision 11 for macOS before Phase 4. Run the three downstream plugins in the plan's worker under a sandbox-exec profile rendered from a Confinement: read the plugin environment, its base interpreter, the clone, and the served folder; write a scratch folder; no network; process-fork and exec of tools inside the grants. Learn which further grants a real Python environment needs (mach-lookup names, sysctl, /private/var/db, temporary folders, native extension loading), whether the result can still be stated in one consent sentence, and what the prefix costs per worker start. Also check the inferred claims: that a confined child cannot use the app's privacy grants outside its roots, that the app's hardened runtime does not stop sandbox-exec children, that a metab started inside another sandbox finds no backend, and that the app's group stop plus the lifeline leave no worker. Deliver a results file beside the spike and an update to the plan's enforcement matrix, whose macOS column is today the PDF child's profile and is not run for a worker.
 
