@@ -26,7 +26,7 @@
 # devtools/check_file_type_colors.py holds these rules and reports the measurements.
 
 schema_version = 5
-registry_revision = 6
+registry_revision = 7
 max_extension_components = 2
 
 [[group]]
@@ -681,11 +681,13 @@ filenames = []
 shebangs = []
 priority = 100
 
+# File Rollup Format v0.1 restricts logical extension components to ASCII alphanumeric
+# [a-z0-9]{1,12}, so .c++ and .h++ remain syntax-only in file_extensions.py.
 [[kind]]
 id = "cpp"
 family = "c-cpp"
 content_family = "code"
-extensions = ["cc", "cpp", "hpp"]
+extensions = ["cc", "cpp", "cppm", "cxx", "hh", "hpp", "hxx", "ipp", "ixx", "tpp"]
 filenames = []
 shebangs = []
 priority = 100

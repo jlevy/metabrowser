@@ -49,6 +49,18 @@ def test_syntax_language_extensions_are_always_browser_text() -> None:
     assert syntax_language_for_path("nested/example.rs") == "rust"
 
 
+def test_cpp_registry_and_syntax_extensions_resolve_to_cpp() -> None:
+    """Every C++ kind extension in the file-type registry, plus .c++/.h++, highlights as cpp."""
+    from metabrowser.file_type_registry import load_file_type_registry
+
+    cpp_kind = next(kind for kind in load_file_type_registry().kinds if kind.id == "cpp")
+    for ext in (*cpp_kind.extensions, "c++", "h++"):
+        dotted = f".{ext}"
+        assert SYNTAX_LANGUAGE_BY_EXTENSION[dotted] == "cpp"
+        assert syntax_language_for_path(f"src/module{dotted}") == "cpp"
+        assert syntax_language_for_path(f"src/module{dotted}.gz") == "cpp"
+
+
 def test_client_settings_export_the_syntax_registry_and_bound() -> None:
     """The browser receives both syntax decisions from Python's authority."""
     settings = client_settings_dict()

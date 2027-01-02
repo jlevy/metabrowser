@@ -28,6 +28,7 @@ import {
   reportParams,
   resolveDistributionColorEntry,
   resolveDistributionKey,
+  supportedGraphLanguages,
   withControl,
 } from "./code-analysis-model.js";
 import { extractCodeCycleSccs, renderCycleInspector } from "./cycle-inspector.js";
@@ -225,6 +226,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   let unbindCycleInspector = null;
   /** @type {number | null} */
   let playheadCutoffTs = null;
+  let renderedSupportedLanguagesKey = "";
 
   const diagBodyId = `ca-diagnostics-body-${++diagnosticsIdSeq}`;
 
@@ -429,10 +431,17 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     scrollCyclesIntoView("nearest", false);
   }
 
+  function activeSupportedGraphLanguages() {
+    return supportedGraphLanguages(report, graph);
+  }
+
   /** @param {string} rawLanguage */
   function toggleLanguageFilter(rawLanguage) {
     const family = canonicalLanguageFamily(mb, rawLanguage);
     const next = state.activeLanguage === family ? null : family;
+    if (next !== null && !graphDialectsForFamily(next, activeSupportedGraphLanguages())) {
+      return;
+    }
     state = withControl(state, { activeLanguage: next });
     renderScopeMeta();
     renderReport();
@@ -454,7 +463,9 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     if (disposed || suspended) {
       return;
     }
-    const dialects = family ? graphDialectsForFamily(family) : null;
+    const dialects = family
+      ? graphDialectsForFamily(family, activeSupportedGraphLanguages())
+      : null;
     if (family && !dialects) {
       return;
     }
@@ -694,41 +705,54 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       }
       table.append(el(doc, "thead", {}, headings));
       const body = el(doc, "tbody");
+      const supportedLangs = activeSupportedGraphLanguages();
+      renderedSupportedLanguagesKey = supportedLangs.join(",");
       for (const row of languages.rows) {
         const key = resolveDistributionKey(mb, row.language);
         const family = mb.fileTypes?.families.find((entry) => `family:${entry.id}` === key);
         const familyId = canonicalLanguageFamily(mb, row.language);
         const displayLabel = family?.label ?? row.language;
-        const isSelected = state.activeLanguage === familyId;
+        const canCrossFilter = graphDialectsForFamily(familyId, supportedLangs) !== null;
+        const isSelected = canCrossFilter && state.activeLanguage === familyId;
         const swatch = el(doc, "span", { class: "ca-swatch", "aria-hidden": "true" });
         applyDistributionColor(swatch, mb, row.language);
 
-        const langBtn = el(
-          doc,
-          "button",
-          {
-            type: "button",
-            class: "ca-lang-filter-btn",
-            "data-selected": String(isSelected),
-          },
-          el(doc, "span", { class: "ca-swatch-label" }, swatch, displayLabel),
-        );
-        langBtn.addEventListener("click", (evt) => {
-          evt.stopPropagation();
-          toggleLanguageFilter(row.language);
-        });
+        const labelContent = el(doc, "span", { class: "ca-swatch-label" }, swatch, displayLabel);
+        /** @type {HTMLElement} */
+        let labelLead = labelContent;
+        if (canCrossFilter) {
+          const langBtn = el(
+            doc,
+            "button",
+            {
+              type: "button",
+              class: "ca-lang-filter-btn",
+              "data-selected": String(isSelected),
+            },
+            labelContent,
+          );
+          langBtn.addEventListener("click", (evt) => {
+            evt.stopPropagation();
+            toggleLanguageFilter(row.language);
+          });
+          labelLead = langBtn;
+        }
 
-        const label = el(doc, "th", { scope: "row", class: "ca-language-label" }, langBtn);
+        const label = el(doc, "th", { scope: "row", class: "ca-language-label" }, labelLead);
         if (row.coverageText) {
           label.append(el(doc, "span", { class: "ca-row-coverage", text: row.coverageText }));
         }
+        const rowClass = canCrossFilter
+          ? `ca-row-interactive${isSelected ? " is-selected" : ""}`
+          : "ca-row-static";
         const tr = el(
           doc,
           "tr",
           {
-            class: `ca-row-interactive${isSelected ? " is-selected" : ""}`,
+            class: rowClass,
             "data-language": row.language,
             "data-family": familyId,
+            "data-graph-filterable": String(canCrossFilter),
           },
           label,
         );
@@ -737,7 +761,9 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         }
         tr.append(el(doc, "td", { class: "data-num", text: formatPercent(row.share) }));
 
-        tr.addEventListener("click", () => toggleLanguageFilter(row.language));
+        if (canCrossFilter) {
+          tr.addEventListener("click", () => toggleLanguageFilter(row.language));
+        }
         tr.addEventListener("pointerenter", () => {
           if (!mb.tooltip) {
             return;
@@ -751,11 +777,15 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
           if (row.commentRatio !== null) {
             lines.push(`Comment density: ${formatPercent(row.commentRatio)}`);
           }
-          lines.push(
-            isSelected
-              ? "Click to clear language filter"
-              : "Click to filter visualizations and hotspots by this language",
-          );
+          if (canCrossFilter) {
+            lines.push(
+              isSelected
+                ? "Click to clear language filter"
+                : "Click to filter visualizations and hotspots by this language",
+            );
+          } else {
+            lines.push("Not included in current fdu code graph");
+          }
           const html =
             `<div class="tip-name">${escHtml(displayLabel)}</div>` +
             lines.map((line) => `<div class="tip-detail">${escHtml(line)}</div>`).join("");
@@ -1353,6 +1383,9 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
       graphError = null;
       graphProgress = null;
       if (report) {
+        if (activeSupportedGraphLanguages().join(",") !== renderedSupportedLanguagesKey) {
+          renderReport();
+        }
         renderScopeMeta();
         renderCyclePanel();
         renderHotspots();

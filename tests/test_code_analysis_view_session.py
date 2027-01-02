@@ -131,4 +131,9 @@ def test_code_analysis_view_session_invariants() -> None:
         "fragment": "code",
         "viewId": "code",
     }
+    cpp_gate = out["cpp_capability_gating"]
+    assert cpp_gate["fdu_081_cpp_filterable"] is False
+    assert cpp_gate["fdu_081_cpp_requests_sent"] == 0
+    assert cpp_gate["fdu_v2_cpp_filterable"] is True
+    assert cpp_gate["fdu_v2_cpp_lang_param"] == "c,cpp"
     assert all(out["lifecycle"].values())

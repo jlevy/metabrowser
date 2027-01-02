@@ -1,12 +1,14 @@
 #!/bin/sh
 # Deterministic fdu stand-in for tests and goldens (mirroring tests/fixtures/github-status/gh).
 # Controlled via FAKE_FDU_STATUS:
-#   ok               - fdu 0.8.1; refuses --extract=graph --ignored=... (matches real 0.8.1)
-#   ok-graph-ignored - fdu 0.9.0; accepts --extract=graph --ignored=...
+#   ok               - fdu 0.8.1; refuses --capabilities and --extract=graph --ignored=...
+#   ok-graph-ignored - fdu 0.9.0; refuses --capabilities, accepts --extract=graph --ignored=...
+#   ok-v2            - fdu 0.10.0; emits --capabilities JSON, fdu.report/15, and fdu.graph/2
 #   too-old          - fdu 0.7.0 (below FDU_MINIMUM = 0.8.0)
 #   failed           - exits 1 on --version
 # Optional FAKE_FDU_RUN_ERROR overrides report/graph runs:
 #   bad-schema | exit-fail | timeout | bad-json
+# Optional FAKE_FDU_FORBID_FILES_VIEW=1 fails if --view=files is invoked.
 variant="${FAKE_FDU_STATUS:-ok}"
 run_err="${FAKE_FDU_RUN_ERROR:-}"
 
@@ -14,11 +16,23 @@ if [ "$1" = "--version" ]; then
   case "$variant" in
     ok) printf 'fdu 0.8.1\n' ;;
     ok-graph-ignored) printf 'fdu 0.9.0\n' ;;
+    ok-v2) printf 'fdu 0.10.0\n' ;;
     too-old) printf 'fdu 0.7.0\n' ;;
     failed) echo "fake fdu: broken binary" >&2; exit 1 ;;
     *) echo "fake fdu: unknown FAKE_FDU_STATUS $variant" >&2; exit 2 ;;
   esac
   exit 0
+fi
+
+if [ "$1" = "--capabilities" ]; then
+  case "$variant" in
+    ok-v2)
+      printf '{"schema":"fdu.capabilities/1","report_schemas":["fdu.report/14","fdu.report/15"],"graph_schemas":["fdu.graph/1","fdu.graph/2"],"content_units":["lines","code","words","metrics","structure"],"extract":{"graph":{"supported":true,"ignored":true,"embeds_metrics":true,"languages":["python","javascript","jsx","typescript","tsx","rust","lean","c","cpp"]}}}\n'
+      exit 0 ;;
+    *)
+      echo "error: unexpected argument '--capabilities' found" >&2
+      exit 2 ;;
+  esac
 fi
 
 has_graph=0
@@ -48,12 +62,12 @@ done
 # Capability probe: fdu --extract=graph --ignored=exclude --format=jsonl --scan-depth=0 <tmp>
 if [ "$has_graph" = "1" ] && [ "$has_ignored" = "1" ] && [ "$scan_depth" = "0" ]; then
   case "$variant" in
-    ok-graph-ignored) exit 0 ;;
+    ok-graph-ignored|ok-v2) exit 0 ;;
     *) echo "fdu: --extract=graph does not support --ignored" >&2; exit 2 ;;
   esac
 fi
 
-if [ "$has_graph" = "1" ] && [ "$has_ignored" = "1" ] && [ "$variant" != "ok-graph-ignored" ]; then
+if [ "$has_graph" = "1" ] && [ "$has_ignored" = "1" ] && [ "$variant" != "ok-graph-ignored" ] && [ "$variant" != "ok-v2" ]; then
   echo "fdu: --extract=graph does not support --ignored" >&2
   exit 2
 fi
@@ -71,10 +85,31 @@ case "$run_err" in
   timeout) sleep 5; exit 0 ;;
 esac
 
-if [ "$variant" = "ok-graph-ignored" ]; then
+if [ "$variant" = "ok-v2" ]; then
+  gen_ver="fdu 0.10.0"
+  report_schema="fdu.report/15"
+elif [ "$variant" = "ok-graph-ignored" ]; then
   gen_ver="fdu 0.9.0"
+  report_schema="fdu.report/14"
 else
   gen_ver="fdu 0.8.1"
+  report_schema="fdu.report/14"
+fi
+
+# Graph extraction (`fdu.graph/2` for ok-v2, `fdu.graph/1` otherwise)
+if [ "$has_graph" = "1" ] && [ "$variant" = "ok-v2" ]; then
+  printf '{"record":"header","schema":"fdu.graph/2","inventory":{"roots":[{"key":"r0","label":"root","path":"%s","report_position":0}],"scope":{"languages":["python","javascript","jsx","typescript","tsx","rust","lean","c","cpp"]}}}\n' "$first_root"
+  printf '{"record":"node","node":{"key":"f:r0:wh","kind":"file","root":"r0","path":"include/widget.h","language":"cpp","attrs":{"size":900,"allocated":4096,"time_ns":1798600000000000000,"age_ns":3600000000000,"metrics":{"code_lines":32,"comment_lines":5,"blank_lines":4,"physical_lines":41}}}}\n'
+  printf '{"record":"node","node":{"key":"e:wh:0","kind":"class","name":"Widget","parent":"f:r0:wh","file":"f:r0:wh","language":"cpp","line_span":[5,35],"modifiers":[]}}\n'
+  printf '{"record":"node","node":{"key":"f:r0:wc","kind":"file","root":"r0","path":"src/widget.cpp","language":"cpp","attrs":{"size":1500,"allocated":4096,"time_ns":1798600000000000000,"age_ns":3600000000000,"metrics":{"code_lines":60,"comment_lines":8,"blank_lines":7,"physical_lines":75}}}}\n'
+  printf '{"record":"node","node":{"key":"e:wc:0","kind":"function","name":"create_widget","parent":"f:r0:wc","file":"f:r0:wc","language":"cpp","line_span":[10,55],"modifiers":[]}}\n'
+  printf '{"record":"node","node":{"key":"f:r0:mc","kind":"file","root":"r0","path":"src/main.c","language":"c","attrs":{"size":420,"allocated":4096,"time_ns":1798600000000000000,"age_ns":3600000000000,"metrics":{"code_lines":18,"comment_lines":2,"blank_lines":3,"physical_lines":23}}}}\n'
+  printf '{"record":"node","node":{"key":"e:mc:0","kind":"function","name":"main","parent":"f:r0:mc","file":"f:r0:mc","language":"c","line_span":[4,20],"modifiers":[]}}\n'
+  printf '{"record":"edge","edge":{"kind":"imports","source":"f:r0:wc","target":"\\"widget.h\\"","language":"cpp","byte_span":[1,20]}}\n'
+  printf '{"record":"edge","edge":{"kind":"imports","source":"f:r0:wc","target":"<vector>","language":"cpp","byte_span":[21,40]}}\n'
+  printf '{"record":"edge","edge":{"kind":"imports","source":"f:r0:mc","target":"<stdio.h>","language":"c","byte_span":[1,20]}}\n'
+  printf '{"record":"summary","summary":{"complete":true,"nodes":6,"edges":3,"coverage":{"admitted_files":3,"inapplicable_files":0,"unread_files":0,"unsupported_files":0,"truncated_files":0,"capped_files":0,"unreliable_files":0,"inventory_complete":true,"controls_complete":true,"units":[{"unit":"structure","complete":true,"admitted_files":3,"entities":3,"relations":3}]}}}\n'
+  exit 0
 fi
 
 # Graph extraction (`fdu.graph/1` JSONL)
@@ -123,6 +158,10 @@ fi
 
 # Files view (`--view=files`)
 if [ "$view_arg" = "files" ]; then
+  if [ "${FAKE_FDU_FORBID_FILES_VIEW:-0}" = "1" ]; then
+    echo "fake fdu: --view=files forbidden in single-pass test" >&2
+    exit 99
+  fi
   dir_rows=""
   if [ "$kind_arg" != "file" ]; then
     if [ "$ignored_mode" = "exclude" ]; then
@@ -155,7 +194,7 @@ if [ "$view_arg" = "files" ]; then
   fi
   cat <<EOF
 {
-  "schema": "fdu.report/14",
+  "schema": "${report_schema}",
   "generator": "${gen_ver}",
   "root": "${first_root}",
   "age_reference_ns": 1798603600000000000,
@@ -197,7 +236,7 @@ if [ -n "$view_arg" ]; then
   fi
   cat <<EOF
 {
-  "schema": "fdu.report/14",
+  "schema": "${report_schema}",
   "generator": "${gen_ver}",
   "root": "${first_root}",
   "age_reference_ns": 1798603600000000000,

@@ -484,11 +484,30 @@ function exerciseModels(model, cycleMod) {
   );
   assert.equal(JSON.stringify(mixed), before, "projections leave route answers unchanged");
 
-  // TSX belongs to TypeScript family, JSX belongs to JavaScript family.
+  // TSX belongs to TypeScript family, JSX belongs to JavaScript family, C/C++ to c-cpp.
   assert.equal(model.canonicalLanguageFamily(metabrowser, "tsx"), "typescript");
   assert.equal(model.canonicalLanguageFamily(metabrowser, "jsx"), "javascript");
+  assert.equal(model.canonicalLanguageFamily(metabrowser, "c"), "c-cpp");
+  assert.equal(model.canonicalLanguageFamily(metabrowser, "cpp"), "c-cpp");
   assert.equal(model.graphDialectsForFamily("typescript"), "typescript,tsx");
   assert.equal(model.graphDialectsForFamily("javascript"), "javascript,jsx");
+  assert.equal(model.graphDialectsForFamily("c-cpp"), "c,cpp");
+  const fdu081Langs = ["python", "javascript", "jsx", "typescript", "tsx", "rust", "lean"];
+  const fduV2Langs = [...fdu081Langs, "c", "cpp"];
+  assert.equal(model.graphDialectsForFamily("c-cpp", fdu081Langs), null);
+  assert.equal(model.graphDialectsForFamily("c-cpp", fduV2Langs), "c,cpp");
+  assert.equal(model.graphDialectsForFamily("c-cpp", ["python", "c"]), "c");
+  assert.deepEqual(
+    model.supportedGraphLanguages({ fdu: { capabilities: { graph_languages: fduV2Langs } } }, null),
+    fduV2Langs,
+  );
+  assert.deepEqual(
+    model.supportedGraphLanguages(
+      { fdu: { capabilities: { graph_languages: fdu081Langs } } },
+      { supported_languages: fduV2Langs },
+    ),
+    fduV2Langs,
+  );
 
   const withSelected = (counts) => ({
     status: { complete: true },
@@ -871,6 +890,95 @@ async function exerciseNavigationAndTallies(view, riverMod, contoursMod) {
   };
 }
 
+async function exerciseCppCapabilityGating(view) {
+  const fdu081Langs = ["python", "javascript", "jsx", "typescript", "tsx", "rust", "lean"];
+  const fduV2Langs = [...fdu081Langs, "c", "cpp"];
+  const makeCppReport = (supportedLangs) => {
+    const rep = clone(recording.report_exclude);
+    rep.fdu = {
+      version: supportedLangs.includes("cpp") ? "0.10.0" : "0.8.1",
+      capabilities_probed: supportedLangs.includes("cpp"),
+      supported_graph_languages: supportedLangs,
+      capabilities: {
+        graph_supported: true,
+        graph_ignored_flag_supported: supportedLangs.includes("cpp"),
+        graph_languages: supportedLangs,
+      },
+    };
+    rep.views.code.code.languages = [
+      ...rep.views.code.code.languages,
+      {
+        language: "cpp",
+        share: { numerator: 40, denominator: 174 },
+        selected: {
+          source_files: 2,
+          analyzed_files: 2,
+          code_lines: 40,
+          comment_lines: 4,
+          blank_lines: 5,
+        },
+      },
+    ];
+    return rep;
+  };
+  const makeTruncatedGraph = (supportedLangs) => {
+    const g = clone(recording.graph_exclude);
+    g.supported_languages = supportedLangs;
+    g.totals.files_truncated = true;
+    return g;
+  };
+
+  // 1. On fdu 0.8.1 (without c/cpp in supported_languages), C++ row is NOT cross-filterable
+  //    and clicking it sends zero `lang=c,cpp` requests.
+  const h081 = makeHarness(view, {
+    reportReply: () => makeCppReport(fdu081Langs),
+    graphReply: () => makeTruncatedGraph(fdu081Langs),
+  });
+  await h081.handle.ready;
+  await flush();
+  const cppRow081 = [...walk(one(h081.container, "ca-language-table"))].find(
+    (node) => node.dataset?.language === "cpp",
+  );
+  assert.ok(cppRow081, "C++ row rendered on fdu 0.8.1");
+  assert.equal(cppRow081.dataset.graphFilterable, "false");
+  assert.equal(all(cppRow081, "ca-lang-filter-btn").length, 0);
+  const graphReqsBefore081 = h081.requests.filter((r) => r.route === "graph").length;
+  dispatch(cppRow081, "click");
+  await flush();
+  const cppFiltered081 = all(h081.container, "ca-active-filter").length > 0;
+  const graphReqsAfter081 = h081.requests.filter((r) => r.route === "graph").length;
+  assert.equal(cppFiltered081, false, "fdu 0.8.1 does not activate c-cpp filter");
+  assert.equal(graphReqsAfter081, graphReqsBefore081, "fdu 0.8.1 sends zero lang=c,cpp requests");
+  h081.handle.dispose();
+
+  // 2. On fdu v2 (advertising c/cpp), C++ row IS cross-filterable and requests `lang=c,cpp`.
+  const hV2 = makeHarness(view, {
+    reportReply: () => makeCppReport(fduV2Langs),
+    graphReply: () => makeTruncatedGraph(fduV2Langs),
+  });
+  await hV2.handle.ready;
+  await flush();
+  const cppRowV2 = [...walk(one(hV2.container, "ca-language-table"))].find(
+    (node) => node.dataset?.language === "cpp",
+  );
+  assert.ok(cppRowV2, "C++ row rendered on fdu v2");
+  assert.equal(cppRowV2.dataset.graphFilterable, "true");
+  assert.equal(all(cppRowV2, "ca-lang-filter-btn").length, 1);
+  dispatch(cppRowV2, "click");
+  await flush();
+  assert.equal(all(hV2.container, "ca-active-filter").length, 1);
+  const scopedGraphReq = hV2.requests.filter((r) => r.route === "graph").at(-1);
+  assert.equal(scopedGraphReq?.params.lang, "c,cpp");
+  hV2.handle.dispose();
+
+  return {
+    fdu_081_cpp_filterable: false,
+    fdu_081_cpp_requests_sent: graphReqsAfter081 - graphReqsBefore081,
+    fdu_v2_cpp_filterable: true,
+    fdu_v2_cpp_lang_param: scopedGraphReq?.params.lang ?? null,
+  };
+}
+
 async function main() {
   const model = await import(pathToFileURL(path.join(pluginDir, "code-analysis-model.js")).href);
   const view = await import(pathToFileURL(path.join(pluginDir, "code-analysis-view.js")).href);
@@ -885,6 +993,7 @@ async function main() {
   const canvasRuntime = exerciseCanvasRuntime(vizCanvas, canvasMotion);
   const { mixedReport, cycle_inspector, ...edgeCases } = exerciseModels(model, cycleMod);
   const navigationAndTallies = await exerciseNavigationAndTallies(view, riverMod, contoursMod);
+  const cppCapabilityGating = await exerciseCppCapabilityGating(view);
 
   const partialHarness = makeHarness(view, { reportReply: () => mixedReport });
   await flush();
@@ -1120,6 +1229,7 @@ async function main() {
         canvas_runtime: canvasRuntime,
         cycle_inspector,
         navigation_and_tallies: navigationAndTallies,
+        cpp_capability_gating: cppCapabilityGating,
         error,
         lifecycle: {
           report_first_non_blocking: true,

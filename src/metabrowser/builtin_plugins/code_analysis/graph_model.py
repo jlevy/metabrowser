@@ -1,11 +1,11 @@
-"""Streaming ``fdu.graph/1`` JSONL ingestion, edge resolution, and graph analytics.
+"""Streaming ``fdu.graph/1`` and ``fdu.graph/2`` JSONL ingestion, edge resolution, and analytics.
 
 Ingests ``fdu --extract=graph --format=jsonl`` records line by line without retaining raw
 JSONL in memory, resolves written ``imports``, ``inherits``, and ``implements`` targets
-across Python, JavaScript/JSX, TypeScript/TSX, Rust, and Lean 4 into file-level internal
-dependency edges, runs iterative Tarjan strongly connected component analysis, computes
-bounded upstream blast radius and downstream reachability, and builds bounded per-file
-symbol arrays and fixed-bucket symbol-DNA barcodes for the Code Analysis visualizations.
+across Python, JavaScript/JSX, TypeScript/TSX, Rust, Lean 4, and C/C++ into file-level
+internal dependency edges, runs iterative Tarjan strongly connected component analysis,
+computes bounded upstream blast radius and downstream reachability, and builds bounded
+per-file symbol arrays and fixed-bucket symbol-DNA barcodes for Code Analysis views.
 """
 
 from __future__ import annotations
@@ -26,6 +26,8 @@ type GraphLanguage = Literal[
     "tsx",
     "rust",
     "lean",
+    "c",
+    "cpp",
 ]
 type GraphRegion = Literal["entry", "nucleus", "cycle", "bedrock", "halo"]
 type BowtieShell = Literal["nucleus", "west", "east", "tendril", "satellite"]
@@ -48,6 +50,8 @@ type AnnotationPosture = Literal[
 ]
 type AnnotationScope = Literal["file", "cluster", "seam"]
 
+SUPPORTED_GRAPH_SCHEMAS: Final[tuple[str, ...]] = ("fdu.graph/1", "fdu.graph/2")
+
 GRAPH_LANGUAGES: Final[tuple[GraphLanguage, ...]] = (
     "python",
     "javascript",
@@ -56,6 +60,8 @@ GRAPH_LANGUAGES: Final[tuple[GraphLanguage, ...]] = (
     "tsx",
     "rust",
     "lean",
+    "c",
+    "cpp",
 )
 
 GRAPH_LANGUAGE_ALIASES: Final[dict[str, GraphLanguage]] = {
@@ -71,6 +77,11 @@ GRAPH_LANGUAGE_ALIASES: Final[dict[str, GraphLanguage]] = {
     "rs": "rust",
     "lean": "lean",
     "lean4": "lean",
+    "c": "c",
+    "cpp": "cpp",
+    "c++": "cpp",
+    "cxx": "cpp",
+    "cc": "cpp",
 }
 
 GRAPH_EXTENSIONS: Final[dict[str, GraphLanguage]] = {
@@ -86,6 +97,20 @@ GRAPH_EXTENSIONS: Final[dict[str, GraphLanguage]] = {
     ".tsx": "tsx",
     ".rs": "rust",
     ".lean": "lean",
+    ".c": "c",
+    ".h": "c",
+    ".cc": "cpp",
+    ".cpp": "cpp",
+    ".cxx": "cpp",
+    ".c++": "cpp",
+    ".hh": "cpp",
+    ".hpp": "cpp",
+    ".hxx": "cpp",
+    ".h++": "cpp",
+    ".ipp": "cpp",
+    ".tpp": "cpp",
+    ".ixx": "cpp",
+    ".cppm": "cpp",
 }
 
 # Measured 2026-12-30 on src/metabrowser (741 files, 33.8k entities, 13.7k relations,
@@ -115,6 +140,8 @@ _LANGUAGE_TO_FAMILY: Final[dict[str, str]] = {
     "tsx": "typescript",
     "rust": "rust",
     "lean": "lean",
+    "c": "c-cpp",
+    "cpp": "c-cpp",
 }
 
 _POSTURE_RANK: Final[dict[str, int]] = {
@@ -171,6 +198,8 @@ _BARCODE_KIND_CODE: Final[dict[str, int]] = {
     "struct": 1,
     "trait": 1,
     "enum": 1,
+    "union": 1,
+    "namespace": 1,
     "module": 1,
     "function": 2,
     "macro": 2,
@@ -188,8 +217,41 @@ _BARCODE_KIND_CODE: Final[dict[str, int]] = {
 }
 _BARCODE_PRIORITY: Final[dict[int, int]] = {0: 0, 4: 1, 5: 2, 3: 3, 2: 4, 1: 5}
 _TYPE_ENTITY_KINDS: Final[frozenset[str]] = frozenset(
-    {"class", "interface", "struct", "trait", "enum"}
+    {"class", "interface", "struct", "trait", "enum", "union"}
 )
+_TEST_FILE_SUFFIXES: Final[tuple[str, ...]] = (
+    "_test.py",
+    "_test.rs",
+    "_test.c",
+    "_test.cc",
+    "_test.cpp",
+    "_test.cxx",
+    "_test.h",
+    "_test.hpp",
+    "_test.hxx",
+    "_test.hh",
+    "_unittest.c",
+    "_unittest.cc",
+    "_unittest.cpp",
+    "_unittest.cxx",
+)
+_C_CPP_INCLUDE_ROOTS: Final[tuple[str, ...]] = ("include", "src", "inc", "lib")
+_C_CPP_HEADER_EXTENSIONS: Final[tuple[str, ...]] = (
+    ".h",
+    ".hh",
+    ".hpp",
+    ".hxx",
+    ".h++",
+    ".ipp",
+    ".tpp",
+    ".inl",
+    ".c",
+    ".cc",
+    ".cpp",
+    ".cxx",
+    ".c++",
+)
+_CPP_MODULE_EXTENSIONS: Final[tuple[str, ...]] = (".ixx", ".cppm")
 
 _JS_EXTENSIONS: Final[tuple[str, ...]] = (
     ".ts",
@@ -242,11 +304,14 @@ class _RawSymbol:
 class _RawFile:
     path: str
     language: str | None = None
+    language_from_fdu: bool = False
     bytes: int = 0
     allocated: int = 0
+    embedded_metrics: FileMetricsHint | None = None
     symbol_count: int = 0
     max_line: int = 0
     symbols: list[_RawSymbol] = field(default_factory=list)
+    type_symbol_names: set[str] = field(default_factory=set)
     barcode_spans: list[tuple[int, int, int]] = field(default_factory=list)
 
 
@@ -289,8 +354,7 @@ def classify_file_role(rel_path: str) -> FileRole:
         or base.startswith("test_")
         or ".test." in base
         or ".spec." in base
-        or base.endswith("_test.py")
-        or base.endswith("_test.rs")
+        or base.endswith(_TEST_FILE_SUFFIXES)
     ):
         return "test"
     if (
@@ -408,11 +472,111 @@ def _compute_barcode(
     return result
 
 
+def _normalize_fdu_language(raw: object) -> GraphLanguage | None:
+    if not isinstance(raw, str):
+        return None
+    return GRAPH_LANGUAGE_ALIASES.get(raw.strip().lower())
+
+
+def _int_metric(sources: Sequence[Mapping[str, Any]], *keys: str) -> int | None:
+    for src in sources:
+        for key in keys:
+            val = src.get(key)
+            if isinstance(val, int) and not isinstance(val, bool):
+                return val
+    return None
+
+
+def _float_or_ns_seconds(
+    sources: Sequence[Mapping[str, Any]],
+    *,
+    sec_keys: Sequence[str],
+    ns_keys: Sequence[str],
+) -> float | None:
+    for src in sources:
+        for key in sec_keys:
+            val = src.get(key)
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                return float(val)
+        for key in ns_keys:
+            val = src.get(key)
+            if isinstance(val, int) and not isinstance(val, bool):
+                return round(val / 1_000_000_000, 6)
+    return None
+
+
+def _extract_embedded_metrics(
+    attrs: Mapping[str, Any],
+    *,
+    size_bytes: int,
+    allocated: int,
+) -> FileMetricsHint | None:
+    """Extract embedded ``fdu.graph/2`` per-file code metrics when present on a file node."""
+    sources: list[Mapping[str, Any]] = [attrs]
+    metrics_obj = attrs.get("metrics")
+    if isinstance(metrics_obj, Mapping):
+        sources.append(metrics_obj)
+        all_obj = metrics_obj.get("all")
+        if isinstance(all_obj, Mapping):
+            sources.append(all_obj)
+    code_obj = attrs.get("code")
+    if isinstance(code_obj, Mapping):
+        sources.append(code_obj)
+    lines_obj = attrs.get("lines")
+    if isinstance(lines_obj, Mapping):
+        sources.append(lines_obj)
+
+    code_lines = _int_metric(sources, "code_lines", "sloc")
+    comment_lines = _int_metric(sources, "comment_lines")
+    blank_lines = _int_metric(sources, "blank_lines", "code_blank_lines")
+    physical_lines = _int_metric(sources, "physical_lines", "lines")
+    if (
+        code_lines is None
+        and comment_lines is None
+        and blank_lines is None
+        and physical_lines is None
+    ):
+        return None
+
+    file_type: str | None = None
+    raw_ft = attrs.get("file_type")
+    if isinstance(raw_ft, str):
+        file_type = raw_ft
+    else:
+        cls = attrs.get("classification")
+        if isinstance(cls, Mapping) and isinstance(cls.get("file_type"), str):
+            file_type = cls["file_type"]
+
+    time_s = _float_or_ns_seconds(
+        sources,
+        sec_keys=("time_s", "mtime_s"),
+        ns_keys=("time_ns", "mtime_ns", "changed_ns"),
+    )
+    age_s = _float_or_ns_seconds(
+        sources,
+        sec_keys=("age_s",),
+        ns_keys=("age_ns",),
+    )
+    return FileMetricsHint(
+        code_lines=code_lines,
+        comment_lines=comment_lines,
+        blank_lines=blank_lines,
+        physical_lines=physical_lines,
+        bytes=size_bytes,
+        allocated=allocated,
+        file_type=file_type,
+        time_s=time_s,
+        age_s=age_s,
+    )
+
+
 class GraphAccumulator:
-    """Streaming accumulator for one or more ``fdu.graph/1`` JSONL runs."""
+    """Streaming accumulator for one or more ``fdu.graph/1`` or ``fdu.graph/2`` JSONL runs."""
 
     def __init__(self, *, max_symbols_per_file: int = DEFAULT_MAX_SYMBOLS_PER_FILE) -> None:
         self._max_symbols_per_file = max_symbols_per_file
+        self._fdu_schema: str = "fdu.graph/1"
+        self._has_embedded_metrics: bool = False
         self._files: dict[str, _RawFile] = {}
         self._raw_edges: list[tuple[str, str, str, str]] = []
         self._complete = True
@@ -432,6 +596,22 @@ class GraphAccumulator:
         }
         self._languages_advertised: set[str] = set()
         self._fallback_notes: list[str] = []
+
+    @property
+    def fdu_schema(self) -> str:
+        return self._fdu_schema
+
+    @property
+    def has_embedded_metrics(self) -> bool:
+        return self._has_embedded_metrics
+
+    @property
+    def file_count(self) -> int:
+        return len(self._files)
+
+    def _record_schema(self, schema: str) -> None:
+        if schema == "fdu.graph/2" or self._fdu_schema == "fdu.graph/1":
+            self._fdu_schema = schema
 
     def mark_incomplete(self, note: str) -> None:
         self._complete = False
@@ -457,16 +637,39 @@ class GraphAccumulator:
         *,
         size_bytes: int,
         allocated: int,
+        language: GraphLanguage | None = None,
+        embedded_metrics: FileMetricsHint | None = None,
     ) -> _RawFile:
+        if embedded_metrics is not None:
+            self._has_embedded_metrics = True
         existing = self._files.get(rel_path)
         if existing is not None:
+            if language is not None and not (
+                existing.language_from_fdu and existing.language == "cpp" and language == "c"
+            ):
+                existing.language = language
+                existing.language_from_fdu = True
+            if embedded_metrics is not None and existing.embedded_metrics is None:
+                existing.embedded_metrics = embedded_metrics
             return existing
-        rec = _RawFile(
-            path=rel_path,
-            language=language_for_path(rel_path),
-            bytes=size_bytes,
-            allocated=allocated,
-        )
+        if language is not None:
+            rec = _RawFile(
+                path=rel_path,
+                language=language,
+                language_from_fdu=True,
+                bytes=size_bytes,
+                allocated=allocated,
+                embedded_metrics=embedded_metrics,
+            )
+        else:
+            rec = _RawFile(
+                path=rel_path,
+                language=language_for_path(rel_path),
+                language_from_fdu=False,
+                bytes=size_bytes,
+                allocated=allocated,
+                embedded_metrics=embedded_metrics,
+            )
         self._files[rel_path] = rec
         return rec
 
@@ -484,13 +687,23 @@ class GraphAccumulator:
         rec = self._files.get(rel_path)
         if rec is None:
             return
-        if language and rec.language is None:
+        mapped_lang = _normalize_fdu_language(language)
+        if mapped_lang is not None:
+            if rec.language is None or not rec.language_from_fdu:
+                rec.language = mapped_lang
+                rec.language_from_fdu = True
+            elif rel_path.lower().endswith(".h") and rec.language == "c" and mapped_lang == "cpp":
+                rec.language = "cpp"
+                rec.language_from_fdu = True
+        elif language and rec.language is None:
             rec.language = language
         rec.symbol_count += 1
         if end_line > rec.max_line:
             rec.max_line = end_line
         code = _barcode_code(kind)
         rec.barcode_spans.append((start_line, end_line, code))
+        if kind in _TYPE_ENTITY_KINDS:
+            rec.type_symbol_names.add(name)
         if len(rec.symbols) < self._max_symbols_per_file:
             rec.symbols.append(
                 _RawSymbol(
@@ -503,7 +716,21 @@ class GraphAccumulator:
             )
 
     def _add_edge(self, source_path: str, kind: str, language: str, target: str) -> None:
-        self._raw_edges.append((source_path, kind, language, target))
+        mapped_lang = _normalize_fdu_language(language)
+        canonical = mapped_lang if mapped_lang is not None else language.strip().lower()
+        rec = self._files.get(source_path)
+        if rec is not None and mapped_lang is not None:
+            if rec.language is None:
+                rec.language = mapped_lang
+                rec.language_from_fdu = True
+            elif (
+                source_path.lower().endswith(".h")
+                and not rec.language_from_fdu
+                and mapped_lang == "cpp"
+            ):
+                rec.language = "cpp"
+                rec.language_from_fdu = True
+        self._raw_edges.append((source_path, kind, canonical, target))
 
     def _merge_summary(self, summary: Mapping[str, Any]) -> None:
         self._summaries_seen += 1
@@ -553,6 +780,7 @@ class GraphAccumulator:
         max_files: int = DEFAULT_MAX_GRAPH_FILES,
         max_symbols_per_file: int = DEFAULT_MAX_SYMBOLS_PER_FILE,
         strategy: Literal["native", "subtree_fallback", "empty"] = "native",
+        supported_languages: Sequence[str] | None = None,
     ) -> dict[str, object]:
         """Resolve internal edges, compute Tarjan SCCs + blast radius, and build JSON."""
         metrics = metrics_by_path or {}
@@ -613,8 +841,11 @@ class GraphAccumulator:
 
         # A symbol's end line is a position, never a measured source line count.
         # Files without a measurement contribute no lines to the ranking or roll-up.
+        def hint_for(path: str) -> FileMetricsHint | None:
+            return metrics.get(path) or source_files[path].embedded_metrics
+
         def measured_sloc(path: str) -> int:
-            hint = metrics.get(path)
+            hint = hint_for(path)
             return hint.code_lines if hint and hint.code_lines is not None else 0
 
         # Full-population condensation DAG layers, exact transitive watersheds, and bow-tie shells.
@@ -658,7 +889,7 @@ class GraphAccumulator:
             region_counts[region] += 1
             total_symbols += rec.symbol_count
 
-            hint = metrics.get(path)
+            hint = hint_for(path)
             code_lines = hint.code_lines if hint and hint.code_lines is not None else None
             comment_lines = hint.comment_lines if hint and hint.comment_lines is not None else None
             blank_lines = hint.blank_lines if hint and hint.blank_lines is not None else None
@@ -767,7 +998,7 @@ class GraphAccumulator:
         files_out: list[dict[str, object]] = []
         for path in kept_paths:
             rec = source_files[path]
-            hint = metrics.get(path)
+            hint = hint_for(path)
             summary = summary_by_path[path]
             code_lines = summary["code_lines"]
             comment_lines = summary["comment_lines"]
@@ -894,9 +1125,13 @@ class GraphAccumulator:
 
         languages_present = sorted({f.language for f in source_files.values() if f.language})
 
+        advertised_supported = (
+            list(supported_languages) if supported_languages is not None else list(GRAPH_LANGUAGES)
+        )
+
         return {
             "schema": "metabrowser.code_analysis.graph/1",
-            "fdu_schema": "fdu.graph/1",
+            "fdu_schema": self._fdu_schema,
             "path": served_base_path,
             "request": {
                 "ignored": ignored_mode,
@@ -925,7 +1160,7 @@ class GraphAccumulator:
                 },
             },
             "languages": languages_present,
-            "supported_languages": list(GRAPH_LANGUAGES),
+            "supported_languages": advertised_supported,
             "files": files_out,
             "edges": edges_out,
             "cycles": cycles_out,
@@ -968,9 +1203,10 @@ class _StreamRunConsumer:
         record = obj.get("record")
         if record == "header":
             schema = obj.get("schema")
-            if schema != "fdu.graph/1":
+            if not isinstance(schema, str) or schema not in SUPPORTED_GRAPH_SCHEMAS:
                 raise UnsupportedGraphSchemaError(f"unsupported fdu graph schema: {schema!r}")
             self._saw_header = True
+            self._acc._record_schema(schema)
             inv = obj.get("inventory")
             if isinstance(inv, Mapping):
                 scope = inv.get("scope")
@@ -999,23 +1235,36 @@ class _StreamRunConsumer:
                     return
                 prefix = self._root_prefixes.get(root_key, "")
                 rel_path = _normalize_rel_path(prefix, path_val)
+                if ".git" in rel_path.split("/"):
+                    return
                 if self._allowed_files is not None and rel_path not in self._allowed_files:
                     return
                 attrs = node.get("attrs")
                 size_bytes = 0
                 allocated = 0
+                embedded_metrics: FileMetricsHint | None = None
+                raw_lang = node.get("language")
                 if isinstance(attrs, Mapping):
                     raw_size = attrs.get("size")
                     raw_alloc = attrs.get("allocated")
-                    if isinstance(raw_size, int):
+                    if isinstance(raw_size, int) and not isinstance(raw_size, bool):
                         size_bytes = raw_size
-                    if isinstance(raw_alloc, int):
+                    if isinstance(raw_alloc, int) and not isinstance(raw_alloc, bool):
                         allocated = raw_alloc
+                    if raw_lang is None:
+                        raw_lang = attrs.get("language")
+                    embedded_metrics = _extract_embedded_metrics(
+                        attrs,
+                        size_bytes=size_bytes,
+                        allocated=allocated,
+                    )
                 self._file_key_to_path[key] = rel_path
                 self._acc._register_file(
                     rel_path,
                     size_bytes=size_bytes,
                     allocated=allocated,
+                    language=_normalize_fdu_language(raw_lang),
+                    embedded_metrics=embedded_metrics,
                 )
                 return
 
@@ -1089,7 +1338,7 @@ class _StreamRunConsumer:
 
 
 class _EdgeResolver:
-    """Resolve written targets in Python, JS/TS, Rust, and Lean 4 against indexed files."""
+    """Resolve written targets in Python, JS/TS, Rust, Lean 4, and C/C++ against indexed files."""
 
     def __init__(self, files: Mapping[str, _RawFile]) -> None:
         self._files = set(files)
@@ -1097,6 +1346,8 @@ class _EdgeResolver:
         self._lean_modules: dict[str, str] = {}
         self._rust_crate_roots: list[str] = []
         self._unique_type_symbols: dict[str, str | None] = {}
+        self._c_cpp_unique_suffixes: dict[str, str | None] = {}
+        self._cpp_unique_module_stems: dict[str, str | None] = {}
 
         for path, rec in sorted(files.items()):
             lang = rec.language
@@ -1109,15 +1360,37 @@ class _EdgeResolver:
                 if base in {"lib.rs", "main.rs"}:
                     parent = posixpath.dirname(path)
                     self._rust_crate_roots.append("" if parent == "." else parent)
+            elif lang in {"c", "cpp"}:
+                self._index_c_cpp_path(path)
 
-            for sym in rec.symbols:
-                if sym.kind in _TYPE_ENTITY_KINDS:
-                    if sym.name not in self._unique_type_symbols:
-                        self._unique_type_symbols[sym.name] = path
-                    elif self._unique_type_symbols[sym.name] != path:
-                        self._unique_type_symbols[sym.name] = None
+            for type_name in rec.type_symbol_names:
+                if type_name not in self._unique_type_symbols:
+                    self._unique_type_symbols[type_name] = path
+                elif self._unique_type_symbols[type_name] != path:
+                    self._unique_type_symbols[type_name] = None
 
         self._rust_crate_roots.sort(key=lambda p: -len(p))
+
+    def _index_c_cpp_path(self, path: str) -> None:
+        parts = path.split("/")
+        if len(parts) >= 2:
+            for start in range(len(parts) - 1):
+                suffix = "/".join(parts[start:])
+                if suffix not in self._c_cpp_unique_suffixes:
+                    self._c_cpp_unique_suffixes[suffix] = path
+                elif self._c_cpp_unique_suffixes[suffix] != path:
+                    self._c_cpp_unique_suffixes[suffix] = None
+        low = path.lower()
+        for ext in _CPP_MODULE_EXTENSIONS:
+            if low.endswith(ext):
+                base = posixpath.basename(path)
+                stem = base[: -len(ext)]
+                if stem:
+                    if stem not in self._cpp_unique_module_stems:
+                        self._cpp_unique_module_stems[stem] = path
+                    elif self._cpp_unique_module_stems[stem] != path:
+                        self._cpp_unique_module_stems[stem] = None
+                break
 
     def _index_python_path(self, path: str) -> None:
         candidates = [path]
@@ -1161,6 +1434,8 @@ class _EdgeResolver:
             return self._resolve_rust(source_path, target)
         if language == "lean":
             return self._resolve_lean(target)
+        if language in {"c", "cpp"}:
+            return self._resolve_c_cpp(source_path, target)
         return None
 
     def _resolve_type_target(self, source_path: str, target: str) -> str | None:
@@ -1317,6 +1592,141 @@ class _EdgeResolver:
                 return hit
         return None
 
+    @staticmethod
+    def _ancestor_dirs(src_dir: str) -> list[str]:
+        ancestors: list[str] = []
+        cur = "" if src_dir == "." else src_dir
+        while True:
+            ancestors.append(cur)
+            if not cur:
+                break
+            nxt = posixpath.dirname(cur)
+            cur = "" if nxt == "." else nxt
+        return ancestors
+
+    def _resolve_c_cpp(self, source_path: str, target: str) -> str | None:
+        raw = target.strip()
+        if not raw:
+            return None
+        if len(raw) >= 2 and raw[0] == "<" and raw[-1] == ">":
+            inner = raw[1:-1].strip().replace("\\", "/")
+            return self._resolve_c_cpp_angled(source_path, inner)
+        if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+            inner = raw[1:-1].strip().replace("\\", "/")
+            return self._resolve_c_cpp_quoted(source_path, inner)
+        norm = raw.replace("\\", "/")
+        if "/" in norm or norm.lower().endswith(_C_CPP_HEADER_EXTENSIONS):
+            return self._resolve_c_cpp_quoted(source_path, norm)
+        return self._resolve_cpp_import(source_path, norm)
+
+    def _resolve_c_cpp_quoted(self, source_path: str, inner: str) -> str | None:
+        if not inner:
+            return None
+        src_dir = posixpath.dirname(source_path)
+        if src_dir == ".":
+            src_dir = ""
+        # 1. Relative to source_path's directory (rejecting repo escapes).
+        joined = posixpath.normpath(posixpath.join(src_dir, inner) if src_dir else inner)
+        if not joined.startswith("..") and joined != "." and joined in self._files:
+            return joined
+
+        # 2. Repo root and common/ancestor C/C++ include roots.
+        clean = posixpath.normpath(inner.lstrip("/"))
+        if clean.startswith("..") or clean == ".":
+            return None
+        if clean in self._files:
+            return clean
+        for ancestor in self._ancestor_dirs(src_dir):
+            cand = f"{ancestor}/include/{clean}" if ancestor else f"include/{clean}"
+            if cand in self._files:
+                return cand
+        for root in _C_CPP_INCLUDE_ROOTS:
+            cand = f"{root}/{clean}"
+            if cand in self._files:
+                return cand
+        if "/" in clean and not inner.startswith((".", "/")):
+            return self._c_cpp_unique_suffixes.get(clean)
+        return None
+
+    def _resolve_c_cpp_angled(self, source_path: str, inner: str) -> str | None:
+        clean = posixpath.normpath(inner.lstrip("/"))
+        if not clean or clean.startswith("..") or clean == ".":
+            return None
+        src_dir = posixpath.dirname(source_path)
+        if src_dir == ".":
+            src_dir = ""
+        # 1. Nearest ancestor include/ directory up to repo root.
+        for ancestor in self._ancestor_dirs(src_dir):
+            cand = f"{ancestor}/include/{clean}" if ancestor else f"include/{clean}"
+            if cand in self._files:
+                return cand
+        # 2. Common repo-local include roots and repo root.
+        for root in _C_CPP_INCLUDE_ROOTS:
+            cand = f"{root}/{clean}"
+            if cand in self._files:
+                return cand
+        if clean in self._files:
+            return clean
+        # 3. Unique repo file suffix when angled include carries a directory prefix.
+        if "/" in clean:
+            return self._c_cpp_unique_suffixes.get(clean)
+        return None
+
+    def _resolve_cpp_import(self, source_path: str, module_name: str) -> str | None:
+        mod = module_name.rstrip(";").strip()
+        if not mod:
+            return None
+        src_dir = posixpath.dirname(source_path)
+        if src_dir == ".":
+            src_dir = ""
+        if mod.startswith(":"):
+            part = mod[1:].strip()
+            if not part:
+                return None
+            src_base = posixpath.basename(source_path)
+            src_stem = src_base.rsplit(".", 1)[0]
+            prefixes = [src_stem]
+            base_prefix = src_stem.split("-", 1)[0]
+            if base_prefix and base_prefix != src_stem:
+                prefixes.append(base_prefix)
+            for prefix in prefixes:
+                for ext in _CPP_MODULE_EXTENSIONS:
+                    cand = f"{src_dir}/{prefix}-{part}{ext}" if src_dir else f"{prefix}-{part}{ext}"
+                    if cand in self._files:
+                        return cand
+            for ext in _CPP_MODULE_EXTENSIONS:
+                cand = f"{src_dir}/{part}{ext}" if src_dir else f"{part}{ext}"
+                if cand in self._files:
+                    return cand
+            return None
+
+        mod_base, sep, part = mod.partition(":")
+        roots: list[str] = ["", "src/", "include/", "lib/"]
+        if src_dir:
+            roots.append(f"{src_dir}/")
+
+        if sep and part:
+            slash_part = f"{mod_base.replace('.', '/')}-{part}"
+            under_part = f"{mod_base.replace('.', '_')}-{part}"
+            for root in roots:
+                for stem in (slash_part, under_part):
+                    for ext in _CPP_MODULE_EXTENSIONS:
+                        cand = f"{root}{stem}{ext}"
+                        if cand in self._files:
+                            return cand
+
+        slash_path = mod_base.replace(".", "/")
+        under_path = mod_base.replace(".", "_")
+        for root in roots:
+            for stem in (slash_path, under_path):
+                for ext in _CPP_MODULE_EXTENSIONS:
+                    cand = f"{root}{stem}{ext}"
+                    if cand in self._files:
+                        return cand
+
+        leaf = mod_base.rsplit(".", 1)[-1]
+        return self._cpp_unique_module_stems.get(leaf)
+
 
 def _external_package_name(language: str, target: str) -> str | None:
     clean = target.strip()
@@ -1342,6 +1752,19 @@ def _external_package_name(language: str, target: str) -> str | None:
         return root
     if language == "lean":
         return clean.split(".", 1)[0]
+    if language in {"c", "cpp"}:
+        stripped = clean
+        if (len(stripped) >= 2 and stripped[0] == "<" and stripped[-1] == ">") or (
+            len(stripped) >= 2 and stripped[0] == '"' and stripped[-1] == '"'
+        ):
+            stripped = stripped[1:-1].strip()
+        stripped = stripped.replace("\\", "/")
+        if not stripped or stripped.startswith(("./", "../", "/", ":")):
+            return None
+        if "/" in stripped:
+            head = stripped.split("/", 1)[0].strip()
+            return head or None
+        return stripped.rstrip(";") or None
     return None
 
 
@@ -1992,6 +2415,7 @@ __all__ = [
     "MAX_GRAPH_FILES",
     "MAX_SYMBOLS_PER_FILE",
     "MONOLITH_MIN_PHYSICAL_LINES",
+    "SUPPORTED_GRAPH_SCHEMAS",
     "TANGLE_HOTSPOT_MIN_LINES",
     "AnnotationPosture",
     "AnnotationScope",

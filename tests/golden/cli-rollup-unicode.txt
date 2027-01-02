@@ -38,8 +38,8 @@ exit: 0
     "schema": "file-type-breakdown-v1",
     "registry": {
       "schema_version": 5,
-      "revision": 6,
-      "fingerprint": "543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3513c6"
+      "revision": 7,
+      "fingerprint": "ffbd5b3273c5710e600316a7e0abd1a835654253e3d08040af03f407e04bee15"
     },
     "metrics": {
       "all": {
@@ -248,8 +248,8 @@ exit: 0
     "schema": "file-type-breakdown-v1",
     "registry": {
       "schema_version": 5,
-      "revision": 6,
-      "fingerprint": "543bdc2b720f4c582a4e6df8c815fb0408a6fa39b9e52629fa18db2d8b3513c6"
+      "revision": 7,
+      "fingerprint": "ffbd5b3273c5710e600316a7e0abd1a835654253e3d08040af03f407e04bee15"
     },
     "metrics": {
       "all": {

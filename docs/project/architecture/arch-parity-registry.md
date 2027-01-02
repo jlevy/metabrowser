@@ -79,7 +79,7 @@ registered, any other status, and a golden that never runs the route.
 | `/api/plugin/binary/chunk` | covered | `api` | `cli-api-plugins.tryscript.md` |
 | `/api/plugin/code-analysis/status` | covered | `api` | `cli-code-analysis-status.txt` |
 | `/api/plugin/code-analysis/report` | covered | `api` | `cli-code-analysis-report.txt` |
-| `/api/plugin/code-analysis/graph` | covered | `api` | `cli-code-analysis-graph.txt` |
+| `/api/plugin/code-analysis/graph` | covered | `api` | `cli-code-analysis-graph.txt`, `cli-code-analysis-graph-v2.txt` |
 | `/api/plugin/code-analysis/history` | covered | `api` | `cli-code-analysis-graph.txt` |
 | `/api/plugin/diff/document` | covered | `api` | `cli-api-plugins.tryscript.md` |
 | `/api/plugin/diff/children` | covered | `api` | `cli-api-plugins.tryscript.md`, `cli-api-diff-no-hunks.tryscript.md` |
