@@ -1062,8 +1062,11 @@ mark in a trailing one (`TitleBarMarkController`).
   `TitleBarMarkLayout` places it, and `AppIconMark.titleBarFills` gives the light title
   bar deeper tints that meet WCAG contrast for graphics; both comments hold their
   measurements.
-- **A link.** A click opens `ProjectLinks.repository` in the default browser, and a
-  press that moves `TitleBarPressInteraction.dragDistance` drags the window instead.
+- **A dropdown menu.** A click opens a native `NSMenu` sharing `ProjectMenuItem` with
+  the Help menu (**Metabrowser Website**, **Metabrowser Documentation**, and
+  **Metabrowser Code**, which opens `jlevy/metabrowser` as a cloud mirror window via
+  `AppDelegate.openNativeRepository`), and a press that moves
+  `TitleBarPressInteraction.dragDistance` drags the window instead.
   `TitleBarPressInteraction` decides each pointer event and is tested event by event.
 - **System behavior.** The title dims when its window is not main in the active app,
   AppKit dims the mark with it, and both follow light and dark mode.

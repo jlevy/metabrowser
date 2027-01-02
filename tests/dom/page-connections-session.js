@@ -208,6 +208,7 @@ function createPage(sourceKind) {
   const listeners = new Map();
   let nextTimer = 0;
   let catalogRequests = 0;
+  let catalogCleared = false;
   // The server's side of file watches: the connections it holds, the paths each watches
   // up to its bound, and each file's generation now. A restart forgets the connections.
   // While `holding`, a watch request waits for `answerHeld`, as a slow server's does.
@@ -355,27 +356,38 @@ function createPage(sourceKind) {
   vm.runInContext(COLLABORATORS, sandbox, { filename: "page-connections-collaborators.js" });
   vm.runInContext(shellSource, sandbox, { filename: "app-page-connections.js" });
   // The production feed, as initQuickFileFinder composes it. Its first answer is the
-  // catalog and every later one says nothing changed, as the server answers a page
-  // whose folder did not change.
+  // catalog and every later reconnect revalidates with If-None-Match (304), unless a
+  // resync cleared knownFileCatalog first (which must drop If-None-Match for a 200 body).
+  sandbox.knownFileCatalog = {
+    clear() {
+      catalogCleared = true;
+    },
+  };
   sandbox.quickFileCatalogFeed = sandbox.MetabrowserCatalogFeed.create({
     catalog: catalogTarget(),
     fetchImpl: async (endpoint, init) => {
-      if (
-        catalogRequests > 0 &&
-        (init?.headers?.["If-None-Match"] !== '"catalog-1"' || init?.cache !== "no-store")
-      ) {
+      if (init?.cache !== "no-store") {
+        throw new Error("catalog fetch must bypass browser HTTP cache");
+      }
+      const etag = init?.headers?.["If-None-Match"];
+      if (catalogCleared) {
+        if (etag !== undefined) {
+          throw new Error("resync after clearing catalog must not send stale If-None-Match");
+        }
+        catalogCleared = false;
+      } else if (catalogRequests > 0 && etag !== '"catalog-1"') {
         throw new Error("reconnect must explicitly revalidate the applied catalog");
       }
       catalogRequests += 1;
       did.push(`request: GET ${endpoint}`);
-      return catalogRequests === 1
-        ? {
+      return etag === '"catalog-1"'
+        ? { headers: { get: () => '"catalog-1"' }, ok: false, status: 304 }
+        : {
             headers: { get: () => '"catalog-1"' },
             ok: true,
             status: 200,
             text: async () => JSON.stringify({ complete: true, files: [], truncated: false }),
-          }
-        : { headers: { get: () => '"catalog-1"' }, ok: false, status: 304 };
+          };
     },
     yieldControl: () => Promise.resolve(),
   });

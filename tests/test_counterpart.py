@@ -508,7 +508,10 @@ def test_the_button_is_one_menu_button_and_the_slot_follows_the_page() -> None:
     assert (chevron["aria-haspopup"], chevron["aria-expanded"]) == ("menu", "false")
     destination, copy, external = menu["children"]
     assert (menu["role"], menu.get("hidden")) == ("menu", True)
-    assert destination["children"] == [link["href"]]
+    dest_children = destination["children"]
+    assert "".join(c for c in dest_children if isinstance(c, str)) == link["href"]
+    wbrs = [c for c in dest_children if not isinstance(c, str)]
+    assert wbrs and all(c == {"tag": "wbr", "class": ""} for c in wbrs)
     assert copy["aria-describedby"] == external["aria-describedby"] == destination["id"]
     assert (copy["role"], external["role"]) == ("menuitem", "menuitem")
     assert (external["data-web-view"], external["target"], external["rel"]) == (

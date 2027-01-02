@@ -57,7 +57,7 @@ $ node tests/dom/nav-collapse-session.js
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -134,7 +134,7 @@ $ node tests/dom/nav-collapse-session.js
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -191,7 +191,7 @@ $ node tests/dom/nav-collapse-session.js
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -226,7 +226,7 @@ $ node tests/dom/nav-collapse-session.js
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",
@@ -312,7 +312,7 @@ $ node tests/dom/nav-collapse-session.js
         ["U","header.parent","Open parent folder /"],
         ["1–9","numbered",null]
       ],
-      "numbers": ["Refresh","Group by","Modified within","File type"],
+      "numbers": ["Group by","Modified within","File type"],
       "badges": [],
       "strip": {
         "surface": "nav",

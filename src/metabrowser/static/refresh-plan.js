@@ -1,6 +1,6 @@
-// The navigation's one Refresh: the icon button the server draws, glyph and all, at the top
-// of the navigation on every page (server.py, `nav_refresh`), and its number, 1 on every
-// tab (static/shell-keymap.js). One press refreshes every part of the page that can be read
+// The page's one Refresh (`#nav-refresh`): the labelled button inside the Cloud Status
+// popover (static/health-status.js, immediately right of Work offline), and its positional
+// number while the popover is open (static/shell-keymap.js). One press refreshes every part of the page that can be read
 // again, in one order: the parts on screen first, then the parts behind other tabs, so a
 // tab the reader turns to next is already fresh (docs/design-system.md, "Refresh, Retry,
 // and Reload Page"). Each part refreshes through the path it already had; this module adds

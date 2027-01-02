@@ -65,9 +65,9 @@ export const PULLS_RUN = /** @type {MemberRowLayout} */ (
  * }} StackMemberRow */
 
 /**
- * Keep the title and its inline details in one wrapping column, with readiness and the PR
- * number pinned to the upper-right trailing column aligned with line 1. A repaint changes
- * only fields whose values changed, preserving the avatar and the focused row.
+ * Keep the title and its inline details in one flow-root block, with readiness and the PR
+ * number floated inline-end on line 1 so wrapped lines flow across the full width below. A
+ * repaint changes only fields whose values changed, preserving the avatar and the focused row.
  *
  * @param {HTMLElement} link
  * @param {(title: string) => Array<Node | string>} titleNodes
@@ -105,11 +105,6 @@ export function stackMemberRow(link, titleNodes, identity, layout = MEMBER_LINE)
   place.hidden = true;
   const by = make(layout.by);
   by.hidden = true;
-  if (sidebar) {
-    copy.append(title, place);
-  } else {
-    copy.append(title, place, by);
-  }
 
   const end = make("github-pull-row-end");
   const number = make(layout.number);
@@ -118,13 +113,15 @@ export function stackMemberRow(link, titleNodes, identity, layout = MEMBER_LINE)
     by.setAttribute("aria-hidden", "true");
     place.classList.add("sr-only");
     end.append(number);
+    copy.append(end, title, place);
   } else {
-    // Non-sidebar member rows keep a leading space inside the flex container so
-    // `link.textContent` separates `#N` from the preceding author/place/title without
-    // generating a visual flex item (CSS Flexbox ignores whitespace-only text nodes).
-    end.append(" ", number);
+    // Non-sidebar member rows keep a trailing space after `#N` inside the inline-flex float
+    // so `link.textContent` separates `#N` from the following title without generating a
+    // visual flex item (CSS Flexbox ignores whitespace-only text nodes).
+    end.append(number, " ");
+    copy.append(end, title, place, by);
   }
-  link.replaceChildren(icon, copy, end);
+  link.replaceChildren(icon, copy);
 
   const spoken = make("sr-only github-pull-readiness-said");
   const cell = make(layout.readiness);

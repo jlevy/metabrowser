@@ -488,6 +488,10 @@ DROPS = {
         CI_TEXT.replace("run: make lint-check audit", "run: make lint-check"),
         "ci.yml job lint runs no `make audit`",
     ),
+    "the yaml-accelerator parity check dropped": (
+        CI_TEXT.replace("run: make test-yaml-accelerator", "run: make build"),
+        "ci.yml job distribution runs no `make test-yaml-accelerator`",
+    ),
     "vidtk's audit dropped": (
         CI_TEXT.replace("run: make demo-check demo-audit", "run: make demo-check"),
         "ci.yml job demo runs no `make demo-audit`",
@@ -771,6 +775,24 @@ def test_the_nightly_deep_matrix_requires_all_interpreters_and_outer_tiers(tmp_p
     bad_alert = NIGHTLY_TEXT.replace("      issues: write\n", "      contents: write\n")
     assert "nightly.yml job alert must not have write permission for contents" in "\n".join(
         verify(_repository(tmp_path / "alert", nightly=bad_alert))
+    )
+
+
+def test_the_nightly_alert_job_watches_every_job_including_recovery(tmp_path: Path) -> None:
+    alert_start = NIGHTLY_TEXT.index("\n  alert:\n")
+    failure_only = NIGHTLY_TEXT[:alert_start] + NIGHTLY_TEXT[alert_start:].replace(
+        "if: ${{ !cancelled() }}", "if: ${{ !cancelled() && failure() }}", 1
+    )
+    assert "nightly.yml alert must run if: ${{ !cancelled() }}" in "\n".join(
+        verify(_repository(tmp_path / "if", nightly=failure_only))
+    )
+
+    missing_need = NIGHTLY_TEXT[:alert_start] + NIGHTLY_TEXT[alert_start:].replace(
+        ", time-limits]", "]", 1
+    )
+    assert (
+        "nightly.yml alert must need every other job; it leaves out ['time-limits']"
+        in "\n".join(verify(_repository(tmp_path / "needs", nightly=missing_need)))
     )
 
 

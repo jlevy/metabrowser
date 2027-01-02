@@ -473,23 +473,33 @@
       ? shortcuts.attachTarget("shell.nav-toggle", navToggle, { placement: "beside" })
       : null;
 
-    // The navigation's one Refresh (static/refresh-plan.js), the icon button the server draws
-    // at the top of the navigation on every page. It is situational, as the filters are, so
-    // it takes a number, and as the first numbered control in reading order it is 1 under
-    // every tab. Its number runs what its click runs; while it waits, `aria-disabled`, it
-    // keeps its number and a press does nothing, as a click does. Its badge sits beside the
-    // icon, as the chevron's does.
-    const navRefresh = document.getElementById("nav-refresh");
+    // The page's one Refresh (static/refresh-plan.js), the labelled `.btn` inside the
+    // Cloud Status popover (static/health-status.js, immediately right of Work offline).
+    // It is situational, as the filters are, so it takes a positional number while the
+    // Cloud Status popover is open; while it waits, `aria-disabled`, it keeps its number
+    // and a press does nothing, as a click does. Because it is a labelled `.btn` rather
+    // than a header icon button, its badge uses default `inline-end` placement.
     /** @type {MetabrowserPublicShortcutTarget | null} */
-    let refreshNumber = navRefresh
-      ? shortcuts.attachNumbered(navRefresh, {
-          activate() {
-            void window.MetabrowserRefreshPlan?.plan()?.press();
-            return true;
-          },
-          placement: "beside",
-        })
-      : null;
+    let refreshNumber = null;
+    function syncNavRefresh() {
+      if (disposed || refreshNumber) {
+        return;
+      }
+      const navRefresh = document.getElementById("nav-refresh");
+      if (!navRefresh) {
+        return;
+      }
+      refreshNumber = shortcuts.attachNumbered(navRefresh, {
+        activate() {
+          void window.MetabrowserRefreshPlan?.plan()?.press();
+          return true;
+        },
+      });
+    }
+    syncNavRefresh();
+    if (typeof document.addEventListener === "function") {
+      document.addEventListener("metabrowser:nav-refresh-mounted", syncNavRefresh);
+    }
 
     /**
      * Read the main-pane header again: Up's target is the view header's Up button, a
@@ -862,6 +872,9 @@
         navToggleTarget?.detach();
         navToggleTarget = null;
         releaseNavToggle();
+        if (typeof document.removeEventListener === "function") {
+          document.removeEventListener("metabrowser:nav-refresh-mounted", syncNavRefresh);
+        }
         refreshNumber?.detach();
         refreshNumber = null;
       });

@@ -978,3 +978,400 @@ const { openPage } = require("./tests/dom/github-issues-page-session.js");
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "OK"
+
+
+@needs_node
+def test_issue_to_pull_redirect_replaces_history_and_never_poisons_issues_tab() -> None:
+    """Redirecting `/issue/<pr>` -> `/pull/<pr>` must replace history, forget the redirected
+    Issues destination (restoring any prior valid destination), avoid committing a blank
+    retained surface, preserve fragments, and fall back when `openRoute` returns false."""
+
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { pathToFileURL } = require("node:url");
+const { FakeDocument, element } = require("./tests/dom/key-reveal-dom.js");
+const { openPage } = require("./tests/dom/github-issues-page-session.js");
+
+const repoRoot = process.cwd();
+const staticDir = path.join(repoRoot, "src/metabrowser/static");
+const githubDir = path.join(repoRoot, "src/metabrowser/builtin_plugins/github");
+
+function createTabContext(startHref) {
+  const doc = new FakeDocument();
+  const navBar = element(doc, "div", { class: "nav-tab-bar", role: "tablist" });
+  const treeContent = element(doc, "div", { id: "tree-content" });
+  const preview = element(doc, "div", { id: "preview-pane" });
+  for (const [id, label] of [
+    ["files", "Files"],
+    ["pulls", "Pulls"],
+    ["issues", "Issues"],
+    ["git", "Commits"],
+  ]) {
+    navBar.append(
+      element(
+        doc,
+        "button",
+        {
+          class: id === "files" ? "tab-btn active" : "tab-btn",
+          "data-tab": id,
+          role: "tab",
+          type: "button",
+        },
+        label,
+      ),
+    );
+    treeContent.append(element(doc, "div", { id: `tab-${id}`, "data-tab-content": id }));
+  }
+  doc.body.append(navBar, treeContent, preview);
+
+  const loc = new URL(startHref, "http://127.0.0.1");
+  const historyEntries = [`${loc.pathname}${loc.search}${loc.hash}`];
+  let historyIndex = 0;
+  let pushes = 0;
+  let replaces = 0;
+  const ctx = {
+    Array,
+    Boolean,
+    Error,
+    JSON,
+    Map,
+    Number,
+    Object,
+    Promise,
+    RegExp,
+    Set,
+    String,
+    TypeError,
+    URL,
+    URLSearchParams,
+    console,
+    document: doc,
+    queueMicrotask,
+    setTimeout: () => 0,
+    clearTimeout() {},
+    location: {
+      get href() { return loc.href; },
+      get pathname() { return loc.pathname; },
+      get search() { return loc.search; },
+      get hash() { return loc.hash; },
+    },
+    history: {
+      state: null,
+      pushState(state, _title, href) {
+        pushes += 1;
+        ctx.history.state = state;
+        const next = new URL(href, "http://127.0.0.1");
+        loc.pathname = next.pathname;
+        loc.search = next.search;
+        loc.hash = next.hash;
+        historyEntries.splice(historyIndex + 1, historyEntries.length, `${loc.pathname}${loc.search}${loc.hash}`);
+        historyIndex = historyEntries.length - 1;
+      },
+      replaceState(state, _title, href) {
+        replaces += 1;
+        ctx.history.state = state;
+        const next = new URL(href, "http://127.0.0.1");
+        loc.pathname = next.pathname;
+        loc.search = next.search;
+        loc.hash = next.hash;
+        historyEntries[historyIndex] = `${loc.pathname}${loc.search}${loc.hash}`;
+      },
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  ctx.window = ctx;
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  for (const name of ["navigation.js", "pull-route.js", "issue-route.js", "main-tabs.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(staticDir, name), "utf8"), ctx, {
+      filename: path.join(staticDir, name),
+    });
+  }
+  let suspendCount = 0;
+  const mainTabs = ctx.MetabrowserMainTabs.create({
+    cancelPreview: () => { suspendCount += 1; },
+    suspendPreview: () => { suspendCount += 1; },
+    filesShown() {},
+    filesHidden() {},
+    flushPage() {},
+    focusFilesRow: () => false,
+    isGitHistoryLanding: () => false,
+    isPullAddress: (p) => /^\/(pull|stack)\//.test(p) || p === "/pulls",
+    openHome: () => Promise.resolve(),
+    resetFiles() {},
+    restore: () => Promise.resolve(),
+    revealFile: () => Promise.resolve(),
+    scrollShadow() {},
+  });
+  return {
+    ctx,
+    mainTabs,
+    navigation: ctx.MetabrowserNavigationRoute.navigation,
+    counts: () => ({ pushes, replaces, suspendCount, history: [...historyEntries] }),
+  };
+}
+
+(async () => {
+  // 1. Direct load of `/issue/519` redirects via replace -> clicking Issues lands on `/issues`.
+  {
+    const env = createTabContext("/issue/519");
+    assert.equal(env.mainTabs.active(), "issues");
+    assert.equal(env.navigation.openRoute("/pull/519", { replace: true }), true);
+    assert.equal(env.mainTabs.active(), "pulls");
+    assert.equal(env.ctx.location.pathname, "/pull/519");
+    const afterRedirect = env.counts();
+    assert.equal(afterRedirect.pushes, 0, "redirect must replace, not push");
+    assert.equal(afterRedirect.replaces, 1);
+    assert.deepEqual(afterRedirect.history, ["/pull/519"]);
+    assert.equal(afterRedirect.suspendCount, 1, "redirect must invalidate outgoing preview synchronously");
+
+    env.mainTabs.open("issues", { fromClick: true });
+    assert.equal(env.mainTabs.active(), "issues");
+    assert.equal(env.ctx.location.pathname, "/issues");
+  }
+
+  // 2. Prior valid Issues destination (`/issue/516`) -> click `#519` (`/issue/519`) ->
+  //    redirect to `/pull/519` -> clicking Issues returns to `/issue/516` and history has no `/issue/519`.
+  {
+    const env = createTabContext("/issue/516");
+    assert.equal(env.mainTabs.active(), "issues");
+    assert.equal(env.navigation.openRoute("/issue/519"), true);
+    assert.equal(env.ctx.location.pathname, "/issue/519");
+    assert.equal(env.navigation.openRoute("/pull/519", { replace: true }), true);
+    assert.equal(env.mainTabs.active(), "pulls");
+    assert.equal(env.ctx.location.pathname, "/pull/519");
+    assert.deepEqual(env.counts().history, ["/issue/516", "/pull/519"]);
+
+    env.mainTabs.open("issues", { fromClick: true });
+    assert.equal(env.mainTabs.active(), "issues");
+    assert.equal(env.ctx.location.pathname, "/issue/516");
+  }
+
+  // 2b. Same-pathname hash navigation (`/issue/516` -> `/issue/516#comment-1` -> `/issue/519`
+  //     redirect -> Issues tab -> `/issue/516#comment-1`).
+  {
+    const env = createTabContext("/issue/516");
+    env.ctx.history.replaceState(null, "", "/issue/516#comment-1");
+    env.mainTabs.remember();
+    assert.equal(env.navigation.openRoute("/issue/519"), true);
+    assert.equal(env.navigation.openRoute("/pull/519", { replace: true }), true);
+    assert.equal(env.mainTabs.active(), "pulls");
+    assert.equal(env.ctx.location.pathname, "/pull/519");
+
+    env.mainTabs.open("issues", { fromClick: true });
+    assert.equal(env.mainTabs.active(), "issues");
+    assert.equal(env.ctx.location.pathname, "/issue/516");
+    assert.equal(env.ctx.location.hash, "#comment-1");
+  }
+
+  // 2c. Multi-step Issues navigation (`/issue/516` -> `/issue/517` -> `/issue/519` redirect ->
+  //     Issues tab -> `/issue/517` -> `/pull/10` -> Issues tab -> `/issue/517`).
+  {
+    const env = createTabContext("/issue/516");
+    assert.equal(env.navigation.openRoute("/issue/517"), true);
+    assert.equal(env.navigation.openRoute("/issue/519"), true);
+    assert.equal(env.navigation.openRoute("/pull/519", { replace: true }), true);
+    assert.equal(env.mainTabs.active(), "pulls");
+
+    env.mainTabs.open("issues", { fromClick: true });
+    assert.equal(env.mainTabs.active(), "issues");
+    assert.equal(env.ctx.location.pathname, "/issue/517");
+
+    assert.equal(env.navigation.openRoute("/pull/10"), true);
+    assert.equal(env.mainTabs.active(), "pulls");
+    assert.equal(env.ctx.location.pathname, "/pull/10");
+
+    env.mainTabs.open("issues", { fromClick: true });
+    assert.equal(env.mainTabs.active(), "issues");
+    assert.equal(env.ctx.location.pathname, "/issue/517");
+  }
+
+  // 2d. Passing `null` options to `openRoute` does not throw.
+  {
+    const env = createTabContext("/issue/516");
+    assert.equal(env.navigation.openRoute("/pull/10", null), true);
+    assert.equal(env.mainTabs.active(), "pulls");
+    assert.equal(env.ctx.location.pathname, "/pull/10");
+  }
+
+  // 3. `issue-page.js` calls `mb.navigation.openRoute(target, { replace: true })` BEFORE
+  //    resolving `ready` (verified via FIFO microtask ordering and real `issue-route.js`
+  //    surface-store staging where `commit` is never called and `cancelStage` runs),
+  //    preserves valid hash fragments, drops malformed hashes, always resolves `ready` in
+  //    `finally` even if `openRoute` throws, and falls back to `location.replace` when
+  //    `openRoute` returns false.
+  {
+    const page = await openPage();
+    const { doc, sandbox } = page;
+    const issuePageMod = await import(pathToFileURL(path.join(githubDir, "issue-page.js")).href);
+    issuePageMod.issueKeep.clear();
+    globalThis.window.location.pathname = "/issue/519";
+    globalThis.window.location.hash = "#issuecomment-77";
+    const mb = {
+      ...sandbox.metabrowser,
+      ensureAsset: async () => {},
+      loadKpressAssets: async () => {},
+      navigation: {
+        openRoute() {
+          return true;
+        },
+      },
+    };
+    const redirectEnvelope = {
+      state: "absent",
+      reason: "not_cached",
+      source: "https://github.com/octo/demo",
+      number: 519,
+      has_issues_enabled: true,
+      fetched_at: null,
+      verified_at: null,
+      verified_by: null,
+      changed: false,
+      record_revision: null,
+      fresh_for_s: 60,
+      probe_every_s: null,
+      refreshing: false,
+      last_refresh: null,
+      record: null,
+      repository_labels: [],
+      labels_pending: false,
+      is_pull_request: true,
+      redirect_to: "/pull/519",
+    };
+    page.serve(async (url) => {
+      if (String(url).startsWith("/api/plugin/github/issue?")) {
+        return { ok: true, status: 200, headers: { get: () => null }, json: async () => redirectEnvelope };
+      }
+      return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({}) };
+    });
+
+    // (a) Strict FIFO microtask ordering: if `resolveReady()` had been called BEFORE
+    //     `openRoute()`, `"ready"` would run before `"after-openRoute-microtask"`.
+    const events = [];
+    mb.navigation = {
+      openRoute(href, options) {
+        events.push({ type: "openRoute", href, options });
+        queueMicrotask(() => events.push({ type: "after-openRoute-microtask" }));
+        return true;
+      },
+    };
+    const host1 = doc.createElement("div");
+    doc.body.appendChild(host1);
+    const handle1 = issuePageMod.mountIssuePage(host1, { number: 519 }, mb);
+    handle1.ready.then(() => events.push({ type: "ready" }));
+    await handle1.ready;
+    assert.deepEqual(
+      events.map((e) => e.type),
+      ["openRoute", "after-openRoute-microtask", "ready"],
+      "openRoute must run before resolveReady so microtasks fire in strict order",
+    );
+    assert.equal(events[0].href, "/pull/519#issuecomment-77");
+    assert.deepEqual(events[0].options, { replace: true });
+    handle1.dispose();
+
+    // (b) Real `issue-route.js` `createViewMount`: redirect invalidates claim synchronously,
+    //     cancelling the staged surface and never calling `store.commit`.
+    const routeCtx = { window: globalThis.window, document: doc };
+    vm.runInNewContext(fs.readFileSync(path.join(staticDir, "issue-route.js"), "utf8"), routeCtx);
+    let activeClaim = 1;
+    let commits = 0;
+    let cancels = 0;
+    const mockStore = {
+      stage(spec) {
+        const stageHost = doc.createElement("div");
+        return { key: spec.key, host: stageHost, committed: false, cancelled: false };
+      },
+      commit() {
+        commits += 1;
+        return true;
+      },
+      cancelStage(stage) {
+        if (!stage.cancelled) {
+          stage.cancelled = true;
+          cancels += 1;
+        }
+      },
+      updateEntryMeta() {},
+    };
+    let viewHandle = null;
+    mb.navigation = {
+      openRoute() {
+        // Simulate shell `leavePreview()` invalidating the claim and disposing the unready page.
+        activeClaim += 1;
+        viewHandle?.dispose?.();
+        return true;
+      },
+    };
+    const mountView = routeCtx.window.MetabrowserIssueRoute.createViewMount({
+      sdk: {
+        ensureKindAssets: async () => {},
+        getRegisteredView: () => ({
+          render: (container, ctx) => issuePageMod.mountIssuePage(container, ctx, mb),
+        }),
+      },
+      isCurrent: (c) => c === activeClaim,
+      renderHtml() {},
+      renderNode() {},
+      beginNavigation: () => true,
+      endNavigation() {},
+      stageNode: () => null,
+      showLoadFailure() {},
+      getSurfaceStore: () => mockStore,
+    });
+    viewHandle = await mountView(activeClaim, "issue", { number: 519 });
+    await viewHandle.ready;
+    assert.equal(commits, 0, "redirected /issue/<pr> must never commit to surface store");
+    assert.equal(cancels, 1, "redirected /issue/<pr> must cancel its staged surface");
+
+    // (c) Malformed hash is dropped safely rather than blocking the redirect.
+    const seenTargets = [];
+    globalThis.window.location.hash = `#${"a".repeat(5000)}`;
+    mb.navigation = {
+      openRoute(href) {
+        seenTargets.push(href);
+        return true;
+      },
+    };
+    const hostBadHash = doc.createElement("div");
+    doc.body.appendChild(hostBadHash);
+    const handleBadHash = issuePageMod.mountIssuePage(hostBadHash, { number: 519 }, mb);
+    await handleBadHash.ready;
+    assert.deepEqual(seenTargets, ["/pull/519"]);
+    handleBadHash.dispose();
+
+    // (d) Fallback when `mb.navigation.openRoute` returns false (e.g. cold load before pull-route).
+    globalThis.window.location.hash = "#issuecomment-77";
+    const replaced = [];
+    const assigned = [];
+    globalThis.window.location.replace = (href) => replaced.push(href);
+    globalThis.window.location.assign = (href) => assigned.push(href);
+    mb.navigation = { openRoute: () => false };
+    const host2 = doc.createElement("div");
+    doc.body.appendChild(host2);
+    const handle2 = issuePageMod.mountIssuePage(host2, { number: 519 }, mb);
+    await handle2.ready;
+    assert.deepEqual(replaced, ["/pull/519#issuecomment-77"]);
+    assert.deepEqual(assigned, []);
+    handle2.dispose();
+  }
+
+  process.stdout.write("OK\n");
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+    result = subprocess.run(
+        ["node", "-e", script],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "OK"

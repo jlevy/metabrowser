@@ -353,3 +353,36 @@ sidekick = "nonexistent.module:nope"
     assert show_result.exit_code == 0
     assert "disabled for operator-directory plugins" in show_result.stdout
     assert "nonexistent.module:nope" not in show_result.stdout
+
+
+def test_plugins_show_omits_python_bytecode_from_assets(tmp_path: Path) -> None:
+    """``plugins show`` never reports ``__pycache__`` or ``.pyc``/``.pyo`` bytecode as assets."""
+    pdir = tmp_path / "with-bytecode"
+    pdir.mkdir()
+    (pdir / "manifest.toml").write_text(
+        '[plugin]\nname = "with-bytecode"\nsdk_version = "0.10"\n',
+        encoding="utf-8",
+    )
+    (pdir / "index.js").write_text("// stub\n", encoding="utf-8")
+    pycache = pdir / "__pycache__"
+    pycache.mkdir()
+    (pycache / "helper.cpython-314.pyc").write_bytes(b"bytecode")
+    (pdir / "stray.pyc").write_bytes(b"bytecode")
+    (pdir / "stray.pyo").write_bytes(b"bytecode")
+
+    json_result = _runner.invoke(
+        _cli,
+        ["plugins", "show", "with-bytecode", "--json", "--plugins-dir", str(tmp_path)],
+    )
+    assert json_result.exit_code == 0
+    assets = json.loads(json_result.stdout)["plugin"]["assets"]
+    assert assets == ["index.js", "manifest.toml"]
+
+    text_result = _runner.invoke(
+        _cli,
+        ["plugins", "show", "with-bytecode", "--plugins-dir", str(tmp_path)],
+    )
+    assert text_result.exit_code == 0
+    assert "__pycache__" not in text_result.stdout
+    assert ".pyc" not in text_result.stdout
+    assert ".pyo" not in text_result.stdout

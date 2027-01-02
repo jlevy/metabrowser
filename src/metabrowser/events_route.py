@@ -58,6 +58,7 @@ from typing import TYPE_CHECKING, Final, Literal, cast
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from metabrowser import delivery, paths_safe, server_timing
 from metabrowser.active_tracker import run_active_tracker
 from metabrowser.capabilities import get_capabilities
 from metabrowser.connectivity import ConnectivityEvent, connectivity_coordinator
@@ -1520,6 +1521,22 @@ async def api_pending_tally_diagnostic(request: Request) -> JSONResponse:
 # revision moves on every catalog change, so older bodies are dead weight and
 # a full catalog is the largest payload the server produces.
 _CATALOG_BODY_CACHE: dict[str, bytes] = {}
+# Matching pre-gzipped body for the newest ETag, populated lazily on the first
+# gzip-accepting request so subsequent hits bypass TimedGZipMiddleware completely.
+_CATALOG_GZIP_CACHE: dict[str, bytes] = {}
+# Monotonic cache generation and newest cached engine version, guarding against
+# stale tasks populating caches after a root switch or out-of-order concurrent scan.
+_catalog_cache_generation: int = 0
+_catalog_cached_version: tuple[str, int] | None = None
+# Single-flight builders on the active event loop so concurrent reconnects or tabs
+# hitting the same catalog checkpoint share one inventory read, encode, and gzip pass
+# while preserving the cold-cache 304 fast path (304 callers skip JSON encoding).
+_CATALOG_READ_IN_FLIGHT: dict[
+    tuple[int, int, str],
+    asyncio.Task[tuple[str, tuple[tuple[CatalogRecord, ...], ...], str, EngineVersion]],
+] = {}
+_CATALOG_ENCODE_IN_FLIGHT: dict[tuple[int, str], asyncio.Task[bytes]] = {}
+_CATALOG_GZIP_IN_FLIGHT: dict[tuple[int, str], asyncio.Task[bytes]] = {}
 
 # The engine version and the catalog are two different clocks. Every indexed
 # change advances the engine version, and most of them leave the catalog's wire
@@ -1542,6 +1559,34 @@ _CATALOG_ETAG_BY_CHECKPOINT: dict[str, str] = {}
 # distinct catalogs seen is kept here. It moves once per catalog change, which
 # is what `revision` has always meant to a reader.
 _CATALOG_REVISION: dict[str, object] = {"identity": None, "value": 0}
+
+
+def _clear_catalog_caches() -> None:
+    """Drop retained catalog bodies and checkpoints on root switch."""
+
+    global _catalog_cache_generation, _catalog_cached_version
+    _catalog_cache_generation += 1
+    _catalog_cached_version = None
+    _CATALOG_BODY_CACHE.clear()
+    _CATALOG_GZIP_CACHE.clear()
+    _CATALOG_ETAG_BY_CHECKPOINT.clear()
+    _CATALOG_READ_IN_FLIGHT.clear()
+    _CATALOG_ENCODE_IN_FLIGHT.clear()
+    _CATALOG_GZIP_IN_FLIGHT.clear()
+
+
+def _can_commit_catalog_version(generation: int, engine: EngineVersion) -> bool:
+    """Whether a task started at *generation* for *engine* may advance the cache."""
+
+    if generation != _catalog_cache_generation:
+        return False
+    if _catalog_cached_version is None:
+        return True
+    session, sequence = _catalog_cached_version
+    return engine.session != session or engine.sequence >= sequence
+
+
+paths_safe.register_root_callback(_clear_catalog_caches)
 
 
 def _catalog_content_identity(
@@ -1699,15 +1744,184 @@ async def _read_catalog(
     ) from last_version_error
 
 
+def _wants_gzip(request: Request) -> bool:
+    """Whether *request* should receive a pre-gzipped catalog body, matching TimedGZipMiddleware."""
+
+    scope = getattr(request, "scope", None)
+    if scope is not None:
+        return delivery.gzip_wanted(scope)
+    return "gzip" in request.headers.get("accept-encoding", "")
+
+
+def _consume_task_exception[T](finished: asyncio.Task[T]) -> None:
+    """Retrieve any exception on a shielded single-flight task so GC never logs noise."""
+
+    if not finished.cancelled():
+        with contextlib.suppress(BaseException):
+            finished.exception()
+
+
+async def _gzip_catalog_body(etag: str, raw_body: bytes, *, generation: int) -> bytes:
+    """Compress *raw_body* once off the event loop per *etag*, coalescing concurrent callers."""
+
+    cached = _CATALOG_GZIP_CACHE.get(etag)
+    if cached is not None:
+        return cached
+    loop = asyncio.get_running_loop()
+    flight_key = (generation, etag)
+    task = _CATALOG_GZIP_IN_FLIGHT.get(flight_key)
+    if task is None or task.done() or task.get_loop() is not loop:
+
+        async def _compress() -> bytes:
+            try:
+                with server_timing.phase("encode"):
+                    compressed = await asyncio.to_thread(delivery.gzip_bytes, raw_body)
+                if generation == _catalog_cache_generation and etag in _CATALOG_BODY_CACHE:
+                    _CATALOG_GZIP_CACHE.clear()
+                    _CATALOG_GZIP_CACHE[etag] = compressed
+                return compressed
+            finally:
+                if _CATALOG_GZIP_IN_FLIGHT.get(flight_key) is task:
+                    _CATALOG_GZIP_IN_FLIGHT.pop(flight_key, None)
+
+        task = loop.create_task(_compress())
+        _CATALOG_GZIP_IN_FLIGHT[flight_key] = task
+
+        def _cleanup(finished: asyncio.Task[bytes], key: tuple[int, str] = flight_key) -> None:
+            _consume_task_exception(finished)
+            if _CATALOG_GZIP_IN_FLIGHT.get(key) is finished:
+                _CATALOG_GZIP_IN_FLIGHT.pop(key, None)
+
+        task.add_done_callback(_cleanup)
+    await asyncio.wait((task,))
+    return task.result()
+
+
+async def _catalog_body_response(
+    etag: str, raw_body: bytes, *, generation: int, wants_gzip: bool
+) -> Response:
+    """Return a 200 catalog response, serving pre-gzipped bytes when the client wants gzip."""
+
+    headers = etag_headers(etag)
+    if wants_gzip and len(raw_body) >= delivery.GZIP_MINIMUM_SIZE:
+        compressed = await _gzip_catalog_body(etag, raw_body, generation=generation)
+        return Response(
+            compressed,
+            media_type="application/json",
+            headers={**headers, "Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
+        )
+    return Response(
+        raw_body,
+        media_type="application/json",
+        headers=headers,
+    )
+
+
+async def _read_catalog_identity(
+    runtime: InventoryRuntime, checkpoint: str, generation: int
+) -> tuple[str, tuple[tuple[CatalogRecord, ...], ...], str, EngineVersion]:
+    """Read and hash one catalog snapshot off the event loop, coalesced per checkpoint."""
+
+    loop = asyncio.get_running_loop()
+    flight_key = (generation, id(runtime), checkpoint)
+    task = _CATALOG_READ_IN_FLIGHT.get(flight_key)
+    if task is None or task.done() or task.get_loop() is not loop:
+
+        async def _load() -> tuple[str, tuple[tuple[CatalogRecord, ...], ...], str, EngineVersion]:
+            try:
+                pages, status, engine = await _read_catalog(runtime)
+                identity = await asyncio.to_thread(_catalog_content_identity, pages, status)
+                etag = build_scoped_etag(
+                    f"catalog-{engine.session}-{engine.scope_fingerprint}-"
+                    f"{engine.semantic_fingerprint}-{identity}"
+                )
+                if _can_commit_catalog_version(generation, engine):
+                    _CATALOG_ETAG_BY_CHECKPOINT.clear()
+                    actual_checkpoint = _catalog_etag(engine)
+                    _CATALOG_ETAG_BY_CHECKPOINT[actual_checkpoint] = etag
+                return etag, pages, status, engine
+            finally:
+                if _CATALOG_READ_IN_FLIGHT.get(flight_key) is task:
+                    _CATALOG_READ_IN_FLIGHT.pop(flight_key, None)
+
+        task = loop.create_task(_load())
+        _CATALOG_READ_IN_FLIGHT[flight_key] = task
+
+        def _cleanup(
+            finished: asyncio.Task[
+                tuple[str, tuple[tuple[CatalogRecord, ...], ...], str, EngineVersion]
+            ],
+            key: tuple[int, int, str] = flight_key,
+        ) -> None:
+            _consume_task_exception(finished)
+            if _CATALOG_READ_IN_FLIGHT.get(key) is finished:
+                _CATALOG_READ_IN_FLIGHT.pop(key, None)
+
+        task.add_done_callback(_cleanup)
+    await asyncio.wait((task,))
+    return task.result()
+
+
+async def _encode_catalog_body(
+    etag: str,
+    pages: tuple[tuple[CatalogRecord, ...], ...],
+    status: str,
+    engine: EngineVersion,
+    generation: int,
+) -> bytes:
+    """Encode one catalog body off the event loop, coalescing concurrent 200 callers."""
+
+    cached = _CATALOG_BODY_CACHE.get(etag)
+    if cached is not None:
+        return cached
+    loop = asyncio.get_running_loop()
+    flight_key = (generation, etag)
+    task = _CATALOG_ENCODE_IN_FLIGHT.get(flight_key)
+    if task is None or task.done() or task.get_loop() is not loop:
+
+        async def _encode() -> bytes:
+            global _catalog_cached_version
+            try:
+                with server_timing.phase("encode"):
+                    revision = _catalog_revision_for(etag)
+                    body = await asyncio.to_thread(_encode_catalog, pages, status, revision)
+                # Reconnect storms and multiple tabs re-request the same revision; the
+                # ETag turns most of those into 304s, but a client without the ETag (a
+                # fresh tab) would otherwise pay the full encode again. Fence cache
+                # commits by generation and engine sequence so a slow older scan or
+                # pre-root-swap task never overwrites a newer snapshot.
+                if _can_commit_catalog_version(generation, engine):
+                    _catalog_cached_version = (engine.session, engine.sequence)
+                    _CATALOG_BODY_CACHE.clear()
+                    _CATALOG_GZIP_CACHE.clear()
+                    _CATALOG_BODY_CACHE[etag] = body
+                return body
+            finally:
+                if _CATALOG_ENCODE_IN_FLIGHT.get(flight_key) is task:
+                    _CATALOG_ENCODE_IN_FLIGHT.pop(flight_key, None)
+
+        task = loop.create_task(_encode())
+        _CATALOG_ENCODE_IN_FLIGHT[flight_key] = task
+
+        def _cleanup(finished: asyncio.Task[bytes], key: tuple[int, str] = flight_key) -> None:
+            _consume_task_exception(finished)
+            if _CATALOG_ENCODE_IN_FLIGHT.get(key) is finished:
+                _CATALOG_ENCODE_IN_FLIGHT.pop(key, None)
+
+        task.add_done_callback(_cleanup)
+    await asyncio.wait((task,))
+    return task.result()
+
+
 async def api_catalog(request: Request) -> Response:
     """One-shot Quick File catalog: every non-gitignored file at
     ``all-known`` scope in the minimal ``{p, e}`` shape.
 
     Bulk state rides a plain JSON response instead of the event
-    stream because the gzip middleware compresses it (SSE frames are
-    never compressed), the ETag makes refetch-after-reconnect a 304
-    when nothing changed, and encoding runs off the event loop
-    instead of as one synchronous dump inside the stream handler.
+    stream because gzip compresses it (SSE frames are never
+    compressed), the ETag makes refetch-after-reconnect a 304
+    when nothing changed, and encoding plus gzip run off the event
+    loop and coalesce across concurrent callers.
     Live updates arrive as ``catalog.change`` events on the existing
     stream. The server holds no shared transaction between the two: the
     browser folds deltas that arrive before the bulk payload commits into
@@ -1724,43 +1938,25 @@ async def api_catalog(request: Request) -> Response:
 
     require_filesystem_hooks()
     runtime = _runtime_for(request)
+    wants_gzip = _wants_gzip(request)
+    generation = _catalog_cache_generation
     checkpoint = await _catalog_checkpoint(runtime)
-    known = _CATALOG_ETAG_BY_CHECKPOINT.get(checkpoint)
-    if known is not None:
-        if matches_if_none_match(request, known):
-            return Response(status_code=304, headers={"ETag": known})
-        cached = _CATALOG_BODY_CACHE.get(known)
-        if cached is not None:
-            return Response(
-                cached,
-                media_type="application/json",
-                headers=etag_headers(known),
-            )
+    if generation == _catalog_cache_generation:
+        known = _CATALOG_ETAG_BY_CHECKPOINT.get(checkpoint)
+        if known is not None:
+            if matches_if_none_match(request, known):
+                return Response(status_code=304, headers={"ETag": known})
+            cached = _CATALOG_BODY_CACHE.get(known)
+            if cached is not None:
+                return await _catalog_body_response(
+                    known, cached, generation=generation, wants_gzip=wants_gzip
+                )
 
-    pages, status, engine = await _read_catalog(runtime)
-    identity = await asyncio.to_thread(_catalog_content_identity, pages, status)
-    etag = build_scoped_etag(
-        f"catalog-{engine.session}-{engine.scope_fingerprint}-"
-        f"{engine.semantic_fingerprint}-{identity}"
-    )
-    _CATALOG_ETAG_BY_CHECKPOINT.clear()
-    _CATALOG_ETAG_BY_CHECKPOINT[checkpoint] = etag
+    etag, pages, status, engine = await _read_catalog_identity(runtime, checkpoint, generation)
     if matches_if_none_match(request, etag):
         return Response(status_code=304, headers={"ETag": etag})
-    cached = _CATALOG_BODY_CACHE.get(etag)
-    if cached is not None:
-        return Response(cached, media_type="application/json", headers=etag_headers(etag))
-    body = await asyncio.to_thread(_encode_catalog, pages, status, _catalog_revision_for(etag))
-    # Reconnect storms and multiple tabs re-request the same revision; the
-    # ETag turns most of those into 304s, but a client without the ETag (a
-    # fresh tab) would otherwise pay the full encode again.
-    _CATALOG_BODY_CACHE.clear()
-    _CATALOG_BODY_CACHE[etag] = body
-    return Response(
-        body,
-        media_type="application/json",
-        headers=etag_headers(etag),
-    )
+    body = await _encode_catalog_body(etag, pages, status, engine, generation)
+    return await _catalog_body_response(etag, body, generation=generation, wants_gzip=wants_gzip)
 
 
 async def api_index_meta(request: Request) -> Response:

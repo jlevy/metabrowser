@@ -589,6 +589,266 @@ def test_a_log_with_no_failure_says_so() -> None:
         _table(_line(1, "end", "request", "GET /", span=1, dur_ms=2.0, outcome="ok")), ()
     )
     assert (answer["failures"], answer["causes"], answer["unfinished"]["total"]) == (0, [], 0)
+    assert answer["connectivity"] == []
+
+
+def test_expected_git_rev_parse_verify_exit_1_is_classified_under_not_failures() -> None:
+    """Routine ``git rev-parse --verify --quiet`` exit-1 existence checks move to
+    ``not_failures`` while exit 128, non-empty stderr, timeouts, and other subcommands
+    stay counted as real failures."""
+
+    from metabrowser.event_log_route import FailureTally, is_expected_git_ref_check
+
+    expected_quiet = {
+        "v": 1,
+        "ts": _stamp(1),
+        "event": "end",
+        "kind": "subprocess",
+        "name": "git rev-parse",
+        "span": 1,
+        "dur_ms": 4.2,
+        "outcome": "failed",
+        "pid": 1,
+        "attrs": {
+            "args": ["rev-parse", "--verify", "--quiet", "--end-of-options", "HEAD"],
+            "exit": 1,
+            "stderr_tail": "",
+        },
+    }
+    expected_no_stderr_key = {
+        **expected_quiet,
+        "span": 2,
+        "attrs": {
+            "args": ["rev-parse", "--verify", "--quiet", "refs/heads/missing^{commit}"],
+            "exit": 1,
+        },
+    }
+    # Negative cases that MUST remain real failures:
+    exit_128 = {
+        **expected_quiet,
+        "span": 3,
+        "attrs": {
+            "args": ["rev-parse", "--verify", "--quiet", "HEAD"],
+            "exit": 128,
+            "stderr_tail": "fatal: not a git repository",
+        },
+    }
+    exit_1_with_stderr = {
+        **expected_quiet,
+        "span": 4,
+        "attrs": {
+            "args": ["rev-parse", "--verify", "--quiet", "HEAD"],
+            "exit": 1,
+            "stderr_tail": "error: corrupt loose ref",
+        },
+    }
+    missing_verify_flag = {
+        **expected_quiet,
+        "span": 5,
+        "attrs": {
+            "args": ["rev-parse", "--show-toplevel"],
+            "exit": 1,
+            "stderr_tail": "",
+        },
+    }
+    verify_after_end_of_options = {
+        **expected_quiet,
+        "span": 6,
+        "attrs": {
+            "args": ["rev-parse", "--end-of-options", "--verify"],
+            "exit": 1,
+            "stderr_tail": "",
+        },
+    }
+    timed_out = {
+        **expected_quiet,
+        "span": 7,
+        "outcome": "timeout",
+        "attrs": {
+            "args": ["rev-parse", "--verify", "--quiet", "HEAD"],
+            "exit": 1,
+        },
+    }
+    other_subcommand = {
+        **expected_quiet,
+        "span": 8,
+        "name": "git diff",
+        "attrs": {
+            "args": ["diff", "--verify"],
+            "exit": 1,
+            "stderr_tail": "",
+        },
+    }
+
+    assert is_expected_git_ref_check(expected_quiet) is True
+    assert is_expected_git_ref_check(expected_no_stderr_key) is True
+    for real_failure in (
+        exit_128,
+        exit_1_with_stderr,
+        missing_verify_flag,
+        verify_after_end_of_options,
+        timed_out,
+        other_subcommand,
+    ):
+        assert is_expected_git_ref_check(real_failure) is False
+
+    all_records = [
+        expected_quiet,
+        expected_no_stderr_key,
+        exit_128,
+        exit_1_with_stderr,
+        missing_verify_flag,
+        verify_after_end_of_options,
+        timed_out,
+        other_subcommand,
+    ]
+    tally = FailureTally(link=None)
+    for rec in all_records:
+        tally.add(rec, file=None)
+    assert tally.total == 6
+    assert tally.not_failures == {"expected_ref_check": 2}
+
+    table = _table(*[json.dumps(rec) for rec in all_records])
+    answer = event_log_views.errors(table, ())
+    assert answer["failures"] == 6
+    assert answer["not_failures"] == {"expected_ref_check": 2}
+
+    # Kind filtering keeps expected_ref_check scoped to subprocess.
+    job_only = event_log_views.errors(table, ("job",))
+    assert job_only["failures"] == 0
+    assert job_only["not_failures"] == {}
+
+
+def test_errors_view_surfaces_correlated_probes_and_connectivity_transitions() -> None:
+    """Both reachable and failed probe spans plus connectivity.transition marks appear
+    newest-first in ``errors()["connectivity"]`` with Timeline focus keys."""
+
+    table = _table(
+        _line(
+            1,
+            "end",
+            "probe",
+            "probe api.github.com:443",
+            span=10,
+            dur_ms=2012.5,
+            outcome="failed",
+            attrs={
+                "target": "api.github.com:443",
+                "verdict": "connect_timeout",
+                "dns_ms": 5.2,
+                "addresses": [{"address": "20.172.24.160", "result": "timeout", "ms": 2001.4}],
+                "control": {"target": "captive.apple.com:80", "verdict": "reachable"},
+                "cause": "connect_timeout",
+                "message": "GitHub could not be reached",
+            },
+        ),
+        _line(
+            2,
+            "mark",
+            "connectivity",
+            "connectivity.transition",
+            attrs={
+                "event": "state_changed",
+                "state": "offline",
+                "host": "api.github.com",
+                "cause": "connect_timeout",
+                "recovery_epoch": 0,
+                "probe_reachable": False,
+                "probe_verdict": "connect_timeout",
+                "probe_latency_ms": 2001.4,
+                "detail": "TLS handshake timeout",
+            },
+        ),
+        _line(
+            15,
+            "end",
+            "probe",
+            "probe api.github.com:443",
+            span=11,
+            dur_ms=24.1,
+            outcome="ok",
+            attrs={
+                "target": "api.github.com:443",
+                "verdict": "reachable",
+                "dns_ms": 4.1,
+                "connect_ms": 18.3,
+                "addresses": [{"address": "140.82.114.5", "result": "connected", "ms": 18.3}],
+            },
+        ),
+        _line(
+            16,
+            "mark",
+            "connectivity",
+            "connectivity.transition",
+            attrs={
+                "event": "recovered",
+                "state": "online",
+                "host": "api.github.com",
+                "recovery_epoch": 1,
+                "probe_reachable": True,
+                "probe_verdict": "reachable",
+                "probe_latency_ms": 18.3,
+            },
+        ),
+    )
+
+    answer = event_log_views.errors(table, ())
+    conn = answer["connectivity"]
+    assert [(e["kind"], e["key"]) for e in conn] == [
+        ("connectivity", "1@4"),
+        ("probe", "1:11"),
+        ("connectivity", "1@2"),
+        ("probe", "1:10"),
+    ]
+    assert conn[0]["event"] == "recovered"
+    assert conn[0]["state"] == "online"
+    assert conn[0]["probe_reachable"] is True
+    assert conn[0]["probe_latency_ms"] == 18.3
+    assert conn[1]["reachable"] is True
+    assert conn[1]["verdict"] == "reachable"
+    assert conn[1]["latency_ms"] == 18.3
+    assert conn[2]["state"] == "offline"
+    assert conn[2]["detail"] == "TLS handshake timeout"
+    assert conn[3]["reachable"] is False
+    assert conn[3]["verdict"] == "connect_timeout"
+    assert conn[3]["control"] == {"target": "captive.apple.com:80", "verdict": "reachable"}
+
+    # Kind filtering narrows the connectivity list cleanly.
+    probes_only = event_log_views.errors(table, ("probe",))
+    assert [e["kind"] for e in probes_only["connectivity"]] == ["probe", "probe"]
+    marks_only = event_log_views.errors(table, ("connectivity",))
+    assert [e["kind"] for e in marks_only["connectivity"]] == ["connectivity", "connectivity"]
+
+    # Truncation bound keeps the newest CONNECTIVITY_EVENTS_SHOWN (20) entries newest-first.
+    many_lines = [
+        _line(
+            idx + 1,
+            "mark" if idx % 2 == 0 else "end",
+            "connectivity" if idx % 2 == 0 else "probe",
+            "connectivity.transition" if idx % 2 == 0 else "probe api.github.com:443",
+            **(
+                {"attrs": {"event": "state_changed", "state": "degraded", "host": "api.github.com"}}
+                if idx % 2 == 0
+                else {
+                    "span": idx + 100,
+                    "dur_ms": 15.0,
+                    "outcome": "ok",
+                    "attrs": {
+                        "target": "api.github.com:443",
+                        "verdict": "reachable",
+                        "connect_ms": 15.0,
+                    },
+                }
+            ),
+        )
+        for idx in range(event_log_views.CONNECTIVITY_EVENTS_SHOWN + 5)
+    ]
+    bounded = event_log_views.errors(_table(*many_lines), ())["connectivity"]
+    assert len(bounded) == event_log_views.CONNECTIVITY_EVENTS_SHOWN
+    # Entries are ordered newest-first (strictly descending start_ms).
+    start_offsets = [entry["start_ms"] for entry in bounded]
+    assert start_offsets == sorted(start_offsets, reverse=True)
+    assert start_offsets[0] > start_offsets[-1]
 
 
 # ── Bounds ──────────────────────────────────────────────────────────────────────────

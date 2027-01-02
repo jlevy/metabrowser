@@ -1,15 +1,19 @@
-"""``metab ROOT --present``: open a folder, a file, or a GitHub URL in the app or a browser.
+"""``metab open``: open a folder, a file, or a GitHub URL in the app or a browser.
 
 This is the command-line half of opening anything in the native app. It is a client
 mode: it reads ROOT as every mode reads it, clones and fetches nothing itself, and gives
 the app what it needs through LaunchServices, which is how macOS opens a document in an
 app (``open -b``). The app does the rest by running ``metab`` on what it was given, as
-it does for a folder opened in Finder. Where the app is not used, it starts ``metab
-ROOT`` detached, the serve mode that opens a browser once its page answers, and reports
-the server. The ``open_in`` preference (:mod:`metabrowser.open_in`) chooses between the
-two. A dry run loads nothing beyond what ``metab --version`` loads except this module,
-the preference's reader, the property-list reader, and for a link the URL grammar,
-which ``test_present_dry_run_loads_little_beyond_version`` in
+it does for a folder opened in Finder. Where the app is not used, ``metab open`` never
+spawns an implicit detached daemon: on an interactive terminal in text mode it runs
+``serve`` directly in the foreground (live clone progress, Ctrl-C shutdown, Windows
+support); with explicit ``--detach`` it starts ``metab serve`` detached and reports the
+server's URL, PID, and log; and in non-interactive or structured output mode without
+``--detach`` it refuses with ``detach_required`` and names both ``--detach`` and
+``metab serve``. The ``open_in`` preference (:mod:`metabrowser.open_in`) chooses between
+the app and a browser. A dry run loads nothing beyond what ``metab --version`` loads
+except this module, the preference's reader, the property-list reader, and for a link
+the URL grammar, which ``test_present_dry_run_loads_little_beyond_version`` in
 ``tests/test_plugin_public_api.py`` holds.
 
 **Resolving.** :func:`resolve_target` reads ROOT with the ``--path`` it came with:
@@ -57,11 +61,15 @@ starting no server.
 
 **Delivering.** To the app, the handoff goes with ``open -b``. ``open`` returning 0
 means LaunchServices took it, not that a window shows it, and the app cannot answer yet.
-To a browser, :func:`serve_detached` starts ``metab ROOT`` in a session of its own, with
-its output in a log file, and waits for its ``Serving`` line: that server opens the page
-in a browser once it answers, as ``metab ROOT`` in a terminal does, and keeps serving
-after this command exits, until ``kill`` stops it. The report names its address, its
-process ID, and its log. Nothing confirms a window or a browser shows the target, so every
+To a browser, an interactive text session runs :func:`serve_foreground`, which invokes
+``metab serve`` in-process until Ctrl-C (live clone progress, native Windows support, and
+no orphan background servers). With explicit ``--detach``, :func:`serve_detached` starts
+``metab serve TARGET`` in a session of its own, with its output in a log file, and waits
+for its ``Serving`` line: that server opens the page in a browser once it answers and
+keeps serving after this command exits, until ``kill`` stops it; the report names its
+address, its process ID, and its log. Non-interactive or structured (``--json``/``--yaml``)
+browser runs without ``--detach`` start no process and refuse cleanly with
+``detach_required``. Nothing confirms a window or a browser shows the target, so every
 report says ``confirmed: false``.
 """
 
@@ -202,13 +210,24 @@ type DeliveryCode = Literal[
     "server_started",
     "server_starting",
     "server_failed",
+    "detach_required",
     "browser_off",
 ]
 """What became of a target that resolved: taken by LaunchServices, served for a browser,
 or why neither."""
 
 type Destination = Literal["app", "browser", "none"]
-"""Where a target goes: the app, a browser on a server started for it, or nowhere."""
+"""Where a delivered target went: the app, a browser on a server started for it, or nowhere."""
+
+type DecisionDestination = Literal[
+    "app",
+    "browser",
+    "browser_foreground",
+    "browser_detached",
+    "none",
+]
+"""Where a dry run decides a target would go: the app, a foreground or detached browser
+server, or nowhere."""
 
 type DecisionCode = Literal[
     "app_found",
@@ -222,11 +241,13 @@ type DecisionCode = Literal[
     "app_too_old",
     "app_cannot_select_folder",
     "lookup_failed",
+    "detach_required",
     "browser_off",
 ]
 """Why a dry run decided what it did: the app takes the target, the preference is
 ``browser``, no app takes it under ``auto``, the preference could not be read, the app
-code that sends it nowhere, or a browser it would go to that ``config.yml`` turns off."""
+code that sends it nowhere, non-interactive browser delivery without ``--detach``, or a
+browser it would go to that ``config.yml`` turns off."""
 
 # The exit status each delivery code ends the command with (`cli/exit_codes.py`). A
 # server that exited before it said where it serves is a failure like any other, 1.
@@ -243,6 +264,8 @@ DELIVERY_EXIT_CODES: Final[dict[DeliveryCode, int]] = {
     "server_started": 0,
     "server_starting": 0,
     "server_failed": 1,
+    # Browser delivery in non-interactive or structured mode requires explicit --detach.
+    "detach_required": PRESENT_NO_APP_EXIT_CODE,
     # Nothing takes the target: the app does not, and config.yml turns a browser off.
     "browser_off": PRESENT_NO_APP_EXIT_CODE,
 }
@@ -938,11 +961,11 @@ def look_up_app(bundle_ids: Sequence[str]) -> AppFinding:
 
 @dataclass(frozen=True, slots=True)
 class Decision:
-    """Where ``--present`` sends a target, and why."""
+    """Where ``metab open`` sends a target, and why."""
 
     preference: OpenInPreference | None
     """The ``open_in`` in effect, or ``None`` when it could not be read."""
-    delivers_to: Destination
+    delivers_to: DecisionDestination
     code: DecisionCode
     message: str
     finding: AppFinding | None
@@ -963,13 +986,86 @@ class Decision:
         }
 
 
+def interactive_tty() -> bool:
+    """Whether both stdin and stdout are connected to an interactive terminal.
+
+    A module function so tests control TTY detection without replacing stdio globally.
+    """
+
+    try:
+        return bool(sys.stdin.isatty() and sys.stdout.isatty())
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
+def _app_why(preference: OpenInPreference | None) -> str:
+    if preference is not None and preference.value == "app":
+        if preference.source == "flag":
+            return "--open-in app"
+        if preference.source == "environment":
+            return f"{OPEN_IN_ENV}=app"
+        if preference.source == "config":
+            return "open_in: app"
+    return "native app found"
+
+
+def _browser_why(
+    preference: OpenInPreference | None, fallback: tuple[AppRefusalCode, str] | None
+) -> str:
+    if fallback is not None:
+        code = fallback[0]
+        if code == "app_not_found":
+            return "Metabrowser.app not found"
+        if code == "not_macos":
+            return "Metabrowser.app is macOS-only"
+        if code == "app_not_installed":
+            return "Metabrowser.app is not installed in Applications"
+        if code == "app_not_marked":
+            return "Installed Metabrowser.app does not support metab open"
+        if code == "app_too_old":
+            return f"Installed Metabrowser.app is older than {MINIMUM_MACOS_APP_VERSION}"
+        if code == "app_cannot_select_folder":
+            return "Metabrowser.app cannot select a subfolder inside a root"
+        return "Metabrowser.app unavailable"
+    if preference is not None and preference.value == "browser":
+        if preference.source == "flag":
+            return "Browser selected (--open-in browser)"
+        if preference.source == "environment":
+            return f"Browser selected ({OPEN_IN_ENV}=browser)"
+        if preference.source == "config":
+            return "Browser selected (open_in: browser)"
+    return "Browser selected"
+
+
+def _suggested_open_commands(
+    value: str,
+    path: str,
+    *,
+    preference: OpenInPreference | None,
+) -> tuple[str, str]:
+    shown_target = shlex.quote(_shown(value))
+    path_arg = f" --path {shlex.quote(_shown(path))}" if path else ""
+    browser_arg = (
+        " --open-in browser"
+        if preference is not None and preference.value == "browser" and preference.source == "flag"
+        else ""
+    )
+    if value.startswith("-"):
+        return (
+            f"metab open --detach{browser_arg}{path_arg} -- {shown_target}",
+            f"metab serve{path_arg} -- {shown_target}",
+        )
+    return (
+        f"metab open --detach{browser_arg} {shown_target}{path_arg}",
+        f"metab serve {shown_target}{path_arg}",
+    )
+
+
 _BROWSER_PREFERRED: Final = (
-    "open_in is browser, so metab open looks for no app and starts a metab server for the "
-    "target that opens it in a browser"
+    "open_in is browser, so metab open looks for no app and opens the target in a browser"
 )
 _BROWSER_FALLBACK: Final = (
-    "no app takes the target, so under open_in auto metab open starts a metab server for it "
-    "that opens it in a browser"
+    "no app takes the target, so under open_in auto metab open opens the target in a browser"
 )
 
 
@@ -1017,7 +1113,11 @@ def allow_browser(decision: Decision, directory: Path | None = None) -> Decision
     :class:`~metabrowser.open_in.OpenInError` when the file cannot be read.
     """
 
-    if decision.delivers_to != "browser" or browser_delivery_allowed(directory):
+    if decision.delivers_to not in {
+        "browser",
+        "browser_foreground",
+        "browser_detached",
+    } or browser_delivery_allowed(directory):
         return decision
     why = "open_in is browser" if decision.fallback is None else "no app takes the target"
     return Decision(
@@ -1025,6 +1125,59 @@ def allow_browser(decision: Decision, directory: Path | None = None) -> Decision
         "none",
         "browser_off",
         f"{why}, but {_BROWSER_OFF}",
+        decision.finding,
+        decision.fallback,
+    )
+
+
+def choose_browser_mode(
+    decision: Decision,
+    *,
+    value: str,
+    path: str,
+    detach: bool,
+    interactive: bool,
+    output_format: OutputFormat,
+) -> Decision:
+    """Refine a browser decision into foreground serve, detached server, or refusal.
+
+    Never spawns an implicit detached daemon: interactive text sessions serve directly in
+    the foreground, explicit ``--detach`` starts a detached background server, and
+    non-interactive or structured sessions without ``--detach`` refuse cleanly with
+    ``detach_required``.
+    """
+
+    if decision.delivers_to != "browser":
+        return decision
+    why = _browser_why(decision.preference, decision.fallback)
+    if detach:
+        return Decision(
+            decision.preference,
+            "browser_detached",
+            decision.code,
+            f"{why}; would start a detached local server (--detach) and open your browser",
+            decision.finding,
+            decision.fallback,
+        )
+    if interactive and output_format == "text":
+        return Decision(
+            decision.preference,
+            "browser_foreground",
+            decision.code,
+            f"{why}; would start a local server in the foreground and open your browser "
+            "(Ctrl-C to stop)",
+            decision.finding,
+            decision.fallback,
+        )
+    mode_note = "in non-interactive mode" if not interactive else "with structured output"
+    detach_cmd, serve_cmd = _suggested_open_commands(value, path, preference=decision.preference)
+    return Decision(
+        decision.preference,
+        "none",
+        "detach_required",
+        f"{why}, and metab open does not start a background server automatically {mode_note}; "
+        f"run `{detach_cmd}` to start a detached server (prints URL, PID, and log), "
+        f"or run `{serve_cmd}` under your own process manager",
         decision.finding,
         decision.fallback,
     )
@@ -1087,7 +1240,12 @@ def _send(bundle_id: str, handoff: Sequence[str]) -> str | None:
     return f"open exited with status {result.returncode}{detail}"
 
 
-def send_to_app(target: Presentable, finding: AppFinding) -> Delivery:
+def send_to_app(
+    target: Presentable,
+    finding: AppFinding,
+    *,
+    preference: OpenInPreference | None = None,
+) -> Delivery:
     """Hand *target* to the app *finding* names, which ``open -b`` resolves to that bundle,
     or report why *finding* names none."""
 
@@ -1104,13 +1262,15 @@ def send_to_app(target: Presentable, finding: AppFinding) -> Delivery:
             finding.bundle_id,
             finding.bundle_path,
         )
+    shown = _shown(target.handoff[-1])
+    why = _app_why(preference)
     return Delivery(
         "app",
         finding.bundle_id,
         finding.bundle_path,
         "not_confirmed",
-        "macOS handed the target to Metabrowser.app; the app does not reply yet, so nothing "
-        "confirms that a window shows it",
+        f"Opening {shown} in {APP_BUNDLE_NAME}.app ({why}); macOS accepted the handoff, "
+        "and nothing confirms a window shows it yet",
     )
 
 
@@ -1359,16 +1519,74 @@ def _serve_arguments(value: str, path: str) -> list[str]:
     return [*server_command, "serve", *(("--path", path) if path else ()), "--", value]
 
 
+def serve_foreground(
+    target: Presentable,
+    value: str,
+    path: str,
+    *,
+    log_level: str = "",
+    offline: bool = False,
+) -> None:
+    """Run ``metab serve`` directly in the foreground for *target*.
+
+    All server and cache imports are deferred here so ``metab open --dry-run`` never
+    loads uvicorn, Starlette, or cache storage modules.
+    """
+
+    from contextlib import ExitStack
+
+    from metabrowser.cli.core.options import DEFAULT_BIND_HOST, DEFAULT_SERVE_PORT
+    from metabrowser.storage_lease import cache_use_scope
+
+    with ExitStack() as stack:
+        stack.enter_context(cache_use_scope(reuse=True))
+        if offline:
+            from metabrowser.connectivity import ConnectivityCoordinator, bind_connectivity
+
+            stack.enter_context(bind_connectivity(ConnectivityCoordinator(manual_offline=True)))
+        if os.path.isabs(target.root):
+            from metabrowser.cli.serve import run_serve
+
+            run_serve(
+                Path(value),
+                path=path,
+                port=DEFAULT_SERVE_PORT,
+                host=DEFAULT_BIND_HOST,
+                no_open=False,
+                log_level=log_level,
+            )
+            return
+
+        from metabrowser.cache.providers import url_reducers
+        from metabrowser.cache.urls import GitSource, classify_root_argument
+        from metabrowser.cli.git_pin_cli import run_serve_pin
+
+        classified = classify_root_argument(value, reducers=url_reducers())
+        if not isinstance(classified, GitSource):
+            raise CLIError(f"cannot serve target in foreground: {_shown(value)}")
+        run_serve_pin(
+            classified,
+            path=path,
+            port=DEFAULT_SERVE_PORT,
+            host=DEFAULT_BIND_HOST,
+            no_open=False,
+            log_level=log_level,
+        )
+
+
 def serve_detached(
     target: Presentable,
     value: str,
     path: str,
     *,
     fallback: tuple[AppRefusalCode, str] | None = None,
+    preference: OpenInPreference | None = None,
+    log_level: str = "",
+    offline: bool = False,
 ) -> Delivery:
-    """Start ``metab ROOT`` for a browser, detached, and report it once it answers.
+    """Start ``metab serve TARGET`` for a browser, detached, and report it once it answers.
 
-    *value* and *path* are ROOT and ``--path`` as given, which the server is given too;
+    *value* and *path* are TARGET and ``--path`` as given, which the server is given too;
     *target* is what they resolved to, whose root the server must answer for before the
     report says it started.
 
@@ -1377,16 +1595,25 @@ def serve_detached(
     rest), so neither this command's exit nor its terminal's hangup reaches it, and
     nothing reading this command's output waits on the server.
     It is serve mode, which opens the page in a browser once it answers: what a user who
-    ran ``metab ROOT`` would get, in the same working directory and environment, with one
-    variable set. Its stdin is never a terminal, so it is told whether to record the root
-    as a recent target: as this command would itself (``recent_targets.serve_records``),
-    so a person's ``--present`` at a terminal records it and an agent's does not.
+    ran ``metab serve TARGET`` would get, in the same working directory and environment,
+    with one variable set. Its stdin is never a terminal, so it is told whether to record
+    the root as a recent target: as this command would itself
+    (``recent_targets.serve_records``), so a person's ``metab open --detach`` at a
+    terminal records it and an agent's does not.
     """
 
     # Imported here: a dry run, which never starts a server, loads little.
     from metabrowser.recent_targets import RECORD_ENV, serve_records
 
     argv = _serve_arguments(value, path)
+    extra: list[str] = []
+    if log_level:
+        extra += ["--log-level", log_level]
+    if offline:
+        extra.append("--offline")
+    if extra and "--" in argv:
+        sep = argv.index("--")
+        argv = [*argv[:sep], *extra, *argv[sep:]]
     environment = {**os.environ, RECORD_ENV: "1" if serve_records() else "0"}
     if os.name != "posix":
         return Delivery(
@@ -1441,6 +1668,7 @@ def serve_detached(
     pid = server.pid
     heard = _await_server(server, log_path, target, server_announce_timeout_s)
     log = _shown(log_path)
+    why = _browser_why(preference, fallback)
     if heard.status is not None:
         said = f": {display_segment(heard.tail[-1].encode())}" if heard.tail else ""
         when = "after it said where it serves" if heard.url else "before it said where it serves"
@@ -1465,10 +1693,9 @@ def serve_detached(
             None,
             None,
             "server_starting",
-            f"a metab server for the target runs detached and {said} after "
-            f"{server_announce_timeout_s:g} s, as a first clone can take minutes; it opens "
-            f"the page in a browser once it answers. Its output is in {log}; stop it with "
-            f"kill {pid}",
+            f"{why}; detached local server (--detach) {said} after "
+            f"{server_announce_timeout_s:g} s, as a first clone can take minutes "
+            f"(pid {pid}, log {log}; stop with kill {pid}); opens in your browser once ready",
             pid=pid,
             log=log_path,
             fallback=fallback,
@@ -1478,9 +1705,9 @@ def serve_detached(
         None,
         None,
         "server_started",
-        f"a metab server for the target runs detached at {heard.url}, which answers as the "
-        f"target's, and opens it in a browser once the page answers; nothing confirms that "
-        f"a browser shows it. Its output is in {log}; stop it with kill {pid}",
+        f"{why}; started detached local server (--detach) at {heard.url} "
+        f"(pid {pid}, log {log}; stop with kill {pid}); opens in your browser once ready, "
+        "nothing confirms a browser shows it",
         url=heard.url,
         pid=pid,
         log=log_path,
@@ -1771,6 +1998,7 @@ def _dry_run(
     output_format: OutputFormat,
     open_in: str | None,
     app_bundle_id: str | None,
+    detach: bool = False,
 ) -> None:
     """Resolve ROOT and decide where it goes, sending nothing and starting nothing.
 
@@ -1798,6 +2026,15 @@ def _dry_run(
             decision = Decision(
                 decision.preference, "none", "preference_unreadable", str(exc), decision.finding
             )
+        else:
+            decision = choose_browser_mode(
+                decision,
+                value=value,
+                path=path,
+                detach=detach,
+                interactive=interactive_tty(),
+                output_format=output_format,
+            )
     _print_decision(target, decision, output_format=output_format)
 
 
@@ -1810,11 +2047,14 @@ def run_present(
     output_format: OutputFormat = "text",
     app_bundle_id: str | None,
     open_in: str | None = None,
+    detach: bool = False,
+    log_level: str = "",
+    offline: bool = False,
 ) -> None:
-    """Resolve ROOT, decide where it goes, and unless *dry_run* send it there.
+    """Resolve TARGET, decide where it goes, and unless *dry_run* open it there.
 
-    Exits with what happened: a refusal, no app under ``app``, LaunchServices that could
-    not be asked, or a server that did not start.
+    Exits with what happened: a refusal, no app under ``app``, browser delivery needing
+    ``--detach``, LaunchServices that could not be asked, or a server that did not start.
     """
 
     if dry_run:
@@ -1825,58 +2065,85 @@ def run_present(
             output_format=output_format,
             open_in=open_in,
             app_bundle_id=app_bundle_id,
+            detach=detach,
         )
         return
     preference, bundle_ids = _settings(open_in, app_bundle_id)
     target = resolve_target(value, path, local=local)
     if isinstance(target, Refusal):
         _refuse(target, output_format=output_format, dry_run=False, preference=preference)
-    decision = allow_browser(decide(target, preference, bundle_ids))
-    if decision.delivers_to == "browser":
-        delivery = serve_detached(target, value, path, fallback=decision.fallback)
-    elif decision.code == "browser_off":
+    decision = choose_browser_mode(
+        allow_browser(decide(target, preference, bundle_ids)),
+        value=value,
+        path=path,
+        detach=detach,
+        interactive=interactive_tty(),
+        output_format=output_format,
+    )
+    if decision.delivers_to == "browser_foreground":
+        why = _browser_why(preference, decision.fallback)
+        typer.echo(
+            f"{why}; starting local server in the foreground and opening your browser "
+            "(Ctrl-C to stop)."
+        )
+        serve_foreground(target, value, path, log_level=log_level, offline=offline)
+        return
+    if decision.delivers_to == "browser_detached":
+        delivery = serve_detached(
+            target,
+            value,
+            path,
+            fallback=decision.fallback,
+            preference=preference,
+            log_level=log_level,
+            offline=offline,
+        )
+    elif decision.code == "browser_off" or decision.code == "detach_required":
         found = decision.finding
         delivery = Delivery(
             "none",
             found.bundle_id if found else None,
             found.bundle_path if found else None,
-            "browser_off",
+            decision.code,
             decision.message,
             fallback=decision.fallback,
         )
     else:
         # A decision for the app, or for nowhere, follows looking for the app.
         assert decision.finding is not None
-        delivery = send_to_app(target, decision.finding)
+        delivery = send_to_app(target, decision.finding, preference=preference)
     if output_format != "text":
         _print_structured(
             _report(delivery, target, delivery.code, delivery.message, preference),
             output_format,
         )
     elif delivery.delivered_to == "none":
-        where = "served" if delivery.code in {"server_failed", "browser_off"} else "sent to the app"
+        where = (
+            "served"
+            if delivery.code in {"server_failed", "browser_off", "detach_required"}
+            else "sent to the app"
+        )
         typer.echo(f"Error: not {where}: {delivery.message} ({delivery.code})", err=True)
+    elif delivery.delivered_to == "app":
+        shown = _shown(target.handoff[-1]) if target.handoff else _shown(target.root)
+        typer.echo(
+            f"Opening {shown} in {APP_BUNDLE_NAME}.app ({_app_why(preference)}; "
+            "macOS accepted handoff)."
+        )
     else:
-        lines = [f"delivered_to: {delivery.delivered_to}", _preference_line(preference)]
-        if delivery.delivered_to == "app":
-            lines += [
-                f"bundle_id: {delivery.bundle_id}",
-                f"bundle_path: {_shown(delivery.bundle_path or '')}",
-            ]
+        why = _browser_why(preference, delivery.fallback)
+        log = _shown(delivery.log or "")
+        if delivery.code == "server_started":
+            typer.echo(
+                f"{why}; started detached local server (--detach) at {delivery.url} "
+                f"(pid {delivery.pid}, log {log}; stop with kill {delivery.pid})."
+            )
         else:
-            lines += [
-                f"url: {delivery.url or '(not yet)'}",
-                f"pid: {delivery.pid}",
-                f"log: {_shown(delivery.log or '')}",
-            ]
-        lines += [
-            *_target_lines(target),
-            "confirmed: false",
-            f"code: {delivery.code}",
-            f"reason: {delivery.message}",
-            *_fallback_lines(delivery.fallback),
-        ]
-        typer.echo("\n".join(lines))
+            typer.echo(
+                f"{why}; detached local server (--detach) is still starting after "
+                f"{server_announce_timeout_s:g} s (pid {delivery.pid}, log {log}; "
+                f"stop with kill {delivery.pid})."
+            )
     if delivery.exit_code:
         _exit(delivery.exit_code)
 
@@ -1902,6 +2169,7 @@ __all__ = [
     "AppRefusalCode",
     "Decision",
     "DecisionCode",
+    "DecisionDestination",
     "Delivery",
     "DeliveryCode",
     "Destination",
@@ -1912,10 +2180,12 @@ __all__ = [
     "allow_browser",
     "app_refusal",
     "bundle_lookup",
+    "choose_browser_mode",
     "decide",
     "doctor_open_in",
     "find_app",
     "install_locations",
+    "interactive_tty",
     "is_installed",
     "look_up_app",
     "meets_release",
@@ -1927,6 +2197,7 @@ __all__ = [
     "run_present",
     "send_to_app",
     "serve_detached",
+    "serve_foreground",
     "server_announce_timeout_s",
     "server_command",
     "server_log_directory",

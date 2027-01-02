@@ -149,7 +149,9 @@ const securityResult = {
   dynamicEventHidden: dynamicEvent.style.display === "none",
   unknownEventHiddenWhenFiltering: dynamicUnknownEvent.style.display === "none",
   mixedUnknownKindHasNoChip: !container.innerHTML.includes('data-chip-value="unknown"'),
-  dynamicLabelIsReadable: container.innerHTML.includes(">queue operation (1)</button>"),
+  dynamicLabelIsReadable: container.innerHTML.includes(
+    '>queue operation<span class="control-tally"> 1</span></button>',
+  ),
 };
 if (listeners.click) {
   listeners.click({ target: dynamicChip });

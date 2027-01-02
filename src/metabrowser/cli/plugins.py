@@ -104,14 +104,18 @@ def _plugin_summary(
 
 
 def _plugin_assets(plugin: LoadedPlugin) -> list[str]:
-    """Return sorted asset paths relative to the plugin root."""
+    """Return sorted asset paths relative to the plugin root, omitting Python bytecode."""
     if not plugin.static_root.is_dir():
         return []
-    return [
-        child.relative_to(plugin.static_root).as_posix()
-        for child in sorted(plugin.static_root.rglob("*"))
-        if child.is_file()
-    ]
+    assets: list[str] = []
+    for child in sorted(plugin.static_root.rglob("*")):
+        if not child.is_file():
+            continue
+        rel = child.relative_to(plugin.static_root)
+        if "__pycache__" in rel.parts or child.suffix in {".pyc", ".pyo"}:
+            continue
+        assets.append(rel.as_posix())
+    return assets
 
 
 def _plugin_details(

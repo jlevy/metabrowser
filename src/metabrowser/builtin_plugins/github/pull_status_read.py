@@ -650,7 +650,10 @@ async def ask_github(
         return await gh_graphql(query, variables, now=now)
     except GhError as exc:
         raise PullDataError(
-            refresh_outcome_for_error(exc), str(exc), reset_at=exc.reset_at
+            refresh_outcome_for_error(exc),
+            str(exc),
+            reset_at=exc.reset_at,
+            connectivity_recorded=exc.connectivity_recorded,
         ) from exc
 
 

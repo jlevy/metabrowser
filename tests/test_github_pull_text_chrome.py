@@ -16,6 +16,7 @@ Without Chrome this skips (``require_chrome`` in ``tests/required_tools.py``).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -24,7 +25,15 @@ from pathlib import Path
 import pytest
 
 from metabrowser import kpress_adapter
+from metabrowser.fonts import (
+    BUILTIN_FONTSET_IDS,
+    FontsetManifest,
+    ResolvedFontFace,
+    compile_fontset_css,
+    load_builtin_fontset,
+)
 from metabrowser.inert_html import harden
+from metabrowser.settings import DOC_MAX_CHARS_DEFAULT
 from tests.process_group import GROUP_STOP_S, PROFILE_TEARDOWN_S, run_in_own_group
 from tests.required_tools import require_chrome, require_node
 
@@ -122,6 +131,47 @@ def _kpress_static(into: Path) -> list[str]:
     return sheets
 
 
+PARITY_MARKDOWN = "\n\n".join(
+    [
+        "A representative paragraph long enough to wrap across multiple lines in both standalone "
+        "Markdown documents and boxed pull request cards so live measure parity can be verified.",
+        "> A quoted paragraph inside a card should reclaim the wide trailing margin that "
+        "standalone essays reserve on the right edge.",
+        "- First unordered list item.\n- Second unordered list item.",
+        "1. First ordered list item.\n2. Second ordered list item.",
+    ]
+)
+PARITY_FONTSETS = BUILTIN_FONTSET_IDS
+
+
+def _parity_fontset_css() -> str:
+    """Compile production fontset rules for the measure-parity sweep across fontsets."""
+
+    chunks: list[str] = []
+    for fontset_id in PARITY_FONTSETS:
+        fontset = load_builtin_fontset(fontset_id)
+        faces = [
+            ResolvedFontFace(
+                role=role,
+                weight="300 800",
+                style="normal",
+                unicode_range="U+0000-00FF",
+                sha256=hashlib.sha256(f"{fontset_id}:{role}".encode()).hexdigest(),
+                size_bytes=42_000,
+                source_url=f"https://fonts.gstatic.com/{fontset_id}-{role}.woff2",
+            )
+            for role in ("sans", "serif")
+        ]
+        manifest = FontsetManifest(
+            fontset_id=fontset_id,
+            sources_digest=hashlib.sha256(fontset_id.encode()).hexdigest(),
+            pulled_at="2027-01-01T00:00:00Z",
+            faces=faces,
+        )
+        chunks.append(compile_fontset_css(fontset, manifest))
+    return "\n".join(chunks)
+
+
 def test_a_heading_is_nearer_its_section_than_what_precedes_it_in_chrome(
     tmp_path: Path, chrome_profile: Path
 ) -> None:
@@ -134,6 +184,10 @@ def test_a_heading_is_nearer_its_section_than_what_precedes_it_in_chrome(
                 "sheets": sheets,
                 "texts": [{"part": part, "html": _rendered(text)} for part, text in TEXTS.items()],
                 "document": _rendered(DESCRIPTION),
+                "parityHtml": _rendered(PARITY_MARKDOWN),
+                "parityFontsets": list(PARITY_FONTSETS),
+                "docMaxChars": DOC_MAX_CHARS_DEFAULT,
+                "fontsetCss": _parity_fontset_css(),
             }
         ),
         encoding="utf-8",
