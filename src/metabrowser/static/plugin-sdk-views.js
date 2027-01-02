@@ -14529,6 +14529,23 @@
   /** @type {WeakMap<HTMLElement, number>} */
   const _fragmentMountGenerations = new WeakMap();
 
+  /** Restrict a KPress asset manifest to validated same-origin stylesheets only (never
+   * scripts or import maps) for inert untrusted-Markdown fragments.
+   * @param {Record<string, unknown>} rawManifest
+   * @returns {KpressManifest}
+   */
+  function _inertStylesheetManifest(rawManifest) {
+    const manifest = /** @type {KpressManifest} */ (rawManifest);
+    _validateKpressAssetManifest(manifest);
+    return {
+      ...manifest,
+      import_map: {},
+      assets: manifest.assets.filter(
+        (asset) => asset?.entry_point === true && asset.loading === "stylesheet",
+      ),
+    };
+  }
+
   /** @type {Window["metabrowser"]["mountMarkdownFragment"]} */
   const mountMarkdownFragment = async (host, { path, sourceText, signal }) => {
     if (typeof sourceText !== "string") {
@@ -14537,13 +14554,25 @@
     signal?.throwIfAborted();
     const generation = (_fragmentMountGenerations.get(host) ?? 0) + 1;
     _fragmentMountGenerations.set(host, generation);
+    const cachedEntry =
+      global.MetabrowserInertHtml?.getCachedFragmentEntry?.(path, sourceText) ?? null;
+    const cachedAssets = cachedEntry?.assets ?? null;
+    const useCache = cachedEntry !== null && cachedAssets !== null;
+    if (useCache) {
+      // Abort any superseded in-flight render targeting this host.
+      _kpressInflight.get(host)?.abort();
+    }
     const [rendered] = await Promise.all([
-      mb.fetchKpressRender({ path }, "document", {
-        sourceText,
-        signal,
-        dedupKey: host,
-        fragment: true,
-      }),
+      useCache
+        ? loadKpressAssets(_inertStylesheetManifest(cachedAssets))
+            .catch(() => {})
+            .then(() => ({ html: cachedEntry.html, assets: cachedAssets }))
+        : mb.fetchKpressRender({ path }, "document", {
+            sourceText,
+            signal,
+            dedupKey: host,
+            fragment: true,
+          }),
       mb.ensureAsset("inert-html"),
     ]);
     signal?.throwIfAborted();
@@ -14554,30 +14583,43 @@
     if (!inert) {
       throw new Error("The inert Markdown renderer is unavailable");
     }
-    const doc = host.ownerDocument;
-    const wrapper = doc.createElement("div");
-    wrapper.className = "metabrowser-kpress-host";
-    const article = doc.createElement("article");
-    article.className = "kpress kpress-inert";
-    article.append(
-      inert.kpressProse(
-        inert.sanitizeHtml(rendered.html, null, false, {
-          allowImages: false,
-          allowHeadingIds: false,
-        }),
-        doc,
-      ),
-    );
-    wrapper.append(article);
-    host.replaceChildren(wrapper);
+    if (typeof rendered.html !== "string") {
+      throw new Error("The inert Markdown renderer returned invalid HTML");
+    }
+    if (!useCache) {
+      const safeAssets =
+        rendered.assets && typeof rendered.assets === "object"
+          ? _inertStylesheetManifest(/** @type {Record<string, unknown>} */ (rendered.assets))
+          : null;
+      inert.setCachedFragment?.(path, sourceText, rendered.html, safeAssets);
+    }
+    const mounted = inert.mountInertMarkdown(host, rendered.html);
     return {
       dispose: () => {
         if (_fragmentMountGenerations.get(host) === generation) {
           _fragmentMountGenerations.set(host, generation + 1);
         }
-        wrapper.remove();
+        mounted.dispose();
       },
     };
+  };
+
+  /** @type {Window["metabrowser"]["renderMarkdownFragments"]} */
+  const renderMarkdownFragments = async ({ path, fragments, signal }) => {
+    signal?.throwIfAborted();
+    await mb.ensureAsset("inert-html");
+    signal?.throwIfAborted();
+    const inert = global.MetabrowserInertHtml;
+    if (!inert?.renderFragmentsBatch) {
+      throw new Error("The inert Markdown renderer is unavailable");
+    }
+    return inert.renderFragmentsBatch({
+      path,
+      fragments,
+      signal,
+      validateManifest: (assets) => _inertStylesheetManifest(assets),
+      loadAssets: (assets) => loadKpressAssets(_inertStylesheetManifest(assets)),
+    });
   };
 
   const zap = // Lucide `zap`
@@ -14666,6 +14708,7 @@
     formatNumber,
     latencyClass,
     mountMarkdownFragment,
+    renderMarkdownFragments,
     objects,
     pulseGlyph,
     mountViewHeaderFrame,

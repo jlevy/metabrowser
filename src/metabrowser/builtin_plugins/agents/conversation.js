@@ -2,6 +2,7 @@
 // subagents up to INLINE_DEPTH and full-pane drill-down beyond it.
 import {
   childSubject,
+  collectPrerenderableProse,
   computeWindowTrim,
   conversationGroups,
   createConversationSearch,
@@ -498,6 +499,11 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable,
     const ages = new Map();
     /** @type {Map<HTMLElement, MessageFragment>} */
     const fragments = new Map();
+    /** @type {WeakMap<Page, MetabrowserMarkdownFragmentBatch>} */
+    const pageBatches = new WeakMap();
+    /** @type {MetabrowserMarkdownFragmentBatch | null} */
+    let currentBatch = null;
+    let currentRenderPath = ("path" in subject ? subject.path : "") || path;
     let active = false;
     let paused = false;
     let ready = false;
@@ -740,16 +746,47 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable,
 
     /** @param {Record<string, string>} reqQuery @param {AbortSignal} signal */
     async function read(reqQuery, signal) {
+      /** @type {Page} */
+      let page;
       if (openingPage && reqQuery.path === path && !reqQuery.before && !reqQuery.after) {
         const first = openingPage;
         openingPage = undefined;
-        const page = await first;
+        const prefetched = await first;
         signal.throwIfAborted();
-        if (page?.source.kind && page.source.kind !== "unavailable") {
-          return page;
+        if (prefetched?.source.kind && prefetched.source.kind !== "unavailable") {
+          page = prefetched;
+        } else {
+          page = await readConversation(mb, reqQuery, signal);
+        }
+      } else {
+        page = await readConversation(mb, reqQuery, signal);
+      }
+      signal.throwIfAborted();
+      if (page.source.kind === "unavailable") {
+        return page;
+      }
+      const renderPath = page.source.path || ("path" in subject ? subject.path : "") || path;
+      const proseTexts = collectPrerenderableProse(
+        page.rows,
+        (text) => structuredMessage(text) !== null,
+      );
+      if (renderPath && proseTexts.length > 0 && typeof mb.renderMarkdownFragments === "function") {
+        try {
+          const batch = await mb.renderMarkdownFragments({
+            path: renderPath,
+            fragments: proseTexts,
+            signal,
+          });
+          signal.throwIfAborted();
+          pageBatches.set(page, batch);
+        } catch (error) {
+          if (signal.aborted) {
+            throw error;
+          }
+          // Fall back cleanly to per-row lazy rendering when the batch call fails.
         }
       }
-      return readConversation(mb, reqQuery, signal);
+      return page;
     }
 
     function drawStatus() {
@@ -958,15 +995,38 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable,
       if (!sourceText) {
         return;
       }
+      const fragmentPath = row.locator.path ?? currentRenderPath;
       if (prose) {
         node.classList.add("chrome-prose", "agents-conversation-rich-text");
+        // Mount pre-rendered inert KPress HTML synchronously before DOM insertion so
+        // assistant messages and plans paint formatted on Frame 1 with zero raw-Markdown flash.
+        if (currentBatch?.has(sourceText)) {
+          try {
+            const handle = currentBatch.mount(node, sourceText);
+            if (handle) {
+              node.classList.add("agents-conversation-markdown");
+              fragments.set(node, {
+                sourceText,
+                path: fragmentPath,
+                prose: true,
+                controller: null,
+                handle,
+                settled: true,
+              });
+              ownedFragments?.push(node);
+              return;
+            }
+          } catch {
+            // Isolate unexpected mount errors so paint() completes and lazy fallback takes over.
+          }
+        }
       }
       // Keep plain text visible while rich Markdown / JSON Tree renders lazily so there is
       // zero layout jump and zero visible loading prose (`test_loading_states.py`).
       node.setAttribute("aria-busy", "true");
       fragments.set(node, {
         sourceText,
-        path: row.locator.path ?? path,
+        path: fragmentPath,
         prose,
         controller: null,
         handle: null,
@@ -1329,51 +1389,58 @@ export async function mountConversation(host, viewHost, mb, path, onUnavailable,
 
       search.add(rows, direction === "before" && !page.reset);
 
-      if (direction === "before" && !page.reset) {
-        const firstEl = list.firstElementChild;
-        const edgeIsActivity =
-          firstEl instanceof HTMLElement && firstEl.dataset.agentsGroup === "activity";
-        const edgeCount = edgeIsActivity ? Number(firstEl.dataset.agentsActivityCount || "0") : 0;
-        const plan = planBoundaryActivityMerge(grouped, "before", edgeIsActivity, edgeCount);
-        if (plan.mergedRows.length && firstEl instanceof HTMLElement) {
-          mergeIntoActivityGroup(firstEl, plan.mergedRows, "before", ancestry);
-        }
-        const nodes = plan.standaloneGroups.map((group) => groupRow(group, ancestry));
-        if (nodes.length) {
-          list.prepend(...nodes);
-        }
-        if (scroller) {
-          scroller.scrollTop = top + scroller.scrollHeight - previousScrollHeight;
-        }
-        trimWindow("before");
-      } else {
-        const lastEl = list.lastElementChild;
-        const edgeIsActivity =
-          direction === "after" &&
-          !page.reset &&
-          lastEl instanceof HTMLElement &&
-          lastEl.dataset.agentsGroup === "activity";
-        const edgeCount = edgeIsActivity ? Number(lastEl.dataset.agentsActivityCount || "0") : 0;
-        const plan =
-          direction === "after" && !page.reset
-            ? planBoundaryActivityMerge(grouped, "after", edgeIsActivity, edgeCount)
-            : { mergedRows: [], standaloneGroups: grouped };
-        if (plan.mergedRows.length && lastEl instanceof HTMLElement) {
-          mergeIntoActivityGroup(lastEl, plan.mergedRows, "after", ancestry);
-        }
-        const nodes = plan.standaloneGroups.map((group) => groupRow(group, ancestry));
-        if (nodes.length) {
-          list.append(...nodes);
-        }
-        trimWindow(direction);
-        if (direction === "after" && !page.reset && rows.length) {
-          if (atEnd) {
-            followLatest();
-            fresh = 0;
-          } else {
-            fresh += rows.length;
+      currentBatch = pageBatches.get(page) ?? null;
+      pageBatches.delete(page);
+      currentRenderPath = page.source.path || ("path" in subject ? subject.path : "") || path;
+      try {
+        if (direction === "before" && !page.reset) {
+          const firstEl = list.firstElementChild;
+          const edgeIsActivity =
+            firstEl instanceof HTMLElement && firstEl.dataset.agentsGroup === "activity";
+          const edgeCount = edgeIsActivity ? Number(firstEl.dataset.agentsActivityCount || "0") : 0;
+          const plan = planBoundaryActivityMerge(grouped, "before", edgeIsActivity, edgeCount);
+          if (plan.mergedRows.length && firstEl instanceof HTMLElement) {
+            mergeIntoActivityGroup(firstEl, plan.mergedRows, "before", ancestry);
+          }
+          const nodes = plan.standaloneGroups.map((group) => groupRow(group, ancestry));
+          if (nodes.length) {
+            list.prepend(...nodes);
+          }
+          if (scroller) {
+            scroller.scrollTop = top + scroller.scrollHeight - previousScrollHeight;
+          }
+          trimWindow("before");
+        } else {
+          const lastEl = list.lastElementChild;
+          const edgeIsActivity =
+            direction === "after" &&
+            !page.reset &&
+            lastEl instanceof HTMLElement &&
+            lastEl.dataset.agentsGroup === "activity";
+          const edgeCount = edgeIsActivity ? Number(lastEl.dataset.agentsActivityCount || "0") : 0;
+          const plan =
+            direction === "after" && !page.reset
+              ? planBoundaryActivityMerge(grouped, "after", edgeIsActivity, edgeCount)
+              : { mergedRows: [], standaloneGroups: grouped };
+          if (plan.mergedRows.length && lastEl instanceof HTMLElement) {
+            mergeIntoActivityGroup(lastEl, plan.mergedRows, "after", ancestry);
+          }
+          const nodes = plan.standaloneGroups.map((group) => groupRow(group, ancestry));
+          if (nodes.length) {
+            list.append(...nodes);
+          }
+          trimWindow(direction);
+          if (direction === "after" && !page.reset && rows.length) {
+            if (atEnd) {
+              followLatest();
+              fresh = 0;
+            } else {
+              fresh += rows.length;
+            }
           }
         }
+      } finally {
+        currentBatch = null;
       }
 
       ready = true;

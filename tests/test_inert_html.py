@@ -24,7 +24,7 @@ from metabrowser.git.message import COMMIT_MESSAGE_LINK_BASE
 from metabrowser.inert_html import harden
 from tests.github_pull_fixture import HOSTILE_COMMENT, allowlist_violations, html_tree
 from tests.golden_harness import check_recording, run_session
-from tests.required_tools import needs_node
+from tests.required_tools import needs_node, require_node
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 INERT_JS = REPO_ROOT / "src" / "metabrowser" / "static" / "inert-html.js"
@@ -1098,3 +1098,321 @@ def test_the_browser_names_prose_elements_by_element() -> None:
         {"pre.kpress-code": [{"code": []}]},
         {"div.kpress-table-wrap": [{"table.kpress-table": []}]},
     ]
+
+
+def test_render_fragments_batch_deduplicates_chunks_caches_and_sanitizes() -> None:
+    """``MetabrowserInertHtml.renderFragmentsBatch`` deduplicates repeated strings, chunks
+    by item count and byte budget, excludes oversized/lone-surrogate inputs, reuses and
+    invalidates the scoped bounded LRU cache, invokes ``loadAssets`` on 100% cache hits,
+    preserves partial successes across batch errors, validates length before loading assets,
+    and strips disallowed tags/images/heading-ids on synchronous ``mount()``."""
+
+    node = require_node()
+    script = r"""
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const [inertPath] = process.argv.slice(1);
+
+// Minimal DOM supporting mountInertMarkdown + sanitizeHtml (<template> + scratch doc).
+class FakeNode {
+  constructor(nodeType, tagName = "") {
+    this.nodeType = nodeType;
+    this.tagName = tagName;
+    this.childNodes = [];
+    this.parentNode = null;
+    this.parentElement = null;
+    this.attributes = [];
+    this.className = "";
+    this.textContent = "";
+    this.ownerDocument = null;
+  }
+  get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
+  append(...nodes) {
+    for (const n of nodes) {
+      if (typeof n === "string") {
+        const t = this.ownerDocument.createTextNode(n);
+        this.append(t);
+        continue;
+      }
+      if (n.parentNode) n.parentNode.removeChild(n);
+      n.parentNode = this;
+      n.parentElement = this.nodeType === 1 ? this : null;
+      this.childNodes.push(n);
+    }
+  }
+  removeChild(child) {
+    const idx = this.childNodes.indexOf(child);
+    if (idx >= 0) this.childNodes.splice(idx, 1);
+    child.parentNode = null;
+    child.parentElement = null;
+  }
+  remove() {
+    if (this.parentNode) this.parentNode.removeChild(this);
+  }
+  replaceChildren(...nodes) {
+    for (const c of [...this.childNodes]) this.removeChild(c);
+    this.append(...nodes);
+  }
+  setAttribute(name, value) {
+    const s = String(value);
+    if (name === "class") this.className = s;
+    const hit = this.attributes.find((a) => a.name === name);
+    if (hit) hit.value = s;
+    else this.attributes.push({ name, value: s });
+  }
+  getAttribute(name) {
+    if (name === "class") return this.className || null;
+    return this.attributes.find((a) => a.name === name)?.value ?? null;
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const want = sel.toUpperCase();
+    const walk = (node) => {
+      for (const c of node.childNodes) {
+        if (c.nodeType === 1) {
+          if (c.tagName === want) out.push(c);
+          walk(c);
+        }
+      }
+    };
+    walk(this);
+    return out;
+  }
+}
+
+class FakeDoc {
+  constructor() {
+    this.implementation = { createHTMLDocument: () => new FakeDoc() };
+  }
+  createTextNode(text) {
+    const n = new FakeNode(3);
+    n.textContent = String(text);
+    n.ownerDocument = this;
+    return n;
+  }
+  createElement(tag) {
+    const el = new FakeNode(1, String(tag).toUpperCase());
+    el.ownerDocument = this;
+    if (el.tagName === "TEMPLATE") {
+      el.content = new FakeNode(11);
+      el.content.ownerDocument = this;
+      Object.defineProperty(el, "innerHTML", {
+        set: (html) => {
+          el.content.childNodes = [];
+          // Parse simple test fixture markup: <h2 id="h1">Title</h2><p><strong>text</strong></p><img src="x"><script>evil()</script>
+          const tokenRe = /<(\/?)([a-z0-9]+)([^>]*)>|([^<]+)/gi;
+          const stack = [el.content];
+          let m;
+          while ((m = tokenRe.exec(String(html))) !== null) {
+            if (m[4] !== undefined) {
+              stack.at(-1).append(this.createTextNode(m[4]));
+            } else if (m[1]) {
+              if (stack.length > 1) stack.pop();
+            } else {
+              const node = this.createElement(m[2]);
+              const attrRe = /([a-z0-9-]+)="([^"]*)"/gi;
+              let am;
+              while ((am = attrRe.exec(m[3] || "")) !== null) {
+                node.setAttribute(am[1], am[2]);
+              }
+              stack.at(-1).append(node);
+              if (!/^(img|br|hr|input)$/i.test(m[2])) stack.push(node);
+            }
+          }
+        },
+      });
+    }
+    return el;
+  }
+}
+
+const listeners = new Map();
+const doc = new FakeDoc();
+const context = {
+  window: {
+    location: { origin: "http://127.0.0.1:8420" },
+    METABROWSER_SETTINGS: { BUILD_TAG: "build-1", STORE_TAG: "store-1" },
+    addEventListener: (type, fn) => {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+  },
+  document: doc,
+  URL,
+  TextEncoder,
+};
+vm.runInNewContext(fs.readFileSync(inertPath, "utf8"), context, { filename: inertPath });
+const inert = context.window.MetabrowserInertHtml;
+
+async function main() {
+  inert.clearFragmentCache();
+  const calls = [];
+  let loadAssetsCalls = 0;
+  const manifest = { schema_version: 1, assets: [{ id: "css/kpress.css", entry_point: true, loading: "stylesheet", url: "/kpress-static/kpress.css" }] };
+  const fetchFn = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body.fragments.length);
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          fragments: body.fragments.map((t) => ({
+            html: `<h2 id="user-content-top">Head</h2><p><strong>${t}</strong></p><img src="https://evil.test/p.png"><script>evil()</script>`,
+          })),
+          assets: manifest,
+        };
+      },
+    };
+  };
+  const loadAssets = async () => { loadAssetsCalls += 1; };
+
+  // 70 unique + 5 duplicates + 1 oversized (> 512 KiB) + 1 lone surrogate -> 2 batches (64 + 6).
+  const items = [];
+  for (let i = 0; i < 70; i += 1) items.push(`msg-${i}`);
+  for (let i = 0; i < 5; i += 1) items.push(`msg-${i}`);
+  items.push("x".repeat(inert.FRAGMENT_SINGLE_MAX_BYTES + 10));
+  items.push("bad-\uD800-surrogate");
+
+  const batch1 = await inert.renderFragmentsBatch({
+    path: "brain/s1/transcript.jsonl",
+    fragments: items,
+    fetchFn,
+    loadAssets,
+  });
+  assert.deepEqual(calls, [64, 6]);
+  assert.equal(loadAssetsCalls, 2);
+  assert.equal(batch1.has("msg-0"), true);
+  assert.equal(batch1.has("msg-69"), true);
+  assert.equal(batch1.has(items.at(-2)), false, "oversized fragment skipped");
+  assert.equal(batch1.has(items.at(-1)), false, "lone surrogate excluded from shared batch");
+
+  // Real synchronous DOM mount strips <script>, <img>, and heading id while mounting kpress-prose.
+  const host = doc.createElement("div");
+  const handle = batch1.mount(host, "msg-0");
+  assert.ok(handle);
+  assert.equal(host.children[0].className, "metabrowser-kpress-host");
+  assert.equal(host.children[0].children[0].className, "kpress kpress-inert");
+  assert.equal(host.querySelectorAll("script").length, 0, "script dropped");
+  assert.equal(host.querySelectorAll("img").length, 0, "images blocked (allowImages: false)");
+  assert.equal(host.querySelectorAll("strong").length, 1, "prose preserved");
+  assert.equal(host.querySelectorAll("h2")[0].getAttribute("id"), null, "heading id stripped");
+  handle.dispose();
+  assert.equal(host.children.length, 0, "dispose removes mounted wrapper");
+
+  // 100% cache hit invokes loadAssets (retrying CSS if needed) with 0 new fetch calls!
+  const batch2 = await inert.renderFragmentsBatch({
+    path: "brain/s1/transcript.jsonl",
+    fragments: ["msg-0", "msg-69"],
+    fetchFn,
+    loadAssets,
+  });
+  assert.deepEqual(calls, [64, 6]);
+  assert.equal(loadAssetsCalls, 3, "loadAssets called on 100% cache hit");
+  assert.equal(batch2.has("msg-0"), true);
+
+  // Path-specific invalidation event evicts only the targeted path.
+  for (const fn of listeners.get("metabrowser:file-cache-cleared") || []) {
+    fn({ detail: { path: "brain/s1/transcript.jsonl" } });
+  }
+  assert.equal(inert.getCachedFragment("brain/s1/transcript.jsonl", "msg-0"), null);
+
+  // Scope isolation: BUILD_TAG change does not hit prior build's cached entry.
+  inert.setCachedFragment("p.jsonl", "hello", "<p>hello</p>", manifest);
+  assert.equal(inert.getCachedFragment("p.jsonl", "hello"), "<p>hello</p>");
+  context.window.METABROWSER_SETTINGS.BUILD_TAG = "build-2";
+  assert.equal(inert.getCachedFragment("p.jsonl", "hello"), null);
+
+  // Length mismatch rejects BEFORE calling loadAssets.
+  let assetsOnMismatch = 0;
+  await assert.rejects(
+    () =>
+      inert.renderFragmentsBatch({
+        path: "mismatch.jsonl",
+        fragments: ["a", "b"],
+        fetchFn: async () => ({ ok: true, status: 200, async json() { return { fragments: [{ html: "<p>a</p>" }], assets: manifest }; } }),
+        loadAssets: async () => { assetsOnMismatch += 1; },
+      }),
+    /mismatch/,
+  );
+  assert.equal(assetsOnMismatch, 0, "loadAssets must not run on mismatched batch payload");
+
+  // Partial batch failure preserves Batch 1 fragments instead of throwing away everything.
+  let seq = 0;
+  const partialBatch = await inert.renderFragmentsBatch({
+    path: "partial.jsonl",
+    fragments: Array.from({ length: 66 }, (_, i) => `p-${i}`),
+    fetchFn: async (_u, init) => {
+      seq += 1;
+      const body = JSON.parse(init.body);
+      if (seq === 2) {
+        return { ok: false, status: 504, async json() { return { error: "timeout" }; } };
+      }
+      return { ok: true, status: 200, async json() { return { fragments: body.fragments.map((t) => ({ html: `<p>${t}</p>` })), assets: manifest }; } };
+    },
+    loadAssets,
+  });
+  assert.equal(partialBatch.has("p-0"), true, "Batch 1 preserved when Batch 2 fails");
+  assert.equal(partialBatch.has("p-65"), false, "Failed Batch 2 falls back lazily");
+
+  // AbortError during resp.json() is preserved (never turned into HTTP 200 error).
+  const ac = new AbortController();
+  await assert.rejects(
+    () =>
+      inert.renderFragmentsBatch({
+        path: "abort.jsonl",
+        fragments: ["aborted-msg"],
+        signal: ac.signal,
+        fetchFn: async () => ({
+          ok: true,
+          status: 200,
+          async json() {
+            ac.abort(new Error("user-aborted"));
+            throw new Error("read aborted");
+          },
+        }),
+      }),
+    /user-aborted/,
+  );
+
+  // Byte-budget chunking splits large valid fragments well below 2 MiB server limit.
+  const byteCalls = [];
+  const bigChunk = "a".repeat(450_000);
+  await inert.renderFragmentsBatch({
+    path: "bytes.jsonl",
+    fragments: [`${bigChunk}-1`, `${bigChunk}-2`, `${bigChunk}-3`, `${bigChunk}-4`],
+    fetchFn: async (_u, init) => {
+      const body = JSON.parse(init.body);
+      byteCalls.push(body.fragments.length);
+      return { ok: true, status: 200, async json() { return { fragments: body.fragments.map(() => ({ html: "<p>ok</p>" })), assets: manifest }; } };
+    },
+    loadAssets,
+  });
+  assert.deepEqual(byteCalls, [3, 1], "byte budget chunks 4 x 450 KB into 3 + 1");
+
+  // LRU entry-count eviction caps total entries at FRAGMENT_CACHE_MAX_ENTRIES.
+  inert.clearFragmentCache();
+  for (let i = 0; i < inert.FRAGMENT_CACHE_MAX_ENTRIES + 10; i += 1) {
+    inert.setCachedFragment("p", `k-${i}`, `<p>${i}</p>`, manifest);
+  }
+  assert.equal(inert.getCachedFragment("p", "k-0"), null);
+  assert.equal(
+    inert.getCachedFragment("p", `k-${inert.FRAGMENT_CACHE_MAX_ENTRIES + 9}`),
+    `<p>${inert.FRAGMENT_CACHE_MAX_ENTRIES + 9}</p>`,
+  );
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
+"""
+    proc = subprocess.run(
+        [node, "-e", script, str(INERT_JS)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout

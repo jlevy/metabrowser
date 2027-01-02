@@ -1147,6 +1147,15 @@ This is trusted host chrome, so never pass user-provided markup through it.
   navigation target, forwarding an optional abort signal.
 - `fetchKpressRender(ctx, view, options)` requests a KPress-rendered view, and
   `loadKpressAssets()` loads the KPress browser assets once.
+- `mountMarkdownFragment(host, { path, sourceText, signal })` renders one untrusted
+  Markdown fragment through KPress, caches its HTML and stylesheet-only manifest in the
+  bounded client LRU owned by `static/inert-html.js`, and mounts it inside `host`
+  through the inert allowlist (`allowImages: false`, `allowHeadingIds: false`).
+  `renderMarkdownFragments({ path, fragments, signal })` batches up to
+  `FRAGMENT_BATCH_MAX_ITEMS` unique fragments per `POST /api/kpress/render` request,
+  ensures KPress stylesheets are loaded, and returns a synchronous `{ has, mount }`
+  mounter so multi-message views paint formatted prose on Frame 1 without raw-Markdown
+  flash.
 - `loadChangedFilesTree()` loads the shell’s tree of a change set’s files once, on
   demand: folders built from paths with their line counts rolled up, the visible rows,
   which folders are open, a change set’s header text, and `displayPath`. A diff’s Diff

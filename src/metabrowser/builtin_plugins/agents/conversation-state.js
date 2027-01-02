@@ -64,6 +64,30 @@ export function sessionKey(session) {
   return JSON.stringify(qualifiedSubject(session));
 }
 
+/** Collect unique prose Markdown strings on a Conversation page that should be
+ * batch-rendered before first paint so assistant messages never flash unformatted raw text.
+ * Structured JSON messages are excluded so they continue mounting via StructuredTree.
+ *
+ * @param {ReadonlyArray<ConversationRow>} rows
+ * @param {(text: string) => boolean} isStructured
+ * @returns {string[]}
+ */
+export function collectPrerenderableProse(rows, isStructured) {
+  /** @type {Set<string>} */
+  const unique = new Set();
+  for (const row of rows) {
+    const prose = (row.kind === "text" && row.role === "assistant") || row.kind === "plan";
+    if (!prose || typeof row.text !== "string" || !row.text) {
+      continue;
+    }
+    if (isStructured(row.text)) {
+      continue;
+    }
+    unique.add(row.text);
+  }
+  return [...unique];
+}
+
 /** Group consecutive non-message rows into bounded collapsible activity blocks while
  * keeping user prompts and assistant replies standalone.
  * @param {ConversationRow[]} rows
