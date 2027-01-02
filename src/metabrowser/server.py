@@ -5232,16 +5232,16 @@ class _KpressFragmentCache:
         self._max_bytes = max_bytes
         self._max_item_bytes = min(_KPRESS_FRAGMENT_CACHE_MAX_ITEM_BYTES, max_bytes)
         self._lock = threading.Lock()
-        self._entries: OrderedDict[tuple[str, str, str], tuple[str, int]] = OrderedDict()
+        self._items: OrderedDict[tuple[str, str, str], tuple[str, int]] = OrderedDict()
         self._total_bytes = 0
 
     def get(self, identity: str, asset_prefix: str, build_tag: str) -> str | None:
         key = (identity, asset_prefix, build_tag)
         with self._lock:
-            entry = self._entries.get(key)
+            entry = self._items.get(key)
             if entry is None:
                 return None
-            self._entries.move_to_end(key)
+            self._items.move_to_end(key)
             return entry[0]
 
     def put(self, identity: str, asset_prefix: str, build_tag: str, html: str) -> None:
@@ -5250,20 +5250,20 @@ class _KpressFragmentCache:
             return
         key = (identity, asset_prefix, build_tag)
         with self._lock:
-            prev = self._entries.pop(key, None)
+            prev = self._items.pop(key, None)
             if prev is not None:
                 self._total_bytes -= prev[1]
-            self._entries[key] = (html, html_bytes)
+            self._items[key] = (html, html_bytes)
             self._total_bytes += html_bytes
             while (
-                len(self._entries) > self._max_entries or self._total_bytes > self._max_bytes
-            ) and self._entries:
-                _, (_, dropped_bytes) = self._entries.popitem(last=False)
+                len(self._items) > self._max_entries or self._total_bytes > self._max_bytes
+            ) and self._items:
+                _, (_, dropped_bytes) = self._items.popitem(last=False)
                 self._total_bytes -= dropped_bytes
 
     def clear(self) -> None:
         with self._lock:
-            self._entries.clear()
+            self._items.clear()
             self._total_bytes = 0
 
     @property
@@ -5273,7 +5273,7 @@ class _KpressFragmentCache:
 
     def __len__(self) -> int:
         with self._lock:
-            return len(self._entries)
+            return len(self._items)
 
 
 _KPRESS_FRAGMENT_CACHE = _KpressFragmentCache(
