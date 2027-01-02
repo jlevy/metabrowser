@@ -88,10 +88,10 @@ def test_quick_start_follows_the_published_release_and_rejects_drift(
 Apple silicon, macOS 27 or later.
 
 ```shell
-uvx metabrowser@1.0.0 serve .
+uvx metabrowser@1.0.0 open .
 ```
 """
-    guide = "macOS 27 or later. Run `uvx metabrowser@1.0.0 serve .`."
+    guide = "macOS 27 or later. Run `uvx metabrowser@1.0.0 open .`."
     (tmp_path / "apps/macos").mkdir(parents=True)
     (tmp_path / "apps/macos/PUBLISHED_RELEASE.json").write_text(
         '{"version": "1.2.3", "minimum_cli": "0.21.0"}\n', encoding="utf-8"
@@ -107,12 +107,10 @@ uvx metabrowser@1.0.0 serve .
     with pytest.raises(ValueError, match="must agree"):
         manuals.quick_start(readme, guide.replace("1.0.0", "latest"), macos_version="1.2.3")
     with pytest.raises(ValueError, match="must agree"):
-        manuals.quick_start(
-            readme, guide.replace("serve .", "serve ./notes"), macos_version="1.2.3"
-        )
+        manuals.quick_start(readme, guide.replace("open .", "open ./notes"), macos_version="1.2.3")
     with pytest.raises(ValueError, match="uvx"):
         manuals.quick_start(
-            readme.replace("serve .", "serve . && echo extra"), guide, macos_version="1.2.3"
+            readme.replace("open .", "open . && echo extra"), guide, macos_version="1.2.3"
         )
 
 

@@ -482,10 +482,8 @@ def quick_start(
         if block.type == "fence" and block.content.startswith("uvx "):
             commands.append(block.content.strip())
 
-    if len(commands) != 1 or not re.fullmatch(r"uvx metabrowser@[\w.-]+ serve \.", commands[0]):
-        raise ValueError(
-            "Expected a single uvx browser command for the current folder in Quick Start"
-        )
+    if len(commands) != 1 or not re.fullmatch(r"uvx metabrowser@[\w.-]+ open \.", commands[0]):
+        raise ValueError("Expected a single uvx open command for the current folder in Quick Start")
     version = (published_macos_version() if macos_version is None else macos_version).strip()
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError(f"Invalid published macOS app version: {version!r}")

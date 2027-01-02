@@ -112,11 +112,12 @@ report, exit codes, and `--dry-run`, which checks a target without sending it.
   inside it that holds the file is open already, where the file then shows.
 - **A folder inside another:** the app opens each folder in a window of its own, so
   `--path` naming a folder is not sent to it; open that folder itself.
-- **No app, or a browser by choice:** when no app takes the target, `metab open` opens
-  it in your browser instead, on a `metab serve` server it starts and leaves running,
-  and reports the server’s address and process ID. Set `open_in` to `app` to send only
-  to the app, or to `browser` to skip it, in `config.yml`, `METABROWSER_OPEN_IN`, or
-  `--open-in`
+- **No app, or a browser by choice:** when no app takes the target on an interactive
+  terminal, `metab open` runs a local `metab serve` server in the foreground and opens
+  your browser until Ctrl-C; in non-interactive mode or with `--json`/`--yaml`, pass
+  `--detach` to start a detached background server that prints its address, process ID,
+  and log. Set `open_in` to `app` to send only to the app, or to `browser` to skip it, in
+  `config.yml`, `METABROWSER_OPEN_IN`, or `--open-in`
   ([choosing the app or a browser](reference-cli.md#choosing-the-app-or-a-browser)).
 - **No confirmation yet:** the app does not answer, so `metab open` reports what
   LaunchServices accepted, never that a window shows it.

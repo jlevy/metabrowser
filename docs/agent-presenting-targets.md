@@ -19,8 +19,10 @@ revision. A commit URL keeps that exact revision selected.
   or one of its tabs, a commit, or a file or folder at a branch, tag, or commit.
   Use it when the user is at this machine.
   It opens the page in the Metabrowser app on the user’s Mac when an installed build
-  takes it, and otherwise in their browser, on a `metab` server it starts and leaves
-  running.
+  takes it. When no app takes it, interactive terminal sessions run a local `metab serve`
+  server in the foreground; non-interactive agents and scripts must pass `--detach` to
+  start a detached background server (or run `metab serve` under their own process
+  manager), so `metab open` never spawns an implicit background daemon.
 - **A server you start** answers any address, so serve for what a target cannot name,
   such as a heading, a commit of a local checkout, one file of a pull request’s changes,
   or a stack’s page; in a headless environment; and whenever presenting fails
@@ -35,7 +37,8 @@ revision. A commit URL keeps that exact revision selected.
 ```shell
 <invocation> open <target> --json
 <invocation> open <root> --path <relative-path> --json
-<invocation> open <target> --open-in browser --json
+<invocation> open <target> --detach --json
+<invocation> open <target> --open-in browser --detach --json
 ```
 
 - Use the CLI’s delivery report for routine handoffs.
@@ -48,7 +51,12 @@ revision. A commit URL keeps that exact revision selected.
   Pass a local path or a GitHub target to `metab open`. `--path` takes a relative path
   within the root.
 
-- Browser delivery starts the installed interpreter in isolated mode.
+- Browser delivery in non-interactive or structured (`--json`/`--yaml`) mode requires
+  explicit `--detach` so `metab open` never spawns an unexpected background server.
+  With `--detach` under the default `open_in` `auto`, macOS still hands off to an
+  installed `Metabrowser.app` first and falls back to a detached browser server only
+  when no app takes the target; `--open-in app` with `--detach` is a usage error.
+  Browser delivery starts the installed interpreter in isolated mode.
   For a preview build, install its required dependencies in that interpreter’s
   environment or serve the preview build directly.
 
@@ -89,7 +97,7 @@ lists:
 | 0 | `server_starting` | The server runs but has not printed its address, or its address has not answered for the target, yet, as a first clone can take minutes; `.url` is null, and it opens the browser once the page answers. Read the address from the `Serving <root> at <url>` line in `.log` later, and stop it with `kill` and `.pid` |
 | 1 | `server_failed` | The server exited before it served, before or after it printed an address: `.reason` gives its last line and `.log` holds the rest. Serve it yourself to see the error |
 | 3 | A refusal’s code | The target cannot be presented: tell the user `.reason`, which names the fix |
-| 4 | `not_macos`, `app_not_found`, `app_not_installed`, `app_not_marked`, `app_too_old`, `app_cannot_select_folder`, `browser_off` | Nothing was sent: under `--open-in app`, or the user’s `open_in: app`, no app takes the target; with `browser_off`, a browser would, and the user’s `present_browser: false` turns that off. Serve it yourself, inside the sandbox, and pass `.reason` on when the user expected the app |
+| 4 | `not_macos`, `app_not_found`, `app_not_installed`, `app_not_marked`, `app_too_old`, `app_cannot_select_folder`, `detach_required`, `browser_off` | Nothing was sent: under `--open-in app`, or the user’s `open_in: app`, no app takes the target; with `detach_required`, no app took the target (or `--open-in browser` was set) and non-interactive or structured mode requires `--detach` (or `metab serve`) before starting a background server; with `browser_off`, a browser would take it and the user’s `present_browser: false` turns that off. Rerun with `--detach` when the user wants a detached browser server, or serve it yourself inside the sandbox, and pass `.reason` on when the user expected the app |
 | 5 | `lookup_failed`, `open_failed` | LaunchServices could not be asked or did not take the target, which in an agent’s shell is most often its sandbox: see [When a Sandbox Blocks It](#when-a-sandbox-blocks-it) |
 | 2 | None: a usage error | Standard error names what `metab` could not read. Only `No such command 'open'` means the build predates the subcommand CLI, and then you serve instead; `No such option: --open-in` means it predates the browser, so serve for a browser; anything else is a mistake in the command, such as a target that begins with `-`, so fix it |
 | 1 | None: an `Error:` line | Standard error says why, such as an `open_in` setting that is not `auto`, `app`, or `browser`: fix what it names, or serve instead |

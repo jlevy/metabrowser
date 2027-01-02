@@ -11,7 +11,7 @@ There are two ways to install Metabrowser:
    desktop app and the CLI.
 2. **On Linux, Windows, Intel Mac, or CLI and web browser only,
    [Install uv](#install-uv) and [Install `metab`](#install-metab):** Run
-   `uv tool install metabrowser@latest` (or `uvx metabrowser@latest serve .`). On macOS
+   `uv tool install metabrowser@latest` (or `uvx metabrowser@latest open .`). On macOS
    you can add the native app later at any time.
 
 **Bidirectional discovery on macOS:** You can install `Metabrowser.app` and `metab` in
@@ -216,14 +216,14 @@ tool environment:
 
 ```shell
 uvx metabrowser@latest --version
-uvx metabrowser@latest serve ./path/to/directory
+uvx metabrowser@latest open ./path/to/directory
 ```
 
 For a reproducible local, CI, or agent run, replace `<version>` with the release you
 reviewed:
 
 ```shell
-uvx 'metabrowser@<version>' serve ./path/to/directory
+uvx 'metabrowser@<version>' open ./path/to/directory
 ```
 
 ### Optional YAML Accelerator
