@@ -17,6 +17,7 @@ env:
   METABROWSER_STATE_DIR: "/tmp/metabrowser-doctor-golden-never-created/state"
   METABROWSER_EVENT_LOG: "1"
   METABROWSER_CACHE_RESERVE_MB: "0"
+  METABROWSER_PURE_YAML: "0"
   SOFTSCHEMA_PURE_YAML: "1"
 patterns:
   FAKE_GH: '[^\s"]+/fixtures/github-status/gh'
@@ -68,7 +69,7 @@ A source checkout may keep its Python virtual environment on an external scratch
 ```console
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab doctor 2>/dev/null
 metab doctor: open_in browser (environment); metab open looks for no app
-metab doctor: 18 plugin(s) OK
+metab doctor: 17 plugin(s) OK (1 disabled)
 plugin requirements:
   agents: requires structured
   delimited: requires table
@@ -89,7 +90,8 @@ metab: ok: metab [METAB_VERSION]
   version: [METAB_VERSION]
   executable: [EXECUTABLE]
   python: [PYTHON]
-  SoftSchema YAML parser: pure
+  Metabrowser YAML parser: c-first
+  SoftSchema YAML parser: pure (on CPython+GIL, install accelerator with: uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest')
   installed: [INSTALL_LOCATION]
   app: not looked for
   version policy: checks the app's declared minimum when known and tool capability/security floors; does not query the latest release
@@ -137,10 +139,7 @@ event_log: ok: this environment allows event logging; no saved event-log directo
   policy: enabled (default)
   not recorded: a server whose folder is the events directory or inside it suppresses event logging so browsing the log does not change it; an ancestor folder suppresses only requests for the log's own files
   scope: this process's environment and saved storage; does not observe a running server
-fdu: ok: fdu 0.8.1 is available; the Code Analysis tab is enabled.
-  executable: [FAKE_FDU]
-  version: 0.8.1 (needs 0.8.0 or later)
-  code tab: enabled
+fdu: info: Disabled while in progress
 ? 0
 ```
 
@@ -152,7 +151,7 @@ This is the report the app’s Check Setup… reads.
 $ metab doctor --json
 {
   "ok": true,
-  "plugin_count": 18,
+  "plugin_count": 17,
   "problems": [],
   "open_in": {
     "value": "browser",
@@ -183,11 +182,15 @@ $ metab doctor --json
       "id": "plugins",
       "title": "Plugins",
       "state": "ok",
-      "summary": "18 plugins and the packaged cache record contracts check out",
+      "summary": "17 active plugins (1 disabled) and the packaged cache record contracts check out",
       "details": [
         {
           "name": "plugins",
-          "value": "18"
+          "value": "17"
+        },
+        {
+          "name": "disabled",
+          "value": "1"
         }
       ],
       "remedy": null
@@ -232,8 +235,12 @@ $ metab doctor --json
           "value": "[PYTHON]"
         },
         {
+          "name": "Metabrowser YAML parser",
+          "value": "c-first"
+        },
+        {
           "name": "SoftSchema YAML parser",
-          "value": "pure"
+          "value": "pure (on CPython+GIL, install accelerator with: uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest')"
         },
         {
           "name": "installed",
@@ -459,22 +466,9 @@ $ metab doctor --json
     {
       "id": "fdu",
       "title": "fdu (Code Analysis)",
-      "state": "ok",
-      "summary": "fdu 0.8.1 is available; the Code Analysis tab is enabled.",
-      "details": [
-        {
-          "name": "executable",
-          "value": "[FAKE_FDU]"
-        },
-        {
-          "name": "version",
-          "value": "0.8.1 (needs 0.8.0 or later)"
-        },
-        {
-          "name": "code tab",
-          "value": "enabled"
-        }
-      ],
+      "state": "info",
+      "summary": "Disabled while in progress",
+      "details": [],
       "remedy": null
     }
   ]
@@ -633,7 +627,7 @@ cache: ok: the cache directory is private and writable
 $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor --json 2>/dev/null
 {
   "ok": false,
-  "plugin_count": 18,
+  "plugin_count": 17,
   "problems": [
     "cache: METABROWSER_CACHE_DIR must be a nonempty absolute path without '..' components."
   ],
@@ -666,11 +660,15 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor
       "id": "plugins",
       "title": "Plugins",
       "state": "ok",
-      "summary": "18 plugins and the packaged cache record contracts check out",
+      "summary": "17 active plugins (1 disabled) and the packaged cache record contracts check out",
       "details": [
         {
           "name": "plugins",
-          "value": "18"
+          "value": "17"
+        },
+        {
+          "name": "disabled",
+          "value": "1"
         }
       ],
       "remedy": null
@@ -715,8 +713,12 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor
           "value": "[PYTHON]"
         },
         {
+          "name": "Metabrowser YAML parser",
+          "value": "c-first"
+        },
+        {
           "name": "SoftSchema YAML parser",
-          "value": "pure"
+          "value": "pure (on CPython+GIL, install accelerator with: uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest')"
         },
         {
           "name": "installed",
@@ -888,22 +890,9 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor
     {
       "id": "fdu",
       "title": "fdu (Code Analysis)",
-      "state": "ok",
-      "summary": "fdu 0.8.1 is available; the Code Analysis tab is enabled.",
-      "details": [
-        {
-          "name": "executable",
-          "value": "[FAKE_FDU]"
-        },
-        {
-          "name": "version",
-          "value": "0.8.1 (needs 0.8.0 or later)"
-        },
-        {
-          "name": "code tab",
-          "value": "enabled"
-        }
-      ],
+      "state": "info",
+      "summary": "Disabled while in progress",
+      "details": [],
       "remedy": null
     }
   ]

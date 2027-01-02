@@ -2140,11 +2140,17 @@ def test_every_prose_surface_reads_the_measure() -> None:
     """Prose wraps at the reader's "Max text width", wherever it is, as "Reading Width" says.
 
     A pull request's description ran the width of a 1100px literal, about 170 characters
-    where a file on the same server wraps at 102, and ignored the setting.
+    where a file on the same server wraps at 98, and ignored the setting.
     """
 
     styles = (STATIC / "styles.css").read_text(encoding="utf-8")
     assert "--doc-measure: calc(" in styles
+    assert "--chrome-prose-measure: calc(" in styles
+    assert (
+        "--reading-column-measure: max(var(--doc-measure), var(--chrome-prose-measure));" in styles
+    )
+    assert "--page-card-border-width: 1px;" in styles
+    assert "--boxed-prose-frame-inline: calc(" in styles
     assert "--kpress-measure: var(--doc-measure)" in _rule(
         styles, ".metabrowser-kpress-host .kpress"
     )
@@ -2156,14 +2162,20 @@ def test_every_prose_surface_reads_the_measure() -> None:
     assert fallback == ["var(--doc-measure)"]
     overview = (REPO_ROOT / BUILTIN_PLUGINS / "folder/overview.css").read_text(encoding="utf-8")
     assert "var(--doc-measure)" in overview
-    # Commit and PR pages start at the pane gutter and share the README's measure.
+    # Commit and PR pages start at the pane gutter and share the reading-column measure
+    # plus the exact .page-card border and boxed-prose inline padding frame.
     rules = _rules_of(STATIC / "styles.css")
+    assert (
+        dict(rules)[".page-card"]["border"] == "var(--page-card-border-width) solid var(--border)"
+    )
     columns = [
         declarations for selector, declarations in rules if selector == ".page-reading-column"
     ]
     assert len(columns) == 1
     column = columns[0]
-    assert "var(--doc-measure)" in column["max-width"]
+    assert "var(--reading-column-measure)" in column["max-width"]
+    assert "var(--boxed-prose-frame-inline)" in column["max-width"]
+    assert "var(--pane-header-padding-x)" not in column["max-width"]
     assert column["margin-inline-end"] == "auto"
     placeholder_columns = [
         declarations
@@ -2173,8 +2185,12 @@ def test_every_prose_surface_reads_the_measure() -> None:
     assert placeholder_columns == [column]
     assert dict(rules)[".page-heading"]["font-size"] == "var(--page-title-font-size)"
     github_css = REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"
+    github_text = github_css.read_text(encoding="utf-8")
+    assert "var(--reading-column-measure)" in github_text
+    assert "var(--boxed-prose-frame-inline)" in github_text
     page = dict(_rules_of(github_css))[".github-pull"]
     assert "--doc-measure" not in page
+    assert "--reading-column-measure" not in page
     assert (
         page["--page-reading-gutter"]
         == dict(_rules_of(STATIC / "styles.css"))[".pull-request-placeholder"][
@@ -2197,6 +2213,12 @@ def test_every_prose_surface_reads_the_measure() -> None:
     assert 'prose.classList.add("kpress-long-text")' in inert
     doc = (REPO_ROOT / "docs/design-system.md").read_text(encoding="utf-8")
     assert "test_every_prose_surface_reads_the_measure" in doc
+    for token in (
+        "--chrome-prose-measure",
+        "--reading-column-measure",
+        "--boxed-prose-frame-inline",
+    ):
+        assert token in doc, f"docs/design-system.md must document {token}"
 
 
 def test_section_headings_and_fold_expanders_are_primitives() -> None:
@@ -3087,8 +3109,12 @@ def test_the_pulls_tab_carries_the_shells_primitives() -> None:
     )
     assert "pullStateIcon(" in member_row and "pullStateIcon(" in page
     assert 'aria-label", PULL_STATES[state].label' in state
-    # Filters and the operational host belong to the shell.
-    assert "controls.groupHtml(" in panel
+    # Filters and the operational host belong to the shell (via the shared GitHub nav chooser).
+    list_chrome = (REPO_ROOT / BUILTIN_PLUGINS / "github/github-list-chrome.js").read_text(
+        encoding="utf-8"
+    )
+    assert "mountListNavStateChooser(" in panel
+    assert "controls.groupHtml(" in list_chrome
     assert 'class: "github-pulls-status nav-metadata"' in panel
     assert "mb.mountOperationalStatus(" in panel
     # The browserless Pulls session owns the progress and operational lifecycle checks.
@@ -3505,12 +3531,17 @@ def test_the_pull_request_page_carries_the_shells_primitives() -> None:
     assert "`file-header-badge github-pull-badge github-pull-${kind}`" in ui
     assert 'class: "notice github-pull-notice"' in ui
     github = dict(_rules_of(REPO_ROOT / BUILTIN_PLUGINS / "github/styles.css"))
-    # The heading scales the shared glyph to its own type and wraps text in its own track.
+    # The heading scales the shared glyph to its own type, floats `#N` inline-end on line 1,
+    # and lets wrapped title lines flow across the full header width below `#N` (`mb-892r`).
     assert 'class: "page-heading github-pull-title' in ui
-    assert (
-        github[".github-pull-title-with-state"]["grid-template-columns"]
-        == "auto minmax(0, 1fr) auto"
-    ), "the number is a track of its own, after the title it is never clamped with"
+    title_row = github[".github-pull-title-row"]
+    assert title_row.get("display") == "flow-root"
+    title_with_state = github[".github-pull-title-with-state"]
+    assert title_with_state.get("display") == "block"
+    assert github[".github-pull-title-with-state > .github-pull-number"].get("float") == (
+        "inline-end"
+    )
+    assert github[".github-pull-title-actions"].get("float") == "inline-end"
     title_icon = github[".github-pull-title > .github-pull-state-icon"]
     assert (title_icon["width"], title_icon["height"]) == ("1em", "auto")
     title_glyph = github[".github-pull-title > .github-pull-state-icon svg"]
@@ -6620,11 +6651,18 @@ def test_issues_sidebar_and_list_pills_follow_design_vocabulary() -> None:
     github_dir = REPO_ROOT / BUILTIN_PLUGINS / "github"
     issues_panel = _strip_js_comments((github_dir / "issues-panel.js").read_text(encoding="utf-8"))
     # Sidebar filter bars must use the shared chip-group filter controls, never `.tab-bar`.
+    list_chrome = _strip_js_comments(
+        (github_dir / "github-list-chrome.js").read_text(encoding="utf-8")
+    )
     assert "tab-bar" not in issues_panel, (
         "issues-panel.js must use mb.filterControls.groupHtml inside .nav-toolbar-row, not .tab-bar"
     )
-    assert "nav-toolbar-row" in issues_panel
-    assert "controls.groupHtml" in issues_panel
+    assert "mountListNavStateChooser(" in issues_panel
+    assert "nav-toolbar-row" in list_chrome
+    assert "controls.groupHtml" in list_chrome
+    assert list_chrome.index("options.toolbar.replaceChildren(filters)") < list_chrome.index(
+        "controls.bind(filters,"
+    ), "mountListNavStateChooser must attach to toolbar before controls.bind"
     assert "renderListNavTotalLine" in issues_panel
 
     # Static GitHub pills must use compact chrome tokens without duplicate declarations.
@@ -6649,10 +6687,14 @@ def test_issues_sidebar_and_list_pills_follow_design_vocabulary() -> None:
     assert issue_row.get("border-left") == "2px solid transparent"
     row_top = github_rules[".github-issues-row-top"]
     assert row_top.get("display") == "grid"
-    assert row_top.get("grid-template-columns") == "var(--tree-icon-slot) minmax(0, 1fr) auto"
+    assert row_top.get("grid-template-columns") == "var(--tree-icon-slot) minmax(0, 1fr)"
     assert row_top.get("align-items") == "start"
     row_icon = github_rules[".github-issues-row-top > .github-issue-state-icon"]
     assert row_icon.get("height") == "1lh"
+    row_copy = github_rules[".github-issues-row-copy"]
+    assert row_copy.get("display") == "flow-root"
+    row_num = github_rules[".github-issues-row-copy > .github-issue-row-number"]
+    assert row_num.get("float") == "inline-end"
 
 
 def test_companion_rails_and_vertical_rhythm_share_one_contract() -> None:
@@ -7223,11 +7265,18 @@ def test_meter_palette_latency_scale_running_hue_and_header_alignment() -> None:
     cfg_ints = {key: int(val) for key, val in re.findall(r"(\w+):\s*(\d+)\b", cfg_match.group(1))}
     base_bar = dict(_declarations(_rule(styles_text, ".nav-network-bar")))
     header_bar = dict(_declarations(_rule(styles_text, ".nav-network-meter .nav-network-bar")))
+    header_meter = dict(_declarations(_rule(styles_text, ".nav-network-meter")))
     wide_meter = shell_rules[".network-status-meter-wide"]
     assert base_bar["--meter-brick-height"] == f"{cfg_ints['brickHeightPx']}px"
     assert base_bar["--meter-tick-gap"] == f"{cfg_ints['tickGapPx']}px"
     assert header_bar["--meter-brick-height"] == f"{cfg_ints['headerBrickHeightPx']}px"
     assert header_bar["--meter-tick-gap"] == f"{cfg_ints['headerTickGapPx']}px"
+    assert header_meter["--meter-track-height"] == f"{cfg_ints['headerTrackHeightPx']}px"
+    expected_header_track = (
+        cfg_ints["headerMaxDiscreteTicks"] * cfg_ints["headerBrickHeightPx"]
+        + (cfg_ints["headerMaxDiscreteTicks"] - 1) * cfg_ints["headerTickGapPx"]
+    )
+    assert cfg_ints["headerTrackHeightPx"] == expected_header_track
     assert wide_meter["--meter-track-height"] == f"{cfg_ints['popoverTrackHeightPx']}px"
     expected_init_track = (
         cfg_ints["popoverMaxDiscreteTicks"] * cfg_ints["brickHeightPx"]
@@ -7922,3 +7971,130 @@ def test_github_timeline_events_and_commit_day_headings_obey_design_system() -> 
         encoding="utf-8"
     )
     assert '"group-heading github-commits-day-label"' in commits_js
+
+
+def test_control_tallies_share_one_spacing_and_ink_primitive() -> None:
+    """Every inline tally in a `.tab-btn` or `.chip` rides `.control-tally` / `[data-count]`.
+
+    docs/design-system.md, "Control Tallies": one `--control-tally-gap` token across short
+    and long counts (no `min-width` + right-aligned slack), `--muted` ink on both inactive
+    and active controls (so inactive label and tally share one color while active controls
+    highlight only the label), tabular numerals at normal tracking, and no plugin-local
+    tally CSS overrides.
+    """
+
+    styles_text = (STATIC / "styles.css").read_text(encoding="utf-8")
+    assert "--control-tally-gap:" in styles_text
+    shell_rules = _rules_of(STATIC / "styles.css")
+    shell = dict(shell_rules)
+
+    tally = shell[".control-tally"]
+    assert tally["display"] == "inline-block"
+    assert tally["margin-inline-start"] == "var(--control-tally-gap)"
+    assert tally["color"] == "var(--muted)"
+    assert tally["font-variant-numeric"] == "var(--tabular-numerals)"
+    assert tally["letter-spacing"] == "normal"
+    assert tally["text-box"] == "var(--text-box-trim)"
+    assert "min-width" not in tally and "min-inline-size" not in tally
+    assert "text-align" not in tally
+
+    after_merged: dict[str, str] = {}
+    for selector, decls in shell_rules:
+        if selector == '.tab-btn[data-count]:not([data-count=""])::after':
+            after_merged.update(decls)
+    assert after_merged["content"] == '" " attr(data-count)'
+    assert after_merged["display"] == "inline-block"
+    assert after_merged["margin-inline-start"] == "var(--control-tally-gap)"
+    assert after_merged["color"] == "var(--muted)"
+    assert after_merged["font-variant-numeric"] == "var(--tabular-numerals)"
+    assert after_merged["letter-spacing"] == "normal"
+    assert after_merged["text-box"] == "var(--text-box-trim)"
+    assert shell[".control-tally[hidden]"]["display"] == "none"
+    assert shell[".control-tally:empty:not(.tally-pending)"]["display"] == "none"
+
+    # No plugin stylesheet may fork control-tally spacing, width, alignment, or color.
+    for sheet in _stylesheets()[1:]:
+        for selector, _decls in _rules_of(sheet):
+            for forbidden in (
+                ".control-tally",
+                ".github-pulls-filters .count",
+                ".github-pulls-filter-count",
+                ".github-section-count",
+                "[data-count]",
+            ):
+                assert forbidden not in selector, (
+                    f"{sheet.relative_to(REPO_ROOT)} forks control tally styling: {selector}"
+                )
+
+    # Every production tally surface uses `.control-tally` or `tally` on `groupHtml`.
+    # Pulls and Issues sidebar state choosers share `mountListNavStateChooser` in
+    # `github-list-chrome.js` so their DOM, `.control-tally` span, and mount-before-bind
+    # toolbar contract stay identical by construction.
+    for rel, needle in (
+        ("src/metabrowser/builtin_plugins/github/pulls-panel.js", "mountListNavStateChooser("),
+        ("src/metabrowser/builtin_plugins/github/issues-panel.js", "mountListNavStateChooser("),
+        (
+            "src/metabrowser/builtin_plugins/github/github-list-chrome.js",
+            'tally.className = "control-tally"',
+        ),
+        (
+            "src/metabrowser/builtin_plugins/github/github-list-chrome.js",
+            'count.className = "control-tally github-pulls-filter-count"',
+        ),
+        (
+            "src/metabrowser/builtin_plugins/github/github-ui.js",
+            'class: "control-tally github-section-count"',
+        ),
+        ("src/metabrowser/builtin_plugins/folder/activity-view.js", "tally: chip.count > 0"),
+        ("src/metabrowser/builtin_plugins/agents/agent-log.js", "tally: mb.formatInteger"),
+    ):
+        text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+        assert needle in text, f"{rel} missing unified control-tally wiring ({needle!r})"
+
+
+def test_menu_url_wrapping_contract_forbids_horizontal_scroll() -> None:
+    """Every menu/popover URL display shares one wrapping contract and never scrolls wide.
+
+    - `.menu` resets `white-space: normal` so menus anchored inside `white-space: nowrap`
+      title rows (pull requests, issues, stacks, commits) never inherit nowrap.
+    - `.counterpart-menu`, `.git-ref-menu`, `.root-details-panel`, and `.menu-link-url`
+      never set horizontal-scroll overflow (`overflow: auto|scroll`, `overflow-x: auto|scroll`).
+    - No stylesheet rule re-enables `white-space: nowrap` or flex layout on `.menu-link-url`
+      (which would defeat `<wbr>` inline wrapping).
+    """
+    shell_rules = _rules_of(STATIC / "styles.css")
+    merged: dict[str, dict[str, str]] = {}
+    for selector, decls in shell_rules:
+        merged.setdefault(selector, {}).update(decls)
+
+    assert merged[".menu"].get("white-space") == "normal"
+    for selector in (".menu-link-url", ".counterpart-menu", ".git-ref-menu", ".root-details-panel"):
+        decls = merged[selector]
+        assert decls.get("overflow-x") == "hidden", f"{selector} must set overflow-x: hidden"
+
+    for sheet in _stylesheets():
+        for selector, decls in _rules_of(sheet):
+            overflow_x = (decls.get("overflow") or "").split()[:1]
+            if any(
+                target in selector
+                for target in (
+                    ".menu-link-url",
+                    ".counterpart-menu",
+                    ".git-ref-menu",
+                    ".root-details-panel",
+                )
+            ):
+                assert not overflow_x or overflow_x[0] not in {"auto", "scroll"}, (
+                    f"{sheet.relative_to(REPO_ROOT)}: {selector} allows horizontal scroll via overflow"
+                )
+                assert decls.get("overflow-x") not in {"auto", "scroll"}, (
+                    f"{sheet.relative_to(REPO_ROOT)}: {selector} sets overflow-x: {decls.get('overflow-x')}"
+                )
+            if ".menu-link-url" not in selector:
+                continue
+            assert decls.get("white-space") != "nowrap", (
+                f"{sheet.relative_to(REPO_ROOT)}: {selector} disables wrapping"
+            )
+            assert decls.get("display") not in {"flex", "inline-flex"}, (
+                f"{sheet.relative_to(REPO_ROOT)}: {selector} uses flex on .menu-link-url (breaks <wbr>)"
+            )

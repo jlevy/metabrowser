@@ -194,15 +194,9 @@ struct CLISetupView: View {
     @ViewBuilder private var actionRow: some View {
         HStack {
             // Disabled while a search runs, which a press would only wait for.
-            if model.setup == nil {
-                Button("Refresh", action: actions.refresh)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(model.isSearching)
-            } else {
-                Button("Refresh", action: actions.refresh)
-                    .disabled(model.isSearching)
-            }
-            Button("Choose metab…", action: actions.choose)
+            NativePushButton(title: "Refresh", isProminent: model.setup == nil, action: actions.refresh)
+                .disabled(model.isSearching)
+            NativePushButton(title: "Choose metab…", action: actions.choose)
         }
     }
 

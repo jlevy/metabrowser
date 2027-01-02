@@ -62,7 +62,11 @@ from metabrowser.builtin_plugins.github.pull_status_store import (
     write_check_probes,
 )
 from metabrowser.cache.locks import run_lock_section
-from metabrowser.connectivity import current_connectivity, is_manual_offline
+from metabrowser.connectivity import (
+    current_connectivity,
+    is_connectivity_recorded,
+    is_manual_offline,
+)
 from metabrowser.home import PrivateStorageError
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S, RefreshAsk, RefreshCoordinator
 from metabrowser.network_cause import NetworkCause
@@ -1006,7 +1010,7 @@ class ServedPull:
             self.last_probe_cause = cause
             self.last_probe_at = _stamp(now)
             self.last_probe_epoch = coord.recovery_epoch if coord is not None else 0
-            if coord is not None and cause is not None:
+            if coord is not None and cause is not None and not is_connectivity_recorded(exc):
                 coord.record_failure(network_cause.GITHUB_API_HOST, cause)
             if self.fetched_at == record.fetched_at:
                 self._probe_failed = now

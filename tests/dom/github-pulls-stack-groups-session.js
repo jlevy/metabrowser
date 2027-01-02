@@ -322,9 +322,10 @@ async function mountStory() {
     const titleLine = (row) => {
       const heading = find(row, "github-pulls-heading");
       const copy = find(heading, "github-pull-row-copy");
-      const end = find(heading, "github-pull-row-end");
+      const end = find(copy, "github-pull-row-end");
       const tail = find(row, "github-pulls-tail");
       assert.deepEqual(copy.childNodes.map(classOf).filter(Boolean), [
+        "github-pull-row-end",
         "github-pulls-title",
         "github-pulls-place",
       ]);
@@ -1311,12 +1312,11 @@ async function mountStory() {
   // current one too.
   const elements = (node) => node.childNodes.filter((child) => child instanceof FakeElement);
   const memberLines = links.map((link) => {
-    const [icon, copy, end] = elements(link);
+    const [icon, copy] = elements(link);
     const copyText = copy.childNodes
       .map((child) => (typeof child === "string" ? child : child.textContent))
       .join("");
-    const endText = end ? end.textContent : "";
-    return `${icon.dataset.state ?? "(state unknown)"} ${copyText}${endText}`;
+    return `${icon.dataset.state ?? "(state unknown)"} ${copyText}`;
   });
   const memberLayouts = new Set(
     links.map((link) =>

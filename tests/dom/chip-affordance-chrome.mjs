@@ -475,11 +475,14 @@ async function main() {
             nodeId,
             forcedPseudoClasses: ["focus", "focus-visible", "hover"],
           });
-          await settle();
-          focus = await evaluate(
-            `(${READ})(${chip.index}, ${JSON.stringify(chip.path)}, ${JSON.stringify(place.middle)})`,
-          );
-          await send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] });
+          try {
+            await settle();
+            focus = await evaluate(
+              `(${READ})(${chip.index}, ${JSON.stringify(chip.path)}, ${JSON.stringify(place.middle)})`,
+            );
+          } finally {
+            await send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] }).catch(() => {});
+          }
         }
         await away();
         const said = JSON.stringify({

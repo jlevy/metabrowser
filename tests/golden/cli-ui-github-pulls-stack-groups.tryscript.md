@@ -819,9 +819,9 @@ $ node tests/dom/github-pulls-stack-groups-session.js
       8
     ],
     "lines": [
-      "draft Stack change 10 · 3/3 #10",
-      "closed Stack change 9 · 2/3 #9",
-      "merged Stack change 8 · 1/3 #8"
+      "draft #10 Stack change 10 · 3/3",
+      "closed #9 Stack change 9 · 2/3",
+      "merged #8 Stack change 8 · 1/3"
     ],
     "layout": [
       "github-pull-state-icon",

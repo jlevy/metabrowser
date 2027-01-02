@@ -134,6 +134,8 @@
     const navPanelScroll = new Map();
     /** @type {Map<string, {href: string, state: unknown}>} */
     const mainTabDestinations = new Map();
+    /** @type {Map<string, {href: string, state: unknown} | null>} */
+    const previousMainTabDestinations = new Map();
     // The route of a Files landing a tab switch or a history step began: the navigation
     // controller applies it a task later, and reads it then (`landingRouteFor`).
     /** @type {MetabrowserRevealRoute | null} */
@@ -392,12 +394,69 @@
       const panel = mainTabAtAddress();
       if (panel && panel !== "git") {
         const { pathname, search, hash } = window.location;
-        mainTabDestinations.set(panel, {
+        const next = {
           href: `${pathname}${search}${hash}`,
           state: window.history.state,
-        });
+        };
+        const existing = mainTabDestinations.get(panel);
+        if (existing) {
+          let existingPath = existing.href;
+          try {
+            existingPath = new URL(existing.href, window.location.href).pathname;
+          } catch {
+            /* keep raw href */
+          }
+          if (existingPath !== pathname) {
+            previousMainTabDestinations.set(panel, existing);
+          }
+        } else {
+          previousMainTabDestinations.set(panel, null);
+        }
+        mainTabDestinations.set(panel, next);
       }
       syncActiveTabTips();
+    }
+
+    /**
+     * Drop a redirected address from *panelId*'s remembered destination so returning to
+     * that tab never replays a redirect loop, restoring the previous destination for
+     * that tab when it named a different path.
+     *
+     * @param {string | null} panelId
+     * @param {string} redirectedPathname
+     */
+    function forgetRedirectedDestination(panelId, redirectedPathname) {
+      if (!panelId || panelId === "git") {
+        return;
+      }
+      const saved = mainTabDestinations.get(panelId);
+      if (!saved) {
+        return;
+      }
+      let savedPathname = saved.href;
+      try {
+        savedPathname = new URL(saved.href, window.location.href).pathname;
+      } catch {
+        /* keep raw href */
+      }
+      if (savedPathname !== redirectedPathname) {
+        return;
+      }
+      const previous = previousMainTabDestinations.get(panelId) ?? null;
+      previousMainTabDestinations.delete(panelId);
+      if (previous) {
+        let prevPathname = previous.href;
+        try {
+          prevPathname = new URL(previous.href, window.location.href).pathname;
+        } catch {
+          /* keep raw href */
+        }
+        if (prevPathname !== redirectedPathname) {
+          mainTabDestinations.set(panelId, previous);
+          return;
+        }
+      }
+      mainTabDestinations.delete(panelId);
     }
 
     /**
@@ -534,9 +593,10 @@
      * button. The browser then follows the link.
      *
      * @param {string} href
+     * @param {{replace?: boolean}} [options]
      * @returns {boolean}
      */
-    function openRoute(href) {
+    function openRoute(href, options = {}) {
       const routes = window.MetabrowserNavigationRoute;
       const pulls = window.MetabrowserPullRoute;
       let here;
@@ -582,13 +642,25 @@
         }
         return true;
       }
+      const replace = options?.replace === true;
+      const fromPanel = mainTabAtAddress();
       deps.flushPage();
-      rememberMainTabAddress();
-      land(panelId, `${pathname}${search}${hash}`, null, () => {
-        void revealAtAddress("open").catch((error) => {
-          console.error("Could not reveal the opened address", error);
-        });
-      });
+      if (replace) {
+        forgetRedirectedDestination(fromPanel, here.pathname);
+      } else {
+        rememberMainTabAddress();
+      }
+      land(
+        panelId,
+        `${pathname}${search}${hash}`,
+        null,
+        () => {
+          void revealAtAddress("open").catch((error) => {
+            console.error("Could not reveal the opened address", error);
+          });
+        },
+        { replace },
+      );
       return true;
     }
 
@@ -601,30 +673,40 @@
     }
 
     /**
-     * Push *href*, an address *panelId* holds, and apply it: *show* brings the panel to the
-     * front, the shell shows what the address names in the pane, and the Commits panel
-     * selects the commit it names. A switch of tab takes the pane from what the tab it
-     * leaves showed, as Back's does (`onHistory`); within one tab, what the address names
-     * claims the pane as it shows, so a pull request's page shown lands on another of its
-     * tabs in place.
+     * Push (or replace, for redirects) *href*, an address *panelId* holds, and apply it:
+     * *show* brings the panel to the front, the shell shows what the address names in the
+     * pane, and the Commits panel selects the commit it names. A switch of tab takes the
+     * pane from what the tab it leaves showed, as Back's does (`onHistory`); within one
+     * tab, what the address names claims the pane as it shows, so a pull request's page
+     * shown lands on another of its tabs in place.
      *
      * @param {string} panelId
      * @param {string} href
      * @param {unknown} state
      * @param {() => void} show
+     * @param {{replace?: boolean}} [options]
      */
-    function land(panelId, href, state, show) {
+    function land(panelId, href, state, show, options = {}) {
+      const replace = options?.replace === true;
       if (
         (panelId === "pulls" || panelId === "issues") &&
         window.METABROWSER_TREE_SOURCE !== undefined
       ) {
-        window.location.assign(href);
+        if (replace) {
+          window.location.replace(href);
+        } else {
+          window.location.assign(href);
+        }
         return;
       }
-      if (panelId !== activeNavPanelId) {
+      if (panelId !== activeNavPanelId || replace) {
         leavePreview();
       }
-      window.history.pushState(state, "", href);
+      if (replace) {
+        window.history.replaceState(state, "", href);
+      } else {
+        window.history.pushState(state, "", href);
+      }
       rememberMainTabAddress();
       show();
       if (panelId !== "pulls") {
@@ -734,6 +816,7 @@
       homeDeps.clearSurfacePins?.({ preserveCleanRoot });
       gitOpenPending = false;
       mainTabDestinations.clear();
+      previousMainTabDestinations.clear();
       navPanelScroll.clear();
       for (const panel of navPanels) {
         panel.home?.();
@@ -861,10 +944,11 @@
    * browser follows the link.
    *
    * @param {string} href
+   * @param {{replace?: boolean}} [options]
    * @returns {boolean}
    */
-  function openShellRoute(href) {
-    return shellController?.openRoute(href) ?? false;
+  function openShellRoute(href, options) {
+    return shellController?.openRoute(href, options) ?? false;
   }
 
   /**

@@ -332,13 +332,14 @@ const MEASURE = `async (titles) => {
     handle.dispose();
   }
   {
-    // Clamped at two lines in a narrow pane: the heading's tooltip is the whole title.
+    // A long pull request title wraps past two lines without clipping or redundant tooltip (mb-892r).
     const { container, handle } = await mountPage(PULL + ", and more words, so that it wraps past two lines", 320);
     const text = container.querySelector(".github-pull-title-text");
     text.closest("h1").dispatchEvent(new PointerEvent("pointerenter"));
     await frames();
     out.pullTitleClamped = {
       clamped: text.scrollHeight - text.clientHeight > 4,
+      lines: text.getClientRects().length,
       tip: text.closest("h1").dataset.tipText ?? null,
       text: text.textContent,
     };
@@ -370,7 +371,7 @@ const MEASURE = `async (titles) => {
       const title = link.querySelector(".github-pull-stack-member-title");
       const number = link.querySelector(".github-pull-stack-member-number");
       const copy = link.querySelector(".github-pull-row-copy");
-      const end = link.querySelector(":scope > .github-pull-row-end");
+      const end = copy.querySelector(":scope > .github-pull-row-end");
       const linkRight =
         link.getBoundingClientRect().right - parseFloat(getComputedStyle(link).paddingRight);
       return {
@@ -381,7 +382,7 @@ const MEASURE = `async (titles) => {
         number: number === null ? null : {
           text: number.textContent,
           whole: number.scrollWidth <= number.clientWidth,
-          afterTitle: copy.nextElementSibling === end && end?.contains(number) === true,
+          afterTitle: end?.nextElementSibling === title && end?.contains(number) === true,
           endGap: Math.round((linkRight - number.getBoundingClientRect().right) * 100) / 100,
         },
       };
@@ -679,13 +680,11 @@ async function main() {
           ),
         JSON.stringify(memberLines),
       );
-      // The pull request's heading, clamped at two lines, carries the whole title in its tip.
+      // Long pull request titles wrap cleanly past two lines without clipping (`mb-892r`).
       const clamped = measured.pullTitleClamped;
       check(
-        "a clamped pull request title keeps the whole title in its tooltip",
-        clamped?.clamped === true &&
-          clamped.tip?.startsWith(clamped.text) &&
-          clamped.tip === `${clamped.text} #7`,
+        "a long pull request title wraps cleanly past two lines without clipping or redundant tooltip",
+        clamped?.clamped === false && clamped.lines > 2 && clamped.tip === null,
         JSON.stringify(clamped),
       );
       // A Commits tab row's bold subject keeps the row's height and its one line, and a

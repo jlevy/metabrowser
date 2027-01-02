@@ -47,7 +47,7 @@ import json
 import math
 import os
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -429,6 +429,47 @@ def _failure_text(attrs: dict[str, Any]) -> str | None:
     return None
 
 
+def is_expected_git_ref_check(record: Mapping[str, Any]) -> bool:
+    """Whether *record* is a routine ``git rev-parse --verify`` exit-1 existence check.
+
+    Git exits 1 with no stderr from ``git rev-parse --verify --quiet <ref>`` to answer
+    that a ref does not exist. Unexpected failures (exit 128 or other codes, timeouts,
+    non-empty stderr, network causes, or non-``--verify`` invocations) return ``False``
+    so real errors are never hidden.
+    """
+
+    if record.get("kind") != "subprocess" or record.get("name") != "git rev-parse":
+        return False
+    if record.get("outcome") != "failed":
+        return False
+    attrs = record.get("attrs")
+    if not isinstance(attrs, Mapping):
+        return False
+    exit_code = attrs.get("exit")
+    if isinstance(exit_code, bool) or exit_code != 1:
+        return False
+    if attrs.get("cause") is not None or attrs.get("error") is not None:
+        return False
+    stderr_tail = attrs.get("stderr_tail")
+    if isinstance(stderr_tail, str) and stderr_tail.strip():
+        return False
+    raw_args = attrs.get("args")
+    if not isinstance(raw_args, list):
+        return False
+    has_rev_parse = False
+    has_verify = False
+    for arg in raw_args:
+        if not isinstance(arg, str):
+            continue
+        if arg in ("--", "--end-of-options"):
+            break
+        if arg == "rev-parse":
+            has_rev_parse = True
+        elif arg == "--verify":
+            has_verify = True
+    return has_rev_parse and has_verify
+
+
 class FailureTally:
     """Failures counted by cause, one record at a time.
 
@@ -457,10 +498,17 @@ class FailureTally:
         self._said_at: dict[str, tuple[int, str]] = {}
         self._total = 0
         self._probe: dict[str, Any] | None = None
+        self._not_failures: dict[str, int] = {}
 
     @property
     def total(self) -> int:
         return self._total
+
+    @property
+    def not_failures(self) -> dict[str, int]:
+        """Expected non-failure exits filtered out of the failure count (e.g. ref checks)."""
+
+        return dict(self._not_failures)
 
     @property
     def probe(self) -> dict[str, Any] | None:
@@ -501,6 +549,11 @@ class FailureTally:
                 **attrs,
             }
         if self._kinds and kind not in self._kinds:
+            return
+        if is_expected_git_ref_check(record):
+            self._not_failures["expected_ref_check"] = (
+                self._not_failures.get("expected_ref_check", 0) + 1
+            )
             return
         if kind == "browser":
             # A page's never_completed wait for a refresh and the gh call that timed out
@@ -968,6 +1021,7 @@ __all__ = [
     "api_event_log_view_kinds",
     "api_event_log_view_slowest",
     "api_event_log_view_timeline",
+    "is_expected_git_ref_check",
     "parse_moment",
     "parse_query",
     "read_live_view",

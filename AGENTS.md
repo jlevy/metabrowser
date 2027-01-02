@@ -213,6 +213,10 @@ passed.
 - If `main` is red, do not merge unrelated pull requests onto it: rerun once if a bead
   names the failure as a known flake, or open a bead and land a fix or revert directly.
 - Never arm auto-merge: merge directly once `ci-ok` is green and `main` is green.
+- Squash per pull request by default so each reviewed PR or stacked layer lands as one
+  bisectable, revertible commit on `main`. Use a merge commit instead whenever in doubt,
+  when preserving intra-PR commit history matters, or when working with submodules or
+  pinned branches during development (where rewriting SHAs breaks downstream pins).
 
 <!-- BEGIN TBD INTEGRATION format=f100 surface=agents-md -->
 ## tbd

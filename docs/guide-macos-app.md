@@ -35,7 +35,9 @@ Local files need no GitHub account; Git history and public clones need Git, whil
 private GitHub URLs and fresh pull-request data also need a signed-in `gh`. Follow
 [Git and GitHub Setup](guide-installation.md#git-and-github-setup), then use **Settings
 \> CLI Setup > Refresh** and **Help > Check Setup…** to check what the app finds.
-**Help > Metabrowser Documentation** opens the project’s starting guide.
+**Help > Metabrowser Website** and **Help > Metabrowser Documentation** open the project
+website and documentation in your default browser, and **Help > Metabrowser Code** opens
+`jlevy/metabrowser` as a cloud mirror window inside Metabrowser.
 
 ## Opening Folders and Files
 
@@ -110,11 +112,12 @@ report, exit codes, and `--dry-run`, which checks a target without sending it.
   inside it that holds the file is open already, where the file then shows.
 - **A folder inside another:** the app opens each folder in a window of its own, so
   `--path` naming a folder is not sent to it; open that folder itself.
-- **No app, or a browser by choice:** when no app takes the target, `metab open` opens
-  it in your browser instead, on a `metab serve` server it starts and leaves running,
-  and reports the server’s address and process ID. Set `open_in` to `app` to send only
-  to the app, or to `browser` to skip it, in `config.yml`, `METABROWSER_OPEN_IN`, or
-  `--open-in`
+- **No app, or a browser by choice:** when no app takes the target on an interactive
+  terminal, `metab open` runs a local `metab serve` server in the foreground and opens
+  your browser until Ctrl-C; in non-interactive mode or with `--json`/`--yaml`, pass
+  `--detach` to start a detached background server that prints its address, process ID,
+  and log. Set `open_in` to `app` to send only to the app, or to `browser` to skip it, in
+  `config.yml`, `METABROWSER_OPEN_IN`, or `--open-in`
   ([choosing the app or a browser](reference-cli.md#choosing-the-app-or-a-browser)).
 - **No confirmation yet:** the app does not answer, so `metab open` reports what
   LaunchServices accepted, never that a window shows it.
@@ -277,12 +280,14 @@ the app, and so does `open -b io.github.jlevy.metabrowser URL`
 
 The menus add what a browser would: File > Restart Server, Open in Default Browser, Open
 Server Log (each folder has its own log), and Print; View > Back, Forward, Reload Page,
-and zoom, which the app remembers; Edit > Find; and Help > Metabrowser Documentation,
-Check Setup…, Open Logs Folder, and Open Event Log, which opens Metabrowser’s own
-[event log](dev-realtime-debugging.md#browsing-the-log), the record of what the servers
-it runs did and how long each took, at its newest segment in a window on the log’s own
-folder, which Open Recent does not list.
-The mark at the title bar’s trailing end opens the project on GitHub.
+and zoom, which the app remembers; Edit > Find; and Help > Metabrowser Website,
+Metabrowser Documentation, Metabrowser Code (which opens `jlevy/metabrowser` as a cloud
+mirror window in the app), Check Setup…, Open Logs Folder, and Open Event Log, which
+opens Metabrowser’s own [event log](dev-realtime-debugging.md#browsing-the-log), the
+record of what the servers it runs did and how long each took, at its newest segment in
+a window on the log’s own folder, which Open Recent does not list.
+The mark at the title bar’s trailing end opens a menu with those same three Metabrowser
+items.
 
 Back and Forward sit in a fixed position to the right of the project chooser slot so
 they never shift as folder or repository names change length; long names truncate with
@@ -462,12 +467,13 @@ Invisible characters are shown safely.
   surfaces update banners whenever a newer `Metabrowser.app` or `metab` release is
   available. When no usable `metab` is selected, it shows tailored setup steps for your
   state, Astral uv installation instructions, a copyable
-  `uv tool install metabrowser@latest` command, a **Copy Instructions for Agent**
-  button, and the directory Metabrowser watches automatically; once `metab` is
-  connected, the update commands and agent handoff stay close at hand.
-  **Refresh** in either **CLI Setup** or **Plugins** searches for `metab`, Git, `gh`,
-  and `fdu` again. After installing `fdu`, check its path here and choose **File >
-  Restart Server** in each open folder where you want to use Code Analysis.
+  `uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'` command, a
+  **Copy Instructions for Agent** button, and the directory Metabrowser watches
+  automatically; once `metab` is connected, the update commands and agent handoff stay
+  close at hand. **Refresh** in either **CLI Setup** or **Plugins** searches for `metab`,
+  Git, `gh`, and `fdu` again.
+  After installing `fdu`, check its path here and choose **File > Restart Server** in
+  each open folder where you want to use Code Analysis.
   **Choose metab…** selects an executable (confirming with a neutral notice for a
   trusted binary and offering **Restart Open Folders** when open windows run a different
   version), and **Places looked** lists every location checked.
@@ -574,7 +580,8 @@ background update check (`metab updates --json`, respecting cache settings and
 
 Click **Open CLI Setup** to open **Settings > CLI Setup**, which shows the version this
 app requires, why discovery skipped or rejected any candidates it found, Astral uv
-installation commands, the copyable `uv tool install metabrowser@latest` command, and
+installation commands, the copyable
+`uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'` command, and
 **Copy Instructions for Agent** to copy self-contained setup and verification
 instructions for a coding agent.
 After installing or updating `metab`, click **Refresh** or use **Choose metab…** to

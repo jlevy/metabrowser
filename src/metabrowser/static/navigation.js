@@ -1513,8 +1513,8 @@
       validateOpenOptions(options ?? {});
       await attachedController.open(target, options);
     },
-    /** @param {string} href */
-    openRoute: (href) => window.MetabrowserMainTabs?.openRoute(href) === true,
+    /** @param {string} href @param {{replace?: boolean}} [options] */
+    openRoute: (href, options) => window.MetabrowserMainTabs?.openRoute(href, options) === true,
   });
 
   window.MetabrowserNavigationRoute = Object.freeze({

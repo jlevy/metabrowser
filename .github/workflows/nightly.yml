@@ -7,7 +7,7 @@ name: Nightly deep matrix and soak
 # - macOS tier (`make test-macos`) on macos-26;
 # - read-only live GitHub smoke tests (`make test-live-github-installation`);
 # - resilient `make ci-report --check` with shard-skew and unweighted-module diagnostics;
-# - automated `[Nightly] CI failure` GitHub issue alert when any Nightly job fails.
+# - automated `[Nightly] CI failure` GitHub issue alert on failure and auto-close on recovery.
 
 on:
   schedule:
@@ -262,10 +262,11 @@ jobs:
 
   alert:
     # Opens or updates a single tracked `[Nightly] CI failure` GitHub issue when any
-    # Nightly job fails. Only this job holds `issues: write`. Recorded in
-    # SUPPLY-CHAIN-SECURITY.md and allowlisted in devtools/check_ci.py.
+    # Nightly job fails, and comments and closes it when Nightly recovers. Only this job
+    # holds `issues: write`. Recorded in SUPPLY-CHAIN-SECURITY.md and allowlisted in
+    # devtools/check_ci.py.
     needs: [serial, chrome, chrome-matrix, admitted-git, macos-tier, live-github, time-limits]
-    if: ${{ !cancelled() && failure() }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -277,7 +278,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Open or update Nightly failure issue
+      - name: Update or close Nightly failure issue
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

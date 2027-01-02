@@ -198,7 +198,7 @@ struct UpdatesView: View {
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
 
             HStack {
-                Button("Check Again", action: actions.checkAgain)
+                NativePushButton(title: "Check Again", action: actions.checkAgain)
                     .disabled(model.isChecking)
                 if model.isChecking {
                     ProgressView().controlSize(.small)

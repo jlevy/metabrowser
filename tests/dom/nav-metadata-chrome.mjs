@@ -193,19 +193,20 @@ const RULES = `(() => {
 const SHORT_PANE_PX = 220;
 
 // In the page: the navigation's header, which no tab and no state moves: each box in it, and
-// whether the navigation's Refresh shows.
+// whether the navigation's Cloud Status trigger (`#nav-network-btn`, which hosts Refresh
+// inside its popover) shows from the first paint.
 const HEADER = `(() => {
   const round = (value) => Math.round(value * 100) / 100;
   const at = (el) => {
     const r = el.getBoundingClientRect();
     return { left: round(r.left), top: round(r.top), width: round(r.width), height: round(r.height) };
   };
-  const refresh = document.getElementById("nav-refresh");
+  const network = document.getElementById("nav-network-btn");
   return {
     boxes: [...document.querySelector(".app-header").children]
       .filter((el) => el.getClientRects().length > 0)
       .map((el) => [el.id || el.className, at(el)]),
-    shown: refresh !== null && getComputedStyle(refresh).visibility === "visible",
+    shown: network !== null && getComputedStyle(network).visibility === "visible",
   };
 })()`;
 
@@ -808,6 +809,8 @@ try {
   // Switch back to Pulls before the failure scenario mutates fake gh.
   await click('.nav-tab-bar [data-tab="pulls"]');
   await waitFor(`document.getElementById("nav-toolbar-pulls")?.hidden === false`);
+  await click("#nav-network-btn");
+  await waitFor(`document.getElementById("network-status-panel")?.hidden === false`);
   await waitFor(`(() => {
     const button = document.querySelector('#nav-refresh');
     button.dispatchEvent(new Event('pointerover'));
@@ -824,6 +827,8 @@ try {
     return detail?.textContent.includes('GitHub CLI') &&
       detail.getBoundingClientRect().top > tip.getBoundingClientRect().top;
   })()`);
+  await click("#nav-network-btn");
+  await waitFor(`document.getElementById("network-status-panel")?.hidden === true`);
   // As pulls-nav.js's showFailure puts it, first in the tab's panel.
   const pullsFailed = await givesWay(
     "nav-metadata-pulls",
@@ -886,10 +891,14 @@ try {
     document.querySelector(".operational-status-message[aria-busy], .github-pulls-status[aria-busy]")?.getAttribute("aria-busy") !== "true"`;
   scenario({ stderr: "error connecting to api.github.com\n", exit: 1 });
   await waitFor(reloadReady);
+  await click("#nav-network-btn");
+  await waitFor(`document.getElementById("network-status-panel")?.hidden === false`);
   const spins = await evaluate(
     "(() => { const button = document.querySelector('#nav-refresh'); button.click(); return getComputedStyle(button.querySelector('.nav-refresh-spinner')).display !== 'none'; })()",
   );
   check("Refresh shows a spinner on the button", spins === true);
+  await click("#nav-network-btn");
+  await waitFor(`document.getElementById("network-status-panel")?.hidden === true`);
   // Tier 1: ambient network failure over cached PR rows stays out of #nav-operational-status
   // and surfaces via Cloud Status (#nav-network-btn) via the registered github-pulls provider.
   await waitFor(
@@ -947,7 +956,7 @@ for (const [name, header] of Object.entries(headers)) {
     JSON.stringify(header.boxes) === JSON.stringify(headers.files.boxes),
     `${JSON.stringify(header.boxes)} against ${JSON.stringify(headers.files.boxes)}`,
   );
-  check(`${name}: the navigation's Refresh shows`, header.shown, String(header.shown));
+  check(`${name}: the navigation's Cloud Status control shows`, header.shown, String(header.shown));
 }
 
 // One type for every line on every tab, in every state, at both widths: the Files totals'
