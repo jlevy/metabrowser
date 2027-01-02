@@ -950,30 +950,18 @@ a.pulse-commit-bracket--stack:hover {
   white-space: nowrap;
 }
 
-/* Normalized `mb.actorIdentity` inside compact Overview Recent Activity rows keeps avatars
-   at `--actor-avatar-size` and ellipsizes long names cleanly before the trailing age column. */
+/* Icon-only `mb.actorIdentity` inside compact Overview Recent Activity rows keeps avatars
+   at `--actor-avatar-size` so commit and pull-request titles keep full horizontal width. */
 .pulse-digest-activity-actor,
 .repo-pulse-activity-actor {
   display: inline-flex;
-  flex: 0 1 auto;
+  flex: none;
   align-items: center;
-  gap: 4px;
-  max-width: 11rem;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  color: var(--muted);
 }
 
-.pulse-digest-activity-actor .actor-identity {
-  min-width: 0;
-  overflow: hidden;
-}
-
-.pulse-digest-activity-actor .actor-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.pulse-digest-activity-actor > .actor-identity {
+  align-items: center;
+  gap: 0;
 }
 
 /* Normalized actor wrapper for expanded clumped commit member rows inside Activity Band 4. */
@@ -1238,10 +1226,4 @@ a.pulse-commit-bracket--stack:hover {
 .repo-recent-activity-loading > .recent-loading {
   height: calc(var(--ui-row-height) * 5 + 16px);
   margin: 0;
-}
-
-@container kpress-doc (width < 36rem) {
-  .repo-recent-activity-body .pulse-digest-activity-actor {
-    max-width: 8rem;
-  }
 }

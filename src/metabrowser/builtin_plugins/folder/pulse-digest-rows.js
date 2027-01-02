@@ -412,6 +412,7 @@ export function describeEventVerb(kind, detail = null) {
  * @typedef {{
  *   avatarUrl: string | null,
  *   placeholder: boolean,
+ *   iconOnly: boolean,
  *   identityEl: HTMLElement | null,
  *   loginEl: HTMLSpanElement | null,
  * }} PreservedActorState
@@ -820,6 +821,7 @@ export function createPreservedActorState() {
   return {
     avatarUrl: null,
     placeholder: true,
+    iconOnly: false,
     identityEl: null,
     loginEl: null,
   };
@@ -827,11 +829,13 @@ export function createPreservedActorState() {
 
 /**
  * Mount or update a normalized `mb.actorIdentity` inside *slot* while preserving the exact
- * avatar `<img>` DOM node whenever `avatarUrl` and `placeholder` are unchanged
+ * avatar `<img>` DOM node whenever `avatarUrl`, `placeholder`, and `iconOnly` are unchanged
  * (`docs/design-system.md`, "A Repaint Keeps Its Images").
  *
- * Optionally appends a muted `@login` handle when `showLogin` is true and `login` differs
- * case-insensitively from `name`.
+ * Optionally appends a muted `@login` handle when `showLogin` is true (and `iconOnly` is
+ * false) and `login` differs case-insensitively from `name`. When `iconOnly` is true, no
+ * visible `.actor-name` or `@login` is rendered; `mb.actorIdentity` carries `role="img"`
+ * and `aria-label`, and `data-tip-text` reveals the author name on hover.
  *
  * @param {MetabrowserPublicSdk} mb
  * @param {Document} doc
@@ -845,6 +849,7 @@ export function createPreservedActorState() {
  *   placeholder?: boolean,
  *   avatarSize?: number,
  *   loading?: "eager" | "lazy",
+ *   iconOnly?: boolean,
  * }} [options]
  * @returns {boolean} True when an actor was rendered; false when *slot* was cleared.
  */
@@ -854,25 +859,35 @@ export function patchPreservedActorIdentity(mb, doc, slot, state, actor, options
     state.identityEl = null;
     state.loginEl = null;
     state.avatarUrl = null;
+    state.iconOnly = false;
     slot.replaceChildren();
     return false;
   }
 
   const avatarUrl = actor.avatarUrl ?? null;
   const placeholder = options.placeholder !== false;
+  const iconOnly = options.iconOnly === true;
+  const showLogin = !iconOnly && options.showLogin === true;
 
-  if (!state.identityEl || state.avatarUrl !== avatarUrl || state.placeholder !== placeholder) {
+  if (
+    !state.identityEl ||
+    state.avatarUrl !== avatarUrl ||
+    state.placeholder !== placeholder ||
+    state.iconOnly !== iconOnly
+  ) {
     const identity = mb.actorIdentity(name, {
       avatar: avatarUrl,
       className: options.className,
       placeholder,
       avatarSize: options.avatarSize,
       loading: options.loading ?? "eager",
+      iconOnly,
     });
     state.identityEl = identity;
     state.avatarUrl = avatarUrl;
     state.placeholder = placeholder;
-    if (options.showLogin) {
+    state.iconOnly = iconOnly;
+    if (showLogin) {
       const loginEl = doc.createElement("span");
       loginEl.className = options.loginClassName ?? "pulse-digest-actor-login";
       loginEl.hidden = true;
@@ -882,6 +897,10 @@ export function patchPreservedActorIdentity(mb, doc, slot, state, actor, options
       state.loginEl = null;
       slot.replaceChildren(identity);
     }
+  } else if (iconOnly) {
+    state.identityEl.setAttribute("role", "img");
+    state.identityEl.setAttribute("aria-label", name);
+    state.identityEl.removeAttribute("aria-hidden");
   } else {
     const nameNode = state.identityEl.querySelector(".actor-name");
     if (nameNode && nameNode.textContent !== name) {
@@ -889,7 +908,15 @@ export function patchPreservedActorIdentity(mb, doc, slot, state, actor, options
     }
   }
 
-  if (options.showLogin && state.loginEl) {
+  if (iconOnly && state.identityEl) {
+    const login = actor.login?.trim() || null;
+    const tip = login && login.toLowerCase() !== name.toLowerCase() ? `${name} (@${login})` : name;
+    state.identityEl.setAttribute("data-tip-text", tip);
+  } else if (state.identityEl) {
+    state.identityEl.removeAttribute("data-tip-text");
+  }
+
+  if (showLogin && state.loginEl) {
     const login = actor.login?.trim() || null;
     if (login && login.toLowerCase() !== name.toLowerCase()) {
       state.loginEl.textContent = `@${login}`;
@@ -1048,8 +1075,9 @@ export function paintTopContributorsList(mb, doc, listEl, rows, cache, options =
 /**
  * Paint a normalized Recent Activity digest list into *listEl*, preserving actor avatar
  * `<img>` DOM nodes in *cache* across repaints and rendering semantic icons, `.git-ref` /
- * `.git-commit-sha` pills, `mb.actorIdentity`, and right-aligned `mb.ageLabel` with exact
- * timestamp tooltips. Used by Overview.
+ * `.git-commit-sha` pills, icon-only `mb.actorIdentity` (`iconOnly: true` with accessible
+ * author label and hover tooltip), and right-aligned `mb.ageLabel` with exact timestamp
+ * tooltips. Used by Overview.
  *
  * @param {MetabrowserPublicSdk} mb
  * @param {Document} doc
@@ -1363,6 +1391,7 @@ export function paintRecentActivityList(mb, doc, listEl, rows, cache) {
           className: "pulse-digest-actor",
           placeholder: true,
           loading: "eager",
+          iconOnly: true,
         },
       );
       cached.actorSlot.hidden = !hasActor;

@@ -400,6 +400,7 @@ def test_shared_kpi_strip_and_digest_rows_overview_navigation_and_identity(
         {"target": {"path": "", "fragment": "pulse-releases"}, "opts": {"viewId": "pulse"}},
     ]
     assert step["fallbackRecentActor"] == "Alice Octocat"
+    assert step["fallbackRecentActorTip"] == "Alice Octocat (@OctoAlice)"
     assert step["fallbackRecentAvatar"] == "https://avatars.githubusercontent.com/u/1?s=40"
 
 
@@ -757,20 +758,35 @@ def test_overview_tier_selection_verb_rows_comment_tallies_and_avatar_preservati
     assert [r["badgeText"] for r in rows] == ["Stack landed", "Merged", "Draft", "Released"]
     assert rows[0]["entityRef"] == "Stack #12"
     assert rows[0]["trailRef"] == "main"
+    assert rows[0]["actorIconOnly"] is True
+    assert rows[0]["actorHasAvatarImg"] is True
     assert rows[0]["commentVisible"] is True and rows[0]["commentText"] == "6"
     assert rows[1]["entityRef"] == "#42"
     assert rows[1]["iconHasCheckmark"] is True
     assert "pulse-digest-tone-merged" in rows[1]["iconClass"]
     assert "pulse-digest-badge-merged" in rows[1]["badgeClass"]
+    assert rows[1]["actorIconOnly"] is True
+    assert rows[1]["actorAriaLabel"] == "Alice Octocat"
+    assert rows[1]["actorTip"] == "Alice Octocat (@OctoAlice)"
+    assert rows[1]["actorHasAvatarImg"] is True
     assert rows[1]["commentVisible"] is True
     assert rows[1]["commentText"] == "4"
     assert rows[1]["commentTip"] == "4 comments"
     # D3/D4: 0 comments stays hidden on Overview list rows.
     assert rows[2]["entityRef"] == "#43"
+    assert rows[2]["actorIconOnly"] is True
+    assert rows[2]["actorAriaLabel"] == "Bob"
+    assert rows[2]["actorTip"] == "Bob"
+    assert rows[2]["actorHasAvatarImg"] is False
+    assert rows[2]["actorHasFallbackGlyph"] is True
     assert rows[2]["commentVisible"] is False
     assert rows[3]["href"] == "/view/#pulse-releases"
     assert rows[3]["leadRef"] == "v2.0.0"
     assert rows[3]["title"] == "Demo 2.0"
+    assert rows[3]["actorIconOnly"] is True
+    assert rows[3]["actorAriaLabel"] == "Alice Octocat"
+    assert rows[3]["actorTip"] == "Alice Octocat (@OctoAlice)"
+    assert rows[3]["actorHasFallbackGlyph"] is True
     assert step["commentClick"] == {
         "defaultPrevented": True,
         "propagationStopped": True,
