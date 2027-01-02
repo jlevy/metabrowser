@@ -23,6 +23,7 @@ import gzip
 import hashlib
 import inspect
 import json
+import threading
 from pathlib import Path
 from typing import Any, cast
 
@@ -659,6 +660,93 @@ def test_api_catalog_coalesces_concurrent_requests_and_caches_pre_gzipped_body(
     assert not events_route._CATALOG_BODY_CACHE
     assert not events_route._CATALOG_GZIP_CACHE
     assert not events_route._CATALOG_ETAG_BY_CHECKPOINT
+
+
+def test_api_catalog_coalesces_caller_arriving_during_in_flight_encode(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A caller arriving after read completes and while encode is in flight joins the encode."""
+
+    for index in range(60):
+        (tmp_path / f"item-{index:03d}.txt").write_text("x")
+
+    read_calls = 0
+    encode_calls = 0
+    gzip_calls = 0
+    real_encode = events_route._encode_catalog
+    real_gzip = events_route.delivery.gzip_bytes
+    encode_entered = threading.Event()
+    release_encode = threading.Event()
+
+    def gated_encode(
+        pages: tuple[tuple[CatalogRecord, ...], ...],
+        status: str,
+        revision: int,
+    ) -> bytes:
+        nonlocal encode_calls
+        encode_calls += 1
+        encode_entered.set()
+        assert release_encode.wait(timeout=5.0)
+        return real_encode(pages, status, revision)
+
+    def counting_gzip(data: bytes) -> bytes:
+        nonlocal gzip_calls
+        gzip_calls += 1
+        return real_gzip(data)
+
+    async def run() -> list[Any]:
+        nonlocal read_calls
+        async with inventory_harness(tmp_path) as harness:
+            events_route._clear_catalog_caches()
+            monkeypatch.setattr(events_route, "_encode_catalog", gated_encode)
+            monkeypatch.setattr(events_route.delivery, "gzip_bytes", counting_gzip)
+            real_read = harness.runtime.coordinator.read
+
+            async def counting_read(
+                request: ReadRequest,
+                *,
+                include_catalog_decorations: bool = False,
+            ) -> Any:
+                nonlocal read_calls
+                if any(isinstance(query, CatalogQuery) for query in request.queries):
+                    read_calls += 1
+                return await real_read(
+                    request,
+                    include_catalog_decorations=include_catalog_decorations,
+                )
+
+            monkeypatch.setattr(harness.runtime.coordinator, "read", counting_read)
+            first = asyncio.create_task(
+                api_catalog(cast(Any, _FakeRequest(harness.app, {"Accept-Encoding": "gzip"})))
+            )
+            await asyncio.to_thread(encode_entered.wait, 5.0)
+            assert encode_entered.is_set()
+            assert not events_route._CATALOG_READ_IN_FLIGHT
+            assert not events_route._CATALOG_BODY_CACHE
+            assert events_route._CATALOG_ENCODE_IN_FLIGHT
+
+            second_gzip = asyncio.create_task(
+                api_catalog(cast(Any, _FakeRequest(harness.app, {"Accept-Encoding": "gzip"})))
+            )
+            third_plain = asyncio.create_task(api_catalog(cast(Any, _FakeRequest(harness.app))))
+            # Let both late callers complete `_catalog_checkpoint` and attach to the
+            # in-flight encode task before releasing the encoder thread.
+            await asyncio.sleep(0.05)
+            release_encode.set()
+            return list(await asyncio.gather(first, second_gzip, third_plain))
+
+    responses = asyncio.run(run())
+    assert read_calls == 1
+    assert encode_calls == 1
+    assert gzip_calls == 1
+    first_gz, second_gz, plain = responses
+    expected_payload = json.loads(bytes(plain.body))
+    for gz_resp in (first_gz, second_gz):
+        assert gz_resp.status_code == 200
+        assert gz_resp.headers["Content-Encoding"] == "gzip"
+        assert gz_resp.headers["ETag"] == plain.headers["ETag"]
+        assert json.loads(gzip.decompress(bytes(gz_resp.body))) == expected_payload
 
 
 def test_api_catalog_cold_304_skips_json_encoding_and_gzip(

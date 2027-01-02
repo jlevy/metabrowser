@@ -49,7 +49,7 @@ import secrets
 from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -1419,13 +1419,32 @@ _CATALOG_GZIP_CACHE: dict[str, bytes] = {}
 # stale tasks populating caches after a root switch or out-of-order concurrent scan.
 _catalog_cache_generation: int = 0
 _catalog_cached_version: tuple[str, int] | None = None
+
+
+@dataclass(slots=True)
+class _CatalogReadFlight:
+    """In-flight catalog read shared by concurrent callers at one checkpoint.
+
+    Tracks joined requests for the life of ``_load`` so it can hand off synchronously
+    into ``_CATALOG_ENCODE_IN_FLIGHT`` before releasing ``_CATALOG_READ_IN_FLIGHT``,
+    leaving zero window where a concurrent caller sees a checkpoint ETag without an
+    active encode or cached body.
+    """
+
+    task: asyncio.Task[tuple[str, tuple[tuple[CatalogRecord, ...], ...], str, EngineVersion]]
+    waiters: list[Request] = field(default_factory=list)
+
+    def register(self, request: Request) -> None:
+        self.waiters.append(request)
+
+    def needs_body(self, etag: str) -> bool:
+        return any(not matches_if_none_match(req, etag) for req in self.waiters)
+
+
 # Single-flight builders on the active event loop so concurrent reconnects or tabs
 # hitting the same catalog checkpoint share one inventory read, encode, and gzip pass
 # while preserving the cold-cache 304 fast path (304 callers skip JSON encoding).
-_CATALOG_READ_IN_FLIGHT: dict[
-    tuple[int, int, str],
-    asyncio.Task[tuple[str, tuple[tuple[CatalogRecord, ...], ...], str, EngineVersion]],
-] = {}
+_CATALOG_READ_IN_FLIGHT: dict[tuple[int, int, str], _CatalogReadFlight] = {}
 _CATALOG_ENCODE_IN_FLIGHT: dict[tuple[int, str], asyncio.Task[bytes]] = {}
 _CATALOG_GZIP_IN_FLIGHT: dict[tuple[int, str], asyncio.Task[bytes]] = {}
 
@@ -1708,64 +1727,16 @@ async def _catalog_body_response(
     )
 
 
-async def _read_catalog_identity(
-    runtime: InventoryRuntime, checkpoint: str, generation: int
-) -> tuple[str, tuple[tuple[CatalogRecord, ...], ...], str, EngineVersion]:
-    """Read and hash one catalog snapshot off the event loop, coalesced per checkpoint."""
-
-    loop = asyncio.get_running_loop()
-    flight_key = (generation, id(runtime), checkpoint)
-    task = _CATALOG_READ_IN_FLIGHT.get(flight_key)
-    if task is None or task.done() or task.get_loop() is not loop:
-
-        async def _load() -> tuple[str, tuple[tuple[CatalogRecord, ...], ...], str, EngineVersion]:
-            try:
-                pages, status, engine = await _read_catalog(runtime)
-                identity = await asyncio.to_thread(_catalog_content_identity, pages, status)
-                etag = build_scoped_etag(
-                    f"catalog-{engine.session}-{engine.scope_fingerprint}-"
-                    f"{engine.semantic_fingerprint}-{identity}"
-                )
-                if _can_commit_catalog_version(generation, engine):
-                    _CATALOG_ETAG_BY_CHECKPOINT.clear()
-                    actual_checkpoint = _catalog_etag(engine)
-                    _CATALOG_ETAG_BY_CHECKPOINT[actual_checkpoint] = etag
-                return etag, pages, status, engine
-            finally:
-                if _CATALOG_READ_IN_FLIGHT.get(flight_key) is task:
-                    _CATALOG_READ_IN_FLIGHT.pop(flight_key, None)
-
-        task = loop.create_task(_load())
-        _CATALOG_READ_IN_FLIGHT[flight_key] = task
-
-        def _cleanup(
-            finished: asyncio.Task[
-                tuple[str, tuple[tuple[CatalogRecord, ...], ...], str, EngineVersion]
-            ],
-            key: tuple[int, int, str] = flight_key,
-        ) -> None:
-            _consume_task_exception(finished)
-            if _CATALOG_READ_IN_FLIGHT.get(key) is finished:
-                _CATALOG_READ_IN_FLIGHT.pop(key, None)
-
-        task.add_done_callback(_cleanup)
-    await asyncio.wait((task,))
-    return task.result()
-
-
-async def _encode_catalog_body(
+def _ensure_catalog_encode_task(
     etag: str,
     pages: tuple[tuple[CatalogRecord, ...], ...],
     status: str,
     engine: EngineVersion,
     generation: int,
-) -> bytes:
-    """Encode one catalog body off the event loop, coalescing concurrent 200 callers."""
+    loop: asyncio.AbstractEventLoop,
+) -> asyncio.Task[bytes]:
+    """Return or start the single-flight encode task for *(generation, etag)* on *loop*."""
 
-    cached = _CATALOG_BODY_CACHE.get(etag)
-    if cached is not None:
-        return cached
-    loop = asyncio.get_running_loop()
     flight_key = (generation, etag)
     task = _CATALOG_ENCODE_IN_FLIGHT.get(flight_key)
     if task is None or task.done() or task.get_loop() is not loop:
@@ -1800,6 +1771,89 @@ async def _encode_catalog_body(
                 _CATALOG_ENCODE_IN_FLIGHT.pop(key, None)
 
         task.add_done_callback(_cleanup)
+    return task
+
+
+async def _read_catalog_identity(
+    runtime: InventoryRuntime,
+    checkpoint: str,
+    generation: int,
+    *,
+    request: Request,
+) -> tuple[str, tuple[tuple[CatalogRecord, ...], ...], str, EngineVersion]:
+    """Read and hash one catalog snapshot off the event loop, coalesced per checkpoint."""
+
+    loop = asyncio.get_running_loop()
+    flight_key = (generation, id(runtime), checkpoint)
+    flight = _CATALOG_READ_IN_FLIGHT.get(flight_key)
+    if flight is None or flight.task.done() or flight.task.get_loop() is not loop:
+        created_flight: _CatalogReadFlight
+
+        async def _load() -> tuple[str, tuple[tuple[CatalogRecord, ...], ...], str, EngineVersion]:
+            try:
+                pages, status, engine = await _read_catalog(runtime)
+                identity = await asyncio.to_thread(_catalog_content_identity, pages, status)
+                etag = build_scoped_etag(
+                    f"catalog-{engine.session}-{engine.scope_fingerprint}-"
+                    f"{engine.semantic_fingerprint}-{identity}"
+                )
+                if _can_commit_catalog_version(generation, engine):
+                    _CATALOG_ETAG_BY_CHECKPOINT.clear()
+                    actual_checkpoint = _catalog_etag(engine)
+                    _CATALOG_ETAG_BY_CHECKPOINT[actual_checkpoint] = etag
+                # Hand off synchronously into `_CATALOG_ENCODE_IN_FLIGHT` before
+                # `finally:` releases `_CATALOG_READ_IN_FLIGHT` so a concurrent caller
+                # completing `_catalog_checkpoint` during the handoff or encode joins
+                # the encode flight rather than re-reading the full catalog.
+                if (
+                    _can_commit_catalog_version(generation, engine)
+                    and created_flight.needs_body(etag)
+                    and etag not in _CATALOG_BODY_CACHE
+                ):
+                    _ensure_catalog_encode_task(etag, pages, status, engine, generation, loop)
+                return etag, pages, status, engine
+            finally:
+                created_flight.waiters.clear()
+                if _CATALOG_READ_IN_FLIGHT.get(flight_key) is created_flight:
+                    _CATALOG_READ_IN_FLIGHT.pop(flight_key, None)
+
+        task = loop.create_task(_load())
+        created_flight = _CatalogReadFlight(task=task)
+        flight = created_flight
+        _CATALOG_READ_IN_FLIGHT[flight_key] = created_flight
+
+        def _cleanup(
+            finished: asyncio.Task[
+                tuple[str, tuple[tuple[CatalogRecord, ...], ...], str, EngineVersion]
+            ],
+            key: tuple[int, int, str] = flight_key,
+            owner: _CatalogReadFlight = created_flight,
+        ) -> None:
+            _consume_task_exception(finished)
+            owner.waiters.clear()
+            if _CATALOG_READ_IN_FLIGHT.get(key) is owner:
+                _CATALOG_READ_IN_FLIGHT.pop(key, None)
+
+        task.add_done_callback(_cleanup)
+    flight.register(request)
+    await asyncio.wait((flight.task,))
+    return flight.task.result()
+
+
+async def _encode_catalog_body(
+    etag: str,
+    pages: tuple[tuple[CatalogRecord, ...], ...],
+    status: str,
+    engine: EngineVersion,
+    generation: int,
+) -> bytes:
+    """Encode one catalog body off the event loop, coalescing concurrent 200 callers."""
+
+    cached = _CATALOG_BODY_CACHE.get(etag)
+    if cached is not None:
+        return cached
+    loop = asyncio.get_running_loop()
+    task = _ensure_catalog_encode_task(etag, pages, status, engine, generation, loop)
     await asyncio.wait((task,))
     return task.result()
 
@@ -1842,8 +1896,21 @@ async def api_catalog(request: Request) -> Response:
                 return await _catalog_body_response(
                     known, cached, generation=generation, wants_gzip=wants_gzip
                 )
+            in_flight_encode = _CATALOG_ENCODE_IN_FLIGHT.get((generation, known))
+            if (
+                in_flight_encode is not None
+                and not in_flight_encode.done()
+                and in_flight_encode.get_loop() is asyncio.get_running_loop()
+            ):
+                await asyncio.wait((in_flight_encode,))
+                body = in_flight_encode.result()
+                return await _catalog_body_response(
+                    known, body, generation=generation, wants_gzip=wants_gzip
+                )
 
-    etag, pages, status, engine = await _read_catalog_identity(runtime, checkpoint, generation)
+    etag, pages, status, engine = await _read_catalog_identity(
+        runtime, checkpoint, generation, request=request
+    )
     if matches_if_none_match(request, etag):
         return Response(status_code=304, headers={"ETag": etag})
     body = await _encode_catalog_body(etag, pages, status, engine, generation)
