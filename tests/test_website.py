@@ -145,7 +145,9 @@ def check_pages(root: Path, pages: dict[Path, Page] | None = None) -> None:
     native = Page(view["html"])
     published = pages[root / MANUALS[guide]]
     assert native.headings and native.headings == published.headings
-    assert {url for url in native.urls if url.startswith("#")} <= set(published.urls)
+    # Every section anchor in the app's TOC matches the published page (the website's
+    # "On This Page" TOC heading is intentionally a static <div> rather than a bare "#" link).
+    assert {url for url in native.urls if url.startswith("#") and url != "#"} <= set(published.urls)
 
 
 # Module fixture setup builds and parses the full mirrored site (~358 Markdown pages through
@@ -1621,14 +1623,18 @@ def test_website_toc_threshold_covers_all_curated_manuals_and_omits_no_scroll_st
     for rel in MANUALS.values():
         html = (output / rel).read_text(encoding="utf-8")
         assert '<nav class="kpress-toc ' in html, f"Expected TOC on curated manual {rel}"
-        assert ">On This Page</a>" in html, f"Expected 'On This Page' TOC heading on {rel}"
+        assert '<div class="kpress-toc-title toc-title">On This Page</div>' in html, (
+            f"Expected non-link 'On This Page' TOC heading on {rel}"
+        )
+        assert "data-kpress-toc-top" not in html, rel
         assert 'aria-label="On this page"' in html, rel
 
     # Scrollable mirrored docs receive a TOC.
     for rel in ("repo/index.html", "repo/docs/benchmark-scale.html"):
         html = (output / rel).read_text(encoding="utf-8")
         assert '<nav class="kpress-toc ' in html, f"Expected TOC on mirrored doc {rel}"
-        assert ">On This Page</a>" in html, rel
+        assert '<div class="kpress-toc-title toc-title">On This Page</div>' in html, rel
+        assert "data-kpress-toc-top" not in html, rel
 
     # Single-screen no-scroll stubs and compact directory indexes omit the TOC while holding the rail.
     for rel in (

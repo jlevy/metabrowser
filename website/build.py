@@ -1278,12 +1278,12 @@ def _wrap_home_shell(html: str, nav: str, home_page_html: str) -> str:
 
 
 def _relabel_website_toc(html: str) -> str:
-    """Relabel KPress's right-hand outline from 'Contents' to 'On This Page' on docs pages."""
+    """Relabel KPress's right-hand outline from a 'Contents' link to a static 'On This Page' heading."""
     if '<nav class="kpress-toc ' not in html:
         return html
     updated = html.replace(
         '<a href="#" class="kpress-toc-title toc-link toc-title" data-kpress-toc-top>Contents</a>',
-        '<a href="#" class="kpress-toc-title toc-link toc-title" data-kpress-toc-top>On This Page</a>',
+        '<div class="kpress-toc-title toc-title">On This Page</div>',
         1,
     )
     if updated == html:

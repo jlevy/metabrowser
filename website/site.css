@@ -234,6 +234,21 @@ body.mb-docs-body .kpress-page-main .kpress-toc ol {
   line-height: 1.3;
 }
 
+/* Keep the right-hand "On This Page" heading static and aligned with .mb-doc-nav-title. */
+body.mb-docs-body .kpress-page-main .kpress-toc-title {
+  display: block;
+  padding-block: 0.2rem;
+  cursor: default;
+  background: transparent;
+  text-decoration: none;
+}
+
+body.mb-docs-body .kpress-page-main .kpress-toc-title:hover {
+  background: transparent;
+  color: var(--label-color);
+  text-decoration: none;
+}
+
 body.mb-docs-body .kpress-site-footer {
   width: min(calc(100% - 56px), var(--doc-measure));
 }
