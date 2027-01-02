@@ -142,8 +142,8 @@ function buildBarcodeStrip(doc, barcode) {
  * @param {MetabrowserPublicSdk} mb
  * @param {{
  *   doc?: Document,
- *   mountRiverPanel?: (host: HTMLElement, api: unknown) => { update: (data: unknown) => void, suspend?: () => void, resume?: () => void, dispose: () => void },
- *   mountContoursPanel?: (host: HTMLElement, api: unknown) => { update: (data: unknown) => void, suspend?: () => void, resume?: () => void, dispose: () => void },
+ *   mountRiverPanel?: ((host: HTMLElement, api: any) => { update: (data: any) => void, suspend?: () => void, resume?: () => void, dispose: () => void }) | null,
+ *   mountContoursPanel?: ((host: HTMLElement, api: any) => { update: (data: any) => void, suspend?: () => void, resume?: () => void, dispose: () => void }) | null,
  * }} [options]
  */
 export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
@@ -348,9 +348,28 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   });
 
   const riverPanel = options.mountRiverPanel ? options.mountRiverPanel(riverSlot, vizApi) : null;
-  const contoursPanel = options.mountContoursPanel
-    ? options.mountContoursPanel(contoursSlot, vizApi)
-    : null;
+  /** @type {{ update: (data: any) => void, suspend?: () => void, resume?: () => void, dispose: () => void } | null} */
+  let contoursPanel =
+    typeof options.mountContoursPanel === "function"
+      ? options.mountContoursPanel(contoursSlot, vizApi)
+      : null;
+
+  if (options.mountContoursPanel === undefined) {
+    void import("./complexity-contours-panel.js")
+      .then((mod) => {
+        if (disposed) {
+          return;
+        }
+        contoursPanel = mod.mountComplexityContoursPanel(contoursSlot, vizApi);
+        if (suspended) {
+          contoursPanel.suspend?.();
+        }
+        syncVizPanels();
+      })
+      .catch(() => {
+        // Keep the rest of Code Analysis usable if the optional contours bundle fails to load.
+      });
+  }
 
   function buildVizPayload() {
     return {

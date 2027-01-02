@@ -367,6 +367,310 @@
   background: var(--viz-surface-raised);
 }
 
+/* Shared visualization toolbars, zoom controls, and tooltips */
+.ca-root .ca-viz-toolbar,
+.ca-root .ca-toolbar-slot,
+.ca-root .ca-zoom-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.ca-root .ca-zoom-group {
+  gap: 4px;
+}
+
+.ca-root .ca-zoom-pct {
+  min-width: 3.4rem;
+  justify-content: center;
+}
+
+.ca-root .ca-viz-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Complexity Contours & Tufte Spatial Review Notes */
+.ca-root .ca-contours-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(17rem, 22rem);
+  border: 1px solid var(--viz-border);
+  border-radius: 0;
+  background: var(--viz-surface);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.ca-root .ca-contours-stage-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ca-root .ca-contours-stage {
+  position: relative;
+  width: 100%;
+  height: 480px;
+  min-width: 0;
+  background: var(--viz-surface);
+  overflow: hidden;
+}
+
+.ca-root .ca-contours-stage.is-zoomed {
+  cursor: grab;
+}
+
+.ca-root .ca-contours-stage.is-panning {
+  cursor: grabbing;
+}
+
+.ca-root .ca-contours-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--viz-border);
+  background: var(--viz-surface-raised);
+  color: var(--muted);
+}
+
+.ca-root .ca-legend-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+
+.ca-root .ca-legend-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.ca-root .ca-legend-kicker {
+  font-weight: var(--weight-bold);
+  color: var(--text);
+}
+
+.ca-root .ca-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.ca-root .ca-legend-glyph-canvas {
+  display: block;
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.ca-root .ca-density-ramp {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px;
+  border: 1px solid var(--viz-border);
+  border-radius: var(--swatch-radius);
+  background: var(--viz-surface);
+}
+
+.ca-root .ca-density-step {
+  display: block;
+  width: 7px;
+  height: 8px;
+}
+
+.ca-root .ca-density-s1 {
+  background: oklch(from var(--muted) l c h / 0.14);
+}
+
+.ca-root .ca-density-s2 {
+  background: oklch(from var(--muted) l c h / 0.3);
+}
+
+.ca-root .ca-density-s3 {
+  background: oklch(from var(--muted) l c h / 0.48);
+}
+
+.ca-root .ca-density-s4 {
+  background: oklch(from var(--muted) l c h / 0.68);
+}
+
+.ca-root .ca-marginalia {
+  display: flex;
+  flex-direction: column;
+  max-height: 556px;
+  border-left: 1px solid var(--viz-border);
+  background: var(--viz-surface);
+  overflow-y: auto;
+  min-width: 0;
+}
+
+.ca-root .ca-marginalia-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--viz-border);
+  background: var(--viz-surface-raised);
+}
+
+.ca-root .ca-marginalia-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ca-root .ca-marginalia-count {
+  font-weight: var(--weight-bold);
+  color: var(--text);
+}
+
+.ca-root .ca-marginalia-prov,
+.ca-root .ca-marginalia-empty,
+.ca-root .ca-note-why,
+.ca-root .ca-note-more {
+  color: var(--muted);
+}
+
+.ca-root .ca-marginalia-empty {
+  padding: 16px 12px;
+}
+
+.ca-root .ca-posture-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ca-root .ca-margin-note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--viz-border-subtle);
+}
+
+.ca-root .ca-margin-note:last-child {
+  border-bottom: 0;
+}
+
+.ca-root .ca-margin-note:hover,
+.ca-root .ca-margin-note.is-linked {
+  background: var(--hover-bg);
+}
+
+.ca-root .ca-margin-note.is-selected {
+  background: var(--highlight-bg);
+  box-shadow: inset 3px 0 0 var(--link);
+}
+
+.ca-root .ca-margin-note-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ca-root .ca-note-num {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border: 1px solid var(--ca-note-accent, var(--viz-border-strong));
+  border-radius: var(--radius-pill);
+  background: var(--viz-surface-raised);
+  color: var(--ca-note-accent, var(--text));
+  font-weight: var(--weight-bold);
+  line-height: 1;
+}
+
+.ca-root .ca-margin-note:hover .ca-note-num,
+.ca-root .ca-margin-note.is-linked .ca-note-num,
+.ca-root .ca-margin-note.is-selected .ca-note-num {
+  background: var(--link);
+  border-color: var(--link);
+  color: var(--bg);
+}
+
+.ca-root .ca-note-title {
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.ca-root .ca-note-posture {
+  font-weight: var(--weight-medium);
+}
+
+.ca-root .ca-tone-error {
+  color: var(--status-error-text);
+}
+
+.ca-root .ca-tone-warn {
+  color: var(--status-warning-text);
+}
+
+.ca-root .ca-tone-ok {
+  color: var(--status-success-text);
+}
+
+.ca-root .ca-tone-accent {
+  color: var(--link);
+}
+
+.ca-root .ca-tone-neutral {
+  color: var(--muted);
+}
+
+.ca-root .ca-note-files,
+.ca-root .ca-note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+/* Anchored tooltip card formatting */
+.ca-tip-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 22rem;
+}
+
+.ca-tip-title {
+  font-weight: var(--weight-bold);
+}
+
+.ca-tip-meta,
+.ca-tip-hint {
+  color: var(--muted);
+}
+
+.ca-tip-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ca-tip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .ca-root .ca-cycle-header,
 .ca-root .ca-cycle-focus-bar {
   display: flex;
@@ -416,6 +720,18 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+@container code-analysis-pane (width < 58rem) {
+  .ca-root .ca-contours-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ca-root .ca-marginalia {
+    max-height: 20rem;
+    border-left: 0;
+    border-top: 1px solid var(--viz-border);
+  }
 }
 
 @container code-analysis-pane (width < 52rem) {
