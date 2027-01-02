@@ -798,6 +798,7 @@ $ node tests/dom/repo-pulse-session.js
         }
       ],
       "fallbackRecentActor": "Alice Octocat",
+      "fallbackRecentActorTip": "Alice Octocat (@OctoAlice)",
       "fallbackRecentAvatar": "https://avatars.githubusercontent.com/u/1?s=40"
     },
     {
@@ -1532,6 +1533,11 @@ $ node tests/dom/repo-pulse-session.js highlights
       "title": "Unified events model",
       "leadRef": null,
       "trailRef": "main",
+      "actorIconOnly": true,
+      "actorAriaLabel": "Alice Octocat",
+      "actorTip": "Alice Octocat (@OctoAlice)",
+      "actorHasAvatarImg": true,
+      "actorHasFallbackGlyph": false,
       "commentVisible": true,
       "commentText": "6",
       "commentTip": "6 comments"
@@ -1546,6 +1552,11 @@ $ node tests/dom/repo-pulse-session.js highlights
       "title": "Enclose wrapped button text and align Overview rows",
       "leadRef": null,
       "trailRef": null,
+      "actorIconOnly": true,
+      "actorAriaLabel": "Alice Octocat",
+      "actorTip": "Alice Octocat (@OctoAlice)",
+      "actorHasAvatarImg": true,
+      "actorHasFallbackGlyph": false,
       "commentVisible": true,
       "commentText": "4",
       "commentTip": "4 comments"
@@ -1560,6 +1571,11 @@ $ node tests/dom/repo-pulse-session.js highlights
       "title": "Draft follow-up cleanup",
       "leadRef": null,
       "trailRef": null,
+      "actorIconOnly": true,
+      "actorAriaLabel": "Bob",
+      "actorTip": "Bob",
+      "actorHasAvatarImg": false,
+      "actorHasFallbackGlyph": true,
       "commentVisible": false,
       "commentText": null,
       "commentTip": null
@@ -1574,6 +1590,11 @@ $ node tests/dom/repo-pulse-session.js highlights
       "title": "Demo 2.0",
       "leadRef": "v2.0.0",
       "trailRef": null,
+      "actorIconOnly": true,
+      "actorAriaLabel": "Alice Octocat",
+      "actorTip": "Alice Octocat (@OctoAlice)",
+      "actorHasAvatarImg": false,
+      "actorHasFallbackGlyph": true,
       "commentVisible": false,
       "commentText": null,
       "commentTip": null

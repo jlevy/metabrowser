@@ -1520,10 +1520,15 @@ try {
           const badge = row.querySelector(".pulse-digest-verb-badge");
           const entityRef = row.querySelector(".pulse-digest-entity-ref");
           const title = row.querySelector(".repo-pulse-activity-title");
+          const actorWrap = row.querySelector(".repo-pulse-activity-actor");
+          const actorIdentity = actorWrap?.querySelector(".actor-identity");
+          const actorAvatar = actorIdentity?.querySelector(".actor-avatar");
           const comment = row.querySelector(".pulse-digest-comment-tally");
           const commentNum = row.querySelector(".pulse-digest-comment-tally-num");
           const iconRect = icon?.getBoundingClientRect();
           const badgeRect = badge?.getBoundingClientRect();
+          const actorRect =
+            actorWrap && !actorWrap.hidden ? actorWrap.getBoundingClientRect() : null;
           const commentRect = comment && !comment.hidden ? comment.getBoundingClientRect() : null;
           const rowMid = (rect.top + rect.bottom) / 2;
           return {
@@ -1549,6 +1554,15 @@ try {
             ),
             bodyColor: getComputedStyle(document.body).color,
             titleTruncated: Boolean(title && title.scrollWidth > title.clientWidth + 1),
+            actorVisible: Boolean(actorWrap && !actorWrap.hidden),
+            actorIconOnly: Boolean(actorIdentity?.classList.contains("actor-identity-icon-only")),
+            actorHasNameEl: Boolean(actorWrap?.querySelector(".actor-name")),
+            actorVisibleText: actorWrap?.textContent?.trim() ?? "",
+            actorAriaLabel: actorIdentity?.getAttribute("aria-label") ?? null,
+            actorTip: actorIdentity?.getAttribute("data-tip-text") ?? null,
+            actorHasAvatarImg: Boolean(actorAvatar?.querySelector("img")),
+            actorHasFallbackSvg: Boolean(actorAvatar?.querySelector("svg")),
+            actorMidDelta: actorRect ? Math.abs((actorRect.top + actorRect.bottom) / 2 - rowMid) : 0,
             commentVisible: Boolean(comment && getComputedStyle(comment).display !== "none"),
             commentText: commentNum?.textContent?.trim() ?? "",
             commentHasSvg: Boolean(comment?.querySelector("svg")),
@@ -1594,6 +1608,39 @@ try {
     assert.equal(recentLight.rows[1].commentHasSvg, true);
     assert.equal(recentLight.rows[1].titleTruncated, true);
     assert.equal(recentLight.rows[2].commentVisible, false);
+    for (const r of recentLight.rows.filter((row) => row.actorVisible)) {
+      assert.equal(
+        r.actorIconOnly,
+        true,
+        `Overview activity actor must be icon-only: ${JSON.stringify(r)}`,
+      );
+      assert.equal(
+        r.actorHasNameEl,
+        false,
+        `Overview activity actor must omit .actor-name: ${JSON.stringify(r)}`,
+      );
+      assert.equal(
+        r.actorVisibleText,
+        "",
+        `Overview activity actor must render no visible name text: ${JSON.stringify(r)}`,
+      );
+      assert.ok(
+        r.actorAriaLabel,
+        `Overview activity actor must keep accessible aria-label: ${JSON.stringify(r)}`,
+      );
+      assert.ok(
+        r.actorTip,
+        `Overview activity actor must keep hover data-tip-text: ${JSON.stringify(r)}`,
+      );
+      assert.ok(r.actorMidDelta <= 2.5, `actor centerline drifted (${r.actorMidDelta}px)`);
+    }
+    assert.equal(recentLight.rows[1].actorHasAvatarImg, true);
+    assert.equal(recentLight.rows[1].actorAriaLabel, "Alice");
+    assert.equal(recentLight.rows[1].actorTip, "Alice (@octo-alice)");
+    assert.equal(recentLight.rows[2].actorHasAvatarImg, false);
+    assert.equal(recentLight.rows[2].actorHasFallbackSvg, true);
+    assert.equal(recentLight.rows[2].actorAriaLabel, "Bob");
+    assert.equal(recentLight.rows[2].actorTip, "Bob");
     assert.ok(recentLight.paneOverflowPx <= 1);
     for (const row of recentLight.rows) {
       assert.ok(

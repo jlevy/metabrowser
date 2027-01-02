@@ -936,6 +936,9 @@ async function main() {
           ?.querySelector(".git-ref-label");
         const commentEl = row.querySelector(".pulse-digest-comment-tally");
         const commentNum = row.querySelector(".pulse-digest-comment-tally-num");
+        const actorWrap = row.querySelector(".repo-pulse-activity-actor");
+        const actorIdentity = actorWrap?.querySelector(".actor-identity");
+        const actorAvatarBox = actorIdentity?.querySelector(".actor-avatar");
         return {
           href: row.getAttribute("href"),
           iconClass: icon?.className ?? "",
@@ -948,6 +951,19 @@ async function main() {
           title: titleEl?.textContent ?? "",
           leadRef: leadRef?.textContent ?? null,
           trailRef: trailRef?.textContent ?? null,
+          actorIconOnly: Boolean(
+            actorIdentity?.classList.contains("actor-identity-icon-only") &&
+              actorIdentity.querySelector(".actor-name") === null &&
+              (actorWrap?.textContent ?? "") === "",
+          ),
+          actorAriaLabel: actorIdentity?.getAttribute("aria-label") ?? null,
+          actorTip: actorIdentity?.getAttribute("data-tip-text") ?? null,
+          actorHasAvatarImg: Boolean(actorAvatarBox?.querySelector("img")),
+          actorHasFallbackGlyph: Boolean(
+            actorAvatarBox &&
+              !actorAvatarBox.querySelector("img") &&
+              (actorAvatarBox.innerHTML ?? "").includes("<svg"),
+          ),
           commentVisible: Boolean(commentEl && !commentEl.hidden),
           commentText: commentEl && !commentEl.hidden ? (commentNum?.textContent ?? "") : null,
           commentTip:
@@ -4061,7 +4077,23 @@ async function main() {
       "recent activity commit titles must render conventional prefixes via mb.titleNodes",
     );
     const recentActorWrap = kpiRecentContainer.querySelector(".repo-pulse-activity-actor");
-    const fallbackRecentActor = recentActorWrap?.querySelector(".actor-name")?.textContent ?? null;
+    const recentActorIdentity = recentActorWrap?.querySelector(".actor-identity");
+    assert.ok(
+      recentActorIdentity?.classList.contains("actor-identity-icon-only"),
+      "Overview Recent Activity actor must render icon-only via mb.actorIdentity",
+    );
+    assert.equal(
+      recentActorWrap?.querySelector(".actor-name"),
+      null,
+      "Overview Recent Activity actor must omit visible .actor-name text",
+    );
+    assert.equal(
+      recentActorWrap?.textContent ?? "",
+      "",
+      "Overview Recent Activity actor slot must render zero visible author text",
+    );
+    const fallbackRecentActor = recentActorIdentity?.getAttribute("aria-label") ?? null;
+    const fallbackRecentActorTip = recentActorIdentity?.getAttribute("data-tip-text") ?? null;
     const fallbackRecentAvatar = recentActorWrap?.querySelector("img")?.getAttribute("src") ?? null;
 
     // Standalone `renderPulseKpiStrip` smoke check.
@@ -4086,6 +4118,7 @@ async function main() {
       kpiCards,
       openedNav,
       fallbackRecentActor,
+      fallbackRecentActorTip,
       fallbackRecentAvatar,
     });
   }
