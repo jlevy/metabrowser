@@ -448,7 +448,7 @@ public nonisolated enum UpdateCheck {
         LaunchSpec(
             executable: setup.runtime.executable,
             arguments: arguments(appVersion: appVersion, appMinimumCLI: appMinimumCLI, refresh: refresh),
-            environment: ChildEnvironment.build(inherited: inherited, toolDirectories: setup.tools.directories))
+            environment: ChildEnvironment.build(inherited: inherited, tools: setup.tools))
     }
 
     public static func answer(_ result: CommandResult) -> Answer {

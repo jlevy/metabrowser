@@ -3,8 +3,10 @@
 /// A Finder launch has `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, so `git` would resolve to
 /// Apple's shim and `gh` would be missing. A Terminal launch would instead leak that
 /// shell's `UV_*`, `VIRTUAL_ENV`, `PYTHONHOME`, and `PYTHONPATH` into the server. So
-/// the child gets the directories of the tools resolved at setup, then a fixed system
-/// `PATH`, and nothing from the parent beyond the names below.
+/// the child gets the directories of `git` and `gh` resolved at setup, then a fixed
+/// system `PATH`, then trusted user-tool directories (`extraToolDirectories`) appended
+/// at the tail so they cannot shadow `git`, `gh`, `ssh`, or system binaries, and
+/// nothing from the parent beyond the names below.
 public nonisolated enum ChildEnvironment {
     public static let systemPath = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
 
@@ -38,10 +40,14 @@ public nonisolated enum ChildEnvironment {
         "METABROWSER_STATE_DIR", "XDG_STATE_HOME", "METABROWSER_EVENT_LOG",
     ]
 
-    public static func build(inherited: [String: String], toolDirectories: [String]) -> [String: String] {
+    public static func build(
+        inherited: [String: String],
+        toolDirectories: [String],
+        extraToolDirectories: [String] = []
+    ) -> [String: String] {
         var environment = inherited.filter { passedThrough.contains($0.key) }
         var path: [String] = []
-        for directory in toolDirectories + systemPath
+        for directory in toolDirectories + systemPath + extraToolDirectories
         where directory.hasPrefix("/") && !directory.contains(":") && !path.contains(directory) {
             path.append(directory)
         }
@@ -51,5 +57,9 @@ public nonisolated enum ChildEnvironment {
         // The log should show what the server printed when it printed it.
         environment["PYTHONUNBUFFERED"] = "1"
         return environment
+    }
+
+    public static func build(inherited: [String: String], tools: ToolPaths) -> [String: String] {
+        build(inherited: inherited, toolDirectories: tools.directories, extraToolDirectories: tools.extraToolDirs)
     }
 }

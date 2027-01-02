@@ -173,4 +173,108 @@ import Testing
         #expect(denied.succeeded)
         #expect(ExecutableTrust.refusal(uv) == nil)
     }
+
+    private func directoryRefusal(_ path: String, in nodes: [String: Node]) -> String? {
+        ExecutableTrust.directoryRefusal(path, uid: me, inspect: { nodes[$0] })
+    }
+
+    @Test func directoryRefusalAcceptsTrustedDirectoriesAndRefusesFilesAndUntrustedPaths() {
+        var nodes = tree()
+        nodes["/Volumes"] = dir(0, 0o755)
+        nodes["/Volumes/Home"] = dir(501, 0o700)
+        nodes["/Volumes/Home/.local"] = dir(501, 0o700)
+        nodes["/Volumes/Home/.local/bin"] = dir(501, 0o700)
+        nodes["/Volumes/Home/bin-link"] = link(".local/bin", 501)
+        nodes["/Volumes/Home/fifo"] = Node(kind: .other, owner: 501, mode: 0o755, acl: .harmless)
+
+        #expect(directoryRefusal("/", in: nodes) == nil)
+        #expect(directoryRefusal("/opt/homebrew/bin", in: nodes) == nil)
+        #expect(directoryRefusal("/Volumes/Home/.local/bin", in: nodes) == nil)
+        #expect(directoryRefusal("/Volumes/Home/.local/bin/", in: nodes) == nil)
+        #expect(directoryRefusal("/Volumes/Home/bin-link", in: nodes) == nil)
+
+        // Regular files, non-directory nodes, missing paths, and relative paths are refused.
+        #expect(directoryRefusal("/opt/homebrew/bin/uv", in: nodes)
+            == "/opt/homebrew/Cellar/uv/0.9.0/bin/uv is not a directory")
+        #expect(directoryRefusal("/Volumes/Home/fifo", in: nodes) == "/Volumes/Home/fifo is not a directory")
+        #expect(directoryRefusal("/Volumes/Home/.cargo/bin", in: nodes) == "/Volumes/Home/.cargo does not exist")
+        #expect(directoryRefusal("relative/bin", in: nodes) == "relative/bin is not an absolute path")
+
+        // Group-writable, world-writable, untrusted-owner, ACL-writable, and untrusted symlink targets are refused.
+        var groupWritable = nodes
+        groupWritable["/Volumes/Home/.local/bin"] = dir(501, 0o775)
+        #expect(directoryRefusal("/Volumes/Home/.local/bin", in: groupWritable)
+            == "/Volumes/Home/.local/bin can be changed by its group")
+
+        var worldWritable = nodes
+        worldWritable["/Volumes/Home/.local/bin"] = dir(501, 0o777)
+        #expect(directoryRefusal("/Volumes/Home/.local/bin", in: worldWritable)
+            == "/Volumes/Home/.local/bin can be changed by every account")
+
+        var otherOwner = nodes
+        otherOwner["/Volumes/Home/.local"] = dir(502, 0o755)
+        #expect(directoryRefusal("/Volumes/Home/.local/bin", in: otherOwner)
+            == "/Volumes/Home/.local belongs to another account (uid 502)")
+
+        var writeACL = nodes
+        writeACL["/Volumes/Home/.local/bin"] = Node(kind: .directory, owner: 501, mode: 0o755, acl: .grantsWrite)
+        #expect(directoryRefusal("/Volumes/Home/.local/bin", in: writeACL)
+            == "/Volumes/Home/.local/bin has an access control entry that grants a right to change it")
+
+        var unreadableACL = nodes
+        unreadableACL["/Volumes/Home/.local/bin"] = Node(kind: .directory, owner: 501, mode: 0o755, acl: .unreadable(EACCES))
+        #expect(directoryRefusal("/Volumes/Home/.local/bin", in: unreadableACL)
+            == "/Volumes/Home/.local/bin has an access control list that could not be read (Permission denied)")
+
+        var escapingLink = nodes
+        escapingLink["/tmp"] = dir(0, 0o1777)
+        escapingLink["/tmp/tools"] = dir(501, 0o755)
+        escapingLink["/Volumes/Home/escape"] = link("/tmp/tools", 501)
+        #expect(directoryRefusal("/Volumes/Home/escape", in: escapingLink)
+            == "/tmp can be changed by every account")
+
+        var loop = nodes
+        loop["/Volumes/Home/a"] = link("b", 501)
+        loop["/Volumes/Home/b"] = link("a", 501)
+        #expect(directoryRefusal("/Volumes/Home/a", in: loop)
+            == "/Volumes/Home/a passes through too many symbolic links")
+    }
+
+    @Test func liveDirectoryRefusalChecksOwnerPermissionsTypesAndMissingPaths() async throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ownerOnly = directory.appending(path: "owner-only").path
+        let standard = directory.appending(path: "standard").path
+        let groupWritable = directory.appending(path: "group-writable").path
+        let worldWritable = directory.appending(path: "world-writable").path
+        let regularFile = directory.appending(path: "not-a-dir").path
+        let missing = directory.appending(path: "missing").path
+        let linkToDir = directory.appending(path: "dir-link").path
+
+        for path in [ownerOnly, standard, groupWritable, worldWritable] {
+            try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        }
+        try "#!/bin/sh\n".write(toFile: regularFile, atomically: false, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: linkToDir, withDestinationPath: "owner-only")
+
+        #expect(chmod(ownerOnly, 0o700) == 0)
+        #expect(chmod(standard, 0o755) == 0)
+        #expect(chmod(groupWritable, 0o775) == 0)
+        #expect(chmod(worldWritable, 0o777) == 0)
+        #expect(chmod(regularFile, 0o755) == 0)
+
+        #expect(ExecutableTrust.directoryRefusal(ownerOnly) == nil)
+        #expect(ExecutableTrust.directoryRefusal(standard) == nil)
+        #expect(ExecutableTrust.directoryRefusal(linkToDir) == nil)
+        #expect(ExecutableTrust.directoryRefusal(regularFile) == "\(regularFile) is not a directory")
+        #expect(ExecutableTrust.directoryRefusal(groupWritable) == "\(groupWritable) can be changed by its group")
+        #expect(ExecutableTrust.directoryRefusal(worldWritable) == "\(worldWritable) can be changed by every account")
+        #expect(ExecutableTrust.directoryRefusal(missing) == "\(missing) does not exist")
+
+        let granted = await CommandRunner.live(
+            LaunchSpec(executable: "/bin/chmod", arguments: ["+a", "everyone allow add_file", standard]), .seconds(10))
+        #expect(granted.succeeded)
+        #expect(ExecutableTrust.directoryRefusal(standard)
+            == "\(standard) has an access control entry that grants a right to change it")
+    }
 }

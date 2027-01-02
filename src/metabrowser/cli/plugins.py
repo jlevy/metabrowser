@@ -126,7 +126,7 @@ def _plugin_details(
     """Return the resolved plugin details exposed by ``--plugin NAME --json``."""
     effective = availability if availability is not None else plugin.availability
     enabled = True if effective is None else effective.enabled
-    return {
+    details: dict[str, object] = {
         "name": plugin.name,
         "display_name": plugin.manifest.plugin.display_name,
         "version": plugin.manifest.plugin.version,
@@ -169,6 +169,12 @@ def _plugin_details(
         ],
         "assets": _plugin_assets(plugin),
     }
+    if plugin.manifest.external_tools:
+        details["external_tools"] = [
+            spec.model_dump(mode="json", exclude_none=True)
+            for spec in plugin.manifest.external_tools
+        ]
+    return details
 
 
 def _echo_discovery_errors(errors: list[str]) -> None:
@@ -432,6 +438,16 @@ def show_plugin(
         out.text(pal.title("table sources:"))
         for spec in plugin.manifest.table_source:
             out.text(f"  - {safe(spec.kind)} -> {safe(spec.adapter)}")
+    if plugin.manifest.external_tools:
+        out.text("")
+        out.text(pal.title("external tools:"))
+        for tool in plugin.manifest.external_tools:
+            req_label = "required" if tool.required else "optional"
+            floor = f" >= {safe(tool.min_version)}" if tool.min_version else ""
+            out.text(
+                f"  - {safe(tool.id)} ({safe(tool.binary)}{floor}, {req_label}, "
+                f"channel={safe(tool.meter_channel)})"
+            )
     out.text("")
     out.text(pal.title("assets in static_root:"))
     for asset in _plugin_assets(plugin):
@@ -628,9 +644,31 @@ def doctor_plugins(
                     f"'{module_name}:{attr}' is not callable"
                 )
 
-    # Per-plugin: table source adapters import, as the table routes import them.
+    # Per-plugin: table source adapters and external_tool Python escape hatches import.
     for p in all_discovered_plugins:
         problems.extend(_table_source_problems(p))
+        if not p.source.startswith("local:"):
+            for tool in p.manifest.external_tools:
+                for field_name, target_spec in (
+                    ("capability_probe", tool.capability_probe),
+                    ("semantics", tool.semantics),
+                ):
+                    if target_spec is None:
+                        continue
+                    module_name, _, attr = target_spec.partition(":")
+                    try:
+                        mod = importlib.import_module(module_name)
+                    except ImportError as exc:
+                        problems.append(
+                            f"plugin '{p.name}' external_tool '{tool.id}' {field_name}: "
+                            f"cannot import '{module_name}': {exc}"
+                        )
+                        continue
+                    if not callable(getattr(mod, attr, None)):
+                        problems.append(
+                            f"plugin '{p.name}' external_tool '{tool.id}' {field_name}: "
+                            f"'{target_spec}' is not callable"
+                        )
 
     # Per-plugin: index.js exists.
     for p in _plugins_with_index_check(all_discovered_plugins):
@@ -647,7 +685,7 @@ def doctor_plugins(
     open_in = doctor_open_in()
     # The plugins, open_in, this metab, Git, and the two directories as checks
     # (`cli/doctor.py`); imported here, as the registry is, so `--version` loads none of it.
-    from metabrowser.cli.doctor import doctor_checks
+    from metabrowser.cli.doctor import doctor_checks, external_tool_checks
 
     availability_checks = tuple(
         availability.to_doctor_check(
@@ -657,6 +695,11 @@ def doctor_plugins(
         for plugin, availability in result.all_plugins()
         if availability is not None and plugin.manifest.plugin.availability is not None
     )
+    availability_check_ids = frozenset(check.id for check in availability_checks)
+    tool_checks = external_tool_checks(
+        include_capabilities=True,
+        exclude_ids=availability_check_ids,
+    )
 
     checks = doctor_checks(
         plugin_count=len(result.plugins),
@@ -664,7 +707,7 @@ def doctor_plugins(
         open_in=open_in,
         plugin_dirs=extra,
         disabled_plugin_count=len(result.disabled),
-        extra_checks=availability_checks,
+        extra_checks=(*availability_checks, *tool_checks),
     )
     # The text report's; `--plugins --json` carries each plugin's `requires`, and the
     # JSON report's checks are the macOS app's contract (`tests/golden/app-contract.txt`).

@@ -1385,6 +1385,14 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/tools",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/tree",
       "methods": [
         "GET",
@@ -1542,7 +1550,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 144
+  "count": 145
 }
 ? 0
 ```

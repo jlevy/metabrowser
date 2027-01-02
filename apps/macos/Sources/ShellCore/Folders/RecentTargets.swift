@@ -197,7 +197,7 @@ public nonisolated enum RecentTargets {
     public static func spec(_ arguments: [String], with setup: RuntimeSetup, inherited: [String: String]) -> LaunchSpec {
         LaunchSpec(
             executable: setup.runtime.executable, arguments: arguments,
-            environment: ChildEnvironment.build(inherited: inherited, toolDirectories: setup.tools.directories))
+            environment: ChildEnvironment.build(inherited: inherited, tools: setup.tools))
     }
 
     /// What `metab --recent --json` answered.

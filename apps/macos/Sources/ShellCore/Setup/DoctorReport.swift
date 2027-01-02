@@ -155,7 +155,7 @@ public nonisolated enum DoctorRun {
 
     /// `appBundle` is this app's bundle path, which the doctor reads the minimum from.
     public static func spec(setup: RuntimeSetup, inherited: [String: String], appBundle: String) -> LaunchSpec {
-        var environment = ChildEnvironment.build(inherited: inherited, toolDirectories: setup.tools.directories)
+        var environment = ChildEnvironment.build(inherited: inherited, tools: setup.tools)
         environment[appVariable] = appBundle
         return LaunchSpec(executable: setup.runtime.executable, arguments: arguments, environment: environment)
     }

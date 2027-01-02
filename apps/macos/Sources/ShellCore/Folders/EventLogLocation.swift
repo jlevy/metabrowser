@@ -68,7 +68,7 @@ public nonisolated enum EventLogLocation {
     public static func spec(folder: String, with setup: RuntimeSetup, inherited: [String: String]) -> LaunchSpec {
         LaunchSpec(
             executable: setup.runtime.executable, arguments: arguments(folder: folder),
-            environment: ChildEnvironment.build(inherited: inherited, toolDirectories: setup.tools.directories),
+            environment: ChildEnvironment.build(inherited: inherited, tools: setup.tools),
             workingDirectory: folder)
     }
 

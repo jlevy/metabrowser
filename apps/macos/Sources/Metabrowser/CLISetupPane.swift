@@ -6,7 +6,7 @@ import SwiftUI
 /// discovery looked at. The Folders and Plugins panes read `setup` too.
 @Observable final class RuntimeModel {
     static let refreshAdvice =
-        "Click Refresh after updating metab, Git, gh, or fdu. Use File > Restart Server for folders that are already open."
+        "Click Refresh after updating metab, Git, gh, or installed plugin tools. Use File > Restart Server for folders that are already open."
     var setup: RuntimeSetup?
     var tried: [CandidateOutcome] = []
     var isSearching = false
@@ -255,14 +255,6 @@ struct CLISetupView: View {
                 if let path = setup.tools.gh { PathText(path: path) }
                 else {
                     Text("not found (private GitHub URLs and fresh pull request data need it)")
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            GridRow {
-                Text("fdu").foregroundStyle(.secondary)
-                if let path = setup.tools.fdu { PathText(path: path) }
-                else {
-                    Text("No usable fdu found for Code Analysis. See Help > Check Setup…")
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

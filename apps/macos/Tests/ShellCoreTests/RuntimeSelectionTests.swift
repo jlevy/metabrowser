@@ -59,39 +59,41 @@ import Testing
         #expect(saved.load() == a)
     }
 
-    @Test func choosingARuntimeAddsNewlyInstalledToolsWithoutLosingGit() {
+    @Test func choosingARuntimeAddsTrustedToolDirectoriesWithoutLosingGit() {
         let saved = settings()
         let selection = RuntimeSelection(settings: saved, setup: a)
         let choice = selection.startChoice()
-        let local = "/Volumes/Home/.local/bin/fdu"
+        let localBin = "/Volumes/Home/.local/bin"
         _ = selection.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: MetabRequirement.minimum)) { retained in
             var resolved = retained ?? ToolPaths()
-            resolved.fdu = local
+            resolved.extraToolDirs = [localBin]
             return resolved
         }
-        #expect(selection.launchableSetup?.tools == ToolPaths(git: tools.git, fdu: local))
+        #expect(selection.launchableSetup?.tools == ToolPaths(git: tools.git, extraToolDirs: [localBin]))
         #expect(saved.load() == selection.launchableSetup)
     }
 
-    @Test func aChoiceRefusesFduBesideANewGitWhenThePreviousGitIsRetained() {
+    @Test func aChoiceExcludesUntrustedToolDirectoriesWhileRetainingPreviousGit() {
         let saved = settings()
         let selection = RuntimeSelection(settings: saved, setup: a)
-        let fdu = "/opt/homebrew/bin/fdu"
-        let executables: Set<String> = ["/usr/bin/git", "/opt/homebrew/bin/git", fdu]
+        let localBin = "/Volumes/Home/.local/bin"
+        let cargoBin = "/Volumes/Home/.cargo/bin"
+        let executables: Set<String> = ["/usr/bin/git", "/opt/homebrew/bin/git"]
         let environment = DiscoveryEnvironment(
             home: "/Volumes/Home", environment: [:], saved: nil, shell: nil,
             isExecutable: { executables.contains($0) }, canonicalPath: { $0 },
             run: { _, _ in CommandResult(status: 0, output: []) },
-            refusal: { $0 == fdu ? "another account can write this file" : nil })
-        // Fresh discovery uses Homebrew Git, so its directory is already on PATH.
-        #expect(RuntimeDiscovery.resolveTools(in: environment).fdu == fdu)
+            directoryRefusal: { path in
+                if path == localBin { return "\(localBin) can be changed by its group" }
+                return path == cargoBin ? nil : "\(path) does not exist"
+            })
         let choice = selection.startChoice()
         _ = selection.finishChoice(choice, path: "/opt/b/metab", result: .valid(version: MetabRequirement.minimum)) {
             RuntimeDiscovery.resolveTools(in: environment, keeping: $0)
         }
         #expect(selection.setup?.tools.git == tools.git)
-        #expect(selection.setup?.tools.fdu == nil)
         #expect(selection.setup?.tools.directories == ["/usr/bin"])
+        #expect(selection.setup?.tools.extraToolDirs == [cargoBin])
         #expect(saved.load() == selection.setup)
     }
 

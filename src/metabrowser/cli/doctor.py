@@ -56,7 +56,7 @@ other checks after GitHub's section.
 the golden ``tests/golden/cli-doctor.tryscript.md`` pins: ``checks`` is a list in the order
 above, each an object with
 
-- ``id``: one of the ids above (plus any availability-bearing plugin check ids); ``title``: its name for a person;
+- ``id``: one of the ids above (plus any ``[[external_tool]]`` or availability-bearing plugin check ids); ``title``: its name for a person;
 - ``state``: ``ok``, ``info``, ``warning``, or ``problem``;
 - ``summary``: one sentence;
 - ``details``: a list of ``{"name": …, "value": …}``, both strings, in display order;
@@ -1560,6 +1560,21 @@ def skill_check() -> Check | None:
     )
 
 
+def external_tool_checks(
+    *,
+    include_capabilities: bool = True,
+    exclude_ids: frozenset[str] | set[str] = frozenset(),
+) -> tuple[Check, ...]:
+    """Doctor checks for every plugin-declared ``[[external_tool]]`` binary."""
+
+    from metabrowser.external_tools import external_tool_registry
+
+    return external_tool_registry().doctor_checks(
+        include_capabilities=include_capabilities,
+        exclude_ids=exclude_ids,
+    )
+
+
 def doctor_checks(
     *,
     plugin_count: int,
@@ -1631,6 +1646,7 @@ __all__ = [
     "declares_this_project",
     "doctor_checks",
     "event_log_check",
+    "external_tool_checks",
     "fonts_check",
     "meets_release",
     "metab_check",

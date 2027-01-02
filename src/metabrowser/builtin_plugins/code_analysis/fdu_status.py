@@ -1,41 +1,37 @@
-"""``fdu`` CLI discovery, version floor, capability probing, and plugin availability.
+"""``fdu`` capability probe and status adapter over :mod:`metabrowser.external_tools`.
 
-Mirrors :mod:`metabrowser.builtin_plugins.github.gh_status` while reusing shared helpers
-from :mod:`metabrowser.tool_install` and :mod:`metabrowser.plugin_subprocess`.
-
-One source of truth feeds:
-
-- declarative plugin self-disable at discovery time (:func:`plugin_availability`),
-- ``metab plugins list`` and macOS Settings → Plugins,
-- ``metab doctor`` and macOS Help → Check Setup…, and
-- ``GET /api/plugin/code-analysis/status``.
+Discovery, version floor evaluation, stat-signature caching, and package-manager remedies
+are declared once in ``manifest.toml`` under ``[[external_tool]]`` and owned by
+:class:`~metabrowser.external_tools.ExternalToolRegistry`. This module supplies only the
+``fdu``-specific graph capability probe (:func:`probe_fdu_capabilities`) and the
+:class:`FduStatus` projection consumed by ``code-analysis`` routes and tests.
 """
 
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import subprocess
 import tempfile
-import time
+from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
 from typing import Final, Literal
 
-from metabrowser.invisible_chars import display_segment
-from metabrowser.plugin_api import (
-    PluginAvailability,
-    Remedy,
-    ToolExecutionError,
-    run_bounded_tool,
+from metabrowser.external_tools import (
+    TOOL_STATUS_TTL_S,
+    TOOL_VERSION_MAX_BYTES,
+    TOOL_VERSION_TIMEOUT_S,
+    ToolStatus,
+    external_tool_registry,
+    parse_tool_version,
+    tool_install_remedy,
+    tool_upgrade_remedy,
 )
+from metabrowser.plugin_api import PluginAvailability, Remedy
+from metabrowser.plugin_loader.manifest import ExternalToolSpec, load_manifest
 from metabrowser.plugin_subprocess import tool_environment
-from metabrowser.tool_install import (
-    CliToolStatusCache,
-    install_method,
-    parse_release_tuple,
-    version_below_minimum,
-)
 
 # The Code Analysis plugin is in progress and disabled by default while the upcoming
 # code-analysis stack stabilizes its views and backend contracts. Flip this constant to
@@ -51,10 +47,10 @@ FDU_MINIMUM_LABEL: Final = ".".join(str(part) for part in FDU_MINIMUM)
 # Measured 2026-12-29 with fdu 0.8.1 on macOS: `fdu --version` took <15 ms and the
 # empty-dir capability probe took <15 ms. Five seconds bounds a hung binary without
 # failing under heavy machine load.
-FDU_VERSION_TIMEOUT_S: Final[float] = 5.0
+FDU_VERSION_TIMEOUT_S: Final[float] = TOOL_VERSION_TIMEOUT_S
 FDU_CAPABILITY_TIMEOUT_S: Final[float] = 5.0
-FDU_VERSION_MAX_BYTES: Final[int] = 4096
-FDU_STATUS_TTL_S: Final[float] = 10.0
+FDU_VERSION_MAX_BYTES: Final[int] = TOOL_VERSION_MAX_BYTES
+FDU_STATUS_TTL_S: Final[float] = TOOL_STATUS_TTL_S
 
 INSTALL_PAGE: Final = "https://github.com/jlevy/fdu"
 INSTALL_COMMAND: Final = "uv tool install --no-build fdu"
@@ -65,13 +61,31 @@ FDU_UPGRADE_COMMANDS: Final[dict[str, str]] = {
     "uv_tool": "uv tool upgrade fdu",
 }
 
-_VERSION_TOKEN: Final = re.compile(r"(?:^|\s)v?([0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[-+][^\s]+)?)")
-
 type FduStatusState = Literal["ok", "fdu_missing", "fdu_too_old", "fdu_failed"]
 
+_TOOL_TO_FDU_STATE: Final[Mapping[str, FduStatusState]] = {
+    "ok": "ok",
+    "missing": "fdu_missing",
+    "too_old": "fdu_too_old",
+    "failed": "fdu_failed",
+}
 
-def _shown(path: str) -> str:
-    return display_segment(os.fsencode(path))
+
+@cache
+def _fdu_tool_spec() -> ExternalToolSpec:
+    manifest = load_manifest(Path(__file__).with_name("manifest.toml"))
+    for spec in manifest.external_tools:
+        if spec.id == "fdu":
+            return spec
+    raise RuntimeError("code-analysis manifest.toml is missing [[external_tool]] id='fdu'")
+
+
+def _ensure_fdu_registered() -> ExternalToolSpec:
+    spec = _fdu_tool_spec()
+    registry = external_tool_registry()
+    if registry.get_spec("fdu") is None:
+        registry.register_spec("code-analysis", spec, plugin_display_name="Code Analysis")
+    return spec
 
 
 def fdu_executable() -> str | None:
@@ -82,38 +96,48 @@ def fdu_executable() -> str | None:
 
 def parse_fdu_version(raw: str) -> str | None:
     """Extract the version token from ``fdu --version`` output (e.g. ``fdu 0.8.1``)."""
-    first_line = raw.strip().splitlines()[0].strip() if raw.strip() else ""
-    if not first_line:
-        return None
-    match = _VERSION_TOKEN.search(first_line)
-    if match is None:
-        return None
-    token = match.group(1)
-    return token if parse_release_tuple(token) is not None else None
+    return parse_tool_version(raw)
 
 
 def fdu_upgrade_remedy(path: str) -> Remedy:
     """Return the package-manager-aware upgrade remedy for an ``fdu`` below minimum."""
-    command = FDU_UPGRADE_COMMANDS.get(install_method(path))
-    if command is not None:
-        return Remedy(
-            f"Update fdu to {FDU_MINIMUM_LABEL} or later to enable Code Analysis.",
-            command=command,
-            url=INSTALL_PAGE,
-        )
-    return Remedy(
-        f"Update fdu to {FDU_MINIMUM_LABEL} or later to enable Code Analysis.",
-        url=INSTALL_PAGE,
-    )
+    return tool_upgrade_remedy(_fdu_tool_spec(), path, target_name="Code Analysis")
 
 
 def fdu_install_remedy() -> Remedy:
     """Return the installation remedy when ``fdu`` is not found on ``PATH``."""
-    return Remedy(
-        "Install fdu to enable the Code Analysis tab.",
-        command=INSTALL_COMMAND,
-        url=INSTALL_PAGE,
-    )
+    remedy = tool_install_remedy(_fdu_tool_spec())
+    assert remedy is not None
+    return remedy
+
+
+def probe_fdu_capabilities(path: str) -> dict[str, object]:
+    """Lazily probe ``fdu`` graph capability flags (never run during server import)."""
+    supported = False
+    with tempfile.TemporaryDirectory(prefix="metab-fdu-probe-") as probe_dir:
+        try:
+            completed = subprocess.run(
+                [
+                    path,
+                    "--extract=graph",
+                    "--ignored=exclude",
+                    "--format=jsonl",
+                    "--scan-depth=0",
+                    probe_dir,
+                ],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=FDU_CAPABILITY_TIMEOUT_S,
+                check=False,
+                env=tool_environment(),
+            )
+            supported = completed.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            supported = False
+    return {
+        "graph_supported": True,
+        "graph_ignored_flag_supported": supported,
+    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +151,7 @@ class FduStatus:
     graph_supported: bool = False
     graph_ignored_flag_supported: bool = False
     remedy: Remedy | None = None
+    _tool_status: ToolStatus | None = None
 
     @property
     def enabled(self) -> bool:
@@ -146,280 +171,76 @@ class FduStatus:
 
     def to_availability(self) -> PluginAvailability:
         """Convert into the declarative :class:`PluginAvailability` used by discovery and doctor."""
-        if self.state == "ok":
-            version_text = (
-                f"{self.fdu_version} (needs {FDU_MINIMUM_LABEL} or later)"
-                if self.fdu_version
-                else f"unknown (needs {FDU_MINIMUM_LABEL} or later)"
-            )
-            details: tuple[tuple[str, str], ...] = (
-                ("executable", _shown(self.fdu_path) if self.fdu_path else "unknown"),
-                ("version", version_text),
-                ("code tab", "enabled"),
-            )
-            return PluginAvailability(
-                enabled=True,
-                doctor_state="ok",
-                summary=self.message,
-                details=details,
-                remedy=None,
-                check_id="fdu",
-                check_title=_DOCTOR_CHECK_TITLE,
-            )
-        if self.state == "fdu_missing":
-            return PluginAvailability(
-                enabled=False,
-                doctor_state="info",
-                summary=self.message,
-                details=(
-                    ("executable", "not found on PATH"),
-                    ("minimum", FDU_MINIMUM_LABEL),
-                    ("unaffected", "all other Metabrowser views work without fdu"),
-                ),
-                remedy=self.remedy,
-                check_id="fdu",
-                check_title=_DOCTOR_CHECK_TITLE,
-            )
-        details_list: list[tuple[str, str]] = [
-            ("executable", _shown(self.fdu_path) if self.fdu_path else "not found on PATH"),
-        ]
-        if self.fdu_version is not None:
-            details_list.append(
-                ("version", f"{self.fdu_version} (needs {FDU_MINIMUM_LABEL} or later)")
-            )
-        else:
-            details_list.append(("minimum", FDU_MINIMUM_LABEL))
-        details_list.append(("unaffected", "all other Metabrowser views work without fdu"))
-        return PluginAvailability(
-            enabled=False,
-            doctor_state="warning",
-            summary=self.message,
-            details=tuple(details_list),
+        if self._tool_status is not None:
+            return self._tool_status.to_availability()
+        spec = _fdu_tool_spec()
+        tool_state: Literal["ok", "missing", "too_old", "failed"] = (
+            "ok"
+            if self.state == "ok"
+            else "missing"
+            if self.state == "fdu_missing"
+            else "too_old"
+            if self.state == "fdu_too_old"
+            else "failed"
+        )
+        return ToolStatus(
+            id=spec.id,
+            binary=spec.binary,
+            display_name=spec.display_name,
+            state=tool_state,
+            enabled=self.enabled,
+            path=self.fdu_path,
+            version=self.fdu_version,
+            min_version=spec.min_version,
+            meter_channel=spec.meter_channel,
+            missing_state=spec.missing_state,
+            message=self.message,
             remedy=self.remedy,
-            check_id="fdu",
-            check_title="fdu (Code Analysis)",
-        )
+            capabilities={
+                "graph_supported": self.graph_supported,
+                "graph_ignored_flag_supported": self.graph_ignored_flag_supported,
+            },
+            plugins=("code-analysis",),
+            unaffected=spec.unaffected,
+        ).to_availability()
 
 
-def _stat_signature(path: str) -> tuple[str, int, int]:
-    real = os.path.realpath(path)
-    try:
-        st = os.stat(real)
-        return (real, st.st_mtime_ns, st.st_size)
-    except OSError:
-        return (real, 0, 0)
-
-
-def _status_from_version_output(
-    path: str,
-    returncode: int,
-    stdout: bytes,
-    *,
-    graph_ignored_flag_supported: bool = False,
-) -> FduStatus:
-    if returncode != 0:
-        return FduStatus(
-            state="fdu_failed",
-            message=(f"fdu exited {returncode} on --version; the Code Analysis tab is disabled."),
-            fdu_path=path,
-            remedy=Remedy(
-                "Run fdu --version in a terminal to see why it failed.",
-                command="fdu --version",
-                url=INSTALL_PAGE,
-            ),
-        )
-    version = parse_fdu_version(stdout.decode("utf-8", errors="replace"))
-    if version is None:
-        return FduStatus(
-            state="fdu_failed",
-            message=("fdu did not report a readable version; the Code Analysis tab is disabled."),
-            fdu_path=path,
-            remedy=Remedy(
-                "Run fdu --version in a terminal to check the installed fdu binary.",
-                command="fdu --version",
-                url=INSTALL_PAGE,
-            ),
-        )
-    if version_below_minimum(version, FDU_MINIMUM):
-        return FduStatus(
-            state="fdu_too_old",
-            message=(
-                f"fdu {version} is older than {FDU_MINIMUM_LABEL}; "
-                "the Code Analysis tab is disabled."
-            ),
-            fdu_path=path,
-            fdu_version=version,
-            remedy=fdu_upgrade_remedy(path),
-        )
+def _from_tool_status(status: ToolStatus) -> FduStatus:
     return FduStatus(
-        state="ok",
-        message=f"fdu {version} is available; the Code Analysis tab is enabled.",
-        fdu_path=path,
-        fdu_version=version,
-        graph_supported=True,
-        graph_ignored_flag_supported=graph_ignored_flag_supported,
+        state=_TOOL_TO_FDU_STATE[status.state],
+        message=status.message,
+        fdu_path=status.path,
+        fdu_version=status.version,
+        graph_supported=bool(status.capabilities.get("graph_supported", status.state == "ok")),
+        graph_ignored_flag_supported=bool(
+            status.capabilities.get("graph_ignored_flag_supported", False)
+        ),
+        remedy=status.remedy,
+        _tool_status=status,
     )
-
-
-def _missing_status() -> FduStatus:
-    return FduStatus(
-        state="fdu_missing",
-        message="fdu is not on PATH; the Code Analysis tab is disabled.",
-        remedy=fdu_install_remedy(),
-    )
-
-
-_status_cache: CliToolStatusCache[FduStatus] = CliToolStatusCache(ttl_s=FDU_STATUS_TTL_S)
-_sync_cache: tuple[tuple[object, ...], float, FduStatus] | None = None
-_graph_ignored_capability: dict[tuple[str, int, int], bool] = {}
-
-
-def _cache_key(path: str | None) -> tuple[object, ...]:
-    if path is None:
-        return (None,)
-    return (path, _stat_signature(path), os.environ.get("FAKE_FDU_STATUS"))
 
 
 def forget_fdu_status() -> None:
     """Clear all kept ``fdu`` status and capability probes."""
-    global _sync_cache
-    _status_cache.forget()
-    _sync_cache = None
-    _graph_ignored_capability.clear()
-
-
-async def _probe_graph_ignored_async(path: str) -> bool:
-    sig = _stat_signature(path)
-    fake_variant = os.environ.get("FAKE_FDU_STATUS")
-    if fake_variant is None and sig in _graph_ignored_capability:
-        return _graph_ignored_capability[sig]
-    with tempfile.TemporaryDirectory(prefix="metab-fdu-probe-") as probe_dir:
-        try:
-            res = await run_bounded_tool(
-                [
-                    path,
-                    "--extract=graph",
-                    "--ignored=exclude",
-                    "--format=jsonl",
-                    "--scan-depth=0",
-                    probe_dir,
-                ],
-                timeout_s=FDU_CAPABILITY_TIMEOUT_S,
-                max_stdout_bytes=FDU_VERSION_MAX_BYTES,
-                span_name="fdu capability",
-                log_args=[
-                    "--extract=graph",
-                    "--ignored=exclude",
-                    "--format=jsonl",
-                    "--scan-depth=0",
-                ],
-            )
-            supported = res.returncode == 0
-        except ToolExecutionError:
-            supported = False
-    if fake_variant is None:
-        _graph_ignored_capability[sig] = supported
-    return supported
-
-
-async def _probe_async() -> FduStatus:
-    path = fdu_executable()
-    if path is None:
-        return _missing_status()
-    try:
-        res = await run_bounded_tool(
-            [path, "--version"],
-            timeout_s=FDU_VERSION_TIMEOUT_S,
-            max_stdout_bytes=FDU_VERSION_MAX_BYTES,
-            span_name="fdu --version",
-            log_args=["--version"],
-        )
-    except ToolExecutionError as exc:
-        if exc.code == "tool_missing":
-            return _missing_status()
-        return FduStatus(
-            state="fdu_failed",
-            message="fdu did not finish --version; the Code Analysis tab is disabled.",
-            fdu_path=path,
-            remedy=Remedy(
-                "Run fdu --version in a terminal to see why it failed.",
-                command="fdu --version",
-                url=INSTALL_PAGE,
-            ),
-        )
-    preliminary = _status_from_version_output(path, res.returncode, res.stdout)
-    if preliminary.state != "ok":
-        return preliminary
-    graph_ignored = await _probe_graph_ignored_async(path)
-    return _status_from_version_output(
-        path,
-        res.returncode,
-        res.stdout,
-        graph_ignored_flag_supported=graph_ignored,
-    )
+    external_tool_registry().forget("fdu")
 
 
 async def fdu_status(*, fresh: bool = False) -> FduStatus:
-    """Probe ``fdu`` status asynchronously with TTL + single-flight deduplication."""
+    """Probe ``fdu`` status asynchronously via :class:`ExternalToolRegistry`."""
+    _ensure_fdu_registered()
     if fresh:
         forget_fdu_status()
-    path = fdu_executable()
-    key = _cache_key(path)
-    return await _status_cache.get_or_run(
-        key,
-        _probe_async,
-        flight_key=("fdu-status", *key),
-        bypass_cache=fresh,
-        store_key=lambda: _cache_key(fdu_executable()),
+    status = await external_tool_registry().probe_tool(
+        "fdu", fresh=fresh, include_capabilities=True
     )
+    return _from_tool_status(status)
 
 
 def fdu_status_sync() -> FduStatus:
-    """Bounded synchronous version check for plugin discovery and ``metab doctor``."""
-    global _sync_cache
-    path = fdu_executable()
-    key = _cache_key(path)
-    now = time.monotonic()
-    if (
-        _sync_cache is not None
-        and _sync_cache[0] == key
-        and now - _sync_cache[1] < FDU_STATUS_TTL_S
-    ):
-        return _sync_cache[2]
-    if path is None:
-        status = _missing_status()
-        _sync_cache = (key, now, status)
-        return status
-    try:
-        completed = subprocess.run(
-            [path, "--version"],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=FDU_VERSION_TIMEOUT_S,
-            check=False,
-            env=tool_environment(),
-        )
-    except FileNotFoundError:
-        status = _missing_status()
-    except (OSError, subprocess.TimeoutExpired):
-        status = FduStatus(
-            state="fdu_failed",
-            message="fdu did not finish --version; the Code Analysis tab is disabled.",
-            fdu_path=path,
-            remedy=Remedy(
-                "Run fdu --version in a terminal to see why it failed.",
-                command="fdu --version",
-                url=INSTALL_PAGE,
-            ),
-        )
-    else:
-        status = _status_from_version_output(
-            path,
-            completed.returncode,
-            completed.stdout[:FDU_VERSION_MAX_BYTES],
-        )
-    _sync_cache = (key, time.monotonic(), status)
-    return status
+    """Bounded synchronous version check via :class:`ExternalToolRegistry`."""
+    _ensure_fdu_registered()
+    status = external_tool_registry().probe_sync("fdu", include_capabilities=False)
+    return _from_tool_status(status)
 
 
 def plugin_availability() -> PluginAvailability:
@@ -456,4 +277,5 @@ __all__ = [
     "forget_fdu_status",
     "parse_fdu_version",
     "plugin_availability",
+    "probe_fdu_capabilities",
 ]

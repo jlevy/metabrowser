@@ -79,7 +79,7 @@ import Testing
         let controller = SettingsWindowController(
             runtime: runtime, runtimeActions: RuntimeActions(refresh: {
                 var found = runtime.setup
-                found?.tools.fdu = "/Volumes/Home/.local/bin/fdu"
+                found?.tools.extraToolDirs = ["/Volumes/Home/.local/bin"]
                 runtime.setup = found
                 plugins.refresh(found)
             }, choose: {}),
@@ -175,7 +175,9 @@ import Testing
         pane.rootView.refresh()
         try #require(await eventually(within: .seconds(10)) { fixture.runs.all.count == 2 && fixture.plugins.answer != nil })
         let refreshed = try #require(fixture.runs.all.last)
-        #expect(refreshed.environment["PATH"]?.split(separator: ":").contains("/Volumes/Home/.local/bin") == true)
+        let refreshedPath = refreshed.environment["PATH"]?.split(separator: ":").map(String.init) ?? []
+        #expect(refreshedPath.last == "/Volumes/Home/.local/bin")
+        #expect(refreshedPath.firstIndex(of: "/usr/bin")! < refreshedPath.firstIndex(of: "/Volumes/Home/.local/bin")!)
     }
 
     @Test func foldersTabShowsPluginsCacheAndLogsAcrossRuntimeStates() async throws {
@@ -436,7 +438,7 @@ import Testing
         let path = "/opt/" + String(repeating: "a long runtime directory/", count: 12) + "bin/metab"
         let setup = RuntimeSetup(
             runtime: Runtime(executable: path, version: MetabRequirement.minimum, source: .chosen),
-            tools: ToolPaths(git: path + "-git", gh: path + "-gh", fdu: path + "-fdu"))
+            tools: ToolPaths(git: path + "-git", gh: path + "-gh"))
         let longInventory = [
             "{",
             #"  "plugins": ["#,
@@ -458,7 +460,7 @@ import Testing
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("settings-path-tests-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }
 
-        let expectedCounts: [(SettingsTab, Int)] = [(.cliSetup, 4), (.folders, 3), (.checkSetup, 2)]
+        let expectedCounts: [(SettingsTab, Int)] = [(.cliSetup, 3), (.folders, 3), (.checkSetup, 2)]
         for (pane, expectedCount) in expectedCounts {
             fixture.controller.show(pane)
             if pane == .checkSetup {

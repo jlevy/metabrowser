@@ -37,10 +37,11 @@ import importlib.metadata
 import importlib.resources
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import cast
 
+from metabrowser.external_tools import external_tool_registry
 from metabrowser.plugin_loader.availability import (
     DisabledPlugin,
     PluginAvailability,
@@ -141,6 +142,12 @@ def _try_load_plugin(plugin_dir: Path, source: str) -> LoadedPlugin | str | None
     except (OSError, ValueError) as exc:
         return f"{manifest_path}: {exc}"
     name = manifest.plugin.name
+    if source.startswith("local:") and manifest.external_tools:
+        return (
+            f"{manifest_path}: plugin '{name}' declares [[external_tool]], but "
+            "operator-directory plugins are JavaScript-only; package the plugin behind "
+            "an installed metabrowser.plugins entry point"
+        )
     availability: PluginAvailability | None = None
     availability_spec = manifest.plugin.availability
     if availability_spec is not None:
@@ -163,7 +170,7 @@ def _try_load_plugin(plugin_dir: Path, source: str) -> LoadedPlugin | str | None
                 "operator-directory plugins are JavaScript-only, so it is ignored",
                 name,
             )
-        elif availability is None or availability.enabled:
+        elif not manifest.external_tools and (availability is None or availability.enabled):
             try:
                 importlib.import_module(register)
             except Exception as exc:
@@ -323,6 +330,9 @@ def discover_plugins(
                 f"{reasons[name]}; the plugin it overrides ({seen[name][-1].source}) is kept"
             )
     kept = [plugin for plugin in in_use if plugin.name not in reasons]
+    result.errors.extend(reasons.values())
+    kept, tool_errors = _evaluate_external_tools(kept)
+    result.errors.extend(tool_errors)
     disabled_map = _resolve_disabled_plugins(kept)
     result.plugins = [plugin for plugin in kept if plugin.name not in disabled_map]
     result.disabled = [
@@ -331,8 +341,120 @@ def discover_plugins(
         if plugin.name in disabled_map
     ]
     result.discovery_order = tuple(plugin.name for plugin in kept)
-    result.errors.extend(reasons.values())
     return result
+
+
+def _evaluate_external_tools(
+    plugins: list[LoadedPlugin],
+) -> tuple[list[LoadedPlugin], list[str]]:
+    """Register and concurrently probe ``[[external_tool]]`` declarations across *plugins*.
+
+    Conflicting tool declarations (same ``id`` with different ``binary`` or
+    ``meter_channel``) refuse the conflicting plugin and its dependents with a clear error.
+    Present binaries are probed concurrently for ``--version`` only; ``capability_probe``
+    is never executed during discovery.
+    """
+    errors: list[str] = []
+    registry = external_tool_registry()
+    entries = [
+        (plugin.name, plugin.manifest.plugin.display_name, plugin.manifest.external_tools)
+        for plugin in plugins
+        if plugin.manifest.external_tools
+    ]
+    conflicts = registry.replace_plugin_registrations(entries)
+    kept = list(plugins)
+    if conflicts:
+        conflict_names = {name for name, _ in conflicts}
+        for _name, message in conflicts:
+            errors.append(message)
+            LOG.warning("metabrowser plugin discovery error: %s", message)
+        kept = [plugin for plugin in kept if plugin.name not in conflict_names]
+        cascaded = _requirement_refusals(kept)
+        if cascaded:
+            kept = [plugin for plugin in kept if plugin.name not in cascaded]
+            errors.extend(cascaded.values())
+        registry.replace_plugin_registrations(
+            [
+                (plugin.name, plugin.manifest.plugin.display_name, plugin.manifest.external_tools)
+                for plugin in kept
+                if plugin.manifest.external_tools
+            ]
+        )
+
+    if not any(plugin.manifest.external_tools for plugin in kept):
+        return kept, errors
+
+    pre_disabled = {
+        plugin.name
+        for plugin in kept
+        if plugin.availability is not None and not plugin.availability.enabled
+    }
+    active_tool_ids = sorted(
+        {
+            spec.id
+            for plugin in kept
+            if plugin.name not in pre_disabled
+            for spec in plugin.manifest.external_tools
+        }
+    )
+    if active_tool_ids:
+        registry.probe_sync_many(active_tool_ids)
+
+    updated: list[LoadedPlugin] = []
+    register_failed: set[str] = set()
+    for plugin in kept:
+        if not plugin.manifest.external_tools:
+            updated.append(plugin)
+            continue
+        if plugin.name in pre_disabled:
+            updated.append(plugin)
+            continue
+        evaluated = registry.evaluate_plugin_tools_sync(plugin.name)
+        unmet_required = next(
+            (status for spec, status in evaluated if spec.required and not status.enabled),
+            None,
+        )
+        unmet_optional = next(
+            (status for spec, status in evaluated if not spec.required and not status.enabled),
+            None,
+        )
+        if unmet_required is not None:
+            tool_avail = unmet_required.to_availability(plugin_enabled=False)
+        elif unmet_optional is not None:
+            tool_avail = unmet_optional.to_availability(plugin_enabled=True)
+        else:
+            tool_avail = evaluated[0][1].to_availability(plugin_enabled=True)
+
+        combined = tool_avail
+
+        register = plugin.manifest.plugin.register_module
+        if register is not None and not plugin.source.startswith("local:") and combined.enabled:
+            try:
+                importlib.import_module(register)
+            except Exception as exc:
+                errors.append(
+                    f"{plugin.static_root / 'manifest.toml'}: register module {register!r} "
+                    f"failed to import: {exc!r}"
+                )
+                register_failed.add(plugin.name)
+                continue
+
+        updated.append(replace(plugin, availability=combined))
+
+    if register_failed:
+        cascaded = _requirement_refusals(updated)
+        if cascaded:
+            updated = [plugin for plugin in updated if plugin.name not in cascaded]
+            errors.extend(cascaded.values())
+        registry.replace_plugin_registrations(
+            [
+                (plugin.name, plugin.manifest.plugin.display_name, plugin.manifest.external_tools)
+                for plugin in updated
+                if plugin.manifest.external_tools
+            ]
+        )
+
+    return updated, errors
 
 
 def _resolve_disabled_plugins(plugins: list[LoadedPlugin]) -> dict[str, PluginAvailability]:

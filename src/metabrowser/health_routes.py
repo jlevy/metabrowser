@@ -548,6 +548,11 @@ async def _health_payload_with_clock(app: Any) -> tuple[dict[str, Any], int, int
     event_log_block, event_log_row = _event_log_summary()
     subsystems.append(event_log_row)
 
+    from metabrowser.external_tools import external_tool_registry
+
+    for tool_row in external_tool_registry().runtime_health_subsystems().values():
+        subsystems.append(cast("SubsystemHealth", tool_row))
+
     level = _overall_level(str(connectivity["state"]), subsystems)
     activity, head_slot, slot_offset_ms = event_log.activity_snapshot_with_clock()
 

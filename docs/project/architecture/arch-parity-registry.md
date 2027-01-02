@@ -28,6 +28,7 @@ registered, any other status, and a golden that never runs the route.
 | `/api/activity` | covered | `api` | `cli-api-nav.tryscript.md` |
 | `/api/catalog` | covered | `api` | `cli-api-shell.tryscript.md`, `cli-api-inventory-moved.txt` |
 | `/api/routes` | covered | `api` | `cli-api-shell.tryscript.md` |
+| `/api/tools` | covered | `api` | `cli-api-tools.tryscript.md` |
 | `/api/diagnostics/pending-tallies` | covered | `api --data` | `cli-api-shell.tryscript.md` |
 | `/api/event-log` | covered | `api` | `cli-api-event-log.tryscript.md`, `cli-api-event-log-client.tryscript.md` |
 | `/api/event-log/failures` | covered | `api` | `cli-api-event-log-failures.tryscript.md`, `cli-api-event-log-client.tryscript.md` |
@@ -247,6 +248,7 @@ interaction session and fails when a named function did not execute.
 | `shell.root-kind` | data | `/api/identity` | `owned-route` | `metab api /api/identity -C gitroot` | `cli-api-shell.tryscript.md` |
 | `github.page-counterpart` | data | `/api/counterpart` | `owned-route` | `metab api '/api/counterpart?page=/view/docs/guide.md' -C checkout` | `cli-api-counterpart.tryscript.md` |
 | `code-analysis.fdu-status` | data | `/api/plugin/code-analysis/status` | `owned-route` | `metab api /api/plugin/code-analysis/status -C folder --json` | `cli-code-analysis-status.txt` |
+| `tools.external-cli-status` | data | `/api/tools` | `owned-route` | `metab api /api/tools -C toolsroot --json` | `cli-api-tools.tryscript.md` |
 | `shell.view-tab-hold` | interaction | `static/view-composition.js#bindTabs`, `static/view-composition.js#selectTab`, `static/view-composition.js#setActiveView`, `static/view-composition.js#stagedFile`, `static/view-composition.js#prepare`, `static/view-composition.js#mount`, `static/view-composition.js#beginFileStage`, `static/view-composition.js#commitFileSurface`, `static/view-state.js#setActive`, `static/navigation.js#createPreviewPaneLifecycle` | `local-only` | `node tests/dom/view-tab-hold-session.js` | `cli-ui-view-tab-hold.tryscript.md` |
 | `shell.surface-store` | interaction | `static/surface-store.js#create`, `static/surface-store.js#shell`, `static/surface-store.js#stage`, `static/surface-store.js#commit`, `static/surface-store.js#resume`, `static/surface-store.js#resumeFile`, `static/surface-store.js#suspendActive`, `static/surface-store.js#acquireValidFile`, `static/surface-store.js#markFilesDirty`, `static/surface-store.js#handleCacheCleared`, `static/surface-store.js#evict`, `static/surface-store.js#clearHomePins`, `static/surface-store.js#mountUnmanaged`, `static/surface-store.js#activePreviewRoot`, `static/surface-store.js#enforceBudgets`, `static/surface-store.js#refreshEntryWeightFull` | `/api/file` | `node tests/dom/file-surface-retention-session.js` | `cli-ui-surface-store.tryscript.md` |
 | `shell.page-connections` | interaction | `static/navigation.js#createPageConnections`, `static/file-watches.js#createFileWatches` | `/api/catalog`, `/api/events/watch`, `transport-exempt:/api/events` | `node tests/dom/page-connections-session.js` | `cli-ui-page-connections.tryscript.md` |

@@ -220,7 +220,7 @@ nonisolated enum ContractGolden {
         #expect(spec.executable == setup.runtime.executable)
         #expect(spec.arguments == block.words)
         #expect(spec.environment == ChildEnvironment.build(
-            inherited: ["HOME": "/Volumes/Home"], toolDirectories: setup.tools.directories))
+            inherited: ["HOME": "/Volumes/Home"], tools: setup.tools))
 
         guard case .inventory(let listed) = PluginInventory.answer(block.result) else {
             Issue.record("Settings could not read the golden plugin inventory")

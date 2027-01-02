@@ -17,6 +17,10 @@ public nonisolated struct DiscoveryEnvironment: Sendable {
     /// Why a candidate the app found by itself may not be run, or nil if it may
     /// (`ExecutableTrust`).
     public var refusal: @Sendable (String) -> String?
+    /// Why a candidate directory may not be appended to a child's `PATH`, or nil if it
+    /// is an existing directory no other account can change
+    /// (`ExecutableTrust.directoryRefusal`).
+    public var directoryRefusal: @Sendable (String) -> String?
 
     public init(
         home: String, environment: [String: String], saved: Runtime?, shell: String?,
@@ -24,7 +28,8 @@ public nonisolated struct DiscoveryEnvironment: Sendable {
         canonicalPath: @escaping @Sendable (String) -> String,
         run: @escaping CommandRunner.Run,
         fingerprint: @escaping @Sendable (String) -> FileFingerprint? = { _ in nil },
-        refusal: @escaping @Sendable (String) -> String? = { ExecutableTrust.refusal($0) }
+        refusal: @escaping @Sendable (String) -> String? = { ExecutableTrust.refusal($0) },
+        directoryRefusal: @escaping @Sendable (String) -> String? = { ExecutableTrust.directoryRefusal($0) }
     ) {
         self.home = home
         self.environment = environment
@@ -35,6 +40,7 @@ public nonisolated struct DiscoveryEnvironment: Sendable {
         self.run = run
         self.fingerprint = fingerprint
         self.refusal = refusal
+        self.directoryRefusal = directoryRefusal
     }
 
     /// `home` is `HOME` when the app has one, as uv reads it to place `~/.local/bin`, so
@@ -260,29 +266,64 @@ public nonisolated enum RuntimeDiscovery {
         return nil
     }
 
-    /// Finder has no login PATH. Reuse working selections on launch, then check
-    /// the same Homebrew, Cargo and uv locations as a full Settings search.
+    /// Finder has no login PATH. Reuse working `git` and `gh` selections on launch, then
+    /// collect generic trusted user-tool directories (`~/.local/bin`, uv's tool bin dir,
+    /// `~/.cargo/bin`, and trusted login-shell `PATH` directories not already handled) to
+    /// append after `ChildEnvironment.systemPath`.
     public static func resolveTools(
         in env: DiscoveryEnvironment, loginPath: [String]? = nil, keeping saved: ToolPaths? = nil
     ) -> ToolPaths {
         let bins = (loginPath ?? []) + homebrewBins
-        func find(_ name: String, saved: String?, extra: [String] = [], alreadyOnPath: [String]? = nil) -> String? {
+        func find(_ name: String, saved: String?, extra: [String] = []) -> String? {
             let candidates = (saved.map { [$0] } ?? []) + (bins + extra).map { $0 + "/" + name }
             return candidates.first { path in
-                guard path.hasPrefix("/"), !path.contains(":"), env.isExecutable(path) else { return false }
-                // Only a directory added solely for fdu needs a new trust decision.
-                // Git and gh may already put a standard Homebrew prefix on PATH.
-                guard let alreadyOnPath else { return true }
-                return alreadyOnPath.contains((path as NSString).deletingLastPathComponent) || env.refusal(path) == nil
+                path.hasPrefix("/") && !path.contains(":") && env.isExecutable(path)
             }
         }
         var tools = ToolPaths(
             git: find("git", saved: saved?.git, extra: ["/usr/bin"]),
             gh: find("gh", saved: saved?.gh))
-        let userBins = [env.home + "/.cargo/bin", uvToolBinDirectory(env), env.home + "/.local/bin"]
-        tools.fdu = find(
-            "fdu", saved: saved?.fdu, extra: userBins, alreadyOnPath: tools.directories + ChildEnvironment.systemPath)
+        tools.extraToolDirs = resolveExtraToolDirs(
+            in: env, loginPath: loginPath, keeping: saved?.extraToolDirs,
+            alreadyHandled: tools.directories + ChildEnvironment.systemPath)
         return tools
+    }
+
+    private static func resolveExtraToolDirs(
+        in env: DiscoveryEnvironment, loginPath: [String]?, keeping saved: [String]?,
+        alreadyHandled: [String]
+    ) -> [String] {
+        func normalize(_ path: String) -> String {
+            var out = ""
+            var previousWasSlash = false
+            for ch in path {
+                if ch == "/" {
+                    if !previousWasSlash { out.append(ch) }
+                    previousWasSlash = true
+                } else {
+                    out.append(ch)
+                    previousWasSlash = false
+                }
+            }
+            while out.count > 1 && out.hasSuffix("/") { out.removeLast() }
+            return out
+        }
+        var seen = Set(alreadyHandled.map { env.canonicalPath(normalize($0)) })
+        let home = normalize(env.home)
+        let candidates =
+            [home + "/.local/bin", uvToolBinDirectory(env), home + "/.cargo/bin"]
+            + (loginPath ?? saved ?? [])
+        var result: [String] = []
+        for raw in candidates {
+            let dir = normalize(raw)
+            guard dir.hasPrefix("/"), dir != "/", !dir.contains(":") else { continue }
+            let canonical = env.canonicalPath(dir)
+            guard !seen.contains(canonical) else { continue }
+            guard env.directoryRefusal(dir) == nil else { continue }
+            seen.insert(canonical)
+            result.append(dir)
+        }
+        return result
     }
 
     /// The `PATH` an interactive login shell builds, which is where Terminal finds
