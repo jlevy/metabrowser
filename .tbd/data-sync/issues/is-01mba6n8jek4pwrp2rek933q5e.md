@@ -5,8 +5,12 @@ title: "Phase 1.4: Parameterized five-codec tests, agent .jsonl.zst alignment, g
 kind: task
 status: closed
 priority: 1
-version: 5
+version: 6
 spec_path: docs/project/specs/active/plan-2027-01-01-transparent-compressed-file-streaming.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1463
+    at: 2027-01-02T05:35:42.661Z
 delegate: antigravity-c58f1608@spud10.local
 labels: []
 dependencies:
@@ -19,7 +23,7 @@ hold: null
 hold_until: null
 review: null
 created_at: 2027-01-02T03:21:27.885Z
-updated_at: 2027-01-02T05:34:37.034Z
+updated_at: 2027-01-02T05:35:42.662Z
 started_at: 2027-01-02T03:32:54.756Z
 closed_at: 2027-01-02T05:34:37.034Z
 close_reason: "Added parameterized five-codec tests, cli-api-compressed golden, updated agent/plugin/mirror-heading goldens and docs, passed full verification, and opened PR #1463."
