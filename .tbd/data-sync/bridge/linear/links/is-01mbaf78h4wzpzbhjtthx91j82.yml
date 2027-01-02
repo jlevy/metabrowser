@@ -1,0 +1,17 @@
+base:
+  assignee: null
+  description_hash: sha256v7:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+  labels:
+    - linear
+    - Feature
+  priority: 1
+  status: in_progress
+  title: Protocol-first trusted plugin backends and live per-repo activation
+bead_id: is-01mbaf78h4wzpzbhjtthx91j82
+external_id: 9be5da7e-7139-4185-be80-bdcc2aba4bdd
+external_key: OS-646
+external_url: https://linear.app/finterm-ai/issue/OS-646/protocol-first-trusted-plugin-backends-and-live-per-repo-activation
+remote_updated_at: 2027-01-02T06:13:42.600Z
+state: linked
+synced_at: 2027-01-02T06:13:43.010Z
+type: lk
