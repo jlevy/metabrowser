@@ -743,13 +743,13 @@ class _Memory:
                         shown = encoded[:max_chars]
                         if max_bytes is not None:
                             shown = cut_utf8(shown, max_bytes)
-                        cell: Cell = {"text": shown}
+                        cell: Cell = {"text": shown, "truncated": True}
                     elif max_bytes is not None and len(encoded.encode("utf-8")) > max_bytes:
                         cell = text_cell(encoded, max_chars=max_chars, max_bytes=max_bytes)
                     else:
                         wire, truncated = _json_safe(value)
                         if truncated:
-                            cell = {"text": encoded}
+                            cell = {"text": encoded, "truncated": True}
                         else:
                             cell = {"json": wire, "preview": encoded}
                 else:
@@ -757,6 +757,8 @@ class _Memory:
                     preview = text_cell(encoded, max_chars=max_chars, max_bytes=max_bytes)
                     if isinstance(preview, str) and not truncated:
                         cell = {"json": wire, "preview": encoded}
+                    elif isinstance(preview, str) and truncated:
+                        cell = {"text": preview, "truncated": True}
                     else:
                         cell = preview
             else:

@@ -1645,7 +1645,7 @@ def test_prefix_sniff_excludes_non_softschema_json_and_persists_kind_other_acros
 
     # 120 plain JSON files (~8 KiB each = ~960 KiB total) containing quotes, newlines,
     # "-0" strings, unicode escapes in string values, and integers > 2**53 - 1.
-    filler = 'Line 1 with \\"quoted\\" text and \\u2014 em-dash\\nLine 2 with "-0" value. ' * 90
+    filler = 'Line 1 with \\"quoted\\" text and \\u2014 em-dash\\nLine 2 with \\"-0\\" value. ' * 90
     for i in range(120):
         raw_json = (
             '{"record_index": '
@@ -2062,3 +2062,577 @@ def test_transient_temp_files_and_vanishing_entries_produce_zero_problems(
         assert len(v.snapshot.records) == 1
         assert v.records_by_path["items/real.json"].state == "valid"
         assert v.other_stamps == {}
+
+
+def test_restart_after_incomplete_scan_recovers_deleted_oversized_schema_record_and_large_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A1: Restarting from meta.complete=0 never takes the warm no-op fast path and recovers deletions."""
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache_dir))
+    monkeypatch.setattr(indexer, "_REFRESH_SECONDS", 0.0)
+
+    # 1. Deleted oversized schema (>256 KiB cell limit -> omitted from SQLite, meta.complete=0).
+    col_schema = tmp_path / "col-schema"
+    big_schema = col_schema / "_schemas" / "Big.schema.json"
+    big_schema.parent.mkdir(parents=True)
+    big_schema.write_text(
+        json.dumps(
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "description": "D" * (indexer.SOFTSCHEMA_CELL_MAX_BYTES + 2048),
+                "properties": {"id": {"type": "string"}, "name": {"type": "string"}},
+                "required": ["id", "name"],
+                "x-softschema": {"contract": "test.a1:Big/v1"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    _write_record(
+        col_schema,
+        "items",
+        "Big",
+        "b1",
+        {"name": "Alpha"},
+        schema_ref="../_schemas/Big.schema.json",
+        contract="test.a1:Big/v1",
+    )
+
+    server._set_root_dir(col_schema)
+    with cache_use_scope():
+        v1 = indexer.index_for(col_schema, col_schema).request(wait=10.0)
+        assert v1.snapshot is not None and v1.snapshot.complete is True
+        assert v1.records_by_path["items/b1.json"].state == "valid"
+
+    indexer._reset()
+    big_schema.unlink()
+    with cache_use_scope():
+        v2 = indexer.index_for(col_schema, col_schema).request(wait=10.0)
+        assert v2.snapshot is not None
+        assert v2.snapshot.complete is True
+        assert v2.snapshot.schemas == ()
+        assert v2.snapshot.problems == ()
+        assert v2.records_by_path["items/b1.json"].state == "unbound"
+
+    # 2. Deleted `file_too_large` file while stopped.
+    col_large = tmp_path / "col-large"
+    _write_schema(col_large / "_schemas", "Item", {"name": {"type": "string"}})
+    _write_record(col_large, "items", "Item", "ok", {"name": "Small"})
+    too_large = col_large / "items" / "too_large.json"
+    too_large.write_text('{"blob": "' + ("Z" * (1024 * 1024 + 128)) + '"}', encoding="utf-8")
+
+    server._set_root_dir(col_large)
+    with cache_use_scope():
+        vl1 = indexer.index_for(col_large, col_large).request(wait=10.0)
+        assert vl1.snapshot is not None and vl1.snapshot.complete is False
+        assert any(
+            p["path"] == "items/too_large.json" and p["code"] == "file_too_large"
+            for p in vl1.snapshot.problems
+        )
+
+    indexer._reset()
+    too_large.unlink()
+    with cache_use_scope():
+        vl2 = indexer.index_for(col_large, col_large).request(wait=10.0)
+        assert vl2.snapshot is not None
+        assert vl2.snapshot.complete is True
+        assert vl2.snapshot.problems == ()
+        assert list(vl2.records_by_path) == ["items/ok.json"]
+
+    # 3. Deleted oversized record (>256 KiB values_json -> omitted from SQLite, meta.complete=0).
+    col_rec = tmp_path / "col-rec"
+    _write_schema(col_rec / "_schemas", "Item", {"name": {"type": "string"}})
+    _write_record(col_rec, "items", "Item", "small", {"name": "Small"})
+    big_rec = _write_record(
+        col_rec,
+        "items",
+        "Item",
+        "huge",
+        {"name": "X" * (indexer.SOFTSCHEMA_CELL_MAX_BYTES + 2048)},
+    )
+
+    server._set_root_dir(col_rec)
+    with cache_use_scope():
+        vr1 = indexer.index_for(col_rec, col_rec).request(wait=10.0)
+        assert vr1.snapshot is not None and vr1.snapshot.complete is True
+        assert len(vr1.records_by_path) == 2
+
+    indexer._reset()
+    big_rec.unlink()
+    with cache_use_scope():
+        vr2 = indexer.index_for(col_rec, col_rec).request(wait=10.0)
+        assert vr2.snapshot is not None
+        assert vr2.snapshot.complete is True
+        assert vr2.snapshot.problems == ()
+        assert list(vr2.records_by_path) == ["items/small.json"]
+        assert vr2.generation == indexer._compute_generation(vr2.snapshot)
+
+
+def test_sound_kind_other_classifier_matches_softschema_on_all_edge_cases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A2: Sound `kind='other'` classifier drops zero valid/unreadable softschema==0.11.0 records."""
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache_dir))
+
+    col = tmp_path / "col"
+    _write_schema(col / "_schemas", "Doc", {"title": {"type": "string"}})
+    docs = col / "docs"
+    docs.mkdir(parents=True)
+    schema_ref = "../_schemas/Doc.schema.json"
+
+    # 1. sort_keys=True JSON where `"softschema"` sits past byte 8,000 (> SNIFF_BYTES).
+    sorted_json = json.dumps(
+        {
+            "a_payload": "P" * 8192,
+            "data": {"id": "Doc:sorted", "title": "Sorted JSON"},
+            "softschema": {
+                "contract": "test.cache:Doc/v1",
+                "envelope": "data",
+                "schema": schema_ref,
+                "status": "enforced",
+            },
+        },
+        sort_keys=True,
+    )
+    assert sorted_json.index('"softschema"') > 8000
+    (docs / "sorted.json").write_text(sorted_json, encoding="utf-8")
+
+    # 2. YAML document start with comment and inline flow mapping.
+    (docs / "doc_comment.yaml").write_text(
+        "--- # generated header\n"
+        f"softschema:\n  contract: test.cache:Doc/v1\n  schema: {schema_ref}\n  envelope: data\n"
+        "data:\n  id: Doc:comment\n  title: Doc Comment\n",
+        encoding="utf-8",
+    )
+    (docs / "doc_inline_flow.yaml").write_text(
+        f'--- {{softschema: {{contract: "test.cache:Doc/v1", schema: "{schema_ref}", envelope: "data"}}, '
+        'data: {id: "Doc:inline", title: "Inline Flow"}}\n',
+        encoding="utf-8",
+    )
+
+    # 3. YAML block scalar containing indented `---` and `...` before `softschema:`.
+    (docs / "block_fences.yaml").write_text(
+        "note: |\n  ---\n  ...\n"
+        f"softschema:\n  contract: test.cache:Doc/v1\n  schema: {schema_ref}\n  envelope: data\n"
+        "data:\n  id: Doc:block\n  title: Block Fences\n",
+        encoding="utf-8",
+    )
+
+    # 4. YAML flow mapping with `# comment`.
+    (docs / "flow_comment.yaml").write_text(
+        "{\n"
+        "  # leading comment inside flow mapping\n"
+        f'  softschema: {{contract: "test.cache:Doc/v1", schema: "{schema_ref}", envelope: "data"}},\n'
+        '  data: {id: "Doc:flowcomment", title: "Flow Comment"}\n'
+        "}\n",
+        encoding="utf-8",
+    )
+
+    # 5. Explicit YAML keys with comment and multiline form, uniformly indented root, and line-continuation escape.
+    (docs / "explicit_comment.yaml").write_text(
+        "? softschema # explicit key comment\n"
+        f": {{contract: test.cache:Doc/v1, schema: {schema_ref}, envelope: data}}\n"
+        "data:\n  id: Doc:exp1\n  title: Explicit Comment\n",
+        encoding="utf-8",
+    )
+    (docs / "explicit_multiline.yaml").write_text(
+        "?\n  softschema\n:\n"
+        f"  contract: test.cache:Doc/v1\n  schema: {schema_ref}\n  envelope: data\n"
+        "data:\n  id: Doc:exp2\n  title: Explicit Multiline\n",
+        encoding="utf-8",
+    )
+    (docs / "indented_root.yaml").write_text(
+        "  softschema:\n"
+        f"    contract: test.cache:Doc/v1\n    schema: {schema_ref}\n    envelope: data\n"
+        "  data:\n    id: Doc:indent\n    title: Indented Root\n",
+        encoding="utf-8",
+    )
+    (docs / "line_continuation.yaml").write_text(
+        '? "soft\\\n  schema"\n:\n'
+        f"  contract: test.cache:Doc/v1\n  schema: {schema_ref}\n  envelope: data\n"
+        "data:\n  id: Doc:cont\n  title: Continuation\n",
+        encoding="utf-8",
+    )
+
+    # 6. Markdown flow-mapping frontmatter and BOM-prefixed >4093 B frontmatter.
+    (docs / "md_flow.md").write_text(
+        "---\n"
+        f'{{softschema: {{contract: "test.cache:Doc/v1", schema: "{schema_ref}", envelope: "data"}}, '
+        'data: {id: "Doc:mdflow", title: "MD Flow"}}\n'
+        "---\nBody.\n",
+        encoding="utf-8",
+    )
+    bom_md = (
+        "\ufeff---\n"
+        f"softschema:\n  contract: test.cache:Doc/v1\n  schema: {schema_ref}\n  envelope: data\n"
+        f"padding: {'A' * 4200}\n"
+        "data:\n  id: Doc:bom\n  title: BOM Long FM\n"
+        "---\nBody.\n"
+    )
+    (docs / "bom_long.md").write_bytes(bom_md.encode("utf-8"))
+
+    # 7. Unterminated <4 KiB Markdown frontmatter -> must surface as `unreadable` (NOT `other`).
+    (docs / "unterminated.md").write_text(
+        "---\nsoftschema:\n  contract: test.cache:Doc/v1\n",
+        encoding="utf-8",
+    )
+
+    # 8. Invalid UTF-8 file -> must surface `file_unreadable` (NOT `other`).
+    (docs / "bad_utf8.json").write_bytes(b'{"a": "\xff\xfe"}')
+
+    # 9. Genuine non-SoftSchema files -> classified as `kind='other'` with zero problems.
+    (docs / "plain_complex.json").write_text(
+        '{"big_int": 9007199254740993, "neg_zero": "-0", '
+        '"nested": {"softschema": "mentions \\"softschema\\"\\n\\u2014 dash"}}',
+        encoding="utf-8",
+    )
+    (docs / "plain_post.md").write_text(
+        "---\ntitle: Plain Blog Post\n---\nThis prose mentions softschema and \\u2014.\n",
+        encoding="utf-8",
+    )
+    (docs / "plain_notes.md").write_text("# Plain Readme\nNothing to see.\n", encoding="utf-8")
+
+    server._set_root_dir(col)
+    with cache_use_scope():
+        v = indexer.index_for(col, col).request(wait=10.0)
+        assert v.snapshot is not None
+        expected_valid = {
+            "docs/sorted.json",
+            "docs/doc_comment.yaml",
+            "docs/doc_inline_flow.yaml",
+            "docs/block_fences.yaml",
+            "docs/flow_comment.yaml",
+            "docs/explicit_comment.yaml",
+            "docs/explicit_multiline.yaml",
+            "docs/indented_root.yaml",
+            "docs/line_continuation.yaml",
+            "docs/md_flow.md",
+            "docs/bom_long.md",
+        }
+        for rel in expected_valid:
+            assert rel in v.records_by_path, f"missing valid record {rel}"
+            assert v.records_by_path[rel].state == "valid", (
+                f"{rel} not valid: {v.records_by_path[rel]}"
+            )
+        assert v.records_by_path["docs/unterminated.md"].state == "unreadable"
+        assert any(
+            p["path"] == "docs/bad_utf8.json" and p["code"] == "file_unreadable"
+            for p in v.snapshot.problems
+        )
+        assert set(v.other_stamps) == {
+            "docs/plain_complex.json",
+            "docs/plain_post.md",
+            "docs/plain_notes.md",
+        }
+
+
+def test_schemas_first_recovers_when_total_byte_limit_triggers_directly_on_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A3: Schema hit directly by total_byte_limit still loads and binds; budget error moves to unread record."""
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache_dir))
+
+    col = tmp_path / "col"
+    schema_path = _write_schema(
+        col / "schemas",
+        "Company",
+        {"name": {"type": "string"}, "bio": {"type": "string"}},
+    )
+    c1 = _write_record(
+        col,
+        "companies",
+        "Company",
+        "c1",
+        {"name": "Alpha", "bio": "A" * 1500},
+        schema_ref="../schemas/Company.schema.json",
+    )
+    z1 = _write_record(
+        col,
+        "z_records",
+        "Company",
+        "z1",
+        {"name": "Omega", "bio": "Z" * 1500},
+        schema_ref="../schemas/Company.schema.json",
+    )
+    # Set budget so `companies/c1.json` fits, and `remaining` is smaller than `schemas/Company.schema.json`.
+    c1_size = c1.stat().st_size
+    schema_size = schema_path.stat().st_size
+    assert schema_size > 10
+    monkeypatch.setattr(indexer, "_DEFAULT_MAX_TOTAL_BYTES", c1_size + schema_size - 10)
+
+    server._set_root_dir(col)
+    with cache_use_scope():
+        v1 = indexer.index_for(col, col).request(wait=10.0)
+        assert v1.snapshot is not None
+        assert v1.snapshot.complete is False
+        assert [s.path for s in v1.snapshot.schemas] == ["schemas/Company.schema.json"]
+        assert v1.records_by_path["companies/c1.json"].state == "valid"
+        assert v1.records_by_path["companies/c1.json"].schema == "schemas/Company.schema.json"
+        # Stale total_byte_limit on the recovered schema is replaced by the first unread record.
+        budget_paths = [p["path"] for p in v1.snapshot.problems if p["code"] == "total_byte_limit"]
+        assert budget_paths == ["z_records/z1.json"]
+
+    # Also verify when NO unread record follows the schema: schema still recovers & binds, complete stays False.
+    indexer._reset()
+    z1.unlink()
+    with cache_use_scope():
+        v2 = indexer.index_for(col, col).request(wait=10.0)
+        assert v2.snapshot is not None
+        assert v2.snapshot.complete is False
+        assert [s.path for s in v2.snapshot.schemas] == ["schemas/Company.schema.json"]
+        assert v2.records_by_path["companies/c1.json"].state == "valid"
+        assert any(p["code"] == "total_byte_limit" for p in v2.snapshot.problems)
+
+
+def test_schemas_first_keeps_fallback_unbound_when_earlier_schema_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A4: Pass-1 schema file_too_large keeps all_schemas_complete=False so fallback records stay unbound."""
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache_dir))
+
+    col = tmp_path / "col"
+    # `_schemas/Big.schema.json` sorts first and exceeds max_file_bytes (`file_too_large`).
+    big_schema = col / "_schemas" / "Big.schema.json"
+    big_schema.parent.mkdir(parents=True)
+    big_schema.write_text(
+        json.dumps(
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "description": "X" * (1024 * 1024 + 128),
+                "properties": {"id": {"type": "string"}, "strict_only": {"type": "string"}},
+                "required": ["id", "strict_only"],
+                "x-softschema": {"contract": "test.cache:Company/v1"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    # `schemas/Other.schema.json` sorts after `companies/` and declares the same contract.
+    _write_schema(
+        col / "schemas",
+        "Other",
+        {"name": {"type": "string"}},
+        contract="test.cache:Company/v1",
+    )
+    c0 = _write_record(
+        col,
+        "companies",
+        "Company",
+        "c0_explicit",
+        {"name": "Explicit"},
+        schema_ref="../schemas/Other.schema.json",
+        contract="test.cache:Company/v1",
+    )
+    c1 = _write_record(
+        col,
+        "companies",
+        "Company",
+        "c1_fallback",
+        {"name": "Fallback"},
+        schema_ref="",
+        contract="test.cache:Company/v1",
+    )
+    _write_record(
+        col,
+        "companies",
+        "Company",
+        "c2_overflow",
+        {"name": "Overflow" + ("O" * 3000)},
+        schema_ref="",
+        contract="test.cache:Company/v1",
+    )
+    # Budget admits c0 and c1, then hits `total_byte_limit` on c2 before `schemas/Other.schema.json`.
+    monkeypatch.setattr(
+        indexer,
+        "_DEFAULT_MAX_TOTAL_BYTES",
+        c0.stat().st_size + c1.stat().st_size + 50,
+    )
+
+    server._set_root_dir(col)
+    with cache_use_scope():
+        v = indexer.index_for(col, col).request(wait=10.0)
+        assert v.snapshot is not None
+        assert v.snapshot.complete is False
+        assert any(
+            p["path"] == "_schemas/Big.schema.json" and p["code"] == "file_too_large"
+            for p in v.snapshot.problems
+        )
+        # Explicit pointer still binds cleanly to `schemas/Other.schema.json`.
+        assert v.records_by_path["companies/c0_explicit.json"].state == "valid"
+        assert v.records_by_path["companies/c0_explicit.json"].schema == "schemas/Other.schema.json"
+        # Fallback record MUST stay unbound (`schema_discovery_incomplete`), NEVER falsely valid!
+        fb = v.records_by_path["companies/c1_fallback.json"]
+        assert fb.state == "unbound"
+        assert fb.schema is None
+        assert fb.errors == ({"kind": "schema_discovery_incomplete"},)
+
+
+def test_previously_unscanned_record_discovers_hidden_schema_and_exact_reused_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A5: Unscanned listing_stamps stay separate from _prior_stamps so hidden schemas are discovered."""
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache_dir))
+    monkeypatch.setattr(indexer, "_REFRESH_SECONDS", 0.0)
+
+    col = tmp_path / "col"
+    _write_schema(
+        col / ".hidden" / "schemas",
+        "Secret",
+        {"name": {"type": "string"}},
+        contract="test.a5:Secret/v1",
+    )
+    a_big = _write_record(
+        col,
+        "data",
+        "Secret",
+        "a_big",
+        {"name": "B" * 3000},
+        schema_ref="../.hidden/schemas/Secret.schema.json",
+        contract="test.a5:Secret/v1",
+    )
+    _write_record(
+        col,
+        "data",
+        "Secret",
+        "z_hidden",
+        {"name": "Hidden Target"},
+        schema_ref="../.hidden/schemas/Secret.schema.json",
+        contract="test.a5:Secret/v1",
+    )
+    # Budget admits `.hidden/schemas/Secret.schema.json` + `data/a_big.json`, leaving `data/z_hidden.json` unscanned.
+    schema_size = (col / ".hidden" / "schemas" / "Secret.schema.json").stat().st_size
+    monkeypatch.setattr(
+        indexer,
+        "_DEFAULT_MAX_TOTAL_BYTES",
+        schema_size + a_big.stat().st_size + 10,
+    )
+
+    server._set_root_dir(col)
+    with cache_use_scope():
+        idx = indexer.index_for(col, col)
+        v1 = idx.request(wait=10.0)
+        assert v1.snapshot is not None
+        assert v1.snapshot.complete is False
+        assert "data/a_big.json" in v1.records_by_path
+        assert "data/z_hidden.json" not in v1.records_by_path
+        assert [s.path for s in v1.snapshot.schemas] == [".hidden/schemas/Secret.schema.json"]
+
+        # Idle refresh: `on_listed` reused count must NOT over-count unscanned `data/z_hidden.json`.
+        listed_events: list[tuple[int, int]] = []
+        orig_on_listed = idx._on_listed
+
+        def spy_on_listed(total: int, reused: int = 0) -> None:
+            listed_events.append((total, reused))
+            orig_on_listed(total, reused)
+
+        monkeypatch.setattr(idx, "_on_listed", spy_on_listed)
+        v_idle = idx.request(wait=10.0)
+        assert v_idle.snapshot is v1.snapshot
+        # 3 files listed (schema + a_big + z_hidden), only 2 actually scanned & reusable!
+        assert listed_events[-1] == (3, 2)
+
+        # Delete `data/a_big.json`: `data/z_hidden.json` must still discover `.hidden/schemas/Secret.schema.json`!
+        a_big.unlink()
+        v2 = idx.request(wait=10.0)
+        assert v2.snapshot is not None
+        assert v2.snapshot.complete is True
+        assert [s.path for s in v2.snapshot.schemas] == [".hidden/schemas/Secret.schema.json"]
+        assert v2.records_by_path["data/z_hidden.json"].state == "valid"
+        assert (
+            v2.records_by_path["data/z_hidden.json"].schema == ".hidden/schemas/Secret.schema.json"
+        )
+
+
+def test_deterministic_extra_problems_no_frozen_scan_mutation_and_load_cross_table_hardening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A8 & A10: Deterministic extra_problems order, no _known_other_stamps on CollectionScan, strict _load checks."""
+    cache_dir = tmp_path / "cache"
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(cache_dir))
+    monkeypatch.setattr(indexer, "_REFRESH_SECONDS", 0.0)
+
+    col = tmp_path / "col"
+    _write_schema(col / "schemas", "Item", {"name": {"type": "string"}})
+    bad_a = col / "schemas" / "a_bad.schema.json"
+    bad_z = col / "schemas" / "z_bad.schema.json"
+    bad_a.write_text("{broken a", encoding="utf-8")
+    bad_z.write_text("{broken z", encoding="utf-8")
+    c1 = _write_record(
+        col,
+        "companies",
+        "Item",
+        "c1",
+        {"name": "A" * 1500},
+        schema_ref="../schemas/Item.schema.json",
+    )
+    _write_record(
+        col,
+        "companies",
+        "Item",
+        "c2",
+        {"name": "B" * 1500},
+        schema_ref="../schemas/Item.schema.json",
+    )
+    (col / "companies" / "plain.json").write_text('{"note": "plain"}', encoding="utf-8")
+    monkeypatch.setattr(indexer, "_DEFAULT_MAX_TOTAL_BYTES", c1.stat().st_size + 100)
+
+    server._set_root_dir(col)
+    with cache_use_scope():
+        idx = indexer.index_for(col, col)
+        v_cold = idx.request(wait=10.0)
+        assert v_cold.snapshot is not None
+        # A8: never mutate undeclared `_known_other_stamps` onto frozen `CollectionScan`.
+        assert not hasattr(v_cold.snapshot, "_known_other_stamps")
+        cold_schema_problems = [
+            (p["path"], p["code"])
+            for p in v_cold.snapshot.problems
+            if p["code"] == "schema_invalid"
+        ]
+        assert cold_schema_problems == [
+            ("schemas/a_bad.schema.json", "schema_invalid"),
+            ("schemas/z_bad.schema.json", "schema_invalid"),
+        ]
+
+        # Edit ONLY `z_bad.schema.json` so incremental scan mixes cached `a_bad` + newly scanned `z_bad`.
+        bad_z.write_text("{broken z v2", encoding="utf-8")
+        v_inc = idx.request(wait=10.0)
+        assert v_inc.snapshot is not None
+        assert not hasattr(v_inc.snapshot, "_known_other_stamps")
+        inc_schema_problems = [
+            (p["path"], p["code"]) for p in v_inc.snapshot.problems if p["code"] == "schema_invalid"
+        ]
+        assert inc_schema_problems == cold_schema_problems
+
+        db_path = idx._database("default")
+        assert db_path is not None
+        monkeypatch.setattr(indexer, "_DEFAULT_MAX_TOTAL_BYTES", 64 * 1024 * 1024)
+        loaded = indexer.CollectionIndex._load(db_path)
+        assert loaded is not None
+        assert not hasattr(loaded.snapshot, "_known_other_stamps")
+
+    # A10: Tampered SQLite DB with `files(kind='other')` plus stray `records` or `schemas` row is rejected.
+    _, db_tamper_rec = _private_db(tmp_path, "tamper-rec.sqlite")
+    scan = _make_synthetic_scan(1, payload_chars=32)
+    with cache_use_scope():
+        indexer.CollectionIndex._save(
+            db_tamper_rec, scan, "gen-1", other_stamps={"docs/plain.json": "1:9:10:1:1"}
+        )
+    with contextlib.closing(sqlite3.connect(db_tamper_rec)) as conn:
+        conn.execute("UPDATE files SET kind = 'other' WHERE path = 'items/r00000.json'")
+        conn.commit()
+    with cache_use_scope():
+        assert indexer.CollectionIndex._load(db_tamper_rec) is None
+
+    _, db_tamper_schema = _private_db(tmp_path, "tamper-schema.sqlite")
+    with cache_use_scope():
+        indexer.CollectionIndex._save(db_tamper_schema, scan, "gen-1")
+    with contextlib.closing(sqlite3.connect(db_tamper_schema)) as conn:
+        conn.execute("UPDATE files SET kind = 'other' WHERE path = '_schemas/Item.schema.json'")
+        conn.commit()
+    with cache_use_scope():
+        assert indexer.CollectionIndex._load(db_tamper_schema) is None

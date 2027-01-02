@@ -2472,7 +2472,7 @@ def test_bounded_json_grid_preview_escaped_markers_and_large_record_describe(
 
     grid_cells = mem.cells(0, ("id", "small", "huge"), max_chars=400)
     assert grid_cells["small"] == {"json": small_obj, "preview": '{"a":1,"b":[2,3]}'}
-    assert grid_cells["huge"] == {"text": expected_prefix}
+    assert grid_cells["huge"] == {"text": expected_prefix, "truncated": True}
     # `_json_safe` ran ONLY for `small_obj`, NEVER for `huge_nested`!
     assert json_safe_calls == [small_obj]
 
@@ -2493,7 +2493,12 @@ def test_bounded_json_grid_preview_escaped_markers_and_large_record_describe(
     assert rec_cells["huge"]["length"] > 65_536
     assert len(rec_cells["huge"]["text"].encode("utf-8")) <= 65_536
 
-    # 3. `/api/plugin/softschema/describe` reads records > 512 KiB cleanly (lifted `_RECORD_READ_MAX_BYTES`).
+    # 3. `/api/plugin/softschema/describe` caps at 1 MiB (matching `_DEFAULT_MAX_FILE_BYTES`),
+    # reads 700 KiB records + sort_keys=True JSON past 4 KiB, and rejects >1 MiB YAML before parsing.
+    from metabrowser.builtin_plugins.softschema import routes
+
+    assert routes._RECORD_READ_MAX_BYTES == indexer._DEFAULT_MAX_FILE_BYTES == 1024 * 1024
+
     server._set_root_dir(tmp_path)
     contracts = tmp_path / "contracts"
     contracts.mkdir()
@@ -2501,6 +2506,31 @@ def test_bounded_json_grid_preview_escaped_markers_and_large_record_describe(
     large_blob = "X" * (700 * 1024)
     _record(tmp_path, "docs", "BigDoc", "big1", {"blob": large_blob})
     assert (tmp_path / "docs" / "big1.json").stat().st_size > 512 * 1024
+
+    sorted_path = tmp_path / "docs" / "sorted.json"
+    sorted_path.write_text(
+        json.dumps(
+            {
+                "a_pad": "P" * 8000,
+                "data": {"id": "BigDoc:sorted", "blob": "ok"},
+                "softschema": {
+                    "contract": "test.collection:BigDoc/v1",
+                    "envelope": "data",
+                    "schema": "../contracts/BigDoc.schema.json",
+                    "status": "enforced",
+                },
+            },
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    oversized_yaml = tmp_path / "docs" / "too_big.yaml"
+    oversized_yaml.write_text(
+        "softschema:\n  contract: test.collection:BigDoc/v1\nblob: |\n"
+        + ("  " + "Y" * 1022 + "\n") * 1040,
+        encoding="utf-8",
+    )
+    assert oversized_yaml.stat().st_size > routes._RECORD_READ_MAX_BYTES
 
     plugins = [p for p in server._LOADED_PLUGINS if p.name in ("table", "softschema")]
     with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
@@ -2513,3 +2543,142 @@ def test_bounded_json_grid_preview_escaped_markers_and_large_record_describe(
         assert body["scope"] == "record"
         assert body["contract"] == "test.collection:BigDoc/v1"
         assert body["state"] == "valid"
+
+        res_sorted = client.get(
+            "/api/plugin/softschema/describe",
+            params={"path": "docs/sorted.json"},
+        )
+        assert res_sorted.status_code == 200, res_sorted.text
+        assert res_sorted.json()["state"] == "valid"
+
+        res_too_big = client.get(
+            "/api/plugin/softschema/describe",
+            params={"path": "docs/too_big.yaml"},
+        )
+        assert res_too_big.status_code == 404
+        assert res_too_big.json()["code"] == "softschema_not_found"
+
+
+def test_offer_scanner_edge_cases_utf8_pointer_boundary_and_pinned_alignment(
+    tmp_path: Path,
+) -> None:
+    """A2, A9, A10: offer.py scanner fixes, exact UTF-8 boundary slicing, and pinned_index alignment."""
+    # A2: YAML/Markdown scanner edge cases in offer.py.
+    assert offer.has_schema_marker(".yaml", b"--- # generated\nsoftschema: ex:A/v1\n") is True
+    assert offer.has_schema_marker(".yaml", b"--- {softschema: ex:A/v1}\n") is True
+    assert offer.has_schema_marker(".yaml", b"note: |\n  ...\n  ---\nsoftschema: ex:A/v1\n") is True
+    assert (
+        offer.has_schema_marker(".yaml", b"{\n  # comment with }\n  softschema: ex:A/v1\n}\n")
+        is True
+    )
+    assert offer.has_schema_marker(".yaml", b"? softschema # note\n: ex:A/v1\n") is True
+    assert offer.has_schema_marker(".yaml", b"?\n  softschema\n: ex:A/v1\n") is True
+    assert offer.has_schema_marker(".md", b"---\n{softschema: ex:Doc/v1}\n---\nBody\n") is True
+    assert (
+        offer.has_schema_marker(
+            ".md", b"---\nnote: |\n  ---\n  ...\nsoftschema: ex:Doc/v1\n---\nBody\n"
+        )
+        is True
+    )
+    assert (
+        offer._extract_frontmatter_text(
+            "---\nnote: |\n  ---\n  ...\nsoftschema: ex:Doc/v1\n---\nBody\n"
+        )
+        == "note: |\n  ---\n  ...\nsoftschema: ex:Doc/v1\n"
+    )
+
+    # BOM-prefixed `.md` with >4093 B frontmatter works via `_read` / `_sniff` without off-by-3 bug.
+    bom_md_path = tmp_path / "bom_long.md"
+    bom_md_bytes = (
+        "\ufeff---\nsoftschema:\n  contract: ex:Doc/v1\n  schema: ../_schemas/Doc.schema.json\n"
+        + f"pad: {'X' * 4200}\n---\nBody\n"
+    ).encode("utf-8")
+    bom_md_path.write_bytes(bom_md_bytes)
+    assert offer._sniff(bom_md_path) is True
+
+    # A10: Exact UTF-8 boundary slicing at POINTER_BYTES (65,536) vs invalid UTF-8 earlier in prefix.
+    header_yaml = (
+        b"softschema:\n  contract: ex:Doc/v1\n  schema: ../_schemas/Doc.schema.json\ntext: "
+    )
+    # Place 3-byte UTF-8 em-dash (E2 80 94) straddling byte 65,536 (1 byte before, 2 bytes after).
+    pad_len = offer.POINTER_BYTES - len(header_yaml) - 1
+    split_yaml = header_yaml + (b"a" * pad_len) + "—".encode() + b"tail\n"
+    assert len(split_yaml) > offer.POINTER_BYTES
+    assert offer.relative_schema_pointer("big.yaml", split_yaml) == "../_schemas/Doc.schema.json"
+
+    header_md = (
+        b"---\nsoftschema:\n  contract: ex:Doc/v1\n  schema: ../_schemas/Doc.schema.json\n---\n"
+    )
+    pad_md = offer.POINTER_BYTES - len(header_md) - 1
+    split_md = header_md + (b"b" * pad_md) + "—".encode() + b"body\n"
+    assert offer.relative_schema_pointer("big.md", split_md) == "../_schemas/Doc.schema.json"
+
+    # Invalid UTF-8 byte earlier inside the 64 KiB prefix MUST return None (never silently ignored).
+    bad_yaml = header_yaml + b"\xff" + (b"a" * (offer.POINTER_BYTES + 16))
+    assert offer.relative_schema_pointer("bad.yaml", bad_yaml) is None
+    bad_md = header_md + b"\xff" + (b"b" * (offer.POINTER_BYTES + 16))
+    assert offer.relative_schema_pointer("bad.md", bad_md) is None
+
+    # A9: pinned_index handles BOM-prefixed >4093 B `.md` and >64 KiB JSON/YAML schema pointers.
+    from metabrowser.builtin_plugins.softschema import pinned_index
+    from metabrowser.directory_content import resolve_content_directory
+    from metabrowser.git.process import repository_store_target
+    from metabrowser.git.tree_source import GitPath, git_revision_subject
+    from metabrowser.source import SourceLease, SourceSession
+    from metabrowser.storage_lease import cache_use_scope
+    from tests.git_pin_harness import fast_import_store
+
+    schema_bytes = json.dumps(
+        {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {"id": {"type": "string"}, "pad": {"type": "string"}},
+            "required": ["id", "pad"],
+            "x-softschema": {"contract": "test.collection:Doc/v1"},
+        }
+    ).encode("utf-8")
+    big_json_bytes = json.dumps(
+        {
+            "softschema": {
+                "contract": "test.collection:Doc/v1",
+                "envelope": "data",
+                "schema": "../_schemas/Doc.schema.json",
+            },
+            "data": {"id": "Doc:big", "pad": "Z" * (offer.POINTER_BYTES + 1024)},
+        }
+    ).encode("utf-8")
+    big_yaml_bytes = (
+        "softschema:\n  contract: test.collection:Doc/v1\n  schema: ../_schemas/Doc.schema.json\n"
+        f"pad: {'Y' * (offer.POINTER_BYTES + 1024)}\n"
+    ).encode()
+    store, commit = fast_import_store(
+        tmp_path / "pinned-store",
+        {
+            b"_schemas/Doc.schema.json": schema_bytes,
+            b"sub_bom/bom_long.md": bom_md_bytes,
+            b"sub_big_json/big.json": big_json_bytes,
+            b"sub_big_yaml/big.yaml": big_yaml_bytes,
+        },
+    )
+
+    async def _check_pinned() -> None:
+        subject = await git_revision_subject(
+            target=repository_store_target(git_dir=store),
+            commit_oid=commit,
+            store_identity="fixture-a9",
+        )
+        session = SourceSession(subject, 1, SourceLease(1))
+        try:
+            for folder_name in (b"sub_bom", b"sub_big_json", b"sub_big_yaml"):
+                wire = GitPath.from_segments(folder_name).to_wire()
+                sub_dir = await resolve_content_directory(wire, session=session)
+                assert sub_dir is not None
+                scope = await pinned_index._scope(sub_dir)
+                assert scope is not None
+                # Every folder independently resolves `../_schemas/Doc.schema.json` to repo root!
+                assert scope.parts == ()
+        finally:
+            await subject.aclose()
+
+    with cache_use_scope():
+        asyncio.run(_check_pinned())

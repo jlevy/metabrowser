@@ -42,8 +42,8 @@ from metabrowser.source import get_source_session
 from .indexer import _stamp_text, peek_index
 from .offer import (
     collection_scope,
-    has_schema_marker,
     is_schema_filename,
+    may_be_record_bytes,
     offers_schema_file,
     pointer_enters_denied_dir,
     relative_schema_pointer,
@@ -56,13 +56,14 @@ if TYPE_CHECKING:
     from softschema.collection import CollectionFile, CollectionListing, CollectionRecord
 
 _SCHEMA_READ_MAX_BYTES: Final = 512 * 1024
-# Bounded single-record read cap for `/api/plugin/softschema/describe`.
-# Covers `indexer._DEFAULT_MAX_FILE_BYTES` (1 MiB) with 2x headroom for standalone records
-# and Markdown prose bodies while bounding cold pure-Python `ruamel.yaml` parses. Measured
-# 2027-01-02 on macOS (arm64, Python 3.14, softschema==0.11.0): 2 MiB prose YAML parsed in
-# 5.2 s, 2 MiB JSON in 382 ms, and 2 MiB Markdown in 21 ms (well inside the 30 s CLI
-# deadline; 8 MiB dense YAML would risk exceeding the deadline).
-_RECORD_READ_MAX_BYTES: Final = 2 * 1024 * 1024
+# Bounded single-record read cap for `/api/plugin/softschema/describe`, matching
+# `indexer._DEFAULT_MAX_FILE_BYTES` (1 MiB) and `source._EXTERNAL_BODY_READ_MAX_BYTES`.
+# Gives 2x headroom over 512 KiB while bounding pure-Python `ruamel.yaml` parses when
+# `ruamel.yaml.clib` is absent (measured 2027-01-02 on macOS arm64, Python 3.14,
+# softschema==0.11.0: 2 MiB dense flow-mapping YAML took 24.5–27.5 s unloaded, crowding
+# the 30 s CLI deadline, whereas 1 MiB halves the ceiling and keeps prose YAML ~2.6 s,
+# JSON <200 ms, and Markdown <15 ms).
+_RECORD_READ_MAX_BYTES: Final = 1024 * 1024
 _SCHEMA_JSON_MAX_NODES: Final = 65_536
 
 
@@ -566,7 +567,7 @@ async def describe_handler(request: Request) -> JSONResponse:
             if described is not None:
                 return JSONResponse(described)
 
-        if has_schema_marker(ext, window.data):
+        if may_be_record_bytes(ext, window.data):
             if fs_root is not None:
                 local_file = _resolve_under_root(path, fs_root)
                 described = await session.lease.read(

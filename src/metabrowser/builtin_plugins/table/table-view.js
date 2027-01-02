@@ -3004,7 +3004,7 @@ export function mountTable(container, ctx, host = {}) {
     } else {
       box.append(view.kind === "absent" ? "—" : view.text);
     }
-    if ((view.cut !== null || view.size !== null) && view.kind === "text") {
+    if ((view.cut !== null || view.size !== null || view.truncated) && view.kind === "text") {
       box.append(el("span", { class: "table-cut", "aria-hidden": "true" }, "…"));
     }
     if (view.missing) {
@@ -4775,6 +4775,15 @@ export function mountTable(container, ctx, host = {}) {
             "p",
             { class: "table-record-note" },
             `Showing the first ${formatCount(view.text.length)} characters of ${formatCount(view.size)} bytes.`,
+          ),
+        );
+      }
+      if (view.truncated && view.kind === "text") {
+        dd.append(
+          el(
+            "p",
+            { class: "table-record-note" },
+            `Showing the first ${formatCount(view.text.length)} characters of a truncated value.`,
           ),
         );
       }

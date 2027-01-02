@@ -93,6 +93,8 @@ DENIED_POINTER_DIRS: Final = IGNORED_DOT_DIRS | _SCOPED_NOISE_DIRS
 _YAML_LOADER: Any = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 _JSON_SPACE: Final = frozenset(b" \t\r\n")
 _KEY_ESCAPE_MARKERS: Final = (b"\\u", b"\\x", b"\\U")
+_YAML_KEY_ESCAPE_BYTES: Final = (b"\\u", b"\\x", b"\\U", b"\\\n", b"\\\r")
+_YAML_KEY_ESCAPE_STRS: Final = ("\\u", "\\x", "\\U", "\\\n", "\\\r")
 _HIDDEN_SEGMENT_RE: Final = re.compile(rb'(?:^|[/"\'\s])\.(?!\.)[^/\s"\']+')
 _SCHEMA_KEYS: Final = frozenset({b"$schema", b"x-softschema", b"properties", b"$defs"})
 _SCHEMA_AND_RECORD_KEYS: Final = _SCHEMA_KEYS | frozenset({b"softschema"})
@@ -148,7 +150,7 @@ def _read(path: Path, limit: int) -> bytes:
     flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags)
     with os.fdopen(fd, "rb") as stream:
-        return stream.read(limit).removeprefix(b"\xef\xbb\xbf")
+        return stream.read(limit)
 
 
 def _sniff(path: Path) -> bool:
@@ -227,6 +229,41 @@ def _has_key_escape(raw: bytes) -> bool:
     return any(marker in raw for marker in _KEY_ESCAPE_MARKERS)
 
 
+def _match_explicit_yaml_key_candidate(
+    candidate: bytes, key: bytes, *, conservative_escaped: bool = False
+) -> bool:
+    """True when *candidate* (after ``?`` or on the next indented line) names *key*."""
+    trimmed = candidate.lstrip(b" \t")
+    if not trimmed:
+        return False
+    if trimmed.startswith(b'"'):
+        end = _skip_json_string(trimmed, 1)
+        if end < len(trimmed):
+            trailing = trimmed[end + 1 :].lstrip(b" \t")
+            if trailing and not trailing.startswith(b"#"):
+                return False
+            raw_key = trimmed[1:end]
+            decoded = _decode_double_quoted_key(raw_key) if b"\\" in raw_key else raw_key
+            if decoded is not None:
+                return decoded == key
+            return conservative_escaped and _has_key_escape(raw_key)
+        return conservative_escaped and _has_key_escape(trimmed[1:])
+    if trimmed.startswith(b"'"):
+        end = _skip_single_quoted_yaml(trimmed, 1)
+        if end < len(trimmed):
+            trailing = trimmed[end + 1 :].lstrip(b" \t")
+            if trailing and not trailing.startswith(b"#"):
+                return False
+            return trimmed[1:end].replace(b"''", b"'") == key
+        return False
+    comment_at = len(trimmed)
+    for sep in (b" #", b"\t#"):
+        idx = trimmed.find(sep)
+        if idx != -1 and idx < comment_at:
+            comment_at = idx
+    return trimmed[:comment_at].rstrip(b" \t") == key
+
+
 def _is_top_level_yaml_key(line: bytes, key: bytes, *, conservative_escaped: bool = False) -> bool:
     """True when *line* defines a zero-indent YAML mapping key equal to *key*."""
     if not line or line[0] in (0x20, 0x09):
@@ -256,16 +293,9 @@ def _is_top_level_yaml_key(line: bytes, key: bytes, *, conservative_escaped: boo
         elif conservative_escaped and _has_key_escape(line[1:]):
             return True
     if line.startswith((b"? ", b"?\t")):
-        candidate = line[1:].strip()
-        if candidate == key or candidate == b'"' + key + b'"' or candidate == b"'" + key + b"'":
-            return True
-        if candidate.startswith(b'"') and candidate.endswith(b'"') and b"\\" in candidate:
-            raw_key = candidate[1:-1]
-            decoded = _decode_double_quoted_key(raw_key)
-            if decoded is not None:
-                return decoded == key
-            if conservative_escaped and _has_key_escape(raw_key):
-                return True
+        return _match_explicit_yaml_key_candidate(
+            line[1:], key, conservative_escaped=conservative_escaped
+        )
     return False
 
 
@@ -392,6 +422,22 @@ def _json_top_level_keys(
     return found
 
 
+def _skip_yaml_flow_ws_and_comments(data: bytes, i: int) -> int:
+    """Advance *i* past YAML flow whitespace and ``#...`` line comments."""
+    n = len(data)
+    while i < n:
+        if data[i] in _JSON_SPACE:
+            i += 1
+        elif data[i] == 0x23:  # '#' comment to end of line
+            nl = data.find(b"\n", i)
+            if nl < 0:
+                return n
+            i = nl + 1
+        else:
+            break
+    return i
+
+
 def _yaml_flow_top_level_keys(
     data: bytes,
     targets: frozenset[bytes],
@@ -401,9 +447,7 @@ def _yaml_flow_top_level_keys(
 ) -> set[bytes]:
     """Scan a root YAML flow mapping ``{...}`` for depth-1 keys in *targets*."""
     n = len(data)
-    i = 0
-    while i < n and data[i] in _JSON_SPACE:
-        i += 1
+    i = _skip_yaml_flow_ws_and_comments(data, 0)
     if i >= n or data[i] != 0x7B:  # '{'
         return set()
     i += 1
@@ -412,8 +456,7 @@ def _yaml_flow_top_level_keys(
     found: set[bytes] = set()
     while i < n:
         if depth == 1:
-            while i < n and data[i] in _JSON_SPACE:
-                i += 1
+            i = _skip_yaml_flow_ws_and_comments(data, i)
             if i >= n:
                 break
             byte = data[i]
@@ -452,10 +495,11 @@ def _yaml_flow_top_level_keys(
                 else:
                     start = i
                     while i < n and data[i] not in (0x3A, 0x2C, 0x7D, 0x7B, 0x5B, 0x5D, 0x0A, 0x0D):
+                        if data[i] == 0x23 and i > start and data[i - 1] in (0x20, 0x09):
+                            break
                         i += 1
                     key_bytes = data[start:i].strip()
-                while i < n and data[i] in _JSON_SPACE:
-                    i += 1
+                i = _skip_yaml_flow_ws_and_comments(data, i)
                 if i >= n or data[i] != 0x3A:  # ':'
                     break
                 i += 1
@@ -475,6 +519,11 @@ def _yaml_flow_top_level_keys(
                 if end >= n:
                     break
                 i = end + 1
+            elif byte == 0x23 and (i == 0 or data[i - 1] in _JSON_SPACE):
+                nl = data.find(b"\n", i)
+                if nl < 0:
+                    break
+                i = nl + 1
             elif byte in (0x7B, 0x5B):
                 depth += 1
                 i += 1
@@ -495,6 +544,11 @@ def _yaml_flow_top_level_keys(
                 if end >= n:
                     break
                 i = end + 1
+            elif byte == 0x23 and (i == 0 or data[i - 1] in _JSON_SPACE):
+                nl = data.find(b"\n", i)
+                if nl < 0:
+                    break
+                i = nl + 1
             elif byte in (0x7B, 0x5B):
                 depth += 1
                 i += 1
@@ -516,20 +570,51 @@ def _yaml_top_level_keys(
     data = prefix.removeprefix(b"\xef\xbb\xbf")
     found: set[bytes] = set()
     first_content = True
+    expect_explicit_key = False
     offset = 0
     for raw_line in data.splitlines(keepends=True):
         line = raw_line.rstrip(b"\r\n")
         stripped = line.strip()
-        if (
-            not stripped
-            or stripped.startswith(b"#")
-            or stripped == b"---"
-            or stripped.startswith(b"%")
-        ):
+        if not stripped or stripped.startswith(b"#") or stripped.startswith(b"%"):
             offset += len(raw_line)
             continue
-        if stripped == b"...":
+        if line.startswith(b"---") and (len(line) == 3 or line[3] in (0x20, 0x09)):
+            rest = line[3:].lstrip(b" \t")
+            if not rest or rest.startswith(b"#"):
+                offset += len(raw_line)
+                continue
+            if rest.startswith(b"{"):
+                flow_start = offset + len(line) - len(rest)
+                return _yaml_flow_top_level_keys(
+                    data[flow_start:],
+                    targets,
+                    conservative_escaped_softschema=conservative_escaped_softschema,
+                )
+        if line.rstrip(b" \t") == b"...":
             break
+        if expect_explicit_key:
+            expect_explicit_key = False
+            if line and line[0] in (0x20, 0x09):
+                for target in targets:
+                    if _match_explicit_yaml_key_candidate(
+                        line,
+                        target,
+                        conservative_escaped=(
+                            conservative_escaped_softschema and target == b"softschema"
+                        ),
+                    ):
+                        found.add(target)
+                        if len(found) == len(targets):
+                            return found
+                offset += len(raw_line)
+                continue
+        if line.startswith(b"?") and (len(line) == 1 or line[1] in (0x20, 0x09)):
+            after_q = line[1:].lstrip(b" \t")
+            if not after_q or after_q.startswith(b"#"):
+                first_content = False
+                expect_explicit_key = True
+                offset += len(raw_line)
+                continue
         if first_content:
             first_content = False
             if line[0] in (0x2D, 0x5B):  # '-' or '[': top-level sequence, not a mapping
@@ -562,18 +647,25 @@ def has_schema_marker(suffix: str, prefix: bytes) -> bool:
         return False
     if ext == ".md":
         nl = data.find(b"\n")
-        if nl < 0 or data[:nl].strip() != b"---":
+        if nl < 0 or data[:nl].rstrip(b"\r").rstrip(b" \t") != b"---":
             return False
-        found_key = False
+        fm_lines: list[bytes] = []
         closed = False
-        for line in data[nl + 1 :].splitlines():
-            if line.strip() in (b"---", b"..."):
+        for raw_line in data[nl + 1 :].splitlines(keepends=True):
+            if raw_line.rstrip(b"\r\n").rstrip(b" \t") in (b"---", b"..."):
                 closed = True
                 break
-            if _is_top_level_yaml_key(line, b"softschema", conservative_escaped=True):
-                found_key = True
+            fm_lines.append(raw_line)
         # Require a closing fence unless the snippet filled SNIFF_BYTES (long frontmatter).
-        return found_key and (closed or len(prefix) >= SNIFF_BYTES)
+        if not closed and len(prefix) < SNIFF_BYTES:
+            return False
+        return bool(
+            _yaml_top_level_keys(
+                b"".join(fm_lines),
+                frozenset({b"softschema"}),
+                conservative_escaped_softschema=True,
+            )
+        )
     if ext in (".yaml", ".yml"):
         return bool(
             _yaml_top_level_keys(
@@ -592,6 +684,100 @@ def has_schema_marker(suffix: str, prefix: bytes) -> bool:
             )
         )
     return False
+
+
+def _reject_json_constant(_value: str) -> Any:
+    raise ValueError("non-JSON constant")
+
+
+def _zero_int(_value: str) -> int:
+    return 0
+
+
+def _zero_float(_value: str) -> float:
+    return 0.0
+
+
+def _is_softschema_fence_line(line: str) -> bool:
+    """Exact match for ``softschema._portable.is_fence_line`` (column-0 ``---`` + ASCII blanks)."""
+    if line.endswith("\r"):
+        line = line[:-1]
+    return line.rstrip(" \t") == "---"
+
+
+def _split_softschema_frontmatter(text: str) -> tuple[bool, str | None]:
+    """Exact match for ``softschema._portable.opens_frontmatter_fence`` + ``split_frontmatter``."""
+    if not text:
+        return False, None
+    first_nl = text.find("\n")
+    first_end = len(text) if first_nl == -1 else first_nl
+    if not _is_softschema_fence_line(text[:first_end]):
+        return False, None
+    if first_nl == -1:
+        return True, None
+    meta_start = first_nl + 1
+    cursor = meta_start
+    while cursor < len(text):
+        nl = text.find("\n", cursor)
+        line_end = len(text) if nl == -1 else nl
+        next_pos = len(text) if nl == -1 else nl + 1
+        if _is_softschema_fence_line(text[cursor:line_end]):
+            meta = text[meta_start:cursor]
+            if not meta.strip(" \t\r\n"):
+                return True, None
+            return True, meta
+        cursor = next_pos
+    return True, None
+
+
+def _has_yaml_key_escape_bytes(raw: bytes) -> bool:
+    return any(marker in raw for marker in _YAML_KEY_ESCAPE_BYTES)
+
+
+def _has_yaml_key_escape_str(text: str) -> bool:
+    return any(marker in text for marker in _YAML_KEY_ESCAPE_STRS)
+
+
+def may_be_record_bytes(suffix: str, raw: bytes) -> bool:
+    """Sound full-file pre-filter against ``softschema._read_record`` (zero ``softschema`` import).
+
+    Returns ``False`` only when *raw* is provably not a SoftSchema record so callers can
+    safely persist it as ``files.kind = 'other'`` and exclude it from ``scan_collection_reader``.
+    Invalid UTF-8 always returns ``True`` so ``file_unreadable`` is never suppressed.
+    """
+    ext = suffix.lower()
+    if ext not in _DATA_SUFFIXES:
+        return False
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return True
+
+    if ext == ".json":
+        if b"softschema" not in raw and not _has_yaml_key_escape_bytes(raw):
+            return False
+        stripped = text.lstrip(" \t\r\n")
+        if stripped.startswith(("{", "[")):
+            try:
+                doc = json.loads(
+                    text,
+                    parse_int=_zero_int,
+                    parse_float=_zero_float,
+                    parse_constant=_reject_json_constant,
+                )
+            except (ValueError, RecursionError):
+                return True
+            return isinstance(doc, dict) and "softschema" in doc
+        return True
+
+    if ext in (".yaml", ".yml"):
+        return b"softschema" in raw or _has_yaml_key_escape_bytes(raw)
+
+    # ext == ".md": inspect frontmatter only when a complete non-empty `---` block exists,
+    # and fall back to full text for unterminated fences or pure-YAML `.md` records.
+    fenced, fm = _split_softschema_frontmatter(text)
+    region = fm if (fenced and fm is not None) else text
+    return "softschema" in region or _has_yaml_key_escape_str(region)
 
 
 def offers_record_file(prefix: bytes, ext: str) -> bool:
@@ -814,11 +1000,11 @@ def offers_collection(folder: Path, served_root: Path | None = None) -> bool:
 
 def _extract_frontmatter_text(text: str) -> str | None:
     lines = text.splitlines(keepends=True)
-    if not lines or lines[0].strip() != "---":
+    if not lines or lines[0].rstrip("\r\n").rstrip(" \t") != "---":
         return None
     body: list[str] = []
     for line in lines[1:]:
-        if line.strip() in ("---", "..."):
+        if line.rstrip("\r\n").rstrip(" \t") in ("---", "..."):
             return "".join(body)
         body.append(line)
     return None
@@ -1079,20 +1265,33 @@ def _json_schema_pointer(prefix: bytes) -> str | None:
     return None
 
 
+def _decode_utf8_prefix(content: bytes, limit: int) -> str | None:
+    """Decode *content* strictly as UTF-8, trimming only a UTF-8 sequence split at *limit*."""
+    if len(content) <= limit:
+        try:
+            return content.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return None
+    window = content[:limit]
+    try:
+        return window.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        if exc.reason == "unexpected end of data" and exc.end == len(window):
+            try:
+                return window[: exc.start].decode("utf-8-sig")
+            except UnicodeDecodeError:
+                return None
+        return None
+
+
 def relative_schema_pointer(name: str, content: bytes) -> str | None:
     """Extract a safe relative ``softschema.schema`` pointer without importing ``softschema``."""
     lower = name.lower()
     if lower.endswith(".md"):
         # Allow `.md` records > 64 KiB: frontmatter sits at the top of the file within
         # `POINTER_BYTES` and must have a complete closing `---`/`...` fence.
-        window = content[:POINTER_BYTES]
-        try:
-            text = (
-                window.decode("utf-8-sig", errors="ignore")
-                if len(content) > POINTER_BYTES
-                else window.decode("utf-8-sig")
-            )
-        except UnicodeDecodeError:
+        text = _decode_utf8_prefix(content, POINTER_BYTES)
+        if text is None:
             return None
         fm = _extract_frontmatter_text(text)
         if fm is None:
@@ -1117,14 +1316,8 @@ def relative_schema_pointer(name: str, content: bytes) -> str | None:
     if lower.endswith((".yaml", ".yml")):
         # Allow `.yaml`/`.yml` records > 64 KiB: `_yaml_schema_pointer` streams events and
         # returns immediately once the leading `softschema.schema` scalar is parsed.
-        window = content[:POINTER_BYTES]
-        try:
-            text = (
-                window.decode("utf-8-sig", errors="ignore")
-                if len(content) > POINTER_BYTES
-                else window.decode("utf-8-sig")
-            )
-        except UnicodeDecodeError:
+        text = _decode_utf8_prefix(content, POINTER_BYTES)
+        if text is None:
             return None
         return _valid_relative_pointer(_yaml_schema_pointer(text))
 
