@@ -830,7 +830,10 @@ def test_envelope_wrapped_json_and_yaml_record_tables_end_to_end(
                 {"company": "Acme", "seats": 10},
                 {"company": "Beta", "seats": 25},
             ],
-            "deep": {"level3": [{"ignored": True}]},
+            "deep": {
+                "level3": [{"found": True, "score": 9}],
+                "deeper": {"level4": [{"ignored": True}]},
+            },
         },
         "a/b": {
             "c~d": [{"tag": "escaped", "n": 7}],
@@ -848,6 +851,13 @@ def test_envelope_wrapped_json_and_yaml_record_tables_end_to_end(
         "roster:\n  companies:\n"
         "    - company: Acme\n      seats: 10\n"
         "    - company: Beta\n      seats: 25\n"
+        "  deep:\n"
+        "    level3:\n"
+        "      - found: true\n"
+        "        score: 9\n"
+        "    deeper:\n"
+        "      level4:\n"
+        "        - ignored: true\n"
         '"a/b":\n  "c~d":\n    - tag: escaped\n      n: 7\n',
         encoding="utf-8",
     )
@@ -869,6 +879,14 @@ def test_envelope_wrapped_json_and_yaml_record_tables_end_to_end(
                 "group": "tables",
                 "keyed": False,
                 "estimate": 2,
+                "path": path,
+            },
+            {
+                "id": "/roster/deep/level3",
+                "label": "roster / deep / level3",
+                "group": "tables",
+                "keyed": False,
+                "estimate": 1,
                 "path": path,
             },
             {
@@ -910,6 +928,10 @@ def test_envelope_wrapped_json_and_yaml_record_tables_end_to_end(
         assert nested["table"] == "/roster/companies"
         assert _cells(nested) == [{"company": "Beta", "seats": 25}]
 
+        depth3 = _ok(client, "rows", path, table="/roster/deep/level3")
+        assert depth3["table"] == "/roster/deep/level3"
+        assert _cells(depth3) == [{"found": True, "score": 9}]
+
         escaped = _ok(client, "rows", path, table="/a~1b/c~0d")
         assert _cells(escaped) == [{"tag": "escaped", "n": 7}]
 
@@ -921,7 +943,7 @@ def test_envelope_wrapped_json_and_yaml_record_tables_end_to_end(
         assert card["table"] == "/items"
         assert card["label"] == "Bob"
 
-    # Unknown, non-qualifying, deeper, or malformed pointers return 404 table_not_found
+    # Unknown, non-qualifying, deeper (depth 4), or malformed pointers return 404 table_not_found
     # and do not pollute RECORDS_CACHE.
     cached_before = set(records.RECORDS_CACHE.keys())
     for bad_table in (
@@ -930,7 +952,7 @@ def test_envelope_wrapped_json_and_yaml_record_tables_end_to_end(
         "/empty",
         "/blanks",
         "/mixed",
-        "/roster/deep/level3",
+        "/roster/deep/deeper/level4",
         "items",
         "/bad~2",
     ):

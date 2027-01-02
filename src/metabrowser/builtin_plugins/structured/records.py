@@ -94,6 +94,12 @@ from metabrowser.plugin_api import (
     stored_cell,
     text_cell,
 )
+from metabrowser.structured_nodes import (
+    WRAPPED_TABLE_MAX_DEPTH,
+    WRAPPED_TABLE_MAX_SCAN_KEYS,
+    WRAPPED_TABLE_MAX_TABLES,
+    encode_json_pointer,
+)
 
 # ── Bounds ─────────────────────────────────────────────────────
 #
@@ -161,11 +167,6 @@ RECORDS_TYPE_SAMPLE_ROWS = 1000
 # it holds are estimated to hold with their sort indexes (`_Records.held_bytes`).
 RECORDS_CACHE_MAX_ENTRIES = 8
 RECORDS_CACHE_MAX_BYTES = 256 * 1024 * 1024
-
-# Bounds on discovering envelope-wrapped record lists under a top-level mapping.
-WRAPPED_TABLE_MAX_DEPTH = 2
-WRAPPED_TABLE_MAX_TABLES = 64
-WRAPPED_TABLE_MAX_SCAN_KEYS = 1024
 
 # What a parse holds, as an upper fit over the bench's shapes: `tracemalloc` measured
 # from 3.0 to 19.3 bytes a byte of JSON and 40 to 110 bytes a node (a mapping, a list,
@@ -940,11 +941,6 @@ def _describe(value: Any) -> str:
     return _TOP_LEVEL.get(_value_type(value) or "", "a value")
 
 
-def encode_json_pointer(segments: Sequence[str]) -> str:
-    """Encode *segments* as an RFC 6901 JSON Pointer (``~`` -> ``~0``, ``/`` -> ``~1``)."""
-    return "".join("/" + segment.replace("~", "~0").replace("/", "~1") for segment in segments)
-
-
 def decode_json_pointer(pointer: str) -> tuple[str, ...] | None:
     """Decode a non-empty RFC 6901 JSON Pointer into path segments, or None if invalid."""
     if not pointer or not pointer.startswith("/"):
@@ -999,40 +995,34 @@ def _is_valid_utf8_key(key: Any) -> bool:
 
 
 def discover_wrapped_tables(root: Mapping[Any, Any]) -> tuple[_WrappedTable, ...]:
-    """Discover homogeneous non-empty arrays of mappings nested 1-2 levels under *root*."""
+    """Discover homogeneous non-empty arrays of mappings nested up to WRAPPED_TABLE_MAX_DEPTH."""
     found: list[_WrappedTable] = []
     scanned = 0
-    for key1, child1 in root.items():
-        if scanned >= WRAPPED_TABLE_MAX_SCAN_KEYS or len(found) >= WRAPPED_TABLE_MAX_TABLES:
-            break
-        scanned += 1
-        if not _is_valid_utf8_key(key1):
-            continue
-        if _is_wrapped_list(child1):
-            found.append(
-                _WrappedTable(
-                    pointer=encode_json_pointer((key1,)),
-                    label=_wrapped_label((key1,)),
-                    rows=child1,
-                )
-            )
-            continue
-        if isinstance(child1, Mapping):
-            nested: Mapping[Any, Any] = child1  # pyright: ignore[reportUnknownVariableType]
-            for key2, child2 in nested.items():
-                if scanned >= WRAPPED_TABLE_MAX_SCAN_KEYS or len(found) >= WRAPPED_TABLE_MAX_TABLES:
-                    break
-                scanned += 1
-                if not _is_valid_utf8_key(key2):
-                    continue
-                if _is_wrapped_list(child2):
-                    found.append(
-                        _WrappedTable(
-                            pointer=encode_json_pointer((key1, key2)),
-                            label=_wrapped_label((key1, key2)),
-                            rows=child2,
-                        )
+
+    def walk(current: Mapping[Any, Any], prefix: tuple[str, ...]) -> None:
+        nonlocal scanned
+        depth = len(prefix) + 1
+        for key, child in current.items():
+            if scanned >= WRAPPED_TABLE_MAX_SCAN_KEYS or len(found) >= WRAPPED_TABLE_MAX_TABLES:
+                return
+            scanned += 1
+            if not _is_valid_utf8_key(key):
+                continue
+            segments = (*prefix, key)
+            if _is_wrapped_list(child):
+                found.append(
+                    _WrappedTable(
+                        pointer=encode_json_pointer(segments),
+                        label=_wrapped_label(segments),
+                        rows=child,
                     )
+                )
+                continue
+            if depth < WRAPPED_TABLE_MAX_DEPTH and isinstance(child, Mapping):
+                nested: Mapping[Any, Any] = child  # pyright: ignore[reportUnknownVariableType]
+                walk(nested, segments)
+
+    walk(root, ())
     return tuple(found)
 
 

@@ -19,9 +19,13 @@ export function structuredFailure(reason, view) {
     return "The selected value is unavailable.";
   }
   if (status === "too_large" || status === 413) {
-    return detail === "Projection exceeds its node or depth budget"
-      ? `This value exceeds the ${view} view’s size or nesting limit.`
-      : `This file exceeds the ${view} view’s parsing limit.`;
+    if (detail === "Projection exceeds its node or depth budget") {
+      return `This value exceeds the ${view} view’s size or nesting limit.`;
+    }
+    if (typeof detail === "string" && detail && detail !== "Projection input exceeds its budget") {
+      return detail;
+    }
+    return `This file exceeds the ${view} view’s parsing limit.`;
   }
   if (status === "invalid") {
     return typeof detail === "string" && detail

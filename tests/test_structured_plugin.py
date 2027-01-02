@@ -1190,3 +1190,90 @@ def test_structured_tree_copy_yaml_session() -> None:
     assert summary["abortedOnDispose"] is True
     assert summary["retainedPaneIsolated"] is True
     assert summary["concurrentMountPreservedNewest"] is True
+
+
+def test_c_first_lifts_yaml_1mib_and_65k_node_ceiling_while_pure_and_fallback_keep_bounds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under C-first, >1 MiB / >65,536-node YAML parses cleanly; forced pure and pure fallback
+    still enforce FRONTMATTER_MAX_EXPANDED_SIZE (1 MiB) and STRUCTURED_NATIVE_YAML_PURE_MAX_NODES."""
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import paths_safe
+    from metabrowser.frontmatter_yaml import (
+        FRONTMATTER_MAX_EXPANDED_SIZE,
+        PURE_YAML_ENV,
+        yaml_parser_mode,
+    )
+    from metabrowser.plugin_loader.discovery import _try_load_plugin
+    from metabrowser.plugin_loader.static_assets import build_plugin_routes
+
+    # 10,000 rows * 9 keys+values => >1.1 MiB text and ~90k composed nodes (>65,536 and >1 MiB).
+    rows_yaml = "items:\n" + "".join(
+        f"  - id: {i}\n"
+        f"    name: record_{i:05d}\n"
+        f"    val: {i * 1.5}\n"
+        f"    note: payload text for row {i:05d} exceeding one mebibyte\n"
+        for i in range(10_000)
+    )
+    raw = rows_yaml.encode("utf-8")
+    assert len(raw) > FRONTMATTER_MAX_EXPANDED_SIZE
+
+    monkeypatch.delenv(PURE_YAML_ENV, raising=False)
+    assert yaml_parser_mode() == "c-first"
+    c_payload = parse_structured_bytes(raw, ".yaml", serialize=False)
+    assert c_payload.parse_error is None
+    assert c_payload.truncated is False
+    assert c_payload.over_budget is False
+    assert c_payload.yaml_mode == "c-first"
+    assert isinstance(c_payload.parsed, dict)
+    assert len(c_payload.parsed["items"]) == 10_000
+
+    # Pure fallback triggered by a tab in a comment must STILL enforce pure bounds even in c-first.
+    fallback_raw = b"#\tforce pure fallback\n" + raw
+    fb_payload = parse_structured_bytes(fallback_raw, ".yaml", serialize=False)
+    assert fb_payload.parsed is None
+    assert fb_payload.over_budget is True
+    assert fb_payload.parse_error is not None
+    assert (
+        f"{parser_mod.STRUCTURED_NATIVE_YAML_PURE_MAX_NODES:,}" in fb_payload.parse_error
+        or f"{FRONTMATTER_MAX_EXPANDED_SIZE:,}" in fb_payload.parse_error
+    )
+
+    # Under forced METABROWSER_PURE_YAML=1, the same file hits the pure-mode ceiling and
+    # invalidates both _PAYLOAD_CACHE and the HTTP ETag.
+    structured_dir = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "metabrowser"
+        / "builtin_plugins"
+        / "structured"
+    )
+    paths_safe._set_root_dir(tmp_path)
+    parser_mod._PAYLOAD_CACHE.clear()
+    (tmp_path / "big.yaml").write_bytes(raw)
+    plugin = _try_load_plugin(structured_dir, source="builtin:test")
+    assert plugin is not None and not isinstance(plugin, str), plugin
+    with TestClient(Starlette(routes=build_plugin_routes([plugin]))) as client:
+        ok_resp = client.get("/api/plugin/structured/parsed", params={"path": "big.yaml"})
+        assert ok_resp.status_code == 200
+        assert ok_resp.json()["parse_error"] is None
+        c_etag = ok_resp.headers["etag"]
+
+        monkeypatch.setenv(PURE_YAML_ENV, "1")
+        assert yaml_parser_mode() == "pure"
+        pure_resp = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "big.yaml"},
+            headers={"if-none-match": c_etag},
+        )
+        assert pure_resp.status_code == 200
+        assert pure_resp.headers["etag"] != c_etag
+        pure_body = pure_resp.json()
+        assert pure_body["parsed"] is None
+        assert pure_body["parse_error"] is not None
+        assert (
+            f"{parser_mod.STRUCTURED_NATIVE_YAML_PURE_MAX_NODES:,}" in pure_body["parse_error"]
+            or f"{FRONTMATTER_MAX_EXPANDED_SIZE:,}" in pure_body["parse_error"]
+        )

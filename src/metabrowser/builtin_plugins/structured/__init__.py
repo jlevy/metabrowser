@@ -57,7 +57,7 @@ from metabrowser.builtin_plugins.structured.parser import (
     truncated_payload,
 )
 from metabrowser.content_errors import SourceChangedError, content_error_wire
-from metabrowser.frontmatter_yaml import json_safe_scalar
+from metabrowser.frontmatter_yaml import json_safe_scalar, yaml_parser_mode
 from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
 from metabrowser.plugin_api import (
     ArtifactCompressionError,
@@ -197,6 +197,7 @@ async def parsed_handler(request: Request) -> Response:
                 status_code=400,
             )
         parse_limit = _parse_max_bytes()
+        yaml_mode = yaml_parser_mode() if ext in (".yaml", ".yml") else ""
         if projection == "yaml":
             expected_revision = request.query_params.get("mtime_hash")
             if expected_revision is not None and expected_revision != ref.fingerprint:
@@ -213,7 +214,7 @@ async def parsed_handler(request: Request) -> Response:
                 )
             yaml_etag = build_scoped_etag(
                 f"structured-yaml\0{structured_ref_scope(ref)}\0{ref.identity}\0{ext}\0"
-                f"{ref.fingerprint}\0{parse_limit}\0"
+                f"{ref.fingerprint}\0{parse_limit}\0{yaml_mode}\0"
                 f"{_parser.STRUCTURED_PRETTY_YAML_MAX_NODES}"
             )
             yaml_headers = etag_headers(yaml_etag)
@@ -247,7 +248,7 @@ async def parsed_handler(request: Request) -> Response:
             )
         etag = build_scoped_etag(
             f"structured-parsed\0{structured_ref_scope(ref)}\0{ref.identity}\0{ext}\0"
-            f"{ref.fingerprint}\0{parse_limit}\0"
+            f"{ref.fingerprint}\0{parse_limit}\0{yaml_mode}\0"
             f"{_parser.STRUCTURED_PRETTY_YAML_MAX_NODES}"
         )
         headers = etag_headers(etag)
@@ -289,14 +290,17 @@ async def parsed_handler(request: Request) -> Response:
         )
 
 
-async def load_structured_payload(ref: ContentRef, *, serialize: bool = False) -> StructuredPayload:
+async def load_structured_payload(
+    ref: ContentRef, *, serialize: bool = False, parse_limit: int | None = None
+) -> StructuredPayload:
     """The parse of *ref*'s content, from the cache when its fingerprint has not changed.
 
-    The Tree view's route, the record-list table source (records.py), and on-demand
-    Copy-as-YAML (``?projection=yaml``) all read a file through this, so whichever view
-    opens a file first, the others reuse its parse. Default loads ask with
-    ``serialize=False`` because pure-Python YAML emission dominates mid-sized JSON load
-    CPU; ``?projection=yaml`` asks with ``serialize=True`` to materialize canonical YAML
+    The Tree view's route, the Values Tier B projection (nodes_route.py), the
+    record-list table source (records.py), and on-demand Copy-as-YAML
+    (``?projection=yaml``) all read a file through this, so whichever view opens a
+    file first, the others reuse its parse. Default loads ask with ``serialize=False``
+    because pure-Python YAML emission dominates mid-sized JSON load CPU;
+    ``?projection=yaml`` asks with ``serialize=True`` to materialize canonical YAML
     from the cached parse without re-reading or re-parsing disk.
     """
 
@@ -304,16 +308,26 @@ async def load_structured_payload(ref: ContentRef, *, serialize: bool = False) -
         ref.lease.require_held()
     ext = ref.logical_ext
     scope = structured_ref_scope(ref)
-    parse_limit = _parse_max_bytes()
+    effective_limit = _parse_max_bytes() if parse_limit is None else parse_limit
+    active_yaml_mode = yaml_parser_mode() if ext in (".yaml", ".yml") else None
     payload = lookup_structured_payload(ref.identity, ext, ref.fingerprint, scope=scope)
     if payload is not None and (
-        parse_limit < 0
-        or (payload.truncated and payload.parse_limit != parse_limit)
-        or (not payload.truncated and payload.source_bytes > parse_limit)
+        effective_limit < 0
+        or (payload.truncated and payload.parse_limit != effective_limit)
+        or (not payload.truncated and payload.source_bytes > effective_limit)
+        or (
+            active_yaml_mode is not None
+            and payload.yaml_mode is not None
+            and payload.yaml_mode != active_yaml_mode
+        )
     ):
         payload = None
     if payload is None:
-        payload = await _parse(ref, ext, serialize=serialize)
+        payload = (
+            await _parse(ref, ext, serialize=serialize)
+            if parse_limit is None
+            else await _parse(ref, ext, serialize=serialize, parse_limit=effective_limit)
+        )
     elif serialize and not payload.serialized and _parser.yaml_copy_available(payload):
         payload = await asyncio.to_thread(serialize_structured_payload, payload)
     else:
@@ -325,7 +339,9 @@ async def load_structured_payload(ref: ContentRef, *, serialize: bool = False) -
     return payload
 
 
-async def _parse(ref: ContentRef, ext: str, *, serialize: bool = False) -> StructuredPayload:
+async def _parse(
+    ref: ContentRef, ext: str, *, serialize: bool = False, parse_limit: int | None = None
+) -> StructuredPayload:
     """Bounded read plus parse.
 
     Content past the cap is ``truncated``, not an error: the Tree view falls
@@ -346,18 +362,18 @@ async def _parse(ref: ContentRef, ext: str, *, serialize: bool = False) -> Struc
     bound, so the setting is settled here and never reaches it.
     """
 
-    parse_limit = _parse_max_bytes()
-    if parse_limit < 0:
+    effective_limit = _parse_max_bytes() if parse_limit is None else parse_limit
+    if effective_limit < 0:
         if ref.lease is not None:
             ref.lease.require_held()
-        return truncated_payload(parse_limit=parse_limit)
+        return truncated_payload(parse_limit=effective_limit)
     try:
-        window = await read_content_window(ref, max_bytes=parse_limit)
+        window = await read_content_window(ref, max_bytes=effective_limit)
     except ContentReadError as exc:
         # A compressed artifact past a resource bound, its time budget included, and a
         # blob a pin will not read for its size.
         if isinstance(exc, ArtifactDecompressionLimitError) or exc.http_status == 413:
-            return truncated_payload(parse_limit=parse_limit)
+            return truncated_payload(parse_limit=effective_limit)
         if isinstance(exc, ArtifactCompressionError):
             return error_payload(exc)
         raise
@@ -375,7 +391,7 @@ async def _parse(ref: ContentRef, ext: str, *, serialize: bool = False) -> Struc
         ):
             raise _ContentChangedError(after)
     if window.has_more:
-        return truncated_payload(parse_limit=parse_limit)
+        return truncated_payload(parse_limit=effective_limit)
     return await asyncio.to_thread(
         functools.partial(parse_structured_bytes, window.data, ext, serialize=serialize)
     )

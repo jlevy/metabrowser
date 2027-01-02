@@ -18,7 +18,12 @@ from starlette.responses import JSONResponse, Response
 from metabrowser.builtin_plugins.structured import parser as _structured_parser
 from metabrowser.builtin_plugins.structured.offer import offers_table
 from metabrowser.builtin_plugins.structured.parser import STRUCTURED_PARSE_MAX_BYTES
-from metabrowser.frontmatter_yaml import FRONTMATTER_MAX_BYTES, YAML_MAX_DEPTH
+from metabrowser.frontmatter_yaml import (
+    FRONTMATTER_MAX_BYTES,
+    YAML_MAX_DEPTH,
+    json_safe_scalar,
+    yaml_parser_mode,
+)
 from metabrowser.gz_io import COMPRESSED_SUFFIXES
 from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
 from metabrowser.paths_safe import register_root_callback
@@ -35,6 +40,7 @@ from metabrowser.structured_nodes import (
     Format,
     ParsedStructured,
     parse_structured,
+    slice_native_structured,
     slice_structured,
 )
 from metabrowser.structured_text import collapse_yaml_documents
@@ -48,14 +54,50 @@ _INITIAL_PARSE_MAX_BYTES: Final = STRUCTURED_PARSE_MAX_BYTES
 def _parse_max_bytes() -> int:
     if STRUCTURED_PARSE_MAX_BYTES != _INITIAL_PARSE_MAX_BYTES:
         return STRUCTURED_PARSE_MAX_BYTES
+    structured_mod = sys.modules.get("metabrowser.builtin_plugins.structured")
+    if structured_mod is not None:
+        mod_limit = getattr(structured_mod, "STRUCTURED_PARSE_MAX_BYTES", _INITIAL_PARSE_MAX_BYTES)
+        if mod_limit != _INITIAL_PARSE_MAX_BYTES:
+            return int(mod_limit)
     return _structured_parser.STRUCTURED_PARSE_MAX_BYTES
+
+
+def _is_compressed_ref(ref: ContentRef) -> bool:
+    lowered = ref.identity.lower()
+    return any(lowered.endswith(suffix) for suffix in COMPRESSED_SUFFIXES)
 
 
 def _is_uncompressed_oversized(ref: ContentRef, parse_limit: int) -> bool:
     if ref.stored_size is None or ref.stored_size <= parse_limit:
         return False
-    lowered = ref.identity.lower()
-    return not any(lowered.endswith(suffix) for suffix in COMPRESSED_SUFFIXES)
+    return not _is_compressed_ref(ref)
+
+
+def _format_byte_limit(limit: int) -> str:
+    if limit >= 1024 * 1024 and limit % (1024 * 1024) == 0:
+        return f"{limit // (1024 * 1024)} MiB"
+    if limit >= 1024 * 1024:
+        return f"{limit / (1024 * 1024):g} MiB"
+    if limit >= 1024 and limit % 1024 == 0:
+        return f"{limit // 1024} KiB"
+    return f"{limit:,} B"
+
+
+def _too_large_diagnostic(parse_limit: int) -> str:
+    return f"This file exceeds the {_format_byte_limit(parse_limit)} structured parsing limit."
+
+
+def _clean_parse_diagnostic(parse_error: str) -> str:
+    """Strip internal exception class prefix from budget diagnostics shown to readers."""
+    safe = str(json_safe_scalar(parse_error))
+    for prefix in (
+        "BoundedYamlError: ",
+        "StructuredDepthError: ",
+        "StructuredBudgetError: ",
+    ):
+        if safe.startswith(prefix):
+            return safe.removeprefix(prefix)
+    return safe
 
 
 _MARKDOWN_METADATA_FENCE = re.compile(rb"^---[^\S\r\n]*(?:\r\n|\n|\r)")
@@ -507,7 +549,15 @@ async def read_projection(
     frontmatter = ref.logical_ext == ".md"
     format: Format = "json" if ref.logical_ext == ".json" else "yaml"
     parse_limit = _parse_max_bytes()
+    yaml_mode = yaml_parser_mode()
     allow_table_offer = not _is_uncompressed_oversized(ref, parse_limit)
+    base_projection_limit = projection_byte_limit(format)
+    tier_b_eligible = (
+        not frontmatter
+        and fence_line is None
+        and parse_limit >= 0
+        and (format == "json" or yaml_mode == "c-first")
+    )
     max_bytes = (
         FRONTMATTER_MAX_BYTES
         if frontmatter
@@ -541,6 +591,7 @@ async def read_projection(
                 "1" if show_source else "0",
                 str(max_bytes),
                 str(parse_limit),
+                yaml_mode if format == "yaml" else "",
             )
         )
     )
@@ -553,7 +604,10 @@ async def read_projection(
     if max_bytes < 0:
         if ref.lease is not None:
             ref.lease.require_held()
-        return JSONResponse({**address, "status": "too_large"}, headers=headers)
+        return JSONResponse(
+            {**address, "status": "too_large", "record_table": False},
+            headers=headers,
+        )
 
     reader_id = id(read_content_window)
     want_source = selection.copy_row and (frontmatter or fence_line is not None or format == "yaml")
@@ -701,7 +755,131 @@ async def read_projection(
             ref.lease.require_held()
         return JSONResponse({**address, **projection}, headers=headers)
 
+    tier_b_fallback_diagnostic: str | None = None
+    tier_b_failed_budget = False
+
+    async def _serve_tier_b() -> JSONResponse | None:
+        """Serve standalone files past Tier A via the shared ``_PAYLOAD_CACHE`` lazy adapter.
+
+        Returns ``None`` only for YAML files that exceeded full-file bounds so the caller
+        can fall back to Tier A's bounded prefix-window preview (with ``values_window=expanded``).
+        """
+        nonlocal tier_b_fallback_diagnostic, tier_b_failed_budget
+        from metabrowser.builtin_plugins import structured as _structured_pkg
+
+        explicit_limit = parse_limit if parse_limit != _structured_pkg._parse_max_bytes() else None
+        try:
+            payload = await _structured_pkg.load_structured_payload(
+                ref, serialize=False, parse_limit=explicit_limit
+            )
+        except _structured_pkg._ContentChangedError:
+            return JSONResponse({**address, "status": "changed"}, status_code=409)
+        if payload.truncated:
+            tier_b_failed_budget = True
+            tier_b_fallback_diagnostic = _too_large_diagnostic(parse_limit)
+            if format == "yaml":
+                return None
+            if ref.lease is not None:
+                ref.lease.require_held()
+            return JSONResponse(
+                {
+                    **address,
+                    "status": "too_large",
+                    "record_table": False,
+                    "diagnostic": tier_b_fallback_diagnostic,
+                },
+                headers=headers,
+            )
+        if payload.parse_error is not None:
+            if payload.over_budget:
+                tier_b_failed_budget = True
+                tier_b_fallback_diagnostic = _clean_parse_diagnostic(payload.parse_error)
+                if format == "yaml":
+                    return None
+                if ref.lease is not None:
+                    ref.lease.require_held()
+                return JSONResponse(
+                    {
+                        **address,
+                        "status": "too_large",
+                        "record_table": False,
+                        "diagnostic": tier_b_fallback_diagnostic,
+                    },
+                    headers=headers,
+                )
+            if ref.lease is not None:
+                ref.lease.require_held()
+            return JSONResponse(
+                {
+                    **address,
+                    "status": "invalid",
+                    "diagnostic": str(json_safe_scalar(payload.parse_error)),
+                },
+                headers=headers,
+            )
+        projection = await asyncio.to_thread(
+            slice_native_structured,
+            payload.parsed,
+            format,
+            document=selection.document,
+            path=selection.path,
+            offset=selection.offset,
+            limit=selection.limit,
+            depth=selection.depth,
+            copy_row=selection.copy_row,
+            tree=selection.tree,
+            presentation=format if selection.values else None,
+        )
+        if ref.lease is not None:
+            ref.lease.require_held()
+        return JSONResponse({**address, **projection}, headers=headers)
+
+    # Uncompressed standalone files past Tier A's exact-span limit:
+    # - JSON above `parse_limit` (8 MiB): refuse cleanly without reading disk.
+    # - JSON or C-first YAML in (Tier A, parse_limit]: serve directly via Tier B
+    #   (`load_structured_payload` shared `_PAYLOAD_CACHE`) with zero duplicate read/parse.
+    is_compressed = _is_compressed_ref(ref)
+    if not is_compressed and ref.stored_size is not None:
+        if ref.stored_size > parse_limit and format == "json":
+            if ref.lease is not None:
+                ref.lease.require_held()
+            return JSONResponse(
+                {
+                    **address,
+                    "status": "too_large",
+                    "record_table": False,
+                    "diagnostic": _too_large_diagnostic(parse_limit),
+                },
+                headers=headers,
+            )
+        if tier_b_eligible and base_projection_limit < ref.stored_size <= parse_limit:
+            tier_b_response = await _serve_tier_b()
+            if tier_b_response is not None:
+                return tier_b_response
+    elif tier_b_eligible and cached is None:
+        # Compressed (or unknown-size) file: reuse an existing Tier B payload cache hit
+        # without re-reading disk when the previously parsed content was past Tier A.
+        existing_payload = _structured_parser.lookup_structured_payload(
+            ref.identity, ref.logical_ext, ref.fingerprint, scope=scope_tag
+        )
+        if (
+            existing_payload is not None
+            and not existing_payload.truncated
+            and existing_payload.source_bytes > base_projection_limit
+            and existing_payload.source_bytes <= parse_limit
+            and (
+                format != "yaml"
+                or existing_payload.yaml_mode is None
+                or existing_payload.yaml_mode == yaml_mode
+            )
+        ):
+            tier_b_response = await _serve_tier_b()
+            if tier_b_response is not None:
+                return tier_b_response
+
+    effective_allow_table_offer = allow_table_offer and not tier_b_failed_budget
     standalone = cached if isinstance(cached, _CachedStandalone) else None
+    preloaded_window: tuple[bytes, bool] | None = None
     if standalone is None or (
         standalone.parsed is None and standalone.has_more and format == "yaml" and selection.path
     ):
@@ -709,31 +887,49 @@ async def read_projection(
         if isinstance(loaded, JSONResponse):
             return loaded
         data, has_more = loaded
+        # Compressed (or unknown-size) file whose decompressed payload exceeded Tier A:
+        # try Tier B up to `parse_limit` before falling back to partial YAML preview.
+        if has_more and tier_b_eligible and (is_compressed or ref.stored_size is None):
+            tier_b_response = await _serve_tier_b()
+            if tier_b_response is not None:
+                return tier_b_response
+            effective_allow_table_offer = allow_table_offer and not tier_b_failed_budget
+            preloaded_window = (data, has_more)
         standalone = await asyncio.to_thread(
             _build_standalone_cache_entry,
-            data,
+            preloaded_window[0] if preloaded_window is not None else data,
             ref.logical_ext,
             format,
-            has_more=has_more,
+            has_more=preloaded_window[1] if preloaded_window is not None else has_more,
             expanded=expanded,
             keep_source=want_source,
             need_parse=bool(selection.path) and format == "yaml",
-            allow_table_offer=allow_table_offer,
+            allow_table_offer=effective_allow_table_offer,
         )
-        _store_cached(standalone)
+        if not tier_b_failed_budget:
+            _store_cached(standalone)
     elif ref.lease is not None:
         ref.lease.require_held()
 
-    # Beyond the exact-range parser's budget, keep the existing record grid when
-    # its bounded prefix offer found a record list and the full file fits the
-    # record-list parser's byte bound.
+    # Beyond the exact-range parser's budget (e.g. forced METABROWSER_PURE_YAML=1 or
+    # files above parse_limit), keep the record grid offer when the bounded prefix found
+    # a record list and the full file fits the parse cap.
     if standalone.has_more:
-        record_table = (not selection.path) and standalone.offers_table and allow_table_offer
+        record_table = (
+            (not selection.path) and standalone.offers_table and effective_allow_table_offer
+        )
         if record_table or format != "yaml":
-            return JSONResponse(
-                {**address, "status": "too_large", "record_table": record_table},
-                headers=headers,
-            )
+            body: dict[str, Any] = {
+                **address,
+                "status": "too_large",
+                "record_table": record_table,
+            }
+            if not record_table:
+                if tier_b_fallback_diagnostic is not None:
+                    body["diagnostic"] = tier_b_fallback_diagnostic
+                elif not allow_table_offer:
+                    body["diagnostic"] = _too_large_diagnostic(parse_limit)
+            return JSONResponse(body, headers=headers)
     assert standalone.parsed is not None
     projection = await asyncio.to_thread(
         _slice_parsed_document,
@@ -749,6 +945,11 @@ async def read_projection(
             and max_bytes < min(parse_limit, projection_byte_limit("yaml", expanded_yaml=True))
         ):
             projection["can_load_more"] = True
+    if projection.get("status") == "too_large" and "diagnostic" not in projection:
+        if tier_b_fallback_diagnostic is not None:
+            projection["diagnostic"] = tier_b_fallback_diagnostic
+        elif not allow_table_offer:
+            projection["diagnostic"] = _too_large_diagnostic(parse_limit)
     if (
         standalone.fallback_grid
         and projection["status"] == "invalid"
