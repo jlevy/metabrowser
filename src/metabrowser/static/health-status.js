@@ -76,7 +76,8 @@
 
   const LIVE_POLL_MS = 250;
   const GLIDE_POLL_MS = 500;
-  const LIVE_LOG_REFRESH_MIN_MS = 1000;
+  const LIVE_LOG_REFRESH_MIN_MS = LIVE_POLL_MS;
+  const GITHUB_REFRESH_MIN_MS = 1000;
   const LIVE_TAIL_SCROLL_THRESHOLD_PX = 16;
   const IDLE_POLL_MS = 10000;
   const FOLDER_POLL_MS = 30000;
@@ -359,7 +360,8 @@
    *   folderPollMs?: number,
    * }} HealthMonitorDeps
    * @typedef {{
-   *   refresh(): void,
+   *   refresh(options?: { animate?: boolean }): void,
+   *   cancelAnimations?(): void,
    *   setView(view: "errors" | "timeline" | "kinds" | "latency"): void,
    *   setCategories?(categories: ReadonlyArray<TrafficFilterCategory>): void,
    *   getCategories?(): ReadonlyArray<TrafficFilterCategory>,
@@ -4041,6 +4043,9 @@
     let mountingMinibrowser = false;
     /** @type {AbortController | null} */
     let githubAbort = null;
+    let githubSilentInFlight = false;
+    let githubSilentQueued = false;
+    let lastGithubRefreshAt = Number.NEGATIVE_INFINITY;
     let lastRenderedOffline = false;
     let offlineToggleInitialized = false;
     let disposed = false;
@@ -4369,12 +4374,15 @@
       if (disposed) {
         return;
       }
-      lastLiveRefreshAt = nowClock();
+      const now = nowClock();
+      lastLiveRefreshAt = now;
       if (!panel.hidden) {
         if (isAtScrollTop(body)) {
           deferredPopoverRefresh = false;
           if (activeTab === "github") {
-            void loadGithubRequests({ silent: true });
+            if (now - lastGithubRefreshAt >= GITHUB_REFRESH_MIN_MS) {
+              void loadGithubRequests({ silent: true });
+            }
           } else {
             minibrowser?.refresh();
           }
@@ -4396,14 +4404,17 @@
       if (disposed || (panel.hidden && activeFullMini === null)) {
         return;
       }
-      const elapsed = nowClock() - lastLiveRefreshAt;
-      if (elapsed >= LIVE_LOG_REFRESH_MIN_MS) {
+      const isGithubOnly = !panel.hidden && activeTab === "github" && activeFullMini === null;
+      const minIntervalMs = isGithubOnly ? GITHUB_REFRESH_MIN_MS : LIVE_LOG_REFRESH_MIN_MS;
+      const lastAt = isGithubOnly ? lastGithubRefreshAt : lastLiveRefreshAt;
+      const elapsed = nowClock() - lastAt;
+      if (elapsed >= minIntervalMs) {
         cancelLiveRefreshTimer();
         flushLiveLogRefresh();
         return;
       }
       if (liveRefreshTimer === null) {
-        const waitMs = Math.max(50, LIVE_LOG_REFRESH_MIN_MS - elapsed);
+        const waitMs = Math.max(50, minIntervalMs - elapsed);
         liveRefreshTimer = setLiveTimer(() => {
           liveRefreshTimer = null;
           flushLiveLogRefresh();
@@ -4481,6 +4492,9 @@
         tabBtn.setAttribute("aria-selected", String(selected));
       }
       const showGithub = tab === "github";
+      if (showGithub) {
+        minibrowser?.cancelAnimations?.();
+      }
       eventLogSlot.hidden = showGithub;
       githubSlot.hidden = !showGithub;
     }
@@ -4501,7 +4515,7 @@
         if (minibrowser.getView() !== view) {
           minibrowser.setView(view);
         } else if (!categoriesChanged && options.forceRefresh) {
-          minibrowser.refresh();
+          minibrowser.refresh({ animate: false });
         }
         return;
       }
@@ -4558,11 +4572,22 @@
 
     async function loadGithubRequests(/** @type {{ silent?: boolean }} */ options = {}) {
       const silent = options.silent === true;
-      githubAbort?.abort();
+      if (silent && githubSilentInFlight) {
+        githubSilentQueued = true;
+        return;
+      }
+      if (!silent) {
+        githubSilentQueued = false;
+        githubAbort?.abort();
+      }
       githubAbort = new AbortController();
       const signal = githubAbort.signal;
       if (!fetchImpl) {
         return;
+      }
+      lastGithubRefreshAt = nowClock();
+      if (silent) {
+        githubSilentInFlight = true;
       }
       if (!silent) {
         let loadingNode;
@@ -4610,6 +4635,16 @@
         errNotice.setAttribute("data-severity", "error");
         errNotice.setAttribute("role", "alert");
         githubSlot.replaceChildren(errNotice);
+      } finally {
+        if (silent) {
+          githubSilentInFlight = false;
+          if (githubSilentQueued && !disposed && !panel.hidden && activeTab === "github") {
+            githubSilentQueued = false;
+            scheduleLiveLogRefresh();
+          } else {
+            githubSilentQueued = false;
+          }
+        }
       }
     }
 
@@ -4618,6 +4653,7 @@
      * @param {{ forceRefresh?: boolean }} [options]
      */
     function selectTab(tab, options = {}) {
+      const wasGithub = activeTab === "github";
       const target = tabButtons.has(tab) ? tab : "timeline";
       syncTabSelection(target);
       if (target === "github") {
@@ -4625,7 +4661,10 @@
           silent: options.forceRefresh === true && githubSlot.childNodes.length > 0,
         });
       } else {
-        void ensureMinibrowserMounted(target, options);
+        void ensureMinibrowserMounted(target, {
+          ...options,
+          forceRefresh: options.forceRefresh === true || wasGithub,
+        });
       }
     }
 
@@ -5100,9 +5139,12 @@
       }
       panel.hidden = true;
       stopCountdownTimer();
+      minibrowser?.cancelAnimations?.();
       button.setAttribute("aria-expanded", "false");
       githubAbort?.abort();
       githubAbort = null;
+      githubSilentInFlight = false;
+      githubSilentQueued = false;
       deferredPopoverRefresh = false;
       if (activeFullMini === null) {
         cancelLiveRefreshTimer();

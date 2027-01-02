@@ -2684,6 +2684,117 @@ try {
       fullOverlaySync.popoverLocalAfter === "false",
     fullOverlaySync,
   );
+
+  // Live row insertion animation in real Chrome: when a new request arrives while the
+  // popover is open at scrollTop=0, the new row slides in from the top (`data-entering="down"`),
+  // existing rows preserve DOM identity and FLIP-glide downward, and all animation classes
+  // and clip attributes clean up cleanly once settled.
+  const liveInsertAnim = await evaluate(`(async () => {
+    const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const panel = document.getElementById("network-status-panel");
+    const localChip = panel.querySelector(".event-log-traffic-chip-local");
+    const localWasOn = localChip?.getAttribute("aria-pressed") === "true";
+    if (!localWasOn) {
+      localChip?.click();
+    }
+    const deadline = Date.now() + 5000;
+    while (
+      Date.now() < deadline &&
+      (!panel.querySelector(".event-log-body .event-log-row") ||
+        panel.querySelector(".network-status-event-log .loading-progress"))
+    ) {
+      await raf();
+    }
+    const body = panel.querySelector(".event-log-body");
+    const scroller = panel.querySelector(".network-status-body");
+    if (scroller) scroller.scrollTop = 0;
+    await raf();
+    const initialEntering = panel.querySelectorAll(".event-log-row-entering").length;
+    const prevTopRow = body?.querySelector(".event-log-row") ?? null;
+    const prevTopKey = prevTopRow?.dataset?.key ?? null;
+
+    let observed = null;
+    const obs = new MutationObserver((mutations) => {
+      if (observed) return;
+      for (const m of mutations) {
+        for (const node of m.addedNodes) {
+          if (node instanceof HTMLElement && node.classList.contains("event-log-row")) {
+            // animateRowInsertions runs synchronously right after DOM insertion, so sample
+            // on the next microtask before the first animation frame completes.
+            queueMicrotask(() => {
+              if (observed) return;
+              const newAnims = node.getAnimations();
+              const prevAnims = prevTopRow ? prevTopRow.getAnimations() : [];
+              observed = {
+                newKey: node.dataset.key ?? null,
+                enteringClass: node.classList.contains("event-log-row-entering"),
+                enteringDir: node.dataset.entering ?? null,
+                bodyClipping: body?.dataset.animatingInsert ?? null,
+                newAnimCount: newAnims.length,
+                prevRowPreserved: Boolean(prevTopRow && body?.contains(prevTopRow)),
+                prevAnimCount: prevAnims.length,
+              };
+            });
+            return;
+          }
+        }
+      }
+    });
+    if (body) {
+      obs.observe(body, { childList: true });
+    }
+    try {
+      await fetch("/api/identity", { headers: { accept: "application/json" } });
+      await window.MetabrowserNetworkStatus?.monitor?.pollNow();
+      const waitEnd = Date.now() + 4000;
+      while (!observed && Date.now() < waitEnd) {
+        await raf();
+      }
+      // Pause background live polling while waiting for the observed insertion to settle so
+      // unrelated local requests cannot kick off a second animation mid-assertion.
+      window.MetabrowserNetworkStatus?.monitor?.stop();
+      const settleEnd = Date.now() + 1500;
+      while (
+        Date.now() < settleEnd &&
+        (panel.querySelectorAll(".event-log-row-entering").length > 0 ||
+          panel.querySelectorAll("[data-entering]").length > 0 ||
+          body?.dataset.animatingInsert !== undefined)
+      ) {
+        await raf();
+      }
+      const settled = {
+        remainingEntering: panel.querySelectorAll(".event-log-row-entering").length,
+        remainingDataEntering: panel.querySelectorAll("[data-entering]").length,
+        bodyClippingAfter: body?.dataset.animatingInsert ?? null,
+        topInlineTransform: body?.querySelector(".event-log-row")?.style.transform ?? "",
+      };
+      return { initialEntering, prevTopKey, observed, settled };
+    } finally {
+      obs.disconnect();
+      window.MetabrowserNetworkStatus?.monitor?.start();
+      if (!localWasOn && localChip?.getAttribute("aria-pressed") === "true") {
+        localChip.click();
+        await raf();
+      }
+    }
+  })()`);
+  check(
+    "live row insertion in Chrome: initial open settled, new request animates in downward with existing row FLIP-gliding in place, and settles cleanly with zero stuck attributes",
+    liveInsertAnim.initialEntering === 0 &&
+      liveInsertAnim.observed !== null &&
+      liveInsertAnim.observed.newKey !== liveInsertAnim.prevTopKey &&
+      liveInsertAnim.observed.enteringClass === true &&
+      liveInsertAnim.observed.enteringDir === "down" &&
+      liveInsertAnim.observed.bodyClipping === "true" &&
+      liveInsertAnim.observed.newAnimCount >= 1 &&
+      liveInsertAnim.observed.prevRowPreserved === true &&
+      liveInsertAnim.observed.prevAnimCount >= 1 &&
+      liveInsertAnim.settled.remainingEntering === 0 &&
+      liveInsertAnim.settled.remainingDataEntering === 0 &&
+      liveInsertAnim.settled.bodyClippingAfter === null &&
+      liveInsertAnim.settled.topInlineTransform === "",
+    liveInsertAnim,
+  );
   step("scenario-2-minibrowser-tabs");
 
   // Toggle "Work offline" inside the popover on the Git repo -> POST /api/source/connectivity,
