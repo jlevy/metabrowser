@@ -5507,7 +5507,7 @@ async def api_kpress_render(request: Request) -> Response:
             body_bytes = cached.body_bytes
         return Response(body_bytes, media_type="application/json", headers=response_headers)
 
-    raw_prefix_bytes: bytes | None = source_override_bytes
+    raw_prefix_bytes: bytes | None = None
     try:
         if artifact.is_compressed and source_override is None:
             with server_timing.phase("read"):
@@ -5623,8 +5623,7 @@ async def api_kpress_render(request: Request) -> Response:
         ext,
         prefix_bytes=raw_prefix_bytes,
         prefix_complete=(
-            raw_prefix_bytes is not None
-            and (source_override is not None or len(content) <= CONTENT_PREDICATE_MAX_BYTES)
+            raw_prefix_bytes is not None and len(content) <= CONTENT_PREDICATE_MAX_BYTES
         ),
     )
 

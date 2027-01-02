@@ -453,9 +453,10 @@ def test_softschema_pinned_git_compressed_record_resolves_relative_schema(
         },
     )
 
+    from metabrowser.source import read_content_window as real_read_window
+    from metabrowser.source import resolve_content as real_resolve
+
     wire_rec = GitPath.from_segments(b"notes", b"item.md.zst").to_wire()
-    real_resolve = ss_routes.resolve_content
-    real_read_window = ss_routes.read_content_window
 
     async def _decoded_resolve(path: str, *args: Any, **kwargs: Any) -> Any:
         ref = await real_resolve(path, *args, **kwargs)
@@ -530,8 +531,9 @@ def test_single_open_per_api_file_and_kpress_render_plus_zero_open_post(
         assert kr.status_code == 200
         assert len(opens) <= 1, f"/api/kpress/render GET opened compressed stream {len(opens)}x"
 
-        # KPress POST with multibyte override does ZERO compressed opens and uses UTF-8 byte length.
-        override = "# Override 🚀 café\n"
+        # KPress POST with multibyte override uses UTF-8 byte length (A16) and reads frontmatter
+        # from the real file on disk (bounded prefix only), never from the client-posted text.
+        override = "---\ntitle: Posted Override\n---\n\n# Override 🚀 café\n"
         opens.clear()
         kp = client.post(
             "/api/kpress/render",
@@ -539,8 +541,22 @@ def test_single_open_per_api_file_and_kpress_render_plus_zero_open_post(
             headers={"Sec-Fetch-Site": "same-origin"},
         )
         assert kp.status_code == 200, kp.text
-        assert opens == [], f"KPress POST with override should not open compressed file: {opens}"
-        assert "Override" in kp.json()["html"]
+        assert len(opens) <= 1, (
+            f"KPress POST should open compressed file at most once for frontmatter: {opens}"
+        )
+        body = kp.json()
+        assert "Override" in body["html"]
+        assert "Single Open" in body["html"]
+        assert "Posted Override" not in body["html"]
+        # Multibyte UTF-8 override exceeding _TEXT_PREVIEW_MAX_CHUNK_BYTES in bytes (not chars) -> 413.
+        monkeypatch.setattr(server, "_TEXT_PREVIEW_MAX_CHUNK_BYTES", 16)
+        too_big_utf8 = "🚀" * 6  # 6 chars, 24 UTF-8 bytes > 16
+        kp_413 = client.post(
+            "/api/kpress/render",
+            json={"path": "doc.md.zst", "source_text": too_big_utf8},
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
+        assert kp_413.status_code == 413
 
 
 def test_tail_probe_skips_nonzero_offset_and_small_limit_and_propagates_timeout(
