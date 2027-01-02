@@ -37,6 +37,13 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
         }
     }
 
+    /// Concise menu guidance shown on first-launch Welcome prompts instead of external
+    /// website and documentation links so users know where Settings and Help live anytime.
+    public static let welcomeGuidanceNotes: [String] = [
+        "See the metab CLI and other configuration setup under Settings… (⌘,).",
+        "Find links to the Metabrowser website and documentation in the Help menu.",
+    ]
+
     public var situation: Situation
     public var windowTitle: String
     public var headline: String
@@ -46,9 +53,8 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
     public var secondaryActionLabel: String?
     public var primaryTarget: ActionTarget
     public var setupGuideURL: URL?
-    public var docsURL: URL?
-    public var websiteURL: URL?
     public var releasesURL: URL?
+    public var guidanceNotes: [String]
     /// Prioritized update paragraphs rendered in order (native macOS app first, then CLI).
     public var actionSections: [ActionSection]
 
@@ -98,8 +104,7 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
         self.secondaryActionLabel = "Not Now"
         self.primaryTarget = .openCLISetup
         self.setupGuideURL = ProjectLinks.installationGuide
-        self.docsURL = nil
-        self.websiteURL = nil
+        self.guidanceNotes = []
         self.actionSections = []
 
         switch situation {
@@ -141,7 +146,9 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
             self.headline = "Welcome to Metabrowser"
             self.leadText = "Metabrowser and metab are ready to use."
             self.detailText = nil
+            self.setupGuideURL = nil
             self.releasesURL = nil
+            self.guidanceNotes = Self.welcomeGuidanceNotes
         }
     }
 
@@ -155,9 +162,8 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
         secondaryActionLabel: String?,
         primaryTarget: ActionTarget,
         setupGuideURL: URL?,
-        docsURL: URL?,
-        websiteURL: URL?,
         releasesURL: URL?,
+        guidanceNotes: [String],
         actionSections: [ActionSection]
     ) {
         self.situation = situation
@@ -169,9 +175,8 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
         self.secondaryActionLabel = secondaryActionLabel
         self.primaryTarget = primaryTarget
         self.setupGuideURL = setupGuideURL
-        self.docsURL = docsURL
-        self.websiteURL = websiteURL
         self.releasesURL = releasesURL
+        self.guidanceNotes = guidanceNotes
         self.actionSections = actionSections
     }
 
@@ -180,7 +185,7 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
     /// Returns `nil` on subsequent normal launches when everything is current or only an
     /// optional CLI patch update is available (so users are never nagged on routine launches).
     /// On the first launch of a new app version when everything is current, shows a concise
-    /// Welcome confirmation with links to `metabrowser.dev/docs/` and `metabrowser.dev`.
+    /// Welcome confirmation with guidance pointing to `Settings…` (`⌘,`) and the `Help` menu.
     /// On returning launches, pops up only for `required` recommendations or native
     /// `app_update` recommendations, rendered with native macOS app updates first.
     public static func welcome(
@@ -210,9 +215,8 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
                 secondaryActionLabel: nil,
                 primaryTarget: .dismiss,
                 setupGuideURL: nil,
-                docsURL: ProjectLinks.docs,
-                websiteURL: ProjectLinks.website,
                 releasesURL: nil,
+                guidanceNotes: Self.welcomeGuidanceNotes,
                 actionSections: [])
         }
 
@@ -267,9 +271,8 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
             secondaryActionLabel: "Not Now",
             primaryTarget: first.target,
             setupGuideURL: nil,
-            docsURL: isFirstLaunchOfVersion ? ProjectLinks.docs : nil,
-            websiteURL: isFirstLaunchOfVersion ? ProjectLinks.website : nil,
             releasesURL: nil,
+            guidanceNotes: isFirstLaunchOfVersion ? Self.welcomeGuidanceNotes : [],
             actionSections: shownSections)
     }
 
@@ -305,9 +308,8 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
             secondaryActionLabel: "Not Now",
             primaryTarget: appSection.target,
             setupGuideURL: setupGuideURL,
-            docsURL: docsURL,
-            websiteURL: websiteURL,
             releasesURL: releasesURL,
+            guidanceNotes: guidanceNotes,
             actionSections: [appSection, cliSection])
     }
 }

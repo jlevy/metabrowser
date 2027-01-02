@@ -565,9 +565,9 @@ background update check (`metab updates --json`, respecting cache settings and
 
 - **First launch of a new app version (everything current):** Metabrowser opens a brief
   **Welcome to Metabrowser `<version>`** window confirming that both the app and `metab`
-  are up to date (or ready to use when offline), with links to
-  [metabrowser.dev/docs](https://metabrowser.dev/docs/) and
-  [metabrowser.dev](https://metabrowser.dev).
+  are up to date (or ready to use when offline), and noting where to find `metab` CLI
+  and configuration setup (**Settings…**, `⌘,`) and links to the website and
+  documentation (**Help** menu).
   Subsequent launches open your folders quietly with no interruption.
 - **When setup or an update is needed:** Whether on first launch or a later launch,
   Metabrowser shows a non-modal prompt with a situation-specific headline (missing

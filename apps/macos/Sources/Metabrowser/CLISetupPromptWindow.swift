@@ -49,6 +49,7 @@ final class CLISetupPromptWindowController: NSWindowController, NSWindowDelegate
         hosting.view.layoutSubtreeIfNeeded()
         let fitting = hosting.sizeThatFits(in: NSSize(width: Self.contentWidth, height: 1200))
         window.setContentSize(NSSize(width: Self.contentWidth, height: max(220, ceil(fitting.height))))
+        hosting.view.layoutSubtreeIfNeeded()
         if !placed {
             placed = true
             window.center()
@@ -161,26 +162,28 @@ struct CLISetupPromptView: View {
                             }
                         }
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        if let setupGuideURL = prompt.setupGuideURL {
-                            ExternalLink(
-                                "Installation guide on metabrowser.dev",
-                                destination: setupGuideURL)
+                    if !prompt.guidanceNotes.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(prompt.guidanceNotes.enumerated()), id: \.offset) { _, note in
+                                Text(note)
+                                    .font(SettingsTypography.body)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
-                        if let docsURL = prompt.docsURL {
-                            ExternalLink(
-                                "Documentation on metabrowser.dev/docs",
-                                destination: docsURL)
-                        }
-                        if let websiteURL = prompt.websiteURL {
-                            ExternalLink(
-                                "metabrowser.dev",
-                                destination: websiteURL)
-                        }
-                        if let releasesURL = prompt.releasesURL {
-                            ExternalLink(
-                                "Metabrowser Releases on GitHub",
-                                destination: releasesURL)
+                    }
+                    if prompt.setupGuideURL != nil || prompt.releasesURL != nil {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let setupGuideURL = prompt.setupGuideURL {
+                                ExternalLink(
+                                    "Installation guide on metabrowser.dev",
+                                    destination: setupGuideURL)
+                            }
+                            if let releasesURL = prompt.releasesURL {
+                                ExternalLink(
+                                    "Metabrowser Releases on GitHub",
+                                    destination: releasesURL)
+                            }
                         }
                     }
                 }
