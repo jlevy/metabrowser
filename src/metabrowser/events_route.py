@@ -1415,9 +1415,12 @@ _CATALOG_BODY_CACHE: dict[str, bytes] = {}
 # Matching pre-gzipped body for the newest ETag, populated lazily on the first
 # gzip-accepting request so subsequent hits bypass TimedGZipMiddleware completely.
 _CATALOG_GZIP_CACHE: dict[str, bytes] = {}
-# Monotonic cache generation and newest cached engine version, guarding against
+# Monotonic cache generation and newest committed engine versions, guarding against
 # stale tasks populating caches after a root switch or out-of-order concurrent scan.
+# `_catalog_checkpoint_version` advances as soon as `_load` commits a checkpoint ETag,
+# while `_catalog_cached_version` advances when `_CATALOG_BODY_CACHE` holds that ETag.
 _catalog_cache_generation: int = 0
+_catalog_checkpoint_version: tuple[str, int] | None = None
 _catalog_cached_version: tuple[str, int] | None = None
 
 
@@ -1425,27 +1428,43 @@ _catalog_cached_version: tuple[str, int] | None = None
 class _CatalogReadFlight:
     """In-flight catalog read shared by concurrent callers at one checkpoint.
 
-    Tracks joined requests for the life of ``_load`` so it can hand off synchronously
-    into ``_CATALOG_ENCODE_IN_FLIGHT`` before releasing ``_CATALOG_READ_IN_FLIGHT``,
-    leaving zero window where a concurrent caller sees a checkpoint ETag without an
-    active encode or cached body.
+    Tracks live joined requests (unregistered on cancellation) so ``_load`` can hand
+    off synchronously into ``_CATALOG_ENCODE_IN_FLIGHT`` before releasing
+    ``_CATALOG_READ_IN_FLIGHT`` only when at least one active waiter requires a 200
+    body, leaving zero window where a concurrent caller sees a checkpoint ETag without
+    an active encode or cached body.
     """
 
     task: asyncio.Task[tuple[str, tuple[tuple[CatalogRecord, ...], ...], str, EngineVersion]]
-    waiters: list[Request] = field(default_factory=list)
+    waiters: dict[int, Request] = field(default_factory=dict)
 
     def register(self, request: Request) -> None:
-        self.waiters.append(request)
+        self.waiters[id(request)] = request
+
+    def unregister(self, request: Request) -> None:
+        self.waiters.pop(id(request), None)
 
     def needs_body(self, etag: str) -> bool:
-        return any(not matches_if_none_match(req, etag) for req in self.waiters)
+        return any(not matches_if_none_match(req, etag) for req in self.waiters.values())
+
+
+@dataclass(slots=True)
+class _CatalogEncodeFlight:
+    """In-flight catalog encode carrying the newest engine version seen for its ETag."""
+
+    task: asyncio.Task[bytes]
+    engine: EngineVersion
+
+    def advance(self, engine: EngineVersion) -> None:
+        if engine.session != self.engine.session or engine.sequence > self.engine.sequence:
+            self.engine = engine
 
 
 # Single-flight builders on the active event loop so concurrent reconnects or tabs
 # hitting the same catalog checkpoint share one inventory read, encode, and gzip pass
 # while preserving the cold-cache 304 fast path (304 callers skip JSON encoding).
 _CATALOG_READ_IN_FLIGHT: dict[tuple[int, int, str], _CatalogReadFlight] = {}
-_CATALOG_ENCODE_IN_FLIGHT: dict[tuple[int, str], asyncio.Task[bytes]] = {}
+_CATALOG_ENCODE_IN_FLIGHT: dict[tuple[int, str], _CatalogEncodeFlight] = {}
 _CATALOG_GZIP_IN_FLIGHT: dict[tuple[int, str], asyncio.Task[bytes]] = {}
 
 # The engine version and the catalog are two different clocks. Every indexed
@@ -1474,8 +1493,9 @@ _CATALOG_REVISION: dict[str, object] = {"identity": None, "value": 0}
 def _clear_catalog_caches() -> None:
     """Drop retained catalog bodies and checkpoints on root switch."""
 
-    global _catalog_cache_generation, _catalog_cached_version
+    global _catalog_cache_generation, _catalog_checkpoint_version, _catalog_cached_version
     _catalog_cache_generation += 1
+    _catalog_checkpoint_version = None
     _catalog_cached_version = None
     _CATALOG_BODY_CACHE.clear()
     _CATALOG_GZIP_CACHE.clear()
@@ -1485,15 +1505,29 @@ def _clear_catalog_caches() -> None:
     _CATALOG_GZIP_IN_FLIGHT.clear()
 
 
-def _can_commit_catalog_version(generation: int, engine: EngineVersion) -> bool:
-    """Whether a task started at *generation* for *engine* may advance the cache."""
-
+def _can_commit_version(
+    generation: int,
+    engine: EngineVersion,
+    watermark: tuple[str, int] | None,
+) -> bool:
     if generation != _catalog_cache_generation:
         return False
-    if _catalog_cached_version is None:
+    if watermark is None:
         return True
-    session, sequence = _catalog_cached_version
+    session, sequence = watermark
     return engine.session != session or engine.sequence >= sequence
+
+
+def _can_commit_checkpoint_version(generation: int, engine: EngineVersion) -> bool:
+    """Whether a read started at *generation* for *engine* may advance the checkpoint ETag."""
+
+    return _can_commit_version(generation, engine, _catalog_checkpoint_version)
+
+
+def _can_commit_catalog_version(generation: int, engine: EngineVersion) -> bool:
+    """Whether a task started at *generation* for *engine* may advance the body cache."""
+
+    return _can_commit_version(generation, engine, _catalog_cached_version)
 
 
 paths_safe.register_root_callback(_clear_catalog_caches)
@@ -1738,8 +1772,9 @@ def _ensure_catalog_encode_task(
     """Return or start the single-flight encode task for *(generation, etag)* on *loop*."""
 
     flight_key = (generation, etag)
-    task = _CATALOG_ENCODE_IN_FLIGHT.get(flight_key)
-    if task is None or task.done() or task.get_loop() is not loop:
+    flight = _CATALOG_ENCODE_IN_FLIGHT.get(flight_key)
+    if flight is None or flight.task.done() or flight.task.get_loop() is not loop:
+        created_flight: _CatalogEncodeFlight
 
         async def _encode() -> bytes:
             global _catalog_cached_version
@@ -1750,28 +1785,38 @@ def _ensure_catalog_encode_task(
                 # Reconnect storms and multiple tabs re-request the same revision; the
                 # ETag turns most of those into 304s, but a client without the ETag (a
                 # fresh tab) would otherwise pay the full encode again. Fence cache
-                # commits by generation and engine sequence so a slow older scan or
-                # pre-root-swap task never overwrites a newer snapshot.
-                if _can_commit_catalog_version(generation, engine):
-                    _catalog_cached_version = (engine.session, engine.sequence)
+                # commits by generation and the newest engine sequence seen for this
+                # ETag so a slow older scan or pre-root-swap task never overwrites a
+                # newer snapshot.
+                commit_engine = created_flight.engine
+                if _can_commit_catalog_version(generation, commit_engine):
+                    _catalog_cached_version = (commit_engine.session, commit_engine.sequence)
                     _CATALOG_BODY_CACHE.clear()
                     _CATALOG_GZIP_CACHE.clear()
                     _CATALOG_BODY_CACHE[etag] = body
                 return body
             finally:
-                if _CATALOG_ENCODE_IN_FLIGHT.get(flight_key) is task:
+                if _CATALOG_ENCODE_IN_FLIGHT.get(flight_key) is created_flight:
                     _CATALOG_ENCODE_IN_FLIGHT.pop(flight_key, None)
 
         task = loop.create_task(_encode())
-        _CATALOG_ENCODE_IN_FLIGHT[flight_key] = task
+        created_flight = _CatalogEncodeFlight(task=task, engine=engine)
+        flight = created_flight
+        _CATALOG_ENCODE_IN_FLIGHT[flight_key] = created_flight
 
-        def _cleanup(finished: asyncio.Task[bytes], key: tuple[int, str] = flight_key) -> None:
+        def _cleanup(
+            finished: asyncio.Task[bytes],
+            key: tuple[int, str] = flight_key,
+            owner: _CatalogEncodeFlight = created_flight,
+        ) -> None:
             _consume_task_exception(finished)
-            if _CATALOG_ENCODE_IN_FLIGHT.get(key) is finished:
+            if _CATALOG_ENCODE_IN_FLIGHT.get(key) is owner:
                 _CATALOG_ENCODE_IN_FLIGHT.pop(key, None)
 
         task.add_done_callback(_cleanup)
-    return task
+    else:
+        flight.advance(engine)
+    return flight.task
 
 
 async def _read_catalog_identity(
@@ -1790,6 +1835,7 @@ async def _read_catalog_identity(
         created_flight: _CatalogReadFlight
 
         async def _load() -> tuple[str, tuple[tuple[CatalogRecord, ...], ...], str, EngineVersion]:
+            global _catalog_checkpoint_version, _catalog_cached_version
             try:
                 pages, status, engine = await _read_catalog(runtime)
                 identity = await asyncio.to_thread(_catalog_content_identity, pages, status)
@@ -1797,16 +1843,22 @@ async def _read_catalog_identity(
                     f"catalog-{engine.session}-{engine.scope_fingerprint}-"
                     f"{engine.semantic_fingerprint}-{identity}"
                 )
-                if _can_commit_catalog_version(generation, engine):
+                can_commit_checkpoint = _can_commit_checkpoint_version(generation, engine)
+                if can_commit_checkpoint:
+                    _catalog_checkpoint_version = (engine.session, engine.sequence)
                     _CATALOG_ETAG_BY_CHECKPOINT.clear()
                     actual_checkpoint = _catalog_etag(engine)
                     _CATALOG_ETAG_BY_CHECKPOINT[actual_checkpoint] = etag
+                    if etag in _CATALOG_BODY_CACHE and _can_commit_catalog_version(
+                        generation, engine
+                    ):
+                        _catalog_cached_version = (engine.session, engine.sequence)
                 # Hand off synchronously into `_CATALOG_ENCODE_IN_FLIGHT` before
                 # `finally:` releases `_CATALOG_READ_IN_FLIGHT` so a concurrent caller
                 # completing `_catalog_checkpoint` during the handoff or encode joins
                 # the encode flight rather than re-reading the full catalog.
                 if (
-                    _can_commit_catalog_version(generation, engine)
+                    can_commit_checkpoint
                     and created_flight.needs_body(etag)
                     and etag not in _CATALOG_BODY_CACHE
                 ):
@@ -1836,7 +1888,10 @@ async def _read_catalog_identity(
 
         task.add_done_callback(_cleanup)
     flight.register(request)
-    await asyncio.wait((flight.task,))
+    try:
+        await asyncio.wait((flight.task,))
+    finally:
+        flight.unregister(request)
     return flight.task.result()
 
 
@@ -1899,11 +1954,11 @@ async def api_catalog(request: Request) -> Response:
             in_flight_encode = _CATALOG_ENCODE_IN_FLIGHT.get((generation, known))
             if (
                 in_flight_encode is not None
-                and not in_flight_encode.done()
-                and in_flight_encode.get_loop() is asyncio.get_running_loop()
+                and not in_flight_encode.task.done()
+                and in_flight_encode.task.get_loop() is asyncio.get_running_loop()
             ):
-                await asyncio.wait((in_flight_encode,))
-                body = in_flight_encode.result()
+                await asyncio.wait((in_flight_encode.task,))
+                body = in_flight_encode.task.result()
                 return await _catalog_body_response(
                     known, body, generation=generation, wants_gzip=wants_gzip
                 )
