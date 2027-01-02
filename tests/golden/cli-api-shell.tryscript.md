@@ -780,6 +780,13 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/plugin/agents/watch",
+      "methods": [
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/plugin/binary/chunk",
       "methods": [
         "GET",
@@ -1550,7 +1557,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 145
+  "count": 146
 }
 ? 0
 ```

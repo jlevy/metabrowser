@@ -17,6 +17,7 @@ import { durationText, progressView } from "./home-model.js";
 import { browserClock, createPoller, PROGRESS_POLL_MS, retrying } from "./poller.js";
 import {
   agentLabel,
+  createWatchLease,
   ensureViewStyles,
   joinGroups,
   openSessionLink,
@@ -104,6 +105,7 @@ const STATUS_BADGES = Object.freeze({
   running: "badge-running",
   finished: "badge-completed",
   failed: "badge-failed",
+  interrupted: "badge-interrupted",
 });
 
 let nextMenuId = 0;
@@ -249,8 +251,11 @@ export function mountSession(container, ctx, mb, withHeader) {
   let menuOpen = false;
   let cursor = 0;
   let generation = 0;
+  let headerGeneration = 0;
   /** @type {AbortController | null} */
   let eventsFlight = null;
+  /** @type {AbortController | null} */
+  let headerFlight = null;
   /** @type {(() => void) | null} */
   let unbindFilter = null;
 
@@ -489,6 +494,7 @@ export function mountSession(container, ctx, mb, withHeader) {
    * @param {string} message
    */
   async function fallback(message) {
+    watchLease?.dispose();
     const view = ctx.kind === "agent-log" ? mb.getRegisteredView("agent-log", "log") : null;
     if (view) {
       container.replaceChildren();
@@ -497,6 +503,21 @@ export function mountSession(container, ctx, mb, withHeader) {
       return;
     }
     showMessage(message);
+  }
+
+  /**
+   * Paint the session header while preserving an expanded children `<details>` disclosure.
+   *
+   * @param {{session: SessionDetail, parent: SessionDetail | null, children: ReadonlyArray<SessionDetail>, children_total: number, now: number}} answer
+   */
+  function paintHeader(answer) {
+    const childrenWasOpen = Boolean(
+      headerEl.querySelector("details.agents-children-disclosure[open]"),
+    );
+    headerEl.innerHTML = headerHtml(mb, answer.session, answer);
+    if (childrenWasOpen) {
+      headerEl.querySelector("details.agents-children-disclosure")?.setAttribute("open", "");
+    }
   }
 
   let headerShown = false;
@@ -522,7 +543,7 @@ export function mountSession(container, ctx, mb, withHeader) {
         if (disposed) {
           return false;
         }
-        headerEl.innerHTML = headerHtml(mb, answer.session, answer);
+        paintHeader(answer);
         headerShown = true;
       } catch (error) {
         if (disposed || controller.signal.aborted) {
@@ -548,22 +569,74 @@ export function mountSession(container, ctx, mb, withHeader) {
     return loadEvents();
   }
 
+  const isVisible = () => clock.isVisible() && mb.viewState.isActive(container);
+  /** @param {() => void} listener */
+  function subscribeVisibility(listener) {
+    const stopPage = clock.subscribeVisibility(listener);
+    const stopView = mb.viewState.subscribeActive(container, listener);
+    return () => {
+      stopPage();
+      stopView();
+    };
+  }
+
   let filterPainted = false;
   // The catalog's first pass has not listed the file's session yet: ask again, backing off
   // on a failure, until the answer is a session or a refusal that says there is none.
   const catalogWait = createPoller({
     ...clock,
-    isVisible: () => clock.isVisible() && mb.viewState.isActive(container),
-    subscribeVisibility(listener) {
-      const stopPage = clock.subscribeVisibility(listener);
-      const stopView = mb.viewState.subscribeActive(container, listener);
-      return () => {
-        stopPage();
-        stopView();
-      };
-    },
+    isVisible,
+    subscribeVisibility,
     intervalMs: PROGRESS_POLL_MS,
     run: retrying(begin),
+  });
+
+  const watchLease = path
+    ? createWatchLease({ scope: "session", path }, { isVisible, subscribeVisibility })
+    : null;
+  const unsubEvents = mb.subscribePluginEvents?.("agents", "update", (payload) => {
+    if (disposed || !isVisible()) {
+      return;
+    }
+    const detail =
+      /** @type {{path?: unknown, folder?: unknown, scope?: unknown, file_changed?: unknown, catalog_changed?: unknown, live_changed?: unknown}} */ (
+        payload ?? {}
+      );
+    const scopeMatches =
+      detail.scope === "session"
+        ? detail.path === path
+        : typeof detail.folder === "string" &&
+          (detail.folder === "" || path === detail.folder || path.startsWith(`${detail.folder}/`));
+    if (!scopeMatches) {
+      return;
+    }
+    const relevant =
+      detail.file_changed === true ||
+      detail.catalog_changed === true ||
+      detail.live_changed === true;
+    if (!relevant) {
+      return;
+    }
+    if (catalogWait.state().running) {
+      catalogWait.nudge();
+    } else if (withHeader && headerShown) {
+      headerFlight?.abort();
+      const flight = new AbortController();
+      headerFlight = flight;
+      const token = ++headerGeneration;
+      void mb
+        .fetchPluginData("agents", "session", { path }, { signal: flight.signal })
+        .then((answer) => {
+          if (!disposed && token === headerGeneration && !flight.signal.aborted) {
+            const typed =
+              /** @type {{session: SessionDetail, parent: SessionDetail | null, children: ReadonlyArray<SessionDetail>, children_total: number, now: number}} */ (
+                /** @type {unknown} */ (answer)
+              );
+            paintHeader(typed);
+          }
+        })
+        .catch(() => {});
+    }
   });
 
   const ready = (async () => {
@@ -589,6 +662,9 @@ export function mountSession(container, ctx, mb, withHeader) {
         return;
       }
       disposed = true;
+      watchLease?.dispose();
+      unsubEvents?.();
+      headerFlight?.abort();
       eventsFlight?.abort();
       controller.abort();
       catalogWait.dispose();

@@ -24,8 +24,11 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+import math
+import os
 import re
 import sqlite3
+import stat
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Final
@@ -38,7 +41,11 @@ from .model import (
     Event,
     Home,
     LiveSession,
+    RateLimitRecord,
     SessionSummary,
+    Status,
+    UsageDelta,
+    UsageFactRecord,
     merge_drift,
     parse_timestamp,
 )
@@ -248,6 +255,37 @@ def rollout_thread_id(name: str) -> str | None:
     return match["tid"] if match else None
 
 
+def is_transcript_path(home: Home, path: Path) -> bool:
+    """True only when *path* is a regular rollout file under ``sessions/`` inside *home*."""
+
+    if rollout_thread_id(path.name) is None or not is_within(path, home.path):
+        return False
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISREG(info.st_mode):
+        return False
+    sessions_dir = home.path / "sessions"
+    try:
+        if sessions_dir.is_symlink() or not sessions_dir.is_dir():
+            return False
+        rel = path.resolve().relative_to(sessions_dir.resolve())
+    except (OSError, ValueError):
+        return False
+    if not rel.parts:
+        return False
+    cur = sessions_dir
+    for part in rel.parts[:-1]:
+        cur = cur / part
+        try:
+            if cur.is_symlink() or not cur.is_dir():
+                return False
+        except OSError:
+            return False
+    return True
+
+
 _ITEM_COMPLETED_TOOLS: Final = {
     "commandExecution": "commandExecution",
     "CommandExecution": "commandExecution",
@@ -363,9 +401,17 @@ def _seconds(ms: object, seconds: object) -> float | None:
 
 
 def discover(
-    home: Home, limit: int = DISCOVER_LIMIT, drift: DriftCollector | None = None
+    home: Home,
+    limit: int = DISCOVER_LIMIT,
+    drift: DriftCollector | None = None,
+    *,
+    since: float | None = None,
 ) -> list[SessionSummary]:
     """The fast pass: the newest *limit* threads by indexed read, with sizes by ``stat``.
+
+    When *since* (Unix seconds) is supplied, executes a disjoint indexed delta query over
+    ``updated_at_ms`` / ``updated_at`` so incremental warm passes inspect only threads
+    modified since the previous watermark without scanning the whole store.
 
     Children come from ``thread_spawn_edges``. Records and turns are ``None`` and status
     is ``unknown`` until :func:`summarize`. A caller that passes *drift* learns about a
@@ -384,29 +430,69 @@ def discover(
             return []
         wanted = [c for c in _THREAD_COLUMNS if c in actual]
         order = next((c for c in ("updated_at_ms", "updated_at") if c in actual), "rowid")
-        rows = _query(
-            conn,
-            f"SELECT {_select_list(wanted)} FROM threads ORDER BY {order} DESC LIMIT ?",
-            (limit,),
-            drift,
-            "state.threads",
-        )
+        select_cols = _select_list(wanted)
+        if since is not None and ("updated_at_ms" in actual or "updated_at" in actual):
+            since_ms = int(since * 1000)
+            since_sec = int(since)
+            if "updated_at_ms" in actual and "updated_at" in actual:
+                # Disjoint predicates via UNION ALL keep each branch indexable while
+                # ordering each branch DESC before LIMIT so the newest threads are never
+                # truncated when more than `limit` rows match.
+                rows = _query(
+                    conn,
+                    f"SELECT * FROM (SELECT {select_cols} FROM threads "
+                    f"WHERE updated_at_ms >= ? ORDER BY updated_at_ms DESC LIMIT ?) "
+                    f"UNION ALL "
+                    f"SELECT * FROM (SELECT {select_cols} FROM threads "
+                    f"WHERE updated_at_ms IS NULL AND updated_at >= ? "
+                    f"ORDER BY updated_at DESC LIMIT ?)",
+                    (since_ms, limit, since_sec, limit),
+                    drift,
+                    "state.threads",
+                )
+            elif "updated_at_ms" in actual:
+                rows = _query(
+                    conn,
+                    f"SELECT {select_cols} FROM threads WHERE updated_at_ms >= ? "
+                    f"ORDER BY updated_at_ms DESC LIMIT ?",
+                    (since_ms, limit),
+                    drift,
+                    "state.threads",
+                )
+            else:
+                rows = _query(
+                    conn,
+                    f"SELECT {select_cols} FROM threads WHERE updated_at >= ? "
+                    f"ORDER BY updated_at DESC LIMIT ?",
+                    (since_sec, limit),
+                    drift,
+                    "state.threads",
+                )
+        else:
+            rows = _query(
+                conn,
+                f"SELECT {select_cols} FROM threads ORDER BY {order} DESC LIMIT ?",
+                (limit,),
+                drift,
+                "state.threads",
+            )
         parents: dict[str, str] = {}
         children: dict[str, list[str]] = {}
-        edge_cols = check_table(
-            conn, "state", "thread_spawn_edges", EDGES_EXPECTED, EDGES_REQUIRED, drift
-        )
-        if edge_cols is not None and edge_cols >= EDGES_REQUIRED:
-            for parent, child in _query(
-                conn,
-                "SELECT parent_thread_id, child_thread_id FROM thread_spawn_edges LIMIT ?",
-                (EDGE_LIMIT,),
-                drift,
-                "state.thread_spawn_edges",
-            ):
-                if isinstance(parent, str) and isinstance(child, str):
-                    parents[child] = parent
-                    children.setdefault(parent, []).append(child)
+        if since is None or rows:
+            edge_cols = check_table(
+                conn, "state", "thread_spawn_edges", EDGES_EXPECTED, EDGES_REQUIRED, drift
+            )
+            if edge_cols is not None and edge_cols >= EDGES_REQUIRED:
+                for parent, child in _query(
+                    conn,
+                    "SELECT parent_thread_id, child_thread_id FROM thread_spawn_edges LIMIT ?",
+                    (EDGE_LIMIT,),
+                    drift,
+                    "state.thread_spawn_edges",
+                ):
+                    if isinstance(parent, str) and isinstance(child, str):
+                        parents[child] = parent
+                        children.setdefault(parent, []).append(child)
     finally:
         conn.close()
     cache: dict[Path, dict[str, list[Path]]] = {}
@@ -449,7 +535,7 @@ def discover(
             )
         )
     sessions.sort(key=lambda s: (-(s.last_activity or 0.0), s.session_id))
-    return sessions
+    return sessions[:limit]
 
 
 def schema_drift(home: Home) -> DriftSummary:
@@ -824,22 +910,114 @@ def _events(
             yield from _rollout_events(rollout, session_id, drift)
 
 
+def _token_count(value: object) -> int | None:
+    number = as_int(value)
+    return number if number is not None and 0 <= number <= 2**53 - 1 else None
+
+
+def _subset(value: int | None, total: int) -> int | None:
+    return value if value is not None and value <= total else None
+
+
+def extract_usage_line(raw: bytes) -> UsageDelta | None:
+    """Extract token usage facts, turn-model mappings, and rate limits from one rollout line."""
+
+    try:
+        record = as_dict(json.loads(raw))
+    except (ValueError, RecursionError):
+        return None
+    if record is None:
+        return None
+    rtype = record.get("type")
+    payload = as_dict(record.get("payload")) or {}
+    if rtype == "turn_context":
+        turn_id = as_str(payload.get("turn_id"))
+        model = as_str(payload.get("model"))
+        if turn_id and model:
+            return UsageDelta(turn_models=((turn_id, clip(model, 160)),))
+        return None
+    if rtype == "token_usage_record":
+        usage = as_dict(payload.get("usage"))
+        if usage is None:
+            return None
+        response_id = as_str(payload.get("response_id"))
+        at = parse_timestamp(record.get("timestamp"))
+        inp = _token_count(usage.get("input_tokens"))
+        out = _token_count(usage.get("output_tokens"))
+        if response_id is None or at is None or inp is None or out is None:
+            return None
+        cached = _subset(_token_count(usage.get("cached_input_tokens")), inp)
+        cache_write = _subset(
+            _token_count(usage.get("cache_write_input_tokens")), inp - (cached or 0)
+        )
+        reasoning = _subset(_token_count(usage.get("reasoning_output_tokens")), out)
+        raw_model = as_str(payload.get("model"))
+        model = clip(raw_model, 160) if raw_model else None
+        fact = UsageFactRecord(
+            response_id=response_id,
+            at=at,
+            model=model,
+            input_tokens=inp,
+            output_tokens=out,
+            cached_input=cached,
+            cache_write_input=cache_write,
+            reasoning_output=reasoning,
+            turn_id=as_str(payload.get("turn_id")),
+        )
+        return UsageDelta(facts=(fact,), primary=True)
+    if rtype == "event_msg" and payload.get("type") == "token_count":
+        at = parse_timestamp(record.get("timestamp"))
+        limits: list[RateLimitRecord] = []
+        raw_limits = as_dict(payload.get("rate_limits"))
+        if at is not None and raw_limits is not None:
+            for window in ("primary", "secondary"):
+                entry = as_dict(raw_limits.get(window))
+                if entry is None:
+                    continue
+                used_raw = entry.get("used_percent")
+                used_pct: float | None = None
+                if isinstance(used_raw, (int, float)) and not isinstance(used_raw, bool):
+                    candidate = float(used_raw)
+                    if math.isfinite(candidate):
+                        used_pct = candidate
+                reset_at = parse_timestamp(entry.get("resets_at"))
+                if used_pct is not None or reset_at is not None:
+                    limits.append(
+                        RateLimitRecord(at=at, window=window, used_pct=used_pct, reset_at=reset_at)
+                    )
+        return UsageDelta(rate_limits=tuple(limits), legacy=True)
+    return None
+
+
 def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, DriftSummary]:
     """Stream the thread's events and its turns, and fill in what discovery left out.
 
-    Status comes from the last turn: ``failed`` when it has an error, ``unknown`` while
-    it is ``inProgress`` (an orphan until :func:`live` says otherwise), else ``finished``.
+    Status comes from the last turn: ``failed`` when it has an error, ``interrupted``
+    when aborted or interrupted, ``unknown`` while it is ``inProgress`` (an orphan until
+    :func:`live` says otherwise), else ``finished``.
     """
 
     drift = DriftCollector()
     records = 0
+    last_rollout_status: Status | None = None
     for event in _events(home, session.session_id, session.source_paths, drift):
         if event.raw_type != "thread_turn":
             records += 1
+        if event.kind not in ("context", "metering"):
+            if event.raw_type == "event_msg" and event.raw_subtype == "turn_aborted":
+                last_rollout_status = "interrupted"
+            elif event.kind == "error":
+                last_rollout_status = "failed"
+            else:
+                last_rollout_status = "finished"
     turns, status = _turns(home, session, drift)
+    if turns == 0 and status == "unknown" and last_rollout_status == "interrupted":
+        status = "interrupted"
     updated = dataclasses.replace(
         session,
-        ended_at=session.last_activity if status in ("finished", "failed") else None,
+        ended_at=(
+            session.last_activity if status in ("finished", "failed", "interrupted") else None
+        ),
         records=records,
         turns=turns,
         status=status,
@@ -848,7 +1026,7 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     return updated, merge_drift([drift.freeze(), schema_drift(home)])
 
 
-def _turns(home: Home, session: SessionSummary, drift: DriftCollector) -> tuple[int, str]:
+def _turns(home: Home, session: SessionSummary, drift: DriftCollector) -> tuple[int, Status]:
     """(turn count, status) from the thread's turns, segment by segment.
 
     Ordinals are not assumed to continue across segments, so turns are read per segment
@@ -882,6 +1060,8 @@ def _turns(home: Home, session: SessionSummary, drift: DriftCollector) -> tuple[
     if not rows:
         return 0, "unknown"
     last_status, last_error = rows[-1]
+    if last_status in ("interrupted", "cancelled", "canceled", "aborted"):
+        return len(rows), "interrupted"
     if last_error:
         return len(rows), "failed"
     if last_status == "inProgress":

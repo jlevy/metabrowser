@@ -16,7 +16,9 @@ reads one transcript within a byte budget. ``stream`` yields normalized events.
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
+import stat
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +34,9 @@ from .model import (
     LiveSession,
     PidProbe,
     SessionSummary,
+    Status,
+    UsageDelta,
+    UsageFactRecord,
     default_pid_probe,
     parse_timestamp,
 )
@@ -367,12 +372,88 @@ def _walk(
         drift.truncated = True
 
 
+def is_transcript_path(home: Home, path: Path) -> bool:
+    """True only when *path* is a regular transcript file under ``projects/`` inside *home*."""
+
+    if not path.name.endswith((".jsonl", ".jsonl.zst")) or not is_within(path, home.path):
+        return False
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISREG(info.st_mode):
+        return False
+    projects = home.path / "projects"
+    try:
+        if projects.is_symlink() or not projects.is_dir():
+            return False
+        rel = path.resolve().relative_to(projects.resolve())
+    except (OSError, ValueError):
+        return False
+    if not rel.parts:
+        return False
+    cur = projects
+    for part in rel.parts[:-1]:
+        cur = cur / part
+        try:
+            if cur.is_symlink() or not cur.is_dir():
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def _token_count(value: object) -> int | None:
+    number = as_int(value)
+    return number if number is not None and 0 <= number <= 2**53 - 1 else None
+
+
+def extract_usage_line(raw: bytes) -> UsageDelta | None:
+    """Extract one deduplicated response-level metering observation from a Claude JSONL line."""
+
+    try:
+        record = as_dict(json.loads(raw))
+    except (ValueError, RecursionError):
+        return None
+    if record is None or record.get("type") != "assistant" or record.get("isApiErrorMessage"):
+        return None
+    message = as_dict(record.get("message")) or {}
+    usage = as_dict(message.get("usage"))
+    if usage is None:
+        return None
+    response_id = as_str(message.get("id"))
+    at = parse_timestamp(record.get("timestamp"))
+    base_input = _token_count(usage.get("input_tokens"))
+    out = _token_count(usage.get("output_tokens"))
+    if response_id is None or at is None or base_input is None or out is None:
+        return None
+    cache_read = _token_count(usage.get("cache_read_input_tokens"))
+    cache_write = _token_count(usage.get("cache_creation_input_tokens"))
+    total_input = base_input + (cache_read or 0) + (cache_write or 0)
+    details = as_dict(usage.get("output_tokens_details")) or {}
+    thinking = _token_count(details.get("thinking_tokens"))
+    reasoning = thinking if thinking is not None and thinking <= out else None
+    raw_model = as_str(message.get("model"))
+    model = clip(raw_model, 160) if raw_model and raw_model != _SYNTHETIC_MODEL else None
+    fact = UsageFactRecord(
+        response_id=response_id,
+        at=at,
+        model=model,
+        input_tokens=total_input,
+        output_tokens=out,
+        cached_input=cache_read,
+        cache_write_input=cache_write,
+        reasoning_output=reasoning,
+    )
+    return UsageDelta(facts=(fact,), primary=True)
+
+
 def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, DriftSummary]:
     """Read the whole transcript, bounded, and fill in what the fast pass left out.
 
     A compressed transcript comes back unchanged. Status is ``failed`` when the last
-    conversation event is an error and ``finished`` otherwise; never ``running``, which
-    only :func:`live` can say.
+    conversation event is an error, ``interrupted`` when the last turn was aborted, and
+    ``finished`` otherwise; never ``running``, which only :func:`live` can say.
     """
 
     drift = DriftCollector()
@@ -390,7 +471,7 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     models: dict[str, None] = {}
     cwd = branch = title = None
     first = last = None
-    last_kind: str | None = None
+    last_status: Status = "finished"
     turn_origin: str | None = None
     for record, events, replay in _walk(path, session.session_id, subagent=subagent, drift=drift):
         records += 1
@@ -416,8 +497,15 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
             if record.get("isMeta") is not True:
                 turns += any(e.kind == "prompt" for e in events)
         for event in events:
-            if event.kind not in ("context", "metering"):
-                last_kind = event.kind
+            if event.raw_type == "system" and event.raw_subtype in (
+                "turn_aborted",
+                "interrupted",
+                "cancelled",
+                "canceled",
+            ):
+                last_status = "interrupted"
+            elif event.kind not in ("context", "metering", "control"):
+                last_status = "failed" if event.kind == "error" else "finished"
     origin = session.origin
     if not subagent and origin == "human" and turn_origin is not None:
         origin = turn_origin
@@ -433,7 +521,7 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
         replayed_records=replayed,
         turns=turns,
         models=tuple(models) or session.models,
-        status="failed" if last_kind == "error" else "finished",
+        status=last_status,
         family_versions=dict(FAMILY_VERSIONS),
     )
     return updated, drift.freeze()

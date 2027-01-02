@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 type CompatibilityStatus = Literal["ok", "newer", "unknown"]
-type StoreLocation = Literal["config", "cache", "cache_source"]
+type StoreLocation = Literal["config", "cache", "cache_source", "plugin_cache"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,6 +204,26 @@ def _pull_catalog_remedy() -> str:
     )
 
 
+def _check_agents_ledger(directory: Path, _source_slug: str | None) -> StoreCompatibility | None:
+    from metabrowser.builtin_plugins.agents.ledger import (
+        LEDGER_SCHEMA,
+        check_ledgers_compatibility,
+    )
+
+    verdict = check_ledgers_compatibility(directory)
+    if verdict is None:
+        return None
+    status, message, found = verdict
+    compat_status: CompatibilityStatus = "newer" if status == "newer" else "unknown"
+    return StoreCompatibility(
+        store_id="agents_ledger",
+        status=compat_status,
+        message=message,
+        found_version=found,
+        supported_version=str(LEDGER_SCHEMA),
+    )
+
+
 VERSIONED_STORES: Final[tuple[VersionedStore, ...]] = (
     VersionedStore(
         id="config",
@@ -248,6 +268,18 @@ VERSIONED_STORES: Final[tuple[VersionedStore, ...]] = (
         owner_module="metabrowser.builtin_plugins.github.pull_catalog",
         remedy=_pull_catalog_remedy,
         check=_check_pull_catalog,
+    ),
+    VersionedStore(
+        id="agents_ledger",
+        location="plugin_cache",
+        relative_path=_always("plugins/agents"),
+        owner_module="metabrowser.builtin_plugins.agents.ledger",
+        remedy=_always(
+            "Upgrade Metabrowser to a release that reads this agents ledger schema, "
+            "or remove plugins/agents/ledger-*.sqlite under your cache directory so "
+            "Metabrowser rebuilds it from the original agent transcripts."
+        ),
+        check=_check_agents_ledger,
     ),
 )
 

@@ -169,6 +169,24 @@ class FileChanged:
     type: Literal["file.changed"] = "file.changed"
 
 
+PLUGIN_EVENT_MAX_BYTES = 16 * 1024
+
+
+@dataclass(slots=True, frozen=True)
+class PluginEvent:
+    """A coalesced plugin invalidation pushed over the shared ``/api/events`` stream.
+
+    Plugins publish small JSON payloads naming what moved (for example a scope or cursor
+    generation) so active browser views fetch bounded deltas without opening extra
+    ``EventSource`` connections.
+    """
+
+    plugin: str
+    topic: str
+    payload: dict[str, Any]
+    type: Literal["plugin.event"] = "plugin.event"
+
+
 # ── Tail-event wire types ──────────────────────────────────────
 #
 # Defined and round-trip tested, but nothing constructs them: live log tailing is
@@ -233,6 +251,7 @@ StreamEvent = (
     | FsResyncRequired
     | CapabilityUpdate
     | FileChanged
+    | PluginEvent
     | Heartbeat
     | FileAppend
     | FileTruncate

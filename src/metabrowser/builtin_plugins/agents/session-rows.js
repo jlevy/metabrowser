@@ -51,6 +51,7 @@ const STATUS_BADGES = Object.freeze({
   running: "badge-running",
   finished: "badge-completed",
   failed: "badge-failed",
+  interrupted: "badge-interrupted",
 });
 
 /** @param {string} status */

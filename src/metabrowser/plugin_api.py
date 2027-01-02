@@ -10,8 +10,9 @@ names. Names can evolve before 1.0, with release notes documenting changes.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from metabrowser import jsonl_view
 from metabrowser.directory_content import (
@@ -20,6 +21,7 @@ from metabrowser.directory_content import (
     DirectoryRef,
     resolve_content_directory,
 )
+from metabrowser.events import PLUGIN_EVENT_MAX_BYTES
 from metabrowser.follow_file import (
     FollowChangedError,
     FollowLine,
@@ -49,6 +51,12 @@ from metabrowser.paths_safe import (
     register_root_callback,
 )
 from metabrowser.plugin_loader.availability import PluginAvailability
+from metabrowser.plugin_sqlite import (
+    DEFAULT_PLUGIN_SQLITE_VALUE_MAX_BYTES,
+    PluginSqliteStore,
+    open_plugin_sqlite,
+    scan_plugin_sqlite_versions,
+)
 from metabrowser.plugin_subprocess import (
     BoundedToolResult,
     ToolErrorCode,
@@ -136,6 +144,50 @@ from metabrowser.table_source import (
     text_cell,
 )
 from metabrowser.tool_install import Remedy
+
+if TYPE_CHECKING:
+    from starlette.applications import Starlette
+    from starlette.requests import Request
+
+
+def publish_plugin_event(
+    plugin: str,
+    topic: str,
+    payload: Mapping[str, object],
+    *,
+    app: Starlette | None = None,
+) -> bool:
+    """Publish a compact coalesced plugin invalidation onto the shared ``/api/events`` bus.
+
+    Safe to call from worker threads or request handlers. Returns ``True`` when queued
+    for delivery to at least one connected browser and ``False`` when no event bus or
+    client connection is active. Raises ``ValueError`` for an invalid plugin name, topic,
+    or oversized/non-JSON payload (bounded by :data:`PLUGIN_EVENT_MAX_BYTES`).
+    """
+    from metabrowser.events_route import publish_plugin_event as _publish
+
+    return _publish(plugin, topic, payload, app=app)
+
+
+def build_scoped_etag(identity: str) -> str:
+    """Build a strong RFC 7232 ETag scoped to this build and *identity*."""
+    from metabrowser.http_caching import build_scoped_etag as _build
+
+    return _build(identity)
+
+
+def etag_headers(etag: str) -> dict[str, str]:
+    """Return ``ETag`` and ``Cache-Control: no-cache`` headers for *etag*."""
+    from metabrowser.http_caching import etag_headers as _headers
+
+    return _headers(etag)
+
+
+def matches_if_none_match(request: Request, etag: str) -> bool:
+    """Return True when *request*'s ``If-None-Match`` header matches *etag*."""
+    from metabrowser.http_caching import matches_if_none_match as _matches
+
+    return _matches(request, etag)
 
 
 def resolve_path(requested: str) -> Path | None:
@@ -282,6 +334,7 @@ __all__ = [
     "ContentStat",
     "ContentUnavailableError",
     "ContentWindow",
+    "DEFAULT_PLUGIN_SQLITE_VALUE_MAX_BYTES",
     "FieldRef",
     "FieldType",
     "Filter",
@@ -292,8 +345,10 @@ __all__ = [
     "FollowLine",
     "FollowPage",
     "JsonlParseLimitError",
+    "PLUGIN_EVENT_MAX_BYTES",
     "PluginAvailability",
     "PluginCacheUnavailableError",
+    "PluginSqliteStore",
     "LogEvent",
     "LogParser",
     "MAX_CONTAINER_INNER_DEPTH",
@@ -333,6 +388,7 @@ __all__ = [
     "UnsupportedSourceCapabilityError",
     "blob_cell",
     "bound_cache_worker",
+    "build_scoped_etag",
     "coerce_filter_value",
     "content_generation",
     "create_parser",
@@ -342,9 +398,13 @@ __all__ = [
     "detect_adapter",
     "encode_cursor",
     "encode_key",
+    "etag_headers",
     "extract_agent_charts_cached",
     "integer_cell",
+    "matches_if_none_match",
     "open_content",
+    "open_plugin_sqlite",
+    "scan_plugin_sqlite_versions",
     "page_columns",
     "page_row_limit",
     "parse_position_key",
@@ -355,6 +415,7 @@ __all__ = [
     "jsonl_parse_max_bytes",
     "lookup_agent_charts",
     "plugin_cache_directory",
+    "publish_plugin_event",
     "read_content_window",
     "read_live_file",
     "real_cell",

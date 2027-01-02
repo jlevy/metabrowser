@@ -270,13 +270,19 @@ against every built-in plugin manifest and golden transcript.
 ## Agent Catalog
 
 The `agents` plugin keeps a catalog of the Claude Code, Codex, Antigravity, and Gemini
-CLI sessions under a served folder and answers five data hooks from it.
+CLI sessions under a served folder and answers six data hooks from it.
 The
 [operational views plan](../specs/active/plan-2026-11-19-agent-operations-views.md#engines-and-the-catalog)
-gives the design. `builtin_plugins/agents/homes.py` decides which folders hold a home
+and the
+[real-time agent conversations plan](../specs/active/plan-2026-12-30-realtime-agent-conversations-and-telemetry.md)
+give the design. `builtin_plugins/agents/homes.py` decides which folders hold a home
 (`homes_in`, and `holds_homes` for a view’s `offer`), `providers.py` registers each
-provider in `PROVIDERS`, `catalog.py` keeps the sessions current on a worker thread,
-`store.py` caches each summary, and `routes.py` serves them.
+provider in `PROVIDERS`, `ledger.py` maintains each home’s fail-closed SQLite WAL ledger
+(sessions, source byte-offset checkpoints, usage facts, turn models, and rate limits),
+`catalog.py` serves instant warm overlays and keeps sessions current on a worker thread,
+`monitor.py` runs priority-tiered hot/cold ingestion and coalesced `/api/events`
+invalidations for active watch leases, and `routes.py` serves them with build-scoped
+ETags (`304 Not Modified`).
 
 | Route | Parameters | Returns |
 | --- | --- | --- |
@@ -285,6 +291,7 @@ provider in `PROVIDERS`, `catalog.py` keeps the sessions current on a worker thr
 | `session` | `agent` and `id`, or `path`, the session’s source file | One row, its parent, its children, and its drift |
 | `records` | the session as above; `kind`, `tool`, `locator`, `limit`, `cursor` | One page of the session’s normalized events, with `next_cursor`, which is null at the end and where the scan bound stopped (`truncated`) |
 | `live` | `folder` | Sessions a pid file, an active turn, a recent update, or an Antigravity presence lock vouches for |
+| `watch` | `POST` JSON: `action` (`watch`/`unwatch`), `scope` (`home`/`session`), `folder` or `path` / `agent`+`id`, optional `ttl` | Deduplicated lease acceptance, applied TTL, and active watch count for `SessionMonitor` |
 
 Paths in `folder` and `path` are served-root-relative and resolve through `plugin_api`;
 every path in a response is relative to the served root, and a project shows the user’s

@@ -191,25 +191,20 @@ def test_default_probe_rejects_out_of_range_pids() -> None:
         assert not default_pid_probe(pid, "x")
 
 
-def test_default_probe_is_false_when_ps_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_default_probe_is_in_process_and_fails_closed_without_kernel_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from metabrowser.builtin_plugins.agents import model
+
     start = _own_proc_start()
 
-    def broken(*args: object, **kwargs: object) -> object:
-        raise FileNotFoundError("ps")
+    def forbid_subprocess(*args: object, **kwargs: object) -> object:
+        raise AssertionError("default_pid_probe must not fork a subprocess")
 
-    monkeypatch.setattr(subprocess, "run", broken)
-    assert not default_pid_probe(os.getpid(), start)
+    monkeypatch.setattr(subprocess, "run", forbid_subprocess)
+    assert default_pid_probe(os.getpid(), start)
 
-    def nonzero(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess([], 1, stdout=start, stderr="")
-
-    monkeypatch.setattr(subprocess, "run", nonzero)
-    assert not default_pid_probe(os.getpid(), start)
-
-    def empty(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
-        return subprocess.CompletedProcess([], 0, stdout="", stderr="")
-
-    monkeypatch.setattr(subprocess, "run", empty)
+    monkeypatch.setattr(model, "_pid_start_time_seconds", lambda _pid: None)
     assert not default_pid_probe(os.getpid(), start)
 
 

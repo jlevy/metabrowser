@@ -24,6 +24,7 @@ from .model import (
     LiveSession,
     PidProbe,
     SessionSummary,
+    UsageDelta,
 )
 
 if TYPE_CHECKING:
@@ -45,7 +46,11 @@ class Provider:
         None
     )
     discover_limit: Callable[[], int] | None = None
+    discover_since: Callable[[Home, float, DriftCollector], list[SessionSummary]] | None = None
     extra_key_files: Callable[[Path], Iterable[Path]] | None = None
+    extract_usage_line: Callable[[bytes], UsageDelta | None] | None = None
+    extract_usage_document: Callable[[Path], UsageDelta | None] | None = None
+    is_transcript_path: Callable[[Home, Path], bool] | None = None
 
 
 def provider_for(name: str | None) -> Provider | None:
@@ -122,6 +127,8 @@ PROVIDERS: Final[dict[Agent, Provider]] = {
         live=lambda home, now, probe: claude.live(home, now, probe),
         locate_by_path=_claude_locate,
         extra_key_files=_claude_extra_key_files,
+        extract_usage_line=claude.extract_usage_line,
+        is_transcript_path=claude.is_transcript_path,
     ),
     "codex": Provider(
         agent="codex",
@@ -133,6 +140,11 @@ PROVIDERS: Final[dict[Agent, Provider]] = {
         live=lambda home, now, _probe: codex.live(home, now),
         locate_by_path=_codex_locate,
         discover_limit=lambda: codex.DISCOVER_LIMIT,
+        discover_since=lambda home, since, drift: codex.discover(
+            home, codex.DISCOVER_LIMIT, drift, since=since
+        ),
+        extract_usage_line=codex.extract_usage_line,
+        is_transcript_path=codex.is_transcript_path,
     ),
     "antigravity": Provider(
         agent="antigravity",
@@ -144,6 +156,8 @@ PROVIDERS: Final[dict[Agent, Provider]] = {
         live=lambda home, now, _probe: antigravity.live(home, now),
         locate_by_path=antigravity.locate_by_path,
         discover_limit=lambda: antigravity.DISCOVER_LIMIT,
+        extract_usage_line=antigravity.extract_usage_line,
+        is_transcript_path=antigravity.is_transcript_path,
     ),
     "gemini": Provider(
         agent="gemini",
@@ -155,6 +169,8 @@ PROVIDERS: Final[dict[Agent, Provider]] = {
         live=lambda home, now, _probe: gemini.live(home, now),
         locate_by_path=gemini.locate_by_path,
         discover_limit=lambda: gemini.DISCOVER_LIMIT,
+        extract_usage_document=gemini.extract_usage_document,
+        is_transcript_path=gemini.is_transcript_path,
     ),
 }
 

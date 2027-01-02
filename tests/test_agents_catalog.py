@@ -19,10 +19,10 @@ from urllib.parse import urlencode
 
 import pytest
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import Response
 
 from metabrowser import server
-from metabrowser.builtin_plugins.agents import catalog, claude, codex, routes, store
+from metabrowser.builtin_plugins.agents import catalog, claude, codex, ledger, routes, store
 from metabrowser.builtin_plugins.agents.model import (
     DriftCollector,
     DriftSummary,
@@ -32,7 +32,7 @@ from metabrowser.builtin_plugins.agents.model import (
 from metabrowser.plugin_api import PluginCacheUnavailableError, plugin_cache_directory
 from tests import agents_synthetic_home as syn
 
-Handler = Callable[[Request], JSONResponse]
+Handler = Callable[[Request], Response]
 NOW = syn.NOW
 
 
@@ -121,23 +121,42 @@ def test_a_codex_key_follows_the_store_update_time_the_files_do_not_show(
 
 
 def test_entries_are_owner_only_and_hold_no_absolute_path(served: syn.SyntheticHomes) -> None:
-    ok(routes.catalog_handler)
-    cache = Path(os.environ["METABROWSER_CACHE_DIR"]) / "plugins" / "agents"
-    files = [p for p in cache.rglob("*") if p.is_file()]
-    assert len(files) == 13
-    for path in files:
-        assert stat.S_IMODE(path.stat().st_mode) == 0o600
-        assert str(served.root) not in path.read_text(encoding="utf-8")
-    for directory in [p for p in cache.rglob("*") if p.is_dir()]:
-        assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    import sqlite3
 
-
-def test_a_damaged_entry_is_a_miss_and_is_read_again(served: syn.SyntheticHomes) -> None:
     ok(routes.catalog_handler)
     catalog.reset()
     cache = Path(os.environ["METABROWSER_CACHE_DIR"]) / "plugins" / "agents"
-    victim = sorted(p for p in cache.rglob("*.json"))[0]
-    victim.write_text("{not json", encoding="utf-8")
+    ledgers = sorted(cache.glob("ledger-*.sqlite"))
+    assert len(ledgers) == 2
+    assert stat.S_IMODE(cache.stat().st_mode) == 0o700
+    total_rows = 0
+    for path in ledgers:
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        with sqlite3.connect(path) as conn:
+            rows = conn.execute("SELECT summary_json, drift_json FROM sessions").fetchall()
+            total_rows += len(rows)
+            for sjson, djson in rows:
+                assert str(served.root) not in str(sjson)
+                assert str(served.root) not in str(djson)
+    assert total_rows == 13
+
+
+def test_a_damaged_entry_is_a_miss_and_is_read_again(served: syn.SyntheticHomes) -> None:
+    import sqlite3
+
+    ok(routes.catalog_handler)
+    catalog.reset()
+    cache = Path(os.environ["METABROWSER_CACHE_DIR"]) / "plugins" / "agents"
+    victim_db = sorted(cache.glob("ledger-*.sqlite"))[0]
+    with sqlite3.connect(victim_db) as conn:
+        first_sid = conn.execute(
+            "SELECT session_id FROM sessions ORDER BY session_id LIMIT 1"
+        ).fetchone()[0]
+        conn.execute(
+            "UPDATE sessions SET summary_json = '{not json' WHERE session_id = ?",
+            (first_sid,),
+        )
+        conn.commit()
     body = ok(routes.catalog_handler)
     progress = body["progress"]
     assert isinstance(progress, dict)
@@ -267,7 +286,7 @@ def test_an_unavailable_cache_directory_still_answers_uncached(
     def refuse(_name: str) -> Path:
         raise PluginCacheUnavailableError("not private")
 
-    monkeypatch.setattr(store, "plugin_cache_directory", refuse)
+    monkeypatch.setattr(ledger, "plugin_cache_directory", refuse)
     body = ok(routes.catalog_handler)
     assert body["cache"] == {"state": "unavailable", "write_errors": 0}
     totals = body["totals"]
@@ -280,13 +299,25 @@ def test_an_unavailable_cache_directory_still_answers_uncached(
 def test_a_cache_that_cannot_be_written_degrades_to_uncached(
     served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Fail the entry publication after the private cache has been initialized.
+    import sqlite3
+
+    # Open both ledgers cleanly, then simulate read-only SQLite write failures on session saves.
     plugin_cache_directory("agents")
+    real_open = ledger.AgentLedger.open
 
-    def refuse(*_args: object) -> int:
-        raise PermissionError("read-only")
+    def open_readonly_writes(agent: object, home: Path) -> ledger.AgentLedger | None:
+        opened = real_open(agent, home)  # type: ignore[arg-type]
+        if opened is not None:
 
-    monkeypatch.setattr(os, "replace", refuse)
+            def fail_write(_fn: object) -> object:
+                raise sqlite3.OperationalError("attempt to write a readonly database")
+
+            monkeypatch.setattr(opened._store, "write", fail_write)  # pyright: ignore[reportPrivateUsage]
+        return opened
+
+    monkeypatch.setattr(
+        ledger.AgentLedger, "open", classmethod(lambda _cls, a, h: open_readonly_writes(a, h))
+    )
     body = ok(routes.catalog_handler)
     assert body["cache"] == {"state": "ok", "write_errors": 13}
     progress = body["progress"]
@@ -952,14 +983,16 @@ def test_an_empty_scan_after_a_full_one_does_not_prune_the_cache(
     served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ok(routes.catalog_handler, folder=".claude")
-    cache = Path(os.environ["METABROWSER_CACHE_DIR"]) / "plugins" / "agents"
-    before = sorted(p.name for p in cache.rglob("*.json") if p.parent.name.startswith("claude"))
+    opened = ledger.AgentLedger.open("claude", served.claude.path)
+    assert opened is not None
+    before = sorted(opened.load_all_sessions())
     assert len(before) == 5
     monkeypatch.setattr(claude, "discover", lambda _h: [])
     home = catalog.catalog_for(served.claude)
     assert home.complete(timeout=30)
     assert home.snapshot().total == 0
-    after = sorted(p.name for p in cache.rglob("*.json") if p.parent.name.startswith("claude"))
+    after = sorted(opened.load_all_sessions())
+    opened.close()
     assert after == before
 
 
@@ -967,8 +1000,10 @@ def test_a_scan_that_reported_read_errors_does_not_prune(
     served: syn.SyntheticHomes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     ok(routes.catalog_handler, folder=".codex")
-    cache = Path(os.environ["METABROWSER_CACHE_DIR"]) / "plugins" / "agents"
-    before = sorted(p.name for p in cache.rglob("*.json") if p.parent.name.startswith("codex"))
+    opened = ledger.AgentLedger.open("codex", served.codex.path)
+    assert opened is not None
+    before = sorted(opened.load_all_sessions())
+    assert len(before) == 8
     real = codex.discover
 
     def partial(home: Home, limit: int, drift: DriftCollector) -> list[SessionSummary]:
@@ -978,7 +1013,8 @@ def test_a_scan_that_reported_read_errors_does_not_prune(
 
     monkeypatch.setattr(codex, "discover", partial)
     assert catalog.catalog_for(served.codex).complete(timeout=30)
-    after = sorted(p.name for p in cache.rglob("*.json") if p.parent.name.startswith("codex"))
+    after = sorted(opened.load_all_sessions())
+    opened.close()
     assert after == before
 
 
@@ -988,11 +1024,11 @@ def test_a_cancelled_worker_does_not_prune(
     ok(routes.catalog_handler, folder=".claude")
     pruned: list[int] = []
 
-    def record(self: store.SummaryStore, keep: object) -> int:
+    def record(self: ledger.AgentLedger, keep: object) -> int:
         pruned.append(1)
         return 0
 
-    monkeypatch.setattr(store.SummaryStore, "prune", record)
+    monkeypatch.setattr(ledger.AgentLedger, "prune_sessions", record)
     home = catalog.catalog_for(served.claude)
     home.cancel()
     home._summarize(NOW)  # pyright: ignore[reportPrivateUsage]

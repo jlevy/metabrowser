@@ -31,6 +31,8 @@ from .model import (
     LiveSession,
     SessionSummary,
     Status,
+    UsageDelta,
+    UsageFactRecord,
     parse_timestamp,
 )
 from .readers import (
@@ -141,6 +143,12 @@ def _tool_summary(name: str, args: dict[str, object] | None) -> str:
     return name
 
 
+def is_transcript_path(home: Home, target: Path) -> bool:
+    """True only when *target* is a regular ``tmp/<slug>/chats/session-*.json`` inside *home*."""
+
+    return _is_chat_path(target, home)
+
+
 def _is_chat_path(path: Path, home: Home) -> bool:
     """True only when *path* is a regular ``tmp/<slug>/chats/session-*.json`` inside *home*."""
 
@@ -219,37 +227,21 @@ def discover(
 
     candidates.sort(key=lambda item: (-item[0], item[2].name))
     sessions: list[SessionSummary] = []
+    # Stat-only fast pass: never open or parse `session-*.json` during discovery.
+    # Titles, models, timestamps, and status are filled lazily by `summarize()`.
     for mtime, slug, chat_path, size_bytes in candidates[:limit]:
-        data = _read_chat_json(chat_path)
-        session_id = (as_str(data.get("sessionId")) if data else None) or chat_path.stem
-        started = parse_timestamp(data.get("startTime")) if data else None
-        updated = parse_timestamp(data.get("lastUpdated")) if data else None
-        title: str | None = None
-        models: list[str] = []
-        if data is not None:
-            for raw_msg in as_list(data.get("messages")):
-                msg = as_dict(raw_msg)
-                if msg is None:
-                    continue
-                if title is None and as_str(msg.get("type")) == "user":
-                    text = _text_from_content(msg.get("content"))
-                    if text.strip():
-                        title = clip(text)
-                model = as_str(msg.get("model"))
-                if model and model not in models:
-                    models.append(model)
         sessions.append(
             SessionSummary(
                 agent=AGENT,
-                session_id=session_id,
-                title=title,
+                session_id=chat_path.stem,
+                title=None,
                 origin="human",
                 cwd=slug_to_cwd.get(slug),
-                started_at=started,
-                ended_at=updated,
-                last_activity=updated if updated is not None else mtime,
+                started_at=None,
+                ended_at=None,
+                last_activity=mtime,
                 size_bytes=size_bytes,
-                models=tuple(models),
+                models=(),
                 status="unknown",
                 source_paths=(str(chat_path),),
                 family_versions={},
@@ -265,8 +257,8 @@ def _message_events(
     session_id: str,
     ordinal: int,
     drift: DriftCollector | None,
-) -> tuple[list[Event], str | None, str | None, bool]:
-    """Normalize one ``messages[]`` item into ``(events, model, prompt_title, is_error)``."""
+) -> tuple[list[Event], str | None, str | None, bool, bool]:
+    """Normalize one ``messages[]`` item into ``(events, model, prompt_title, is_error, is_interrupted)``."""
 
     raw_type = as_str(msg.get("type")) or "?"
     stamp = parse_timestamp(msg.get("timestamp"))
@@ -274,6 +266,8 @@ def _message_events(
     events: list[Event] = []
     prompt_title: str | None = None
     is_error = raw_type == "error"
+    msg_status = as_str(msg.get("status"))
+    is_interrupted = msg_status in ("cancelled", "canceled", "interrupted")
 
     def emit(
         locator: str,
@@ -307,7 +301,7 @@ def _message_events(
         summary = clip(text) if text.strip() else ""
         prompt_title = summary or None
         emit(str(ordinal), None, summary)
-        return events, model, prompt_title, False
+        return events, model, prompt_title, False, False
 
     if raw_type == "gemini":
         for idx, raw_thought in enumerate(as_list(msg.get("thoughts"))):
@@ -341,14 +335,15 @@ def _message_events(
             if (
                 "result" in tc
                 or "resultDisplay" in tc
-                or tc_status in ("success", "error", "cancelled")
+                or tc_status in ("success", "error", "cancelled", "canceled", "interrupted")
             ):
                 display = as_str(tc.get("resultDisplay")) or _text_from_content(tc.get("result"))
                 if not display and tc.get("result") is not None:
                     display = str(tc.get("result"))
-                failed = tc_status == "error"
-                if failed:
+                if tc_status == "error":
                     is_error = True
+                elif tc_status in ("cancelled", "canceled", "interrupted"):
+                    is_interrupted = True
                 emit(
                     f"{ordinal}:tool_result:{idx}",
                     "tool_result",
@@ -364,11 +359,11 @@ def _message_events(
             emit(f"{ordinal}:tokens", "tokens", f"in={inp} out={out} cache={cached}")
         if not events:
             emit(str(ordinal), "text", "")
-        return events, model, None, is_error
+        return events, model, None, is_error, is_interrupted
 
     content = _text_from_content(msg.get("content"))
     emit(str(ordinal), None, clip(content) if content.strip() else "")
-    return events, model, None, is_error
+    return events, model, None, is_error, is_interrupted
 
 
 def stream_file(path: Path, session_id: str) -> Iterator[Event]:
@@ -381,7 +376,7 @@ def stream_file(path: Path, session_id: str) -> Iterator[Event]:
         msg = as_dict(raw_msg)
         if msg is None:
             continue
-        events, _, _, _ = _message_events(msg, session_id=session_id, ordinal=index, drift=None)
+        events, _, _, _, _ = _message_events(msg, session_id=session_id, ordinal=index, drift=None)
         yield from events
 
 
@@ -394,6 +389,56 @@ def stream_session(home: Home, session: SessionSummary, source: Path | None) -> 
     if target is None or not _is_chat_path(target, home):
         return
     yield from stream_file(target, session.session_id)
+
+
+def _token_count(value: object) -> int | None:
+    number = as_int(value)
+    return number if number is not None and 0 <= number <= 2**53 - 1 else None
+
+
+def extract_usage_document(path: Path) -> UsageDelta | None:
+    """Extract deduplicated message-level token observations from one Gemini CLI chat JSON."""
+
+    try:
+        mtime = os.lstat(path).st_mtime
+    except OSError:
+        mtime = 0.0
+    data = _read_chat_json(path)
+    if data is None:
+        return None
+    fallback_at = parse_timestamp(data.get("lastUpdated")) or mtime
+    facts: list[UsageFactRecord] = []
+    for index, raw_msg in enumerate(as_list(data.get("messages")), start=1):
+        msg = as_dict(raw_msg)
+        if msg is None:
+            continue
+        tokens = as_dict(msg.get("tokens"))
+        if tokens is None:
+            continue
+        inp = _token_count(tokens.get("input"))
+        out = _token_count(tokens.get("output"))
+        if inp is None or out is None:
+            continue
+        at = parse_timestamp(msg.get("timestamp")) or fallback_at
+        cached = _token_count(tokens.get("cached"))
+        if cached is not None and cached > inp:
+            cached = None
+        thoughts = _token_count(tokens.get("thoughts"))
+        raw_model = as_str(msg.get("model"))
+        model = clip(raw_model, 160) if raw_model else None
+        response_id = as_str(msg.get("id")) or f"msg:{index}"
+        facts.append(
+            UsageFactRecord(
+                response_id=response_id,
+                at=at,
+                model=model,
+                input_tokens=inp,
+                output_tokens=out,
+                cached_input=cached,
+                reasoning_output=thoughts,
+            )
+        )
+    return UsageDelta(facts=tuple(facts), primary=bool(facts))
 
 
 def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, DriftSummary]:
@@ -430,7 +475,7 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     first_ts = parse_timestamp(data.get("startTime")) or session.started_at
     last_ts = parse_timestamp(data.get("lastUpdated")) or session.ended_at
     title = session.title
-    last_error = False
+    last_status: Status = "finished"
     for index, raw_msg in enumerate(as_list(data.get("messages")), start=1):
         msg = as_dict(raw_msg)
         if msg is None:
@@ -439,23 +484,33 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
         records += 1
         if as_str(msg.get("type")) == "user":
             turns += 1
-        events, model, prompt_title, is_error = _message_events(
+        events, model, prompt_title, is_error, is_interrupted = _message_events(
             msg, session_id=session.session_id, ordinal=index, drift=drift
         )
         if model and model not in models:
             models.append(model)
         if title is None and prompt_title:
             title = prompt_title
+        saw_substantive = False
         for event in events:
             if event.timestamp is not None:
                 first_ts = event.timestamp if first_ts is None else min(first_ts, event.timestamp)
                 last_ts = event.timestamp if last_ts is None else max(last_ts, event.timestamp)
             if event.kind not in ("context", "metering"):
-                last_error = event.kind == "error"
-        if is_error:
-            last_error = True
+                saw_substantive = True
+                if event.kind == "error" or event.raw_subtype == "error":
+                    last_status = "failed"
+                elif event.raw_subtype in ("cancelled", "canceled", "interrupted"):
+                    last_status = "interrupted"
+                else:
+                    last_status = "finished"
+        if not saw_substantive:
+            if is_error:
+                last_status = "failed"
+            elif is_interrupted:
+                last_status = "interrupted"
 
-    status: Status = "unknown" if records == 0 else ("failed" if last_error else "finished")
+    status: Status = "unknown" if records == 0 else last_status
     updated = dataclasses.replace(
         session,
         title=title,

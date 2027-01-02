@@ -244,16 +244,29 @@ def test_antigravity_rejects_traversal_ids_and_oversized_sqlite_titles(
 # -- Gemini CLI provider ------------------------------------------------------------------
 
 
-def test_gemini_cli_discover_summarize_stream_and_dangling_tmp(tmp_path: Path) -> None:
+def test_gemini_cli_discover_summarize_stream_and_dangling_tmp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     built = syn.build_gemini(tmp_path)
-    found = {s.session_id: s for s in gemini.discover(built.gemini)}
+
+    # discover() must be strictly stat-only: never open or parse chat JSON files.
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            gemini,
+            "_read_chat_json",
+            lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("discover parsed chat JSON")),
+        )
+        found = {s.session_id: s for s in gemini.discover(built.gemini)}
+
     assert set(found) == {syn.G1, syn.G2}
     assert found[syn.G1].cwd == "/work/zeta"
-    assert found[syn.G1].title == "Summarize the build scripts"
-    assert found[syn.G1].models == ("gemini-cli-2.5",)
+    assert found[syn.G1].title is None
+    assert found[syn.G1].models == ()
 
     s1, d1 = gemini.summarize(built.gemini, found[syn.G1])
     assert s1.status == "finished"
+    assert s1.title == "Summarize the build scripts"
+    assert s1.models == ("gemini-cli-2.5",)
     assert s1.turns == 1
     assert s1.records == 3
     assert d1.is_clean

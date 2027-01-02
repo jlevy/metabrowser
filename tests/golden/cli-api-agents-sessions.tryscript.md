@@ -10,7 +10,9 @@ env:
 before: >-
   uv --config-file "$TRYSCRIPT_TEST_DIR/../../uv.toml" run --frozen --no-sync
   --project "$TRYSCRIPT_TEST_DIR/../.." python "$TRYSCRIPT_TEST_DIR/../agents_synthetic_home.py" root
-  > fixture.log 2>&1
+  > fixture.log 2>&1 &&
+  printf '%s\n' '{"scope":"home","folder":""}' > watch.json &&
+  printf '%s\n' '{"action":"unwatch","scope":"home","folder":""}' > unwatch.json
 ---
 # Golden tests: one session, its records, and what is live, through `--api`
 
@@ -755,6 +757,44 @@ status: 200
       "updated_at": 1799999970.0
     }
   ]
+}
+? 0
+```
+
+## Test: session monitor watch leases
+
+```console
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/watch' --data watch.json -C root
+api: /api/plugin/agents/watch
+status: 200
+{
+  "action": "watch",
+  "scope": "home",
+  "folder": "",
+  "agent": null,
+  "session_id": null,
+  "path": null,
+  "accepted": true,
+  "ttl_seconds": 30.0,
+  "active_watches": 1
+}
+? 0
+```
+
+```console
+$ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/watch' --data unwatch.json -C root
+api: /api/plugin/agents/watch
+status: 200
+{
+  "action": "unwatch",
+  "scope": "home",
+  "folder": "",
+  "agent": null,
+  "session_id": null,
+  "path": null,
+  "accepted": false,
+  "ttl_seconds": 0.0,
+  "active_watches": 0
 }
 ? 0
 ```

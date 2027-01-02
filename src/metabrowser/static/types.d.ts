@@ -2901,6 +2901,11 @@ type MetabrowserSdk = {
     host: HTMLElement,
     options: { path: string; sourceText: string; signal?: AbortSignal },
   ): Promise<{ dispose(): void }>;
+  subscribePluginEvents?(
+    plugin: string,
+    topic: string,
+    handler: (payload: Record<string, unknown>) => void,
+  ): () => void;
   renderSourceView(
     container: HTMLElement,
     data: Record<string, unknown> & { content?: string; ext?: string },

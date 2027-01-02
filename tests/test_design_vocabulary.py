@@ -5377,6 +5377,7 @@ _BADGE_TONES = (
     "completed",
     "failed",
     "running",
+    "interrupted",
     "pending",
     "adapter",
     "compressed",
