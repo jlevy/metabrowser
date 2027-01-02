@@ -5,7 +5,7 @@ title: "Phase 5: Agents performance, caching, instant navigation, rendering poli
 kind: feature
 status: in_progress
 priority: 1
-version: 10
+version: 12
 spec_path: docs/project/specs/active/plan-2026-12-30-realtime-agent-conversations-and-telemetry.md
 refs:
   - kind: pr
@@ -27,10 +27,12 @@ child_order_hints:
   - is-01mb9534xxgzqy9hpqkkpmak5v
   - is-01mb9535mms52wk4117s0rj754
   - is-01mb95367ynbr5r208sr957qvp
+  - is-01mba8ep87973b6hksqajzt0xn
+  - is-01mba8errcwcnexbve7zn2k1w6
 hold: null
 hold_until: null
 created_at: 2027-01-01T17:34:29.849Z
-updated_at: 2027-01-01T22:18:09.413Z
+updated_at: 2027-01-02T03:52:52.202Z
 started_at: 2027-01-01T17:38:42.903Z
 ---
 Follow-up cleanup, performance, caching, and UX refactoring phase based on live testing of Stack #1341 on a real 165k-file / 2,380-session / 1.59 GB ~/.gemini/antigravity home. Ensures instant navigation with client+server caching, eliminates GIL/event-loop starvation during background indexing, fixes WAL usage_facts read-opcode truncation, removes raw-Markdown FOUC on Conversation open, surfaces above-the-fold design-system progress spinners with measured counts, and aligns the Agents Token Speedometer with the MenuMeters-style Cloud Status API Speedometer.

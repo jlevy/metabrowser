@@ -5,7 +5,7 @@ title: "PR #1442 (merge): guarded C-first YAML acceleration and CI parity lane"
 kind: task
 status: in_progress
 priority: 1
-version: 11
+version: 15
 spec_path: docs/project/specs/active/plan-2027-01-01-scalable-softschema-and-structured-browsing.md
 delegate: antigravity-969a4d86@spud10.local
 labels: []
@@ -21,9 +21,13 @@ child_order_hints:
   - is-01mba33q3e4hjxbbmmd871m2j3
   - is-01mba33tytfpwj9jazg0xsvb2h
   - is-01mba33zq5m1fg9zxsycvq55eq
+  - is-01mba8at7pqm5vn0wgx65m0spj
+  - is-01mba8ax6end8nyymvmdss74av
+  - is-01mba8azms71xcy7d9aetb3j2v
+  - is-01mba8b2yhqvtjvfcfbd43ww38
 hold: null
 hold_until: null
 created_at: 2027-01-02T01:50:05.445Z
-updated_at: 2027-01-02T02:19:36.027Z
+updated_at: 2027-01-02T03:50:51.592Z
 started_at: 2027-01-02T01:50:31.547Z
 ---
