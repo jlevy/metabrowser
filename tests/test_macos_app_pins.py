@@ -32,6 +32,7 @@ import pytest
 
 from devtools import app_contract
 from metabrowser.builtin_plugins.github import gh as github_gh
+from metabrowser.builtin_plugins.github import gh_status as github_gh_status
 from metabrowser.builtin_plugins.github import provider as github_provider
 from metabrowser.builtin_plugins.github import urls as github_urls
 from metabrowser.cache.acquire import RESERVATION_WAIT_S
@@ -532,15 +533,11 @@ def test_the_github_failures_the_app_reads_are_metabs(monkeypatch: pytest.Monkey
 
     The states in its table are ``metab``'s; the clone failures ``GitHubFailureTests.swift``
     diagnoses are the lines ``describe_remote_failure`` builds, prefixed as the CLI prints
-    an error; and the hint it reads to tell that no ``gh`` was found is the one the GitHub
-    provider gives. A start that fails as ``cli-github-not-found.txt`` records ends with
+    an error; the hints it reads to tell that ``gh`` is missing or older than ``GH_MINIMUM``
+    are the ones the GitHub provider gives; and the blocking pull-request sign-in lines
+    are ``GithubSignInRequiredError`` for ``gh_missing``, ``gh_too_old``, and
+    ``not_logged_in``. A start that fails as ``cli-github-not-found.txt`` records ends with
     the not-found lines.
-
-    Its ``not_logged_in`` and ``gh_missing`` samples are placeholders: the GitHub plugin's
-    messages name no state and reach no start's ``Error:`` line, so they are built here
-    from those messages with the state appended, a format ``metab`` does not print. They
-    hold the samples to the plugin's wording only, until the GitHub status check
-    (``mb-si2g``) decides how a start reports either state.
     """
 
     swift = (SHELL_CORE / "Folders" / "GitHubFailure.swift").read_text(encoding="utf-8")
@@ -552,31 +549,48 @@ def test_the_github_failures_the_app_reads_are_metabs(monkeypatch: pytest.Monkey
     )
     assert named, "GitHubFailure.kinds names no state"
     assert named <= states, f"states metab never names: {named - states}"
+    assert {"gh_missing", "gh_too_old", "not_logged_in"} <= named
 
     prefix = _swift_value("Folders/GitHubFailure.swift", "errorPrefix").strip('"')
-    hint = _swift_value("Folders/GitHubFailure.swift", "installHint").strip('"')
+    install_hint = _swift_value("Folders/GitHubFailure.swift", "installHint").strip('"')
+    upgrade_hint = _swift_value("Folders/GitHubFailure.swift", "upgradeHint").strip('"')
     repository = "https://github.com/octo/absent"
+
+    monkeypatch.setattr(github_provider, "kept_github_status", lambda: None)
     monkeypatch.setattr(github_provider, "gh_executable", lambda: "/opt/homebrew/bin/gh")
     found = prefix + describe_remote_failure("not_found_or_private", repository)
     monkeypatch.setattr(github_provider, "gh_executable", lambda: None)
     without_gh = prefix + describe_remote_failure("not_found_or_private", repository)
-    assert hint in without_gh and hint not in found
+    assert install_hint in without_gh and install_hint not in found
 
     printed = (GOLDEN / "cli-github-not-found.txt").read_text(encoding="utf-8").splitlines()
     assert found in printed and without_gh in printed
 
+    old_status = github_gh_status._too_old("/opt/homebrew/bin/gh", "2.80.0")
+    monkeypatch.setattr(github_provider, "gh_executable", lambda: "/opt/homebrew/bin/gh")
+    monkeypatch.setattr(github_provider, "kept_github_status", lambda: old_status)
+    not_found_old_gh = prefix + describe_remote_failure("not_found_or_private", repository)
+    assert upgrade_hint in not_found_old_gh and install_hint not in not_found_old_gh
+
+    missing_status = github_gh_status._refused(None, github_gh.GhUnavailableError())
+    logged_out_status = github_gh_status._refused(
+        "/opt/homebrew/bin/gh",
+        github_gh.GhError(github_gh._SIGN_IN_MESSAGE, state="not_logged_in"),
+    )
+    sign_in_required = {
+        f"{prefix}{github_provider.GithubSignInRequiredError(repository, 42, status)}"
+        for status in (missing_status, old_status, logged_out_status)
+    }
+
     demo = "https://github.com/octo/demo"
     samples = _swift_samples("GitHubFailureTests.swift", "GitHubFailureSamples")
     printed_states = ("network_unreachable", "timed_out", "rate_limited", "server_error")
-    placeholders = {
-        f"{prefix}{github_gh._SIGN_IN_MESSAGE} (not_logged_in)",
-        f"{prefix}{github_gh.GhUnavailableError()} (gh_missing)",
-    }
     built = {
         found,
         without_gh,
+        not_found_old_gh,
         *(prefix + describe_remote_failure(state, demo) for state in printed_states),
-        *placeholders,
+        *sign_in_required,
     }
     missing = built - samples
     assert not missing, f"GitHubFailureTests.swift no longer diagnoses what metab prints: {missing}"

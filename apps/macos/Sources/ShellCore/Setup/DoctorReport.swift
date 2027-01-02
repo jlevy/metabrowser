@@ -95,19 +95,57 @@ public nonisolated struct DoctorReport: Equatable, Sendable {
         }
     }
 
+    /// Structured GitHub CLI status decoded from Doctor's `github` object so both Check
+    /// Setup and the 3-part Settings > CLI Setup hub read live `gh` health without parsing
+    /// display prose.
+    public struct GitHubSummary: Equatable, Sendable {
+        public var state: String
+        public var message: String
+        public var ghPath: String?
+        public var ghVersion: String?
+        public var ghMinimum: String?
+        public var account: String?
+        public var remedy: Remedy?
+
+        public init(
+            state: String,
+            message: String,
+            ghPath: String? = nil,
+            ghVersion: String? = nil,
+            ghMinimum: String? = nil,
+            account: String? = nil,
+            remedy: Remedy? = nil
+        ) {
+            self.state = state
+            self.message = message
+            self.ghPath = ghPath
+            self.ghVersion = ghVersion
+            self.ghMinimum = ghMinimum
+            self.account = account
+            self.remedy = remedy
+        }
+    }
+
     /// Doctor found no problem. Individual warnings and provider limitations may remain.
     public var ok: Bool
     public var rows: [Row]
     /// False for a `metab` whose doctor reports no setup checks: one built before them.
     public var hasChecks: Bool
+    /// Structured GitHub CLI status from Doctor's `github` object, when decoded.
+    public var github: GitHubSummary?
 
     /// Rows that need the user's attention (excludes `.ok` and neutral `.info` rows).
     public var attentionRows: [Row] { rows.filter(\.state.needsAttention) }
 
-    public init(ok: Bool, rows: [Row], hasChecks: Bool) {
+    /// The `skill` check row when emitted by `metab doctor --json` (absent on older builds
+    /// before Phase 1 emitted an `info` row when uninstalled).
+    public var skillRow: Row? { rows.first { $0.id == "skill" } }
+
+    public init(ok: Bool, rows: [Row], hasChecks: Bool, github: GitHubSummary? = nil) {
         self.ok = ok
         self.rows = rows
         self.hasChecks = hasChecks
+        self.github = github
     }
 
     /// The report as text, for Copy Report: `lines` first, such as which app and which
@@ -369,12 +407,22 @@ public nonisolated enum DoctorRun {
                 id: "problems", title: "Problems", state: .problem, summary: "\(problems.count) problem(s)",
                 details: problems.map { DoctorReport.Detail(name: "problem", value: $0) }))
         }
+        var githubSummary: DoctorReport.GitHubSummary?
         switch wire.github {
-        case .read(let github): rows.append(gitHubRow(github))
+        case .read(let github):
+            rows.append(gitHubRow(github))
+            githubSummary = DoctorReport.GitHubSummary(
+                state: github.state,
+                message: github.message,
+                ghPath: github.ghPath,
+                ghVersion: github.ghVersion,
+                ghMinimum: github.ghMinimum,
+                account: github.account,
+                remedy: github.remedy.map(remedyOf))
         case .unreadable: rows.append(unreadableRow(id: "github", title: "GitHub CLI"))
         case nil: break
         }
-        return DoctorReport(ok: wire.ok, rows: rows, hasChecks: wire.checks != nil)
+        return DoctorReport(ok: wire.ok, rows: rows, hasChecks: wire.checks != nil, github: githubSummary)
     }
 
     private static func checkRow(_ check: Check) -> DoctorReport.Row {

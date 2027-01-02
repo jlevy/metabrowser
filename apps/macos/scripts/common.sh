@@ -479,5 +479,8 @@ refuse_ambient() {
     if [[ "$scenario" == no-metab && -e "$dir/uv" ]]; then
       die "$dir/uv would be found, so no-metab could not start without uv; run it on a Mac without uv outside ~/.local/bin, or run old-metab"
     fi
+    if [[ "$scenario" == no-gh || "$scenario" == old-gh || "$scenario" == logged-out-gh ]] && [[ -e "$dir/gh" ]]; then
+      die "$dir/gh would be found before the scratch HOME's; $scenario needs a Mac without gh outside ~/.local/bin"
+    fi
   done <<<"$2"
 }

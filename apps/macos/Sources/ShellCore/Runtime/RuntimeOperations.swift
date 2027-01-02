@@ -108,6 +108,16 @@ public final class RuntimeOperations {
     /// and why.
     public var onRefusal: (String, String) -> Void = { _, _ in }
 
+    /// Re-resolves companion tools (`git`, `gh`, `fdu`) against the current filesystem and
+    /// notifies observers when any tool path changes (for example, `gh` installed in
+    /// Terminal before clicking Run Doctor Again).
+    @discardableResult
+    public func refreshTools() -> Bool {
+        guard selection.refreshTools(work.tools) else { return false }
+        onChange()
+        return true
+    }
+
     /// Starts a search unless one is running. It counts as running from this call on, so
     /// a folder asked for in the same run-loop turn waits for it.
     public func beginDiscovery() {

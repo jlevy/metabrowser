@@ -39,16 +39,20 @@ import Testing
         #expect(ProjectLinks.website.absoluteString == "https://metabrowser.dev/")
         #expect(ProjectLinks.docs.absoluteString == "https://metabrowser.dev/docs/")
         #expect(ProjectLinks.setupHelp.absoluteString
-            == "https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup")
+            == "https://metabrowser.dev/docs/installation.html#diagnose-your-setup")
     }
 
     @Test func theSetupUvAndReleaseLinksMatchTheirDestinations() {
         #expect(ProjectLinks.uvInstallation.absoluteString
             == "https://docs.astral.sh/uv/getting-started/installation/")
+        #expect(ProjectLinks.ghInstallation.absoluteString == "https://cli.github.com/")
         #expect(ProjectLinks.macosSetupGuide.absoluteString
-            == "https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#the-macos-app")
+            == "https://metabrowser.dev/docs/macos.html")
         #expect(ProjectLinks.releases.absoluteString == "https://github.com/jlevy/metabrowser/releases")
-        for url in [ProjectLinks.uvInstallation, ProjectLinks.macosSetupGuide, ProjectLinks.releases] {
+        for url in [
+            ProjectLinks.uvInstallation, ProjectLinks.ghInstallation, ProjectLinks.macosSetupGuide,
+            ProjectLinks.releases,
+        ] {
             #expect(url.scheme == "https")
         }
     }

@@ -17,8 +17,19 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
 
     public enum ActionTarget: Equatable, Sendable {
         case openCLISetup
+        case openCheckSetup
         case openWebsite(URL)
         case dismiss
+    }
+
+    public struct ActionButton: Equatable, Sendable {
+        public var title: String
+        public var target: ActionTarget
+
+        public init(title: String, target: ActionTarget) {
+            self.title = title
+            self.target = target
+        }
     }
 
     public struct ActionSection: Equatable, Sendable, Identifiable {
@@ -40,8 +51,8 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
     /// Concise menu guidance shown on first-launch Welcome prompts instead of external
     /// website and documentation links so users know where Settings and Help live anytime.
     public static let welcomeGuidanceNotes: [String] = [
-        "See the metab CLI and other configuration setup under Settings… (⌘,).",
-        "Find links to the Metabrowser website and documentation in the Help menu.",
+        "Manage the metab CLI, optional GitHub CLI (gh), and Agent Skill in Settings… > CLI Setup (⌘,).",
+        "Run Help > Check Setup… anytime for full diagnostics, or find the website and documentation in the Help menu.",
     ]
 
     public var situation: Situation
@@ -52,6 +63,7 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
     public var primaryActionLabel: String
     public var secondaryActionLabel: String?
     public var primaryTarget: ActionTarget
+    public var auxiliaryAction: ActionButton?
     public var setupGuideURL: URL?
     public var releasesURL: URL?
     public var guidanceNotes: [String]
@@ -103,6 +115,7 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
         self.primaryActionLabel = "Open CLI Setup"
         self.secondaryActionLabel = "Not Now"
         self.primaryTarget = .openCLISetup
+        self.auxiliaryAction = nil
         self.setupGuideURL = ProjectLinks.installationGuide
         self.guidanceNotes = []
         self.actionSections = []
@@ -133,6 +146,7 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
             self.leadText =
                 "Metabrowser could not run the installed metab CLI. Open CLI Setup to inspect or update it, or check GitHub Releases if this app needs an update."
             self.detailText = summary
+            self.auxiliaryAction = ActionButton(title: "Check Setup…", target: .openCheckSetup)
             self.releasesURL = ProjectLinks.releases
 
         case .untrusted(let summary):
@@ -161,6 +175,7 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
         primaryActionLabel: String,
         secondaryActionLabel: String?,
         primaryTarget: ActionTarget,
+        auxiliaryAction: ActionButton? = nil,
         setupGuideURL: URL?,
         releasesURL: URL?,
         guidanceNotes: [String],
@@ -174,6 +189,7 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
         self.primaryActionLabel = primaryActionLabel
         self.secondaryActionLabel = secondaryActionLabel
         self.primaryTarget = primaryTarget
+        self.auxiliaryAction = auxiliaryAction
         self.setupGuideURL = setupGuideURL
         self.releasesURL = releasesURL
         self.guidanceNotes = guidanceNotes
@@ -307,6 +323,7 @@ public nonisolated struct StartupSetupPrompt: Equatable, Sendable {
             primaryActionLabel: appSection.buttonTitle,
             secondaryActionLabel: "Not Now",
             primaryTarget: appSection.target,
+            auxiliaryAction: auxiliaryAction,
             setupGuideURL: setupGuideURL,
             releasesURL: releasesURL,
             guidanceNotes: guidanceNotes,

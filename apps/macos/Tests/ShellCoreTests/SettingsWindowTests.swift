@@ -911,11 +911,11 @@ import Testing
             views(NSTextField.self, in: window.contentView).first { $0.stringValue == RuntimeSource.chosen.label })
         #expect(sourceField.isSelectable && !sourceField.isEditable)
 
-        let missingGhField = try #require(
+        let ghFramingField = try #require(
             views(NSTextField.self, in: window.contentView).first {
-                $0.stringValue.contains("private GitHub URLs")
+                $0.stringValue.contains("Local folders and Git history work fine without gh")
             })
-        #expect(missingGhField.isSelectable && !missingGhField.isEditable)
+        #expect(ghFramingField.isSelectable && !ghFramingField.isEditable)
 
         fixture.controller.show(.general)
         try #require(await eventually(within: .seconds(10)) {
@@ -1055,8 +1055,12 @@ import Testing
             expectedURL: ProjectLinks.releases,
             in: window.contentView)
         try await verifyLink(
-            title: "Installation and troubleshooting guide",
+            title: "Installation guide",
             expectedURL: ProjectLinks.installationGuide,
+            in: window.contentView)
+        try await verifyLink(
+            title: "cli.github.com",
+            expectedURL: ProjectLinks.ghInstallation,
             in: window.contentView)
 
         // Startup CLI setup prompt window (unavailable state exposing setup guide + Releases links)
@@ -1683,6 +1687,234 @@ import Testing
                 $0.stringValue == "Metabrowser and metab are up to date."
             }
         })
+    }
+
+    @Test func cliSetupThreePartHubRendersMetabGhAndSkillStatesAndNavigatesToCheckSetup() async throws {
+        // 1. Disconnected with uv already installed: marks uv ready instead of telling user to install uv.
+        let home = "/Volumes/Home"
+        let disconnected = await fixture(setup: nil)
+        disconnected.runtime.guide = SetupGuide(
+            tried: [],
+            binDirectory: "\(home)/.local/bin",
+            home: home,
+            uvInstalled: true,
+            uvPath: "/opt/homebrew/bin/uv")
+        disconnected.controller.show(.cliSetup)
+        defer { disconnected.window.orderOut(nil) }
+
+        try #require(await eventually(within: .seconds(10)) {
+            let texts = views(NSTextField.self, in: disconnected.window.contentView).map(\.stringValue)
+            return texts.contains("1. metab CLI")
+                && texts.contains("2. GitHub CLI (gh)")
+                && texts.contains("3. Agent & Skill Setup")
+                && texts.contains("uv is installed")
+                && texts.contains("Install metab first")
+        })
+        let disconnectedButtons = views(NSButton.self, in: disconnected.window.contentView)
+        #expect(!disconnectedButtons.contains { $0.accessibilityLabel() == "Copy \(SetupGuide.uvInstallCommand)" })
+        #expect(disconnectedButtons.contains { $0.accessibilityLabel() == "Copy \(SetupGuide.metabInstallCommand)" })
+        #expect(disconnectedButtons.contains { $0.accessibilityLabel() == "Copy \(SetupGuide.ghInstallCommand)" })
+        #expect(disconnectedButtons.contains { $0.accessibilityLabel() == "Copy \(SetupGuide.ghLoginCommand)" })
+
+        // Clicking Open Check Setup… navigates directly to the Check Setup tab, and Open CLI Setup returns.
+        let openDoctor = try #require(disconnectedButtons.first { $0.title == "Open Check Setup…" })
+        openDoctor.performClick(nil)
+        #expect(await eventually(within: .seconds(10)) { disconnected.controller.selected == .checkSetup })
+
+        // 2. Connected hub across gh states (missing, too old, logged out, missing scope, ready, offline)
+        //    and skill states (absent/pre-Phase-1, info, ok, outdated, modified).
+        let connected = await fixture()
+        connected.controller.show(.cliSetup)
+        defer { connected.window.orderOut(nil) }
+
+        // Pre-Phase-1 Doctor payload (no skill row) + gh_missing
+        connected.checkSetup.answer = .report(DoctorReport(
+            ok: true,
+            rows: [
+                .init(id: "github", title: "GitHub CLI", state: .warning, summary: "gh not found"),
+            ],
+            hasChecks: true,
+            github: .init(
+                state: "gh_missing",
+                message: "Metabrowser could not find GitHub CLI (gh).",
+                ghMinimum: "2.81.0",
+                remedy: .init(text: "Install GitHub CLI.", command: "brew install gh", url: ProjectLinks.ghInstallation))))
+        try #require(await eventually(within: .seconds(10)) {
+            let texts = views(NSTextField.self, in: connected.window.contentView).map(\.stringValue)
+            return texts.contains("Ready")
+                && texts.contains("Not Installed")
+                && texts.contains { $0.contains("Local folders and Git history work fine without gh") }
+                && views(NSButton.self, in: connected.window.contentView).contains {
+                    $0.accessibilityLabel() == "Copy \(SetupGuide.skillInstallCommand)"
+                }
+        })
+
+        // gh_too_old + skill info (post-Phase-1 uninstalled)
+        connected.checkSetup.answer = .report(DoctorReport(
+            ok: true,
+            rows: [
+                .init(
+                    id: "skill", title: "Agent skill", state: .info,
+                    summary: "No managed agent skill is installed.",
+                    remedy: .init(text: "Install skill:", command: "metab skill install --global")),
+            ],
+            hasChecks: true,
+            github: .init(
+                state: "gh_too_old",
+                message: "gh 2.80.0 is too old.",
+                ghPath: "/opt/homebrew/bin/gh",
+                ghVersion: "2.80.0",
+                ghMinimum: "2.81.0",
+                remedy: .init(text: "Update GitHub CLI.", command: "brew upgrade gh"))))
+        try #require(await eventually(within: .seconds(10)) {
+            let texts = views(NSTextField.self, in: connected.window.contentView).map(\.stringValue)
+            return texts.contains("Update Needed")
+                && texts.contains { $0.contains("Found gh 2.80.0") }
+                && views(NSButton.self, in: connected.window.contentView).contains {
+                    $0.accessibilityLabel() == "Copy brew upgrade gh"
+                }
+        })
+
+        // not_logged_in + skill outdated
+        connected.checkSetup.answer = .report(DoctorReport(
+            ok: true,
+            rows: [
+                .init(
+                    id: "skill", title: "Agent skill", state: .warning,
+                    summary: "installed agent skill (global) differs from metab 0.22.0",
+                    remedy: .init(text: "Update skill:", command: "metab skill install --global")),
+            ],
+            hasChecks: true,
+            github: .init(
+                state: "not_logged_in",
+                message: "GitHub CLI is not signed in to github.com.",
+                ghPath: "/opt/homebrew/bin/gh",
+                ghVersion: "2.98.0",
+                ghMinimum: "2.81.0",
+                remedy: .init(text: "Sign in:", command: "gh auth login --hostname github.com"))))
+        try #require(await eventually(within: .seconds(10)) {
+            let texts = views(NSTextField.self, in: connected.window.contentView).map(\.stringValue)
+            return texts.contains("Not Signed In") && texts.contains("Update available")
+        })
+
+        // ready (@octo-reader) + skill ok (Up to date)
+        connected.checkSetup.answer = .report(DoctorReport(
+            ok: true,
+            rows: [
+                .init(
+                    id: "skill", title: "Agent skill", state: .ok,
+                    summary: "installed agent skill (global) matches metab 0.22.0"),
+            ],
+            hasChecks: true,
+            github: .init(
+                state: "ok",
+                message: "Signed in as octo-reader.",
+                ghPath: "/opt/homebrew/bin/gh",
+                ghVersion: "2.98.0",
+                ghMinimum: "2.81.0",
+                account: "octo-reader")))
+        try #require(await eventually(within: .seconds(10)) {
+            let texts = views(NSTextField.self, in: connected.window.contentView).map(\.stringValue)
+            return texts.contains("@octo-reader")
+                && texts.contains("gh 2.98.0")
+                && texts.contains("Up to date")
+        })
+
+        // offline + skill local modifications
+        connected.checkSetup.answer = .report(DoctorReport(
+            ok: true,
+            rows: [
+                .init(
+                    id: "skill", title: "Agent skill", state: .warning,
+                    summary: "installed agent skill (global) has local modifications",
+                    remedy: .init(text: "Inspect changes:", command: "metab skill status")),
+            ],
+            hasChecks: true,
+            github: .init(
+                state: "network_error",
+                message: "Offline mode skipped check.",
+                ghPath: "/opt/homebrew/bin/gh",
+                ghVersion: "2.98.0",
+                ghMinimum: "2.81.0",
+                account: "octo-reader")))
+        try #require(await eventually(within: .seconds(10)) {
+            let texts = views(NSTextField.self, in: connected.window.contentView).map(\.stringValue)
+            return texts.contains("Offline")
+                && texts.contains("Offline — skipped GitHub sign-in check.")
+                && texts.contains("Local modifications")
+        })
+
+        // Check Setup tab renders local-only note on GitHub CLI warning and Open CLI Setup button.
+        connected.checkSetup.answer = .report(DoctorReport(
+            ok: true,
+            rows: [
+                .init(id: "github", title: "GitHub CLI", state: .warning, summary: "GitHub CLI not found."),
+            ],
+            hasChecks: true))
+        connected.controller.show(.checkSetup)
+        try #require(await eventually(within: .seconds(10)) {
+            views(NSTextField.self, in: connected.window.contentView).contains {
+                $0.stringValue.contains("Local folders and Git history work fine without gh")
+            } && views(NSButton.self, in: connected.window.contentView).contains {
+                $0.title == "Open CLI Setup"
+            }
+        })
+        let backToSetup = try #require(
+            views(NSButton.self, in: connected.window.contentView).first { $0.title == "Open CLI Setup" })
+        backToSetup.performClick(nil)
+        #expect(await eventually(within: .seconds(10)) { connected.controller.selected == .cliSetup })
+    }
+
+    @Test func statusViewGitHubFailureExposesBothCLISetupAndCheckSetupButtons() async throws {
+        await runAppKitEventLoop()
+        let status = WindowStatus()
+        let repo = URL(string: "https://github.com/octo/absent")!
+        let failure = ServerFailure(
+            summary: "exit status 1",
+            recentOutput: [GitHubFailureSamples.ghTooOld]
+        ).diagnosingGitHub(repository: repo)
+        #expect(failure.gitHub?.kind == .gitHubCLITooOld)
+        status.phase = .failed(failure)
+
+        let openedSetup = Recorder<Bool>()
+        let openedDoctor = Recorder<Bool>()
+        let hosting = NSHostingController(rootView: StatusView(
+            folderName: "absent",
+            folderPath: repo.absoluteString,
+            status: status,
+            retry: {},
+            openServerLog: {},
+            showSettings: { openedSetup.append(true) },
+            openCheckSetup: { openedDoctor.append(true) }))
+        hosting.sizingOptions = []
+        let window = NSWindow(
+            contentRect: NSRect(x: 100, y: 100, width: 760, height: 520),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false)
+        window.animationBehavior = .none
+        window.isReleasedWhenClosed = false
+        window.contentViewController = hosting
+        window.setContentSize(NSSize(width: 760, height: 520))
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+
+        try #require(await eventually(within: .seconds(10)) {
+            let buttons = views(NSButton.self, in: window.contentView)
+            return buttons.contains { $0.title == "CLI Setup…" }
+                && buttons.contains { $0.title == "Check Setup…" }
+                && views(NSTextField.self, in: window.contentView).contains {
+                    $0.stringValue == "GitHub CLI needs an update"
+                }
+        })
+        let cliButton = try #require(
+            views(NSButton.self, in: window.contentView).first { $0.title == "CLI Setup…" })
+        let doctorButton = try #require(
+            views(NSButton.self, in: window.contentView).first { $0.title == "Check Setup…" })
+        cliButton.performClick(nil)
+        doctorButton.performClick(nil)
+        #expect(openedSetup.all == [true])
+        #expect(openedDoctor.all == [true])
     }
 
     /// `tests/golden/cli-doctor.tryscript.md`'s `metab --doctor --json`, as `DoctorReportTests` reads it.

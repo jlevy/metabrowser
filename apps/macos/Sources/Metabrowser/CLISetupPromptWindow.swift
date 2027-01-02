@@ -11,6 +11,7 @@ final class CLISetupPromptWindowController: NSWindowController, NSWindowDelegate
     static let contentWidth: CGFloat = 520
 
     var onContinue: () -> Void = {}
+    var onOpenCheckSetup: () -> Void = {}
     var onAction: ((StartupSetupPrompt.ActionTarget) -> Void)?
     var onDismiss: () -> Void = {}
 
@@ -76,6 +77,8 @@ final class CLISetupPromptWindowController: NSWindowController, NSWindowDelegate
         switch target {
         case .openCLISetup:
             onContinue()
+        case .openCheckSetup:
+            onOpenCheckSetup()
         case .openWebsite(let url):
             NSWorkspace.shared.open(url)
             onDismiss()
@@ -190,6 +193,11 @@ struct CLISetupPromptView: View {
                 .textSelection(.enabled)
             }
             HStack {
+                if let auxiliary = prompt.auxiliaryAction {
+                    NativePushButton(title: auxiliary.title) {
+                        onAction(auxiliary.target)
+                    }
+                }
                 Spacer()
                 if let secondary = prompt.secondaryActionLabel {
                     NativePushButton(

@@ -541,6 +541,16 @@ def test_golden_app_contract(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
         run("help/in-terminal"),
         run("open-with-destination/in-terminal", {"target": served}),
     ]
+    # Shown skill-install commands run in isolated scratch HOME/cwd so they never leave
+    # a managed skill behind for the `_doctor(sandbox)` blocks below.
+    skill_home = sandbox.root / "skill-home"
+    skill_project = sandbox.root / "skill-project"
+    skill_home.mkdir()
+    skill_project.mkdir()
+    blocks.append(run("skill-install-global/in-terminal", env={"HOME": str(skill_home)}))
+    with sandbox.monkeypatch.context() as patched:
+        patched.chdir(skill_project)
+        blocks.append(run("skill-install-project/in-terminal", env={"HOME": str(skill_home)}))
     # What a GitHub link opens: each kind the app knows, and a refusal.
     for name, link, status in (
         ("repository", "https://github.com/Octo/Demo.git", 0),

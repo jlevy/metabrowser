@@ -184,6 +184,19 @@ public final class RuntimeSelection {
         return adopt(RuntimeSetup(runtime: runtime, tools: current.tools))
     }
 
+    /// Re-resolves companion tools (`git`, `gh`, `fdu`) for the current runtime without
+    /// restarting discovery, saving and reporting whether any tool path changed.
+    @discardableResult
+    public func refreshTools(_ resolve: (ToolPaths?) -> ToolPaths) -> Bool {
+        guard var current = setup else { return false }
+        let updated = resolve(current.tools)
+        guard updated != current.tools else { return false }
+        current.tools = updated
+        settings.save(current)
+        setup = current
+        return true
+    }
+
     private func next(_ started: Operation) -> Ticket {
         switch started {
         case .search: isSearchUnanswered = false

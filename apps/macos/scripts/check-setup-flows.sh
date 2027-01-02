@@ -6,7 +6,7 @@
 # It exits nonzero if any check it makes itself failed.
 #
 #   make macos-app            # first, and `make install` at the repository root
-#   scripts/check-setup-flows.sh no-metab|old-metab|disk-image
+#   scripts/check-setup-flows.sh no-metab|old-metab|disk-image|no-gh|old-gh|logged-out-gh
 #
 # Each run uses a copy of the app with its own bundle identifier and its own name, and a
 # scratch HOME. The identifier keeps the development app's saved runtime, recent
@@ -27,8 +27,8 @@ source scripts/common.sh
 
 scenario="${1:-}"
 case "$scenario" in
-  no-metab | old-metab | disk-image) ;;
-  *) die "usage: scripts/check-setup-flows.sh no-metab|old-metab|disk-image" ;;
+  no-metab | old-metab | disk-image | no-gh | old-gh | logged-out-gh) ;;
+  *) die "usage: scripts/check-setup-flows.sh no-metab|old-metab|disk-image|no-gh|old-gh|logged-out-gh" ;;
 esac
 
 variant_settings dev
@@ -149,22 +149,24 @@ case "$scenario" in
   no-metab)
     launch "$copy" "$folder"
     step "No uv and no metab" \
-      "The non-modal \"Metabrowser CLI Setup\" startup prompt opens explaining that Metabrowser requires metab via uv." \
-      "Check the GitHub setup instructions link, then click \"Continue Setup\"." \
-      "The startup prompt closes and Settings opens on \"CLI Setup\" (5 tabs: CLI Setup, General, Folders, Plugins, Check Setup)." \
-      "CLI Setup shows \"Install the metab CLI\". Check the docs.astral.sh/uv link and copyable installer in Step 1, Step 2 (uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest')," \
-      "Step 3 (\"Watching for metab in:\" ~/.local/bin), the \"Using a coding agent?\" card (\"Copy Instructions for Agent\")," \
-      "prominent \"Refresh\", \"Choose metab…\", and \"Places looked\" scrolling within the tab." \
+      "The non-modal \"Metabrowser CLI Setup\" startup prompt opens explaining that Metabrowser requires metab." \
+      "Check the installation guide link, then click \"Open CLI Setup\"." \
+      "The startup prompt closes and Settings opens on \"CLI Setup\" (6 tabs: CLI Setup, General, Folders, Plugins, Check Setup, Updates)." \
+      "CLI Setup shows the 3 numbered sections: 1. metab CLI (Required), 2. GitHub CLI (gh) (Optional), and 3. Agent & Skill Setup (Optional)." \
+      "Under Section 1, check the docs.astral.sh/uv link and copyable uv installer, copyable metab install command, watching ~/.local/bin," \
+      "the action bar (prominent \"Refresh\", \"Choose metab…\", \"Open Check Setup…\", and \"Installation guide\")," \
+      "Section 2 calm local-files-work framing + brew install gh / gh auth login commands, Section 3 Agent Skill note + \"Instructions for a Coding Agent\" (\"Copy Instructions for Agent\")," \
+      "and \"Places looked\" scrolling within the tab." \
       "Check that \"General\" shows session restore and external-link preview toggles, and \"Folders\" keeps Cache and Logs reachable without a runtime." \
       "No folder window opens."
     install_link "$uv_path" "$home/.local/bin/uv"
     step "uv installed (linked into the scratch ~/.local/bin)" \
-      "Settings > CLI Setup still shows the required runtime and watches ~/.local/bin." \
-      "Clicking Refresh stays in Settings (never re-popping the startup prompt), reports no usable metab, and opens no folder window."
+      "Clicking Refresh stays in Settings (never re-popping the startup prompt), marks uv as installed, and skips telling you to install uv again." \
+      "No folder window opens."
     install_link "$checkout_metab" "$home/.local/bin/metab"
     step "metab installed (this checkout's, linked into the scratch ~/.local/bin)" \
       "Within a few seconds, the notes folder opens in its own window without clicking Refresh (and any open startup prompt auto-dismisses)." \
-      "Settings > CLI Setup shows metab $current from ~/.local/bin and the inline \"Install or Upgrade\" section."
+      "Settings > CLI Setup shows metab $current Ready from ~/.local/bin, live gh status in Section 2, and copyable metab skill install --global in Section 3."
     ;;
   old-metab)
     install_link "$uv_path" "$home/.local/bin/uv"
@@ -172,7 +174,7 @@ case "$scenario" in
     launch "$copy" "$folder"
     step "An older metab (a stand-in that reports 0.12.0)" \
       "The startup \"Metabrowser CLI Setup\" prompt opens naming metab 0.12.0 at ~/.local/bin/metab as older than required." \
-      "Click \"Continue Setup\": Settings opens on \"CLI Setup\" with \"Update metab to ... or later\", the incompatibility notice," \
+      "Click \"Open CLI Setup\": Settings opens on \"CLI Setup\" with \"Update metab to ... or later\", the incompatibility notice," \
       "copyable \"uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'\", and \"Copy Instructions for Agent\"." \
       "No folder window opens."
     if [[ -n "$(server_pids)" ]]; then
@@ -203,6 +205,53 @@ case "$scenario" in
       "Show in Finder opens the Applications folder and selects the app in the image; nothing is moved." \
       "Continue dismisses it, and Don't remind me stops it for this copy's identity." \
       "If launched without metab, the startup CLI setup prompt waits until this alert is dismissed rather than overlapping it."
+    ;;
+  no-gh)
+    install_link "$checkout_metab" "$home/.local/bin/metab"
+    launch "$copy" "$folder"
+    step "metab ready without GitHub CLI (no-gh)" \
+      "The local notes folder opens cleanly without errors." \
+      "Open Settings > CLI Setup (⌘,): Section 1 shows metab $current Ready; Section 2 shows GitHub CLI (gh) Not Installed (optional)" \
+      "with calm local-files-work framing, copyable brew install gh, cli.github.com link, and copyable gh auth login --hostname github.com." \
+      "Click \"Open Check Setup…\": Doctor shows GitHub CLI warning with the calm local-only compatibility note and an \"Open CLI Setup\" button."
+    ;;
+  old-gh)
+    install_link "$checkout_metab" "$home/.local/bin/metab"
+    printf 'export PATH="$HOME/.local/bin:$PATH"\n' >"$home/.zprofile"
+    printf 'export PATH="$HOME/.local/bin:$PATH"\n' >"$home/.bash_profile"
+    cat >"$home/.local/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then
+  echo "gh version 2.80.0 (2025-09-01)"
+  exit 0
+fi
+echo "unknown flag: --json" >&2
+exit 1
+EOF
+    chmod 755 "$home/.local/bin/gh"
+    launch "$copy" "$folder"
+    step "Older GitHub CLI (gh 2.80.0 stand-in)" \
+      "Open Settings > CLI Setup (⌘,): Section 2 shows \"Update Needed\", names gh 2.80.0 vs 2.81.0+, and shows copyable brew upgrade gh + cli.github.com." \
+      "Try File > Open URL… on an uncached GitHub pull request URL: StatusView shows \"GitHub CLI needs an update\", brew upgrade gh, and both \"Check Setup…\" and \"CLI Setup…\" buttons."
+    ;;
+  logged-out-gh)
+    install_link "$checkout_metab" "$home/.local/bin/metab"
+    printf 'export PATH="$HOME/.local/bin:$PATH"\n' >"$home/.zprofile"
+    printf 'export PATH="$HOME/.local/bin:$PATH"\n' >"$home/.bash_profile"
+    cat >"$home/.local/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then
+  echo "gh version 2.98.0 (2026-10-01)"
+  exit 0
+fi
+echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2
+exit 1
+EOF
+    chmod 755 "$home/.local/bin/gh"
+    launch "$copy" "$folder"
+    step "Signed-out GitHub CLI (gh 2.98.0 stand-in)" \
+      "Open Settings > CLI Setup (⌘,): Section 2 shows \"Not Signed In\" with copyable gh auth login --hostname github.com." \
+      "Click \"Open Check Setup…\": Doctor shows GitHub CLI warning with \"Copy Fix\" and calm local-only compatibility note."
     ;;
 esac
 echo

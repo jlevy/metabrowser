@@ -19,10 +19,11 @@ public nonisolated enum ProjectLinks {
     public static let releasesManifest = URL(string: "https://metabrowser.dev/releases.json")!
     public static let installationGuide = URL(string: "https://metabrowser.dev/docs/installation.html")!
     public static let setupHelp = URL(
-        string: "https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#diagnose-your-setup")!
+        string: "https://metabrowser.dev/docs/installation.html#diagnose-your-setup")!
     public static let uvInstallation = URL(string: "https://docs.astral.sh/uv/getting-started/installation/")!
+    public static let ghInstallation = URL(string: "https://cli.github.com/")!
     public static let macosSetupGuide = URL(
-        string: "https://github.com/jlevy/metabrowser/blob/main/docs/guide-installation.md#the-macos-app")!
+        string: "https://metabrowser.dev/docs/macos.html")!
     public static let releases = URL(string: "https://github.com/jlevy/metabrowser/releases")!
 }
 

@@ -514,6 +514,20 @@ exit: 0
 --- stderr ---
 --- contract ---
 open-with-destination/in-terminal
+# HOME=<ROOT>/skill-home metab skill install --global --claude
+exit: 0
+--- stdout ---
+<shown as written, not read>
+--- stderr ---
+--- contract ---
+skill-install-global/in-terminal
+# HOME=<ROOT>/skill-home metab skill install --project
+exit: 0
+--- stdout ---
+<shown as written, not read>
+--- stderr ---
+--- contract ---
+skill-install-project/in-terminal
 # metab open https://github.com/Octo/Demo.git --dry-run --json
 exit: 0
 --- stdout ---

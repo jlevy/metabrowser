@@ -155,6 +155,7 @@ nonisolated enum ContractGolden {
         "updates/offline-behind", "updates-refresh/offline-clean",
         "doctor/clean", "doctor/offline", "doctor/as-the-app",
         "acquire/in-terminal", "help/in-terminal", "open-with-destination/in-terminal",
+        "skill-install-global/in-terminal", "skill-install-project/in-terminal",
     ]
 
     @Test func everyScenarioOfTheGoldenIsReadHere() {
@@ -654,6 +655,10 @@ nonisolated enum ContractGolden {
         #expect(help.stdout == [ContractGolden.shown])
         let openWithDestination = try block("open-with-destination/in-terminal")
         #expect(openWithDestination.stdout == [ContractGolden.shown])
+        let skillGlobal = try block("skill-install-global/in-terminal")
+        #expect(skillGlobal.stdout == [ContractGolden.shown])
+        let skillProject = try block("skill-install-project/in-terminal")
+        #expect(skillProject.stdout == [ContractGolden.shown])
         let app = AppIdentity(infoDictionary: [
             "CFBundleName": "Metabrowser",
             "CFBundleShortVersionString": "0.2.0",
@@ -665,5 +670,8 @@ nonisolated enum ContractGolden {
         #expect(instructions.contains("metab " + help.words.joined(separator: " ")))
         #expect(instructions.contains("--open-in"))
         #expect(openWithDestination.words.contains("--open-in"))
+        #expect(instructions.contains(SetupGuide.skillInstallCommand))
+        #expect(skillGlobal.words.contains("--global") && skillGlobal.words.contains("--claude"))
+        #expect(skillProject.words.contains("--project"))
     }
 }

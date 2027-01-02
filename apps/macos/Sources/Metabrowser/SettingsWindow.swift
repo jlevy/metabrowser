@@ -86,18 +86,22 @@ final class SettingsWindowController: NSWindowController {
         let openSetup: () -> Void = { [weak tabs] in
             tabs?.selectedTabViewItemIndex = SettingsTab.cliSetup.rawValue
         }
+        let openCheckSetup: () -> Void = { [weak tabs] in
+            tabs?.selectedTabViewItemIndex = SettingsTab.checkSetup.rawValue
+        }
         let openUpdates: () -> Void = { [weak tabs] in
             tabs?.selectedTabViewItemIndex = SettingsTab.updates.rawValue
         }
         var resolvedUpdatesActions = updatesActions
         resolvedUpdatesActions.openCLISetup = openSetup
+        resolvedUpdatesActions.openCheckSetup = openCheckSetup
         for tab in SettingsTab.allCases {
             let pane: NSViewController =
                 switch tab {
                 case .cliSetup:
                     Self.pane(CLISetupView(
-                        model: runtime, actions: runtimeActions, updates: updates,
-                        openUpdates: openUpdates, app: app))
+                        model: runtime, actions: runtimeActions, checkSetup: checkSetup, updates: updates,
+                        openUpdates: openUpdates, openCheckSetup: openCheckSetup, app: app))
                 case .general:
                     Self.pane(GeneralSettingsView())
                 case .folders:

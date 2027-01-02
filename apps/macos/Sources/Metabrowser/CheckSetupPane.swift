@@ -11,6 +11,10 @@ import SwiftUI
     var isRunning = false
     var answer: DoctorAnswer?
     var hasRuntime: Bool { setup != nil }
+    var doctorReport: DoctorReport? {
+        if case .report(let report) = answer { return report }
+        return nil
+    }
     var showsRawReport = false
     private var run: Task<Void, Never>?
     private var generation = 0
@@ -145,10 +149,11 @@ struct CheckSetupView: View {
                 Spacer()
                 ExternalLink("Setup Help", destination: ProjectLinks.setupHelp, font: SettingsTypography.bodyNSFont)
             }
-            if !model.hasRuntime {
+            HStack {
                 NativePushButton(title: "Open CLI Setup", action: openSetup)
-            } else if let command {
-                NativePushButton(title: "Copy Command") { Self.copy(command) }
+                if let command {
+                    NativePushButton(title: "Copy Command") { Self.copy(command) }
+                }
             }
             Text(
                 "Give the report and the failing operation to an agent. Review it before sharing: "
@@ -290,6 +295,13 @@ struct DoctorCheckRow: View {
             }
             Text(row.summary)
                 .fixedSize(horizontal: false, vertical: true)
+            if row.id == "github", row.state == .warning {
+                Text(
+                    "Local folders and Git history work fine without gh. Install and sign in to gh only for GitHub pull requests, issues, private repositories, and cloud mirrors."
+                )
+                .font(SettingsTypography.body).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(Array(row.details.enumerated()), id: \.offset) { _, detail in
                 if Self.isPath(detail) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {

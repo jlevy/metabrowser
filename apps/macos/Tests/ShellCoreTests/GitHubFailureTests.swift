@@ -12,6 +12,9 @@ enum GitHubFailureSamples {
     /// No `gh` was found, so Git had no credential to offer.
     static let notFoundWithoutGh =
         "Error: https://github.com/octo/absent was not found, or it is private and could not be read (not_found_or_private); if it is private, install GitHub CLI (gh) and sign in with gh auth login; nothing was published"
+    /// `gh` was found, but older than `GH_MINIMUM`.
+    static let notFoundOldGh =
+        "Error: https://github.com/octo/absent was not found, or it is private and could not be read (not_found_or_private); if it is private, update GitHub CLI (gh): brew upgrade gh; nothing was published"
     static let unreachable =
         "Error: https://github.com/octo/demo could not be reached; check the network connection (network_unreachable); nothing was published"
     static let rateLimited =
@@ -21,14 +24,13 @@ enum GitHubFailureSamples {
     /// A clone that stalled, which can happen minutes into its fetch.
     static let timedOut =
         "Error: https://github.com/octo/demo stopped answering in time (timed_out); nothing was published"
-    /// Placeholders for the GitHub plugin's states, which no start ends with today: its
-    /// messages (`GhError`) name no state, and none reaches a start's `Error:` line. The pin
-    /// builds these from the plugin's messages with the state appended, a format `metab`
-    /// does not print; the GitHub status check (`mb-si2g`) decides the real one.
+    /// Blocking pull-request sign-in failures printed by `GithubSignInRequiredError`.
     static let notSignedIn =
-        "Error: GitHub CLI is not signed in to github.com. Run gh auth login --hostname github.com, then retry. (not_logged_in)"
+        "Error: pull request 42 of https://github.com/octo/absent cannot be read: GitHub CLI is not signed in to github.com. Run gh auth login --hostname github.com, then retry. (not_logged_in); nothing was cloned"
     static let ghMissing =
-        "Error: Metabrowser could not find GitHub CLI (gh). Install it from https://cli.github.com/, then run gh auth login --hostname github.com. (gh_missing)"
+        "Error: pull request 42 of https://github.com/octo/absent cannot be read: Metabrowser could not find GitHub CLI (gh). Install it from https://cli.github.com/, then run gh auth login --hostname github.com. (gh_missing); nothing was cloned"
+    static let ghTooOld =
+        "Error: pull request 42 of https://github.com/octo/absent cannot be read: GitHub CLI 2.80.0 cannot report the signed-in account, so Metabrowser opens no pull request it has not cached; that needs gh 2.81.0 or later. To update it: brew upgrade gh. (gh_too_old); nothing was cloned"
 }
 
 private let repository = URL(string: "https://github.com/octo/absent")!
@@ -41,18 +43,22 @@ private let repository = URL(string: "https://github.com/octo/absent")!
     @Test func eachStateMetabNamesIsAKind() {
         #expect(diagnosed(GitHubFailureSamples.notFound)?.kind == .notFound)
         #expect(diagnosed(GitHubFailureSamples.notFoundWithoutGh)?.kind == .notFoundWithoutGitHubCLI)
+        #expect(diagnosed(GitHubFailureSamples.notFoundOldGh)?.kind == .gitHubCLITooOld)
         #expect(diagnosed(GitHubFailureSamples.unreachable)?.kind == .network)
         #expect(diagnosed(GitHubFailureSamples.timedOut)?.kind == .network)
         #expect(diagnosed(GitHubFailureSamples.rateLimited)?.kind == .rateLimited)
         #expect(diagnosed(GitHubFailureSamples.serverError)?.kind == .serverError)
         #expect(diagnosed(GitHubFailureSamples.notSignedIn)?.kind == .notSignedIn)
         #expect(diagnosed(GitHubFailureSamples.ghMissing)?.kind == .noGitHubCLI)
+        #expect(diagnosed(GitHubFailureSamples.ghTooOld)?.kind == .gitHubCLITooOld)
     }
 
     /// `(gh)` in the middle of a sentence is no state: a state ends its clause.
     @Test func theStateIsTheOneThatEndsAClause() {
         #expect(diagnosed(GitHubFailureSamples.ghMissing)?.state == "gh_missing")
+        #expect(diagnosed(GitHubFailureSamples.ghTooOld)?.state == "gh_too_old")
         #expect(diagnosed(GitHubFailureSamples.notFoundWithoutGh)?.state == "not_found_or_private")
+        #expect(diagnosed(GitHubFailureSamples.notFoundOldGh)?.state == "not_found_or_private")
         #expect(GitHubFailure.state(in: "a (b) c") == nil)
         #expect(GitHubFailure.state(in: "a (Not_A_State); b") == nil)
         #expect(GitHubFailure.state(in: "a (unclosed") == nil)
@@ -88,6 +94,8 @@ private let repository = URL(string: "https://github.com/octo/absent")!
         let commands = { (line: String) in self.diagnosed(line)?.steps.map(\.command) ?? [] }
         #expect(commands(GitHubFailureSamples.notSignedIn) == ["gh auth login --hostname github.com"])
         #expect(commands(GitHubFailureSamples.ghMissing) == ["gh auth login --hostname github.com"])
+        #expect(commands(GitHubFailureSamples.ghTooOld) == ["brew upgrade gh"])
+        #expect(commands(GitHubFailureSamples.notFoundOldGh) == ["brew upgrade gh"])
         #expect(commands(GitHubFailureSamples.notFound) == [
             "gh auth status --hostname github.com",
             "gh auth login --hostname github.com",
@@ -98,17 +106,27 @@ private let repository = URL(string: "https://github.com/octo/absent")!
         #expect(commands(GitHubFailureSamples.rateLimited) == [])
         #expect(commands(GitHubFailureSamples.serverError) == [])
         for line in [
-            GitHubFailureSamples.notFound, GitHubFailureSamples.notFoundWithoutGh, GitHubFailureSamples.unreachable,
-            GitHubFailureSamples.rateLimited, GitHubFailureSamples.serverError, GitHubFailureSamples.ghMissing,
+            GitHubFailureSamples.notFound, GitHubFailureSamples.notFoundWithoutGh, GitHubFailureSamples.notFoundOldGh,
+            GitHubFailureSamples.unreachable, GitHubFailureSamples.rateLimited, GitHubFailureSamples.serverError,
+            GitHubFailureSamples.ghMissing, GitHubFailureSamples.ghTooOld,
         ] {
             let failure = try #require(diagnosed(line))
             #expect(!failure.headline.isEmpty && !failure.explanation.isEmpty)
             #expect(failure.steps.allSatisfy { $0.purpose.hasSuffix(":") })
         }
-        for line in [GitHubFailureSamples.ghMissing, GitHubFailureSamples.notFoundWithoutGh] {
+        for line in [
+            GitHubFailureSamples.ghMissing, GitHubFailureSamples.notFoundWithoutGh,
+            GitHubFailureSamples.ghTooOld, GitHubFailureSamples.notFoundOldGh,
+        ] {
             let failure = try #require(diagnosed(line))
             #expect(failure.explanation.contains("CLI Setup…"))
             #expect(!failure.explanation.contains("Settings > Setup"))
+        }
+        for line in [GitHubFailureSamples.ghTooOld, GitHubFailureSamples.notFoundOldGh] {
+            let failure = try #require(diagnosed(line))
+            #expect(failure.headline == "GitHub CLI needs an update")
+            #expect(failure.explanation.contains("https://cli.github.com"))
+            #expect(failure.steps.first?.purpose.contains("https://cli.github.com") == true)
         }
     }
 
@@ -130,7 +148,7 @@ private let repository = URL(string: "https://github.com/octo/absent")!
         let failure = try #require(diagnosed(GitHubFailureSamples.notSignedIn))
         #expect(failure.copiedText(location: "github.com/octo/absent") == """
             Metabrowser could not open github.com/octo/absent: GitHub CLI is not signed in.
-            GitHub CLI is not signed in to github.com. Run gh auth login --hostname github.com, then retry. (not_logged_in)
+            pull request 42 of https://github.com/octo/absent cannot be read: GitHub CLI is not signed in to github.com. Run gh auth login --hostname github.com, then retry. (not_logged_in); nothing was cloned
 
             Sign in to GitHub:
             gh auth login --hostname github.com
@@ -144,16 +162,18 @@ private let repository = URL(string: "https://github.com/octo/absent")!
 
     /// Only a failure a sign-in in Terminal can fix starts again when the app becomes
     /// active: a network failure can be minutes into a clone, which a retry fetches from
-    /// zero; a rate limit asks for fewer requests; and without `gh` nothing changes until
-    /// a Refresh in Settings > CLI Setup.
+    /// zero; a rate limit asks for fewer requests; and without `gh` (or with an older `gh`)
+    /// nothing changes until `gh` is installed or upgraded and refreshed.
     @Test func onlyWhatASignInFixesRechecksOnActivation() {
         #expect(GitHubFailure.Kind.allCases.filter(\.rechecksOnActivation) == [.notSignedIn, .notFound])
         let rechecks = { (line: String) in self.diagnosed(line)?.rechecksOnActivation }
         #expect(rechecks(GitHubFailureSamples.notFound) == true)
         #expect(rechecks(GitHubFailureSamples.notSignedIn) == true)
         for line in [
-            GitHubFailureSamples.notFoundWithoutGh, GitHubFailureSamples.ghMissing, GitHubFailureSamples.unreachable,
-            GitHubFailureSamples.timedOut, GitHubFailureSamples.rateLimited, GitHubFailureSamples.serverError,
+            GitHubFailureSamples.notFoundWithoutGh, GitHubFailureSamples.notFoundOldGh,
+            GitHubFailureSamples.ghMissing, GitHubFailureSamples.ghTooOld,
+            GitHubFailureSamples.unreachable, GitHubFailureSamples.timedOut,
+            GitHubFailureSamples.rateLimited, GitHubFailureSamples.serverError,
         ] {
             #expect(rechecks(line) == false, "\(line)")
             let failed = ServerFailure(summary: "exit status 1", recentOutput: [line])
@@ -184,8 +204,9 @@ private let repository = URL(string: "https://github.com/octo/absent")!
             #expect(failed.diagnosingGitHub(repository: repository).rechecksOnReconnect, "\(line)")
         }
         for line in [
-            GitHubFailureSamples.notSignedIn, GitHubFailureSamples.ghMissing, GitHubFailureSamples.notFound,
-            GitHubFailureSamples.notFoundWithoutGh, GitHubFailureSamples.rateLimited,
+            GitHubFailureSamples.notSignedIn, GitHubFailureSamples.ghMissing, GitHubFailureSamples.ghTooOld,
+            GitHubFailureSamples.notFound, GitHubFailureSamples.notFoundWithoutGh,
+            GitHubFailureSamples.notFoundOldGh, GitHubFailureSamples.rateLimited,
         ] {
             #expect(diagnosed(line)?.rechecksOnReconnect == false, "\(line)")
             let failed = ServerFailure(summary: "exit status 1", recentOutput: [line])

@@ -170,4 +170,75 @@ import Testing
             hasChecks: true)
         #expect(CheckSetupView.attention(mixed) == "Needs a look: Git (warning).")
     }
+
+    /// Re-resolving tools before running Doctor picks up a `gh` installed in Terminal since
+    /// initial discovery so `metab doctor --json` sees the new directory on `PATH` immediately.
+    @Test func runDoctorAgainReResolvesNewlyInstalledGhIntoDoctorPath() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appending(path: "doctor-re-resolve-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let brewBin = tempRoot.appending(path: "homebrew/bin", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: brewBin, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let tempRootPath = tempRoot.path(percentEncoded: false)
+        let rawBrewBinPath = brewBin.path(percentEncoded: false)
+        let brewBinPath = rawBrewBinPath.hasSuffix("/") ? String(rawBrewBinPath.dropLast()) : rawBrewBinPath
+        let ghURL = brewBin.appending(path: "gh")
+        let initialSetup = RuntimeSetup(
+            runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .chosen),
+            tools: ToolPaths(git: "/usr/bin/git", gh: nil))
+        let selection = RuntimeSelection(
+            settings: RuntimeSettings(defaults: UserDefaults(suiteName: "doctor-tools-\(UUID().uuidString)")!),
+            setup: initialSetup)
+        let app = AppIdentity(infoDictionary: ["CFBundleName": "Metabrowser"])
+        let model = CheckSetupModel()
+        let operations = RuntimeOperations(
+            selection: selection,
+            work: .init(
+                discover: { DiscoveryReport(setup: nil, tried: []) },
+                validate: { _, _ in (nil, .missing) },
+                tools: { saved in
+                    let env = DiscoveryEnvironment(
+                        home: tempRootPath,
+                        environment: [:],
+                        saved: nil,
+                        shell: nil,
+                        isExecutable: { path in
+                            guard path == "/usr/bin/git" || path.hasPrefix(tempRootPath) else { return false }
+                            return FileManager.default.isExecutableFile(atPath: path)
+                        },
+                        canonicalPath: { $0 },
+                        run: { _, _ in CommandResult(status: 0, output: []) })
+                    return RuntimeDiscovery.resolveTools(
+                        in: env,
+                        loginPath: [brewBinPath],
+                        keeping: saved)
+                }))
+        operations.onChange = { model.withholdUnless(selection.launchableSetup, app: app) }
+
+        // Before `gh` is installed, refreshTools reports no change and PATH omits brewBin.
+        #expect(!operations.refreshTools())
+        #expect(selection.setup?.tools.gh == nil)
+
+        // Simulate installing `gh` in Terminal, then clicking Run Doctor Again.
+        try "#!/bin/sh\nexit 0\n".write(to: ghURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ghURL.path(percentEncoded: false))
+
+        #expect(operations.refreshTools())
+        #expect(selection.setup?.tools.gh == ghURL.path(percentEncoded: false))
+
+        let specs = Recorder<LaunchSpec>()
+        model.refresh(
+            app: app,
+            inherited: [:],
+            appBundle: "/Applications/Metabrowser.app",
+            eligible: { operations.launchableSetup() },
+            execute: { spec, _ in
+                specs.append(spec)
+                return CommandResult(status: 0, output: [#"{"ok":true,"checks":[]}"#])
+            })
+        try #require(await eventually { specs.all.count == 1 && !model.isRunning })
+        let pathEntries = specs.all[0].environment["PATH"]?.split(separator: ":").map(String.init) ?? []
+        #expect(pathEntries.contains(brewBinPath))
+    }
 }

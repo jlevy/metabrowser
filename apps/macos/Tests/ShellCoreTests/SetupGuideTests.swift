@@ -110,9 +110,27 @@ import Testing
         #expect(report.consultedLoginShell)
     }
 
-    @Test func commandConstantsNameTheUvAndMetabInstallCommands() {
+    @Test func commandConstantsNameTheUvMetabGhAndSkillCommands() {
         #expect(SetupGuide.uvInstallCommand == "curl -LsSf https://astral.sh/uv/install.sh | sh")
         #expect(SetupGuide.metabInstallCommand == "uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'")
+        #expect(SetupGuide.ghInstallCommand == "brew install gh")
+        #expect(SetupGuide.ghUpgradeCommand == "brew upgrade gh")
+        #expect(SetupGuide.ghLoginCommand == "gh auth login --hostname github.com")
+        #expect(SetupGuide.ghRefreshScopeCommand == "gh auth refresh --hostname github.com --scopes repo")
+        #expect(SetupGuide.skillInstallCommand == "metab skill install --global")
+    }
+
+    @Test func missingGuideAdaptsLeadWhenUvIsAlreadyInstalled() {
+        let withoutUv = SetupGuide(tried: [], binDirectory: bin, home: "/Volumes/Home", uvInstalled: false)
+        #expect(!withoutUv.uvInstalled)
+        #expect(withoutUv.lead.contains("Install uv and metab below"))
+
+        let withUv = SetupGuide(
+            tried: [], binDirectory: bin, home: "/Volumes/Home",
+            uvInstalled: true, uvPath: "/opt/homebrew/bin/uv")
+        #expect(withUv.uvInstalled)
+        #expect(withUv.uvPath == "/opt/homebrew/bin/uv")
+        #expect(withUv.lead.contains("uv is already installed; install metab below"))
     }
 
     @Test func placesLookedSummaryKeepsFoundAndStandardLocationsWhileCollapsingLongMissingPathRuns() {
@@ -179,12 +197,16 @@ import Testing
 
         let missingText = guide().agentInstructions(app: app)
         let missingLines = missingText.split(separator: "\n", omittingEmptySubsequences: false)
-        #expect(missingLines.count <= 6, "agent instructions should stay minimal: \(missingLines.count) lines")
+        #expect(missingLines.count <= 8, "agent instructions should stay concise: \(missingLines.count) lines")
         for required in [
             "Metabrowser CLI",
             MetabRequirement.minimum,
             ProjectLinks.uvInstallation.absoluteString,
             SetupGuide.metabInstallCommand,
+            SetupGuide.ghInstallCommand,
+            SetupGuide.ghLoginCommand,
+            ProjectLinks.ghInstallation.absoluteString,
+            SetupGuide.skillInstallCommand,
             "metab --help",
             "metab doctor",
             "metab docs",
@@ -215,9 +237,11 @@ import Testing
             tools: ToolPaths())
         let upgradeText = SetupGuide.agentInstructions(
             app: app, currentSetup: connected, tried: [], home: "/Volumes/Home")
-        #expect(upgradeText.split(separator: "\n", omittingEmptySubsequences: false).count <= 6)
+        #expect(upgradeText.split(separator: "\n", omittingEmptySubsequences: false).count <= 8)
         #expect(upgradeText.contains("currently 0.19.0"))
         #expect(upgradeText.contains(SetupGuide.metabInstallCommand))
+        #expect(upgradeText.contains(SetupGuide.ghLoginCommand))
+        #expect(upgradeText.contains(SetupGuide.skillInstallCommand))
         #expect(upgradeText.contains("metab --help"))
         #expect(upgradeText.contains("--open-in auto|app|browser"))
         #expect(!upgradeText.contains(ProjectLinks.releases.absoluteString))
