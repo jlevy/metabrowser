@@ -76,9 +76,12 @@ from metabrowser.plugin_api import (
     coerce_filter_value,
     content_generation,
     integer_cell,
+    is_object_array,
     real_cell,
     register_root_callback,
     stored_cell,
+    subtable_columns_from_items,
+    subtable_from_items,
     text_cell,
 )
 
@@ -744,6 +747,29 @@ def _value_cell(
     return _shown(_text_of(value), max_chars=max_chars, max_bytes=max_bytes)
 
 
+def _infer_subtable_columns(values: Sequence[Any]) -> tuple[str, ...] | None:
+    present = [v for v in values if v is not None and not _is_nan(v)]
+    if not present or not all(isinstance(v, list) for v in present):
+        return None
+    sample_items: list[Mapping[Any, Any]] = []
+    found_nonempty = False
+    for lst in present:
+        if not lst:
+            continue
+        if not is_object_array(lst):
+            return None
+        found_nonempty = True
+        if len(sample_items) < 32:
+            for item in lst:
+                if isinstance(item, Mapping):
+                    sample_items.append(item)
+                    if len(sample_items) >= 32:
+                        break
+    if not found_nonempty:
+        return None
+    return subtable_columns_from_items(sample_items)
+
+
 def _cell(
     field_type: FieldType,
     is_list: bool,
@@ -752,6 +778,7 @@ def _cell(
     max_chars: int | None,
     max_bytes: int | None,
     known: dict[int, int],
+    subtable_columns: tuple[str, ...] | None = None,
 ) -> Cell:
     if value is None:
         return None
@@ -761,6 +788,18 @@ def _cell(
         cell = _value_cell(value, max_chars=max_chars, max_bytes=max_bytes, known=known)
         stored = _value_type(value)
         return stored_cell(cell, stored if stored is not None else "unknown")
+    if (
+        field_type in ("json", "unknown")
+        and isinstance(value, list)
+        and (is_object_array(value) or (not value and subtable_columns is not None))
+    ):
+        sub = subtable_from_items(
+            value,
+            include_preview=(max_chars is None),
+            fallback_columns=subtable_columns or (),
+        )
+        if sub is not None:
+            return sub
     cell = _value_cell(value, max_chars=max_chars, max_bytes=max_bytes, known=known)
     if _conforms_scalar(field_type, value):
         return cell
@@ -815,6 +854,7 @@ class _Field:
     key: Any
     type: FieldType
     is_list: bool = False
+    subtable_columns: tuple[str, ...] | None = None
 
 
 @dataclass
@@ -963,6 +1003,7 @@ class _JsonlTable:
                 max_chars=max_chars,
                 max_bytes=max_bytes,
                 known=known,
+                subtable_columns=column.subtable_columns,
             )
         return cells
 
@@ -1260,8 +1301,22 @@ def parse_jsonl_table(data: bytes, *, has_more: bool, generation: str) -> _Jsonl
 
     columns: list[_Field] = []
     for key, name in zip(ordered_keys, names[: len(ordered_keys)], strict=True):
-        field_type, is_list = _infer_field([row[key] for row in sample_objects if key in row])
-        columns.append(_Field(name=name, key=key, type=field_type, is_list=is_list))
+        sampled_values = [row[key] for row in sample_objects if key in row]
+        field_type, is_list = _infer_field(sampled_values)
+        sub_cols = (
+            _infer_subtable_columns(sampled_values)
+            if (not is_list and field_type in ("json", "unknown"))
+            else None
+        )
+        columns.append(
+            _Field(
+                name=name,
+                key=key,
+                type=field_type,
+                is_list=is_list,
+                subtable_columns=sub_cols,
+            )
+        )
     if has_bad_lines:
         err_name, raw_name = names[-2], names[-1]
         columns.append(_Field(name=err_name, key=_PARSE_ERROR_KEY, type="text", is_list=False))

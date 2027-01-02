@@ -513,11 +513,22 @@ export function reconcileState(state, fields) {
 // ── Cells ──────────────────────────────────────────────────────
 
 /**
+ * Nested object-array presentation bounds mirroring metabrowser.table_source:
+ * arrays up to SUBTABLE_INLINE_MAX_ROWS render whole inline in Record Detail; larger
+ * arrays render a SUBTABLE_PREVIEW_ROWS × SUBTABLE_PREVIEW_COLS scalar-first preview
+ * alongside an "Open full table" action.
+ */
+export const SUBTABLE_INLINE_MAX_ROWS = 10;
+export const SUBTABLE_PREVIEW_ROWS = 5;
+export const SUBTABLE_PREVIEW_COLS = 6;
+
+/**
  * How one cell is drawn.
  *
  * - `kind`: `absent` (a short row's missing cell), `null`, `empty` (the empty string),
- *   `text`, `number`, `boolean`, `list`, `json`, `blob`, `ref`, `unpreviewed` (a value
- *   too large to preview), or `error` (one the source refused);
+ *   `text`, `number`, `boolean`, `list`, `json`, `blob`, `ref`, `subtable` (a nested
+ *   object array), `unpreviewed` (a value too large to preview), or `error` (one the
+ *   source refused);
  * - `text`: what the cell shows, already cut by the server where it says so;
  * - `tip`: what the shared tooltip adds, the whole text of a value the clamp may hide, or
  *   what a marker means;
@@ -533,7 +544,8 @@ export function reconcileState(state, fields) {
  * - `href`: a safe external `http:` / `https:` link for `url` / `uri` formatted fields;
  * - `items`: individual scalar labels for `list` cells, rendered as inline chips;
  * - `refItems`: per-element reference metadata for `list` cells carrying `{ref}` items;
- * - `ref`: the record a reference names.
+ * - `ref`: the record a reference names;
+ * - `subtable`: nested object-array summary, optional drill-down target, and preview rows.
  *
  * @typedef {{
  *   text: string,
@@ -543,7 +555,15 @@ export function reconcileState(state, fields) {
  * }} ListRefItem
  *
  * @typedef {{
- *   kind: "absent" | "null" | "empty" | "text" | "number" | "boolean" | "list" | "json" | "blob" | "ref" | "unpreviewed" | "error",
+ *   count: number,
+ *   columns: ReadonlyArray<string>,
+ *   target: {path: string, table: string | null} | null,
+ *   previewRows: ReadonlyArray<Readonly<Record<string, unknown>>> | null,
+ *   label: string | null,
+ * }} SubtableView
+ *
+ * @typedef {{
+ *   kind: "absent" | "null" | "empty" | "text" | "number" | "boolean" | "list" | "json" | "blob" | "ref" | "subtable" | "unpreviewed" | "error",
  *   text: string,
  *   tip: string | null,
  *   cut: number | null,
@@ -558,6 +578,7 @@ export function reconcileState(state, fields) {
  *   items: ReadonlyArray<string> | null,
  *   refItems: ReadonlyArray<ListRefItem> | null,
  *   ref: {table: string, key: string, label: string} | null,
+ *   subtable: SubtableView | null,
  * }} CellView
  */
 
@@ -629,6 +650,7 @@ export function presentCell(cell, field) {
     items: null,
     refItems: null,
     ref: null,
+    subtable: null,
   };
   if (isEnvelope(cell) && "stored" in cell && "value" in cell) {
     const inner = presentCell(cell.value, field);
@@ -742,6 +764,48 @@ export function presentCell(cell, field) {
     }
     const preview = typeof cell.preview === "string" ? cell.preview : JSON.stringify(cell.json);
     return { ...view, kind: "json", literal: true, text: preview ?? "", tip: preview ?? null };
+  }
+  if (isEnvelope(cell.subtable) && typeof cell.subtable.count === "number") {
+    const raw = cell.subtable;
+    const count = Math.max(0, Math.floor(cell.subtable.count));
+    const columns = Array.isArray(raw.columns)
+      ? raw.columns.filter((col) => typeof col === "string" && col.length > 0)
+      : [];
+    const rawTarget = isEnvelope(raw.target) ? raw.target : null;
+    const target =
+      count > 0 && rawTarget && typeof rawTarget.path === "string" && rawTarget.path.length > 0
+        ? {
+            path: rawTarget.path,
+            table:
+              typeof rawTarget.table === "string" && rawTarget.table.length > 0
+                ? rawTarget.table
+                : null,
+          }
+        : null;
+    const previewRows = Array.isArray(raw.preview_rows)
+      ? raw.preview_rows.filter((item) => isEnvelope(item))
+      : null;
+    const label = typeof raw.label === "string" && raw.label.length > 0 ? raw.label : null;
+    const noun = count === 1 ? "row" : "rows";
+    const text = count === 0 ? "0" : `${formatCount(count)} ${noun}`;
+    const colSummary =
+      columns.length > SUBTABLE_PREVIEW_COLS
+        ? `${columns.slice(0, SUBTABLE_PREVIEW_COLS).join(", ")}, …`
+        : columns.join(", ");
+    const tip =
+      count === 0
+        ? null
+        : target
+          ? `Open ${formatCount(count)} ${noun} as table${colSummary ? ` · ${colSummary}` : ""}`
+          : `View ${formatCount(count)} ${noun} in record${colSummary ? ` · ${colSummary}` : ""}`;
+    return {
+      ...view,
+      kind: "subtable",
+      literal: false,
+      text,
+      tip,
+      subtable: { count, columns, target, previewRows, label },
+    };
   }
   if (isEnvelope(cell.ref)) {
     const ref = cell.ref;
@@ -904,6 +968,19 @@ export function cellExportValue(cell, field) {
   const jv = jsonValue(cell);
   if (jv !== null) {
     return jv.value;
+  }
+  if (view.kind === "subtable" && view.subtable) {
+    if (view.subtable.count === 0) {
+      return [];
+    }
+    if (view.subtable.previewRows && view.subtable.previewRows.length === view.subtable.count) {
+      return view.subtable.previewRows;
+    }
+    return {
+      count: view.subtable.count,
+      columns: [...view.subtable.columns],
+      ...(view.subtable.previewRows ? { preview_rows: view.subtable.previewRows } : {}),
+    };
   }
   if (view.kind === "list" && view.items) {
     return [...view.items];
@@ -1133,7 +1210,10 @@ export function columnWidths(columns, rows, fields, known = Object.create(null),
     let longest = 0;
     for (const row of rows) {
       const view = presentCell(ownProp(row.cells, name), field);
-      let extra = view.kind === "ref" ? 2 : 0;
+      let extra =
+        view.kind === "ref" || (view.kind === "subtable" && (view.subtable?.count ?? 0) > 0)
+          ? 2
+          : 0;
       if ((view.cut !== null || view.size !== null || view.truncated) && view.kind === "text") {
         extra += 1;
       }

@@ -294,6 +294,8 @@ def resolve_top_level_fields(schema_doc: Mapping[str, Any]) -> dict[str, Resolve
             item_enum = _extract_string_enum(item_node)
             if item_type is None and item_enum is not None:
                 item_type = "string"
+            if item_type is None and isinstance(item_node.get("properties"), Mapping):
+                item_type = "object"
             definition = definition or item_def
 
         raw_softmeta = node.get(_X_SOFTSCHEMA)

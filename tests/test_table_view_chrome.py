@@ -157,6 +157,23 @@ def _write_folder(root: Path) -> None:
         b"\r\n~~~yaml\r\nroles: [host, editor]\r\n~~~\r\n"
         b'\r\n```json\r\n\r\n{"roles": ["host", "editor"]}\r\n```\r\n'
     )
+    bundle = {
+        "orgs": [
+            {
+                "name": "Northwind",
+                "members": [
+                    {"id": i, "role": f"role-{i}", "active": i % 2 == 0} for i in range(1, 13)
+                ],
+                "notes": [{"author": "Ada", "text": "verified"}],
+            },
+            {"name": "Solstice", "members": [], "notes": []},
+        ],
+        "footnotes": [
+            {"code": "FN1", "text": "Audited"},
+            {"code": "FN2", "text": "Restated"},
+        ],
+    }
+    (root / "bundle.json").write_text(json.dumps(bundle), encoding="utf-8")
     shutil.copytree(SOFTSCHEMA_FIXTURE, root / "softschema-collection")
 
 
@@ -413,6 +430,27 @@ def _check_softschema_collection_in_chrome(measured: dict[str, Any]) -> None:
     assert subtable["mainGridRowCursor"] == "pointer", subtable
 
 
+def _check_subtable_drilldown_and_sibling_switcher_in_chrome(measured: dict[str, Any]) -> None:
+    drill = measured["subtableDrilldown"]
+    assert drill["coldReturnLabel"] == "← Values", drill
+    assert drill["siblingOptions"] == ["orgs", "footnotes"], drill
+    assert drill["switchedSearch"] == "?table=%2Ffootnotes", drill
+    assert drill["membersChip"] == {
+        "text": "12 rows",
+        "tip": "Open 12 rows as table · id, role, active",
+        "href": "/view/bundle.json?table=%2Forgs%2F0%2Fmembers",
+    }, drill
+    assert drill["zeroCell"] == {"tag": "span", "text": "0", "hasLink": False}, drill
+    assert drill["recordPreviewRows"] == 5, drill
+    assert drill["recordPreviewSummary"] == "Showing 5 of 12 rows", drill
+    assert drill["recordPreviewCta"] == "Open full table", drill
+    assert drill["recordInlineRows"] == 1, drill
+    assert drill["drilledSearch"] == "?table=%2Forgs%2F0%2Fmembers", drill
+    assert drill["drilledRows"] == 12, drill
+    assert drill["drilledReturnLabel"] == "← orgs", drill
+    assert drill["returnedSearch"] == "?record=%401&table=%2Forgs", drill
+
+
 def test_the_table_view_in_chrome(tmp_path: Path, chrome_profile: Path) -> None:
     measured = _measure(tmp_path, chrome_profile)
     assert measured["progressPaint"] is True
@@ -435,3 +473,4 @@ def test_the_table_view_in_chrome(tmp_path: Path, chrome_profile: Path) -> None:
     _check_history_survives_a_run_of_keys(measured)
     _check_a_record_list_draws_its_records_and_their_trees(measured)
     _check_softschema_collection_in_chrome(measured)
+    _check_subtable_drilldown_and_sibling_switcher_in_chrome(measured)

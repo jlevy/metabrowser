@@ -1327,6 +1327,159 @@ async function main() {
     })()`);
     await shot("9-softschema-record");
     phase("softschema");
+
+    // Multi-array wrapped JSON: cold-load ← Values, sibling switcher, subtable chips,
+    // Record Detail preview + inline sub-tables, clean drill-down URL, and ← <ParentTable>.
+    await chrome.send("Page.navigate", { url: `${base}/view/bundle.json?table=%2Forgs` });
+    await chrome.waitFor(
+      `(() => {
+        try {
+          const pane = document.querySelector("#preview-pane");
+          if (pane?.dataset.renderedPath !== "bundle.json") return false;
+          ${VIEW};
+          return __t().qa("tbody tr:not(.table-spacer)").length === 2
+            && Boolean(__t().q(".table-sibling-switcher"))
+            && Boolean(__t().q(".table-subtable"));
+        } catch {
+          return false;
+        }
+      })()`,
+    );
+    await chrome.evaluate(VIEW);
+    const coldMeta = await chrome.evaluate(`(() => {
+      const coldReturnLabel = __t().q(".table-catalog-link")?.textContent?.replace(/\\s+/g, " ").trim() ?? null;
+      const rows = __t().qa("tbody tr:not(.table-spacer)");
+      const membersLink = rows[0]?.querySelector(".table-subtable");
+      const zeroSpan = rows[1]?.querySelector(".table-subtable-zero");
+      const switcher = __t().q(".table-sibling-switcher");
+      switcher.click();
+      const options = [...__t().qa(".table-sibling-option .menu-item-label")].map((el) => el.textContent.trim());
+      const footnotesOpt = [...__t().qa(".table-sibling-option")].find(
+        (el) => el.dataset.siblingTable === "/footnotes",
+      );
+      footnotesOpt?.click();
+      return {
+        coldReturnLabel,
+        siblingOptions: options,
+        membersChip: {
+          text: membersLink?.textContent?.trim() ?? null,
+          tip: membersLink?.dataset.tipText ?? null,
+          href: membersLink?.getAttribute("href") ?? null,
+        },
+        zeroCell: {
+          tag: zeroSpan?.localName ?? null,
+          text: zeroSpan?.textContent?.trim() ?? null,
+          hasLink: Boolean(rows[1]?.querySelector(".table-subtable")),
+        },
+      };
+    })()`);
+    await chrome.waitFor(
+      `(() => {
+        try {
+          ${VIEW};
+          return location.search === "?table=%2Ffootnotes"
+            && __t().qa("tbody tr:not(.table-spacer)").length === 2
+            && __t().q(".table-sibling-label")?.textContent?.trim() === "footnotes";
+        } catch {
+          return false;
+        }
+      })()`,
+    );
+    const switchedSearch = await chrome.evaluate(`location.search`);
+    // Switch back to /orgs, open Row 1 Record Detail, verify inline + preview sub-tables,
+    // click Open full table, verify clean URL + ← orgs, then click ← orgs to return via history.back().
+    await chrome.evaluate(`(() => {
+      __t().q(".table-sibling-switcher").click();
+      const orgsOpt = [...__t().qa(".table-sibling-option")].find(
+        (el) => el.dataset.siblingTable === "/orgs",
+      );
+      orgsOpt?.click();
+    })()`);
+    await chrome.waitFor(
+      `(() => {
+        try {
+          ${VIEW};
+          return location.search === "?table=%2Forgs"
+            && Boolean(__t().q(".table-subtable"));
+        } catch {
+          return false;
+        }
+      })()`,
+    );
+    await chrome.evaluate(`__t().q("tbody tr:not(.table-spacer) .table-position").click()`);
+    await chrome.waitFor(
+      `(() => {
+        try {
+          ${VIEW};
+          const rec = __t().q(".table-record");
+          return rec && !rec.hidden && rec.querySelectorAll(".table-record-subtable").length === 2;
+        } catch {
+          return false;
+        }
+      })()`,
+    );
+    const recordMeta = await chrome.evaluate(`(() => {
+      const rec = __t().q(".table-record");
+      const grids = [...rec.querySelectorAll(".table-record-subtable")];
+      const previewRows = grids[0]?.querySelectorAll("tbody tr").length ?? 0;
+      const inlineRows = grids[1]?.querySelectorAll("tbody tr").length ?? 0;
+      const summary = rec.querySelector(".table-record-subtable-summary")?.textContent?.trim() ?? null;
+      const cta = rec.querySelector(".btn.table-subtable-open");
+      const ctaText = cta?.textContent?.trim() ?? null;
+      cta?.click();
+      return {
+        recordPreviewRows: previewRows,
+        recordInlineRows: inlineRows,
+        recordPreviewSummary: summary,
+        recordPreviewCta: ctaText,
+      };
+    })()`);
+    await chrome.waitFor(
+      `(() => {
+        try {
+          ${VIEW};
+          return location.search === "?table=%2Forgs%2F0%2Fmembers"
+            && __t().qa("tbody tr:not(.table-spacer)").length === 12
+            && Boolean(__t().q(".table-return-link"));
+        } catch {
+          return false;
+        }
+      })()`,
+    );
+    const drilledMeta = await chrome.evaluate(`(() => {
+      const ret = __t().q(".table-return-link");
+      const info = {
+        drilledSearch: location.search,
+        drilledRows: __t().qa("tbody tr:not(.table-spacer)").length,
+        drilledReturnLabel: ret?.textContent?.replace(/\\s+/g, " ").trim() ?? null,
+      };
+      ret?.click();
+      return info;
+    })()`);
+    await chrome.waitFor(
+      `(() => {
+        try {
+          ${VIEW};
+          const rec = __t().q(".table-record");
+          const params = new URLSearchParams(location.search);
+          return params.get("table") === "/orgs"
+            && params.get("record") === "@1"
+            && !params.has("return")
+            && rec && !rec.hidden;
+        } catch {
+          return false;
+        }
+      })()`,
+    );
+    const returnedSearch = await chrome.evaluate(`location.search`);
+    measured.subtableDrilldown = {
+      ...coldMeta,
+      switchedSearch,
+      ...recordMeta,
+      ...drilledMeta,
+      returnedSearch,
+    };
+    phase("subtable-drilldown");
     measured.exceptions = problems;
   } finally {
     if (chrome) {

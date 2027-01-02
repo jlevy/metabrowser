@@ -512,3 +512,120 @@ def test_folder_table_source_manifest_rules(spec: dict[str, object], problem: st
         assert problems == []
     else:
         assert any(found.startswith(problem) for found in problems), problems
+
+
+def test_subtable_cell_bounds_scalar_first_columns_and_json_safety() -> None:
+    import json
+    from datetime import date, datetime
+
+    from metabrowser.table_source import (
+        MAX_SAFE_INTEGER,
+        SUBTABLE_INLINE_MAX_ROWS,
+        SUBTABLE_PREVIEW_COLS,
+        SUBTABLE_PREVIEW_ROWS,
+        is_nonempty_object_array,
+        is_object_array,
+        subtable_cell,
+        subtable_columns_from_items,
+        subtable_from_items,
+    )
+
+    assert (SUBTABLE_INLINE_MAX_ROWS, SUBTABLE_PREVIEW_ROWS, SUBTABLE_PREVIEW_COLS) == (10, 5, 6)
+
+    assert is_object_array([]) is False
+    assert is_object_array([{}]) is False
+    assert is_object_array([1, 2]) is False
+    assert is_object_array([{"a": 1}, {}]) is True
+    assert is_nonempty_object_array([{"a": 1}, {}]) is False
+    assert is_nonempty_object_array([{"a": 1}, {"b": 2}]) is True
+
+    # Empty subtable omits target and preview_rows.
+    empty = subtable_cell(
+        0,
+        ["metric", "amount"],
+        target_path="a.json",
+        target_table="/facts",
+        preview_rows=[{"metric": "x"}],
+    )
+    assert empty == {"subtable": {"count": 0, "columns": ["metric", "amount"]}}
+
+    # Grid cell (include_preview=False) stays lightweight without preview_rows.
+    small_items = [
+        {"metric": "rev", "amount": 100, "extra": {"k": 1}},
+        {"metric": "cost", "amount": 60, "extra": {"k": 2}},
+    ]
+    grid = subtable_from_items(
+        small_items,
+        include_preview=False,
+        target_path="rec.json",
+        target_table="/data/facts",
+        label="Facts",
+    )
+    assert grid == {
+        "subtable": {
+            "count": 2,
+            "columns": ["metric", "amount", "extra"],
+            "label": "Facts",
+            "target": {"path": "rec.json", "table": "/data/facts"},
+        }
+    }
+
+    # Inline Record Detail (<= 10 rows) keeps all rows and preserves authored column order.
+    inline = subtable_from_items(small_items, include_preview=True)
+    assert inline is not None
+    assert len(inline["subtable"]["preview_rows"]) == 2
+    assert inline["subtable"]["columns"] == ["metric", "amount", "extra"]
+    assert inline["subtable"]["preview_rows"][0]["extra"] == '{"k":1}'
+
+    # Large Record Detail (> 10 rows) slices to 5 rows x 6 scalar-first columns.
+    wide_items = [
+        {
+            "nested_a": {"deep": i},
+            "nested_b": [i, i + 1],
+            "s1": f"m{i}",
+            "s2": i,
+            "s3": True,
+            "s4": date(2025, 1, 1),
+            "s5": datetime(2025, 1, 1, 12, 0),
+            "s6": float(i) + 0.5,
+            "s7": "seventh-scalar",
+        }
+        for i in range(15)
+    ]
+    cols = subtable_columns_from_items(wide_items, max_columns=SUBTABLE_PREVIEW_COLS)
+    assert cols == ("s1", "s2", "s3", "s4", "s5", "s6")
+    large = subtable_from_items(
+        wide_items,
+        include_preview=True,
+        target_path="rec.json",
+        target_table="/wide",
+    )
+    assert large is not None
+    sub = large["subtable"]
+    assert sub["count"] == 15
+    assert sub["columns"] == ["s1", "s2", "s3", "s4", "s5", "s6"]
+    assert len(sub["preview_rows"]) == SUBTABLE_PREVIEW_ROWS
+    assert sub["preview_rows"][0]["s4"] == "2025-01-01"
+    assert sub["preview_rows"][0]["s5"] == "2025-01-01T12:00:00"
+
+    # Strict JSON safety: lone surrogates, > MAX_SAFE_INTEGER, NaN/Inf, bytes, long text.
+    tricky = [
+        {
+            "bad\ud800key": "hi\ud800there",
+            "big": MAX_SAFE_INTEGER + 99,
+            "nan": float("nan"),
+            "inf": float("inf"),
+            "ninf": float("-inf"),
+            "raw": b"\xde\xad\xbe\xef",
+            "long": "z" * 400,
+        }
+    ]
+    safe = subtable_from_items(tricky, include_preview=True)
+    assert safe is not None
+    encoded = json.dumps(safe, allow_nan=False)
+    decoded = json.loads(encoded)["subtable"]["preview_rows"][0]
+    assert decoded["bad\ufffdkey"] == "hi\ufffdthere"
+    assert decoded["big"] == str(MAX_SAFE_INTEGER + 99)
+    assert (decoded["nan"], decoded["inf"], decoded["ninf"]) == ("NaN", "Infinity", "-Infinity")
+    assert decoded["raw"] == "deadbeef"
+    assert len(decoded["long"]) == 160 and decoded["long"].endswith("…")

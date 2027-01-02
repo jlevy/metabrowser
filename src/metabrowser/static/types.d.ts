@@ -590,6 +590,8 @@ type MetabrowserNavigationOpenOptions = {
   viewId?: string;
   /** Replace the current history entry rather than push one. */
   replace?: boolean;
+  /** Optional ephemeral browser history.state object attached to the pushed or replaced entry. */
+  state?: Record<string, unknown> | null;
 };
 
 type MetabrowserNavigationApi = Readonly<{
@@ -724,7 +726,7 @@ type MetabrowserNavigationController = Readonly<{
   dispose(): void;
   open(
     target: MetabrowserNavigationTarget,
-    options?: { replace?: boolean; viewId?: string },
+    options?: MetabrowserNavigationOpenOptions,
   ): Promise<unknown>;
   restore(): Promise<unknown>;
   start(): Promise<unknown>;

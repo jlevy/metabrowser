@@ -498,7 +498,7 @@ The title carries the meaning; the symbol only marks the tab.
 | `serif`, KPress `serif` | Registry | The serif reading font: a vector “A” matching KPress’s `serif` icon | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
 | `sans`, KPress `sans` | Registry | The sans reading font: a vector “A” matching KPress’s `sans` icon | `static/icons.js` | `--muted`, `--link` when chosen | `--menu-seg-icon-size`, a segment’s glyph is its whole label (`.menu-seg svg`) |
 | `↑` | Text | The parent folder or overview page, in the parent navigation button | `static/view-header.js`, `builtin_plugins/folder/treemap.js`, `builtin_plugins/github/github-ui.js` | `--muted` | `--ui-small-font-size` |
-| `✓` | Text | A chosen value in a filter chip’s menu | `static/filter-controls.js` | `--link`, in `.chip-menu-check` | The text’s, in a fixed column |
+| `✓` | Text | A chosen value in a filter chip’s or sibling table’s menu | `static/filter-controls.js`, `builtin_plugins/table/table-view.js` | `--link`, in `.chip-menu-check` | The text’s, in a fixed column |
 | `→` | Text | From one to the other: a rename, a mode or type change, a title rename, and a merge’s source and target | `builtin_plugins/diff/diff-model.js`, `builtin_plugins/github/conversation-view.js`, `static/git-panel.js`, `static/plugin-sdk-views.js` | The text’s | The text’s |
 | `→` | Text | A SQLite foreign key from its columns to the referenced table | `builtin_plugins/sqlite/tables-model.js` | The text’s | The text’s |
 | `→` | Text | An agent log’s tool call, going out, in an event’s kind | `builtin_plugins/agents/agent-log.js` | The kind badge’s | The text’s |

@@ -2420,10 +2420,8 @@ def test_bounded_json_grid_preview_escaped_markers_and_large_record_describe(
         offer.has_schema_marker(".md", b'---\n"\\u0073oftschema": ex:Doc/v1\n---\nBody\n') is True
     )
 
-    # 2. Bounded O(limit) grid previews on a 10,000-node nested array without walking `_json_safe`.
-    huge_nested: list[dict[str, Any]] = [
-        {"idx": i, "vals": [i, i + 1, "payload"]} for i in range(10_000)
-    ]
+    # 2. Bounded O(limit) grid previews on a 10,000-node nested mapping without walking `_json_safe`.
+    huge_nested: dict[str, Any] = {f"k{i}": [i, i + 1, "payload"] for i in range(2_500)}
     small_obj = {"a": 1, "b": [2, 3]}
     expected_prefix = json.dumps(huge_nested, ensure_ascii=False, separators=(",", ":"))[:400]
 
@@ -2476,13 +2474,21 @@ def test_bounded_json_grid_preview_escaped_markers_and_large_record_describe(
     # `_json_safe` ran ONLY for `small_obj`, NEVER for `huge_nested`!
     assert json_safe_calls == [small_obj]
 
+    # Object arrays skip `_json_safe` too and emit lightweight `subtable` cells in grid pages.
+    huge_obj_array = [{"idx": i, "vals": [i, i + 1, "payload"]} for i in range(10_000)]
+    arr_row = source._Row(path="p/arr.json", values={"id": "a1", "huge": huge_obj_array})
+    json_safe_calls.clear()
+    arr_cells = mem.cells_for(arr_row, ("huge",), max_chars=400, max_bytes=None)
+    assert arr_cells["huge"] == {"subtable": {"count": 10_000, "columns": ["idx", "vals"]}}
+    assert json_safe_calls == []
+
     json_safe_calls.clear()
     sort_rank, sort_val = source._sort(huge_nested)
     assert sort_rank == 3 and sort_val == expected_prefix
     assert json_safe_calls == []
 
     # Full `record()` (`max_chars=None, max_bytes=64 KiB`) preserves full bounded JSON detail.
-    medium_nested = [{"idx": i, "text": "x" * 200} for i in range(400)]
+    medium_nested = {f"k{i}": "x" * 200 for i in range(400)}
     medium_row = source._Row(
         path="p/r2.json",
         values={"id": "r2", "small": small_obj, "huge": medium_nested},
@@ -3045,3 +3051,219 @@ def test_offer_read_rejects_non_regular_descriptors(tmp_path: Path) -> None:
         assert offer._schema_pointer(fifo, tmp_path) is None
     finally:
         os.close(keeper_fd)
+
+
+def test_softschema_object_array_subtables_column_promotion_and_targets(
+    tmp_path: Path,
+) -> None:
+    """Object-array fields emit generic subtable cells, promote into default columns, and
+    only attach standalone drill-down targets for JSON/YAML records (never Markdown)."""
+    server._set_root_dir(tmp_path)
+    contracts = tmp_path / "contracts"
+    contracts.mkdir()
+    _schema(
+        contracts,
+        "FactSet",
+        {
+            "id": {"type": "string"},
+            "name": {"type": "string"},
+            "facts": {
+                "type": "array",
+                "title": "Reported Facts",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "metric": {"type": "string"},
+                        "amount": {"type": "number"},
+                    },
+                },
+            },
+            # Items node omits explicit `"type": "object"` and declares `"properties"` only.
+            "notes": {
+                "type": "array",
+                "items": {
+                    "properties": {
+                        "author": {"type": "string"},
+                        "note": {"type": "string"},
+                    }
+                },
+            },
+            "meta": {"type": "object"},
+            **{f"sparse_{i}": {"type": "string"} for i in range(1, 11)},
+        },
+        required=["id", "name"],
+    )
+
+    # 1. Enveloped JSON record with 14 facts (> SUBTABLE_INLINE_MAX_ROWS).
+    facts_14 = [
+        {"nested": {"seq": i}, "metric": f"m{i}", "amount": i * 10, "unit": "USD"}
+        for i in range(1, 15)
+    ]
+    _record(
+        tmp_path,
+        "sets",
+        "FactSet",
+        "alpha",
+        {
+            "name": "Alpha",
+            "facts": facts_14,
+            "notes": [{"author": "Ada", "note": "checked"}],
+            "meta": {"source": "filing"},
+            "sparse_1": "only-on-alpha",
+        },
+    )
+
+    # 2. Root (un-enveloped) YAML record with 3 facts (<= SUBTABLE_INLINE_MAX_ROWS) and empty notes.
+    yaml_path = tmp_path / "sets" / "beta.yaml"
+    yaml_path.write_text(
+        "softschema:\n"
+        "  contract: test.collection:FactSet/v1\n"
+        "  schema: ../contracts/FactSet.schema.json\n"
+        "  status: enforced\n"
+        "id: FactSet:beta\n"
+        "name: Beta\n"
+        "facts:\n"
+        "  - metric: rev\n"
+        "    amount: 50\n"
+        "  - metric: ebit\n"
+        "    amount: 12\n"
+        "  - metric: cash\n"
+        "    amount: 30\n"
+        "notes: []\n",
+        encoding="utf-8",
+    )
+
+    # 3. Markdown frontmatter record with 2 facts -> must NEVER emit a standalone target!
+    md_path = tmp_path / "sets" / "gamma.md"
+    md_path.write_text(
+        "---\n"
+        "softschema:\n"
+        "  contract: test.collection:FactSet/v1\n"
+        "  schema: ../contracts/FactSet.schema.json\n"
+        "  envelope: data\n"
+        "  status: enforced\n"
+        "data:\n"
+        "  id: FactSet:gamma\n"
+        "  name: Gamma\n"
+        "  facts:\n"
+        "    - metric: users\n"
+        "      amount: 420\n"
+        "    - metric: churn\n"
+        "      amount: 2\n"
+        "  notes: []\n"
+        "---\n"
+        "# Gamma commentary\n",
+        encoding="utf-8",
+    )
+
+    plugins = [p for p in server._LOADED_PLUGINS if p.name in ("table", "softschema", "structured")]
+    with TestClient(Starlette(routes=build_plugin_routes(plugins))) as client:
+        table_id = "test.collection:FactSet/v1"
+        schema_res = client.get(
+            "/api/plugin/table/schema",
+            params={"path": "", "table": table_id, "wait": "1"},
+        )
+        assert schema_res.status_code == 200, schema_res.text
+        default_cols = schema_res.json()["default_columns"]
+        # Populated object-array columns (`facts`, `notes`) promote into Step 3 ahead of
+        # sparse scalars (`sparse_1`) and plain objects (`meta`).
+        assert "facts" in default_cols and "notes" in default_cols
+        assert default_cols.index("facts") < default_cols.index("sparse_1")
+        assert "meta" not in default_cols or default_cols.index("facts") < default_cols.index(
+            "meta"
+        )
+
+        rows_res = client.get(
+            "/api/plugin/table/rows",
+            params={"path": "", "table": table_id, "wait": "1"},
+        )
+        assert rows_res.status_code == 200, rows_res.text
+        by_name = {row["cells"]["name"]: row for row in rows_res.json()["rows"]}
+
+        # Enveloped JSON grid cell: lightweight, has `/data/facts` target, NO preview_rows.
+        alpha_facts = by_name["Alpha"]["cells"]["facts"]["subtable"]
+        assert alpha_facts["count"] == 14
+        assert alpha_facts["label"] == "Reported Facts"
+        assert alpha_facts["target"] == {"path": "sets/alpha.json", "table": "/data/facts"}
+        assert "preview_rows" not in alpha_facts
+        assert alpha_facts["columns"][:3] == ["metric", "amount", "unit"]
+
+        # Un-enveloped YAML grid cell: target points at `/facts`; empty `notes` has count 0 & no target.
+        beta_facts = by_name["Beta"]["cells"]["facts"]["subtable"]
+        assert beta_facts["count"] == 3
+        assert beta_facts["target"] == {"path": "sets/beta.yaml", "table": "/facts"}
+        assert "preview_rows" not in beta_facts
+        beta_notes = by_name["Beta"]["cells"]["notes"]["subtable"]
+        assert beta_notes["count"] == 0
+        assert "target" not in beta_notes
+
+        # Markdown frontmatter grid cell: NO target so Record Detail renders inline.
+        gamma_facts = by_name["Gamma"]["cells"]["facts"]["subtable"]
+        assert gamma_facts["count"] == 2
+        assert "target" not in gamma_facts
+        assert "preview_rows" not in gamma_facts
+
+        # Record Detail payloads carry bounded preview_rows.
+        alpha_rec = client.get(
+            "/api/plugin/table/record",
+            params={"path": "", "table": table_id, "key": by_name["Alpha"]["key"], "wait": "1"},
+        ).json()
+        alpha_rec_facts = alpha_rec["cells"]["facts"]["subtable"]
+        assert alpha_rec_facts["count"] == 14
+        assert len(alpha_rec_facts["preview_rows"]) == 5
+        assert alpha_rec_facts["target"] == {"path": "sets/alpha.json", "table": "/data/facts"}
+
+        beta_rec = client.get(
+            "/api/plugin/table/record",
+            params={"path": "", "table": table_id, "key": by_name["Beta"]["key"], "wait": "1"},
+        ).json()
+        assert len(beta_rec["cells"]["facts"]["subtable"]["preview_rows"]) == 3
+
+        gamma_rec = client.get(
+            "/api/plugin/table/record",
+            params={"path": "", "table": table_id, "key": by_name["Gamma"]["key"], "wait": "1"},
+        ).json()
+        gamma_rec_facts = gamma_rec["cells"]["facts"]["subtable"]
+        assert "target" not in gamma_rec_facts
+        assert gamma_rec_facts["preview_rows"] == [
+            {"metric": "users", "amount": 420},
+            {"metric": "churn", "amount": 2},
+        ]
+
+        # Drilling into both JSON and YAML targets through the shared table routes succeeds.
+        drill_json = client.get(
+            "/api/plugin/table/rows",
+            params={"path": "sets/alpha.json", "table": "/data/facts"},
+        )
+        assert drill_json.status_code == 200, drill_json.text
+        assert drill_json.json()["count"] == 14
+
+        drill_yaml = client.get(
+            "/api/plugin/table/rows",
+            params={"path": "sets/beta.yaml", "table": "/facts"},
+        )
+        assert drill_yaml.status_code == 200, drill_yaml.text
+        assert drill_yaml.json()["count"] == 3
+
+    # Pinned-style `source_wire` rewrites subtable target paths in both rows() and record()
+    # without mutating the cached collection projection.
+    idx = indexer.index_for(tmp_path.resolve(), tmp_path.resolve())
+    version = idx.request(wait=indexer.INDEX_WAIT_SECONDS)
+    pinned_src = source.CollectionSource(
+        version,
+        identity=("filesystem", str(tmp_path.resolve()), str(tmp_path.resolve()), ""),
+        root_wire="",
+        folder_prefix="",
+        source_wire=lambda rel: f"g1/{rel}",
+    )
+    pinned_page = pinned_src.rows("test.collection:FactSet/v1", TableQuery(), Budget.start())
+    pinned_alpha = next(r for r in pinned_page.rows if r.cells.get("name") == "Alpha")
+    assert pinned_alpha.cells["facts"]["subtable"]["target"] == {
+        "path": "g1/sets/alpha.json",
+        "table": "/data/facts",
+    }
+    pinned_rec = pinned_src.record("test.collection:FactSet/v1", pinned_alpha.key, Budget.start())
+    assert pinned_rec.cells["facts"]["subtable"]["target"] == {
+        "path": "g1/sets/alpha.json",
+        "table": "/data/facts",
+    }

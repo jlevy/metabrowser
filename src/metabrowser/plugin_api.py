@@ -72,6 +72,9 @@ from metabrowser.source import (
 from metabrowser.storage_lease import bound_cache_worker
 from metabrowser.table_source import (
     MAX_SAFE_INTEGER,
+    SUBTABLE_INLINE_MAX_ROWS,
+    SUBTABLE_PREVIEW_COLS,
+    SUBTABLE_PREVIEW_ROWS,
     TABLE_CARD_MAX_FIELDS,
     TABLE_CELL_PREVIEW_CHARS,
     TABLE_PAGE_CELLS_MAX,
@@ -118,6 +121,8 @@ from metabrowser.table_source import (
     encode_cursor,
     encode_key,
     integer_cell,
+    is_nonempty_object_array,
+    is_object_array,
     page_columns,
     page_row_limit,
     parse_position_key,
@@ -127,6 +132,9 @@ from metabrowser.table_source import (
     real_cell,
     stat_generation,
     stored_cell,
+    subtable_cell,
+    subtable_columns_from_items,
+    subtable_from_items,
     text_cell,
 )
 from metabrowser.tool_install import Remedy
@@ -294,6 +302,9 @@ __all__ = [
     "RecordNotFoundError",
     "RefFilter",
     "Remedy",
+    "SUBTABLE_INLINE_MAX_ROWS",
+    "SUBTABLE_PREVIEW_COLS",
+    "SUBTABLE_PREVIEW_ROWS",
     "SourceCapabilities",
     "SourceUnreadableError",
     "TABLE_CARD_MAX_FIELDS",
@@ -335,6 +346,8 @@ __all__ = [
     "encode_key",
     "extract_agent_charts_cached",
     "integer_cell",
+    "is_nonempty_object_array",
+    "is_object_array",
     "open_content",
     "page_columns",
     "page_row_limit",
@@ -366,5 +379,8 @@ __all__ = [
     "stat_generation",
     "stored_cell",
     "stream_bounded_tool_lines",
+    "subtable_cell",
+    "subtable_columns_from_items",
+    "subtable_from_items",
     "text_cell",
 ]

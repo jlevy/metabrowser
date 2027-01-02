@@ -39,8 +39,10 @@ import os
 import re
 import sys
 import time
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date, datetime
+from json.encoder import encode_basestring
 from pathlib import Path
 from typing import Any, Literal, Protocol, cast, get_args
 
@@ -108,6 +110,25 @@ TABLE_REQUEST_DEADLINE_SECONDS = SLOW_OPERATION_LOG_SECONDS
 # what a card shows, not by cost: a card's cells are previewed as a page's are, so one
 # card costs no more than one row of a page seven fields wide.
 TABLE_CARD_MAX_FIELDS = 6
+
+# Maximum nested object-array rows rendered whole inline in Record Detail before
+# switching to a compact scalar-first preview plus an "Open full table" action. At 10
+# rows × up to 12 columns × 160-char scalar cells, one inline sub-table stays well under
+# TABLE_RECORD_VALUE_BYTES while keeping subsequent record fields within reach.
+SUBTABLE_INLINE_MAX_ROWS = 10
+
+# Preview row and column counts for nested object arrays larger than
+# SUBTABLE_INLINE_MAX_ROWS (and for grid cell tooltip column summaries). 5 rows × 6
+# scalar-first columns keeps Record Detail sub-table payloads around 2–4 KiB while
+# orienting the reader immediately before opening the full table.
+SUBTABLE_PREVIEW_ROWS = 5
+SUBTABLE_PREVIEW_COLS = 6
+
+# Internal bounds keeping inline Record Detail sub-tables bounded even on very wide or
+# deeply nested records.
+_SUBTABLE_INLINE_MAX_COLS = 12
+_SUBTABLE_CELL_PREVIEW_CHARS = 160
+_SUBTABLE_COLUMN_SAMPLE_ROWS = 32
 
 # The largest integer a browser number holds exactly; a larger one travels as
 # `{int: "<decimal>"}`.
@@ -575,6 +596,309 @@ def stored_cell(value: Cell, stored: FieldType) -> Cell:
     rather than coerced: `{value, stored}`."""
 
     return {"value": value, "stored": stored}
+
+
+_SUBTABLE_SURROGATE = re.compile("[\ud800-\udfff]")
+_SUBTABLE_END: Any = object()
+
+
+def _subtable_safe_text(text: str, max_chars: int) -> str:
+    """Sanitize lone surrogates and bound *text* to *max_chars* characters."""
+
+    if len(text) > max_chars:
+        shown = text[: max(1, max_chars - 1)] + "…" if max_chars > 1 else text[:max_chars]
+    else:
+        shown = text
+    if shown.isascii():
+        return shown
+    try:
+        shown.encode("utf-8")
+    except UnicodeEncodeError:
+        return _SUBTABLE_SURROGATE.sub("\ufffd", shown)
+    return shown
+
+
+def _subtable_column_name(raw_key: Any) -> str:
+    if isinstance(raw_key, str):
+        return _subtable_safe_text(raw_key, TABLE_CELL_PREVIEW_CHARS)
+    if raw_key is None or isinstance(raw_key, bool):
+        return json.dumps(raw_key)
+    if isinstance(raw_key, int):
+        return _safe_int_text(raw_key)[:TABLE_CELL_PREVIEW_CHARS]
+    return _subtable_safe_text(str(raw_key), TABLE_CELL_PREVIEW_CHARS)
+
+
+def _is_subtable_scalar(value: Any) -> bool:
+    if value is None or isinstance(value, (Mapping, list)):
+        return False
+    return not (isinstance(value, float) and math.isnan(value))
+
+
+def _subtable_compact_container(value: Any, limit: int) -> str:
+    """Iteratively serialize a nested mapping/list to compact JSON capped at *limit* chars."""
+
+    parts: list[str] = []
+    written = 0
+    members: list[Iterator[Any]] = []
+    mappings: list[bool] = []
+    firsts: list[bool] = []
+    closes: list[str] = []
+    item: Any = value
+    while True:
+        if isinstance(item, Mapping):
+            mapping: Mapping[Any, Any] = item
+            members.append(iter(mapping.items()))
+            mappings.append(True)
+            firsts.append(True)
+            closes.append("}")
+            piece = "{"
+        elif isinstance(item, list):
+            items: list[Any] = item
+            members.append(iter(items))
+            mappings.append(False)
+            firsts.append(True)
+            closes.append("]")
+            piece = "["
+        else:
+            scalar = _subtable_preview_scalar(item)
+            if scalar is None:
+                piece = "null"
+            elif isinstance(scalar, bool):
+                piece = "true" if scalar else "false"
+            elif isinstance(scalar, (int, float)):
+                piece = str(scalar)
+            else:
+                piece = encode_basestring(str(scalar))
+        parts.append(piece)
+        written += len(piece)
+        while members:
+            if written > limit:
+                return _subtable_safe_text("".join(parts), limit)
+            member = next(members[-1], _SUBTABLE_END)
+            if member is _SUBTABLE_END:
+                members.pop()
+                mappings.pop()
+                firsts.pop()
+                parts.append(closes.pop())
+                written += 1
+                continue
+            before = "" if firsts[-1] else ","
+            firsts[-1] = False
+            if mappings[-1]:
+                raw_key, item = member
+                before += encode_basestring(_subtable_column_name(raw_key)) + ":"
+            else:
+                item = member
+            if before:
+                parts.append(before)
+                written += len(before)
+                if written > limit:
+                    return _subtable_safe_text("".join(parts), limit)
+            break
+        else:
+            return _subtable_safe_text("".join(parts), limit)
+
+
+def _subtable_preview_scalar(value: Any) -> Any:
+    """Convert any nested cell value into a bounded, strictly JSON-safe scalar."""
+
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        if -MAX_SAFE_INTEGER <= value <= MAX_SAFE_INTEGER:
+            return value
+        return _safe_int_text(value)
+    if isinstance(value, float):
+        if math.isfinite(value):
+            return value
+        if math.isnan(value):
+            return "NaN"
+        return "Infinity" if value > 0 else "-Infinity"
+    if isinstance(value, str):
+        return _subtable_safe_text(value, _SUBTABLE_CELL_PREVIEW_CHARS)
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value[: _SUBTABLE_CELL_PREVIEW_CHARS // 2]).hex()
+    if isinstance(value, (Mapping, list)):
+        return _subtable_compact_container(value, _SUBTABLE_CELL_PREVIEW_CHARS)
+    return _subtable_safe_text(str(value), _SUBTABLE_CELL_PREVIEW_CHARS)
+
+
+def is_object_array(value: Any) -> bool:
+    """Whether *value* is a non-empty list of mappings with at least one non-empty mapping."""
+
+    if type(value) is not list and not isinstance(value, list):
+        return False
+    if not value:
+        return False
+    items: Sequence[Any] = value
+    has_keys = False
+    for item in items:
+        if type(item) is dict:
+            if item:
+                has_keys = True
+        elif isinstance(item, Mapping):
+            if len(item) > 0:
+                has_keys = True
+        else:
+            return False
+    return has_keys
+
+
+def is_nonempty_object_array(value: Any) -> bool:
+    """Whether *value* is a non-empty list whose every item is a non-empty mapping."""
+
+    if type(value) is not list and not isinstance(value, list):
+        return False
+    if not value:
+        return False
+    items: Sequence[Any] = value
+    for item in items:
+        if type(item) is dict:
+            if not item:
+                return False
+        elif not isinstance(item, Mapping) or len(item) < 1:
+            return False
+    return True
+
+
+def subtable_columns_from_items(
+    items: Sequence[Any],
+    *,
+    max_columns: int = SUBTABLE_PREVIEW_COLS,
+    scalar_first: bool = True,
+) -> tuple[str, ...]:
+    """Derive bounded column names from up to ``_SUBTABLE_COLUMN_SAMPLE_ROWS`` mapping items.
+
+    When *scalar_first* is True, promotes columns holding at least one non-null scalar
+    ahead of columns holding only nested containers or nulls, keeping authored order
+    within each tier.
+    """
+
+    if max_columns <= 0 or not items:
+        return ()
+    ordered: list[str] = []
+    seen: set[str] = set()
+    has_scalar: set[str] = set()
+    for row in items[:_SUBTABLE_COLUMN_SAMPLE_ROWS]:
+        if not isinstance(row, Mapping):
+            continue
+        for raw_key, val in row.items():
+            key = _subtable_column_name(raw_key)
+            if not key:
+                continue
+            if key not in seen:
+                seen.add(key)
+                ordered.append(key)
+            if scalar_first and _is_subtable_scalar(val):
+                has_scalar.add(key)
+    if not scalar_first:
+        return tuple(ordered[:max_columns])
+    scalars = [name for name in ordered if name in has_scalar]
+    nested = [name for name in ordered if name not in has_scalar]
+    return tuple((*scalars, *nested)[:max_columns])
+
+
+def subtable_cell(
+    count: int,
+    columns: Sequence[str] = (),
+    *,
+    target_path: str | None = None,
+    target_table: str | None = None,
+    preview_rows: Sequence[Any] | None = None,
+    label: str | None = None,
+) -> Cell:
+    """A nested object-array cell rendered as a drill-down chip and inline/preview sub-table.
+
+    Emits ``{"subtable": {"count", "columns", "target"?, "preview_rows"?, "label"?}}``.
+    Grid-row cells omit *preview_rows* to stay lightweight; single-record detail populates
+    bounded *preview_rows* (up to ``SUBTABLE_INLINE_MAX_ROWS`` rows when
+    ``count <= SUBTABLE_INLINE_MAX_ROWS``, otherwise ``SUBTABLE_PREVIEW_ROWS`` rows × up
+    to ``SUBTABLE_PREVIEW_COLS`` columns) using strictly JSON-safe scalars.
+    """
+
+    safe_count = max(0, int(count))
+    is_inline_preview = preview_rows is not None and 0 < safe_count <= SUBTABLE_INLINE_MAX_ROWS
+    col_limit = _SUBTABLE_INLINE_MAX_COLS if is_inline_preview else SUBTABLE_PREVIEW_COLS
+
+    clean_columns: list[str] = []
+    seen_cols: set[str] = set()
+    for col in columns:
+        name = _subtable_column_name(col)
+        if name and name not in seen_cols:
+            seen_cols.add(name)
+            clean_columns.append(name)
+            if len(clean_columns) >= col_limit:
+                break
+
+    if not clean_columns and preview_rows is not None and safe_count > 0:
+        row_limit = SUBTABLE_INLINE_MAX_ROWS if is_inline_preview else SUBTABLE_PREVIEW_ROWS
+        derived = subtable_columns_from_items(
+            preview_rows[:row_limit],
+            max_columns=col_limit,
+            scalar_first=not is_inline_preview,
+        )
+        clean_columns = list(derived)
+
+    payload: dict[str, Any] = {
+        "count": safe_count,
+        "columns": clean_columns,
+    }
+    if label:
+        safe_label = _subtable_safe_text(label, TABLE_CELL_PREVIEW_CHARS)
+        if safe_label:
+            payload["label"] = safe_label
+    if target_path and safe_count > 0:
+        target: dict[str, str] = {"path": target_path}
+        if target_table:
+            target["table"] = target_table
+        payload["target"] = target
+    if preview_rows is not None and safe_count > 0:
+        row_limit = SUBTABLE_INLINE_MAX_ROWS if is_inline_preview else SUBTABLE_PREVIEW_ROWS
+        col_set = set(clean_columns)
+        cleaned_rows: list[dict[str, Any]] = []
+        for raw_row in preview_rows[:row_limit]:
+            if not isinstance(raw_row, Mapping):
+                continue
+            entry: dict[str, Any] = {}
+            for raw_key, raw_val in raw_row.items():
+                col_name = _subtable_column_name(raw_key)
+                if col_name in col_set and col_name not in entry:
+                    entry[col_name] = _subtable_preview_scalar(raw_val)
+            cleaned_rows.append(entry)
+        payload["preview_rows"] = cleaned_rows
+    return {"subtable": payload}
+
+
+def subtable_from_items(
+    items: Sequence[Mapping[Any, Any]],
+    *,
+    include_preview: bool,
+    target_path: str | None = None,
+    target_table: str | None = None,
+    label: str | None = None,
+    fallback_columns: Sequence[str] = (),
+) -> Cell | None:
+    """Build a :func:`subtable_cell` from raw nested mapping items, or None if unusable."""
+
+    total = len(items)
+    if total == 0:
+        return subtable_cell(0, fallback_columns, label=label)
+    is_inline = include_preview and total <= SUBTABLE_INLINE_MAX_ROWS
+    max_cols = _SUBTABLE_INLINE_MAX_COLS if is_inline else SUBTABLE_PREVIEW_COLS
+    cols = subtable_columns_from_items(items, max_columns=max_cols, scalar_first=not is_inline)
+    if not cols:
+        return None
+    row_limit = SUBTABLE_INLINE_MAX_ROWS if is_inline else SUBTABLE_PREVIEW_ROWS
+    return subtable_cell(
+        total,
+        cols,
+        target_path=target_path,
+        target_table=target_table,
+        preview_rows=items[:row_limit] if include_preview else None,
+        label=label,
+    )
 
 
 # ── Tokens: keys, positions, and cursors ───────────────────────
@@ -1274,6 +1598,9 @@ __all__ = [
     "FIELD_TYPES",
     "FILTER_OPS",
     "MAX_SAFE_INTEGER",
+    "SUBTABLE_INLINE_MAX_ROWS",
+    "SUBTABLE_PREVIEW_COLS",
+    "SUBTABLE_PREVIEW_ROWS",
     "TABLE_CARD_MAX_FIELDS",
     "TABLE_CELL_PREVIEW_CHARS",
     "TABLE_GROUPS",
@@ -1330,6 +1657,8 @@ __all__ = [
     "error_wire",
     "field_wire",
     "integer_cell",
+    "is_nonempty_object_array",
+    "is_object_array",
     "open_table_source",
     "page_columns",
     "page_row_limit",
@@ -1344,6 +1673,9 @@ __all__ = [
     "schema_wire",
     "stat_generation",
     "stored_cell",
+    "subtable_cell",
+    "subtable_columns_from_items",
+    "subtable_from_items",
     "table_address",
     "tables_wire",
     "text_cell",

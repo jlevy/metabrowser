@@ -1095,3 +1095,59 @@ def test_git_pin_jsonl_table_sniff_reads_once_and_caches(
         storage_tag="git",
     )
     assert asyncio.run(server._table_content_kind(ref_claude)) == "agent-log"
+
+
+def test_jsonl_object_array_emits_inline_subtable_without_target(
+    client: TestClient, tmp_path: Path
+) -> None:
+    lines = [
+        {
+            "id": "r1",
+            "tags": ["a", "b"],
+            "events": [
+                {"kind": "open", "ms": 12},
+                {"kind": "close", "ms": 44},
+            ],
+        },
+        {
+            "id": "r2",
+            "tags": ["c"],
+            "events": [
+                {"nested": {"i": i}, "kind": f"step-{i}", "ms": i * 5} for i in range(1, 14)
+            ],
+        },
+        {"id": "r3", "tags": [], "events": []},
+        {"id": "r4", "tags": [], "events": None},
+    ]
+    (tmp_path / "runs.jsonl").write_text(
+        "\n".join(json.dumps(line) for line in lines) + "\n", encoding="utf-8"
+    )
+
+    page = _rows(client, "runs.jsonl")
+    cells = _cells(page)
+    # Scalar list stays list=True plain array; object-array column emits subtable without target.
+    assert cells[0]["tags"] == ["a", "b"]
+    assert cells[0]["events"] == {"subtable": {"count": 2, "columns": ["kind", "ms"]}}
+    assert cells[1]["events"] == {"subtable": {"count": 13, "columns": ["kind", "ms", "nested"]}}
+    assert cells[2]["events"] == {"subtable": {"count": 0, "columns": ["kind", "ms", "nested"]}}
+    assert cells[3]["events"] is None
+
+    # Record Detail populates inline rows for <=10 and 5-row scalar-first preview for >10.
+    rec1 = _ok(client, "record", "runs.jsonl", key="@1")
+    assert "target" not in rec1["cells"]["events"]["subtable"]
+    assert rec1["cells"]["events"]["subtable"]["preview_rows"] == [
+        {"kind": "open", "ms": 12},
+        {"kind": "close", "ms": 44},
+    ]
+
+    rec2 = _ok(client, "record", "runs.jsonl", key="@2")
+    sub2 = rec2["cells"]["events"]["subtable"]
+    assert sub2["count"] == 13
+    assert "target" not in sub2
+    assert sub2["columns"] == ["kind", "ms", "nested"]
+    assert len(sub2["preview_rows"]) == 5
+
+    rec3 = _ok(client, "record", "runs.jsonl", key="@3")
+    assert rec3["cells"]["events"] == {
+        "subtable": {"count": 0, "columns": ["kind", "ms", "nested"]}
+    }

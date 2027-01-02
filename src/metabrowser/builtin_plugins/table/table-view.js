@@ -78,6 +78,9 @@ import {
   rowsParams,
   rowsTsv,
   SEGMENT_REBASE_PX,
+  SUBTABLE_INLINE_MAX_ROWS,
+  SUBTABLE_PREVIEW_COLS,
+  SUBTABLE_PREVIEW_ROWS,
   sameRows,
   sortRefused,
   stateQuery,
@@ -98,6 +101,9 @@ import {
 /** @typedef {import("./table-model.js").GridFocus} GridFocus */
 /** @typedef {import("./table-model.js").CursorAnchor} CursorAnchor */
 /** @typedef {import("./table-model.js").ScrollWindowLayout} ScrollWindowLayout */
+/** @typedef {import("./table-model.js").SubtableView} SubtableView */
+/** @typedef {{id: string, label: string, estimate?: number | null}} SiblingTable */
+/** @typedef {Readonly<{label: string, path: string, query: string}>} TableReturnState */
 
 export { MAX_CURSOR_ANCHORS, MAX_RETAINED_ROWS, SEGMENT_REBASE_PX };
 
@@ -227,6 +233,8 @@ const CARDS_MAX_ENTRIES = 128;
 
 /** The history state key under which the view keeps its scroll and focused row. */
 const PLACE_KEY = "metabrowserTablePlace";
+/** The ephemeral history state key carrying the parent table return target across drill-downs. */
+const RETURN_KEY = "metabrowserTableReturn";
 /**
  * Frames a saved place is tried for before it is given up: a fresh load lays the scroll
  * box out within a frame or two of the first draw, and a place the box can no longer
@@ -266,7 +274,7 @@ const CELL_PAD_PX = 20;
  * @typedef {{
  *   sdk?: TableSdk,
  *   window?: Pick<Window, "addEventListener" | "removeEventListener" | "requestAnimationFrame" | "cancelAnimationFrame" | "setTimeout" | "clearTimeout" | "getSelection"> & {performance?: Pick<Performance, "now">, navigator?: {clipboard?: {writeText?: (text: string) => Promise<void>}}},
- *   history?: Pick<History, "back" | "replaceState" | "state">,
+ *   history?: Pick<History, "back" | "replaceState" | "state"> & {length?: number},
  *   location?: Pick<Location, "search">,
  *   document?: Document,
  * }} TableHost
@@ -304,9 +312,15 @@ const CELL_PAD_PX = 20;
  * @typedef {{
  *   path: string,
  *   table?: string,
+ *   tableLabel?: string,
  *   collectionRoot?: string,
  *   catalogAddress?: {path: string, query?: string, fragment?: string},
- *   openCollectionAddress?: (target: {path: string, query: string, fragment?: string}) => void,
+ *   catalogLabel?: string,
+ *   siblingTables?: ReadonlyArray<SiblingTable>,
+ *   openCollectionAddress?: (
+ *     target: {path: string, query: string, fragment?: string},
+ *     options?: {state?: Record<string, unknown> | null},
+ *   ) => void,
  *   rowAction?: {label: string, render(key: string, position: number | null): HTMLButtonElement | null},
  *   renderJson?: (container: HTMLElement, value: unknown, meta?: {field: TableField, record: RecordAnswer}) => ({dispose?: () => void, suspend?: () => void, resume?: () => void} | void),
  *   renderMarkdown?: (container: HTMLElement, markdown: string, meta?: {record: RecordAnswer}) => ({dispose?: () => void, suspend?: () => void, resume?: () => void} | void),
@@ -479,6 +493,8 @@ export function mountTable(container, ctx, host = {}) {
   let failureAnnounced = false;
   /** A notice that the file's watch was refused, so the table does not follow it. @type {HTMLElement | null} */
   let watchNotice = null;
+  /** Ephemeral return target captured from history.state when drilled into from a parent table. @type {TableReturnState | null} */
+  let activeReturn = readReturnState(history.state);
   /** The open record's controls by a name that survives a redraw, to put focus back on. @type {Map<string, HTMLElement>} */
   let recordControls = new Map();
   /** What the open record's JSON values and Markdown body drew, suspended/released with the record. @type {Array<{dispose?: () => void, suspend?: () => void, resume?: () => void}>} */
@@ -534,15 +550,41 @@ export function mountTable(container, ctx, host = {}) {
   // After the fit note, and before Columns, which its own margin holds at the toolbar's
   // end, so neither moves as the Live pill comes and goes; once shown, it keeps its slot
   // while hidden (styles.css).
+  /** @type {HTMLAnchorElement | null} */
+  let returnLinkEl = null;
+  if (activeReturn || ctx.catalogAddress) {
+    returnLinkEl = /** @type {HTMLAnchorElement} */ (parentLink("table-catalog-link", "#", ""));
+    toolbar.append(returnLinkEl);
+    syncToolbarNav();
+  }
   /** @type {HTMLElement | null} */
-  let catalogLinkEl = null;
-  if (ctx.catalogAddress) {
-    catalogLinkEl = parentLink(
-      "table-catalog-link",
-      sdk.navigation.href(ctx.catalogAddress),
-      "Tables",
+  let siblingButton = null;
+  const siblingList =
+    Array.isArray(ctx.siblingTables) &&
+    ctx.siblingTables.length > 1 &&
+    ctx.table !== undefined &&
+    ctx.siblingTables.some((item) => item.id === ctx.table)
+      ? ctx.siblingTables
+      : null;
+  if (siblingList) {
+    const activeSibling = siblingList.find((item) => item.id === ctx.table);
+    const switcherLabel = activeSibling?.label ?? currentTableLabel();
+    const caret = el("span", { class: "chip-menu-caret", "aria-hidden": "true" });
+    caret.innerHTML =
+      sdk.icons?.withClass?.("toggle", "toggle-chevron") ?? sdk.icons?.toggle ?? "▾";
+    siblingButton = el(
+      "button",
+      {
+        type: "button",
+        class: "chip chip-menu-trigger disclosure-toggle table-sibling-switcher",
+        "aria-haspopup": "menu",
+        "aria-expanded": "false",
+        "aria-label": `Switch table (${switcherLabel})`,
+      },
+      el("span", { class: "table-sibling-label" }, switcherLabel),
+      caret,
     );
-    toolbar.append(catalogLinkEl);
+    toolbar.append(siblingButton);
   }
   toolbar.append(
     search,
@@ -603,6 +645,70 @@ export function mountTable(container, ctx, host = {}) {
     return scoped.toString();
   }
 
+  /** @returns {string} */
+  function currentTableLabel() {
+    if (typeof ctx.tableLabel === "string" && ctx.tableLabel.trim()) {
+      return ctx.tableLabel.trim();
+    }
+    if (typeof ctx.table === "string" && ctx.table.trim()) {
+      return ctx.table.trim();
+    }
+    const clean = normalPath(path);
+    const slash = clean.lastIndexOf("/");
+    return (slash >= 0 ? clean.slice(slash + 1) : clean) || "Table";
+  }
+
+  /** @returns {Record<string, unknown>} */
+  function buildReturnState() {
+    return {
+      [RETURN_KEY]: {
+        label: currentTableLabel(),
+        path,
+        query: scopedStateQuery(state),
+      },
+    };
+  }
+
+  /** @param {{path: string, table: string | null}} target @returns {{path: string, query: string}} */
+  function subtableAddress(target) {
+    return {
+      path: target.path,
+      query: target.table ? new URLSearchParams({ table: target.table }).toString() : "",
+    };
+  }
+
+  function syncToolbarNav() {
+    if (!returnLinkEl) {
+      return;
+    }
+    if (activeReturn) {
+      const dest = activeReturn.query
+        ? { path: activeReturn.path, query: activeReturn.query }
+        : { path: activeReturn.path };
+      returnLinkEl.setAttribute("href", sdk.navigation.href(dest));
+      returnLinkEl.classList.remove("table-catalog-link");
+      returnLinkEl.classList.add("table-return-link");
+      returnLinkEl.replaceChildren(
+        el("span", { class: "parent-nav-arrow", "aria-hidden": "true" }, "←"),
+        ` ${activeReturn.label}`,
+      );
+      returnLinkEl.hidden = false;
+      return;
+    }
+    if (ctx.catalogAddress) {
+      returnLinkEl.setAttribute("href", sdk.navigation.href(ctx.catalogAddress));
+      returnLinkEl.classList.remove("table-return-link");
+      returnLinkEl.classList.add("table-catalog-link");
+      returnLinkEl.replaceChildren(
+        el("span", { class: "parent-nav-arrow", "aria-hidden": "true" }, "←"),
+        ` ${ctx.catalogLabel || "Tables"}`,
+      );
+      returnLinkEl.hidden = false;
+      return;
+    }
+    returnLinkEl.hidden = true;
+  }
+
   /**
    * Put *next* in the address and show it. A step the reader takes (a sort, a filter, a
    * record) is an entry Back returns from; typing in Search replaces the entry.
@@ -619,8 +725,12 @@ export function mountTable(container, ctx, host = {}) {
       flushPlace();
     }
     const query = scopedStateQuery(next);
+    const liveReturn = how.replace ? readReturnState(history.state) : null;
+    const openOpts = liveReturn
+      ? { replace: true, state: { ...(history.state ?? {}), [RETURN_KEY]: liveReturn } }
+      : { replace: Boolean(how.replace) };
     void sdk.navigation
-      .open(query ? { path, query } : { path }, { replace: Boolean(how.replace) })
+      .open(query ? { path, query } : { path }, openOpts)
       .catch((/** @type {unknown} */ error) => {
         console.warn("metabrowser table: could not put the table's state in the address", error);
       });
@@ -1819,9 +1929,7 @@ export function mountTable(container, ctx, host = {}) {
         }
         schemaChanged = true;
         recordSchemaDirty = true;
-        if (catalogLinkEl && ctx.catalogAddress) {
-          catalogLinkEl.setAttribute("href", sdk.navigation.href(ctx.catalogAddress));
-        }
+        syncToolbarNav();
         drawChips();
       } else if (nextGen !== null) {
         pendingExternalGeneration = null;
@@ -2844,7 +2952,7 @@ export function mountTable(container, ctx, host = {}) {
         !view.missing &&
         (view.kind === "text" || view.kind === "number") &&
         Boolean(view.text.trim());
-      tr.append(cellElement(view, field, useRecordLink ? row.key : null));
+      tr.append(cellElement(view, field, useRecordLink ? row.key : null, row.key));
       if (useRecordLink) {
         needsRecordLink = false;
       }
@@ -2874,8 +2982,9 @@ export function mountTable(container, ctx, host = {}) {
    * @param {ReturnType<typeof presentCell>} view
    * @param {TableField | undefined} field
    * @param {string | null} recordKey
+   * @param {string | null} [rowKey]
    */
-  function cellElement(view, field, recordKey) {
+  function cellElement(view, field, recordKey, rowKey = null) {
     const classes = ["table-cell", `table-cell-${view.kind}`];
     if (view.literal) {
       classes.push("data-literal");
@@ -2897,6 +3006,49 @@ export function mountTable(container, ctx, host = {}) {
           view.text,
         ),
       );
+    } else if (view.kind === "subtable" && view.subtable) {
+      const sub = view.subtable;
+      if (sub.count === 0) {
+        box.append(el("span", { class: "table-cell-null table-subtable-zero" }, "0"));
+      } else if (sub.target) {
+        const dest = subtableAddress(sub.target);
+        /** @type {Record<string, string>} */
+        const chipAttrs = {
+          class: "table-subtable",
+          href: sdk.navigation.href(dest),
+          tabindex: "-1",
+          "data-subtable-path": sub.target.path,
+        };
+        if (sub.target.table !== null) {
+          chipAttrs["data-subtable-table"] = sub.target.table;
+        }
+        const chipLink = el("a", chipAttrs, view.text);
+        if (view.tip) {
+          chipLink.dataset.tipText = view.tip;
+        }
+        box.append(chipLink);
+      } else if (rowKey !== null) {
+        const chipLink = el(
+          "a",
+          {
+            class: "table-subtable table-subtable-inline",
+            href: recordHref(rowKey),
+            tabindex: "-1",
+            "data-subtable-record": rowKey,
+          },
+          view.text,
+        );
+        if (view.tip) {
+          chipLink.dataset.tipText = view.tip;
+        }
+        box.append(chipLink);
+      } else {
+        const chipSpan = el("span", { class: "table-subtable table-subtable-inline" }, view.text);
+        if (view.tip) {
+          chipSpan.dataset.tipText = view.tip;
+        }
+        box.append(chipSpan);
+      }
     } else if (view.href) {
       box.append(
         el(
@@ -3019,7 +3171,7 @@ export function mountTable(container, ctx, host = {}) {
         ),
       );
     }
-    if (view.tip) {
+    if (view.tip && view.kind !== "subtable") {
       box.dataset.tipText = view.tip;
     }
     td.append(box);
@@ -3618,6 +3770,10 @@ export function mountTable(container, ctx, host = {}) {
       go(withoutFilter(state));
       return;
     }
+    if (siblingButton && (target === siblingButton || isWithin(target, siblingButton))) {
+      toggleSiblingMenu();
+      return;
+    }
     if (target === columnsButton || isWithin(target, columnsButton)) {
       toggleColumnsMenu();
       return;
@@ -3730,6 +3886,51 @@ export function mountTable(container, ctx, host = {}) {
     } else if (link.classList.contains("table-ref")) {
       const ref = { table: link.dataset.refTable ?? "", key: link.dataset.refKey ?? "" };
       openAddress(referenceTarget(ref));
+    } else if (link.classList.contains("table-subtable-inline")) {
+      const targetKey = link.dataset.subtableRecord ?? "";
+      const tr = ancestor(link, (node) => node.localName === "tr");
+      if (tr?.dataset.index !== undefined) {
+        const index = Number(tr.dataset.index);
+        if (Number.isInteger(index)) {
+          focus = { row: index, col: -1 };
+        }
+      }
+      if (targetKey) {
+        openRecord(targetKey);
+      }
+    } else if (
+      (link.classList.contains("table-subtable") ||
+        link.classList.contains("table-subtable-open")) &&
+      link.dataset.subtablePath
+    ) {
+      flushPlace();
+      const dest = subtableAddress({
+        path: link.dataset.subtablePath,
+        table: link.dataset.subtableTable || null,
+      });
+      openAddress(dest, { viewId: "table", state: buildReturnState() });
+    } else if (link.classList.contains("table-sibling-option")) {
+      const nextTable = link.dataset.siblingTable ?? "";
+      closeMenu(false);
+      if (nextTable && nextTable !== ctx.table) {
+        flushPlace();
+        openAddress(
+          { path, query: new URLSearchParams({ table: nextTable }).toString() },
+          { viewId: "table" },
+        );
+      }
+    } else if (link.classList.contains("table-return-link") && activeReturn) {
+      const currentEntryReturn = readReturnState(history.state);
+      const canGoBack =
+        currentEntryReturn !== null &&
+        currentEntryReturn.path === activeReturn.path &&
+        currentEntryReturn.query === activeReturn.query &&
+        (typeof history.length !== "number" || history.length > 1);
+      if (canGoBack) {
+        history.back();
+      } else {
+        openAddress({ path: activeReturn.path, query: activeReturn.query }, { viewId: "table" });
+      }
     } else if (link.classList.contains("table-back")) {
       closeRecord();
     } else if (link.classList.contains("table-catalog-link") && ctx.catalogAddress) {
@@ -3758,21 +3959,33 @@ export function mountTable(container, ctx, host = {}) {
    * applied here.
    *
    * @param {{path: string, query: string, fragment?: string}} target
+   * @param {{viewId?: string, state?: Record<string, unknown> | null}} [options]
    */
-  function openAddress(target) {
+  function openAddress(target, options) {
+    const targetTable = new URLSearchParams(target.query).get("table") ?? undefined;
     if (
       ctx.openCollectionAddress &&
-      (normalPath(target.path) !== normalPath(path) ||
-        new URLSearchParams(target.query).get("table") !== ctx.table)
+      (normalPath(target.path) !== normalPath(path) || targetTable !== ctx.table)
     ) {
-      ctx.openCollectionAddress(target);
+      ctx.openCollectionAddress(
+        target,
+        options?.state !== undefined ? { state: options.state } : undefined,
+      );
       return;
     }
     if (normalPath(target.path) === normalPath(path)) {
       go(parseState(target.query));
       return;
     }
-    void sdk.navigation.open(target).catch((/** @type {unknown} */ error) => {
+    /** @type {{replace?: boolean, viewId?: string, state?: Record<string, unknown> | null} | undefined} */
+    const openOpts =
+      options && (options.viewId !== undefined || options.state !== undefined)
+        ? {
+            ...(options.viewId !== undefined ? { viewId: options.viewId } : {}),
+            ...(options.state !== undefined ? { state: options.state } : {}),
+          }
+        : undefined;
+    void sdk.navigation.open(target, openOpts).catch((/** @type {unknown} */ error) => {
       console.warn("metabrowser table: could not open the table", error);
     });
   }
@@ -3847,6 +4060,47 @@ export function mountTable(container, ctx, host = {}) {
       void writing.catch(() => {});
     }
     return writing;
+  }
+
+  function toggleSiblingMenu() {
+    if (!siblingButton || !siblingList) {
+      return;
+    }
+    if (openMenu?.opener === siblingButton) {
+      closeMenu(true);
+      return;
+    }
+    closeMenu(false);
+    const menu = el("div", {
+      class: "menu table-menu",
+      "data-menu": "sibling",
+      role: "menu",
+      "aria-label": "Tables in this file",
+    });
+    for (const item of siblingList) {
+      const isCurrent = item.id === ctx.table;
+      const dest = { path, query: new URLSearchParams({ table: item.id }).toString() };
+      const optionAttrs = /** @type {Record<string, string>} */ ({
+        class: "menu-item chip-menu-item table-sibling-option",
+        role: "menuitem",
+        href: sdk.navigation.href(dest),
+        "data-sibling-table": item.id,
+      });
+      if (isCurrent) {
+        optionAttrs["aria-current"] = "page";
+      }
+      const option = el(
+        "a",
+        optionAttrs,
+        el("span", { class: "chip-menu-check", "aria-hidden": "true" }, isCurrent ? "✓" : ""),
+        el("span", { class: "menu-item-label" }, item.label),
+      );
+      if (typeof item.estimate === "number") {
+        option.append(el("span", { class: "chip-menu-count" }, formatCount(item.estimate)));
+      }
+      menu.append(option);
+    }
+    showMenu(menu, siblingButton);
   }
 
   function toggleExportMenu() {
@@ -4197,7 +4451,7 @@ export function mountTable(container, ctx, host = {}) {
     }
     const first = /** @type {HTMLElement | null} */ (
       menu.querySelector?.(
-        "button:not([disabled]), input:not([disabled]), select:not([disabled])",
+        "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled])",
       ) ?? null
     );
     first?.focus();
@@ -4495,6 +4749,142 @@ export function mountTable(container, ctx, host = {}) {
   }
 
   /**
+   * Render one nested object-array field inside Record Detail:
+   * - `count === 0`: static muted `Empty (0 rows)`
+   * - `1 <= count <= SUBTABLE_INLINE_MAX_ROWS`: all rows inline in `.data-grid` + compact
+   *   `Open as table` link (when addressable) + optional raw JSON toggle
+   * - `count > SUBTABLE_INLINE_MAX_ROWS`: bounded 5-row × up-to-6-col preview +
+   *   `"Showing <k> of <N> rows"` + prominent `Open full table` button (when addressable)
+   *
+   * @param {SubtableView} sub
+   * @param {TableField} field
+   */
+  function renderRecordSubtable(sub, field) {
+    if (sub.count === 0) {
+      return el("span", { class: "table-cell-null table-record-subtable-empty" }, "Empty (0 rows)");
+    }
+    const isInline = sub.count <= SUBTABLE_INLINE_MAX_ROWS;
+    const rawRows = sub.previewRows ?? [];
+    const shownRows = isInline
+      ? rawRows.slice(0, SUBTABLE_INLINE_MAX_ROWS)
+      : rawRows.slice(0, SUBTABLE_PREVIEW_ROWS);
+    const cols = isInline ? [...sub.columns] : sub.columns.slice(0, SUBTABLE_PREVIEW_COLS);
+    const wrap = el("div", { class: "table-record-subtable-wrap" });
+
+    if (shownRows.length > 0 && cols.length > 0) {
+      const numericCols = new Set(
+        cols.filter((col) => {
+          let sawNumber = false;
+          for (const item of shownRows) {
+            if (!Object.hasOwn(item, col) || item[col] === null || item[col] === undefined) {
+              continue;
+            }
+            if (typeof item[col] === "number") {
+              sawNumber = true;
+            } else {
+              return false;
+            }
+          }
+          return sawNumber;
+        }),
+      );
+      const subHeadRow = el("tr", {});
+      for (const col of cols) {
+        subHeadRow.append(
+          el("th", { scope: "col", class: numericCols.has(col) ? "data-num" : "" }, col),
+        );
+      }
+      const subBody = el("tbody", {});
+      for (const item of shownRows) {
+        const subTr = el("tr", {});
+        for (const col of cols) {
+          const hasCol = Object.hasOwn(item, col);
+          const rawVal = hasCol ? item[col] : undefined;
+          const isNum = numericCols.has(col) || typeof rawVal === "number";
+          const subTd = el("td", {
+            class: isNum ? "table-record-subtable-cell data-num" : "table-record-subtable-cell",
+          });
+          if (rawVal === undefined) {
+            subTd.append(el("span", { class: "table-cell-absent" }, "—"));
+          } else if (rawVal === null) {
+            subTd.append(el("span", { class: "table-cell-null data-literal" }, "null"));
+          } else {
+            subTd.append(String(rawVal));
+          }
+          subTr.append(subTd);
+        }
+        subBody.append(subTr);
+      }
+      const subGrid = el(
+        "table",
+        { class: "data-grid table-record-subtable" },
+        el("thead", {}, subHeadRow),
+        subBody,
+      );
+      wrap.append(el("div", { class: "table-record-subtable-scroll" }, subGrid));
+    }
+
+    const footer = el("div", { class: "table-record-subtable-footer" });
+    if (!isInline) {
+      const shownCount = shownRows.length;
+      const summary =
+        shownCount > 0
+          ? `Showing ${formatCount(shownCount)} of ${formatCount(sub.count)} rows`
+          : `${formatCount(sub.count)} rows`;
+      footer.append(el("span", { class: "table-record-subtable-summary" }, summary));
+    }
+    if (sub.target) {
+      const dest = subtableAddress(sub.target);
+      /** @type {Record<string, string>} */
+      const openAttrs = {
+        class: isInline ? "table-subtable-open" : "btn table-subtable-open",
+        href: sdk.navigation.href(dest),
+        "data-subtable-path": sub.target.path,
+      };
+      if (sub.target.table !== null) {
+        openAttrs["data-subtable-table"] = sub.target.table;
+      }
+      const openLink = el("a", openAttrs, isInline ? "Open as table" : "Open full table");
+      recordControls.set(`field:${field.name}`, openLink);
+      footer.append(openLink);
+    }
+    if (isInline && shownRows.length > 0) {
+      const rawPre = el(
+        "pre",
+        { class: "table-record-subtable-raw data-literal", hidden: "" },
+        JSON.stringify(shownRows, null, 2),
+      );
+      const rawToggle = el(
+        "button",
+        {
+          type: "button",
+          class: "btn table-subtable-raw-toggle",
+          "aria-expanded": "false",
+        },
+        "Raw JSON",
+      );
+      rawToggle.addEventListener("click", (event) => {
+        event.stopPropagation();
+        const nextShown = rawPre.hidden;
+        rawPre.hidden = !nextShown;
+        rawToggle.setAttribute("aria-expanded", nextShown ? "true" : "false");
+        rawToggle.textContent = nextShown ? "Hide raw JSON" : "Raw JSON";
+      });
+      recordControls.set(`raw:${field.name}`, rawToggle);
+      footer.append(rawToggle);
+      if (footer.childNodes.length > 0) {
+        wrap.append(footer);
+      }
+      wrap.append(rawPre);
+      return wrap;
+    }
+    if (footer.childNodes.length > 0) {
+      wrap.append(footer);
+    }
+    return wrap;
+  }
+
+  /**
    * @param {RecordAnswer} record
    * @param {boolean} [again] a live redraw, which keeps the focus on its control and the
    *   pane's scroll, where a record opened puts the focus on Back
@@ -4711,6 +5101,8 @@ export function mountTable(container, ctx, host = {}) {
         );
         recordControls.set(`field:${field.name}`, link);
         value.append(link);
+      } else if (view.kind === "subtable" && view.subtable) {
+        value.append(renderRecordSubtable(view.subtable, field));
       } else if (view.kind === "json" && ctx.renderJson && jsonValue(cell)) {
         value.classList.add("table-record-json");
         const mount = ctx.renderJson(value, jsonValue(cell)?.value, { field, record });
@@ -4739,11 +5131,13 @@ export function mountTable(container, ctx, host = {}) {
           event.stopPropagation();
           const jv = jsonValue(cell);
           const payload =
-            jv !== null
-              ? JSON.stringify(jv.value, null, 2)
-              : view.kind === "list" && view.items
-                ? view.items.join(", ")
-                : view.text;
+            view.kind === "subtable"
+              ? JSON.stringify(cellExportValue(cell, field), null, 2)
+              : jv !== null
+                ? JSON.stringify(jv.value, null, 2)
+                : view.kind === "list" && view.items
+                  ? view.items.join(", ")
+                  : view.text;
           void copyText(payload, copyBtn);
         });
         recordControls.set(`copy:${field.name}`, copyBtn);
@@ -5459,6 +5853,8 @@ export function mountTable(container, ctx, host = {}) {
         return;
       }
       suspended = false;
+      activeReturn = readReturnState(history.state);
+      syncToolbarNav();
       const changed = reconcileAddress();
       search.value = state.q;
       const scrollMoved = !changed && Math.abs(scroller.scrollTop - suspendedScrollTop) >= 1;
@@ -5729,6 +6125,36 @@ export function referenceAddress(address, current, table) {
   const source =
     current && address.endsWith(`/${current}`) ? address.slice(0, -(current.length + 1)) : address;
   return table ? `${source}/${table}` : source;
+}
+
+/**
+ * Read a validated ephemeral return target from browser history.state.
+ *
+ * @param {unknown} raw
+ * @returns {TableReturnState | null}
+ */
+function readReturnState(raw) {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const entry = /** @type {Record<string, unknown>} */ (raw)[RETURN_KEY];
+  if (!entry || typeof entry !== "object") {
+    return null;
+  }
+  const candidate = /** @type {Record<string, unknown>} */ (entry);
+  if (
+    typeof candidate.label !== "string" ||
+    !candidate.label.trim() ||
+    typeof candidate.path !== "string" ||
+    typeof candidate.query !== "string"
+  ) {
+    return null;
+  }
+  return Object.freeze({
+    label: candidate.label.trim(),
+    path: candidate.path,
+    query: candidate.query,
+  });
 }
 
 /** @param {string} value */
