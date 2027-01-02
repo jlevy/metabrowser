@@ -1,10 +1,9 @@
 // The Session view: one session's identity and its events, colored by kind.
 //
-// A view of an `agent-log` file (a Claude Code transcript or a plain Codex rollout) and of
-// an `agent-thread` file (a compressed Codex rollout, which Metabrowser cannot decompress,
-// so the thread's history store is its readable copy). The data is the `session` route for
-// the header and the `records` route for the events, both asked by the file's own path, so
-// a command line reaches the same answers with `metab --api` (tests/golden/cli-api-agents-views.tryscript.md).
+// A view of an `agent-log` file (a Claude Code transcript or a plain or compressed Codex
+// rollout). The data is the `session` route for the header and the `records` route for
+// the events, both asked by the file's own path, so a command line reaches the same
+// answers with `metab --api` (tests/golden/cli-api-agents-views.tryscript.md).
 //
 // A file that is in no agent home (an exported transcript, or one from a Git revision) has
 // no session in the catalog. The page then falls back to the plain Log the file always had.

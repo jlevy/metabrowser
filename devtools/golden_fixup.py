@@ -173,6 +173,9 @@ FIXUPS: list[tuple[str, str]] = [
     (r'"watch_mode": "[a-z]+"', '"watch_mode": "[..]"'),
     (r'"watch_state": "[a-z]+"', '"watch_state": "[..]"'),
     (r'"watch_reason": "[^"]*"', '"watch_reason": "[..]"'),
+    # Agent catalog wall-clock pass timestamps recorded when each golden ran.
+    (r'("fast_pass_at": )\d+(?:\.\d+)?', r"\1[..]"),
+    (r'("summary_pass_at": )\d+(?:\.\d+)?', r"\1[..]"),
     # The provider's change-batch counter at the moment the diagnostic ran. It
     # is worth reporting and not worth pinning: no reader depends on the count,
     # and a provider that batches differently would fail the transcript for a

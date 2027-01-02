@@ -123,8 +123,8 @@ status: 200
 ```
 
 A database with no extension, and one with an extension no rule lists, are claimed the
-same way; a `.db` file that is not SQLite stays binary, and so does a compressed
-database, since the magic number is checked on the bytes on disk.
+same way; a `.db` file that is not SQLite stays binary, while an individually compressed
+database unwraps its logical prefix and opens as SQLite.
 
 ```console
 $ metab show History -C sqlroot
@@ -164,8 +164,8 @@ $ metab show packed.sqlite.gz -C sqlroot
 show: packed.sqlite.gz
 route: /view/packed.sqlite.gz
 object: file packed.sqlite.gz
-kind: binary
-views: bytes (default)
+kind: sqlite
+views: table (default, key V), schema (key S), info (key D)
 model: binary envelope; size=169
 ? 0
 ```

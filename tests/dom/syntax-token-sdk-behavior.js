@@ -9,6 +9,7 @@ const repoRoot = path.resolve(process.argv[2]);
 const syntaxSettings = JSON.parse(process.argv[3]);
 const syntaxLanguageByBasename = syntaxSettings.SYNTAX_LANGUAGE_BY_BASENAME;
 const syntaxLanguageByExtension = syntaxSettings.SYNTAX_LANGUAGE_BY_EXTENSION;
+const compressionCodecs = syntaxSettings.COMPRESSION_CODECS;
 
 function check(condition, message) {
   if (!condition) {
@@ -36,6 +37,7 @@ function createSandbox() {
       SYNTAX_HIGHLIGHT_MAX_BYTES: 512 * 1024,
       SYNTAX_LANGUAGE_BY_BASENAME: syntaxLanguageByBasename,
       SYNTAX_LANGUAGE_BY_EXTENSION: syntaxLanguageByExtension,
+      COMPRESSION_CODECS: compressionCodecs,
     },
     setInterval,
     setTimeout,
@@ -156,6 +158,13 @@ async function main() {
   }
   check(ready.metabrowser.langForExtension(".unknown") === "", "unknown extensions stay plain");
   check(ready.metabrowser.langForPath("Makefile.gz") === "makefile", "compressed names resolve");
+  check(ready.metabrowser.langForPath("Makefile.zst") === "makefile", "zstd basenames resolve");
+  check(ready.metabrowser.langForPath("nested/app.py.zst") === "python", "zstd extensions resolve");
+  check(ready.metabrowser.langForPath("nested/app.rs.bz2") === "rust", "bz2 extensions resolve");
+  check(
+    ready.metabrowser.langForPath("nested/app.ts.xz") === "typescript",
+    "xz extensions resolve",
+  );
   check(ready.metabrowser.langForPath("nested/example.rs") === "rust", "paths infer extensions");
 
   const sourceStyle = new Map();

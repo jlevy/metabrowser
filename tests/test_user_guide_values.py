@@ -52,7 +52,7 @@ from metabrowser.file_type_legend import LEGEND_MINIMUM_SHARE_PERCENT, LEGEND_TY
 from metabrowser.git.file_ages import file_ages_version_label
 from metabrowser.git.log import TRUNK_BRANCH_NAMES, TRUNK_REMOTES
 from metabrowser.git.process import ACQUISITION_MINIMUM
-from metabrowser.gz_io import GZIP_SUFFIX, ZLIB_SUFFIX
+from metabrowser.gz_io import BZIP2_SUFFIX, GZIP_SUFFIX, XZ_SUFFIX, ZLIB_SUFFIX, ZSTD_SUFFIX
 from metabrowser.home import application_cache, configuration_directory
 from metabrowser.inventory_engine.factory import InventoryProvider
 from metabrowser.logutil.parsing import registered_log_adapters
@@ -177,8 +177,8 @@ def stated_values() -> list[Stated]:
         Stated(
             "docs/reference-files.md",
             "the compressed-file suffixes",
-            r"whose name ends in `([^`]+)` or `([^`]+)`",
-            (GZIP_SUFFIX, ZLIB_SUFFIX),
+            r"whose name ends in `([^`]+)`, `([^`]+)`, `([^`]+)`,\s*`([^`]+)`, or `([^`]+)`",
+            (GZIP_SUFFIX, ZSTD_SUFFIX, ZLIB_SUFFIX, BZIP2_SUFFIX, XZ_SUFFIX),
         ),
         Stated(
             "docs/reference-files.md",

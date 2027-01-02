@@ -206,7 +206,14 @@ exploits a parser.
   - generic JSONL/NDJSON tables (`builtin_plugins/unknown_jsonl/source.py`) under byte,
     row, cell, field, nesting-depth, nested-node, and cell-sizing caps, with bounded
     prefix adapter sniffing (`server.py`);
-  - gzip under compressed, decompressed, and time caps;
+  - single-file compressed artifacts (`.gz`, `.zst`, `.zlib`, `.bz2`, and `.xz` via
+    stdlib codecs plus `backports.zstd` on Python 3.12–3.13) under shared compressed
+    input, decompressed output, per-read CPU time, zero-output-frame byte, per-decoder
+    memory (`ARTIFACT_MAX_LZMA_MEMLIMIT_BYTES`, `ARTIFACT_MAX_ZSTD_WINDOW_LOG`), and
+    concurrent high-memory decoder caps (`ARTIFACT_MAX_CONCURRENT_HIGH_MEM_DECODERS`);
+    under `--untrusted`, `/raw` disables HTTP `Content-Encoding` passthrough so
+    untrusted compressed bytes always pass through server-side decompression bounds and
+    validation;
   - Git object reads under size and time caps.
     The constants are beside their definitions (`settings.py`, `gz_io.py`,
     `frontmatter_yaml.py`, `sqlite_access.py`).

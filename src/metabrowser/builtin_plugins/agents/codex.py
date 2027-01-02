@@ -8,11 +8,12 @@ What it reads, and nothing else, every database read-only and by index:
 - ``thread_history_<N>.sqlite``: ``thread_turns`` and ``thread_items``, the stream. Rows
   are keyed by *history id*: the thread id for its first segment and the id after the
   underscore in ``rollout-<ts>-<thread>_<history>.jsonl*`` for each later segment, so a
-  stream reads every segment or a busy thread looks idle. A compressed ``.jsonl.zst``
-  rollout needs no zstd, since the history store is the readable copy.
+  stream reads every segment or a busy thread looks idle. When history rows exist, the
+  history store remains the primary indexed copy; when they are absent, ``.jsonl``,
+  ``.jsonl.gz``, and ``.jsonl.zst`` rollouts decode transparently via :class:`JsonlReader`.
 - ``sqlite/codex.db``: ``active_chat_turns``, the one source of "running now".
-- Plain ``.jsonl`` and ``.jsonl.gz`` rollouts, only when the history store has no rows
-  for a thread. They carry metering and turn context the history lacks.
+- ``.jsonl``, ``.jsonl.gz``, and ``.jsonl.zst`` rollouts, only when the history store has
+  no rows for a thread. They carry metering and turn context the history lacks.
 
 An ``inProgress`` turn proves nothing: most are orphans from a crash. Only
 ``active_chat_turns`` (seen recently) and a very recent ``threads.updated_at_ms`` make a
@@ -600,7 +601,7 @@ def _error_event(session_id: str, segment: str, error: tuple[int, float | None, 
 
 
 def _rollout_events(path: Path, session_id: str, drift: DriftCollector | None) -> Iterator[Event]:
-    """Events of a plain or gzip rollout, one per line."""
+    """Events of a plain or compressed rollout, one per line."""
 
     reader = JsonlReader(path)
     call_names: dict[str, str] = {}
@@ -730,8 +731,8 @@ def _ordinal(record: dict[str, object], line: int) -> int:
     return line if value is None else value
 
 
-def _plain_rollouts(paths: tuple[str, ...]) -> list[Path]:
-    return [Path(p) for p in sorted(paths) if not p.endswith(".zst") and Path(p).is_file()]
+def _readable_rollouts(paths: tuple[str, ...]) -> list[Path]:
+    return [Path(p) for p in sorted(paths) if Path(p).is_file()]
 
 
 def _events(
@@ -751,7 +752,7 @@ def _events(
         finally:
             conn.close()
     if not emitted:
-        for rollout in _plain_rollouts(paths):
+        for rollout in _readable_rollouts(paths):
             yield from _rollout_events(rollout, session_id, drift)
 
 
@@ -836,10 +837,16 @@ def stream(home: Home, session_id: str) -> Iterator[Event]:
     yield from stream_paths(home, session_id, paths)
 
 
-def stream_paths(home: Home, session_id: str, paths: tuple[str, ...]) -> Iterator[Event]:
+def stream_paths(
+    home: Home,
+    session_id: str,
+    paths: tuple[str, ...],
+    *,
+    drift: DriftCollector | None = None,
+) -> Iterator[Event]:
     """Yield a thread's events given its rollout files, as the catalog already holds them."""
 
-    yield from _events(home, session_id, paths, None)
+    yield from _events(home, session_id, paths, drift)
 
 
 def _select_list(columns: Iterable[str]) -> str:

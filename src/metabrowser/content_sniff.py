@@ -125,11 +125,15 @@ def sniff_artifact(path: Path, *, max_bytes: int = SNIFF_PREFIX_BYTES) -> Conten
 def sniff_artifact_prefix(
     path: Path, *, max_bytes: int = SNIFF_PREFIX_BYTES
 ) -> tuple[ContentClass, bytes | None]:
-    """:func:`sniff_artifact`, with the bytes on disk it read when they are the file's own.
+    """:func:`sniff_artifact`, paired with the bounded logical prefix it read.
 
-    The bytes are None for a compressed artifact, whose prefix is decompressed and so
-    is not what a binary format's magic number is checked against, and when nothing
-    could be read.
+    For a transparently compressed single-file artifact (``report.pdf.zst``,
+    ``app.sqlite.zst``), the returned prefix is the bounded decompressed logical
+    prefix so magic matchers classify compressed PDFs and SQLite databases the
+    same way as their uncompressed counterparts. Multi-file container archives
+    (``.tar.gz``, ``.zip.gz``) and bare compressed blobs stay opaque in
+    :class:`ArtifactPath`, so their returned prefix is still the raw on-disk
+    bytes. Returns ``(ContentClass.UNKNOWN, None)`` when nothing could be read.
     """
     try:
         artifact = ArtifactPath(path)
@@ -137,4 +141,4 @@ def sniff_artifact_prefix(
             prefix = stream.read(max_bytes)
     except (ArtifactCompressionError, OSError):
         return ContentClass.UNKNOWN, None
-    return classify_prefix(prefix), (None if artifact.is_compressed else prefix)
+    return classify_prefix(prefix), prefix

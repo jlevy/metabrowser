@@ -250,6 +250,50 @@
     }
 
     /**
+     * Metadata line for a file's view header. Split out so incremental Load more
+     * appends can refresh newly discovered `size_uncompressed` in place on EOF.
+     * @param {MetabrowserViewHeaderFile} data the file's envelope
+     */
+    function renderFileHeaderLine(data) {
+      const path = data.path || "";
+      const name = viewHeaderName(path);
+      const containerData =
+        /** @type {MetabrowserViewHeaderFile & { container?: string, container_inner?: string }} */ (
+          data
+        );
+      const isContainerChild =
+        typeof containerData.container_inner === "string" &&
+        containerData.container_inner.length > 0;
+      const showSize = !(isContainerChild && !(typeof data.size === "number" && data.size > 0));
+      const uncompressedHtml =
+        showSize &&
+        data.compressed &&
+        typeof data.size_uncompressed === "number" &&
+        Number.isFinite(data.size_uncompressed)
+          ? `<span class="file-header-uncompressed" data-tip-text="Decompressed size">${sizeHtml(data.size_uncompressed, "file-header-size")} uncompressed</span>`
+          : "";
+      const rawDownloadPath =
+        data.compressed && path && !isContainerChild
+          ? `/raw?path=${encodeURIComponent(path)}&raw=1&download=1`
+          : "";
+      const rawDownloadHref = rawDownloadPath
+        ? (window.MetabrowserSourceRoutes?.rawHref(rawDownloadPath) ?? rawDownloadPath)
+        : "";
+      const rawDownloadHtml = rawDownloadHref
+        ? `<a class="file-header-raw-download" href="${esc(rawDownloadHref)}" download="${esc(name)}" data-tip-text="Download unmodified on-disk compressed file">Raw</a>`
+        : "";
+      return (
+        renderBadges(data) +
+        viewHeaderItemsHtml([
+          showSize ? sizeHtml(data.size, "file-header-size") : "",
+          uncompressedHtml,
+          viewHeaderAgeHtml(data.mtime),
+          rawDownloadHtml,
+        ])
+      );
+    }
+
+    /**
      * A file's view header: eyebrow, the tree row's icon and its name, and its line.
      * @param {MetabrowserViewHeaderFile} data the file's envelope
      */
@@ -283,7 +327,6 @@
       const iconId = isTableChild
         ? "grid"
         : (family ? window.MetabrowserFileTypeTaxonomy?.iconForFamily?.(family) : null) || "file";
-      const showSize = !(isContainerChild && !(typeof data.size === "number" && data.size > 0));
       return viewHeaderHtml({
         path: path,
         // Copy path at the eyebrow's end, so the title keeps the heading row's width.
@@ -297,12 +340,7 @@
         iconClass,
         iconStyle,
         title: name,
-        line:
-          renderBadges(data) +
-          viewHeaderItemsHtml([
-            showSize ? sizeHtml(data.size, "file-header-size") : "",
-            viewHeaderAgeHtml(data.mtime),
-          ]),
+        line: renderFileHeaderLine(data),
       });
     }
 
@@ -351,9 +389,16 @@
       // Mirrors the .compression-badge overlay on the tree icon, with
       // text rather than a glyph since file-header badges are larger.
       if (data?.compressed) {
-        const label = data.compression
-          ? data.compression.charAt(0).toUpperCase() + data.compression.slice(1)
-          : "Compressed";
+        const codecs = window.METABROWSER_SETTINGS?.COMPRESSION_CODECS;
+        const codecInfo =
+          data.compression && codecs && Object.hasOwn(codecs, data.compression)
+            ? codecs[data.compression]
+            : null;
+        const label =
+          codecInfo?.label ||
+          (data.compression
+            ? data.compression.charAt(0).toUpperCase() + data.compression.slice(1)
+            : "Compressed");
         badges +=
           '<span class="file-header-badge badge-compressed" data-tip-text="On-disk file is ' +
           esc(label.toLowerCase()) +
@@ -369,7 +414,8 @@
       }
       // Status badge for JSONL kinds. It changes its label in place, Running to Live and Live
       // to Run ended, so it sits in a slot as wide as the widest label from first paint.
-      if (data.type === "jsonl" && data.summary) {
+      // Deferred `agent-log` envelopes omit parsed event status (the Session view shows it).
+      if (data.type === "jsonl" && data.summary && !data.jsonl_deferred) {
         const statusSummary = data.summary;
         const statusBadge = statusSummary.is_done
           ? statusSummary.is_error
@@ -401,6 +447,7 @@
       folderHeaderSummaryHtml,
       renderBadges,
       renderFileHeader,
+      renderFileHeaderLine,
       renderFolderHeader,
       viewHeaderAgeHtml,
       viewHeaderEyebrowHtml,

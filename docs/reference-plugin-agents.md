@@ -53,9 +53,10 @@ beside it. Any other folder keeps its Overview.
   unknown. A tool call also names its tool, in the color of its family: shell, read,
   edit, search, web, MCP, subagent, or other.
   Events a resumed session copied from the one it continues are marked as replayed.
-- **Compressed Codex rollouts:** the rollouts Codex has compressed with zstd open too.
-  Metabrowser reads no zstd, so the page reads the thread’s events from Codex’s own
-  history store, and the file has **Session** and **Log** views.
+- **Compressed Codex rollouts:** the rollouts Codex has compressed with zstd
+  (`.jsonl.zst`) stream through Metabrowser’s transparent compression support and open
+  with the same **Session**, **Log**, **Charts**, and **Raw JSON** views as uncompressed
+  transcripts.
 
 The agent and the origin are shown as words, never as colors, so a page that mixes
 Claude Code and Codex reads like a page of one.

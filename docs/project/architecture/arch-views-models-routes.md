@@ -70,8 +70,7 @@ route-backed selections of `cli/show_cli.py` register them.
 | `delimited` | `.csv`, `.tsv`, `.psv` | Table `V`, Source `S` | File envelope; one table through the `table/*` hooks, which the table plugin’s view draws ([Table Sources](arch-plugin-system.md#table-sources)) |
 | `diff` | `.patch`, `.diff` | Diff | [File Diff Format](file-diff-format/file-diff-format.md) |
 | `sqlite` | Any file that would otherwise be binary and starts with SQLite’s magic number, whatever its name (`magic`); `.sqlite`, `.sqlite3`, `.db`, `.db3`, and `.s3db` give the tree its chevron | Table `V`, Schema `S`, Info `D` | A container: the `sqlite/children` hook lists its tables, each at `<database>/<segment>`. Table is the overview at the database’s address, from `table/tables`, and the table plugin’s view at a table’s, through the `table/*` hooks ([Table Sources](arch-plugin-system.md#table-sources)); Schema reads `sqlite/schema` and Info `sqlite/info`, each read in a reader process ([Reading SQLite Databases](arch-plugin-system.md#reading-sqlite-databases)) |
-| `agent-log` | `.jsonl` sniffed as an agent log | Session `E`, Log `V`, Charts `C`, Raw JSON `S` | File envelope and the `agents/charts` hook; Session reads `agents/session` and `agents/records` |
-| `agent-thread` | A compressed Codex rollout, `sessions/**/rollout-*.jsonl.zst`, claimed by its path | Session `E`, Log `V` | `agents/session` and `agents/records`, by the file’s path; the thread’s history store stands in for the unreadable rollout |
+| `agent-log` | `.jsonl` (and compressed `.jsonl.zst`/`.jsonl.gz`) sniffed as an agent log | Session `E`, Log `V`, Charts `C`, Raw JSON `S` | File envelope and the `agents/charts` hook; Session reads `agents/session` and `agents/records` |
 | `unknown-jsonl` | Other `.jsonl`, `.ndjson` | Log `V`, Table `A`, Raw JSON `S` | File envelope; Table reads the `table/*` hooks through `builtin_plugins/unknown_jsonl/source.py` ([Table Sources](arch-plugin-system.md#table-sources)) |
 | `event-log` | A `.jsonl` file named `events-*.jsonl`, in a served folder (`path_glob`; a Git blob of that name is generic JSONL) | Timeline `V`, Latency `L`, By kind `B`, Errors `E`, Raw JSON `S` | File envelope and the `event-log/timeline`, `event-log/slowest`, `event-log/kinds`, and `event-log/errors` hooks over one segment of [the event log](../../dev-realtime-debugging.md#event-log) |
 | `image` | Browser image extensions | Image | File envelope; raw asset |
@@ -317,8 +316,7 @@ its own).
 | --- | --- | --- | --- |
 | Agents (`agents`), the default | `folder` | Where `holds_homes` accepts the folder: a Claude Code or Codex home, or a folder holding `.claude` or `.codex` | `catalog`, `sessions` for the recent rows, `live` |
 | Sessions (`agent-sessions`) | `folder` | The same | `sessions`, one page at a time, with its filters, sort, and page |
-| Session (`session`), the default | `agent-log`, `agent-thread` | Every file of the kind | `session` and `records` by the file’s `path`; a file in no agent home falls back to the Log |
-| Log (`log`) | `agent-thread` | Every file of the kind | `records` by `path` |
+| Session (`session`), the default | `agent-log` | Every file of the kind | `session` and `records` by the file’s `path`; a file in no agent home falls back to the Log |
 
 The views’ code and stylesheet (`agents-views.css`) are on demand: `index.js` registers
 a stub for each and imports the module the first time its view is shown, because the

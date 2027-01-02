@@ -136,7 +136,14 @@ def test_zlib_text_preview_and_tree_use_logical_wire_identity(tmp_path: Path) ->
     assert body["logical_ext"] == ".txt"
     assert body["compressed"] is True
     assert body["compression"] == "zlib"
-    assert body["size_uncompressed"] == len(payload)
+    # Narrowed partial offset reads do not speculatively drain the whole stream;
+    # initial default reads report exact size_uncompressed in one pass.
+    assert "size_uncompressed" not in body
+
+    full_body = _json_response(
+        asyncio.run(server.api_file(_Request(path=source.name)))  # pyright: ignore[reportArgumentType]
+    )
+    assert full_body["size_uncompressed"] == len(payload)
 
     async def read_tree() -> Any:
         async with inventory_harness(tmp_path) as harness:
@@ -301,25 +308,36 @@ def test_zlib_bomb_preview_and_render_stay_within_endpoint_limits(tmp_path: Path
     assert _json_response(render_response)["max_size"] == server._TEXT_PREVIEW_MAX_CHUNK_BYTES
 
 
-def test_zlib_validation_scan_runs_off_the_request_event_loop(
+def test_zlib_decompression_runs_single_pass_off_the_request_event_loop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = tmp_path / "notes.txt.zlib"
     source.write_bytes(zlib.compress(b"payload"))
     server._set_root_dir(tmp_path)
     request_thread = threading.get_ident()
-    scan_threads: list[int] = []
-    original = gz_io._zlib_uncompressed_size
+    open_threads: list[int] = []
+    size_scans = 0
+    original_open = ArtifactPath.open_binary
+    original_size = gz_io._uncompressed_size
 
-    def _recording_size(path: Path) -> int:
-        scan_threads.append(threading.get_ident())
-        return original(path)
+    def _recording_open(self: ArtifactPath, *args: Any, **kwargs: Any) -> Any:
+        open_threads.append(threading.get_ident())
+        return original_open(self, *args, **kwargs)
 
-    monkeypatch.setattr(gz_io, "_zlib_uncompressed_size", _recording_size)
+    def _recording_size(codec: Any, path: Path) -> int:
+        nonlocal size_scans
+        size_scans += 1
+        return original_size(codec, path)
+
+    monkeypatch.setattr(ArtifactPath, "open_binary", _recording_open)
+    monkeypatch.setattr(gz_io, "_uncompressed_size", _recording_size)
     response = asyncio.run(
         server.api_file(_Request(path=source.name))  # pyright: ignore[reportArgumentType]
     )
 
-    assert _json_response(response)["type"] == "text"
-    assert scan_threads
-    assert all(thread_id != request_thread for thread_id in scan_threads)
+    body = _json_response(response)
+    assert body["type"] == "text"
+    assert body["size_uncompressed"] == len(b"payload")
+    assert size_scans == 0
+    assert open_threads
+    assert all(thread_id != request_thread for thread_id in open_threads)

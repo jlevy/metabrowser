@@ -658,6 +658,321 @@ function cutsAtGraphemes(name, text, pieces, limit = LIMIT) {
 
 check("syncing a missing root refuses", api.syncTruncationWarning(null, "") === false);
 
+// ── Chunk response validation & error preservation (A1) ───────────
+{
+  const cached = {
+    bytes_read: 100,
+    content: "prefix",
+    content_bytes: 100,
+    content_truncated: true,
+    mtime_hash: "h1",
+  };
+  check(
+    "valid text_chunk passes validation",
+    api.validateChunkResponse(
+      cached,
+      {
+        type: "text_chunk",
+        content: "more",
+        content_offset: 100,
+        content_bytes: 4,
+        bytes_read: 104,
+        content_truncated: true,
+      },
+      100,
+    ).ok === true,
+  );
+  const errResult = api.validateChunkResponse(
+    cached,
+    {
+      type: "error",
+      error: "Could not read this compressed file.",
+      detail: "invalid zstd stream",
+    },
+    100,
+  );
+  check(
+    "HTTP 200 error envelope is rejected with its server message",
+    errResult.ok === false && errResult.message === "Could not read this compressed file.",
+    JSON.stringify(errResult),
+  );
+  check(
+    "non-text_chunk envelope is rejected",
+    api.validateChunkResponse(cached, { type: "text", content: "full" }, 100).ok === false,
+  );
+  check(
+    "offset mismatch is rejected",
+    api.validateChunkResponse(
+      cached,
+      {
+        type: "text_chunk",
+        content: "more",
+        content_offset: 99,
+        bytes_read: 103,
+        content_truncated: true,
+      },
+      100,
+    ).ok === false,
+  );
+  check(
+    "zero-progress truncated chunk is rejected",
+    api.validateChunkResponse(
+      cached,
+      {
+        type: "text_chunk",
+        content: "",
+        content_offset: 100,
+        bytes_read: 100,
+        content_truncated: true,
+      },
+      100,
+    ).ok === false,
+  );
+  const eofMerged = api.nextCacheValue(cached, {
+    content: "end",
+    content_bytes: 3,
+    bytes_read: 103,
+    content_truncated: false,
+    size_uncompressed: 103,
+  });
+  check(
+    "nextCacheValue merges size_uncompressed when final chunk discovers EOF (A10)",
+    eofMerged.size_uncompressed === 103 && eofMerged.content === "prefixend",
+    JSON.stringify(eofMerged),
+  );
+  const partialMerged = api.nextCacheValue(cached, {
+    content: "mid",
+    content_bytes: 3,
+    bytes_read: 103,
+    content_truncated: true,
+  });
+  check(
+    "nextCacheValue keeps size_uncompressed absent while still truncated",
+    partialMerged.size_uncompressed === undefined,
+    JSON.stringify(partialMerged),
+  );
+}
+
+// ── showTextChunkLoadError preserves controls & surfaces message (A1) ──
+{
+  const viewCompSource = fs.readFileSync(
+    path.join(repoRoot, "src/metabrowser/static/view-composition.js"),
+    "utf-8",
+  );
+  const vcSandbox = createSdkSandbox();
+  vm.runInContext(viewCompSource, vcSandbox, { filename: "view-composition.js" });
+  const makeRow = () => {
+    const attrs = {};
+    const notice = {
+      innerHTML: "Partial file.",
+      setAttribute(k, v) {
+        attrs[k] = v;
+      },
+      attrs,
+    };
+    const btn = { tagName: "BUTTON", className: "btn metabrowser-load-more", intact: true };
+    return {
+      notice,
+      btn,
+      querySelector(sel) {
+        return sel === ".notice" ? notice : null;
+      },
+    };
+  };
+  const top = makeRow();
+  const footer = makeRow();
+  const host = {
+    querySelector(sel) {
+      if (sel === ".metabrowser-source-truncation-warning") {
+        return top;
+      }
+      if (sel === ".metabrowser-source-more-footer") {
+        return footer;
+      }
+      return null;
+    },
+  };
+  vcSandbox.MetabrowserViewComposition.showTextChunkLoadError(
+    host,
+    "Could not read <compressed> file.",
+  );
+  for (const [label, row] of [
+    ["top", top],
+    ["footer", footer],
+  ]) {
+    check(
+      `showTextChunkLoadError marks ${label} notice as error alert`,
+      row.notice.attrs["data-severity"] === "error" && row.notice.attrs.role === "alert",
+      JSON.stringify(row.notice.attrs),
+    );
+    check(
+      `showTextChunkLoadError escapes error detail in ${label}`,
+      row.notice.innerHTML.includes("Could not read &lt;compressed&gt; file.") &&
+        row.notice.innerHTML.includes("Select Load more to try again."),
+      row.notice.innerHTML,
+    );
+    check(`showTextChunkLoadError keeps ${label} retry button intact`, row.btn.intact === true);
+  }
+}
+
+// ── Compressed unknown logical size & codec injection (A10, B3, A15, D8) ──
+{
+  const sdk = sandbox.metabrowser;
+  const unknownWarn = sdk.renderTextTruncationWarning({
+    compressed: true,
+    size: 120,
+    bytes_read: 2048,
+    content_truncated: true,
+  });
+  check(
+    "unknown compressed logical size formats without compressed disk size (A10)",
+    unknownWarn.includes("2.0 KB loaded.") && !unknownWarn.includes("120"),
+    unknownWarn,
+  );
+  const largerOnDiskWarn = sdk.renderTextTruncationWarning({
+    compressed: true,
+    size: 120,
+    size_uncompressed: 80,
+    bytes_read: 40,
+    content_truncated: true,
+  });
+  check(
+    "compressed file larger on disk than uncompressed uses size_uncompressed (A10)",
+    largerOnDiskWarn.includes("Showing 40 B of 80 B."),
+    largerOnDiskWarn,
+  );
+
+  const makeSourceContainer = () => {
+    const props = {};
+    const classes = new Set();
+    return {
+      props,
+      innerHTML: "",
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        contains: (c) => classes.has(c),
+      },
+      style: {
+        setProperty(k, v) {
+          props[k] = v;
+        },
+        removeProperty(k) {
+          delete props[k];
+        },
+      },
+      querySelector: () => null,
+    };
+  };
+  const unknownContainer = makeSourceContainer();
+  sdk.renderSourceView(unknownContainer, {
+    path: "huge.log.zst",
+    ext: ".log",
+    compressed: true,
+    size: 50_000_000,
+    bytes_read: 1000,
+    content: "a\nb\n".repeat(10),
+    content_truncated: true,
+  });
+  check(
+    "renderSourceView does not extrapolate gutter digits from compressed disk size when unknown (B3)",
+    unknownContainer.props["--mb-gutter-digits"] === "6",
+    JSON.stringify(unknownContainer.props),
+  );
+  const knownContainer = makeSourceContainer();
+  sdk.renderSourceView(knownContainer, {
+    path: "huge.log.zst",
+    ext: ".log",
+    compressed: true,
+    size: 100,
+    size_uncompressed: 50_000_000,
+    bytes_read: 1000,
+    content: "a\nb\n".repeat(10),
+    content_truncated: true,
+  });
+  check(
+    "renderSourceView extrapolates gutter digits from size_uncompressed when known (B3)",
+    Number(knownContainer.props["--mb-gutter-digits"]) > 6,
+    JSON.stringify(knownContainer.props),
+  );
+
+  // langForPath relies exclusively on METABROWSER_SETTINGS.COMPRESSION_CODECS (A15/D8).
+  const noCodecsSandbox = createSdkSandbox({
+    METABROWSER_SETTINGS: {
+      SYNTAX_HIGHLIGHT_MAX_BYTES: 512 * 1024,
+      SYNTAX_LANGUAGE_BY_BASENAME: {},
+      SYNTAX_LANGUAGE_BY_EXTENSION: { ".py": "python" },
+      COMPRESSION_CODECS: {},
+    },
+  });
+  check(
+    "langForPath does not strip .zst via hardcoded fallback when COMPRESSION_CODECS is empty (A15)",
+    noCodecsSandbox.metabrowser.langForPath("app.py.zst") === "",
+    JSON.stringify(noCodecsSandbox.metabrowser.langForPath("app.py.zst")),
+  );
+  const withCodecsSandbox = createSdkSandbox({
+    METABROWSER_SETTINGS: {
+      SYNTAX_HIGHLIGHT_MAX_BYTES: 512 * 1024,
+      SYNTAX_LANGUAGE_BY_BASENAME: {},
+      SYNTAX_LANGUAGE_BY_EXTENSION: { ".py": "python" },
+      COMPRESSION_CODECS: { zstd: { suffix: ".zst", glyph: "Z", label: "Zstd" } },
+    },
+  });
+  check(
+    "langForPath unwraps configured COMPRESSION_CODECS suffixes (D8)",
+    withCodecsSandbox.metabrowser.langForPath("app.py.zst") === "python",
+    JSON.stringify(withCodecsSandbox.metabrowser.langForPath("app.py.zst")),
+  );
+}
+
+// ── render-refusal partialNote compressed unknown size (B3) ────────
+{
+  const refusalPath = path.join(
+    repoRoot,
+    "src/metabrowser/builtin_plugins/markdown/render-refusal.js",
+  );
+  const refusalSource = fs
+    .readFileSync(refusalPath, "utf-8")
+    .replace(/^import .*$/m, "")
+    .replace(/export async function/g, "async function")
+    .replace(/export function/g, "function");
+  const refusalSandbox = createSdkSandbox();
+  vm.runInContext(`${refusalSource}\nglobalThis.__partialNote = partialNote;`, refusalSandbox, {
+    filename: "render-refusal.js",
+  });
+  const unknownNote = refusalSandbox.__partialNote(
+    {
+      compressed: true,
+      size: 900,
+      bytes_read: 4096,
+      content_truncated: true,
+    },
+    true,
+    refusalSandbox.metabrowser,
+  );
+  check(
+    "render-refusal partialNote omits compressed disk size when size_uncompressed is absent (B3)",
+    unknownNote.includes("Showing the first 4.0 KB;") && !unknownNote.includes("900"),
+    JSON.stringify(unknownNote),
+  );
+  const knownNote = refusalSandbox.__partialNote(
+    {
+      compressed: true,
+      size: 900,
+      size_uncompressed: 8192,
+      bytes_read: 4096,
+      content_truncated: true,
+    },
+    false,
+    refusalSandbox.metabrowser,
+  );
+  check(
+    "render-refusal partialNote uses size_uncompressed when known (B3)",
+    knownNote === " Showing the first 4.0 KB of 8.0 KB.",
+    JSON.stringify(knownNote),
+  );
+}
+
 if (failures.length) {
   console.error(`source append FAILURES:\n- ${failures.join("\n- ")}`);
   process.exit(1);

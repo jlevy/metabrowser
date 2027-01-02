@@ -94,6 +94,8 @@ def test_shell_appends_rather_than_rerendering() -> None:
     root = 'const previewRoot = activePreviewRoot(document.getElementById("preview-pane"));'
     assert load_more.index(root) < load_more.index("await Promise.all([")
     assert "isActivePreviewHost(previewRoot)" in load_more
+    assert "sourceAppend.validateChunkResponse(cached, chunk, offset)" in load_more
+    assert "showTextChunkLoadError(previewRoot, validation.message)" in load_more
     assert "showTextChunkLoadError(previewRoot)" in load_more
     assert (
         'sourceAppend.appendSourceText(previewRoot, chunk.content || "", cached.content || "")'
@@ -105,7 +107,7 @@ def test_shell_appends_rather_than_rerendering() -> None:
     # The full render survives only as the documented fallback for a view
     # shape the append cannot safely touch.
     append_call = load_more.index("sourceAppend.appendSourceText")
-    following = load_more[append_call : append_call + 1_200]
+    following = load_more[append_call : append_call + 1_600]
     # The fallback also asserts pane ownership: the Git panel renders into this
     # same pane, so a late chunk must not repaint over it. It keeps the active
     # tab so a reader on the Source tab is not thrown back to the rendered view.

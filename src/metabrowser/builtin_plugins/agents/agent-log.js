@@ -30,12 +30,61 @@ const fc = filterControls;
 
 // ── Per-view filter and raw-payload state ───────────────────────
 const logViewStates = new WeakMap();
+const logRenderGenerations = new WeakMap();
+const rawRenderGenerations = new WeakMap();
 const chartsRenderGenerations = new WeakMap();
+const deferredJsonlCache = new WeakMap();
+
+function nextViewGeneration(map, container) {
+  const generation = (map.get(container) || 0) + 1;
+  map.set(container, generation);
+  return generation;
+}
 
 function nextChartsRenderGeneration(container) {
-  const generation = (chartsRenderGenerations.get(container) || 0) + 1;
-  chartsRenderGenerations.set(container, generation);
-  return generation;
+  return nextViewGeneration(chartsRenderGenerations, container);
+}
+
+function fetchDeferredJsonl(ctx) {
+  const raw = ctx?.raw;
+  if (!raw?.jsonl_deferred) {
+    return Promise.resolve(raw);
+  }
+  const existing = deferredJsonlCache.get(raw);
+  if (existing) {
+    return existing;
+  }
+  const path = ctx?.path || raw.path || "";
+  const url = `/api/file?path=${encodeURIComponent(path)}&projection=jsonl`;
+  const promise = fetch(url)
+    .then(async (resp) => {
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      return resp.json();
+    })
+    .catch((error) => {
+      deferredJsonlCache.delete(raw);
+      throw error;
+    });
+  deferredJsonlCache.set(raw, promise);
+  return promise;
+}
+
+function renderDeferredError(container, message) {
+  container.replaceChildren();
+  if (typeof mb.renderInlineNotice === "function") {
+    container.append(
+      mb.renderInlineNotice({
+        severity: "error",
+        text: message || "Could not load this log.",
+      }),
+    );
+    return;
+  }
+  container.innerHTML =
+    `<div class="notice-row"><div class="notice" data-severity="error" role="alert">` +
+    `${mb.escapeHtml(message || "Could not load this log.")}</div></div>`;
 }
 
 function newLogViewState() {
@@ -412,12 +461,11 @@ function renderRawHtml(data) {
   );
 }
 
-function renderLog(container, ctx) {
-  disposeLog(container);
+function paintLogData(container, data) {
   const state = newLogViewState();
   logViewStates.set(container, state);
   mb.perf.measure("renderAgentLog:log", () => {
-    container.innerHTML = renderLogHtml(ctx.raw, state);
+    container.innerHTML = renderLogHtml(data, state);
     const unbindFilters = bindFilterBar(container, state);
     // One delegated listener opens an event, rather than an inline handler on each
     // header: the page policy for an untrusted source runs no inline handler.
@@ -456,10 +504,39 @@ function renderLog(container, ctx) {
   });
 }
 
+function renderLog(container, ctx) {
+  disposeLog(container);
+  const generation = nextViewGeneration(logRenderGenerations, container);
+  if (!ctx?.raw?.jsonl_deferred) {
+    paintLogData(container, ctx.raw);
+    return;
+  }
+  container.innerHTML =
+    '<div class="preview-empty mb-delayed-loading"><span class="sr-only">Loading log…</span></div>';
+  return fetchDeferredJsonl(ctx)
+    .then((payload) => {
+      if (generation !== logRenderGenerations.get(container)) {
+        return;
+      }
+      if (!payload || payload.type === "error") {
+        renderDeferredError(container, payload?.error || "Could not load this log.");
+        return;
+      }
+      paintLogData(container, payload);
+    })
+    .catch(() => {
+      if (generation !== logRenderGenerations.get(container)) {
+        return;
+      }
+      renderDeferredError(container, "Could not load this log.");
+    });
+}
+
 function disposeLog(container) {
   if (!container) {
     return;
   }
+  nextViewGeneration(logRenderGenerations, container);
   const state = logViewStates.get(container);
   if (!state) {
     return;
@@ -477,9 +554,41 @@ function renderLogEvent(container, event, index) {
 }
 
 function renderRaw(container, ctx) {
-  mb.perf.measure("renderAgentLog:raw", () => {
-    container.innerHTML = renderRawHtml(ctx.raw);
-  });
+  const generation = nextViewGeneration(rawRenderGenerations, container);
+  if (!ctx?.raw?.jsonl_deferred) {
+    mb.perf.measure("renderAgentLog:raw", () => {
+      container.innerHTML = renderRawHtml(ctx.raw);
+    });
+    return;
+  }
+  container.innerHTML =
+    '<div class="preview-empty mb-delayed-loading"><span class="sr-only">Loading raw JSON…</span></div>';
+  return fetchDeferredJsonl(ctx)
+    .then((payload) => {
+      if (generation !== rawRenderGenerations.get(container)) {
+        return;
+      }
+      if (!payload || payload.type === "error") {
+        renderDeferredError(container, payload?.error || "Could not load raw JSON.");
+        return;
+      }
+      mb.perf.measure("renderAgentLog:raw", () => {
+        container.innerHTML = renderRawHtml(payload);
+      });
+    })
+    .catch(() => {
+      if (generation !== rawRenderGenerations.get(container)) {
+        return;
+      }
+      renderDeferredError(container, "Could not load raw JSON.");
+    });
+}
+
+function disposeRaw(container) {
+  if (!container) {
+    return;
+  }
+  nextViewGeneration(rawRenderGenerations, container);
 }
 
 async function renderCharts(container, ctx) {
@@ -514,11 +623,19 @@ function disposeCharts(container) {
 // What index.js's `loadLogRenderers` answers. renderLogEvent is for the shell's live
 // stream handler, which appends one batch of new events to an already-rendered log
 // pane without re-rendering the whole thing.
-export { disposeCharts, disposeLog, renderCharts, renderLog, renderLogEvent, renderRaw };
+export {
+  disposeCharts,
+  disposeLog,
+  disposeRaw,
+  renderCharts,
+  renderLog,
+  renderLogEvent,
+  renderRaw,
+};
 
 mb.registerView("agent-log", "log", { render: renderLog, dispose: disposeLog });
 mb.registerView("agent-log", "charts", {
   render: renderCharts,
   dispose: disposeCharts,
 });
-mb.registerView("agent-log", "raw", { render: renderRaw });
+mb.registerView("agent-log", "raw", { render: renderRaw, dispose: disposeRaw });

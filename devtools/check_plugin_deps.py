@@ -53,6 +53,29 @@ PLUGINS = PACKAGE / "builtin_plugins"
 # extra, a marker, or a URL.
 _REQUIREMENT_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 
+# Standard-library top-level modules added in newer supported Python releases (for
+# example PEP 784 `compression` in 3.14), imported behind a `sys.version_info` guard.
+_FUTURE_STDLIB_MODULES: frozenset[str] = frozenset({"compression"})
+
+# Marker-conditional stdlib backports declared in `[project].dependencies` that are not
+# installed in environments running a newer Python version. Keyed on the full dotted
+# subpackage name so unrelated third-party packages under a shared namespace (such as
+# `backports.*`) never pass the gate silently.
+_MARKER_BACKPORT_PROVIDERS: Mapping[str, tuple[str, ...]] = {
+    "backports.zstd": ("backports-zstd",),
+}
+_MARKER_BACKPORT_NAMESPACES: frozenset[str] = frozenset(
+    name.split(".")[0] for name in _MARKER_BACKPORT_PROVIDERS
+)
+
+
+def _normalize_imported_module(raw: str) -> str:
+    """Keep dotted subpackage names for shared backport namespaces, top-level otherwise."""
+    parts = raw.split(".")
+    if parts[0] in _MARKER_BACKPORT_NAMESPACES and len(parts) >= 2 and parts[1]:
+        return f"{parts[0]}.{parts[1]}"
+    return parts[0]
+
 
 def _is_type_checking(test: ast.expr) -> bool:
     return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
@@ -63,6 +86,7 @@ def _is_type_checking(test: ast.expr) -> bool:
 class _Imports(ast.NodeVisitor):
     def __init__(self) -> None:
         self.modules: set[str] = set()
+        self._import_module_names: set[str] = set()
 
     def visit_If(self, node: ast.If) -> None:
         if _is_type_checking(node.test):
@@ -73,11 +97,40 @@ class _Imports(ast.NodeVisitor):
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
-            self.modules.add(alias.name.split(".")[0])
+            self.modules.add(_normalize_imported_module(alias.name))
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         if node.level == 0 and node.module:
-            self.modules.add(node.module.split(".")[0])
+            if node.module == "importlib":
+                for alias in node.names:
+                    if alias.name == "import_module":
+                        self._import_module_names.add(alias.asname or alias.name)
+            if node.module in _MARKER_BACKPORT_NAMESPACES:
+                for alias in node.names:
+                    if alias.name != "*":
+                        self.modules.add(f"{node.module}.{alias.name}")
+                    else:
+                        self.modules.add(node.module)
+            else:
+                self.modules.add(_normalize_imported_module(node.module))
+
+    def visit_Call(self, node: ast.Call) -> None:
+        # Recognize literal `importlib.import_module("backports.zstd")` and bare
+        # `from importlib import import_module; import_module("...")` calls,
+        # ignoring relative imports (leading ".").
+        is_import_call = (
+            isinstance(node.func, ast.Attribute) and node.func.attr == "import_module"
+        ) or (isinstance(node.func, ast.Name) and node.func.id in self._import_module_names)
+        if (
+            is_import_call
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+            and node.args[0].value
+            and not node.args[0].value.startswith(".")
+        ):
+            self.modules.add(_normalize_imported_module(node.args[0].value))
+        self.generic_visit(node)
 
 
 def third_party_imports(files: Iterable[Path]) -> set[str]:
@@ -91,7 +144,9 @@ def third_party_imports(files: Iterable[Path]) -> set[str]:
     return {
         module
         for module in found
-        if module not in sys.stdlib_module_names and module not in {"__future__", "metabrowser"}
+        if module not in sys.stdlib_module_names
+        and module not in _FUTURE_STDLIB_MODULES
+        and module not in {"__future__", "metabrowser"}
     }
 
 
@@ -121,7 +176,16 @@ def _distribution(
     problems: list[str],
     who: str,
 ) -> str | None:
-    candidates = sorted({normalize_distribution(name) for name in providers.get(module, [])})
+    raw = providers.get(module)
+    if not raw and module in _MARKER_BACKPORT_PROVIDERS:
+        allowed = {normalize_distribution(name) for name in _MARKER_BACKPORT_PROVIDERS[module]}
+        installed = [
+            name
+            for name in providers.get(module.split(".")[0], [])
+            if normalize_distribution(name) in allowed
+        ]
+        raw = installed or [name for name in _MARKER_BACKPORT_PROVIDERS[module] if name in runtime]
+    candidates = sorted({normalize_distribution(name) for name in (raw or [])})
     if len(candidates) > 1:
         candidates = [name for name in candidates if name in runtime] or candidates
     if len(candidates) == 1:

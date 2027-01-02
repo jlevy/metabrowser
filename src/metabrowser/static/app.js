@@ -361,14 +361,21 @@ function getExt(name) {
   return i >= 0 ? name.slice(i) : "";
 }
 
-const COMPRESSION_SUFFIX_BY_FORMAT = Object.freeze({
-  gzip: ".gz",
-  zlib: ".zlib",
-});
+function compressionCodecEntry(name) {
+  if (!name) {
+    return null;
+  }
+  const codecs = window.METABROWSER_SETTINGS?.COMPRESSION_CODECS;
+  if (codecs && typeof codecs === "object" && Object.hasOwn(codecs, name)) {
+    return codecs[name];
+  }
+  return null;
+}
 
 // Strip a recognized compression suffix before extension-based dispatch.
-function getLogicalName(entry) {
-  const suffix = COMPRESSION_SUFFIX_BY_FORMAT[entry?.compression];
+function getLogicalName(entry, codec) {
+  const resolved = codec !== undefined ? codec : compressionCodecEntry(entry?.compression);
+  const suffix = resolved?.suffix;
   if (entry?.compressed && suffix && entry.name?.toLowerCase().endsWith(suffix)) {
     return entry.name.slice(0, -suffix.length);
   }
@@ -2451,14 +2458,16 @@ function renderTreeNodes(nodes, isRoot, options) {
     } else {
       // Icon dispatch keys off the *logical* name so subtype matchers
       // (`.process.md`, `.runbook.md`, etc.) work on `foo.process.md.gz`.
-      var fi = getFileIcon(getLogicalName(node));
-      var fileAge = formatAge(node.mtime);
+      // Resolve codec metadata once per compressed row.
       var compressed = !!node.compressed;
+      var compressionCodec = compressed ? compressionCodecEntry(node.compression) : null;
+      var fi = getFileIcon(getLogicalName(node, compressionCodec));
+      var fileAge = formatAge(node.mtime);
       var iconCls = `tree-item-icon file-identity-icon ${fi.cls}${compressed ? " is-compressed" : ""}`;
       var compressionName = node.compression || "compressed";
-      var compressionGlyph = compressionName === "gzip" ? "G" : "Z";
+      var compressionGlyph = compressionCodec?.glyph || "Z";
       var compressionBadge = compressed
-        ? `<span class="compression-badge" data-tip-text="${esc(compressionName)} compressed">${compressionGlyph}</span>`
+        ? `<span class="compression-badge" data-tip-text="${esc(compressionName)} compressed">${esc(compressionGlyph)}</span>`
         : "";
       var logicalExtAttr = node.logical_ext ? ` data-logical-ext="${esc(node.logical_ext)}"` : "";
       // The index's bounded compound-tail extension, which the type filter
@@ -6538,6 +6547,11 @@ async function loadMoreCurrentText() {
       await selectFile(path);
       return;
     }
+    const validation = sourceAppend.validateChunkResponse(cached, chunk, offset);
+    if (!validation.ok) {
+      window.MetabrowserViewComposition?.showTextChunkLoadError(previewRoot, validation.message);
+      return;
+    }
     const nextCached = sourceAppend.nextCacheValue(cached, chunk);
     if (sourceAppend.appendSourceText(previewRoot, chunk.content || "", cached.content || "")) {
       // Sync the truncation banner/footer in place since the plugin render was skipped.
@@ -6549,6 +6563,14 @@ async function loadMoreCurrentText() {
         previewRoot,
         window.metabrowser?.renderTextLoadMoreFooter?.(nextCached) || "",
       );
+      if (nextCached.size_uncompressed !== cached.size_uncompressed) {
+        const headerLine = previewRoot.querySelector(".file-header .view-header-line");
+        if (headerLine) {
+          headerLine.innerHTML = viewHeaderBuilders().renderFileHeaderLine(
+            /** @type {MetabrowserViewHeaderFile} */ (nextCached),
+          );
+        }
+      }
       window.MetabrowserSourceLineAnchors?.refresh(previewRoot, nextCached);
       commitTextChunkCache(path, previewClaim, cached, nextCached, requested);
       window.MetabrowserViewComposition?.recordChunkGrowth?.(previewRoot, chunk.content);
@@ -7469,7 +7491,7 @@ function maybeOpenLiveStream(path, data) {
   // file's writer is still alive per the activity poll. Anything else
   // is wasted overhead — and the server would close immediately on a
   // dead writer anyway.
-  if (data?.type !== "jsonl") {
+  if (data?.type !== "jsonl" || data.jsonl_deferred) {
     return;
   }
   if (currentLiveStream) {

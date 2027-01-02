@@ -27,7 +27,8 @@ from typing import Any, Final
 
 from metabrowser.builtin_plugins.sqlite import reader
 from metabrowser.capabilities import capabilities_for
-from metabrowser.source import ContentRef, get_source_session
+from metabrowser.gz_io import ArtifactPath
+from metabrowser.source import ContentRef, get_source_session, resolve_session_identity
 from metabrowser.sqlite_access import TOO_LARGE_MESSAGE, SqliteAccessError, sqlite_generation
 from metabrowser.sqlite_readers import (
     BLOB_MAX_BYTES,
@@ -118,22 +119,54 @@ def served_database(real: Path, subject: str) -> Database:
     )
 
 
+def materialized_blob_key(ref: ContentRef, subject: str) -> str:
+    """Collision-free cache key for a read-only materialized database copy.
+
+    On a Git pin, ``ref.fingerprint`` is the blob's content SHA. On a served
+    folder (compressed databases), ``ref.fingerprint`` hashes only basename,
+    size, and mtime, so include subject, ``storage_tag`` (path + dev/ino/ctime),
+    identity, and fingerprint so two same-name files in different directories or
+    same-size/same-mtime replacements never collide.
+    """
+    if get_source_session().subject.filesystem_root is None:
+        return ref.fingerprint
+    raw = f"{subject}\0{ref.identity}\0{ref.storage_tag}\0{ref.fingerprint}"
+    return hashlib.sha256(raw.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def live_local_database_path(ref: ContentRef) -> Path | None:
+    """Return the resolved local path for a plain filesystem database, or ``None``.
+
+    Returns ``None`` for pinned Git revisions and transparently compressed
+    filesystem databases so both route through a bounded, read-only materialized
+    copy rather than handing compressed bytes to SQLite directly.
+    """
+    if get_source_session().subject.filesystem_root is None:
+        return None
+    target = resolve_session_identity(ref.identity)
+    if target is None or not target.is_file() or ArtifactPath(target).is_compressed:
+        return None
+    return target.resolve()
+
+
 def pinned_database(ref: ContentRef, data: bytes, subject: str) -> Database:
-    """A database in a pinned revision: its blob, written once to a private file."""
+    """A database materialized from a pinned revision or compressed file: written once to a private file."""
     if len(data) > BLOB_MAX_BYTES:
         raise blob_too_large()
-    file = reader_pool().blob(ref.fingerprint, lambda: data)
-    return _pinned_database(ref, file, subject)
+    blob_key = materialized_blob_key(ref, subject)
+    file = reader_pool().blob(blob_key, lambda: data)
+    return _pinned_database(blob_key, file, subject)
 
 
 def written_pinned_database(ref: ContentRef, subject: str) -> Database | None:
-    """Find the pin's private file before reading its blob from Git again."""
-    file = reader_pool().written_blob(ref.fingerprint)
-    return _pinned_database(ref, file, subject) if file is not None else None
+    """Find the materialized private file before reading/decompressing its bytes again."""
+    blob_key = materialized_blob_key(ref, subject)
+    file = reader_pool().written_blob(blob_key)
+    return _pinned_database(blob_key, file, subject) if file is not None else None
 
 
-def _pinned_database(ref: ContentRef, file: Path, subject: str) -> Database:
-    generation = re.sub(r"[^A-Za-z0-9_-]", "_", ref.fingerprint) or "0"
+def _pinned_database(blob_key: str, file: Path, subject: str) -> Database:
+    generation = re.sub(r"[^A-Za-z0-9_-]", "_", blob_key) or "0"
     return Database(
         file=file, immutable=True, subject=subject, generation=generation, virtual_ok=False
     )

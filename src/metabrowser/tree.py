@@ -29,7 +29,7 @@ from cachetools.func import ttl_cache
 from funlog import log_calls
 
 from metabrowser.fs_paths import is_visible as _is_visible
-from metabrowser.gz_io import ArtifactPath
+from metabrowser.gz_io import _string_suffix_lower, codec_for_name
 from metabrowser.ignore_filter import IgnoreMode, ignore_none, make_ignore_filter
 from metabrowser.paths_safe import _rel_path, register_root_callback
 from metabrowser.settings import SLOW_OPERATION_LOG_SECONDS
@@ -529,11 +529,11 @@ def _dir_tree(
             # Tag compressed files with their logical (inner) extension so the
             # SPA's icon dispatch + .compression-badge overlay key off
             # the right type instead of seeing the compression suffix.
-            artifact = ArtifactPath(item_path)
-            if artifact.is_compressed:
-                file_dict["logical_ext"] = artifact.logical_ext
+            codec = codec_for_name(entry.name)
+            if codec is not None:
+                file_dict["logical_ext"] = _string_suffix_lower(entry.name[: -len(codec.suffix)])
                 file_dict["compressed"] = True
-                file_dict["compression"] = artifact.compression
+                file_dict["compression"] = codec.name
             if ignored:
                 file_dict["gitignored"] = True
             entries.append(file_dict)
@@ -697,11 +697,11 @@ def _build_inventory_subtree(
                 # ``.gz`` file gets.
                 "ext": entry.ext,
             }
-            artifact = ArtifactPath(Path(entry.name))
-            if artifact.is_compressed:
-                file_dict["logical_ext"] = artifact.logical_ext
+            codec = codec_for_name(entry.name)
+            if codec is not None:
+                file_dict["logical_ext"] = _string_suffix_lower(entry.name[: -len(codec.suffix)])
                 file_dict["compressed"] = True
-                file_dict["compression"] = artifact.compression
+                file_dict["compression"] = codec.name
             if ignored:
                 file_dict["gitignored"] = True
             out.append(file_dict)

@@ -430,7 +430,8 @@ def test_kpress_render_route_degrades_truncated_gzip(tmp_path: Path) -> None:
         server.api_kpress_render(_request(query={"path": "doc.md.gz", "view": "rendered"}))
     )
 
-    assert response.status_code == 404
+    assert response.status_code == 400
+    assert _json_body(response)["type"] == "kpress_render_error"
 
 
 def test_kpress_render_rejects_forged_gzip_size_before_full_read(tmp_path: Path) -> None:

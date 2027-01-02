@@ -557,8 +557,8 @@ try {
   await open(chrome, `${base}/view/${expected.rollout}`);
   const rolloutTabs = await chrome.evaluate(TABS);
   check(
-    "a compressed rollout offers Session and Log",
-    rolloutTabs?.tabs.join() === "session,log",
+    "a compressed rollout offers Session, Log, Charts, and Raw JSON",
+    rolloutTabs?.tabs.join() === "session,log,charts,raw",
     rolloutTabs,
   );
   check("and opens on Session", rolloutTabs?.active === "session", rolloutTabs);
@@ -577,10 +577,10 @@ try {
   check("its tool calls wear their family's color class", rollout.tools.includes("shell"), rollout);
   await clickTab(chrome, "log");
   check(
-    "its Log view shows the events alone",
+    "its Log view renders the decompressed transcript timeline",
     await until(
       chrome,
-      `Boolean(${SHOWN}?.view.querySelector(".agents-event")) && !${SHOWN}.view.querySelector(".agents-session-head h2")`,
+      `Boolean(${SHOWN}?.view.querySelector(".log-event")) && !${SHOWN}.view.querySelector(".agents-session-head h2")`,
     ),
   );
   step("rollout");

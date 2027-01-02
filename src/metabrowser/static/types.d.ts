@@ -505,7 +505,7 @@ type MetabrowserViewCompositionRuntime = Readonly<{
   /** Register a shell hook invoked after a view tab changes on the active preview host. */
   setOnTabSelected(callback: ((host: HTMLElement, tabId: string) => void) | null): void;
   /** Show an accessible inline error when loading another text chunk fails. */
-  showTextChunkLoadError(host: HTMLElement): void;
+  showTextChunkLoadError(host: HTMLElement, detail?: string): void;
   /** The stage of `path` in the pane, while that file holds its first paint. */
   stagedFile(pane: HTMLElement, path: string | undefined): HTMLElement | null;
   /** Subscribe the active folder header summary strip to live `folderContext` updates. */
@@ -1531,6 +1531,11 @@ type MetabrowserSourceAppendRuntime = Readonly<{
   syncLoadMoreFooter(root: ParentNode | null, markup: string): boolean;
   syncTruncationWarning(root: ParentNode | null, markup: string): boolean;
   textPieces(text: string, limit?: number): string[];
+  validateChunkResponse(
+    cached: Record<string, unknown>,
+    chunk: unknown,
+    expectedOffset: number,
+  ): { ok: true } | { ok: false; message: string };
 }>;
 
 type MetabrowserViewStateRuntime = Readonly<{
@@ -2025,6 +2030,7 @@ type StructuredExports = {
 type AgentLogRenderers = {
   disposeCharts: (container?: HTMLElement) => void;
   disposeLog: (container?: HTMLElement) => void;
+  disposeRaw: (container?: HTMLElement) => void;
   renderCharts: (container: HTMLElement, ctx: MetabrowserRenderContext) => unknown;
   renderLog: (container: HTMLElement, ctx: MetabrowserRenderContext) => unknown;
   renderLogEvent: (container: HTMLElement, event: unknown, index: number) => string;
@@ -4613,13 +4619,17 @@ declare global {
   type MetabrowserViewHeaderFile = {
     path: string;
     compressed?: boolean;
-    /** The compression's name, as `gzip`, where the file is compressed on disk. */
+    /** The compression's name, as `gzip` or `zstd`, where the file is compressed on disk. */
     compression?: string;
     size?: number | null;
+    /** Decompressed byte count when known for a compressed file. */
+    size_uncompressed?: number | null;
     /** Epoch seconds; absent where the time could not be read. */
     mtime?: number | null;
     kind?: string;
     type?: string;
+    /** True when full JSONL parsing was deferred until Log/Raw JSON opens. */
+    jsonl_deferred?: boolean;
     /** A run's adapter, and whether and how the run ended. */
     summary?: { adapter?: string; is_done?: boolean; is_error?: boolean } | null;
     /** The YAML parser's message for a leading block it could not parse. */
@@ -4635,6 +4645,7 @@ declare global {
     folderHeaderSummaryHtml(dirInfo: MetabrowserViewHeaderFolderTotals): string;
     renderBadges(data: MetabrowserViewHeaderFile): string;
     renderFileHeader(data: MetabrowserViewHeaderFile): string;
+    renderFileHeaderLine(data: MetabrowserViewHeaderFile): string;
     /** A Git tree's envelope has no `dir`. */
     renderFolderHeader(data: {
       path: string;
@@ -7694,6 +7705,10 @@ declare global {
     /** Container kinds by extension; see arch-plugin-system.md. */
     METABROWSER_CONTAINER_EXTS?: Record<string, { kind: string; plugin: string; children: string }>;
     METABROWSER_SETTINGS?: {
+      /** Registered single-file compression codecs (`gz_io.serialize_compression_codecs`). */
+      COMPRESSION_CODECS?: Readonly<
+        Record<string, Readonly<{ suffix: string; glyph: string; label: string }>>
+      >;
       /** Offer-gated view plugins by kind -> view_id -> plugin name (loaded on demand in view-composition.js). */
       OFFERED_VIEW_PLUGINS?: Readonly<Record<string, Readonly<Record<string, string>>>>;
       /** Configured fontsets available to `#app-font-select` (`fonts/routes.py`). */

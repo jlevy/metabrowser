@@ -100,6 +100,11 @@ if TYPE_CHECKING:
 #   12 MiB /api/catalog payloads) down to ~3.8 ms.
 GZIP_OFFLOAD_MIN_BYTES: Final = 64 * 1024
 
+# ASGI scope key a route sets to exempt an explicit original-byte response
+# (such as `/raw?raw=1`) from outer automatic gzip compression so on-disk bytes,
+# Content-Length, Accept-Ranges, and strong ETags are preserved verbatim.
+NO_AUTO_GZIP_SCOPE_KEY: Final = "metabrowser.no_auto_gzip"
+
 
 class Record:
     """Each phase's running total for one request, in the order the phases first finished.
@@ -230,6 +235,7 @@ class _TimedGZipResponder(IdentityResponder):
         self._closed = False
         self._gzip_buffer: io.BytesIO | None = None
         self._gzip_file: gzip.GzipFile | None = None
+        self._scope: Scope | None = None
 
     def _ensure_stream(self) -> tuple[io.BytesIO, gzip.GzipFile]:
         if self._gzip_buffer is None or self._gzip_file is None:
@@ -253,6 +259,7 @@ class _TimedGZipResponder(IdentityResponder):
                 gzip_buffer.close()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        self._scope = scope
         try:
             await super().__call__(scope, receive, send)
         finally:
@@ -309,7 +316,9 @@ class _TimedGZipResponder(IdentityResponder):
         if message_type == "http.response.start":
             self.initial_message = message
             headers = Headers(raw=self.initial_message["headers"])
-            self.content_encoding_set = "content-encoding" in headers
+            self.content_encoding_set = "content-encoding" in headers or bool(
+                self._scope and self._scope.get(NO_AUTO_GZIP_SCOPE_KEY)
+            )
             self.content_type_is_excluded = headers.get("content-type", "").startswith(
                 DEFAULT_EXCLUDED_CONTENT_TYPES
             )
@@ -388,6 +397,7 @@ class TimedGZipMiddleware(GZipMiddleware):
 
 __all__ = [
     "GZIP_OFFLOAD_MIN_BYTES",
+    "NO_AUTO_GZIP_SCOPE_KEY",
     "Record",
     "TimedGZipMiddleware",
     "begin",

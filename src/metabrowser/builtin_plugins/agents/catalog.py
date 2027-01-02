@@ -51,7 +51,7 @@ from .model import (
     default_pid_probe,
     merge_drift,
 )
-from .readers import clip
+from .readers import SUMMARY_DECODED_BYTES, clip
 from .store import SummaryStore, session_key
 
 _LOG = logging.getLogger(__name__)
@@ -435,6 +435,8 @@ class HomeCatalog:
                 from_cache = True
             else:
                 from_cache = False
+                decoded_bytes_out: list[int] = []
+                token = SUMMARY_DECODED_BYTES.set(decoded_bytes_out)
                 try:
                     summary, drift = (claude if fast.agent == "claude" else codex).summarize(
                         self.home, fast
@@ -443,7 +445,9 @@ class HomeCatalog:
                     _LOG.exception("agents summary failed for one session")
                     self._record(session_id, key, None, DriftSummary(), False)
                     continue
-                spent += fast.size_bytes
+                finally:
+                    SUMMARY_DECODED_BYTES.reset(token)
+                spent += max(fast.size_bytes, sum(decoded_bytes_out))
                 if store is not None:
                     store.save(key, summary, drift)
             self._record(session_id, key, _bounded(summary), drift, from_cache)

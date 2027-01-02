@@ -57,6 +57,7 @@ const LIFTED = [
   "ownedControlAttr",
   "pathBaseName",
   "servedRootName",
+  "compressionCodecEntry",
   "getLogicalName",
   "formatSize",
   "sizeHtml",
@@ -68,7 +69,7 @@ const LIFTED = [
   "rootDetailsStats",
 ];
 // Constants the lifted code reads, lifted verbatim too.
-const LIFTED_CONSTANTS = ["COMPRESSION_SUFFIX_BY_FORMAT"];
+const LIFTED_CONSTANTS = [];
 const COLLABORATORS = `
 var activeFiles = new Map();
 // The tree's icon resolver, which reads the file-type taxonomy: the name it was asked
@@ -283,6 +284,15 @@ function createPage(subject) {
     setTimeout: () => 0,
     METABROWSER_SOURCE_KIND: kind,
     METABROWSER_PATH_ENCODING: "bytes",
+    METABROWSER_SETTINGS: {
+      COMPRESSION_CODECS: {
+        gzip: { suffix: ".gz", glyph: "G", label: "Gzip" },
+        zstd: { suffix: ".zst", glyph: "Z", label: "Zstd" },
+        zlib: { suffix: ".zlib", glyph: "L", label: "Zlib" },
+        bzip2: { suffix: ".bz2", glyph: "B", label: "Bzip2" },
+        xz: { suffix: ".xz", glyph: "X", label: "XZ" },
+      },
+    },
   };
   if (pagePin) {
     sandbox.METABROWSER_SOURCE_PIN = pagePin;

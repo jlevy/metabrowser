@@ -755,6 +755,31 @@ an untrusted source an OS sandbox (threat model T7 in
   and its native library (7.6 MB installed on macOS arm64, from a 3.7 MB wheel).
   A disabled `pdf` plugin never starts the child.
 
+### backports.zstd Review (December 31, 2026)
+
+`backports.zstd` is a conditional runtime dependency (`python_version < '3.14'`) that
+provides the PEP 784 `compression.zstd` API on Python 3.12 and 3.13 so `ArtifactPath`
+(`src/metabrowser/gz_io.py`) and built-in plugins can decode `.zst`-compressed files and
+archived agent rollouts transparently across every supported Python release.
+On Python 3.14 and later, Metabrowser imports stdlib `compression.zstd` and does not
+install `backports.zstd`.
+
+| Package | Release | Published | Source | License | Wheel SHA-256 | sdist SHA-256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `backports.zstd` | 1.9.0 | 2026-12-13 | [rogdham/backports.zstd](https://github.com/rogdham/backports.zstd) | PSF-2.0 | cp313 macOS arm64 `c0c85868…7d6bc1eb5`, cp313 Linux x86_64 `5a557737…f42da20` | `18d07268…35e7bbe66` |
+
+- **Cool-off.** 1.9.0 was published 2026-12-13, eighteen days before this review, so it
+  clears the 14-day `exclude-newer` window with no exception.
+  PyPI lists no known vulnerability for it.
+- **Artifacts.** `uv.lock` holds the sdist and prebuilt wheels for CPython 3.12, CPython
+  3.13, and PyPy across macOS, Linux, and Windows, and their digests match PyPI.
+- **Import and bounds.** Only `src/metabrowser/gz_io.py` imports it (behind
+  `sys.version_info < (3, 14)`), and every decode runs under `_BoundedCompressedReader`
+  and `_BoundedStreamReader` enforcing `ARTIFACT_MAX_COMPRESSED_BYTES`,
+  `ARTIFACT_MAX_DECOMPRESSED_BYTES`, and `ARTIFACT_MAX_CPU_SECONDS`.
+- **Lock delta.** One package (`backports-zstd==1.9.0`) added to `uv.lock`, with zero
+  transitive dependencies.
+
 ### Automated Checks
 
 `devtools/check_supply_chain.py` checks only safeguards that span configuration files:

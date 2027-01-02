@@ -104,15 +104,34 @@ export async function sourceWindow(path, raw, signal) {
  */
 export function partialNote(envelope, own, mb) {
   // The figures the Source tab's partial notice reads (`textPreviewProgress`).
-  const total = Number(envelope.size_uncompressed || envelope.logical_size || envelope.size || 0);
+  // Never substitute compressed on-disk `size` when `size_uncompressed` is absent.
+  const total =
+    typeof envelope.size_uncompressed === "number" &&
+    Number.isFinite(envelope.size_uncompressed) &&
+    envelope.size_uncompressed >= 0
+      ? envelope.size_uncompressed
+      : typeof envelope.logical_size === "number" &&
+          Number.isFinite(envelope.logical_size) &&
+          envelope.logical_size >= 0
+        ? envelope.logical_size
+        : envelope.compressed
+          ? null
+          : typeof envelope.size === "number" &&
+              Number.isFinite(envelope.size) &&
+              envelope.size >= 0
+            ? envelope.size
+            : null;
   const loaded = Number(envelope.bytes_read || envelope.content_bytes || 0);
   const partial =
     envelope.content_truncated === true ||
-    (typeof envelope.bytes_read === "number" && total > 0 && loaded < total);
+    (typeof envelope.bytes_read === "number" && total !== null && total > 0 && loaded < total);
   if (!partial) {
     return "";
   }
-  const shown = `Showing the first ${mb.formatSize(loaded)} of ${mb.formatSize(total)}`;
+  const shown =
+    total !== null
+      ? `Showing the first ${mb.formatSize(loaded)} of ${mb.formatSize(total)}`
+      : `Showing the first ${mb.formatSize(loaded)}`;
   return own ? ` ${shown}; the Source tab shows the rest.` : ` ${shown}.`;
 }
 

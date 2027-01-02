@@ -27,6 +27,12 @@ from metabrowser.frontmatter_yaml import (
     BoundedYamlError,
     load_bounded_yaml,
 )
+from metabrowser.gz_io import (
+    ArtifactCompressionError,
+    ArtifactPath,
+    codec_for_name,
+    strip_compression_suffix,
+)
 from metabrowser.inventory_engine.contract import canonical_inventory_path, native_inventory_path
 from metabrowser.plugin_api import (
     TABLE_TOKEN_MAX_CHARS,
@@ -284,22 +290,31 @@ def _wire_under_root(target: Path, resolved_root: Path) -> str | None:
 
 
 def _read_schema_bounded(target: Path, max_bytes: int) -> bytes | None:
-    """Open *target* with ``O_NOFOLLOW | O_NONBLOCK`` and read at most *max_bytes*."""
+    """Open *target* with ``O_NOFOLLOW | O_NONBLOCK`` and read at most *max_bytes* logical bytes."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
         fd = os.open(target, flags)
     except OSError:
         return None
+    artifact = ArtifactPath(target)
     try:
-        with os.fdopen(fd, "rb") as stream:
-            st = os.fstat(stream.fileno())
-            if not stat.S_ISREG(st.st_mode) or st.st_size > max_bytes:
+        with os.fdopen(fd, "rb") as raw_stream:
+            st = os.fstat(raw_stream.fileno())
+            if not stat.S_ISREG(st.st_mode):
                 return None
-            data = stream.read(max_bytes + 1)
+            if artifact.is_compressed:
+                with artifact.open_binary(
+                    source=raw_stream, max_output_bytes=max_bytes + 1
+                ) as decoded:
+                    data = decoded.read(max_bytes + 1)
+            else:
+                if st.st_size > max_bytes:
+                    return None
+                data = raw_stream.read(max_bytes + 1)
             if len(data) > max_bytes:
                 return None
             return data
-    except OSError:
+    except (ArtifactCompressionError, OSError):
         return None
 
 
@@ -346,10 +361,15 @@ def _record_payload(
     schema_wire: str | None,
     table_label: str | None,
     external_body: bool = False,
+    table_addressable: bool = True,
 ) -> dict[str, Any]:
     contract = record.metadata.contract_id if record.metadata is not None else None
     row_key = record_key_for_path(rel_to_collection)
-    table_query = urlencode({"table": contract, "record": row_key}) if contract else None
+    table_query = (
+        urlencode({"table": contract, "record": row_key})
+        if (contract and table_addressable)
+        else None
+    )
     return {
         "type": "softschema_describe",
         "scope": "record",
@@ -379,11 +399,13 @@ def _describe_record_with_reader(
     schema_rel: str | None = None,
     schema_bytes: bytes | None = None,
     schema_wire: str | None = None,
+    table_addressable: bool = True,
 ) -> dict[str, Any] | None:
     from softschema.collection import scan_collection_reader
 
+    logical_record_rel = strip_compression_suffix(record_rel)
     reader = _SingleRecordReader(
-        record_rel,
+        logical_record_rel,
         record_bytes,
         schema_rel=schema_rel,
         schema_bytes=schema_bytes,
@@ -394,7 +416,7 @@ def _describe_record_with_reader(
         max_file_bytes=max(_RECORD_READ_MAX_BYTES, _SCHEMA_READ_MAX_BYTES),
         max_total_bytes=_RECORD_READ_MAX_BYTES + _SCHEMA_READ_MAX_BYTES,
     )
-    record = next((rec for rec in scan.records if rec.path == record_rel), None)
+    record = next((rec for rec in scan.records if rec.path == logical_record_rel), None)
     if record is None or record.metadata is None:
         return None
     fallback_label = _short_label(record.metadata.contract_id)
@@ -412,6 +434,7 @@ def _describe_record_with_reader(
         rel_to_collection=rel_to_collection,
         schema_wire=bound_schema_wire,
         table_label=table_label,
+        table_addressable=table_addressable,
     )
 
 
@@ -495,13 +518,16 @@ def _describe_record_single(
     schema_bytes: bytes | None = None
     schema_wire = None
 
+    logical_name = strip_compression_suffix(name)
+    is_compressed = codec_for_name(name) is not None
     if resolved_file is not None and resolved_root is not None:
-        ref = relative_schema_pointer(name, raw)
+        ref = relative_schema_pointer(logical_name, raw)
         if ref is not None and not pointer_enters_denied_dir(ref.split("/")):
             try:
                 target = Path(os.path.normpath(resolved_file.parent / ref))
+                target_logical_name = strip_compression_suffix(target.name)
                 if (
-                    is_schema_filename(target.name)
+                    is_schema_filename(target_logical_name)
                     and target.is_relative_to(resolved_root)
                     and not pointer_enters_denied_dir(target.relative_to(resolved_root).parts)
                     and target.resolve(strict=True) == target
@@ -511,7 +537,9 @@ def _describe_record_single(
                     if loaded is not None:
                         base_dir = Path(os.path.commonpath([resolved_file.parent, target.parent]))
                         record_rel = resolved_file.relative_to(base_dir).as_posix()
-                        schema_rel = target.relative_to(base_dir).as_posix()
+                        schema_rel = strip_compression_suffix(
+                            target.relative_to(base_dir).as_posix()
+                        )
                         schema_bytes = loaded
                         schema_wire = _wire_under_root(target, resolved_root)
             except (OSError, ValueError):
@@ -526,6 +554,9 @@ def _describe_record_single(
         schema_rel=schema_rel,
         schema_bytes=schema_bytes,
         schema_wire=schema_wire,
+        # Folder collections index plain records only; omit `table_query` for
+        # compressed records so "Open in table" never links to a 404.
+        table_addressable=not is_compressed,
     )
 
 
@@ -599,8 +630,11 @@ async def describe_handler(request: Request) -> JSONResponse:
         fs_root = session.subject.filesystem_root
         is_fs = fs_root is not None
         name = _file_name(ref, path, is_filesystem=is_fs)
+        logical_name = strip_compression_suffix(name)
         ext = ref.logical_ext.lower()
-        read_limit = _SCHEMA_READ_MAX_BYTES if is_schema_filename(name) else _RECORD_READ_MAX_BYTES
+        read_limit = (
+            _SCHEMA_READ_MAX_BYTES if is_schema_filename(logical_name) else _RECORD_READ_MAX_BYTES
+        )
         window = await session.lease.read(read_content_window(ref, max_bytes=read_limit))
         session.lease.require_held()
 
@@ -609,7 +643,7 @@ async def describe_handler(request: Request) -> JSONResponse:
         if window.has_more:
             return JSONResponse({"code": "softschema_not_found"}, status_code=404)
 
-        if is_schema_filename(name) or (
+        if is_schema_filename(logical_name) or (
             len(window.data) <= _SCHEMA_READ_MAX_BYTES and offers_schema_file(window.data, ext)
         ):
             described = await session.lease.read(
@@ -704,7 +738,7 @@ async def describe_handler(request: Request) -> JSONResponse:
                 schema_bytes: bytes | None = None
                 schema_wire = None
                 pointer = await session.lease.read(
-                    asyncio.to_thread(relative_schema_pointer, name, window.data)
+                    asyncio.to_thread(relative_schema_pointer, logical_name, window.data)
                 )
                 if (
                     pointer
@@ -725,9 +759,9 @@ async def describe_handler(request: Request) -> JSONResponse:
                         target_parts = [
                             part.decode("utf-8", errors="ignore") for part in target_entry.parts
                         ]
-                        if is_schema_filename(target_parts[-1]) and not pointer_enters_denied_dir(
-                            target_parts
-                        ):
+                        if is_schema_filename(
+                            strip_compression_suffix(target_parts[-1])
+                        ) and not pointer_enters_denied_dir(target_parts):
                             schema_window = await session.lease.read(
                                 read_content_window(
                                     target_entry.file, max_bytes=_SCHEMA_READ_MAX_BYTES
@@ -739,8 +773,8 @@ async def describe_handler(request: Request) -> JSONResponse:
                                 )
                                 try:
                                     record_rel = b"/".join(ref_parts[common_len:]).decode("utf-8")
-                                    schema_rel = b"/".join(target_entry.parts[common_len:]).decode(
-                                        "utf-8"
+                                    schema_rel = strip_compression_suffix(
+                                        b"/".join(target_entry.parts[common_len:]).decode("utf-8")
                                     )
                                     schema_bytes = schema_window.data
                                     schema_wire = target_entry.identity
@@ -758,6 +792,7 @@ async def describe_handler(request: Request) -> JSONResponse:
                         schema_rel=schema_rel,
                         schema_bytes=schema_bytes,
                         schema_wire=schema_wire,
+                        table_addressable=codec_for_name(name) is None,
                     )
                 )
                 session.lease.require_held()

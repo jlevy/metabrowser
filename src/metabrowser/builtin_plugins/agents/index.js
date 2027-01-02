@@ -8,7 +8,6 @@
 //
 //   folder      agents, agent-sessions  home.js, session-list.js      agents-views.css
 //   agent-log   session                 session.js                     agents-views.css
-//   agent-thread session, log           session.js                     agents-views.css
 //   agent-log   log, charts, raw        agent-log.js (the renderers)   agent-log.css
 //
 // agents-views.css and agent-log.css (`--agent-kind-*` and `--agent-tool-*`, which the
@@ -67,8 +66,6 @@ mb.registerView(
 const sessionPage = (/** @type {boolean} */ withHeader) =>
   lazyView(async () => (await import("./session.js")).createSessionView(mb, { withHeader }));
 mb.registerView("agent-log", "session", sessionPage(true));
-mb.registerView("agent-thread", "session", sessionPage(true));
-mb.registerView("agent-thread", "log", sessionPage(false));
 
 // The renderers and their stylesheet, loaded together once. A failed load is not kept,
 // so the next view tries again.
@@ -104,7 +101,7 @@ function loadLogRenderers() {
 // the latest render goes on.
 /**
  * @param {"renderLog" | "renderCharts" | "renderRaw"} render
- * @param {"disposeLog" | "disposeCharts" | null} dispose
+ * @param {"disposeLog" | "disposeCharts" | "disposeRaw" | null} dispose
  */
 function rendererView(render, dispose) {
   /** @type {WeakMap<HTMLElement, number>} */
@@ -135,6 +132,6 @@ function rendererView(render, dispose) {
 }
 mb.registerView("agent-log", "log", rendererView("renderLog", "disposeLog"));
 mb.registerView("agent-log", "charts", rendererView("renderCharts", "disposeCharts"));
-mb.registerView("agent-log", "raw", rendererView("renderRaw", null));
+mb.registerView("agent-log", "raw", rendererView("renderRaw", "disposeRaw"));
 
 export { loadLogRenderers };

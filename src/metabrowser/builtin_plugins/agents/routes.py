@@ -37,6 +37,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from metabrowser.plugin_api import (
+    ArtifactPath,
     UnsupportedSourceCapabilityError,
     relativize_path,
     resolve_directory,
@@ -50,6 +51,7 @@ from .homes import home_of, homes_in
 from .kinds import KINDS
 from .model import (
     ORIGINS,
+    DriftCollector,
     DriftSummary,
     Event,
     Home,
@@ -706,7 +708,7 @@ def _locate(request: Request) -> _Located:
         if home is None:
             raise _Refusal(404, "no_agent_homes", "This file is not inside an agent home", "path")
         scope = _scope(request, homes=[home], folder=_relative(home.path) or "")
-        stem = target.name.removesuffix(".zst").removesuffix(".jsonl")
+        stem = ArtifactPath(target).logical_name.removesuffix(".jsonl")
         for snap in scope.snapshots:
             for entry in snap.entries:
                 if str(target) in entry.summary.source_paths:
@@ -781,7 +783,8 @@ def records_handler(request: Request) -> dict[str, object]:
             and (locator is None or event.locator == locator)
         )
 
-    stream = _open_stream(found)
+    stream_drift = DriftCollector()
+    stream = _open_stream(found, stream_drift)
     events: list[Event] = []
     examined = 0
     exhausted = True
@@ -803,6 +806,8 @@ def records_handler(request: Request) -> dict[str, object]:
         close = getattr(stream, "close", None)
         if callable(close):
             close()
+    if exhausted and (stream_drift.truncated or bool(stream_drift.read_errors)):
+        truncated = True
     return {
         "folder": scope.folder,
         "session": {"agent": session.agent, "session_id": session.session_id, "home": relative},
@@ -816,19 +821,19 @@ def records_handler(request: Request) -> dict[str, object]:
     }
 
 
-def _open_stream(found: _Located) -> Iterator[Event]:
+def _open_stream(found: _Located, drift: DriftCollector | None = None) -> Iterator[Event]:
     """The session's events from the file the catalog located, never a rescan of the home."""
 
     session = found.session
     if found.home.agent == "codex":
-        return codex.stream_paths(found.home, session.session_id, session.source_paths)
+        return codex.stream_paths(found.home, session.session_id, session.source_paths, drift=drift)
     source = found.source
     if source is None and session.source_paths:
         source = Path(session.source_paths[0])
     if source is None:
         return iter(())
     return claude.stream_file(
-        source, session.session_id, subagent=source.parent.name == "subagents"
+        source, session.session_id, subagent=source.parent.name == "subagents", drift=drift
     )
 
 

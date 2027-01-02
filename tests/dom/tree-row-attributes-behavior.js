@@ -63,18 +63,29 @@ const sandbox = {
   // Outside a Group by section (app.js, withTreeIdScope).
   _treeIdScope: "",
 };
-sandbox.window = { MetabrowserNavigationRoute: { displayPath: (name) => name } };
+sandbox.window = {
+  MetabrowserNavigationRoute: { displayPath: (name) => name },
+  METABROWSER_SETTINGS: {
+    COMPRESSION_CODECS: {
+      gzip: { suffix: ".gz", glyph: "G", label: "Gzip" },
+      zstd: { suffix: ".zst", glyph: "Z", label: "Zstd" },
+      zlib: { suffix: ".zlib", glyph: "L", label: "Zlib" },
+      bzip2: { suffix: ".bz2", glyph: "B", label: "Bzip2" },
+      xz: { suffix: ".xz", glyph: "X", label: "XZ" },
+    },
+  },
+};
 vm.createContext(sandbox);
 vm.runInContext(
   [
     lift(/const TREE_PAGE_SIZE = [^;]+;/, "TREE_PAGE_SIZE"),
-    lift(/const COMPRESSION_SUFFIX_BY_FORMAT = Object\.freeze\(\{[\s\S]*?\}\);/, "suffixes"),
     ...[
       "esc",
       "isPendingNumber",
       "nullableDataValue",
       "dataTipNumberAttr",
       "getExt",
+      "compressionCodecEntry",
       "getLogicalName",
       "treeDomId",
       "treeDepthStyle",
