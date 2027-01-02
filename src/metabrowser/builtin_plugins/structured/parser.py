@@ -305,7 +305,9 @@ def _serialize_to_yaml(value: Any) -> str:
             StringIO,  # type: ignore[import-not-found]
         )
 
-        yaml = YAML()
+        # Pin pure=True so YAML emission stays deterministic regardless of whether
+        # optional `ruamel.yaml.clib` is installed (`yaml-accelerator` extra).
+        yaml = YAML(pure=True)
         yaml.indent(mapping=2, sequence=4, offset=2)
         yaml.width = 4096  # effectively no wrap
         yaml.default_flow_style = False

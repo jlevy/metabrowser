@@ -11,8 +11,10 @@ There are two ways to install Metabrowser:
    desktop app and the CLI.
 2. **On Linux, Windows, Intel Mac, or CLI and web browser only,
    [Install uv](#install-uv) and [Install `metab`](#install-metab):** Run
-   `uv tool install metabrowser@latest` (or `uvx metabrowser@latest open .`). On macOS
-   you can add the native app later at any time.
+   `uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'` on macOS,
+   Linux, or x86-64 Windows (or `uv tool install metabrowser@latest` on Windows ARM64 or
+   free-threaded builds; or `uvx metabrowser@latest open .`). On macOS you can add the
+   native app later at any time.
 
 **Bidirectional discovery on macOS:** You can install `Metabrowser.app` and `metab` in
 either order. `Metabrowser.app` discovers an installed `metab` automatically on launch,
@@ -89,8 +91,9 @@ launch. If `metab` is missing, older than the app requires, or skipped during au
 discovery, the app opens a welcome setup prompt; click **Open CLI Setup** to open
 **Settings > CLI Setup**, which shows the installed `metab` version alongside what the
 app recommends, Astral uv installation instructions, a copyable
-`uv tool install metabrowser@latest` command, a **Copy Instructions for Agent** button,
-and **Refresh** (while also watching for `metab` to appear automatically).
+`uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'` command, a
+**Copy Instructions for Agent** button, and **Refresh** (while also watching for `metab`
+to appear automatically).
 
 If the published CLI meets the app’s minimum, follow [Install metab](#install-metab) to
 install or update it where the app can find it.
@@ -134,7 +137,7 @@ automatically, and can be installed or updated in either order at any time:
 - **App newer than CLI:** **Settings > CLI Setup**, **Metabrowser > Check for
   Updates…**, the startup Welcome prompt, `metab updates`, and `metab doctor` report the
   minimum `metab` version the app requires and guide updating with
-  `uv tool install metabrowser@latest`.
+  `uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'`.
 - **CLI newer than app (compatible):** the app detects the updated `metab` executable
   automatically, uses it for new windows, and offers **Restart Folder** (or **Restart
   Folders**) for already-open windows.
@@ -195,12 +198,26 @@ Homebrew does neither: after `brew install uv` and `uv tool install`, run
 ## Install metab
 
 To install `metab` for everyday use, or update an existing uv tool install to the latest
-release, run:
+release on macOS, x86-64 or ARM64 Linux, or x86-64 Windows (recommended, includes the
+SoftSchema native YAML accelerator on GIL-enabled CPython), run:
+
+```shell
+uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'
+metab open ./path/to/directory
+```
+
+On Windows ARM64, or if you prefer a plain install or free-threaded interpreter (such as
+`--python 3.14t`), run:
 
 ```shell
 uv tool install metabrowser@latest
 metab open ./path/to/directory
 ```
+
+Metabrowser’s own YAML loader already uses PyYAML’s bundled libyaml `CParser` on every
+supported platform (including free-threaded builds and Windows ARM64). Adding the
+`yaml-accelerator` extra (`ruamel.yaml.clib`) also accelerates SoftSchema collection
+indexing on GIL-enabled CPython.
 
 `metab open TARGET` works both as a standalone browser launcher and as the CLI bridge to
 the native macOS app: under the default `--open-in auto` setting, it discovers and hands
@@ -226,20 +243,15 @@ reviewed:
 uvx 'metabrowser@<version>' open ./path/to/directory
 ```
 
-### Optional YAML Accelerator
+### YAML Accelerator Details
 
-On macOS and on x86-64 or ARM64 Linux, you can install `metab` with the native YAML
-accelerator to speed up indexing folders with many YAML records:
-
-```shell
-uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]'
-metab serve ./path/to/directory
-```
-
-The `3.14+gil` selector chooses a standard, GIL-enabled CPython build with a parser
-wheel. On other platforms, `uv tool install metabrowser@latest` uses the pure-Python
-parser. To keep a free-threaded interpreter, use the plain install with its interpreter
-selector, such as `--python 3.14t`.
+The `--python 3.14+gil` selector chooses a standard, GIL-enabled CPython build with a
+prebuilt `ruamel.yaml.clib` wheel on macOS, x86-64 or ARM64 Linux, and x86-64 Windows.
+On platforms without a `ruamel.yaml.clib` wheel (Windows ARM64 or free-threaded builds
+such as `--python 3.14t`), use the plain `uv tool install metabrowser@latest` command;
+core Metabrowser YAML loading still uses `CParser`, while SoftSchema runs in pure-Python
+mode. Run `metab doctor` to check both **Metabrowser YAML parser** and **SoftSchema YAML
+parser** modes.
 
 The package installs both `metab` and `metabrowser`. The second name lets `uvx` run the
 package by name. To update an accelerated install, keep the accelerator in the
@@ -306,11 +318,11 @@ and any installed plugins with `metab plugins list`.
 Update `metab` using the command that matches how you installed it:
 
 ```shell
-# Plain uv install (recommended)
-uv tool install metabrowser@latest
-
-# Accelerated uv install
+# Accelerated uv install (recommended on macOS, Linux, and x86-64 Windows)
 uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'
+
+# Plain uv install (Windows ARM64 or free-threaded builds)
+uv tool install metabrowser@latest
 
 # pipx install
 pipx upgrade metabrowser

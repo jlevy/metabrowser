@@ -12,7 +12,7 @@ changes nothing.
 ``plugins``    Every plugin and the packaged cache record contracts; each problem  problem
                is a detail
 ``open_in``    Where ``--present`` opens a target, and the app it would find       problem
-``metab``      Its version, executable, Python, SoftSchema YAML parser, and      warning
+``metab``      Its version, executable, Python, YAML parsers, and                warning
                installation. Its app minimum comes from the app running the check
                (:data:`DOCTOR_APP_ENV`), or else the one ``open_in`` found
 ``git``        The ``git`` on ``PATH`` against the cloning floor                   warning
@@ -130,6 +130,9 @@ METAB_UPGRADE_COMMANDS: Final[dict[MetabInstallMethod, str]] = {
     "checkout": "git pull && make install",
     "environment": "uv tool install metabrowser@latest",
 }
+METAB_ACCELERATED_UV_COMMAND: Final = (
+    "uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'"
+)
 # The bundle path of the app running `metab --doctor`, which Help > Check Setup… sets
 # (`DoctorRun.spec` in apps/macos/Sources/ShellCore/Setup/DoctorReport.swift). The metab
 # check compares with that build's minimum, not the app LaunchServices finds first, which
@@ -280,7 +283,7 @@ def metab_upgrade_command(
     if method == "uv_tool" and parser == "c-first" and _minimum_release(minimum) is not None:
         return Remedy(
             "Update this uv tool install while keeping its YAML accelerator:",
-            command="uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'",
+            command=METAB_ACCELERATED_UV_COMMAND,
         )
     return metab_upgrade_remedy(method, where, minimum)
 
@@ -375,7 +378,10 @@ def metab_check(
 
     from softschema import yaml_parser_mode
 
+    from metabrowser.frontmatter_yaml import yaml_parser_mode as metabrowser_yaml_parser_mode
+
     method, where = metab_install()
+    metab_parser = metabrowser_yaml_parser_mode()
     parser = yaml_parser_mode()
     executable = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else sys.executable
     invocation = [executable]
@@ -388,11 +394,17 @@ def metab_check(
     }:
         # A module entry uses its source file as argv[0], which is not a console script.
         invocation = [sys.executable, "-m", spec.name]
+    softschema_parser_detail = (
+        f"pure (on CPython+GIL, install accelerator with: {METAB_ACCELERATED_UV_COMMAND})"
+        if parser == "pure"
+        else parser
+    )
     details: list[tuple[str, str]] = [
         ("version", display_version(__version__)),
         ("executable", _shown(invocation[0])),
         ("python", f"{platform.python_version()} at {_shown(sys.executable)}"),
-        ("SoftSchema YAML parser", parser),
+        ("Metabrowser YAML parser", metab_parser),
+        ("SoftSchema YAML parser", softschema_parser_detail),
         ("installed", f"{_INSTALLED_AS[method]} {_shown(where)}"),
     ]
     summary = f"metab {__version__}"

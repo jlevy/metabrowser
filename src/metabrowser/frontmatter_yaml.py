@@ -29,16 +29,20 @@ the document rather than its syntax. A refusal while building names a line and t
 kind of node, never a scalar's text or a tag; a syntax error is ruamel's own message,
 whose quotes of the document are a line each.
 
-The loader owns its YAML instance: ruamel's pure-Python safe loader, so nothing another
-package registers on ``frontmatter_format``'s shared instances changes what it reads,
-and the C parser, whose nesting and cost were never measured here, is never used. It
-reads YAML 1.2 only, and never writes a warning: ruamel warns on every reused anchor
-name, with the author's text in each message, and Python keeps every distinct message
-for the life of the process.
+The loader defaults to a guarded C-first fast path over PyYAML's bundled libyaml
+:class:`yaml._yaml.CParser` event stream (available on all supported platforms,
+including free-threaded Python ``3.14t`` and Windows ARM64) with exact YAML 1.2 core
+scalar semantics and the same depth, node, and expansion bounds. Any construct outside
+the verified C-first subset (aliases, anchors, merge keys, explicit tags, directives,
+tabs, embedded BOMs, complex keys, ``typed=True``, ``METABROWSER_PURE_YAML=1``, or any
+C parser error) falls back cleanly to ruamel's pure-Python safe loader so accepted
+values and error messages stay identical. The pure-Python loader owns its YAML instance
+(so nothing registered on ``frontmatter_format``'s shared instances changes what it
+reads), reads YAML 1.2 only, and suppresses ruamel's reused-anchor warnings.
 
-:func:`load_bounded_native_yaml_documents` shares the composer and graph measurement
-with the JSON-safe loader. It then uses ruamel's safe constructor to preserve native
-values, including those in streams with YAML version directives.
+:func:`load_bounded_native_yaml_documents` shares the same guarded C-first fast path
+and pure-Python composer/graph measurement, preserving native Python values (including
+``datetime.date`` and ``datetime.datetime``) and streams with YAML version directives.
 """
 
 from __future__ import annotations
@@ -47,15 +51,44 @@ import base64
 import datetime as _dt
 import json
 import math
+import os
+import re
 import sys
 from collections.abc import Mapping
-from typing import Any, ClassVar, Final
+from typing import Any, ClassVar, Final, Literal
 
+import yaml as _pyyaml
 from ruamel.yaml import YAML
 from ruamel.yaml.composer import Composer, MaxDepthExceededError
 from ruamel.yaml.constructor import SafeConstructor
 from ruamel.yaml.error import YAMLError
 from ruamel.yaml.nodes import MappingNode, Node, ScalarNode, SequenceNode
+from ruamel.yaml.util import create_timestamp
+
+try:
+    from yaml._yaml import CParser as _CParser  # type: ignore[import-not-found]
+except ImportError:
+    _CParser = None
+
+# Environment variable forcing pure-Python ruamel parsing (matching SOFTSCHEMA_PURE_YAML
+# and FRONTMATTER_FORMAT_PURE_YAML). Any non-empty value other than "0" disables the
+# CParser fast path.
+#
+# Measured 2027-01-02 on Apple Silicon macOS, CPython 3.14.7, pyyaml 6.0.3, ruamel.yaml
+# 0.19.1 (`time.process_time()`, best of 3 runs, comparing default `c-first` CParser vs.
+# `METABROWSER_PURE_YAML=1` pure ruamel with 100% value and refusal parity):
+# - 256 KiB key-value lines: 47.7 ms vs. 965.6 ms (20.2x)
+# - 256 KiB block one-key mappings: 76.7 ms vs. 1,595.4 ms (20.8x)
+# - 256 KiB one-character strings: 120.8 ms vs. 2,790.9 ms (23.1x)
+# - 256 KiB flow integers: 136.5 ms vs. 3,233.2 ms (23.7x)
+# - 256 KiB dates / timestamps: 93.7 / 70.0 ms vs. 693.3 / 397.3 ms (7.4x / 5.7x)
+# - 256 KiB colliding integer keys: 40.8 ms vs. 551.3 ms (13.5x)
+# - 256 KiB #542 flow plateau (61 deep): 148.4 ms vs. 5,948.2 ms (40.1x)
+# - 256 KiB #542 flow sawtooth (61 deep): 192.9 ms vs. 4,360.6 ms (22.6x)
+# - 360 KiB nested records (load_bounded_native_yaml_documents): 43.0 ms vs. 691.0 ms (16.1x)
+# - #542 adversarial refusals: alias-7 1.3 vs. 1.2 ms, merge-12 2.5 vs. 2.5 ms,
+#   flow sawtooth 400 deep (256 KiB) 1.7 vs. 34.6 ms (20.4x), long-tag timestamp 718.6 vs. 731.2 ms.
+PURE_YAML_ENV: Final = "METABROWSER_PURE_YAML"
 
 # The most front-matter text any path reads: a plain file's prefix, a compressed
 # Markdown file's decoded prefix, and a Git blob's prefix all stop here, so an opening
@@ -325,17 +358,34 @@ def load_bounded_yaml_documents(
     )
 
 
+def yaml_parser_mode() -> Literal["c-first", "pure"]:
+    """Report whether Metabrowser's YAML loader uses ``c-first`` (libyaml CParser) or ``pure``."""
+
+    if _CParser is not None and os.environ.get(PURE_YAML_ENV, "") in ("", "0"):
+        return "c-first"
+    return "pure"
+
+
 def load_bounded_native_yaml_documents(
     text: str, *, max_expanded_size: int, max_nodes: int
 ) -> list[object]:
     """Read native safe-loader values for the record grid, sizing each graph first."""
-    yaml = YAML(typ="safe", pure=True)
-    yaml.Composer = _Composer
-    yaml.max_depth = YAML_MAX_DEPTH
-    yaml.composer.nodes_left = max_nodes
-    remaining = max_expanded_size
-    documents: list[object] = []
     try:
+        fast = _load_c_fast(
+            text,
+            max_expanded_size,
+            stream=True,
+            max_nodes=max_nodes,
+            native=True,
+        )
+        if fast is not _FALLBACK:
+            return fast  # type: ignore[return-value]
+        yaml = YAML(typ="safe", pure=True)
+        yaml.Composer = _Composer
+        yaml.max_depth = YAML_MAX_DEPTH
+        yaml.composer.nodes_left = max_nodes
+        remaining = max_expanded_size
+        documents: list[object] = []
         for node in yaml.compose_all(text):
             remaining -= _written_out_size(node, remaining, native_value=True)
             documents.append(yaml.constructor.construct_document(node))
@@ -393,6 +443,16 @@ def _load(
     typed: bool = False,
 ) -> Any:
     try:
+        if not typed:
+            fast = _load_c_fast(
+                text,
+                budget,
+                stream=stream,
+                max_nodes=max_nodes,
+                native=False,
+            )
+            if fast is not _FALLBACK:
+                return fast
         yaml = _new_yaml(budget, keep_last=keep_last, max_nodes=max_nodes, typed=typed)
         parsed: object = list(yaml.load_all(text)) if stream else yaml.load(text)
     except _ExpansionBudgetError as exc:
@@ -438,6 +498,394 @@ def _parse_reason(error: type[BoundedYamlError], exc: Exception) -> str:
         reason = reason[: YAML_ERROR_MAX_CHARS - 1] + "…"
     # A message can quote the document, lone surrogates included.
     return _encodable(reason)
+
+
+_FALLBACK: Final[object] = object()
+_NO_KEY: Final[object] = object()
+# Any integer literal up to 256 characters (<= 309 decimal digits even in hex) fits well
+# under Python's minimum int_max_str_digits threshold (640); longer integer spellings
+# fall back to pure ruamel so decimal-digit limits and hex fallbacks match identically.
+_SAFE_FAST_INT_CHARS: Final = 256
+
+# Guard patterns mirroring softschema._portable._needs_pure_parser (every regex anchored
+# on a literal character or using possessive quantifiers so pre-scanning stays O(n)):
+# routes any text where libyaml could accept what pure ruamel rejects, or decode a
+# different value, directly to pure ruamel.
+_PURE_ONLY_CHARACTERS: Final = ("\x85", "\u2028", "\u2029", "\ufeff")
+_SURROGATE_RE: Final = re.compile("[\ud800-\udfff]")
+_BLOCK_HEADER_COMMENT: Final = re.compile(r"#(?:(?<=[|>]#)|(?<=[|>][-+0-9]#)|(?<=[|>][-+0-9]{2}#))")
+_SPACE_ONLY_LINE: Final = re.compile(r"(?:\r\n?|\n)( ++)(?=\r|\n)")
+_BLOCK_HEADER_AT_LINE_END: Final = re.compile(r"[|>][-+0-9]{0,2}(?: ++#| *+\Z)")
+_ROOT_BLOCK_SCALAR: Final = re.compile(
+    r"(?:[ \r\n]++|#[^\r\n]*+|(?:---|\.\.\.)(?=[ \r\n]|\Z))*+[|>]"
+)
+_FLOW_VALUE_COLON: Final = re.compile(r":(?<=[ \r\n\"']:)(?![ \r\n])")
+_DOCUMENT_END: Final = re.compile(r"\.\.\.(?=[ \r\n]|\Z)(?<![^\r\n]\.\.\.)")
+
+# YAML 1.2 core scalar tables and regexes matching ruamel.yaml's (1, 2) implicit resolver
+# and SafeConstructor.
+_PLAIN_LITERALS: Final[dict[str, object]] = {
+    "": None,
+    "~": None,
+    "null": None,
+    "Null": None,
+    "NULL": None,
+    "true": True,
+    "True": True,
+    "TRUE": True,
+    "false": False,
+    "False": False,
+    "FALSE": False,
+}
+_FALLBACK_PLAIN_SCALARS: Final = frozenset(("=", "<<", "!", "&", "*"))
+_NUMERIC_FIRST: Final = frozenset("-+.0123456789")
+_RUAMEL_INT_12: Final = re.compile(
+    r"\A(?:[-+]?0b[0-1_]+|[-+]?0o?[0-7_]+|[-+]?[0-9_]+|[-+]?0x[0-9a-fA-F_]+)\Z"
+)
+_RUAMEL_FLOAT_12: Final = re.compile(
+    r"\A(?:[-+]?(?:[0-9][0-9_]*)\.[0-9_]*(?:[eE][-+]?[0-9]+)?"
+    r"|[-+]?(?:[0-9][0-9_]*)(?:[eE][-+]?[0-9]+)"
+    r"|[-+]?\.[0-9_]+(?:[eE][-+][0-9]+)?"
+    r"|[-+]?\.(?:inf|Inf|INF)"
+    r"|\.(?:nan|NaN|NAN))\Z"
+)
+_RUAMEL_TIMESTAMP_12: Final = re.compile(
+    r"\A(?:[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
+    r"|[0-9][0-9][0-9][0-9]-[0-9][0-9]?-[0-9][0-9]?"
+    r"(?:[Tt]|[ \t]+)[0-9][0-9]?"
+    r":[0-9][0-9]:[0-9][0-9](?:\.[0-9]*)?"
+    r"(?:[ \t]*(?:Z|[-+][0-9][0-9]?(?::[0-9][0-9])?))?)\Z"
+)
+_TIMESTAMP_RE: Final = SafeConstructor.timestamp_regexp
+
+
+def _block_scalar_before_space_line(text: str) -> bool:
+    """Whether a block scalar header is immediately followed by a space-only line."""
+
+    low = 0
+    for match in _SPACE_ONLY_LINE.finditer(text):
+        line_end = match.start()
+        line_start = max(text.rfind("\n", low, line_end), text.rfind("\r", low, line_end)) + 1
+        if _BLOCK_HEADER_AT_LINE_END.search(text, line_start, line_end) is not None:
+            return True
+        low = line_end
+    return False
+
+
+def _needs_pure_parser(text: str) -> bool:
+    """Whether *text* carries a construct where libyaml can diverge from pure ruamel."""
+
+    if "\t" in text:
+        return True
+    if not text.isascii() and (
+        any(char in text for char in _PURE_ONLY_CHARACTERS)
+        or _SURROGATE_RE.search(text) is not None
+    ):
+        return True
+    if "%" in text and (text.startswith("%") or "\n%" in text or "\r%" in text):
+        return True
+    if _BLOCK_HEADER_COMMENT.search(text) is not None:
+        return True
+    if (" \n" in text or " \r" in text) and _block_scalar_before_space_line(text):
+        return True
+    if _FLOW_VALUE_COLON.search(text) is not None:
+        return True
+    if "..." in text and _DOCUMENT_END.search(text) is not None:
+        return True
+    return _ROOT_BLOCK_SCALAR.match(text) is not None
+
+
+def _resolve_plain_scalar_12(raw: str, *, native: bool) -> tuple[object, int]:
+    """Resolve a plain YAML 1.2 scalar matching ruamel's safe loader.
+
+    Returns ``(value, built_size)``, where *built_size* is 0 when *native* is true and
+    matches :func:`_json_scalar` when *native* is false. Returns ``(_FALLBACK, 0)`` for
+    special tags, oversized integer spellings, or invalid literals so pure ruamel
+    handles them identically.
+    """
+
+    if raw in _PLAIN_LITERALS:
+        return _PLAIN_LITERALS[raw], 0
+    first = raw[0]
+    if first in _NUMERIC_FIRST:
+        if raw.isascii() and raw.isdigit():
+            if len(raw) > _SAFE_FAST_INT_CHARS:
+                return _FALLBACK, 0
+            num = int(raw)
+            return num, 0 if native else (num.bit_length() // 3 + 1)
+        if len(raw) >= 10 and raw[4] == "-" and _RUAMEL_TIMESTAMP_12.match(raw) is not None:
+            match = _TIMESTAMP_RE.match(raw)
+            if match is None:
+                return _FALLBACK, 0
+            try:
+                stamp = create_timestamp(**match.groupdict())
+            except (ValueError, OverflowError):
+                return _FALLBACK, 0
+            if native:
+                return stamp, 0
+            iso = stamp.isoformat()
+            return iso, len(iso)
+        if _RUAMEL_INT_12.match(raw) is not None:
+            if len(raw) > _SAFE_FAST_INT_CHARS:
+                return _FALLBACK, 0
+            cleaned = raw.replace("_", "")
+            sign = -1 if cleaned[0] == "-" else 1
+            if cleaned[0] in "+-":
+                cleaned = cleaned[1:]
+            if not cleaned:
+                return _FALLBACK, 0
+            try:
+                if cleaned == "0":
+                    num = 0
+                elif cleaned.startswith("0b"):
+                    num = sign * int(cleaned[2:], 2)
+                elif cleaned.startswith("0x"):
+                    num = sign * int(cleaned[2:], 16)
+                elif cleaned.startswith("0o"):
+                    num = sign * int(cleaned[2:], 8)
+                else:
+                    num = sign * int(cleaned, 10)
+            except ValueError:
+                return _FALLBACK, 0
+            return num, 0 if native else (num.bit_length() // 3 + 1)
+        if _RUAMEL_FLOAT_12.match(raw) is not None:
+            cleaned = raw.replace("_", "").lower()
+            sign = -1 if cleaned[0] == "-" else 1
+            if cleaned[0] in "+-":
+                cleaned = cleaned[1:]
+            if cleaned == ".inf":
+                fval = math.inf * sign
+            elif cleaned == ".nan":
+                fval = math.nan
+            else:
+                try:
+                    fval = sign * float(cleaned)
+                except ValueError:
+                    return _FALLBACK, 0
+            if native:
+                return fval, 0
+            text_val = _float_text(fval)
+            return (fval if math.isfinite(fval) else text_val), len(text_val)
+    elif raw in _FALLBACK_PLAIN_SCALARS:
+        return _FALLBACK, 0
+    return raw, 0 if native else len(raw)
+
+
+def _load_c_fast(
+    text: str,
+    budget: int,
+    *,
+    stream: bool,
+    max_nodes: int | None,
+    native: bool,
+) -> object:
+    """Parse *text* directly over PyYAML's bundled libyaml :class:`yaml._yaml.CParser`.
+
+    Enforces exact YAML 1.2 scalar semantics plus :data:`YAML_MAX_DEPTH`, *max_nodes*,
+    and *budget*. Returns :data:`_FALLBACK` on any guarded construct (anchors, aliases,
+    explicit tags, directives, merge keys, complex keys, duplicate keys, tabs, embedded
+    BOMs, or any C parser error) so pure-Python ruamel answers with identical values and
+    diagnostics.
+    """
+
+    if _CParser is None or os.environ.get(PURE_YAML_ENV, "") not in ("", "0"):
+        return _FALLBACK
+    if _needs_pure_parser(text):
+        return _FALLBACK
+
+    scalar_event = _pyyaml.ScalarEvent
+    mapping_start = _pyyaml.MappingStartEvent
+    mapping_end = _pyyaml.MappingEndEvent
+    sequence_start = _pyyaml.SequenceStartEvent
+    sequence_end = _pyyaml.SequenceEndEvent
+    document_start = _pyyaml.DocumentStartEvent
+    document_end = _pyyaml.DocumentEndEvent
+    stream_start = _pyyaml.StreamStartEvent
+    stream_end = _pyyaml.StreamEndEvent
+
+    max_depth = YAML_MAX_DEPTH
+    no_key = _NO_KEY
+    fallback = _FALLBACK
+    resolve_plain = _resolve_plain_scalar_12
+    json_dumps = json.dumps
+
+    parser = _CParser(text)
+    try:
+        get_event = parser.get_event
+        remaining = budget
+        doc_budget = budget
+        doc_graph_size = 0
+        nodes_left = max_nodes
+        documents: list[object] = []
+        in_doc = False
+        doc_root: object = None
+        containers: list[Any] = []
+        is_maps: list[bool] = []
+        pending_keys: list[object] = []
+
+        while True:
+            event: Any = get_event()
+            if event is None:
+                break
+            ev_type = type(event)
+            if ev_type is scalar_event:
+                if event.anchor is not None or event.tag is not None or not in_doc:
+                    return fallback
+                if nodes_left is not None:
+                    nodes_left -= 1
+                    if nodes_left < 0:
+                        raise _NodeBudgetError
+                if len(containers) >= max_depth:
+                    raise _DepthError
+                raw: str = event.value
+                raw_cost = 1 + len(raw)
+                if containers and is_maps[-1] and pending_keys[-1] is no_key:
+                    if event.style:
+                        key_val: object = raw
+                    else:
+                        key_val, _ = resolve_plain(raw, native=native)
+                        if key_val is fallback:
+                            return fallback
+                    if native:
+                        if type(key_val) is not str:
+                            return fallback
+                        key = key_val
+                        remaining -= raw_cost
+                        if remaining < 0:
+                            raise _ExpansionBudgetError
+                    else:
+                        key = key_val if isinstance(key_val, str) else json_dumps(key_val)
+                        doc_graph_size += raw_cost
+                        remaining -= 1 + len(key)
+                        if doc_graph_size > doc_budget or remaining < 0:
+                            raise _ExpansionBudgetError
+                    if key in containers[-1]:
+                        return fallback
+                    pending_keys[-1] = key
+                else:
+                    if event.style:
+                        val: object = raw
+                        built_size = 0 if native else len(raw)
+                    else:
+                        val, built_size = resolve_plain(raw, native=native)
+                        if val is fallback:
+                            return fallback
+                    if native:
+                        remaining -= raw_cost
+                        if remaining < 0:
+                            raise _ExpansionBudgetError
+                    else:
+                        doc_graph_size += raw_cost
+                        remaining -= 1 + built_size
+                        if doc_graph_size > doc_budget or remaining < 0:
+                            raise _ExpansionBudgetError
+                    if not containers:
+                        doc_root = val
+                    elif is_maps[-1]:
+                        containers[-1][pending_keys[-1]] = val
+                        pending_keys[-1] = no_key
+                    else:
+                        containers[-1].append(val)
+            elif ev_type is mapping_start:
+                if event.anchor is not None or event.tag is not None or not in_doc:
+                    return fallback
+                if containers and is_maps[-1] and pending_keys[-1] is no_key:
+                    return fallback
+                if nodes_left is not None:
+                    nodes_left -= 1
+                    if nodes_left < 0:
+                        raise _NodeBudgetError
+                if len(containers) >= max_depth:
+                    raise _DepthError
+                if native:
+                    remaining -= 1
+                    if remaining < 0:
+                        raise _ExpansionBudgetError
+                else:
+                    doc_graph_size += 1
+                    remaining -= 1
+                    if doc_graph_size > doc_budget or remaining < 0:
+                        raise _ExpansionBudgetError
+                mapping: dict[str, Any] = {}
+                if not containers:
+                    doc_root = mapping
+                elif is_maps[-1]:
+                    containers[-1][pending_keys[-1]] = mapping
+                    pending_keys[-1] = no_key
+                else:
+                    containers[-1].append(mapping)
+                containers.append(mapping)
+                is_maps.append(True)
+                pending_keys.append(no_key)
+            elif ev_type is sequence_start:
+                if event.anchor is not None or event.tag is not None or not in_doc:
+                    return fallback
+                if containers and is_maps[-1] and pending_keys[-1] is no_key:
+                    return fallback
+                if nodes_left is not None:
+                    nodes_left -= 1
+                    if nodes_left < 0:
+                        raise _NodeBudgetError
+                if len(containers) >= max_depth:
+                    raise _DepthError
+                if native:
+                    remaining -= 1
+                    if remaining < 0:
+                        raise _ExpansionBudgetError
+                else:
+                    doc_graph_size += 1
+                    remaining -= 1
+                    if doc_graph_size > doc_budget or remaining < 0:
+                        raise _ExpansionBudgetError
+                seq: list[Any] = []
+                if not containers:
+                    doc_root = seq
+                elif is_maps[-1]:
+                    containers[-1][pending_keys[-1]] = seq
+                    pending_keys[-1] = no_key
+                else:
+                    containers[-1].append(seq)
+                containers.append(seq)
+                is_maps.append(False)
+                pending_keys.append(no_key)
+            elif ev_type is mapping_end or ev_type is sequence_end:
+                if not containers:
+                    return fallback
+                if is_maps[-1] and pending_keys[-1] is not no_key:
+                    return fallback
+                containers.pop()
+                is_maps.pop()
+                pending_keys.pop()
+            elif ev_type is document_start:
+                if event.version is not None or event.tags is not None:
+                    return fallback
+                if not stream and documents:
+                    return fallback
+                in_doc = True
+                doc_root = None
+                doc_graph_size = 0
+                doc_budget = remaining
+            elif ev_type is document_end:
+                if event.explicit or containers or not in_doc:
+                    return fallback
+                documents.append(doc_root)
+                in_doc = False
+            elif ev_type is stream_start or ev_type is stream_end:
+                continue
+            else:
+                return fallback
+    except (_ExpansionBudgetError, _NodeBudgetError, _DepthError):
+        raise
+    except (_pyyaml.YAMLError, UnicodeError, RecursionError):
+        return fallback
+    finally:
+        parser.dispose()
+
+    if containers or in_doc:
+        return fallback
+    if stream:
+        return documents
+    return documents[0] if documents else None
 
 
 def _new_yaml(
