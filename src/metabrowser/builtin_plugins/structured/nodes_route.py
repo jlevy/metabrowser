@@ -551,6 +551,8 @@ async def read_projection(
         return Response(status_code=304, headers=headers)
 
     if max_bytes < 0:
+        if ref.lease is not None:
+            ref.lease.require_held()
         return JSONResponse({**address, "status": "too_large"}, headers=headers)
 
     reader_id = id(read_content_window)
@@ -654,6 +656,8 @@ async def read_projection(
             show_source=show_source,
         )
         projection["format"] = fence_entry.format
+        if ref.lease is not None:
+            ref.lease.require_held()
         return JSONResponse({**address, **projection}, headers=headers)
 
     if frontmatter:
@@ -693,6 +697,8 @@ async def read_projection(
         )
         if show_source and grammar == "json" and projection.get("status") == "ready":
             projection["format"] = grammar
+        if ref.lease is not None:
+            ref.lease.require_held()
         return JSONResponse({**address, **projection}, headers=headers)
 
     standalone = cached if isinstance(cached, _CachedStandalone) else None
@@ -753,4 +759,6 @@ async def read_projection(
         and not show_source
     ):
         projection["record_table"] = True
+    if ref.lease is not None:
+        ref.lease.require_held()
     return JSONResponse({**address, **projection}, headers=headers)

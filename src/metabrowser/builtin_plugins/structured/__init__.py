@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+from typing import Final
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -55,7 +56,7 @@ from metabrowser.builtin_plugins.structured.parser import (
     serialize_structured_payload,
     truncated_payload,
 )
-from metabrowser.content_errors import content_error_wire
+from metabrowser.content_errors import SourceChangedError, content_error_wire
 from metabrowser.frontmatter_yaml import json_safe_scalar
 from metabrowser.http_caching import build_scoped_etag, etag_headers, matches_if_none_match
 from metabrowser.plugin_api import (
@@ -68,6 +69,22 @@ from metabrowser.plugin_api import (
 )
 
 STRUCTURED_EXTS = (".json", ".yaml", ".yml")
+
+_INITIAL_PARSE_MAX_BYTES: Final = STRUCTURED_PARSE_MAX_BYTES
+
+
+def _parse_max_bytes() -> int:
+    if STRUCTURED_PARSE_MAX_BYTES != _INITIAL_PARSE_MAX_BYTES:
+        return STRUCTURED_PARSE_MAX_BYTES
+    return _parser.STRUCTURED_PARSE_MAX_BYTES
+
+
+class _ContentChangedError(SourceChangedError):
+    """Filesystem content changed while reading its bytes on a cache miss."""
+
+    def __init__(self, current_ref: ContentRef | None) -> None:
+        super().__init__("The file changed while it was being read.")
+        self.current_ref = current_ref
 
 
 def _envelope(
@@ -156,6 +173,8 @@ async def parsed_handler(request: Request) -> Response:
 
     raw_path = request.query_params.get("path", "")
     projection = request.query_params.get("projection")
+    ref: ContentRef | None = None
+    ext = ""
     try:
         ref = await resolve_content(raw_path)
         if ref is None:
@@ -177,6 +196,7 @@ async def parsed_handler(request: Request) -> Response:
                 {"error": "Unsupported extension", "path": raw_path, "ext": ext},
                 status_code=400,
             )
+        parse_limit = _parse_max_bytes()
         if projection == "yaml":
             expected_revision = request.query_params.get("mtime_hash")
             if expected_revision is not None and expected_revision != ref.fingerprint:
@@ -193,7 +213,7 @@ async def parsed_handler(request: Request) -> Response:
                 )
             yaml_etag = build_scoped_etag(
                 f"structured-yaml\0{structured_ref_scope(ref)}\0{ref.identity}\0{ext}\0"
-                f"{ref.fingerprint}\0{STRUCTURED_PARSE_MAX_BYTES}\0"
+                f"{ref.fingerprint}\0{parse_limit}\0"
                 f"{_parser.STRUCTURED_PRETTY_YAML_MAX_NODES}"
             )
             yaml_headers = etag_headers(yaml_etag)
@@ -202,7 +222,7 @@ async def parsed_handler(request: Request) -> Response:
                     ref.lease.require_held()
                 return Response(status_code=304, headers=yaml_headers)
             payload = await load_structured_payload(ref, serialize=True)
-            return await asyncio.to_thread(
+            response = await asyncio.to_thread(
                 functools.partial(
                     _yaml_envelope,
                     path=ref.identity,
@@ -213,6 +233,9 @@ async def parsed_handler(request: Request) -> Response:
                     headers=yaml_headers,
                 )
             )
+            if ref.lease is not None:
+                ref.lease.require_held()
+            return response
         if projection is not None:
             return JSONResponse(
                 {
@@ -224,7 +247,7 @@ async def parsed_handler(request: Request) -> Response:
             )
         etag = build_scoped_etag(
             f"structured-parsed\0{structured_ref_scope(ref)}\0{ref.identity}\0{ext}\0"
-            f"{ref.fingerprint}\0{STRUCTURED_PARSE_MAX_BYTES}\0"
+            f"{ref.fingerprint}\0{parse_limit}\0"
             f"{_parser.STRUCTURED_PRETTY_YAML_MAX_NODES}"
         )
         headers = etag_headers(etag)
@@ -233,21 +256,37 @@ async def parsed_handler(request: Request) -> Response:
                 ref.lease.require_held()
             return Response(status_code=304, headers=headers)
         payload = await load_structured_payload(ref, serialize=False)
+        response = await asyncio.to_thread(
+            functools.partial(
+                _envelope,
+                path=ref.identity,
+                ext=ext,
+                fingerprint=ref.fingerprint,
+                size=ref.stored_size,
+                payload=payload,
+                headers=headers,
+            )
+        )
+        if ref.lease is not None:
+            ref.lease.require_held()
+        return response
+    except _ContentChangedError as exc:
+        changed_ref = exc.current_ref if exc.current_ref is not None else ref
+        return JSONResponse(
+            {
+                "type": "structured_yaml" if projection == "yaml" else "structured",
+                "path": changed_ref.identity if changed_ref is not None else raw_path,
+                "ext": ext,
+                "mtime_hash": changed_ref.fingerprint if changed_ref is not None else "",
+                "size": changed_ref.stored_size if changed_ref is not None else None,
+                "status": "changed",
+            },
+            status_code=409,
+        )
     except ContentReadError as exc:
         return JSONResponse(
             {**content_error_wire(exc), "path": raw_path}, status_code=exc.http_status
         )
-    return await asyncio.to_thread(
-        functools.partial(
-            _envelope,
-            path=ref.identity,
-            ext=ext,
-            fingerprint=ref.fingerprint,
-            size=ref.stored_size,
-            payload=payload,
-            headers=headers,
-        )
-    )
 
 
 async def load_structured_payload(ref: ContentRef, *, serialize: bool = False) -> StructuredPayload:
@@ -261,16 +300,27 @@ async def load_structured_payload(ref: ContentRef, *, serialize: bool = False) -
     from the cached parse without re-reading or re-parsing disk.
     """
 
+    if ref.lease is not None:
+        ref.lease.require_held()
     ext = ref.logical_ext
     scope = structured_ref_scope(ref)
+    parse_limit = _parse_max_bytes()
     payload = lookup_structured_payload(ref.identity, ext, ref.fingerprint, scope=scope)
+    if payload is not None and (
+        parse_limit < 0
+        or (payload.truncated and payload.parse_limit != parse_limit)
+        or (not payload.truncated and payload.source_bytes > parse_limit)
+    ):
+        payload = None
     if payload is None:
         payload = await _parse(ref, ext, serialize=serialize)
-    elif serialize and not payload.serialized:
+    elif serialize and not payload.serialized and _parser.yaml_copy_available(payload):
         payload = await asyncio.to_thread(serialize_structured_payload, payload)
     else:
         return payload
-    if structured_ref_scope(ref) == scope and (ref.lease is None or ref.lease.held):
+    if ref.lease is not None:
+        ref.lease.require_held()
+    if structured_ref_scope(ref) == scope:
         remember_structured_payload(ref.identity, ext, ref.fingerprint, payload, scope=scope)
     return payload
 
@@ -296,20 +346,36 @@ async def _parse(ref: ContentRef, ext: str, *, serialize: bool = False) -> Struc
     bound, so the setting is settled here and never reaches it.
     """
 
-    if STRUCTURED_PARSE_MAX_BYTES < 0:
-        return truncated_payload()
+    parse_limit = _parse_max_bytes()
+    if parse_limit < 0:
+        if ref.lease is not None:
+            ref.lease.require_held()
+        return truncated_payload(parse_limit=parse_limit)
     try:
-        window = await read_content_window(ref, max_bytes=STRUCTURED_PARSE_MAX_BYTES)
+        window = await read_content_window(ref, max_bytes=parse_limit)
     except ContentReadError as exc:
         # A compressed artifact past a resource bound, its time budget included, and a
         # blob a pin will not read for its size.
         if isinstance(exc, ArtifactDecompressionLimitError) or exc.http_status == 413:
-            return truncated_payload()
+            return truncated_payload(parse_limit=parse_limit)
         if isinstance(exc, ArtifactCompressionError):
             return error_payload(exc)
         raise
+    if ref.lease is not None:
+        ref.lease.require_held()
+    else:
+        # A filesystem ref captures its fingerprint before its reader opens the path.
+        # Refuse a replacement during that read so new bytes are never cached or
+        # returned under a stale mtime_hash.
+        after = await resolve_content(ref.identity)
+        if (
+            after is None
+            or after.fingerprint != ref.fingerprint
+            or after.storage_tag != ref.storage_tag
+        ):
+            raise _ContentChangedError(after)
     if window.has_more:
-        return truncated_payload()
+        return truncated_payload(parse_limit=parse_limit)
     return await asyncio.to_thread(
         functools.partial(parse_structured_bytes, window.data, ext, serialize=serialize)
     )

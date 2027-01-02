@@ -109,6 +109,9 @@ class StructuredPayload:
     serialized: bool = True
     # True when parsing was refused specifically for exceeding nesting depth.
     depth_exceeded: bool = False
+    # Active byte cap when truncation was decided, so runtime cap changes invalidate
+    # cached truncated entries cleanly.
+    parse_limit: int | None = None
 
 
 _FAST_SCALAR_TYPES: Final = (str, int, float, bool, type(None))
@@ -454,6 +457,19 @@ class _PayloadCache:
             return
         weight = _estimated_bytes(payload)
         with self._lock:
+            current = self._cache.get(key)
+            if (
+                current is not None
+                and current[0].serialized
+                and not payload.serialized
+                and not current[0].truncated
+                and current[0].parse_error is None
+                and not payload.truncated
+                and payload.parse_error is None
+            ):
+                # Never downgrade an already-serialized valid entry when a concurrent
+                # serialize=False load finishes later for the same key.
+                return
             existing = self._cache.pop(key, None)
             if existing is not None:
                 self._bytes -= existing[1]
@@ -519,7 +535,7 @@ def remember_structured_payload(
     _PAYLOAD_CACHE[(resolved_scope, identity, ext, fingerprint)] = payload
 
 
-def truncated_payload() -> StructuredPayload:
+def truncated_payload(*, parse_limit: int | None = None) -> StructuredPayload:
     return StructuredPayload(
         parsed=None,
         pretty_yaml="",
@@ -527,6 +543,7 @@ def truncated_payload() -> StructuredPayload:
         max_depth=0,
         parse_error=None,
         truncated=True,
+        parse_limit=parse_limit,
     )
 
 
@@ -555,7 +572,8 @@ def _payload_from_parsed(
         max_depth=STRUCTURED_MAX_DEPTH,
         max_nodes=STRUCTURED_JSON_MAX_NODES,
     )
-    pretty_yaml = _pretty_yaml(parsed, label, node_count=node_count) if serialize else ""
+    did_serialize = serialize and node_count <= STRUCTURED_PRETTY_YAML_MAX_NODES
+    pretty_yaml = _pretty_yaml(parsed, label, node_count=node_count) if did_serialize else ""
     return StructuredPayload(
         parsed=parsed,
         pretty_yaml=pretty_yaml,
@@ -564,7 +582,7 @@ def _payload_from_parsed(
         parse_error=None,
         truncated=False,
         source_bytes=source_bytes,
-        serialized=serialize,
+        serialized=did_serialize,
     )
 
 
@@ -581,7 +599,7 @@ def yaml_copy_available(payload: StructuredPayload) -> bool:
 def serialize_structured_payload(payload: StructuredPayload) -> StructuredPayload:
     """*payload* with its canonical YAML written, from its own parse."""
 
-    if payload.serialized or payload.truncated or payload.parse_error is not None:
+    if payload.serialized or not yaml_copy_available(payload):
         return payload
     return dataclasses.replace(
         payload,
@@ -590,7 +608,7 @@ def serialize_structured_payload(payload: StructuredPayload) -> StructuredPayloa
     )
 
 
-def error_payload(exc: Exception) -> StructuredPayload:
+def error_payload(exc: Exception, *, source_bytes: int = 0) -> StructuredPayload:
     """Content that could not be read as a tree, with the reason the client shows."""
 
     return StructuredPayload(
@@ -600,6 +618,7 @@ def error_payload(exc: Exception) -> StructuredPayload:
         max_depth=0,
         parse_error=f"{type(exc).__name__}: {exc}",
         truncated=False,
+        source_bytes=source_bytes,
         depth_exceeded=isinstance(exc, (StructuredDepthError, RecursionError)),
     )
 
@@ -618,11 +637,11 @@ def parse_structured_bytes(data: bytes, ext: str, *, serialize: bool = False) ->
     """
 
     if len(data) > STRUCTURED_PARSE_MAX_BYTES:
-        return truncated_payload()
+        return truncated_payload(parse_limit=STRUCTURED_PARSE_MAX_BYTES)
     try:
         parsed = _parse_text(decode_text(data), ext, source_bytes=len(data))
         return _payload_from_parsed(
             parsed, label="bytes", source_bytes=len(data), serialize=serialize
         )
     except Exception as exc:
-        return error_payload(exc)
+        return error_payload(exc, source_bytes=len(data))

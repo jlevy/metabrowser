@@ -20,6 +20,8 @@ $ node tests/dom/structured-tree-copy-yaml-session.js
   "overBudgetButtonOmitted": true,
   "failedAttemptRetried": true,
   "abortedOnDispose": true,
+  "retainedPaneIsolated": true,
+  "concurrentMountPreservedNewest": true,
   "pinnedRevisionForwarded": {
     "path": "g1-YQ/g1-cGF5bG9hZC5qc29u",
     "projection": "yaml",
@@ -30,7 +32,10 @@ $ node tests/dom/structured-tree-copy-yaml-session.js
     "a: 1\nb:\n  - 2\n  - 3\n",
     "a: 1\nb:\n  - 2\n  - 3\n",
     "recovered: true\n",
-    "k: 1\n"
+    "k: 1\n",
+    "file: active-b.json\n",
+    "winner: fast-fetch.json\n",
+    "winner: fast-btn.json\n"
   ]
 }
 ? 0

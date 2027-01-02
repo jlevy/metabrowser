@@ -118,7 +118,11 @@ async function main() {
   const views = new Map();
   const requests = [];
   let fetchHandler;
+  let createCopyButtonImpl = (targetDoc, label, readText, signal) =>
+    createCopyButton(targetDoc, label, readText, signal);
   let inlineDisposes = 0;
+  let sourceFallbacks = 0;
+  const mountedByContainer = new WeakMap();
 
   const mb = {
     perf: { measure: (_name, fn) => fn() },
@@ -126,8 +130,12 @@ async function main() {
     ownDelegate: sandbox.metabrowser.ownDelegate,
     showCopyResult: sandbox.metabrowser.showCopyResult,
     navigation: { open: () => Promise.resolve() },
+    renderSourceView(container, _raw) {
+      sourceFallbacks += 1;
+      container.innerHTML = "<pre>source</pre>";
+    },
     createCopyButton: async (targetDoc, label, readText, signal) =>
-      createCopyButton(targetDoc, label, readText, signal),
+      createCopyButtonImpl(targetDoc, label, readText, signal),
     loadStructuredTree: async () => ({
       expansion: {},
       materializeRows: () => [],
@@ -135,7 +143,8 @@ async function main() {
       formatValue: () => "",
       generateStructuredPreview: () => "",
       calculateOptimalExpansion: () => new Set(),
-      renderInlineTree(_mount, _parsed) {
+      renderInlineTree(mount, parsed) {
+        mountedByContainer.set(mount.parentNode?.parentNode ?? mount, parsed);
         return {
           dispose() {
             inlineDisposes += 1;
@@ -472,6 +481,280 @@ async function main() {
   feedbackTimers.pop()();
   handlePin.dispose();
 
+  // 7. A1 regression: view-composition.js tears down a retained pane by calling BOTH
+  //    handle.dispose() and renderer.dispose(container). That must NEVER fall through
+  //    to dispose a different live active Tree view, nor may disposing a parse_error /
+  //    unregistered container affect the active Tree view.
+  fetchHandler = async (_plugin, _route, params) => {
+    if (params.projection === "yaml") {
+      return {
+        type: "structured_yaml",
+        path: params.path,
+        ext: ".json",
+        mtime_hash: `rev-${params.path}`,
+        size: 16,
+        pretty_yaml: `file: ${params.path}\n`,
+        node_count: 2,
+        max_depth: 1,
+        comments_supported: false,
+        parse_error: null,
+        truncated: false,
+        yaml_truncated: false,
+      };
+    }
+    if (params.path === "broken.json") {
+      return {
+        type: "structured",
+        path: params.path,
+        ext: ".json",
+        mtime_hash: "rev-broken",
+        size: 8,
+        parsed: null,
+        node_count: 0,
+        max_depth: 0,
+        comments_supported: false,
+        parse_error: "JSONDecodeError: bad",
+        truncated: false,
+        yaml_available: false,
+      };
+    }
+    return {
+      type: "structured",
+      path: params.path,
+      ext: ".json",
+      mtime_hash: `rev-${params.path}`,
+      size: 16,
+      parsed: { file: params.path },
+      node_count: 2,
+      max_depth: 1,
+      comments_supported: false,
+      parse_error: null,
+      truncated: false,
+      yaml_available: true,
+    };
+  };
+  const hostRetainedA = doc.createElement("div");
+  const hostActiveB = doc.createElement("div");
+  const hostBroken = doc.createElement("div");
+  const hostUnregistered = doc.createElement("div");
+  body.append(hostRetainedA, hostActiveB, hostBroken, hostUnregistered);
+
+  const handleRetainedA = await treeView.render(hostRetainedA, {
+    path: "retained-a.json",
+    raw: { mtime_hash: "rev-retained-a.json" },
+  });
+  const handleActiveB = await treeView.render(hostActiveB, {
+    path: "active-b.json",
+    raw: { mtime_hash: "rev-active-b.json" },
+  });
+  const btnActiveB = hostActiveB.find((el) => el.localName === "button");
+  assert.ok(btnActiveB, "active hostB must mount a Copy as YAML button");
+
+  const disposesBeforeEvictA = inlineDisposes;
+  // Exact view-composition.js teardown sequence on retained pane A while B is active:
+  handleRetainedA.dispose();
+  treeView.dispose(hostRetainedA);
+  assert.equal(
+    inlineDisposes,
+    disposesBeforeEvictA + 1,
+    "evicting retained hostA must dispose ONLY hostA and never active hostB",
+  );
+
+  // Disposing a parse_error fallback container and an unregistered container while B is active:
+  await treeView.render(hostBroken, {
+    path: "broken.json",
+    raw: { mtime_hash: "rev-broken" },
+  });
+  assert.ok(sourceFallbacks >= 1, "parse_error must take source fallback");
+  treeView.dispose(hostBroken);
+  treeView.dispose(hostUnregistered);
+  assert.equal(
+    inlineDisposes,
+    disposesBeforeEvictA + 1,
+    "disposing fallback/unregistered containers must never dispose active hostB",
+  );
+
+  // Active hostB's Copy-as-YAML button must still be live and un-aborted.
+  const writesBeforeActiveB = writes.length;
+  btnActiveB.listeners.get("click")();
+  await turn();
+  await turn();
+  assert.equal(writes.length, writesBeforeActiveB + 1);
+  assert.equal(writes.at(-1), "file: active-b.json\n");
+  feedbackTimers.pop()();
+  handleActiveB.dispose();
+  treeView.dispose(hostActiveB);
+  assert.equal(inlineDisposes, disposesBeforeEvictA + 2);
+
+  // 8. A5 regression: overlapping slow-then-fast renderTree on the same connected container
+  //    must keep the newer mount intact across both `await` points (fetch + createCopyButton),
+  //    and disposeTree(container) while in-flight must prevent late paint.
+  let resolveSlowParsed;
+  fetchHandler = (_plugin, _route, params) => {
+    if (params.projection === "yaml") {
+      return Promise.resolve({
+        type: "structured_yaml",
+        path: params.path,
+        ext: ".json",
+        mtime_hash: `rev-${params.path}`,
+        size: 16,
+        pretty_yaml: `winner: ${params.path}\n`,
+        node_count: 2,
+        max_depth: 1,
+        comments_supported: false,
+        parse_error: null,
+        truncated: false,
+        yaml_truncated: false,
+      });
+    }
+    if (params.path === "slow-fetch.json") {
+      return new Promise((resolve) => {
+        resolveSlowParsed = () =>
+          resolve({
+            type: "structured",
+            path: params.path,
+            ext: ".json",
+            mtime_hash: "rev-slow-fetch.json",
+            size: 16,
+            parsed: { winner: "stale-slow" },
+            node_count: 2,
+            max_depth: 1,
+            comments_supported: false,
+            parse_error: null,
+            truncated: false,
+            yaml_available: true,
+          });
+      });
+    }
+    return Promise.resolve({
+      type: "structured",
+      path: params.path,
+      ext: ".json",
+      mtime_hash: `rev-${params.path}`,
+      size: 16,
+      parsed: { winner: "fresh-fast" },
+      node_count: 2,
+      max_depth: 1,
+      comments_supported: false,
+      parse_error: null,
+      truncated: false,
+      yaml_available: true,
+    });
+  };
+  const hostRaceFetch = doc.createElement("div");
+  body.append(hostRaceFetch);
+  const slowFetchRender = treeView.render(hostRaceFetch, {
+    path: "slow-fetch.json",
+    raw: { mtime_hash: "rev-slow-fetch.json" },
+  });
+  const fastFetchHandle = await treeView.render(hostRaceFetch, {
+    path: "fast-fetch.json",
+    raw: { mtime_hash: "rev-fast-fetch.json" },
+  });
+  const disposesBeforeSlowSettle = inlineDisposes;
+  resolveSlowParsed();
+  const slowFetchResult = await slowFetchRender;
+  assert.equal(slowFetchResult, undefined, "superseded slow renderTree must bail out");
+  assert.equal(
+    inlineDisposes,
+    disposesBeforeSlowSettle,
+    "superseded slow renderTree must not dispose newer fast mount",
+  );
+  assert.deepEqual(
+    mountedByContainer.get(hostRaceFetch),
+    { winner: "fresh-fast" },
+    "hostRaceFetch must keep the newer fast mount's parsed tree",
+  );
+  const btnRaceFetch = hostRaceFetch.find((el) => el.localName === "button");
+  btnRaceFetch.listeners.get("click")();
+  await turn();
+  await turn();
+  assert.equal(writes.at(-1), "winner: fast-fetch.json\n");
+  feedbackTimers.pop()();
+  fastFetchHandle.dispose();
+  treeView.dispose(hostRaceFetch);
+
+  // 8b. Overlap across the second await (`mb.createCopyButton`).
+  let resolveSlowCopyBtn;
+  let slowCopyBtnSignal;
+  let copyBtnAttempt = 0;
+  createCopyButtonImpl = (targetDoc, label, readText, signal) => {
+    copyBtnAttempt += 1;
+    if (copyBtnAttempt === 1) {
+      slowCopyBtnSignal = signal;
+      return new Promise((resolve) => {
+        resolveSlowCopyBtn = () => resolve(createCopyButton(targetDoc, label, readText, signal));
+      });
+    }
+    return createCopyButton(targetDoc, label, readText, signal);
+  };
+  const hostRaceBtn = doc.createElement("div");
+  body.append(hostRaceBtn);
+  const slowBtnRender = treeView.render(hostRaceBtn, {
+    path: "slow-btn.json",
+    raw: { mtime_hash: "rev-slow-btn.json" },
+  });
+  await turn();
+  const fastBtnHandle = await treeView.render(hostRaceBtn, {
+    path: "fast-btn.json",
+    raw: { mtime_hash: "rev-fast-btn.json" },
+  });
+  const disposesBeforeSlowBtnSettle = inlineDisposes;
+  resolveSlowCopyBtn();
+  const slowBtnResult = await slowBtnRender;
+  assert.equal(slowBtnResult, undefined, "superseded renderTree after createCopyButton must bail");
+  assert.equal(slowCopyBtnSignal?.aborted, true, "superseded copyController must be aborted");
+  assert.equal(
+    inlineDisposes,
+    disposesBeforeSlowBtnSettle,
+    "superseded renderTree after createCopyButton must not dispose newer mount",
+  );
+  const btnRaceBtn = hostRaceBtn.find((el) => el.localName === "button");
+  btnRaceBtn.listeners.get("click")();
+  await turn();
+  await turn();
+  assert.equal(writes.at(-1), "winner: fast-btn.json\n");
+  feedbackTimers.pop()();
+  fastBtnHandle.dispose();
+  treeView.dispose(hostRaceBtn);
+  createCopyButtonImpl = (targetDoc, label, readText, signal) =>
+    createCopyButton(targetDoc, label, readText, signal);
+
+  // 8c. disposeTree(container) while renderTree is in-flight cancels mount on same connected container.
+  let resolveCancelledParsed;
+  fetchHandler = () =>
+    new Promise((resolve) => {
+      resolveCancelledParsed = () =>
+        resolve({
+          type: "structured",
+          path: "cancelled.json",
+          ext: ".json",
+          mtime_hash: "rev-cancelled",
+          size: 10,
+          parsed: { cancelled: true },
+          node_count: 2,
+          max_depth: 1,
+          comments_supported: false,
+          parse_error: null,
+          truncated: false,
+          yaml_available: true,
+        });
+    });
+  const hostCancelled = doc.createElement("div");
+  body.append(hostCancelled);
+  const cancelledRender = treeView.render(hostCancelled, {
+    path: "cancelled.json",
+    raw: { mtime_hash: "rev-cancelled" },
+  });
+  treeView.dispose(hostCancelled);
+  resolveCancelledParsed();
+  const cancelledResult = await cancelledRender;
+  assert.equal(cancelledResult, undefined);
+  assert.equal(
+    hostCancelled.find((el) => el.localName === "button"),
+    null,
+  );
+
   console.log(
     JSON.stringify(
       {
@@ -481,10 +764,12 @@ async function main() {
         overBudgetButtonOmitted: true,
         failedAttemptRetried: true,
         abortedOnDispose: sawAbort,
+        retainedPaneIsolated: true,
+        concurrentMountPreservedNewest: true,
         pinnedRevisionForwarded: {
-          path: requests.at(-1).params.path,
-          projection: requests.at(-1).params.projection,
-          mtime_hash: requests.at(-1).params.mtime_hash,
+          path: pinWire,
+          projection: "yaml",
+          mtime_hash: pinOid,
         },
         copiedPayloads: writes,
       },
