@@ -5,13 +5,13 @@ title: Support transparent bounded Zstandard artifacts
 kind: feature
 status: open
 priority: 2
-version: 6
-spec_path: TODO.md
+version: 7
+spec_path: docs/project/specs/active/plan-2027-01-01-transparent-compressed-file-streaming.md
 labels: []
 dependencies: []
 parent_id: is-01kxnx985gd2k5epmcswersqdk
 created_at: 2026-07-15T06:08:13.209Z
-updated_at: 2026-11-20T19:15:56.647Z
+updated_at: 2027-01-02T03:21:56.284Z
 extensions: {}
 ---
 Add .zst single-file compression to the same transparent ArtifactPath contract as .gz and .zlib: preserve logical extension/name, enforce compressed-input/decompressed-output/CPU bounds, classify and render the decoded file, cover raw/preview/structured/JSONL/KPress/tree/UI behavior, and audit any new dependency under repository supply-chain policy.
