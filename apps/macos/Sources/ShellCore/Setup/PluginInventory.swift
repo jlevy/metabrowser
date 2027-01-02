@@ -93,7 +93,7 @@ public nonisolated struct PluginInventory: Decodable, Equatable, Sendable {
     public static func spec(setup: RuntimeSetup, inherited: [String: String]) -> LaunchSpec {
         LaunchSpec(
             executable: setup.runtime.executable, arguments: arguments,
-            environment: ChildEnvironment.build(inherited: inherited, toolDirectories: setup.tools.directories))
+            environment: ChildEnvironment.build(inherited: inherited, tools: setup.tools))
     }
 
     public static func answer(_ result: CommandResult) -> Answer {

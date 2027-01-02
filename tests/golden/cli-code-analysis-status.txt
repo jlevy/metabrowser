@@ -118,6 +118,31 @@ exit: 0
       "package.json",
       "routes.py",
       "viz-canvas.js"
+    ],
+    "external_tools": [
+      {
+        "id": "fdu",
+        "binary": "fdu",
+        "display_name": "fdu (Code Analysis)",
+        "required": true,
+        "min_version": "0.8.0",
+        "version_args": [
+          "--version"
+        ],
+        "meter_channel": "tool",
+        "missing_state": "info",
+        "impact": "the Code Analysis tab",
+        "unaffected": "all other Metabrowser views work without fdu",
+        "install_url": "https://github.com/jlevy/fdu",
+        "install_command": "uv tool install --no-build fdu",
+        "upgrade_commands": {
+          "homebrew": "brew upgrade fdu",
+          "macports": "sudo port upgrade fdu",
+          "cargo": "cargo install --locked fdu",
+          "uv_tool": "uv tool upgrade fdu"
+        },
+        "capability_probe": "metabrowser.builtin_plugins.code_analysis.fdu_status:probe_fdu_capabilities"
+      }
     ]
   },
   "errors": []

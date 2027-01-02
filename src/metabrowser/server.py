@@ -7044,6 +7044,31 @@ async def api_routes(request: Request) -> JSONResponse:
     return JSONResponse({"routes": listed, "count": len(listed)})
 
 
+async def api_tools(request: Request) -> JSONResponse:
+    """``GET /api/tools`` — status of core ``git`` and declared ``[[external_tool]]`` binaries."""
+    raw_fresh = request.query_params.get("fresh")
+    fresh = False
+    if raw_fresh is not None and raw_fresh != "":
+        lowered = raw_fresh.strip().lower()
+        if lowered in {"1", "true", "yes"}:
+            fresh = True
+        elif lowered in {"0", "false", "no"}:
+            fresh = False
+        else:
+            return JSONResponse(
+                {
+                    "error": "fresh must be 0 or 1",
+                    "code": "invalid_parameter",
+                    "param": "fresh",
+                },
+                status_code=400,
+            )
+    from metabrowser.external_tools import external_tool_registry
+
+    payload = await external_tool_registry().tools_snapshot(fresh=fresh)
+    return JSONResponse(payload)
+
+
 # ── Starlette app ───────────────────────────────────────────────
 
 routes = [
@@ -7064,6 +7089,7 @@ routes = [
     Route("/api/kpress/export", api_kpress_export, methods=["POST"]),
     Route("/api/activity", api_activity),
     Route("/api/routes", api_routes),
+    Route("/api/tools", api_tools),
     Route("/api/stream", api_stream),
     Route("/_debug/tasks", _debug_tasks),
     Route("/_debug/inventory", _debug_inventory),

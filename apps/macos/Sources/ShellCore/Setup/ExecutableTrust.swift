@@ -13,9 +13,14 @@ import Darwin
 /// are other accounts.
 ///
 /// The app applies it to every `metab` it runs without the user choosing it (discovery,
-/// a saved runtime discovery found, and a recheck of one: `RuntimeDiscovery.validate`) and
-/// to the uv it runs to ask where `uv tool install` puts `metab`.
+/// a saved runtime discovery found, and a recheck of one: `RuntimeDiscovery.validate`),
+/// to the uv it runs to ask where `uv tool install` puts `metab`, and (via
+/// `directoryRefusal`) to generic user-tool directories it appends to a child's `PATH`.
 public nonisolated enum ExecutableTrust {
+    private enum TargetKind {
+        case file
+        case directory
+    }
     /// One file system object, as `lstat(2)` and its access control list describe it.
     public struct Node: Equatable, Sendable {
         public enum Kind: Equatable, Sendable {
@@ -58,6 +63,21 @@ public nonisolated enum ExecutableTrust {
     public static func refusal(
         _ path: String, uid: uid_t = getuid(), inspect: (String) -> Node? = { live($0) }
     ) -> String? {
+        walkRefusal(path, expecting: .file, uid: uid, inspect: inspect)
+    }
+
+    /// Why the app may not add `path` as a trusted user-tool directory on a child's `PATH`,
+    /// or nil if every component from `/` to the resolved target is trusted and the final
+    /// resolved target is a directory.
+    public static func directoryRefusal(
+        _ path: String, uid: uid_t = getuid(), inspect: (String) -> Node? = { live($0) }
+    ) -> String? {
+        walkRefusal(path, expecting: .directory, uid: uid, inspect: inspect)
+    }
+
+    private static func walkRefusal(
+        _ path: String, expecting targetKind: TargetKind, uid: uid_t, inspect: (String) -> Node?
+    ) -> String? {
         guard path.hasPrefix("/") else { return "\(path) is not an absolute path" }
         func check(_ node: Node, _ name: String) -> String? {
             if case .unreadable(let error) = node.kind {
@@ -80,6 +100,7 @@ public nonisolated enum ExecutableTrust {
         }
         guard let root = inspect("/") else { return "/ cannot be read" }
         if let reason = check(root, "/") { return reason }
+        guard case .directory = root.kind else { return "/ is not a directory" }
         var directory = "/"
         var remaining = components(path)
         var links = 0
@@ -102,12 +123,13 @@ public nonisolated enum ExecutableTrust {
             case .directory:
                 directory = next
             case .file:
-                return remaining.isEmpty ? nil : "\(next) is not a directory"
+                if targetKind == .file, remaining.isEmpty { return nil }
+                return "\(next) is not a directory"
             case .other, .unreadable:
-                return "\(next) is not a regular file"
+                return targetKind == .file ? "\(next) is not a regular file" : "\(next) is not a directory"
             }
         }
-        return "\(path) is not a regular file"
+        return targetKind == .directory ? nil : "\(path) is not a regular file"
     }
 
     private static func components(_ path: String) -> [String] {

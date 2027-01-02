@@ -19,7 +19,7 @@ public nonisolated enum FontWarmup {
             executable: setup.runtime.executable,
             arguments: arguments,
             environment: ChildEnvironment.build(
-                inherited: inherited, toolDirectories: setup.tools.directories
+                inherited: inherited, tools: setup.tools
             )
         )
     }

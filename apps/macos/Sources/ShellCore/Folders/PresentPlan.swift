@@ -333,7 +333,7 @@ public nonisolated enum PresentDryRun {
     ) -> LaunchSpec {
         LaunchSpec(
             executable: setup.runtime.executable, arguments: arguments(for: link),
-            environment: ChildEnvironment.build(inherited: inherited, toolDirectories: setup.tools.directories),
+            environment: ChildEnvironment.build(inherited: inherited, tools: setup.tools),
             workingDirectory: CLIServeLaunch.workingDirectory(serving: link, home: home))
     }
 

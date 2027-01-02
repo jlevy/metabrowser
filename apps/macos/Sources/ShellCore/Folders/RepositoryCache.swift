@@ -58,7 +58,7 @@ public nonisolated enum RepositoryCache {
         LaunchSpec(
             executable: setup.runtime.executable,
             arguments: arguments(for: repositories, folder: folder),
-            environment: ChildEnvironment.build(inherited: inherited, toolDirectories: setup.tools.directories),
+            environment: ChildEnvironment.build(inherited: inherited, tools: setup.tools),
             workingDirectory: folder)
     }
 

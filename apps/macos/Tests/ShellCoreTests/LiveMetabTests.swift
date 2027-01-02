@@ -18,11 +18,11 @@ nonisolated private let liveMetab = ProcessInfo.processInfo.environment["METABRO
 /// `metab` makes inside `configuration`, private to the user, which a temporary directory
 /// is not. Whatever the suite was started with, `RecentTargets.recordVariable` is unset,
 /// as for an app started without it.
-nonisolated private func liveEnvironment(configuration: URL, toolDirectories: [String] = []) -> [String: String] {
+nonisolated private func liveEnvironment(configuration: URL, tools: ToolPaths = ToolPaths()) -> [String: String] {
     var inherited = ProcessInfo.processInfo.environment
     inherited["METABROWSER_CONFIG_DIR"] = configuration.appending(path: "metabrowser").path(percentEncoded: false)
     inherited.removeValue(forKey: RecentTargets.recordVariable)
-    return ChildEnvironment.build(inherited: inherited, toolDirectories: toolDirectories)
+    return ChildEnvironment.build(inherited: inherited, tools: tools)
 }
 
 /// Serialized: `metab` picks its port by probing and binds it later, so two servers
@@ -52,7 +52,7 @@ struct LiveMetabTests {
         let subject = ServerSupervisor(
             spec: LaunchSpec(
                 executable: path, arguments: launch.arguments(serving: root),
-                environment: liveEnvironment(configuration: configuration, toolDirectories: tools.directories),
+                environment: liveEnvironment(configuration: configuration, tools: tools),
                 workingDirectory: root.path, logURL: log),
             launch: launch)
         await subject.start()
@@ -332,7 +332,7 @@ struct LiveMetabTests {
             runtime: Runtime(executable: path, version: "live", source: .chosen, fingerprint: nil), tools: tools)
         var spec = DoctorRun.spec(
             setup: setup, inherited: ProcessInfo.processInfo.environment, appBundle: "/Applications/Metabrowser.app")
-        spec.environment = liveEnvironment(configuration: configuration, toolDirectories: tools.directories)
+        spec.environment = liveEnvironment(configuration: configuration, tools: tools)
         let answer = DoctorRun.answer(await CommandRunner.run(spec, timeout: DoctorRun.timeout))
         guard case .report(let report) = answer else {
             Issue.record("Check Setup… could not read the doctor's report: \(answer)")
@@ -511,7 +511,7 @@ struct SourceHistoryWebKitTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         let tools = RuntimeDiscovery.resolveTools(in: .live(saved: nil))
         let git = try #require(tools.git)
-        var environment = liveEnvironment(configuration: directory, toolDirectories: tools.directories)
+        var environment = liveEnvironment(configuration: directory, tools: tools)
         environment["XDG_CACHE_HOME"] = directory.appending(path: "cache").path(percentEncoded: false)
         var fixtureEnvironment = environment
         fixtureEnvironment["GIT_CONFIG_GLOBAL"] = "/dev/null"

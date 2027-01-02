@@ -6,6 +6,7 @@ import Testing
 /// command prints.
 private struct Machine {
     var executables: Set<String> = []
+    var directories: Set<String> = []
     var links: [String: String] = [:]
     var versions: [String: String] = [:]  // executable → `--version` output
     /// Executables built before `--exit-on-eof`, which reject it as click does.
@@ -15,14 +16,18 @@ private struct Machine {
     var saved: Runtime? = nil
     /// Why the app may not run a path it found (`ExecutableTrust`), by path; the rest pass.
     var refused: [String: String] = [:]
+    /// Why a directory may not be appended to `PATH` (`ExecutableTrust.directoryRefusal`).
+    var refusedDirectories: [String: String] = [:]
 
     func discovery(calls: Recorder<String>) -> DiscoveryEnvironment {
         let executables = executables
+        let directories = directories
         let links = links
         let versions = versions
         let predatingFlag = predatingFlag
         let loginOutput = loginOutput
         let refused = refused
+        let refusedDirectories = refusedDirectories
         return DiscoveryEnvironment(
             home: "/Volumes/Home", environment: environment, saved: saved, shell: "/bin/zsh",
             isExecutable: { executables.contains($0) || $0 == "/bin/zsh" },
@@ -40,7 +45,11 @@ private struct Machine {
                 }
                 return CommandResult(status: 0, output: [version])
             },
-            refusal: { refused[$0] })
+            refusal: { refused[$0] },
+            directoryRefusal: { path in
+                if let reason = refusedDirectories[path] { return reason }
+                return directories.contains(path) ? nil : "\(path) does not exist"
+            })
     }
 }
 
@@ -192,18 +201,88 @@ private func loginShellOutput(path: String) -> [String] {
         let systemOnly = RuntimeDiscovery.resolveTools(
             in: Machine(executables: ["/usr/bin/git"]).discovery(calls: Recorder()))
         #expect(systemOnly == ToolPaths(git: "/usr/bin/git", gh: nil))
+    }
 
-        // fdu is found in login PATH, Homebrew, ~/.cargo/bin, or ~/.local/bin.
-        let cargoBins: Set<String> = ["/opt/homebrew/bin/git", "/Volumes/Home/.cargo/bin/fdu"]
-        let withCargo = RuntimeDiscovery.resolveTools(
-            in: Machine(executables: cargoBins).discovery(calls: Recorder()))
-        #expect(withCargo == ToolPaths(git: "/opt/homebrew/bin/git", gh: nil, fdu: "/Volumes/Home/.cargo/bin/fdu"))
-        #expect(withCargo.directories == ["/opt/homebrew/bin", "/Volumes/Home/.cargo/bin"])
+    @Test func resolveToolsCollectsGenericTrustedUserAndLoginToolDirectories() {
+        var machine = Machine(
+            executables: ["/opt/homebrew/bin/git", "/opt/homebrew/bin/gh"],
+            directories: [
+                "/Volumes/Home/.local/bin",
+                "/Volumes/Home/.cargo/bin",
+                "/Volumes/Home/tools/bin",
+                "/opt/homebrew/bin",
+                "/usr/bin",
+            ])
+        machine.refusedDirectories["/srv/shared/bin"] = "/srv/shared/bin can be changed by its group"
+        machine.refusedDirectories["/tmp/tools"] = "/tmp can be changed by every account"
 
-        let localBins: Set<String> = ["/opt/homebrew/bin/git", "/Volumes/Home/.local/bin/fdu"]
-        let withLocal = RuntimeDiscovery.resolveTools(
-            in: Machine(executables: localBins).discovery(calls: Recorder()))
-        #expect(withLocal.fdu == "/Volumes/Home/.local/bin/fdu")
+        // Without a login shell, generic user-tool bin directories are still collected.
+        let cheap = RuntimeDiscovery.resolveTools(in: machine.discovery(calls: Recorder()))
+        #expect(cheap == ToolPaths(
+            git: "/opt/homebrew/bin/git",
+            gh: "/opt/homebrew/bin/gh",
+            extraToolDirs: ["/Volumes/Home/.local/bin", "/Volumes/Home/.cargo/bin"]))
+
+        // With a login shell PATH, trusted non-system/non-duplicate directories are appended in order,
+        // while already-handled Homebrew/system paths, missing dirs, and untrusted dirs are excluded.
+        let loginPath = [
+            "/opt/homebrew/bin",
+            "/usr/bin",
+            "/bin",
+            "/srv/shared/bin",
+            "/tmp/tools",
+            "/Volumes/Home/tools/bin/",
+            "/Volumes/Home/.cargo/bin",
+            "/Volumes/Home/missing/bin",
+            "/Volumes/Home/tools/bin",
+            "relative/bin",
+        ]
+        let withLogin = RuntimeDiscovery.resolveTools(
+            in: machine.discovery(calls: Recorder()), loginPath: loginPath)
+        #expect(withLogin == ToolPaths(
+            git: "/opt/homebrew/bin/git",
+            gh: "/opt/homebrew/bin/gh",
+            extraToolDirs: [
+                "/Volumes/Home/.local/bin",
+                "/Volumes/Home/.cargo/bin",
+                "/Volumes/Home/tools/bin",
+            ]))
+    }
+
+    @Test func liveResolveToolsIncludesTrustedDirectoriesAndExcludesWritableLoginDirectories() throws {
+        let home = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let localBin = home.appending(path: ".local/bin").path(percentEncoded: false)
+        let cargoBin = home.appending(path: ".cargo/bin").path(percentEncoded: false)
+        let trustedLogin = home.appending(path: "custom-bin").path(percentEncoded: false)
+        let groupWritable = home.appending(path: "group-bin").path(percentEncoded: false)
+        let worldWritable = home.appending(path: "world-bin").path(percentEncoded: false)
+        let regularFile = home.appending(path: "not-a-dir").path(percentEncoded: false)
+
+        for path in [localBin, cargoBin, trustedLogin, groupWritable, worldWritable] {
+            try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        }
+        try "#!/bin/sh\n".write(toFile: regularFile, atomically: false, encoding: .utf8)
+        #expect(chmod(localBin, 0o700) == 0)
+        #expect(chmod(cargoBin, 0o755) == 0)
+        #expect(chmod(trustedLogin, 0o755) == 0)
+        #expect(chmod(groupWritable, 0o775) == 0)
+        #expect(chmod(worldWritable, 0o777) == 0)
+        #expect(chmod(regularFile, 0o755) == 0)
+
+        let env = DiscoveryEnvironment(
+            home: home.path(percentEncoded: false), environment: [:], saved: nil, shell: nil,
+            isExecutable: { $0 == "/opt/homebrew/bin/git" },
+            canonicalPath: FileChecks.canonicalPath,
+            run: { _, _ in CommandResult(status: 0, output: []) })
+        let tools = RuntimeDiscovery.resolveTools(
+            in: env,
+            loginPath: [
+                "/opt/homebrew/bin", "/usr/bin", groupWritable, worldWritable, regularFile,
+                home.appending(path: "missing").path(percentEncoded: false), trustedLogin,
+            ])
+        #expect(tools.git == "/opt/homebrew/bin/git")
+        #expect(tools.extraToolDirs == [localBin, cargoBin, trustedLogin])
     }
 }
 
@@ -267,15 +346,65 @@ private func loginShellOutput(path: String) -> [String] {
     @Test func toolDirectoriesAreDistinctAndOrdered() {
         #expect(ToolPaths(git: "/usr/bin/git", gh: "/opt/homebrew/bin/gh").directories
             == ["/usr/bin", "/opt/homebrew/bin"])
-        #expect(ToolPaths(git: "/usr/bin/git", gh: "/opt/homebrew/bin/gh", fdu: "/Volumes/Home/.local/bin/fdu").directories
-            == ["/usr/bin", "/opt/homebrew/bin", "/Volumes/Home/.local/bin"])
+        #expect(ToolPaths(
+            git: "/usr/bin/git", gh: "/opt/homebrew/bin/gh",
+            extraToolDirs: ["/Volumes/Home/.local/bin", "/Volumes/Home/.cargo/bin"]).directories
+            == ["/usr/bin", "/opt/homebrew/bin"])
         #expect(ToolPaths().directories.isEmpty)
     }
 
-    @Test func toolPathsDecodesLegacyJSONWithoutFdu() throws {
-        let legacy = Data(#"{"git":"/usr/bin/git","gh":"/opt/homebrew/bin/gh"}"#.utf8)
-        let decoded = try JSONDecoder().decode(ToolPaths.self, from: legacy)
-        #expect(decoded == ToolPaths(git: "/usr/bin/git", gh: "/opt/homebrew/bin/gh", fdu: nil))
+    @Test func extraToolDirectoriesAppendAfterSystemPathToPreventShadowing() {
+        let tools = ToolPaths(
+            git: "/opt/homebrew/bin/git",
+            gh: "/opt/homebrew/bin/gh",
+            extraToolDirs: [
+                "/Volumes/Home/.local/bin",
+                "/Volumes/Home/.cargo/bin",
+                "/Volumes/Home/tools/bin",
+                "/opt/homebrew/bin",
+                "/usr/bin",
+                "relative",
+                "/a:b",
+            ])
+        let built = ChildEnvironment.build(inherited: [:], tools: tools)
+        #expect(built["PATH"] == [
+            "/opt/homebrew/bin",
+            "/usr/bin", "/bin", "/usr/sbin", "/sbin",
+            "/Volumes/Home/.local/bin",
+            "/Volumes/Home/.cargo/bin",
+            "/Volumes/Home/tools/bin",
+        ].joined(separator: ":"))
+
+        // Server launch and doctor inherit the exact same safe precedence.
+        let setup = RuntimeSetup(
+            runtime: Runtime(executable: "/opt/metab", version: MetabRequirement.minimum, source: .localBin),
+            tools: tools)
+        let serverSpec = CLIServeLaunch().spec(
+            serving: URL(filePath: "/tmp/notes", directoryHint: .isDirectory),
+            with: setup, inherited: [:], logURL: nil)
+        let doctorSpec = DoctorRun.spec(setup: setup, inherited: [:], appBundle: "/Applications/Metabrowser.app")
+        let pluginSpec = PluginInventory.spec(setup: setup, inherited: [:])
+        for spec in [serverSpec, doctorSpec, pluginSpec] {
+            let entries = spec.environment["PATH"]?.split(separator: ":").map(String.init) ?? []
+            #expect(entries == [
+                "/opt/homebrew/bin",
+                "/usr/bin", "/bin", "/usr/sbin", "/sbin",
+                "/Volumes/Home/.local/bin",
+                "/Volumes/Home/.cargo/bin",
+                "/Volumes/Home/tools/bin",
+            ])
+        }
+    }
+
+    @Test func toolPathsDecodesLegacyJSONWithoutExtraToolDirs() throws {
+        let minimal = Data(#"{"git":"/usr/bin/git","gh":"/opt/homebrew/bin/gh"}"#.utf8)
+        let decodedMinimal = try JSONDecoder().decode(ToolPaths.self, from: minimal)
+        #expect(decodedMinimal == ToolPaths(git: "/usr/bin/git", gh: "/opt/homebrew/bin/gh", extraToolDirs: []))
+
+        let withLegacyFdu = Data(
+            #"{"git":"/usr/bin/git","gh":"/opt/homebrew/bin/gh","fdu":"/Volumes/Home/.local/bin/fdu"}"#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(ToolPaths.self, from: withLegacyFdu)
+        #expect(decodedLegacy == ToolPaths(git: "/usr/bin/git", gh: "/opt/homebrew/bin/gh", extraToolDirs: []))
     }
 }
 
@@ -296,25 +425,27 @@ private func loginShellOutput(path: String) -> [String] {
         store.set(Data(saved.utf8), forKey: RuntimeSettings.key)
         let settings = RuntimeSettings(defaults: store)
         let calls = Recorder<String>()
-        let local = "/Volumes/Home/.local/bin/fdu"
+        let localBin = "/Volumes/Home/.local/bin"
+        let cargoBin = "/Volumes/Home/.cargo/bin"
         var machine = Machine(executables: homebrewTools.union(["/opt/metab"]))
         let before = try #require(settings.usable(in: machine.discovery(calls: calls)))
-        #expect(before.tools.fdu == nil)
-        machine.executables.insert(local)
+        #expect(before.tools.extraToolDirs.isEmpty)
+        machine.directories.insert(localBin)
+        machine.directories.insert(cargoBin)
         let after = try #require(settings.usable(in: machine.discovery(calls: calls)))
         #expect(after.runtime == before.runtime)
         #expect(after.tools.git == before.tools.git)
-        #expect(after.tools.fdu == local)
+        #expect(after.tools.extraToolDirs == [localBin, cargoBin])
         let inventory = PluginInventory.spec(setup: after, inherited: ["PATH": "/tmp/other"])
-        let path = inventory.environment["PATH"]?.split(separator: ":")
-        #expect(path?.first == "/opt/homebrew/bin")
-        #expect(path?.contains("/Volumes/Home/.local/bin") == true)
-        #expect(path?.contains("/tmp/other") == false)
+        let path = inventory.environment["PATH"]?.split(separator: ":").map(String.init)
+        #expect(path == [
+            "/opt/homebrew/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", localBin, cargoBin,
+        ])
         #expect(calls.all.isEmpty, "a saved setup needs no login shell or subprocess")
-        machine.refused[local] = "another account can change the tool"
+        machine.refusedDirectories[localBin] = "another account can change the directory"
         let refused = try #require(settings.usable(in: machine.discovery(calls: calls)))
-        #expect(refused.tools.fdu == nil)
-        #expect(!refused.tools.directories.contains("/Volumes/Home/.local/bin"))
+        #expect(refused.tools.extraToolDirs == [cargoBin])
+        #expect(!refused.tools.directories.contains(localBin))
     }
 
     @Test func savedSetupRoundTripsAndIsUsableOnlyWhileExecutable() {

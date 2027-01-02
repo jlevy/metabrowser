@@ -216,7 +216,7 @@ import Testing
         let spec = RecentTargets.spec(RecentTargets.listArguments, with: setup, inherited: inherited)
         #expect(spec.executable == "/opt/tools/metab")
         #expect(spec.arguments == ["recent", "list", "--json"])
-        #expect(spec.environment == ChildEnvironment.build(inherited: inherited, toolDirectories: setup.tools.directories))
+        #expect(spec.environment == ChildEnvironment.build(inherited: inherited, tools: setup.tools))
         // The command that lists the menu, the one that records an open, and every server
         // the app starts get the configuration directory the app was started with, as the
         // hand checks start a development build, so the menu lists the list the app writes.

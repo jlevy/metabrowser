@@ -47,22 +47,38 @@ public nonisolated struct Runtime: Codable, Equatable, Sendable {
     }
 }
 
-/// External tools the server runs, as absolute paths resolved once at setup.
+/// External tools the server runs, as absolute paths resolved once at setup, plus trusted
+/// user-tool directories appended after `ChildEnvironment.systemPath` so plugin binaries
+/// are discovered without shadowing `git`, `gh`, `ssh`, or system tools.
 public nonisolated struct ToolPaths: Codable, Equatable, Sendable {
     public var git: String?
     public var gh: String?
-    public var fdu: String?
+    public var extraToolDirs: [String]
 
-    public init(git: String? = nil, gh: String? = nil, fdu: String? = nil) {
+    public init(git: String? = nil, gh: String? = nil, extraToolDirs: [String] = []) {
         self.git = git
         self.gh = gh
-        self.fdu = fdu
+        self.extraToolDirs = extraToolDirs
     }
 
-    /// The directories that go first on the child's `PATH`, in order.
+    private enum CodingKeys: String, CodingKey {
+        case git
+        case gh
+        case extraToolDirs
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        git = try container.decodeIfPresent(String.self, forKey: .git)
+        gh = try container.decodeIfPresent(String.self, forKey: .gh)
+        extraToolDirs = try container.decodeIfPresent([String].self, forKey: .extraToolDirs) ?? []
+    }
+
+    /// The directories of `git` and `gh` that go ahead of `ChildEnvironment.systemPath`,
+    /// in order.
     public var directories: [String] {
         var result: [String] = []
-        for tool in [git, gh, fdu].compactMap(\.self) {
+        for tool in [git, gh].compactMap(\.self) {
             let directory = (tool as NSString).deletingLastPathComponent
             if !directory.isEmpty, !result.contains(directory) { result.append(directory) }
         }
@@ -107,8 +123,8 @@ public final class RuntimeSettings {
         defaults.removeObject(forKey: Self.key)
     }
 
-    /// Recheck the optional tool without launching the login shell or revalidating
-    /// an unchanged runtime. A saved setup may predate Code Analysis.
+    /// Recheck tool paths and trusted user-tool directories without launching the login
+    /// shell or revalidating an unchanged runtime.
     public func usable(in env: DiscoveryEnvironment) -> RuntimeSetup? {
         guard var setup = usable(isExecutable: env.isExecutable, refusal: env.refusal) else { return nil }
         setup.tools = RuntimeDiscovery.resolveTools(in: env, keeping: setup.tools)

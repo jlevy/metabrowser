@@ -24,12 +24,22 @@ import re
 import tomllib
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 
 from metabrowser.content_sniff import SNIFF_PREFIX_BYTES
 from metabrowser.keymap import view_key_error
+from metabrowser.tool_install import parse_release_tuple
 
 # SDK contract version
 
@@ -445,6 +455,235 @@ TABLE_PLUGIN = "table"
 _CORE_TABLE_SOURCE_KINDS: frozenset[str] = frozenset({"folder", "unknown-jsonl"})
 
 
+# ── External CLI tools ─────────────────────────────────────────
+
+_EXTERNAL_TOOL_ID = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+_EXTERNAL_TOOL_BINARY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
+_EXTERNAL_TOOL_MIN_VERSION = re.compile(r"^[0-9]+\.[0-9]+(?:\.[0-9]+)?$")
+_CALLABLE_SPEC = re.compile(r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
+_UPGRADE_INSTALL_METHODS: frozenset[str] = frozenset(
+    {"homebrew", "macports", "apple", "cargo", "uv_tool", "other"}
+)
+_EMPTY_UPGRADE_COMMANDS: Mapping[str, str] = MappingProxyType({})
+EXTERNAL_TOOL_MAX_VERSION_ARGS = 8
+EXTERNAL_TOOL_MAX_ARG_CHARS = 128
+EXTERNAL_TOOL_MAX_REGEX_CHARS = 256
+
+
+def _empty_upgrade_commands() -> Mapping[str, str]:
+    return _EMPTY_UPGRADE_COMMANDS
+
+
+class ExternalToolSpec(BaseModel):
+    """One ``[[external_tool]]`` block — declares an external CLI dependency.
+
+    Built-in and installed entry-point plugins only: operator-directory (``local:``)
+    plugins are JavaScript-only and are rejected if they declare ``[[external_tool]]``.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: str = Field(..., description="Stable tool identifier (e.g. 'fdu', 'rg').")
+    binary: str = Field(..., description="Bare executable basename resolved via PATH only.")
+    display_name: str = Field(
+        ..., description="Human-readable tool name for Doctor and /api/tools."
+    )
+    required: bool = Field(
+        default=True,
+        description=(
+            "True self-disables the plugin when unmet; False keeps the plugin enabled "
+            "in degraded mode."
+        ),
+    )
+    min_version: str | None = Field(
+        default=None,
+        description="Minimum release floor (MAJOR.MINOR[.PATCH]), validated via parse_release_tuple.",
+    )
+    version_args: tuple[str, ...] = Field(
+        default=("--version",),
+        description="Bounded argv passed to the binary to query its version (never via a shell).",
+    )
+    version_regex: str | None = Field(
+        default=None,
+        description="Optional bounded regex compiled once at parse time to extract the version token.",
+    )
+    meter_channel: Literal["tool", "api", "git_sync"] = Field(
+        default="tool",
+        description="MenuMeter telemetry channel for subprocesses running this tool.",
+    )
+    missing_state: Literal["info", "warning"] = Field(
+        default="info",
+        description="Doctor severity when the binary is absent from PATH.",
+    )
+    impact: str = Field(
+        default="",
+        description="Short phrase describing the feature affected when the tool is unmet.",
+    )
+    unaffected: str = Field(
+        default="all other Metabrowser views work without it",
+        description="Short note explaining what continues working without this tool.",
+    )
+    install_url: str | None = Field(default=None, description="Installation documentation URL.")
+    install_command: str | None = Field(
+        default=None, description="Copyable shell command to install the binary."
+    )
+    upgrade_commands: Mapping[str, str] = Field(
+        default_factory=_empty_upgrade_commands,
+        description="Mapping from install_method (homebrew, cargo, uv_tool, macports, ...) to upgrade command.",
+    )
+    capability_probe: str | None = Field(
+        default=None,
+        pattern=_CALLABLE_SPEC.pattern,
+        description="Optional ``module:callable`` escape hatch probed lazily (never on import).",
+    )
+    semantics: str | None = Field(
+        default=None,
+        pattern=_CALLABLE_SPEC.pattern,
+        description="Optional ``module:callable`` parser for Event Log command summaries.",
+    )
+
+    _compiled_version_regex: re.Pattern[str] | None = PrivateAttr(default=None)
+
+    @field_validator("id")
+    @classmethod
+    def _validate_id(cls, value: str) -> str:
+        if not _EXTERNAL_TOOL_ID.fullmatch(value):
+            raise ValueError(f"external_tool.id {value!r} must match {_EXTERNAL_TOOL_ID.pattern}")
+        return value
+
+    @field_validator("binary")
+    @classmethod
+    def _validate_binary(cls, value: str) -> str:
+        if ".." in value or not _EXTERNAL_TOOL_BINARY.fullmatch(value):
+            raise ValueError(
+                f"external_tool.binary {value!r} must be a bare executable basename "
+                "(no path separators, '..', or whitespace)"
+            )
+        return value
+
+    @field_validator("display_name")
+    @classmethod
+    def _validate_display_name(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned or len(cleaned) > 128:
+            raise ValueError("external_tool.display_name must be 1..128 non-whitespace characters")
+        return cleaned
+
+    @field_validator("min_version")
+    @classmethod
+    def _validate_min_version(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if (
+            not _EXTERNAL_TOOL_MIN_VERSION.fullmatch(cleaned)
+            or parse_release_tuple(cleaned) is None
+        ):
+            raise ValueError(
+                f"external_tool.min_version {value!r} must be a numeric release like '0.8.0'"
+            )
+        return cleaned
+
+    @field_validator("version_args")
+    @classmethod
+    def _validate_version_args(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if not (1 <= len(value) <= EXTERNAL_TOOL_MAX_VERSION_ARGS):
+            raise ValueError(
+                f"external_tool.version_args must have 1..{EXTERNAL_TOOL_MAX_VERSION_ARGS} items"
+            )
+        for arg in value:
+            if (
+                not arg
+                or len(arg) > EXTERNAL_TOOL_MAX_ARG_CHARS
+                or "\x00" in arg
+                or "\n" in arg
+                or "\r" in arg
+            ):
+                raise ValueError(
+                    f"external_tool.version_args entry {arg!r} must be a non-empty string "
+                    f"of at most {EXTERNAL_TOOL_MAX_ARG_CHARS} characters without control breaks"
+                )
+        return value
+
+    @field_validator("version_regex")
+    @classmethod
+    def _validate_version_regex(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not value or len(value) > EXTERNAL_TOOL_MAX_REGEX_CHARS:
+            raise ValueError(
+                f"external_tool.version_regex must be 1..{EXTERNAL_TOOL_MAX_REGEX_CHARS} characters"
+            )
+        try:
+            re.compile(value)
+        except re.error as exc:
+            raise ValueError(f"external_tool.version_regex is not a valid regex: {exc}") from None
+        return value
+
+    @field_validator("install_url")
+    @classmethod
+    def _validate_install_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned.startswith(("https://", "http://")) or any(ch.isspace() for ch in cleaned):
+            raise ValueError(f"external_tool.install_url {value!r} must be an http(s) URL")
+        return cleaned
+
+    @field_validator("install_command")
+    @classmethod
+    def _validate_install_command(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if (
+            not cleaned
+            or len(cleaned) > 512
+            or "\n" in cleaned
+            or "\r" in cleaned
+            or "\x00" in cleaned
+        ):
+            raise ValueError("external_tool.install_command must be a single-line command")
+        return cleaned
+
+    @field_validator("upgrade_commands", mode="after")
+    @classmethod
+    def _validate_upgrade_commands(cls, value: Mapping[str, str]) -> Mapping[str, str]:
+        cleaned: dict[str, str] = {}
+        for method, command in value.items():
+            if method not in _UPGRADE_INSTALL_METHODS:
+                allowed = ", ".join(sorted(_UPGRADE_INSTALL_METHODS))
+                raise ValueError(
+                    f"external_tool.upgrade_commands key {method!r} is unsupported; "
+                    f"expected one of: {allowed}"
+                )
+            cmd = command.strip()
+            if not cmd or len(cmd) > 512 or "\n" in cmd or "\r" in cmd or "\x00" in cmd:
+                raise ValueError(
+                    f"external_tool.upgrade_commands[{method!r}] must be a single-line command"
+                )
+            cleaned[method] = cmd
+        return MappingProxyType(cleaned) if cleaned else _EMPTY_UPGRADE_COMMANDS
+
+    @field_serializer("upgrade_commands")
+    def _serialize_upgrade_commands(self, value: Mapping[str, str]) -> dict[str, str]:
+        return dict(value)
+
+    def model_post_init(self, __context: Any) -> None:
+        if self.version_regex is not None:
+            self._compiled_version_regex = re.compile(self.version_regex)
+
+    @property
+    def compiled_version_regex(self) -> re.Pattern[str] | None:
+        """Compiled ``version_regex`` (compiled once at parse time), or ``None``."""
+        return self._compiled_version_regex
+
+    @property
+    def min_version_tuple(self) -> tuple[int, int, int] | None:
+        """Parsed ``(major, minor, patch)`` floor from ``min_version``, or ``None``."""
+        return parse_release_tuple(self.min_version)
+
+
 # ── Plugin manifest ────────────────────────────────────────────
 
 
@@ -562,7 +801,7 @@ class PluginInfo(BaseModel):
 class PluginManifest(BaseModel):
     """The full ``manifest.toml`` schema."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     plugin: PluginInfo
     kind: list[KindRule] = Field(default_factory=list, description="Kind detection rules.")
@@ -572,6 +811,11 @@ class PluginManifest(BaseModel):
     )
     table_source: list[TableSourceSpec] = Field(
         default_factory=list, description="Table source adapters for this plugin's kinds."
+    )
+    external_tools: tuple[ExternalToolSpec, ...] = Field(
+        default=(),
+        alias="external_tool",
+        description="External CLI binaries declared via [[external_tool]].",
     )
 
     def validate_consistency(self) -> list[str]:
@@ -748,6 +992,16 @@ class PluginManifest(BaseModel):
             if count > 1:
                 problems.append(
                     f"data_hook route '{route}' appears {count} times; routes must be unique"
+                )
+
+        # External tool IDs must be unique within a single plugin manifest.
+        tool_id_counts: dict[str, int] = {}
+        for tool in self.external_tools:
+            tool_id_counts[tool.id] = tool_id_counts.get(tool.id, 0) + 1
+        for tool_id, count in tool_id_counts.items():
+            if count > 1:
+                problems.append(
+                    f"external_tool '{tool_id}' appears {count} times; tool ids must be unique within a plugin"
                 )
 
         # extra_scripts / extra_styles entries must be plain filenames

@@ -164,7 +164,7 @@ extension ServerLaunch {
         LaunchSpec(
             executable: setup.runtime.executable,
             arguments: arguments(serving: root),
-            environment: ChildEnvironment.build(inherited: inherited, toolDirectories: setup.tools.directories),
+            environment: ChildEnvironment.build(inherited: inherited, tools: setup.tools),
             workingDirectory: CLIServeLaunch.workingDirectory(serving: root, home: home),
             stdinLine: stdinLine,
             logURL: logURL)
