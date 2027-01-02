@@ -2750,9 +2750,18 @@ try {
       while (!observed && Date.now() < waitEnd) {
         await raf();
       }
-      // Wait past the 380 ms arrival wash so all classes/attributes settle cleanly.
-      await new Promise((r) => setTimeout(r, 550));
-      await raf();
+      // Pause background live polling while waiting for the observed insertion to settle so
+      // unrelated local requests cannot kick off a second animation mid-assertion.
+      window.MetabrowserNetworkStatus?.monitor?.stop();
+      const settleEnd = Date.now() + 1500;
+      while (
+        Date.now() < settleEnd &&
+        (panel.querySelectorAll(".event-log-row-entering").length > 0 ||
+          panel.querySelectorAll("[data-entering]").length > 0 ||
+          body?.dataset.animatingInsert !== undefined)
+      ) {
+        await raf();
+      }
       const settled = {
         remainingEntering: panel.querySelectorAll(".event-log-row-entering").length,
         remainingDataEntering: panel.querySelectorAll("[data-entering]").length,
@@ -2762,6 +2771,7 @@ try {
       return { initialEntering, prevTopKey, observed, settled };
     } finally {
       obs.disconnect();
+      window.MetabrowserNetworkStatus?.monitor?.start();
       if (!localWasOn && localChip?.getAttribute("aria-pressed") === "true") {
         localChip.click();
         await raf();
@@ -2775,6 +2785,7 @@ try {
       liveInsertAnim.observed.newKey !== liveInsertAnim.prevTopKey &&
       liveInsertAnim.observed.enteringClass === true &&
       liveInsertAnim.observed.enteringDir === "down" &&
+      liveInsertAnim.observed.bodyClipping === "true" &&
       liveInsertAnim.observed.newAnimCount >= 1 &&
       liveInsertAnim.observed.prevRowPreserved === true &&
       liveInsertAnim.observed.prevAnimCount >= 1 &&

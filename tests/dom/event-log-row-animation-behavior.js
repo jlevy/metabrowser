@@ -84,6 +84,7 @@ class MockElement {
     this.listeners = new Map();
     this.animations = [];
     this.activeTransformY = 0;
+    this.forceZeroHeight = false;
     this.style = {
       setProperty(name, value) {
         this[name] = value;
@@ -104,6 +105,13 @@ class MockElement {
   }
   get lastChild() {
     return this.childNodes.at(-1) ?? null;
+  }
+  get previousSibling() {
+    if (!this.parentNode) {
+      return null;
+    }
+    const idx = this.parentNode.childNodes.indexOf(this);
+    return idx > 0 ? this.parentNode.childNodes[idx - 1] : null;
   }
   get className() {
     return [...this.classes].join(" ");
@@ -243,10 +251,17 @@ class MockElement {
     }
   }
   dispatchEvent(event) {
-    const arr = [...(this.listeners.get(event.type) ?? [])];
+    const dispatched =
+      event && typeof event === "object" && !("target" in event)
+        ? { ...event, target: this }
+        : event;
+    const arr = [...(this.listeners.get(dispatched.type) ?? [])];
     for (const fn of arr) {
-      fn(event);
+      fn(dispatched);
     }
+  }
+  click() {
+    this.dispatchEvent({ type: "click", target: this });
   }
   querySelectorAll(selector) {
     const matches = [];
@@ -273,8 +288,13 @@ class MockElement {
     return this.querySelectorAll(selector)[0] ?? null;
   }
   getBoundingClientRect() {
-    if (!this.parentNode) {
+    if (!this.parentNode || this.forceZeroHeight) {
       return { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0 };
+    }
+    for (let at = this; at; at = at.parentNode) {
+      if (at.hidden || at.forceZeroHeight) {
+        return { top: 0, bottom: 0, height: 0, left: 0, right: 0, width: 0 };
+      }
     }
     const siblings = this.parentNode.children;
     const idx = siblings.indexOf(this);
@@ -289,7 +309,16 @@ class MockElement {
       width: 480,
     };
   }
+  getAnimations() {
+    return this.animations.filter((a) => a.state === "running");
+  }
   animate(keyframes, options) {
+    if (this.ownerDocument.animateMode === "absent") {
+      return undefined;
+    }
+    if (this.ownerDocument.animateMode === "throw") {
+      throw new Error("WAAPI unavailable");
+    }
     const record = this.ownerDocument.recordAnimation(this, keyframes, options);
     this.animations.push(record);
     return record;
@@ -303,8 +332,13 @@ function createMockEnv({ reducedMotion = false } = {}) {
     defaultView: null,
     hidden: false,
     body: null,
+    animateMode: "normal",
     createElement(tag) {
-      return new MockElement(tag, doc);
+      const el = new MockElement(tag, doc);
+      if (doc.animateMode === "absent") {
+        el.animate = undefined;
+      }
+      return el;
     },
     createTextNode(text) {
       return new MockText(text);
@@ -615,11 +649,29 @@ async function runEventLogRowAnimationTests() {
       // slot (-48px), so its continuous retargeted startY is -96px!
       assert.equal(node10.animations.at(-1).startY, -2 * ROW_HEIGHT);
 
-      // Finishing all WAAPI animations + dispatching animationend cleans every attribute.
+      // Bubbling child animationend (e.g. spinner) must NOT clear entering class;
+      // only the row's own `event-log-row-arrive` animationend clears it.
       env.finishAllAnimations();
       assert.equal(body.dataset.animatingInsert, undefined, "body clip clears when slides finish");
-      for (const row of host.querySelectorAll(".event-log-row-entering")) {
-        row.dispatchEvent({ type: "animationend" });
+      const enteringRows = host.querySelectorAll(".event-log-row-entering");
+      assert.ok(enteringRows.length > 0);
+      const childEl = enteringRows[0].firstElementChild;
+      enteringRows[0].dispatchEvent({
+        type: "animationend",
+        target: childEl,
+        animationName: "mb-spin",
+      });
+      assert.equal(
+        enteringRows[0].classList.contains("event-log-row-entering"),
+        true,
+        "child spinner animationend must not prematurely clear entering state",
+      );
+      for (const row of enteringRows) {
+        row.dispatchEvent({
+          type: "animationend",
+          target: row,
+          animationName: "event-log-row-arrive",
+        });
       }
       assert.equal(host.querySelectorAll(".event-log-row-entering").length, 0);
 
@@ -799,9 +851,259 @@ async function runEventLogRowAnimationTests() {
       items = [makeRow("4:2", { elapsed_ms: 900, dur_ms: 900 }), ...items];
       handle.refresh();
       await settle();
+      const rowList = host.querySelector(".event-log-row-list");
+      assert.ok(rowList, "Latency uses dedicated .event-log-row-list clip host");
+      assert.equal(rowList.dataset.animatingInsert, "true");
+      assert.equal(host.querySelector(".event-log-body").dataset.animatingInsert, undefined);
       assert.equal(host.querySelector('[data-key="4:1"]'), oldNode, "Latency reuses existing row");
       assert.equal(host.querySelector('[data-key="4:2"]').dataset.entering, "down");
       assert.equal(oldNode.dataset.entering, undefined);
+      handle.dispose();
+      host.remove();
+    }
+
+    // 5. Errors view live row insertion reconciles inside `.event-log-row-list`, clips on
+    //    the row-list wrapper (not `parts.body`), and cancels cleanly on empty transition.
+    {
+      env.allAnimations.length = 0;
+      const host = env.doc.createElement("div");
+      env.doc.body.append(host);
+      let stuckRows = [
+        makeRow("5:1", { state: "unfinished", outcome: null, dur_ms: null, elapsed_ms: 200 }),
+      ];
+      const makeErrorsAnswer = () => ({
+        log: makeTimelineResponse(stuckRows).log,
+        failures: 0,
+        causes: [],
+        connectivity: [],
+        probe: null,
+        unfinished: { total: stuckRows.length, rows: stuckRows },
+        page_reports: { count: 0, examples: [] },
+        not_failures: {},
+      });
+      const handle = views.createLiveMinibrowser(
+        host,
+        {
+          view: "errors",
+          compact: true,
+          limit: 40,
+          readLiveView: async () => makeErrorsAnswer(),
+        },
+        sdk,
+      );
+      await settle();
+      assert.equal(env.allAnimations.length, 0);
+      const node51 = host.querySelector('[data-key="5:1"]');
+
+      stuckRows = [
+        makeRow("5:2", {
+          traffic: "git_sync",
+          cli: "git fetch origin",
+          state: "unfinished",
+          outcome: null,
+          dur_ms: null,
+          elapsed_ms: 50,
+        }),
+        stuckRows[0],
+      ];
+      handle.refresh();
+      await settle();
+      const rowList = host.querySelector(".event-log-row-list");
+      assert.ok(rowList, "Errors uses dedicated .event-log-row-list clip host");
+      assert.equal(rowList.dataset.animatingInsert, "true");
+      assert.equal(host.querySelector(".event-log-body").dataset.animatingInsert, undefined);
+      assert.equal(host.querySelector('[data-key="5:1"]'), node51);
+      assert.equal(host.querySelector('[data-key="5:2"]').dataset.entering, "down");
+
+      // Transition to empty cancels all active animations cleanly.
+      stuckRows = [];
+      handle.refresh();
+      await settle();
+      assert.equal(env.runningAnimations().length, 0);
+      assert.equal(host.querySelectorAll(".event-log-row-entering").length, 0);
+      handle.dispose();
+      host.remove();
+    }
+
+    // 6. WAAPI absent & WAAPI throwing leave zero stuck entering classes or clip attributes.
+    for (const mode of ["absent", "throw"]) {
+      env.allAnimations.length = 0;
+      env.doc.animateMode = mode;
+      const host = env.doc.createElement("div");
+      env.doc.body.append(host);
+      let currentRows = [makeRow("6:1")];
+      const handle = views.createLiveMinibrowser(
+        host,
+        {
+          view: "timeline",
+          compact: true,
+          limit: 40,
+          readLiveView: async () => makeTimelineResponse(currentRows),
+        },
+        sdk,
+      );
+      await settle();
+      currentRows = [makeRow("6:2"), ...currentRows];
+      handle.refresh();
+      await settle();
+      assert.equal(
+        host.querySelectorAll(".event-log-row-entering").length,
+        0,
+        `WAAPI ${mode} must not leave stuck .event-log-row-entering`,
+      );
+      assert.equal(
+        host.querySelector(".event-log-body").dataset.animatingInsert,
+        undefined,
+        `WAAPI ${mode} must not leave stuck data-animating-insert`,
+      );
+      handle.dispose();
+      host.remove();
+    }
+    env.doc.animateMode = "normal";
+
+    // 7. Hidden / zero-height container suppresses animations completely on live refresh.
+    {
+      env.allAnimations.length = 0;
+      const host = env.doc.createElement("div");
+      host.hidden = true;
+      env.doc.body.append(host);
+      let currentRows = [makeRow("7:1")];
+      const handle = views.createLiveMinibrowser(
+        host,
+        {
+          view: "timeline",
+          compact: true,
+          limit: 40,
+          readLiveView: async () => makeTimelineResponse(currentRows),
+        },
+        sdk,
+      );
+      await settle();
+      currentRows = [makeRow("7:2"), ...currentRows];
+      handle.refresh();
+      await settle();
+      assert.equal(env.allAnimations.length, 0, "zero-height hidden host must not animate");
+      assert.equal(host.querySelectorAll(".event-log-row-entering").length, 0);
+      assert.equal(host.querySelector(".event-log-body").dataset.animatingInsert, undefined);
+      handle.dispose();
+      host.remove();
+    }
+
+    // 8. Open detail drawer stays intact when a new row slides in above it, and reopening a
+    //    closing drawer clears `inert` while updating row content cleanly.
+    {
+      env.allAnimations.length = 0;
+      const host = env.doc.createElement("div");
+      env.doc.body.append(host);
+      let currentRows = [
+        makeRow("8:1", {
+          state: "unfinished",
+          outcome: null,
+          dur_ms: null,
+          elapsed_ms: 100,
+          attrs: { args: ["api", "user"] },
+        }),
+      ];
+      const handle = views.createLiveMinibrowser(
+        host,
+        {
+          view: "timeline",
+          compact: true,
+          limit: 40,
+          readLiveView: async () => makeTimelineResponse(currentRows),
+        },
+        sdk,
+      );
+      await settle();
+      const row81 = host.querySelector('[data-key="8:1"]');
+      row81.firstElementChild.click();
+      const detailBefore = row81.querySelector(".event-log-detail");
+      assert.ok(detailBefore, "detail drawer opened");
+
+      // Insert 8:2 above unchanged open row 8:1 -> 8:1 keeps exact detail DOM node.
+      currentRows = [makeRow("8:2"), ...currentRows];
+      handle.refresh();
+      await settle();
+      assert.equal(
+        row81.querySelector(".event-log-detail"),
+        detailBefore,
+        "unchanged open row keeps existing detail DOM node when new row slides in above it",
+      );
+
+      // Simulate a closing disclosure that is still inert when row 8:1's signature changes
+      // while open -> patchRowElement must clear inert cleanly.
+      const disclosure = row81.querySelector(".event-log-detail-disclosure");
+      disclosure.inert = true;
+      currentRows = [
+        currentRows[0],
+        makeRow("8:1", {
+          state: "ended",
+          outcome: "ok",
+          dur_ms: 250,
+          elapsed_ms: 250,
+          attrs: { args: ["api", "user"] },
+        }),
+      ];
+      handle.refresh();
+      await settle();
+      assert.equal(disclosure.inert, false, "open disclosure must not remain inert after update");
+      handle.dispose();
+      host.remove();
+    }
+
+    // 9. Close/reopen (`refresh({ animate: false })` / `cancelAnimations()`) racing with
+    //    in-flight `silentRefresh({ animate: true })` and queued `{ animate: true }`:
+    //    explicit non-animated sync always wins with zero animations!
+    {
+      env.allAnimations.length = 0;
+      const host = env.doc.createElement("div");
+      env.doc.body.append(host);
+      let currentRows = [makeRow("9:1")];
+      /** @type {Array<() => void>} */
+      const pendingResolvers = [];
+      let blockNext = false;
+      const handle = views.createLiveMinibrowser(
+        host,
+        {
+          view: "timeline",
+          compact: true,
+          limit: 40,
+          readLiveView: async () => {
+            if (blockNext) {
+              await new Promise((resolve) => pendingResolvers.push(resolve));
+            }
+            return makeTimelineResponse(currentRows);
+          },
+        },
+        sdk,
+      );
+      await settle();
+      assert.equal(env.allAnimations.length, 0);
+
+      // Start an animated live refresh (in flight), then simulate close + reopen
+      // (`cancelAnimations()` + `refresh({ animate: false })`), followed by another live tick
+      // while still in flight.
+      blockNext = true;
+      currentRows = [makeRow("9:2"), ...currentRows];
+      handle.refresh({ animate: true });
+      await settle(2);
+      handle.cancelAnimations();
+      handle.refresh({ animate: false });
+      handle.refresh({ animate: true });
+
+      // Release the in-flight refresh and then the queued reopen refresh.
+      blockNext = false;
+      while (pendingResolvers.length > 0) {
+        pendingResolvers.shift()();
+        await settle();
+      }
+      assert.equal(
+        env.allAnimations.length,
+        0,
+        "close/reopen non-animated refresh must suppress stale in-flight and queued animations",
+      );
+      assert.ok(host.querySelector('[data-key="9:2"]'));
+      assert.equal(host.querySelectorAll(".event-log-row-entering").length, 0);
       handle.dispose();
       host.remove();
     }
@@ -878,12 +1180,36 @@ async function runHealthStatusSyncTests() {
     subscribeWindowEvents: null,
   });
 
+  const ghFetchSignals = [];
+  let ghFetchResolve = null;
+  let holdGhFetch = false;
+
   const controller = api.mountNetworkStatusControl({
     doc,
     win: ctx,
     button: btn,
     monitor,
     now: () => nowMs,
+    fetch: async (url, init) => {
+      if (url === "/api/plugin/github/gh-requests") {
+        ghFetchSignals.push(init?.signal);
+        if (holdGhFetch) {
+          await new Promise((resolve) => {
+            ghFetchResolve = resolve;
+          });
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Map(),
+          json: async () => ({
+            requests: { requests: 1, core: 1, graphql_points: 0, share_304: 0, peak_in_flight: 1 },
+            lanes: {},
+          }),
+        };
+      }
+      return { ok: true, status: 200, headers: new Map(), json: async () => ({}) };
+    },
     githubEnabled: true,
     loadEventLogPlugin: async () => ({
       mountLiveMinibrowser: () => ({
@@ -927,6 +1253,56 @@ async function runHealthStatusSyncTests() {
     { fn: "refresh", animate: true },
     { fn: "refresh", animate: true },
   ]);
+
+  // Switch to GitHub tab: cancels animations; rapid 250 ms activity ticks do NOT abort-starve
+  // an in-flight silent GitHub fetch and throttle GitHub silent polling to >= 1000 ms.
+  calls.length = 0;
+  ghFetchSignals.length = 0;
+  const ghTab = controller.panel
+    .querySelectorAll(".tab-btn")
+    .find((b) => b.dataset.healthTab === "github");
+  const timelineTab = controller.panel
+    .querySelectorAll(".tab-btn")
+    .find((b) => b.dataset.healthTab === "timeline");
+  ghTab.click();
+  await settle();
+  assert.deepEqual(calls, [{ fn: "cancelAnimations" }]);
+  assert.equal(ghFetchSignals.length, 1);
+
+  // Activity tick 250 ms later is throttled (< 1000 ms GITHUB_REFRESH_MIN_MS).
+  nowMs += 250;
+  tick = 3;
+  await monitor.pollNow();
+  await settle();
+  assert.equal(ghFetchSignals.length, 1, "GitHub tab throttles live refresh to >= 1000 ms");
+
+  // Advance past 1000 ms with a held silent GitHub fetch, then fire another burst 1000 ms later:
+  // the in-flight silent GitHub fetch must NOT be aborted.
+  holdGhFetch = true;
+  nowMs += 1000;
+  tick = 4;
+  await monitor.pollNow();
+  await settle(2);
+  assert.equal(ghFetchSignals.length, 2);
+  const inFlightSignal = ghFetchSignals[1];
+  nowMs += 1000;
+  tick = 5;
+  await monitor.pollNow();
+  await settle(2);
+  assert.equal(
+    inFlightSignal.aborted,
+    false,
+    "in-flight silent GitHub request must not be aborted by burst polls",
+  );
+  holdGhFetch = false;
+  ghFetchResolve?.();
+  await settle();
+
+  // Returning from GitHub tab back to Timeline triggers a settled `{ animate: false }` refresh.
+  calls.length = 0;
+  timelineTab.click();
+  await settle();
+  assert.deepEqual(calls, [{ fn: "refresh", animate: false }]);
 
   // Closing cancels any in-flight row animations; reopening refreshes with animate: false.
   calls.length = 0;

@@ -167,6 +167,7 @@ const FILTER_ORDER = "event-log-order";
 // insertion direction (FLIP) while newly arriving rows glide in from the insertion edge
 // with a brief traffic-tinted arrival wash.
 const ROW_INSERT_SLIDE_MS = 220;
+const ROW_INSERT_SLIDE_CLEANUP_MS = ROW_INSERT_SLIDE_MS + 100;
 const ROW_INSERT_EASING = "cubic-bezier(0.2, 0, 0, 1)";
 const ROW_INSERT_MAX_SHIFT_PX = 160;
 const ROW_INSERT_FALLBACK_OFFSET_PX = 24;
@@ -1078,6 +1079,8 @@ function patchRowElement(shown, refs, mb, row, options, isInitial) {
     const last = /** @type {HTMLElement | null} */ (shown.lastChild);
     const disclosure = last?.classList?.contains("event-log-detail-disclosure") ? last : null;
     if (disclosure) {
+      departingDetails.delete(disclosure);
+      disclosure.inert = false;
       const content = /** @type {HTMLElement | null} */ (disclosure.firstElementChild);
       content?.replaceChildren(detail(row, compact, mb));
     } else {
@@ -1132,6 +1135,62 @@ function rowElement(mb, row, options) {
   head.addEventListener("click", () => refs.onToggle(refs.row));
   patchRowElement(shown, refs, mb, row, options, true);
   return shown;
+}
+
+/**
+ * Reconcile *containerEl*'s children to match *desiredNodes* in O(N) time without
+ * detaching surviving in-order nodes. Calls *onRemove* on each departed element before
+ * removing it so any active animations or timers on evicted rows release immediately.
+ *
+ * @param {HTMLElement} containerEl
+ * @param {ReadonlyArray<Node>} desiredNodes
+ * @param {(node: HTMLElement) => void} [onRemove]
+ */
+function reconcileChildren(containerEl, desiredNodes, onRemove) {
+  const desiredSet = new Set(desiredNodes);
+  for (const child of [...containerEl.childNodes]) {
+    if (!desiredSet.has(child)) {
+      if (onRemove && child.nodeType === 1) {
+        onRemove(/** @type {HTMLElement} */ (child));
+      }
+      /** @type {ChildNode} */ (child).remove();
+    }
+  }
+  const hasPrevSibling = Reflect.has(containerEl, "previousSibling");
+  /** @type {ChildNode | null} */
+  let nextAnchor = null;
+  let fallbackCursor = containerEl.childNodes.length - 1;
+  for (let i = desiredNodes.length - 1; i >= 0; i -= 1) {
+    const node = /** @type {ChildNode} */ (desiredNodes[i]);
+    if (hasPrevSibling) {
+      /** @type {ChildNode | null} */
+      const expectedPrev = nextAnchor !== null ? nextAnchor.previousSibling : containerEl.lastChild;
+      if (expectedPrev !== node) {
+        containerEl.insertBefore(node, nextAnchor);
+      }
+    } else if (containerEl.childNodes[fallbackCursor] === node) {
+      fallbackCursor -= 1;
+    } else {
+      containerEl.insertBefore(node, nextAnchor);
+      fallbackCursor = Array.prototype.indexOf.call(containerEl.childNodes, node) - 1;
+    }
+    nextAnchor = node;
+  }
+}
+
+/**
+ * Compact signature for one rendered `EventRow`, shared across Timeline, Latency, and
+ * Errors so unchanged rows skip DOM writes on live refreshes.
+ *
+ * @param {EventRow} row
+ * @param {number} depth
+ * @param {string} [extra]
+ * @returns {string}
+ */
+function rowRenderSignature(row, depth, extra = "") {
+  const liveElapsed = row.state === "unfinished" ? Math.round(row.elapsed_ms ?? 0) : "";
+  const httpStatus = record(row.attrs).http_status ?? "";
+  return `${depth}|${row.matched}|${row.children}|${row.below}|${row.traffic ?? ""}|${row.state ?? ""}|${row.outcome ?? ""}|${row.dur_ms ?? ""}|${row.opens ?? 0}|${liveElapsed}|${row.cli ?? row.name}|${row.summary ?? ""}|${httpStatus}|${extra}`;
 }
 
 /**
@@ -1232,14 +1291,24 @@ export function mountEventLogView(container, ctx, mb, view) {
    * The rows the Latency and Errors views drew, by key: a repaint makes each a new node,
    * and a person on one by keyboard is put back on the new node of the same row.
    *
-   * @type {Map<string, HTMLElement>}
+  /**
+   * The rows the Latency and Errors views drew, by key, with their render signatures so
+   * live refreshes update only changed rows and keep surviving DOM nodes attached.
+   *
+   * @type {Map<string, {signature: string, node: HTMLElement}>}
    */
   let rowNodes = new Map();
+  /** @type {HTMLElement | null} */
+  let listedRowContainer = null;
   /** @type {Promise<void>} */
   let firstPage = Promise.resolve();
   /** @type {HTMLElement | null} */
   let revealNote = null;
   let hasInitialPaint = false;
+  let silentInFlight = false;
+  let silentInFlightAnimate = false;
+  /** @type {"none" | "animate" | "settled"} */
+  let silentQueuedMode = "none";
 
   /** @type {Set<() => void>} */
   const activeRowCleanups = new Set();
@@ -1247,26 +1316,54 @@ export function mountEventLogView(container, ctx, mb, view) {
   const activeSlideCleanups = new Map();
   /** @type {Map<HTMLElement, () => void>} */
   const activeEnterCleanups = new Map();
-  let activeBodySlideCount = 0;
+  /** @type {Map<HTMLElement, number>} */
+  const activeClipCounts = new Map();
 
-  const releaseBodyClip = () => {
-    if (activeBodySlideCount > 0) {
-      activeBodySlideCount -= 1;
-    }
-    if (activeBodySlideCount === 0) {
-      delete parts.body.dataset.animatingInsert;
+  /** @param {HTMLElement} clipHost */
+  const acquireHostClip = (clipHost) => {
+    const next = (activeClipCounts.get(clipHost) ?? 0) + 1;
+    activeClipCounts.set(clipHost, next);
+    clipHost.dataset.animatingInsert = "true";
+  };
+
+  /** @param {HTMLElement} clipHost */
+  const releaseHostClip = (clipHost) => {
+    const prev = activeClipCounts.get(clipHost) ?? 0;
+    if (prev <= 1) {
+      activeClipCounts.delete(clipHost);
+      delete clipHost.dataset.animatingInsert;
+    } else {
+      activeClipCounts.set(clipHost, prev - 1);
     }
   };
 
+  /** @param {HTMLElement} node */
+  const cleanupNodeAnimations = (node) => {
+    activeSlideCleanups.get(node)?.();
+    activeEnterCleanups.get(node)?.();
+  };
+
   const cancelRowAnimations = () => {
+    // Explicit cancellation/non-animated sync always wins over any in-flight or queued
+    // animated refresh so stale ticks can never fire animations after close or reopen.
+    silentInFlightAnimate = false;
+    if (silentQueuedMode === "animate") {
+      silentQueuedMode = "settled";
+    }
     for (const cleanup of [...activeRowCleanups]) {
       cleanup();
     }
     activeRowCleanups.clear();
     activeSlideCleanups.clear();
     activeEnterCleanups.clear();
-    activeBodySlideCount = 0;
+    for (const host of activeClipCounts.keys()) {
+      delete host.dataset.animatingInsert;
+    }
+    activeClipCounts.clear();
     delete parts.body.dataset.animatingInsert;
+    if (listedRowContainer) {
+      delete listedRowContainer.dataset.animatingInsert;
+    }
   };
 
   /**
@@ -1301,14 +1398,20 @@ export function mountEventLogView(container, ctx, mb, view) {
    * FLIP-glide existing sibling rows smoothly in lockstep so the insertion direction is
    * immediately clear.
    *
+   * @param {HTMLElement} clipHost Row-list container whose vertical edge clips entering rows.
    * @param {Map<HTMLElement, number>} beforeTops
    * @param {ReadonlyArray<HTMLElement>} insertedNodes
    * @param {ReadonlyArray<HTMLElement>} existingNodes
    * @param {"down" | "up"} direction
    */
-  const animateRowInsertions = (beforeTops, insertedNodes, existingNodes, direction) => {
+  const animateRowInsertions = (clipHost, beforeTops, insertedNodes, existingNodes, direction) => {
     if (insertedNodes.length === 0 || prefersReducedMotion()) {
       return;
+    }
+    if (typeof clipHost.getBoundingClientRect === "function") {
+      if (clipHost.getBoundingClientRect().height <= 0) {
+        return;
+      }
     }
 
     // Cancel any prior slide animations on existing rows AFTER measuring `beforeTops`
@@ -1381,32 +1484,44 @@ export function mountEventLogView(container, ctx, mb, view) {
     /**
      * @param {HTMLElement} node
      * @param {Keyframe[]} keyframes
+     * @returns {boolean} True when a WAAPI animation started cleanly.
      */
     const startSlide = (node, keyframes) => {
       if (typeof node.animate !== "function") {
-        return;
+        return false;
       }
       activeSlideCleanups.get(node)?.();
-      const anim = node.animate(keyframes, {
-        duration: ROW_INSERT_SLIDE_MS,
-        easing: ROW_INSERT_EASING,
-      });
-      if (!anim) {
-        return;
+      /** @type {Animation | null} */
+      let anim = null;
+      try {
+        anim = node.animate(keyframes, {
+          duration: ROW_INSERT_SLIDE_MS,
+          easing: ROW_INSERT_EASING,
+        });
+      } catch {
+        return false;
       }
-      activeBodySlideCount += 1;
-      parts.body.dataset.animatingInsert = "true";
+      if (!anim) {
+        return false;
+      }
+      acquireHostClip(clipHost);
       let done = false;
+      /** @type {ReturnType<typeof setTimeout> | null} */
+      let slideTimer = null;
       const finish = () => {
         if (done) {
           return;
         }
         done = true;
+        if (slideTimer !== null) {
+          clearTimeout(slideTimer);
+          slideTimer = null;
+        }
         activeRowCleanups.delete(cancel);
         if (activeSlideCleanups.get(node) === cancel) {
           activeSlideCleanups.delete(node);
         }
-        releaseBodyClip();
+        releaseHostClip(clipHost);
       };
       const cancel = () => {
         if (done) {
@@ -1423,6 +1538,8 @@ export function mountEventLogView(container, ctx, mb, view) {
       activeRowCleanups.add(cancel);
       anim.onfinish = finish;
       anim.oncancel = finish;
+      slideTimer = setTimeout(finish, ROW_INSERT_SLIDE_CLEANUP_MS);
+      return true;
     };
 
     for (const { node, deltaY } of shifts) {
@@ -1435,17 +1552,28 @@ export function mountEventLogView(container, ctx, mb, view) {
 
     for (const node of insertedNodes) {
       activeEnterCleanups.get(node)?.();
-      node.classList.add("event-log-row-entering");
-      node.dataset.entering = direction;
-      startSlide(node, [
+      const slideStarted = startSlide(node, [
         { transform: `translate3d(0, ${enterOffsetPx.toFixed(1)}px, 0)`, opacity: 0 },
         { transform: "translate3d(0, 0, 0)", opacity: 1 },
       ]);
+      if (!slideStarted) {
+        continue;
+      }
+      node.classList.add("event-log-row-entering");
+      node.dataset.entering = direction;
 
       let cleaned = false;
       /** @type {ReturnType<typeof setTimeout> | null} */
       let fallbackTimer = null;
-      const onAnimDone = () => {
+      /** @param {Event} event */
+      const onAnimDone = (event) => {
+        const animEvent = /** @type {AnimationEvent} */ (event);
+        if (animEvent.target !== node) {
+          return;
+        }
+        if (animEvent.animationName && animEvent.animationName !== "event-log-row-arrive") {
+          return;
+        }
         cleanupEnter();
       };
       const cleanupEnter = () => {
@@ -1468,11 +1596,9 @@ export function mountEventLogView(container, ctx, mb, view) {
       };
       activeEnterCleanups.set(node, cleanupEnter);
       activeRowCleanups.add(cleanupEnter);
-      if (typeof node.animate === "function") {
-        node.addEventListener("animationend", onAnimDone, { once: true });
-        node.addEventListener("animationcancel", onAnimDone, { once: true });
-        fallbackTimer = setTimeout(cleanupEnter, ROW_INSERT_ARRIVE_CLEANUP_MS);
-      }
+      node.addEventListener("animationend", onAnimDone);
+      node.addEventListener("animationcancel", onAnimDone);
+      fallbackTimer = setTimeout(cleanupEnter, ROW_INSERT_ARRIVE_CLEANUP_MS);
     }
   };
 
@@ -1683,13 +1809,7 @@ export function mountEventLogView(container, ctx, mb, view) {
    */
   const lineIdentity = (line) => {
     if (line.kind === "row") {
-      const row = line.row;
-      const liveElapsed = row.state === "unfinished" ? Math.round(row.elapsed_ms ?? 0) : "";
-      const httpStatus = record(row.attrs).http_status ?? "";
-      return [
-        `row:${row.key}`,
-        `${line.depth}|${row.matched}|${row.children}|${row.below}|${row.traffic ?? ""}|${row.state ?? ""}|${row.outcome ?? ""}|${row.dur_ms ?? ""}|${row.opens ?? 0}|${liveElapsed}|${row.cli ?? row.name}|${row.summary ?? ""}|${httpStatus}`,
-      ];
+      return [`row:${line.row.key}`, rowRenderSignature(line.row, line.depth)];
     }
     return [`tail:${line.parent ?? ""}`, `tail:${line.depth}`];
   };
@@ -1769,7 +1889,7 @@ export function mountEventLogView(container, ctx, mb, view) {
           line.kind === "row" &&
           updateRowElement(held.node, mb, line.row, {
             depth: line.depth,
-            open: line.open,
+            open: held.open,
             bar: axisBar(line.row, extent, MIN_BAR),
             showPath: false,
             compact,
@@ -1794,29 +1914,10 @@ export function mountEventLogView(container, ctx, mb, view) {
       }
       now.set(identity, { signature, node, open: line.kind === "row" && line.open });
     }
-    // Reconcile DOM children cleanly: remove only departed nodes and move/insert only
-    // newly arrived or reordered nodes so surviving rows stay attached even when new rows
-    // prepend at the top while the oldest row rolls off the bottom of a full page window.
+    // Reconcile DOM children cleanly in O(N): remove only departed nodes (releasing any
+    // active animations immediately) and move/insert only newly arrived or reordered nodes.
     const after = [...now.values()].map((entry) => entry.node);
-    const afterSet = new Set(after);
-    for (const child of [...parts.body.childNodes]) {
-      if (!afterSet.has(/** @type {HTMLElement} */ (child))) {
-        /** @type {ChildNode} */ (child).remove();
-      }
-    }
-    let cursor = parts.body.childNodes.length - 1;
-    /** @type {ChildNode | null} */
-    let nextAnchor = null;
-    for (let i = after.length - 1; i >= 0; i -= 1) {
-      const node = after[i];
-      if (parts.body.childNodes[cursor] === node) {
-        cursor -= 1;
-      } else {
-        parts.body.insertBefore(node, nextAnchor);
-        cursor = Array.prototype.indexOf.call(parts.body.childNodes, node) - 1;
-      }
-      nextAnchor = node;
-    }
+    reconcileChildren(parts.body, after, cleanupNodeAnimations);
     drawn = now;
     hasInitialPaint = true;
     for (const [key, entry] of [...sentinels.entries()]) {
@@ -1830,6 +1931,7 @@ export function mountEventLogView(container, ctx, mb, view) {
     }
     if (shouldAnimate && insertedRows.length > 0) {
       animateRowInsertions(
+        parts.body,
         beforeTops,
         insertedRows,
         existingRows,
@@ -2069,10 +2171,85 @@ export function mountEventLogView(container, ctx, mb, view) {
     if (open) {
       opened.add(picked.key);
     }
-    const node = rowNodes.get(picked.key);
-    if (node) {
-      setRowDetail(node, picked, open, true, compact, mb);
+    const entry = rowNodes.get(picked.key);
+    if (entry) {
+      setRowDetail(entry.node, picked, open, true, compact, mb);
     }
+  };
+
+  /**
+   * Reconcile a non-Timeline row list (`Latency` or `Errors`) in place inside a dedicated
+   * `.event-log-row-list` wrapper so surviving rows keep DOM identity, focus, spinners,
+   * and expanded details, and entering rows clip cleanly beneath their section heading.
+   *
+   * @param {ReadonlyArray<EventRow>} rows
+   * @param {(row: EventRow) => number} barWidthOf
+   * @param {boolean} shouldAnimate
+   * @returns {{
+   *   rowList: HTMLElement,
+   *   beforeTops: Map<HTMLElement, number>,
+   *   insertedRows: HTMLElement[],
+   *   existingRows: HTMLElement[],
+   * }}
+   */
+  const reconcileListedRows = (rows, barWidthOf, shouldAnimate) => {
+    const prevNodes = rowNodes;
+    const beforeTops =
+      shouldAnimate && !prefersReducedMotion()
+        ? measureRowTops([...prevNodes.values()].map((entry) => entry.node))
+        : new Map();
+    const rowList =
+      listedRowContainer && listedRowContainer.parentNode === parts.body
+        ? listedRowContainer
+        : make("div", "event-log-row-list");
+    listedRowContainer = rowList;
+    /** @type {typeof rowNodes} */
+    const nextNodes = new Map();
+    /** @type {HTMLElement[]} */
+    const orderedNodes = [];
+    /** @type {HTMLElement[]} */
+    const insertedRows = [];
+    /** @type {HTMLElement[]} */
+    const existingRows = [];
+    for (const row of rows) {
+      const width = barWidthOf(row);
+      const pathSig = (row.path ?? []).map((p) => `${p.key}:${p.name}`).join(",");
+      const signature = rowRenderSignature(row, 0, `${width.toFixed(4)}|${pathSig}`);
+      const rowOpts = {
+        depth: 0,
+        open: opened.has(row.key),
+        bar: { left: 0, width },
+        showPath: true,
+        compact,
+        onToggle: toggleListed,
+        onShow: showInTimeline,
+      };
+      const held = prevNodes.get(row.key);
+      if (held) {
+        prevNodes.delete(row.key);
+      }
+      let node;
+      if (held) {
+        if (held.signature === signature) {
+          node = held.node;
+        } else if (updateRowElement(held.node, mb, row, rowOpts)) {
+          node = held.node;
+        } else {
+          node = rowElement(mb, row, rowOpts);
+        }
+        existingRows.push(node);
+      } else {
+        node = rowElement(mb, row, rowOpts);
+        insertedRows.push(node);
+      }
+      if (!nextNodes.has(row.key)) {
+        nextNodes.set(row.key, { signature, node });
+      }
+      orderedNodes.push(node);
+    }
+    reconcileChildren(rowList, orderedNodes, cleanupNodeAnimations);
+    rowNodes = nextNodes;
+    return { rowList, beforeTops, insertedRows, existingRows };
   };
 
   /**
@@ -2081,73 +2258,51 @@ export function mountEventLogView(container, ctx, mb, view) {
    */
   const paintLatency = (answer, options = {}) => {
     const shouldAnimate = options.animateInsertions === true && hasInitialPaint;
-    const prevNodes = rowNodes;
-    const beforeTops =
-      shouldAnimate && !prefersReducedMotion() ? measureRowTops(prevNodes.values()) : new Map();
-    rowNodes = new Map();
     const items = /** @type {EventRow[]} */ (list(answer.items));
     const labels = bucketLabels(list(answer.edges_ms).map(count));
     const longest = Math.max(0, ...items.map((row) => row.elapsed_ms ?? 0));
-    parts.body.replaceChildren(
+    /** @type {Node[]} */
+    const bodyChildren = [
       heading("Distribution of times"),
       histogramElement(answer, labels),
       heading(
         "Slowest",
         `${mb.formatInteger(items.length)} of ${mb.formatInteger(count(answer.timed))}`,
       ),
-    );
+    ];
     if (items.length === 0) {
-      parts.body.append(
+      cancelRowAnimations();
+      rowNodes = new Map();
+      listedRowContainer = null;
+      bodyChildren.push(
         notice(
           filtersActive(filters)
             ? "Nothing in this log matches these filters."
             : "Nothing in this log took time.",
         ),
       );
+      reconcileChildren(parts.body, bodyChildren);
       hasInitialPaint = true;
       return;
     }
-    /** @type {HTMLElement[]} */
-    const insertedRows = [];
-    /** @type {HTMLElement[]} */
-    const existingRows = [];
-    for (const row of items) {
-      const rowOpts = {
-        depth: 0,
-        open: opened.has(row.key),
-        bar: { left: 0, width: Math.max(MIN_BAR, lengthShare(row.elapsed_ms, longest)) },
-        showPath: true,
-        compact,
-        onToggle: toggleListed,
-        onShow: showInTimeline,
-      };
-      const held = prevNodes.get(row.key);
-      let node;
-      if (held && updateRowElement(held, mb, row, rowOpts)) {
-        node = held;
-        existingRows.push(node);
-      } else {
-        node = rowElement(mb, row, rowOpts);
-        if (!held) {
-          insertedRows.push(node);
-        } else {
-          existingRows.push(node);
-        }
-      }
-      rowNodes.set(row.key, node);
-      parts.body.append(node);
-    }
+    const { rowList, beforeTops, insertedRows, existingRows } = reconcileListedRows(
+      items,
+      (row) => Math.max(MIN_BAR, lengthShare(row.elapsed_ms, longest)),
+      shouldAnimate,
+    );
+    bodyChildren.push(rowList);
     if (items.length < count(answer.timed)) {
-      parts.body.append(
+      bodyChildren.push(
         notice(
           `${mb.formatInteger(count(answer.timed) - items.length)} quicker are not listed. The filters above narrow the list.`,
           "neutral",
         ),
       );
     }
+    reconcileChildren(parts.body, bodyChildren);
     hasInitialPaint = true;
     if (shouldAnimate && insertedRows.length > 0) {
-      animateRowInsertions(beforeTops, insertedRows, existingRows, "down");
+      animateRowInsertions(rowList, beforeTops, insertedRows, existingRows, "down");
     }
   };
 
@@ -2387,28 +2542,25 @@ export function mountEventLogView(container, ctx, mb, view) {
    */
   const paintErrors = (answer, options = {}) => {
     const shouldAnimate = options.animateInsertions === true && hasInitialPaint;
-    const prevNodes = rowNodes;
-    const beforeTops =
-      shouldAnimate && !prefersReducedMotion() ? measureRowTops(prevNodes.values()) : new Map();
-    rowNodes = new Map();
     const continues = record(answer.log).continues === true;
     const causes = list(answer.causes).map(record);
     const connectivity = list(answer.connectivity).map(record);
     const unfinished = record(answer.unfinished);
     const reports = record(answer.page_reports);
     const quiet = Object.entries(record(answer.not_failures));
-    parts.body.replaceChildren();
+    /** @type {Node[]} */
+    const bodyChildren = [];
     if (connectivity.length > 0) {
-      parts.body.append(
+      bodyChildren.push(
         heading("Connectivity and probes", mb.formatInteger(connectivity.length)),
         make("section", "event-log-connectivity", [
           make("ul", "event-log-connectivity-list", connectivity.map(connectivityEntryElement)),
         ]),
       );
     }
-    parts.body.append(heading("Failures by cause", mb.formatInteger(count(answer.failures))));
+    bodyChildren.push(heading("Failures by cause", mb.formatInteger(count(answer.failures))));
     if (causes.length === 0) {
-      parts.body.append(notice("No failures in this log.", "neutral"));
+      bodyChildren.push(notice("No failures in this log.", "neutral"));
     }
     for (const group of causes) {
       const box = make("section", "event-log-cause");
@@ -2476,12 +2628,12 @@ export function mountEventLogView(container, ctx, mb, view) {
         }
         box.append(items);
       }
-      parts.body.append(box);
+      bodyChildren.push(box);
     }
     const probe = record(answer.probe);
     if (Object.keys(probe).length > 0) {
       const addressLines = list(probe.addresses).map(record);
-      parts.body.append(
+      bodyChildren.push(
         heading("Last failed connectivity probe"),
         make("p", "event-log-cause-message", [text(probe.message)]),
         make(
@@ -2498,60 +2650,39 @@ export function mountEventLogView(container, ctx, mb, view) {
     const stuck = /** @type {EventRow[]} */ (list(unfinished.rows));
     // A later segment of the same process may hold the end of what this one did not: the
     // work is not known to be stuck, and the heading does not say it was.
-    parts.body.append(
+    bodyChildren.push(
       heading(
         continues ? "Not ended in this file" : "Still running when the log ended",
         mb.formatInteger(count(unfinished.total)),
       ),
     );
+    /** @type {{ rowList: HTMLElement, beforeTops: Map<HTMLElement, number>, insertedRows: HTMLElement[], existingRows: HTMLElement[] } | null} */
+    let stuckReconcile = null;
     if (stuck.length === 0) {
-      parts.body.append(notice("Everything that started had ended.", "neutral"));
-    } else if (continues) {
-      parts.body.append(
-        notice(
-          "The log continues in a later file, which may hold the end of this work.",
-          "neutral",
-        ),
-      );
-    }
-    /** @type {HTMLElement[]} */
-    const insertedRows = [];
-    /** @type {HTMLElement[]} */
-    const existingRows = [];
-    for (const row of stuck) {
-      const rowOpts = {
-        depth: 0,
-        open: opened.has(row.key),
-        bar: { left: 0, width: 1 },
-        showPath: true,
-        compact,
-        onToggle: toggleListed,
-        onShow: showInTimeline,
-      };
-      const held = prevNodes.get(row.key);
-      let node;
-      if (held && updateRowElement(held, mb, row, rowOpts)) {
-        node = held;
-        existingRows.push(node);
-      } else {
-        node = rowElement(mb, row, rowOpts);
-        if (!held) {
-          insertedRows.push(node);
-        } else {
-          existingRows.push(node);
-        }
+      cancelRowAnimations();
+      rowNodes = new Map();
+      listedRowContainer = null;
+      bodyChildren.push(notice("Everything that started had ended.", "neutral"));
+    } else {
+      if (continues) {
+        bodyChildren.push(
+          notice(
+            "The log continues in a later file, which may hold the end of this work.",
+            "neutral",
+          ),
+        );
       }
-      rowNodes.set(row.key, node);
-      parts.body.append(node);
+      stuckReconcile = reconcileListedRows(stuck, () => 1, shouldAnimate);
+      bodyChildren.push(stuckReconcile.rowList);
     }
-    parts.body.append(heading("What the pages reported", mb.formatInteger(count(reports.count))));
+    bodyChildren.push(heading("What the pages reported", mb.formatInteger(count(reports.count))));
     const reported = list(reports.examples).map(record);
     if (reported.length === 0) {
-      parts.body.append(
+      bodyChildren.push(
         make("p", "event-log-cause-line", ["No page reported a request or wait failing."]),
       );
     } else {
-      parts.body.append(
+      bodyChildren.push(
         make("p", "event-log-cause-line", [
           "What a page saw, not why: the causes above are the server's.",
         ]),
@@ -2572,15 +2703,22 @@ export function mountEventLogView(container, ctx, mb, view) {
       );
     }
     if (quiet.length > 0) {
-      parts.body.append(
+      bodyChildren.push(
         make("p", "event-log-cause-line", [
           `Not failures: ${quiet.map(([word, n]) => `${mb.formatInteger(count(n))} ${formatNotFailureLabel(word, count(n))}`).join(" · ")}.`,
         ]),
       );
     }
+    reconcileChildren(parts.body, bodyChildren);
     hasInitialPaint = true;
-    if (shouldAnimate && insertedRows.length > 0) {
-      animateRowInsertions(beforeTops, insertedRows, existingRows, "down");
+    if (shouldAnimate && stuckReconcile && stuckReconcile.insertedRows.length > 0) {
+      animateRowInsertions(
+        stuckReconcile.rowList,
+        stuckReconcile.beforeTops,
+        stuckReconcile.insertedRows,
+        stuckReconcile.existingRows,
+        "down",
+      );
     }
   };
 
@@ -2593,6 +2731,8 @@ export function mountEventLogView(container, ctx, mb, view) {
     }
     mount.generation += 1;
     cancelRowAnimations();
+    rowNodes = new Map();
+    listedRowContainer = null;
     hasInitialPaint = false;
     loading();
     const generation = mount.generation;
@@ -2620,10 +2760,6 @@ export function mountEventLogView(container, ctx, mb, view) {
     }
   };
 
-  let silentInFlight = false;
-  let silentQueued = false;
-  let silentQueuedAnimate = false;
-
   /**
    * Silently refresh the mounted live view in place without flashing a loading spinner,
    * wiping unchanged DOM nodes, collapsing expanded rows, or replacing already-rendered
@@ -2644,11 +2780,16 @@ export function mountEventLogView(container, ctx, mb, view) {
       return;
     }
     if (silentInFlight) {
-      silentQueued = true;
-      silentQueuedAnimate = silentQueuedAnimate || animate;
+      if (!animate) {
+        silentInFlightAnimate = false;
+        silentQueuedMode = "settled";
+      } else if (silentQueuedMode === "none") {
+        silentQueuedMode = "animate";
+      }
       return;
     }
     silentInFlight = true;
+    silentInFlightAnimate = animate;
     const generation = mount.generation;
     try {
       if (view === "timeline") {
@@ -2718,7 +2859,7 @@ export function mountEventLogView(container, ctx, mb, view) {
           }
         });
         timeline = nextTimeline;
-        paintTimeline({ animateInsertions: animate });
+        paintTimeline({ animateInsertions: silentInFlightAnimate });
       } else {
         const extra = view === "errors" ? {} : filterParams(filters);
         const answer = await read(view === "latency" ? "slowest" : view, extra);
@@ -2727,25 +2868,22 @@ export function mountEventLogView(container, ctx, mb, view) {
         }
         takeHead(record(answer.log));
         if (view === "latency") {
-          paintLatency(answer, { animateInsertions: animate });
+          paintLatency(answer, { animateInsertions: silentInFlightAnimate });
         } else if (view === "kinds") {
           paintKinds(answer);
         } else {
-          paintErrors(answer, { animateInsertions: animate });
+          paintErrors(answer, { animateInsertions: silentInFlightAnimate });
         }
       }
     } catch {
       // Preserve last good rows during transient offline/fetch errors on live polls.
     } finally {
       silentInFlight = false;
-      if (silentQueued && current() && !mount.abort.signal.aborted) {
-        const nextAnimate = silentQueuedAnimate;
-        silentQueued = false;
-        silentQueuedAnimate = false;
-        void silentRefresh({ animate: nextAnimate });
-      } else {
-        silentQueued = false;
-        silentQueuedAnimate = false;
+      silentInFlightAnimate = false;
+      const queuedMode = silentQueuedMode;
+      silentQueuedMode = "none";
+      if (queuedMode !== "none" && current() && !mount.abort.signal.aborted) {
+        void silentRefresh({ animate: queuedMode === "animate" });
       }
     }
   };

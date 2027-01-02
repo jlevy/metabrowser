@@ -93,9 +93,15 @@
   container-type: inline-size;
 }
 
+.event-log-row-list {
+  display: flex;
+  flex-direction: column;
+}
+
 /* Clip the vertical boundary only while a live row-insertion slide is in flight so rows
-   emerging from the insertion edge never paint over the summary strip above. */
-.event-log-body[data-animating-insert="true"] {
+   emerging from the insertion edge never paint over headings or summary strips above. */
+.event-log-body[data-animating-insert="true"],
+.event-log-row-list[data-animating-insert="true"] {
   overflow-y: clip;
 }
 
