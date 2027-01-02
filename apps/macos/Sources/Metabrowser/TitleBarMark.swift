@@ -1,5 +1,6 @@
 import AppKit
 import ShellCore
+import ShellViews
 
 /// The app icon's mark at the title bar's trailing end: a dropdown menu sharing the
 /// project items (`ProjectMenuItem`) with the Help menu. AppKit keeps a trailing accessory
@@ -29,11 +30,11 @@ final class TitleBarMarkController: NSTitlebarAccessoryViewController {
 /// `presentMenu`, and `dragWindow`.
 final class TitleBarMarkButton: NSView {
     private let mark = TitleBarMarkImageView()
-    private var trackingArea: NSTrackingArea?
+    private(set) var hoverPlateController: ChromeHoverPlateController!
     private var interaction = TitleBarPressInteraction() {
         didSet {
             if interaction.isHovered != oldValue.isHovered || interaction.isPressed != oldValue.isPressed {
-                needsDisplay = true
+                syncHoverPlate(animated: true)
             }
         }
     }
@@ -41,7 +42,7 @@ final class TitleBarMarkButton: NSView {
     /// chooser does (`TitleBarTitleView`).
     private(set) var isMenuOpen = false {
         didSet {
-            if isMenuOpen != oldValue { needsDisplay = true }
+            if isMenuOpen != oldValue { syncHoverPlate(animated: true) }
         }
     }
     /// The press a drag starts from.
@@ -59,11 +60,21 @@ final class TitleBarMarkButton: NSView {
     var isHovered: Bool { interaction.isHovered }
     /// While a press that may still open the menu is held.
     var isPressed: Bool { interaction.isPressed }
+    var chromeControlState: NativeChromeStyle.ControlState {
+        NativeChromeStyle.controlState(
+            enabled: true, hovered: isHovered, pressed: isPressed, menuOpen: isMenuOpen)
+    }
+    var showsPointingHandCursor: Bool { NativeChromeStyle.showsPointingHandCursor(enabled: true) }
+    var hoverPlate: ChromeHoverPlate { hoverPlateController.plate }
 
     init() {
         let layout = TitleBarMarkLayout(markAspectRatio: TitleBarMarkImageView.aspectRatio, barHeight: 32)
         super.init(frame: NSRect(x: 0, y: 0, width: layout.width, height: 32))
         addSubview(mark)
+        hoverPlateController = ChromeHoverPlateController(
+            in: self, cornerRadius: TitleBarMarkLayout.highlightCornerRadius)
+        hoverPlateController.setFrame(layout.highlight)
+        syncHoverPlate(animated: false)
         toolTip = ProjectLinks.markMenuLabel
         setAccessibilityElement(true)
         setAccessibilityRole(.popUpButton)
@@ -82,45 +93,38 @@ final class TitleBarMarkButton: NSView {
 
     override func layout() {
         super.layout()
-        mark.frame = placement.mark
+        let layout = placement
+        mark.frame = layout.mark
+        hoverPlateController.setFrame(layout.highlight)
         updateTrackingAreas()
+        window?.invalidateCursorRects(for: self)
     }
 
     // MARK: - Hover
 
-    /// A faint square-cornered box behind the mark (`TitleBarMarkLayout`), in the
-    /// system's fill for a control under the pointer, and a little deeper while pressed. The fills are resolved in the plain
-    /// light or dark appearance: the title bar's own is the vibrant one, whose fills are
-    /// opaque grays meant for a visual effect view to blend (its dark secondary fill
-    /// measured gray 0.08, darker than the title bar it would lighten).
-    override func draw(_ dirtyRect: NSRect) {
-        guard isHovered || isPressed || isMenuOpen else { return }
-        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        var fill = NSColor.secondarySystemFill
-        let pressed = isPressed
-        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
-            let system: NSColor = pressed ? .systemFill : .secondarySystemFill
-            fill = NSColor(cgColor: system.cgColor) ?? fill
-        }
-        fill.setFill()
-        let highlight = placement.highlight
-        let radius = TitleBarMarkLayout.highlightCornerRadius
-        NSBezierPath(roundedRect: highlight, xRadius: radius, yRadius: radius).fill()
+    private func syncHoverPlate(animated: Bool) {
+        hoverPlateController.apply(
+            state: chromeControlState, appearance: effectiveAppearance, animated: animated)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        hoverPlateController.refreshAppearance(effectiveAppearance)
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        hoverPlateController.addCursorRect(in: self, rect: placement.highlight, interactive: true)
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(
-            rect: placement.highlight, options: [.mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow],
-            owner: self, userInfo: nil)
-        addTrackingArea(area)
-        trackingArea = area
+        hoverPlateController.updateTrackingArea(in: self, rect: placement.highlight, interactive: true)
     }
 
     override func mouseEntered(with event: NSEvent) { interaction.pointerEntered() }
     override func mouseExited(with event: NSEvent) { interaction.pointerExited() }
-    override func cursorUpdate(with event: NSEvent) { NSCursor.pointingHand.set() }
+    override func cursorUpdate(with event: NSEvent) { hoverPlateController.updateCursor(interactive: true) }
 
     /// The tracking area stops reporting when the window resigns key, so the highlight
     /// would stay lit; it goes out then, and when the app resigns active, and a press held
@@ -133,6 +137,8 @@ final class TitleBarMarkButton: NSView {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         NotificationCenter.default.removeObserver(self)
+        interaction.deactivated()
+        pressEvent = nil
     }
 
     override func viewDidMoveToWindow() {
@@ -142,6 +148,8 @@ final class TitleBarMarkButton: NSView {
         center.addObserver(self, selector: #selector(deactivated(_:)), name: NSWindow.didResignKeyNotification, object: window)
         center.addObserver(
             self, selector: #selector(deactivated(_:)), name: NSApplication.didResignActiveNotification, object: NSApp)
+        window.invalidateCursorRects(for: self)
+        syncHoverPlate(animated: false)
     }
 
     // MARK: - Clicks
@@ -189,7 +197,10 @@ final class TitleBarMarkButton: NSView {
         pressEvent = nil
         let menu = makeMenu()
         isMenuOpen = true
-        defer { isMenuOpen = false }
+        defer {
+            isMenuOpen = false
+            refreshHoverFromPointer()
+        }
         let highlight = placement.highlight
         let isRTL = userInterfaceLayoutDirection == .rightToLeft
         let menuWidth = menu.size.width
@@ -203,6 +214,16 @@ final class TitleBarMarkButton: NSView {
             }
         let anchor = NSPoint(x: x, y: highlight.minY - 2)
         presentMenu(menu, anchor, self)
+    }
+
+    private func refreshHoverFromPointer() {
+        guard let window, window.isKeyWindow else { return }
+        let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        if placement.highlight.contains(local) {
+            interaction.pointerEntered()
+        } else {
+            interaction.pointerExited()
+        }
     }
 
     // MARK: - Accessibility

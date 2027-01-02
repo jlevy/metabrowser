@@ -35,22 +35,28 @@ struct FoldersSettingsView: View {
                         if builtinPluginsStatus == .noRuntime {
                             NativePushButton(title: "Open CLI Setup", action: openSetup)
                         } else {
-                            Button("Open", action: openBuiltinPlugins)
+                            NativePushButton(
+                                title: "Open",
+                                accessibilityLabel: "Open Built-in Plugins Folder",
+                                action: openBuiltinPlugins)
                                 .disabled(builtinPluginsDirectory == nil)
-                                .accessibilityLabel("Open Built-in Plugins Folder")
                         }
                     }
                     GridRow {
                         Text("Cache").font(SettingsTypography.body).foregroundStyle(.secondary)
                         PathText(path: PathText.displayPath(folders.cacheDirectory), font: SettingsTypography.bodyNSFont)
-                        Button("Open", action: folders.openCacheFolder)
-                            .accessibilityLabel("Open Cache Folder")
+                        NativePushButton(
+                            title: "Open",
+                            accessibilityLabel: "Open Cache Folder",
+                            action: folders.openCacheFolder)
                     }
                     GridRow {
                         Text("Logs").font(SettingsTypography.body).foregroundStyle(.secondary)
                         PathText(path: PathText.displayPath(folders.logsDirectory), font: SettingsTypography.bodyNSFont)
-                        Button("Open", action: folders.openLogsFolder)
-                            .accessibilityLabel("Open Logs Folder")
+                        NativePushButton(
+                            title: "Open",
+                            accessibilityLabel: "Open Logs Folder",
+                            action: folders.openLogsFolder)
                     }
                 }
                 Text(

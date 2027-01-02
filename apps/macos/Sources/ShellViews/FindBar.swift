@@ -9,9 +9,10 @@ import ShellCore
 /// the previous one, and Escape closes the bar, as Done does.
 @MainActor public final class FindBar: NSView, NSSearchFieldDelegate {
     public let field = NSSearchField()
-    private let steps = NSSegmentedControl()
+    public let previousButton = ChromeButton()
+    public let nextButton = ChromeButton()
     private let note = NSTextField(labelWithString: "")
-    private let done = NSButton(title: "Done", target: nil, action: nil)
+    public let doneButton = ChromePushButton(title: "Done", target: nil, action: nil)
 
     /// The field's text changed: search for it from the current match.
     public var onSearch: ((String) -> Void)?
@@ -27,26 +28,32 @@ import ShellCore
         field.sendsSearchStringImmediately = true
         field.setAccessibilityLabel("Find on Page")
 
-        steps.segmentCount = 2
-        steps.trackingMode = .momentary
-        steps.segmentStyle = .separated
-        for (index, (symbol, label)) in [("chevron.left", "Previous"), ("chevron.right", "Next")].enumerated() {
-            steps.setImage(NSImage(systemSymbolName: symbol, accessibilityDescription: label), forSegment: index)
-            steps.setToolTip(label, forSegment: index)
-            steps.setWidth(24, forSegment: index)
+        for (button, symbol, label, action) in [
+            (previousButton, "chevron.left", "Previous", #selector(previousClicked(_:))),
+            (nextButton, "chevron.right", "Next", #selector(nextClicked(_:))),
+        ] {
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+            button.imagePosition = .imageOnly
+            button.toolTip = label
+            button.setAccessibilityLabel(label)
+            button.minimumIntrinsicSize = NSSize(width: 24, height: 22)
+            button.target = self
+            button.action = action
         }
-        steps.target = self
-        steps.action = #selector(stepClicked(_:))
+
+        let steps = NSStackView(views: [previousButton, nextButton])
+        steps.orientation = .horizontal
+        steps.spacing = 2
 
         note.textColor = .secondaryLabelColor
         note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
 
-        done.target = self
-        done.action = #selector(doneClicked(_:))
-        done.bezelStyle = .rounded
-        done.controlSize = .small
+        doneButton.target = self
+        doneButton.action = #selector(doneClicked(_:))
+        doneButton.bezelStyle = .rounded
+        doneButton.controlSize = .small
 
-        let row = NSStackView(views: [field, steps, note, NSView(), done])
+        let row = NSStackView(views: [field, steps, note, NSView(), doneButton])
         row.orientation = .horizontal
         row.spacing = 8
         row.edgeInsets = NSEdgeInsets(top: 5, left: 10, bottom: 5, right: 10)
@@ -76,9 +83,9 @@ import ShellCore
         note.stringValue = found == false ? "Not Found" : ""
     }
 
-    @objc private func stepClicked(_ sender: NSSegmentedControl) {
-        onStep?(sender.selectedSegment == 0 ? .previous : .next)
-    }
+    @objc private func previousClicked(_ sender: Any?) { onStep?(.previous) }
+
+    @objc private func nextClicked(_ sender: Any?) { onStep?(.next) }
 
     @objc private func doneClicked(_ sender: Any?) { onClose?() }
 

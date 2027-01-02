@@ -6,7 +6,8 @@ import CoreGraphics
 ///
 /// The mark is 13 points tall and centered in the title bar's height, as the window
 /// buttons are. Its ink ends about 14 points before the window's trailing edge, and a
-/// square-cornered hover highlight reaches 3 points past it on every side.
+/// rounded hover highlight (`NativeChromeStyle.cornerRadius`) reaches 3 points past it on
+/// every side.
 public nonisolated struct TitleBarMarkLayout: Equatable, Sendable {
     public static let markHeight: CGFloat = 13
     /// From the mark's ink to the window's trailing edge: 14 points. Compared by eye with
@@ -17,10 +18,9 @@ public nonisolated struct TitleBarMarkLayout: Equatable, Sendable {
     public static let edgeGap: CGFloat = 14
     /// How far the hover highlight reaches past the mark's ink, on every side.
     public static let highlightPadding = CGSize(width: 3, height: 3)
-    /// The hover highlight's corner radius: none, square as the web page's hover on the
-    /// heading that names the folder (`.header-path`, whose `border-radius` is the
-    /// chrome radius, 0, measured in Chrome).
-    public static let highlightCornerRadius: CGFloat = 0
+    /// The hover highlight's corner radius: shared with every other interactive title-bar
+    /// control (`NativeChromeStyle.cornerRadius`).
+    public static let highlightCornerRadius: CGFloat = NativeChromeStyle.cornerRadius
 
     /// The accessory's width: the highlight's reach before the mark, the mark, and the
     /// edge gap, rounded up to a whole point, so the accessory, flush with the window's
