@@ -9,8 +9,8 @@ trusted HTTP plugin backends instead of OS-confined stdio Python workers injecti
 host-shipped `metabrowser_sdk` package.
 
 The standalone data-hook `nosniff` protection shipped in #1037 (`mb-38qb`). The Phase-0
-prep stack (#944–#949) and epic `mb-xbw3` were closed; independent follow-up beads
-(`mb-jn5e`, `mb-eazg`, `mb-x1j5`, `mb-hi06`) remain open.
+prep stack (#944–#947 and #949) and epic `mb-xbw3` were closed; independent follow-up
+beads (`mb-jn5e`, `mb-eazg`, `mb-x1j5`, `mb-hi06`) remain open.
 The empirical spikes and confinement probes stay in
 [explorations/plugin-worker-spike](../../../../explorations/plugin-worker-spike/README.md#results)
 as historical evidence.

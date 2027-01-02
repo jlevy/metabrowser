@@ -945,9 +945,9 @@ kinds = { opened = "standalone", closed = "standalone", merged = "standalone", c
   `tests/test_plugin_e2e_render.py` verifies every manifest `[[object_type]]` and
   `[[object_view]]` has a matching JS registration.
   Adding these manifest blocks and `mb.objects` methods is additive and does not bump
-  `PLUGIN_SDK_VERSION` under current exact-match rules (or takes a patch entry if caret
-  versioning from [Plugin Sources](../archive/plan-2026-11-12-plugin-sources.md) lands
-  first).
+  `PLUGIN_SDK_VERSION` under exact-match rules (or takes a patch bump under the caret
+  versioning tracked in `mb-jn5e`, originally proposed in archived
+  [Plugin Sources](../archive/plan-2026-11-12-plugin-sources.md)).
 
 ### View State and Agent Control
 
