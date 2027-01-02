@@ -22,6 +22,8 @@ metab serve ~
 A folder that is, or holds, a home opens on its **Agents** page, with **Sessions**
 beside it. Any other folder keeps its Overview.
 
+### Session Views
+
 - **Agents:** one page for each home and the two together.
   It shows how many sessions there are, how many show signs of activity, and the size on
   disk; the sessions started per day, and a histogram of session sizes.
@@ -62,6 +64,8 @@ Claude Code and Codex reads like a page of one.
 A session file that is in no home, such as an exported transcript, opens on the same
 Session tab with the Log it always had.
 
+### CLI and API Routes
+
 Each of these is a route, so an agent reads the same data without a browser:
 
 ```shell
@@ -81,6 +85,8 @@ Everything is read from the machine’s own files and stays there.
 
 Coding-agent session logs are JSONL files, and Metabrowser opens them as timelines.
 
+### Supported Formats
+
 - **Recognized agents:** the session logs of Claude Code, Codex, Gemini CLI, and Pi open
   with four views: **Session**, described above, which shows the Log for a log that is
   in no Claude Code or Codex home; **Log**, a timeline of messages, tool calls, and
@@ -97,6 +103,8 @@ Coding-agent session logs are JSONL files, and Metabrowser opens them as timelin
   ([tailing a JSONL log](reference-files.md#tailing-a-jsonl-log)).
 - **More formats:** a plugin can register an adapter for another log format
   ([plugin-owned JSONL adapters](plugin-sdk-reference.md#plugin-owned-jsonl-adapters)).
+
+### Inspecting Logs From the CLI
 
 The same parse is available without a browser:
 

@@ -479,3 +479,102 @@ def test_readme_intro_markdown_shares_single_source_with_html() -> None:
     assert "[concepts](docs/concepts.md)" in intro_md
     assert "`metab`" in intro_md
     assert "Later paragraph" not in intro_md
+
+
+def test_repo_sidebar_breadcrumb_and_index_orientation(tmp_path: Path) -> None:
+    (tmp_path / "docs/project/architecture").mkdir(parents=True)
+    (tmp_path / "docs/project/specs/active").mkdir(parents=True)
+    (tmp_path / "CHANGELOG.md").write_text("# Changelog\n\nReleases.\n", encoding="utf-8")
+    (tmp_path / "docs/benchmark-scale.md").write_text("# Scale Benchmark\n", encoding="utf-8")
+    (tmp_path / "docs/project/README.md").write_text(
+        "# Project Design\n\n[Arch](architecture/arch-plugin.md) [Active](specs/active/)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "docs/project/architecture/arch-plugin.md").write_text(
+        "# Plugin System\n", encoding="utf-8"
+    )
+    (tmp_path / "docs/project/specs/active/plan.md").write_text("# Plan\n", encoding="utf-8")
+
+    tracked = frozenset(
+        {
+            "CHANGELOG.md",
+            "docs/benchmark-scale.md",
+            "docs/project/README.md",
+            "docs/project/architecture/arch-plugin.md",
+            "docs/project/specs/active/plan.md",
+        }
+    )
+    plan = manuals.discover_repo_mirrors(
+        {
+            "website/index.md": (
+                "[Changelog](../CHANGELOG.md) "
+                "[Bench](../docs/benchmark-scale.md) "
+                "[Project](../docs/project/README.md)"
+            )
+        },
+        root=tmp_path,
+        tracked=tracked,
+    )
+
+    # /repo/index.html highlights Repository Mirror and links back to Docs.
+    root_sidebar = manuals.render_sidebar(manuals.REPO_INDEX_ROUTE, mirror_plan=plan)
+    assert root_sidebar.count('aria-current="page"') == 1
+    assert 'href="./" aria-current="page">Repository Mirror</a>' in root_sidebar
+    root_crumb = manuals.render_repo_breadcrumb(
+        manuals.REPO_INDEX_ROUTE, manuals.REPO_INDEX_SOURCE, mirror_plan=plan
+    )
+    assert 'href="../docs/">Docs</a>' in root_crumb
+    assert '<span class="mb-doc-breadcrumb-current">Repository</span>' in root_crumb
+
+    # Nested architecture page links to its nearest mirrored ancestor (docs/project/) in sidebar
+    # and keeps unindexed intermediate folders as plain breadcrumb segments.
+    arch_route = "repo/docs/project/architecture/arch-plugin.html"
+    arch_src = "docs/project/architecture/arch-plugin.md"
+    arch_sidebar = manuals.render_sidebar(
+        arch_route, source=arch_src, title="Plugin System", mirror_plan=plan
+    )
+    assert arch_sidebar.count('aria-current="page"') == 1
+    assert 'href="../../../">Repository Mirror</a>' in arch_sidebar
+    assert 'href="../README.html">docs/project/</a>' in arch_sidebar
+    assert '<span class="mb-doc-nav-label">Plugin System</span>' in arch_sidebar
+    assert (
+        '<span class="mb-doc-nav-path">docs/project/architecture/arch-plugin.md</span>'
+        in arch_sidebar
+    )
+
+    arch_crumb = manuals.render_repo_breadcrumb(arch_route, arch_src, mirror_plan=plan)
+    assert 'href="../../../../docs/">Docs</a>' in arch_crumb
+    assert 'href="../../../">Repository</a>' in arch_crumb
+    assert 'href="../README.html">project</a>' in arch_crumb
+    assert '<span class="mb-doc-breadcrumb-segment">architecture</span>' in arch_crumb
+    assert '<span class="mb-doc-breadcrumb-current">arch-plugin.md</span>' in arch_crumb
+
+    # A directory README never self-links its own folder segment in breadcrumbs or sidebar.
+    proj_route = "repo/docs/project/README.html"
+    proj_sidebar = manuals.render_sidebar(
+        proj_route, source="docs/project/README.md", title="Project Design", mirror_plan=plan
+    )
+    assert "mb-doc-nav-item-parent" not in proj_sidebar
+    proj_crumb = manuals.render_repo_breadcrumb(
+        proj_route, "docs/project/README.md", mirror_plan=plan
+    )
+    assert '<span class="mb-doc-breadcrumb-segment">project</span>' in proj_crumb
+
+    # Directory index pages show trailing slash and link up to docs/project/.
+    dir_route = "repo/docs/project/specs/active/index.html"
+    dir_src = "docs/project/specs/active/index.md"
+    dir_sidebar = manuals.render_sidebar(
+        dir_route, source=dir_src, title="`docs/project/specs/active/`", mirror_plan=plan
+    )
+    assert 'href="../../README.html">docs/project/</a>' in dir_sidebar
+    assert 'href="./" aria-current="page">' in dir_sidebar
+    dir_crumb = manuals.render_repo_breadcrumb(dir_route, dir_src, mirror_plan=plan)
+    assert '<span class="mb-doc-breadcrumb-current">active/</span>' in dir_crumb
+
+    # /repo/index.md groups root, top-level docs, and project records.
+    repo_index_md = manuals.render_repo_index_markdown(plan, root=tmp_path)
+    assert repo_index_md.startswith("# Repository Mirror\n")
+    assert "[Changelog](CHANGELOG.md)" in repo_index_md
+    assert "[Scale Benchmark](docs/benchmark-scale.md)" in repo_index_md
+    assert "[Project Design](docs/project/README.md)" in repo_index_md
+    assert "[`docs/project/specs/active/`](docs/project/specs/active/)" in repo_index_md

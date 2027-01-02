@@ -121,6 +121,19 @@
     });
   }
 
+  // Keep the active sidebar item visible on load (e.g. the bottom Repository group on /repo/ pages).
+  const docSidebar = document.getElementById("doc-sidebar");
+  const activeNavItem = docSidebar?.querySelector(".mb-doc-nav-item.active");
+  if (docSidebar instanceof HTMLElement && activeNavItem instanceof HTMLElement) {
+    const itemTop = activeNavItem.offsetTop;
+    const itemBottom = itemTop + activeNavItem.offsetHeight;
+    if (itemBottom > docSidebar.scrollTop + docSidebar.clientHeight) {
+      docSidebar.scrollTop = Math.max(0, itemBottom - docSidebar.clientHeight + 24);
+    } else if (itemTop < docSidebar.scrollTop) {
+      docSidebar.scrollTop = Math.max(0, itemTop - 24);
+    }
+  }
+
   // Mobile manual-rail drawer on /docs/ pages.
   const drawerToggle = document.getElementById("doc-drawer-toggle");
   const drawerBackdrop = document.getElementById("doc-backdrop");

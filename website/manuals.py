@@ -24,6 +24,8 @@ from metabrowser.embedded_resources import resolve_embedded_path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "https://github.com/jlevy/metabrowser"
+REPO_INDEX_ROUTE = "repo/index.html"
+REPO_INDEX_SOURCE = "index.md"
 SKILL_SOURCE = "skills/metabrowser/SKILL.md"
 SKILL_DIRECTORY = "skills/metabrowser"
 _SKILL_SUPPORT_FILES = ("skills/metabrowser/agents/openai.yaml",)
@@ -205,14 +207,75 @@ def relative_href(target_route: str, directory: str) -> str:
     return href
 
 
-def render_sidebar(current_route: str) -> str:
-    """Render the left navigation rail for the static two-pane /docs/ browser."""
+def _directory_index_route(dir_rel: str, mirror_plan: "RepoMirrorPlan | None") -> str | None:
+    """Return the published HTML route representing ``dir_rel``, if one exists."""
+    if mirror_plan is not None and dir_rel in mirror_plan.directories:
+        return mirror_plan.directories[dir_rel]
+    readme_rel = f"{dir_rel}/README.md"
+    if readme_rel in MANUALS:
+        return MANUALS[readme_rel]
+    if mirror_plan is not None:
+        return mirror_plan.html_route(readme_rel)
+    return None
+
+
+def _repo_target_info(
+    current_route: str,
+    source: str | None,
+    mirror_plan: "RepoMirrorPlan | None",
+) -> tuple[str, bool]:
+    """Return ``(repo_rel, is_dir_index)`` for a mirrored ``/repo/...`` route."""
+    if current_route == REPO_INDEX_ROUTE:
+        return "", True
+    if source:
+        if (
+            mirror_plan is not None
+            and source.endswith("/index.md")
+            and source.removesuffix("/index.md") in mirror_plan.directories
+        ):
+            return source.removesuffix("/index.md"), True
+        if source.endswith("/index.md") and current_route.endswith("/index.html"):
+            return source.removesuffix("/index.md"), True
+        return source, False
+    rel = current_route.removeprefix("repo/")
+    if rel.endswith("/index.html"):
+        return rel.removesuffix("/index.html"), True
+    return rel, False
+
+
+def _nearest_repo_parent(
+    repo_rel: str,
+    current_route: str,
+    mirror_plan: "RepoMirrorPlan | None",
+) -> tuple[str, str] | None:
+    """Return ``(dir_rel, route)`` for the closest mirrored ``/repo/`` ancestor directory."""
+    parent = posixpath.dirname(repo_rel)
+    while parent:
+        route = _directory_index_route(parent, mirror_plan)
+        if (
+            route is not None
+            and route.startswith("repo/")
+            and route not in {current_route, REPO_INDEX_ROUTE}
+        ):
+            return parent, route
+        parent = posixpath.dirname(parent)
+    return None
+
+
+def render_sidebar(
+    current_route: str,
+    *,
+    source: str | None = None,
+    title: str | None = None,
+    mirror_plan: "RepoMirrorPlan | None" = None,
+) -> str:
+    """Render the left navigation rail for the static two-pane /docs/ and /repo/ browser."""
     nav_routes = [route for _, items in NAV_GROUPS for _, route in items]
     if set(nav_routes) != set(MANUALS.values()) or len(nav_routes) != len(MANUALS):
         raise ValueError("NAV_GROUPS must cover every published manual route exactly once")
     directory = posixpath.dirname(current_route)
     groups: list[str] = []
-    for title, items in NAV_GROUPS:
+    for group_title, items in NAV_GROUPS:
         links: list[str] = []
         for label, route in items:
             href = relative_href(route, directory)
@@ -222,15 +285,104 @@ def render_sidebar(current_route: str) -> str:
             links.append(f'<a class="{cls}" href="{escape(href)}"{current}>{escape(label)}</a>')
         groups.append(
             f'<div class="mb-doc-nav-group">'
-            f'<div class="mb-doc-nav-title">{escape(title)}</div>'
+            f'<div class="mb-doc-nav-title">{escape(group_title)}</div>'
             f"{''.join(links)}"
             f"</div>"
+        )
+    if current_route.startswith("repo/"):
+        repo_links: list[str] = []
+        if current_route == REPO_INDEX_ROUTE:
+            index_href = relative_href(REPO_INDEX_ROUTE, directory)
+            repo_links.append(
+                f'<a class="mb-doc-nav-item active" href="{escape(index_href)}" '
+                'aria-current="page">Repository Mirror</a>'
+            )
+        else:
+            index_href = relative_href(REPO_INDEX_ROUTE, directory)
+            repo_links.append(
+                f'<a class="mb-doc-nav-item" href="{escape(index_href)}">Repository Mirror</a>'
+            )
+            repo_rel, is_dir_index = _repo_target_info(current_route, source, mirror_plan)
+            nearest_parent = _nearest_repo_parent(repo_rel, current_route, mirror_plan)
+            if nearest_parent is not None:
+                parent_rel, parent_route = nearest_parent
+                parent_href = relative_href(parent_route, directory)
+                repo_links.append(
+                    f'<a class="mb-doc-nav-item mb-doc-nav-item-parent" '
+                    f'href="{escape(parent_href)}">{escape(parent_rel)}/</a>'
+                )
+            path_label = f"{repo_rel}/" if is_dir_index and repo_rel else repo_rel
+            clean_title = (title or "").strip().strip("`") or path_label or current_route
+            active_href = relative_href(current_route, directory)
+            if path_label and clean_title != path_label:
+                inner = (
+                    f'<span class="mb-doc-nav-label">{escape(clean_title)}</span>'
+                    f'<span class="mb-doc-nav-path">{escape(path_label)}</span>'
+                )
+            else:
+                inner = (
+                    f'<span class="mb-doc-nav-label mb-doc-nav-label-mono">'
+                    f"{escape(clean_title)}</span>"
+                )
+            repo_links.append(
+                f'<a class="mb-doc-nav-item mb-doc-nav-item-repo active" '
+                f'href="{escape(active_href)}" aria-current="page">{inner}</a>'
+            )
+        groups.append(
+            '<div class="mb-doc-nav-group mb-doc-nav-group-repo">'
+            '<div class="mb-doc-nav-title">Repository</div>'
+            f"{''.join(repo_links)}"
+            "</div>"
         )
     return (
         '<aside class="mb-doc-sidebar" id="doc-sidebar" aria-label="Manuals">'
         f"{''.join(groups)}"
         "</aside>"
         '<div class="mb-doc-backdrop" id="doc-backdrop" hidden></div>'
+    )
+
+
+def render_repo_breadcrumb(
+    current_route: str,
+    source: str,
+    *,
+    mirror_plan: "RepoMirrorPlan | None" = None,
+) -> str:
+    """Render a clickable hierarchy breadcrumb above mirrored ``/repo/...`` articles."""
+    if not current_route.startswith("repo/"):
+        return ""
+    directory = posixpath.dirname(current_route)
+    docs_href = relative_href(MANUALS["docs/README.md"], directory)
+    items: list[str] = [f'<li><a href="{escape(docs_href)}">Docs</a></li>']
+    if current_route == REPO_INDEX_ROUTE:
+        items.append(
+            '<li aria-current="page"><span class="mb-doc-breadcrumb-current">Repository</span></li>'
+        )
+    else:
+        repo_href = relative_href(REPO_INDEX_ROUTE, directory)
+        items.append(f'<li><a href="{escape(repo_href)}">Repository</a></li>')
+        repo_rel, is_dir_index = _repo_target_info(current_route, source, mirror_plan)
+        parts = [part for part in repo_rel.split("/") if part]
+        for idx, segment in enumerate(parts[:-1], start=1):
+            dir_prefix = "/".join(parts[:idx])
+            dir_route = _directory_index_route(dir_prefix, mirror_plan)
+            if dir_route is not None and dir_route != current_route:
+                seg_href = relative_href(dir_route, directory)
+                items.append(f'<li><a href="{escape(seg_href)}">{escape(segment)}</a></li>')
+            else:
+                items.append(
+                    f'<li><span class="mb-doc-breadcrumb-segment">{escape(segment)}</span></li>'
+                )
+        if parts:
+            leaf = f"{parts[-1]}/" if is_dir_index else parts[-1]
+            items.append(
+                f'<li aria-current="page"><span class="mb-doc-breadcrumb-current">'
+                f"{escape(leaf)}</span></li>"
+            )
+    return (
+        '<nav class="mb-doc-breadcrumb kpress-no-print" aria-label="Breadcrumb">'
+        f'<ol class="mb-doc-breadcrumb-list">{"".join(items)}</ol>'
+        "</nav>"
     )
 
 
@@ -914,6 +1066,8 @@ def discover_repo_mirrors(
     published_routes: dict[str, str] = {
         "index.html": "website/index.md",
         "index.md": "website/index.md",
+        REPO_INDEX_ROUTE: "repo/index.md",
+        "repo/index.md": "repo/index.md",
     }
 
     def _claim(route: str, owner: str) -> None:
@@ -1001,6 +1155,69 @@ def render_directory_index_markdown(dir_rel: str, plan: RepoMirrorPlan) -> str:
                 lines.append(f"- [{name}]({name})")
             else:
                 lines.append(f"- `{name}`")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render_repo_index_markdown(plan: RepoMirrorPlan, *, root: Path = ROOT) -> str:
+    """Build the ``/repo/`` root orientation page indexing mirrored repository trees."""
+
+    def _entry_line(rel: str) -> str:
+        if rel in plan.markdown_files:
+            title = extract_markdown_title(
+                (root / rel).read_text(encoding="utf-8"), fallback=posixpath.basename(rel)
+            )
+            if title and title != rel and title != posixpath.basename(rel):
+                return f"- [{title}]({rel}) (`{rel}`)"
+        return f"- [`{rel}`]({rel})"
+
+    all_doc_rels = sorted({*plan.markdown_files, *plan.stub_files})
+    root_docs = [rel for rel in all_doc_rels if "/" not in rel]
+    top_docs = [rel for rel in all_doc_rels if rel.startswith("docs/") and rel.count("/") == 1]
+
+    project_entries: list[str] = []
+    for rel in ("docs/project/README.md", "docs/font-notes/README.md"):
+        if rel in plan.markdown_files:
+            project_entries.append(_entry_line(rel))
+    for dir_rel in sorted(plan.directories):
+        if dir_rel.startswith("docs/project/"):
+            project_entries.append(f"- [`{dir_rel}/`]({dir_rel}/)")
+
+    other_entries: list[str] = []
+    for rel in (
+        "apps/macos/README.md",
+        "explorations/README.md",
+        "explorations/performance-loop/README.md",
+    ):
+        if rel in plan.markdown_files:
+            other_entries.append(_entry_line(rel))
+    for dir_rel in sorted(plan.directories):
+        if not dir_rel.startswith("docs/project/"):
+            other_entries.append(f"- [`{dir_rel}/`]({dir_rel}/)")
+
+    lines: list[str] = [
+        "# Repository Mirror",
+        "",
+        "Browse checked-in repository documentation, architecture references, benchmarks, "
+        "and project records mirrored from the Metabrowser repository. For the curated "
+        "user and agent manuals, see the [Documentation Index](docs/README.md).",
+        "",
+    ]
+    if root_docs:
+        lines.extend(["## Repository Root", ""])
+        lines.extend(_entry_line(rel) for rel in root_docs)
+        lines.append("")
+    if top_docs:
+        lines.extend(["## Top-Level Documentation", ""])
+        lines.extend(_entry_line(rel) for rel in top_docs)
+        lines.append("")
+    if project_entries:
+        lines.extend(["## Architecture and Project Records", ""])
+        lines.extend(project_entries)
+        lines.append("")
+    if other_entries:
+        lines.extend(["## Other Mirrored Trees", ""])
+        lines.extend(other_entries)
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
