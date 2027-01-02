@@ -51,10 +51,36 @@ def test_codex_mapping_golden() -> None:
     )
 
 
+def test_antigravity_mapping_golden() -> None:
+    check_golden(
+        "agents-mapping-antigravity.txt",
+        _render(
+            "Antigravity",
+            kinds.ANTIGRAVITY_RULES,
+            kinds.ANTIGRAVITY_BRIEF_TYPES,
+            kinds.ANTIGRAVITY_TOOL_FAMILIES,
+        ),
+    )
+
+
+def test_gemini_mapping_golden() -> None:
+    check_golden(
+        "agents-mapping-gemini.txt",
+        _render(
+            "Gemini CLI",
+            kinds.GEMINI_RULES,
+            kinds.GEMINI_BRIEF_TYPES,
+            kinds.GEMINI_TOOL_FAMILIES,
+        ),
+    )
+
+
 def test_every_rule_names_a_real_kind_and_no_brief_type_is_unknown() -> None:
     for rules, brief in (
         (kinds.CLAUDE_RULES, kinds.CLAUDE_BRIEF_TYPES),
         (kinds.CODEX_RULES, kinds.CODEX_BRIEF_TYPES),
+        (kinds.ANTIGRAVITY_RULES, kinds.ANTIGRAVITY_BRIEF_TYPES),
+        (kinds.GEMINI_RULES, kinds.GEMINI_BRIEF_TYPES),
     ):
         assert {rule.kind for rule in rules} <= set(kinds.KINDS)
         assert "unknown" not in {rule.kind for rule in rules}
@@ -63,7 +89,12 @@ def test_every_rule_names_a_real_kind_and_no_brief_type_is_unknown() -> None:
 
 
 def test_every_kind_is_reachable_from_some_table() -> None:
-    reachable = {r.kind for r in kinds.CLAUDE_RULES} | {r.kind for r in kinds.CODEX_RULES}
+    reachable = (
+        {r.kind for r in kinds.CLAUDE_RULES}
+        | {r.kind for r in kinds.CODEX_RULES}
+        | {r.kind for r in kinds.ANTIGRAVITY_RULES}
+        | {r.kind for r in kinds.GEMINI_RULES}
+    )
     assert reachable | {"unknown"} == set(kinds.KINDS)
 
 
@@ -87,7 +118,14 @@ def test_tool_families() -> None:
     )
     assert kinds.tool_family("codex", "apply_patch") == ("edit", "apply_patch")
     assert kinds.tool_family("codex", "mcp__srv__lookup") == ("mcp", "mcp:srv.lookup")
+    assert kinds.tool_family("antigravity", "run_command") == ("shell", "run_command")
+    assert kinds.tool_family("antigravity", "invoke_subagent") == ("subagent", "invoke_subagent")
+    assert kinds.tool_family("antigravity", "mcp_docs_search") == ("mcp", "mcp:docs.search")
+    assert kinds.tool_family("gemini", "run_shell_command") == ("shell", "run_shell_command")
+    assert kinds.tool_family("gemini", "google_web_search") == ("web", "google_web_search")
     assert kinds.tool_family("codex", "never_heard_of_it") == ("other", "never_heard_of_it")
     families = {family for _, family in kinds.CLAUDE_TOOL_FAMILIES.rows}
     families |= {family for _, family in kinds.CODEX_TOOL_FAMILIES.rows}
+    families |= {family for _, family in kinds.ANTIGRAVITY_TOOL_FAMILIES.rows}
+    families |= {family for _, family in kinds.GEMINI_TOOL_FAMILIES.rows}
     assert families <= set(kinds.TOOL_FAMILIES)

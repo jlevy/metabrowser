@@ -1,6 +1,7 @@
 """The shared model every provider maps its files onto.
 
-A :class:`SessionSummary` carries the same fields for Claude Code and Codex, an
+A :class:`SessionSummary` carries the same fields for Claude Code, Codex, Antigravity,
+and Gemini CLI, an
 :class:`Event` is the unit every tally counts, a :class:`DriftSummary` says what a
 provider did not recognize, and a :class:`LiveSession` is one session a liveness check
 vouched for. Each has a ``to_json`` that returns plain JSON types in a fixed key order.
@@ -20,7 +21,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, Literal
 
-Agent = Literal["claude", "codex"]
+Agent = Literal["claude", "codex", "antigravity", "gemini"]
 Status = Literal["running", "finished", "failed", "unknown"]
 
 # The origins a session can have; a provider picks the one its files support.
@@ -35,7 +36,7 @@ _MAX_PID: Final = 2**31 - 1
 
 @dataclass(frozen=True, slots=True)
 class Home:
-    """An agent's home directory: ``~/.claude`` or ``~/.codex``."""
+    """An agent's home directory: ``~/.claude``, ``~/.codex``, ``~/.gemini/antigravity``, or ``~/.gemini``."""
 
     agent: Agent
     path: Path
@@ -46,7 +47,7 @@ class Home:
 
 @dataclass(frozen=True, slots=True)
 class SessionSummary:
-    """One session (a Claude Code transcript or a Codex thread) in the shared shape.
+    """One session (a Claude Code transcript, Codex thread, Antigravity conversation, or Gemini chat).
 
     ``records`` and ``turns`` are ``None`` until the summary pass has read the session;
     the fast pass leaves them out. ``replayed_records`` counts records copied in from
@@ -225,8 +226,8 @@ class LiveSession:
     """A session something currently vouches for, and what vouched.
 
     ``source`` is ``pid-file`` (Claude Code, pid alive), ``active-chat-turn`` (Codex
-    desktop store, observed recently), or ``recent-update`` (Codex thread updated within
-    the recent window).
+    desktop store, observed recently), ``recent-update`` (Codex thread updated within
+    the recent window), or ``presence-lock`` (Antigravity, advisory flock held).
     """
 
     agent: Agent

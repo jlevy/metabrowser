@@ -1478,7 +1478,7 @@ $ METABROWSER_CACHE_DIR=$PWD/cache metab api '/api/plugin/agents/catalog?folder=
 api: /api/plugin/agents/catalog?folder=plain
 status: 404
 {
-  "error": "This folder holds no Claude Code or Codex home",
+  "error": "This folder holds no Claude Code, Codex, or Gemini home",
   "code": "no_agent_homes",
   "param": "folder"
 }

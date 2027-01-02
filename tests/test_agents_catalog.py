@@ -453,7 +453,7 @@ def test_sessions_facets_count_the_whole_folder_not_the_page(served: syn.Synthet
 @pytest.mark.parametrize(
     ("params", "param"),
     [
-        ({"agent": "gemini"}, "agent"),
+        ({"agent": "bogus"}, "agent"),
         ({"origin": "robot"}, "origin"),
         ({"status": "asleep"}, "status"),
         ({"sort": "mood"}, "sort"),

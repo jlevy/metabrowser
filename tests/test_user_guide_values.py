@@ -73,6 +73,7 @@ AGENT_LOG_MANIFEST = SRC / "builtin_plugins" / "agents" / "manifest.toml"
 # What a guide calls each JSONL adapter. A new adapter fails here until it has a name, so
 # that the guides can be told about it. Codex's two formats share a name.
 AGENT_NAMES = {
+    "antigravity": "Antigravity",
     "claude": "Claude Code",
     "gemini": "Gemini CLI",
     "pi": "Pi",

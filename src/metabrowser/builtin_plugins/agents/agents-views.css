@@ -379,6 +379,33 @@ th[aria-sort="descending"] .agents-sort::after {
   margin: 0;
 }
 
+.agents-children-summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 2px 0;
+  color: var(--muted);
+}
+
+.agents-children-summary::-webkit-details-marker {
+  display: none;
+}
+
+.agents-children-summary:hover,
+.agents-children-summary:focus-visible {
+  color: var(--text);
+}
+
+.agents-children-summary:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+  border-radius: var(--radius-chrome);
+}
+
+.agents-children-disclosure .agents-children {
+  max-block-size: 320px;
+  overflow-y: auto;
+}
+
 .agents-events {
   list-style: none;
   margin: 0;

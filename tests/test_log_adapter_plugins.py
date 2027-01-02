@@ -60,7 +60,14 @@ def test_plugin_adapter_detection_and_parser_factory() -> None:
 
 def test_core_adapters_register_through_the_same_registry() -> None:
     """Core holds no reserved names: its adapters are ordinary registrations."""
-    assert registered_log_adapters()[:5] == ("claude", "codex-rollout", "codex", "pi", "gemini")
+    assert registered_log_adapters()[:6] == (
+        "claude",
+        "codex-rollout",
+        "codex",
+        "antigravity",
+        "pi",
+        "gemini",
+    )
 
 
 def test_a_registered_name_cannot_be_claimed_again() -> None:

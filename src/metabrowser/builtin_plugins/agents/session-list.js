@@ -29,7 +29,14 @@ import {
   withSort,
 } from "./session-list-state.js";
 import { COLUMNS, sessionTableHtml } from "./session-rows.js";
-import { agentLabel, ensureViewStyles, folderParam, openSessionLink, refusal } from "./support.js";
+import {
+  AGENTS,
+  agentLabel,
+  ensureViewStyles,
+  folderParam,
+  openSessionLink,
+  refusal,
+} from "./support.js";
 
 /** @typedef {import("./session-rows.js").SessionRow} SessionRow */
 /** @typedef {import("./session-list-state.js").ListState} ListState */
@@ -115,12 +122,16 @@ export function mountSessionList(container, ctx, mb) {
       return;
     }
     const facets = answer?.facets;
+    const facetAgents = facets?.agent;
+    const visibleAgents = facetAgents
+      ? AGENTS.filter((agent) => (facetAgents[agent] ?? 0) > 0 || state.agent === agent)
+      : AGENTS;
     const agentOptions = [
       { value: "all", label: "Any agent" },
-      ...["claude", "codex"].map((agent) => ({
+      ...(visibleAgents.length > 0 ? visibleAgents : AGENTS).map((agent) => ({
         value: agent,
         label: agentLabel(agent),
-        count: countOf(facets?.agent, agent),
+        count: countOf(facetAgents, agent),
       })),
     ];
     const originOptions = ORIGINS.map((origin) => ({

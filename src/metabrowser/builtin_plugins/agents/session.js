@@ -183,12 +183,16 @@ function headerHtml(mb, session, family) {
       ? `<p class="agents-relatives"><span class="agents-stat-label">Parent</span> ${sessionLinkHtml(mb, titleOf(family.parent), sessionFile(family.parent))}</p>`
       : "") +
     (family.children.length > 0
-      ? '<div class="agents-relatives"><span class="agents-stat-label">Children</span>' +
+      ? '<details class="agents-relatives agents-children-disclosure">' +
+        '<summary class="section-disclosure-trigger disclosure-toggle agents-children-summary">' +
+        '<span class="agents-stat-label">Children</span>' +
+        `<span class="heading-tally"> <span class="heading-tally-dot" aria-hidden="true">·</span> <span class="heading-tally-figure">${esc(mb.formatInteger(family.children_total))}</span></span>` +
+        "</summary>" +
         `<ul class="agents-children">${family.children.map(link).join("")}</ul>` +
         (family.children_total > family.children.length
           ? `<p class="agents-muted">and ${esc(mb.formatInteger(family.children_total - family.children.length))} more</p>`
           : "") +
-        "</div>"
+        "</details>"
       : "");
   return (
     '<header class="agents-session-head page-header">' +
@@ -530,9 +534,7 @@ export function mountSession(container, ctx, mb, withHeader) {
           return true;
         }
         if (failed.code && NOT_A_SESSION.includes(failed.code)) {
-          await fallback(
-            "This file is not in a Claude Code or Codex home, so there is no session to show.",
-          );
+          await fallback("This file is not in an agent home, so there is no session to show.");
         } else {
           showFailure(failed.message);
         }

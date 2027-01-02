@@ -1,0 +1,37 @@
+# Gemini CLI: ordered mapping table (raw type, subtype, block -> kind)
+user     *      *            -> prompt
+gemini   *      thought      -> thinking
+gemini   *      text         -> text
+gemini   *      tool_call    -> tool-call
+gemini   error  tool_result  -> error
+gemini   *      tool_result  -> tool-result
+gemini   *      tokens       -> metering
+info     *      *            -> context
+warning  *      *            -> context
+error    *      *            -> error
+
+# Gemini CLI: every raw type the research brief lists
+user / - / - -> prompt
+gemini / - / thought -> thinking
+gemini / - / text -> text
+gemini / - / tool_call -> tool-call
+gemini / success / tool_result -> tool-result
+gemini / error / tool_result -> error
+gemini / - / tokens -> metering
+info / - / - -> context
+warning / - / - -> context
+error / - / - -> error
+
+# Gemini CLI: tool name -> family (mcp__server__tool -> mcp:server.tool)
+run_shell_command -> shell
+read_file -> read
+read_many_files -> read
+write_file -> edit
+replace -> edit
+edit -> edit
+grep -> search
+search_file_content -> search
+glob -> search
+list_directory -> search
+web_fetch -> web
+google_web_search -> web

@@ -1,12 +1,22 @@
 // What the agents home, the session list, and the Session view share: labels, the one
 // stylesheet they load on demand, route errors, and opening a session's file.
 
+/** The canonical agent ordering shared with `providers.py`. */
+export const AGENTS = Object.freeze(["claude", "codex", "antigravity", "gemini"]);
+
 /** The agents, as people name them. An agent is a label, never a color. */
-const AGENT_LABELS = Object.freeze({ claude: "Claude Code", codex: "Codex" });
+const AGENT_LABELS = Object.freeze({
+  claude: "Claude Code",
+  codex: "Codex",
+  antigravity: "Antigravity",
+  gemini: "Gemini CLI",
+});
 
 /** @param {string} agent */
 export function agentLabel(agent) {
-  return /** @type {Record<string, string>} */ (AGENT_LABELS)[agent] ?? agent;
+  return Object.hasOwn(AGENT_LABELS, agent)
+    ? /** @type {Record<string, string>} */ (AGENT_LABELS)[agent]
+    : agent;
 }
 
 /**
@@ -146,12 +156,18 @@ export function sessionLinkHtml(mb, title, path, className = "agents-session-lin
   return `<a class="${className}" href="${href}" data-agents-open="${mb.escapeHtml(path)}">${text}</a>`;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * @param {{title?: string | null, session_id: string}} row
- * @returns {string} A session's title, or its id when it has none.
+ * @returns {string} A session's title, or a compact id when it has none.
  */
 export function titleOf(row) {
-  return row.title?.trim() || row.session_id;
+  const title = row.title?.trim();
+  if (title) {
+    return title;
+  }
+  return UUID_RE.test(row.session_id) ? row.session_id.slice(0, 8) : row.session_id;
 }
 
 /**

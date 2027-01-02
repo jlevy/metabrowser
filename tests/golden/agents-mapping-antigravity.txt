@@ -1,0 +1,40 @@
+# Antigravity: ordered mapping table (raw type, subtype, block -> kind)
+USER_INPUT        *      *          -> prompt
+PLANNER_RESPONSE  *      thinking   -> thinking
+PLANNER_RESPONSE  *      text       -> text
+PLANNER_RESPONSE  *      tool_call  -> tool-call
+PLANNER_RESPONSE  *      usage      -> metering
+GENERIC           ERROR  *          -> error
+GENERIC           *      *          -> tool-result
+CHECKPOINT        *      usage      -> metering
+CHECKPOINT        *      *          -> context
+SYSTEM_MESSAGE    *      *          -> context
+ERROR_MESSAGE     *      *          -> error
+
+# Antigravity: every raw type the research brief lists
+USER_INPUT / USER_EXPLICIT / - -> prompt
+PLANNER_RESPONSE / - / thinking -> thinking
+PLANNER_RESPONSE / - / text -> text
+PLANNER_RESPONSE / - / tool_call -> tool-call
+PLANNER_RESPONSE / - / usage -> metering
+GENERIC / DONE / - -> tool-result
+GENERIC / ERROR / - -> error
+CHECKPOINT / - / - -> context
+CHECKPOINT / - / usage -> metering
+SYSTEM_MESSAGE / SYSTEM / - -> context
+SYSTEM_MESSAGE / SYSTEM_SDK / - -> context
+ERROR_MESSAGE / - / - -> error
+
+# Antigravity: tool name -> family (mcp__server__tool -> mcp:server.tool)
+run_command -> shell
+manage_task -> shell
+read_file -> read
+edit_file -> edit
+write_file -> edit
+search_web -> web
+webview_browser -> web
+invoke_subagent -> subagent
+manage_subagents -> subagent
+send_message -> subagent
+run_workflow -> subagent
+define_subagent -> subagent
