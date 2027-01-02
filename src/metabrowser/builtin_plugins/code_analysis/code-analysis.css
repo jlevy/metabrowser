@@ -68,11 +68,54 @@
 .ca-root .ca-viz-slot[hidden],
 .ca-root .ca-cycle-host[hidden],
 .ca-root .ca-diagnostics-body[hidden],
+.ca-root .ca-loading-surface[hidden],
+.ca-root .ca-contours-split[hidden],
+.ca-root .ca-river-frame[hidden],
 .ca-root .ca-status-region:empty,
 .ca-root .ca-report:empty,
 .ca-root .ca-hotspots-host:empty,
 .ca-root .ca-diagnostics-host:empty {
   display: none;
+}
+
+/* Flush breathing placeholders inside Code Analysis sections */
+.ca-root .recent-loading {
+  margin: 0;
+}
+
+.ca-root .ca-loading-surface {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--viz-border);
+  border-radius: 0;
+  background: var(--viz-surface);
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent 8px,
+    var(--tally-skeleton-bg) 8px,
+    var(--tally-skeleton-bg) 22px,
+    transparent 22px,
+    transparent 32px
+  );
+  background-position: 16px 16px;
+  background-size: calc(70% - 32px) calc(100% - 32px);
+  background-repeat: no-repeat;
+  animation: tally-pending-pulse 1.6s ease-in-out infinite;
+}
+
+.ca-root .ca-contours-loading-surface {
+  height: 220px;
+}
+
+.ca-root .ca-river-loading-surface {
+  height: 180px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ca-root .ca-loading-surface {
+    animation: none;
+  }
 }
 
 .ca-root .ca-active-filter {
@@ -484,6 +527,10 @@
   overflow: hidden;
 }
 
+.ca-root .ca-contours-stage.is-expanded {
+  height: 640px;
+}
+
 .ca-root .ca-contours-stage.is-zoomed {
   cursor: grab;
 }
@@ -536,6 +583,28 @@
   flex: none;
 }
 
+.ca-root .ca-legend-outline {
+  display: inline-block;
+  flex: none;
+  width: 14px;
+  height: 10px;
+  border-radius: 999px;
+  border: 1.5px solid var(--muted);
+}
+
+.ca-root .ca-legend-outline-solid {
+  border-style: solid;
+  border-color: var(--link);
+}
+
+.ca-root .ca-legend-outline-dashed {
+  border-style: dashed;
+}
+
+.ca-root .ca-legend-outline-dotted {
+  border-style: dotted;
+}
+
 .ca-root .ca-density-ramp {
   display: inline-flex;
   align-items: center;
@@ -576,6 +645,10 @@
   background: var(--viz-surface);
   overflow-y: auto;
   min-width: 0;
+}
+
+.ca-root .ca-contours-split.is-expanded .ca-marginalia {
+  max-height: 716px;
 }
 
 .ca-root .ca-marginalia-head {
@@ -769,6 +842,10 @@
   min-width: 0;
   background: var(--viz-surface);
   overflow: hidden;
+}
+
+.ca-root .ca-river-stage.is-expanded {
+  height: 440px;
 }
 
 .ca-root .ca-river-pinned-pr[hidden],

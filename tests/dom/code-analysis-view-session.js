@@ -656,21 +656,43 @@ async function exerciseNavigationAndTallies(view, riverMod, contoursMod) {
     "never exceeds 2 concurrent streams across /report -> /history",
   );
 
-  // Complexity Contours, Hotspots, and Code River each start at Tier 1 on their own persistent wrapper.
-  const contoursNote = one(one(h.container, "ca-contours-slot"), "ca-contours-note");
+  // Complexity Contours, Hotspots, and Code River each start at Tier 1 on their own persistent wrapper
+  // with breathing boxes (hiding empty frames/canvases until data arrives).
+  const contoursSlot = one(h.container, "ca-contours-slot");
+  const contoursNote = one(contoursSlot, "ca-contours-note");
+  const contoursSplit = one(contoursSlot, "ca-contours-split");
+  assert.equal(contoursSplit.hidden, true, "contours split hidden while /graph is pending");
   const contoursWrapper = one(contoursNote, "mb-delayed-loading");
   assert.equal(contoursWrapper.getAttribute("aria-label"), "Graphing code structure");
   assert.equal(contoursWrapper.textContent, "");
+  assert.equal(
+    contoursWrapper.classes.has("mb-loading-block"),
+    true,
+    "contours starts as a breathing box",
+  );
 
   const hotspotsHost = one(h.container, "ca-hotspots-host");
   const hotspotsWrapper = one(hotspotsHost, "mb-delayed-loading");
   assert.equal(hotspotsWrapper.getAttribute("aria-label"), "Graphing code structure");
   assert.equal(hotspotsWrapper.textContent, "");
+  assert.equal(
+    hotspotsWrapper.classes.has("mb-loading-block"),
+    true,
+    "hotspots starts as a breathing box",
+  );
 
-  const riverNote = one(one(h.container, "ca-river-slot"), "ca-river-note");
+  const riverSlot = one(h.container, "ca-river-slot");
+  const riverNote = one(riverSlot, "ca-river-note");
+  const riverFrame = one(riverSlot, "ca-river-frame");
+  assert.equal(riverFrame.hidden, true, "river frame hidden while /history is pending");
   const riverWrapper = one(riverNote, "mb-delayed-loading");
   assert.equal(riverWrapper.getAttribute("aria-label"), "Scanning Git commit history");
   assert.equal(riverWrapper.textContent, "");
+  assert.equal(
+    riverWrapper.classes.has("mb-loading-block"),
+    true,
+    "river starts as a breathing box",
+  );
 
   // Stream /graph progress -> upgrades Contours & Hotspots wrappers in place without remounting.
   const graphReq = h.requests.find((r) => r.route === "graph");
@@ -1012,9 +1034,16 @@ async function main() {
     ignored: "exclude",
     size: "apparent",
     time: "modified",
+    depth: "1",
+    type_mix: "0",
+    views: "summary,tree,code",
     include_files: "0",
   });
-  assert.deepEqual(model.graphParams("/src/", init), { path: "src", ignored: "exclude" });
+  assert.deepEqual(model.graphParams("/src/", init), {
+    path: "src",
+    ignored: "exclude",
+    max_symbols_per_file: "0",
+  });
   assert.deepEqual(model.historyParams("/src/"), { path: "src" });
 
   // Verify non-blocking report-first paint: /report paints even while /graph is still pending!

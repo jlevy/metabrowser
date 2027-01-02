@@ -37,7 +37,17 @@ import { escHtml } from "./viz-canvas.js";
 /** @type {Promise<void> | null} */
 let stylesLoading = null;
 /** Coalesce filesystem notifications calmly so heavy CLI scans never stampede. */
-const INVENTORY_REFRESH_DEBOUNCE_MS = 2000;
+const INVENTORY_REFRESH_DEBOUNCE_MS = 5000;
+/** Ephemeral/VCS directories whose churn never changes excluded source metrics. */
+const IGNORED_NOISE_SEGMENTS = new Set([
+  ".git",
+  "__pycache__",
+  ".pytest_cache",
+  ".mypy_cache",
+  ".ruff_cache",
+  ".venv",
+  "node_modules",
+]);
 /** Percentage widths encode the measured share, independent of the current theme. */
 const PERCENT_SCALE = 100;
 let diagnosticsIdSeq = 0;
@@ -47,20 +57,30 @@ let diagnosticsIdSeq = 0;
  * currently browsed folder never trigger unnecessary Code Analysis reloads.
  * @param {unknown} changedPaths
  * @param {string} scopePath
+ * @param {boolean} excludeIgnoredNoise
  */
-function pathsIntersectScope(changedPaths, scopePath) {
+function pathsIntersectScope(changedPaths, scopePath, excludeIgnoredNoise = false) {
   if (!Array.isArray(changedPaths)) {
     return true;
   }
-  return changedPaths.some(
-    (changed) =>
-      typeof changed === "string" &&
-      (changed === scopePath ||
-        changed === "" ||
-        scopePath === "" ||
-        changed.startsWith(`${scopePath}/`) ||
-        scopePath.startsWith(`${changed}/`)),
-  );
+  return changedPaths.some((changed) => {
+    if (typeof changed !== "string") {
+      return false;
+    }
+    if (excludeIgnoredNoise && changed !== "") {
+      const segs = changed.split("/");
+      if (segs.some((seg) => IGNORED_NOISE_SEGMENTS.has(seg))) {
+        return false;
+      }
+    }
+    return (
+      changed === scopePath ||
+      changed === "" ||
+      scopePath === "" ||
+      changed.startsWith(`${scopePath}/`) ||
+      scopePath.startsWith(`${changed}/`)
+    );
+  });
 }
 
 /**
@@ -168,8 +188,8 @@ function buildBarcodeStrip(doc, barcode) {
  * @param {MetabrowserPublicSdk} mb
  * @param {{
  *   doc?: Document,
- *   mountRiverPanel?: ((host: HTMLElement, api: any) => { update: (data: any) => void, suspend?: () => void, resume?: () => void, dispose: () => void }) | null,
- *   mountContoursPanel?: ((host: HTMLElement, api: any) => { update: (data: any) => void, suspend?: () => void, resume?: () => void, dispose: () => void }) | null,
+ *   mountRiverPanel?: ((host: HTMLElement, api: any) => { update: (data: any) => void, setProgress?: (snapshot: MetabrowserProgressSnapshot | null) => void, suspend?: () => void, resume?: () => void, dispose: () => void }) | null,
+ *   mountContoursPanel?: ((host: HTMLElement, api: any) => { update: (data: any) => void, setProgress?: (snapshot: MetabrowserProgressSnapshot | null) => void, suspend?: () => void, resume?: () => void, dispose: () => void }) | null,
  * }} [options]
  */
 export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
@@ -208,6 +228,12 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   let cycleMenuOpen = false;
   /** @type {ReadonlyArray<string> | null} */
   let activeCyclePaths = null;
+  /** @type {Record<string, unknown> | null} */
+  let cachedCycleGraph = null;
+  /** @type {ReturnType<typeof extractCodeCycleSccs>} */
+  let cachedCycleSccs = [];
+  /** @type {Map<string, string>} */
+  let cachedServedPathByRel = new Map();
   let disposed = false;
   let suspended = false;
   let dirtyWhileSuspended = false;
@@ -506,12 +532,12 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     },
   });
 
-  /** @type {{ update: (data: any) => void, suspend?: () => void, resume?: () => void, dispose: () => void } | null} */
+  /** @type {{ update: (data: any) => void, setProgress?: (snapshot: MetabrowserProgressSnapshot | null) => void, suspend?: () => void, resume?: () => void, dispose: () => void } | null} */
   let riverPanel =
     typeof options.mountRiverPanel === "function"
       ? options.mountRiverPanel(riverSlot, vizApi)
       : null;
-  /** @type {{ update: (data: any) => void, suspend?: () => void, resume?: () => void, dispose: () => void } | null} */
+  /** @type {{ update: (data: any) => void, setProgress?: (snapshot: MetabrowserProgressSnapshot | null) => void, suspend?: () => void, resume?: () => void, dispose: () => void } | null} */
   let contoursPanel =
     typeof options.mountContoursPanel === "function"
       ? options.mountContoursPanel(contoursSlot, vizApi)
@@ -858,24 +884,33 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     unbindCycleInspector = null;
     if (!report || !graph) {
       activeCyclePaths = null;
+      cachedCycleGraph = null;
+      cachedCycleSccs = [];
+      cachedServedPathByRel = new Map();
       cycleHost.textContent = "";
       cycleHost.hidden = true;
       return;
     }
-    const rawFiles = Array.isArray(graph.files) ? graph.files : [];
-    const rawEdges = Array.isArray(graph.edges) ? graph.edges : [];
-    const backendCycles = Array.isArray(graph.cycles) ? graph.cycles : null;
-    /** @type {Map<string, string>} */
-    const servedPathByRel = new Map();
-    for (const item of rawFiles) {
-      if (item && typeof item === "object" && typeof item.path === "string") {
-        servedPathByRel.set(
-          item.path,
-          typeof item.served_path === "string" ? item.served_path : item.path,
-        );
+    if (cachedCycleGraph !== graph) {
+      const rawFiles = Array.isArray(graph.files) ? graph.files : [];
+      const rawEdges = Array.isArray(graph.edges) ? graph.edges : [];
+      const backendCycles = Array.isArray(graph.cycles) ? graph.cycles : null;
+      /** @type {Map<string, string>} */
+      const servedPathByRel = new Map();
+      for (const item of rawFiles) {
+        if (item && typeof item === "object" && typeof item.path === "string") {
+          servedPathByRel.set(
+            item.path,
+            typeof item.served_path === "string" ? item.served_path : item.path,
+          );
+        }
       }
+      cachedCycleGraph = graph;
+      cachedCycleSccs = extractCodeCycleSccs(rawFiles, rawEdges, backendCycles);
+      cachedServedPathByRel = servedPathByRel;
     }
-    const sccs = extractCodeCycleSccs(rawFiles, rawEdges, backendCycles);
+    const sccs = cachedCycleSccs;
+    const servedPathByRel = cachedServedPathByRel;
     if (!sccs.length) {
       activeCyclePaths = null;
       cycleHost.textContent = "";
@@ -958,7 +993,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         unbindHotspotTabs = null;
         hotspotsHost.textContent = "";
         const loadingSec = section("Structural Hotspots", "hotspots");
-        hotspotsTally = mountTallyProgress(loadingSec, "busy", "Graphing code structure");
+        hotspotsTally = mountTallyProgress(loadingSec, "missing", "Graphing code structure");
         hotspotsHost.append(loadingSec);
       }
       if (graphProgress) {
@@ -1294,6 +1329,9 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     playheadCutoffTs = null;
     cycleMenuOpen = false;
     activeCyclePaths = null;
+    cachedCycleGraph = null;
+    cachedCycleSccs = [];
+    cachedServedPathByRel = new Map();
     disposeReportTally();
     disposeHotspotsTally();
     renderScopeMeta();
@@ -1371,7 +1409,11 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
           graphProgress = snapshot;
           if (report) {
             hotspotsTally?.update(snapshot);
-            syncVizPanels();
+            if (typeof contoursPanel?.setProgress === "function") {
+              contoursPanel.setProgress(snapshot);
+            } else {
+              contoursPanel?.update(buildVizPayload());
+            }
           }
         },
       });
@@ -1433,7 +1475,11 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
           }
           historyProgress = snapshot;
           if (report) {
-            syncVizPanels();
+            if (typeof riverPanel?.setProgress === "function") {
+              riverPanel.setProgress(snapshot);
+            } else {
+              riverPanel?.update(buildVizPayload());
+            }
           }
         },
       });
@@ -1608,7 +1654,7 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
   }
 
   const unsubscribeInventory = mb.onInventoryChange?.((changedPaths) => {
-    if (disposed || !pathsIntersectScope(changedPaths, currentPath)) {
+    if (disposed || !pathsIntersectScope(changedPaths, currentPath, state.ignored === "exclude")) {
       return;
     }
     if (suspended) {

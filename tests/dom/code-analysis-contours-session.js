@@ -355,6 +355,49 @@ async function main() {
       openedCycles.push(p);
     },
   });
+
+  // Loading invariant: while graphPending && !graph, hide the empty split/canvas (never draw
+  // "No source files match...") and show a breathing box that upgrades in place to a tally.
+  panel.update({
+    path: "",
+    graph: null,
+    history: null,
+    graphPending: true,
+    graphProgress: null,
+    graphError: null,
+    activeLanguage: null,
+    playheadCutoffTs: null,
+  });
+  const splitEl = host.querySelector(".ca-contours-split");
+  const loadingSurface = host.querySelector(".ca-contours-loading-surface");
+  const stageCanvas = host.querySelectorAll(".ca-viz-canvas")[0];
+  assert.equal(splitEl.hidden, true, "contours split hidden while graphPending && !graph");
+  assert.equal(
+    loadingSurface.hidden,
+    true,
+    "Tier 1 relies on SDK breathing block without stacking a second placeholder",
+  );
+  assert.equal(
+    stageCanvas._ctxBundle.calls.fillText.some((t) => /No source files match/i.test(t)),
+    false,
+    "never paints misleading empty-state text while loading",
+  );
+  const noteEl = host.querySelector(".ca-contours-note");
+  const noteWrap = noteEl?.querySelector(".mb-delayed-loading");
+  assert.ok(noteWrap, "Tier 1 progress wrapper mounted");
+  assert.equal(noteWrap.classes.has("mb-loading-block"), true, "Tier 1 renders a breathing box");
+
+  panel.setProgress({
+    count: 50,
+    total: 200,
+    unit: "file",
+    verb: "graphed",
+    showUnit: true,
+  });
+  assert.equal(noteWrap.textContent, "50 of 200 files graphed", "upgrades in place to Tier 2");
+  assert.equal(loadingSurface.hidden, false, "breathing stage surface shown beneath Tier 2 tally");
+  assert.equal(splitEl.hidden, true, "split stays hidden until graph data arrives");
+
   panel.update({
     path: "",
     graph: syntheticGraph,
@@ -364,10 +407,11 @@ async function main() {
     activeLanguage: null,
     playheadCutoffTs: null,
   });
+  assert.equal(splitEl.hidden, false, "contours split revealed once graph arrives");
+  assert.equal(loadingSurface.hidden, true, "loading surface cleared once graph arrives");
   const noteCards = host.querySelectorAll(".ca-margin-note");
   assert.ok(noteCards.length >= 1, "Spatial Review Notes rendered");
   panel.suspend();
-  const stageCanvas = host.querySelectorAll(".ca-viz-canvas")[0];
   assert.equal(stageCanvas.width, 0, "suspend releases canvas backing store");
   const suspendedZero = stageCanvas.width === 0;
   panel.resume();

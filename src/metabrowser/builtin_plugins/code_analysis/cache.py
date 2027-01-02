@@ -43,6 +43,7 @@ ProjectionCache = ProgressiveCache
 
 _FDU_CACHE_SENTINEL: Final = object()
 _fdu_cache_dir: Path | None | object = _FDU_CACHE_SENTINEL
+_history_cache_dir: Path | None | object = _FDU_CACHE_SENTINEL
 
 
 def resolve_fdu_cache_dir() -> Path | None:
@@ -65,32 +66,57 @@ def resolve_fdu_cache_dir() -> Path | None:
     return fdu_dir
 
 
+def resolve_history_cache_dir() -> Path | None:
+    """Return the owner-only compressed Git history cache directory, or ``None``.
+
+    Blocking: run off the event loop via :func:`asyncio.to_thread` on request paths.
+    """
+    global _history_cache_dir
+    if _history_cache_dir is not _FDU_CACHE_SENTINEL:
+        assert _history_cache_dir is None or isinstance(_history_cache_dir, Path)
+        return _history_cache_dir
+    try:
+        base = plugin_cache_directory("code-analysis")
+        hist_dir = base / "history"
+        hist_dir.mkdir(mode=0o700, exist_ok=True)
+    except (PluginCacheUnavailableError, OSError):
+        _history_cache_dir = None
+        return None
+    _history_cache_dir = hist_dir
+    return hist_dir
+
+
 report_cache: ProgressiveCache[dict[str, object]] = ProgressiveCache(
     max_entries=PROJECTION_CACHE_MAX_ENTRIES,
     ttl_s=PROJECTION_CACHE_TTL_S,
+    cancel_when_orphaned=True,
 )
 graph_cache: ProgressiveCache[dict[str, object]] = ProgressiveCache(
     max_entries=PROJECTION_CACHE_MAX_ENTRIES,
     ttl_s=PROJECTION_CACHE_TTL_S,
+    cancel_when_orphaned=True,
 )
 history_cache: ProgressiveCache[dict[str, object]] = ProgressiveCache(
     max_entries=PROJECTION_CACHE_MAX_ENTRIES,
     ttl_s=HISTORY_CACHE_TTL_S,
+    cancel_when_orphaned=True,
 )
 raw_history_cache: ProgressiveCache[RawRepoHistory] = ProgressiveCache(
     max_entries=RAW_HISTORY_CACHE_MAX_ENTRIES,
     ttl_s=HISTORY_CACHE_TTL_S,
+    cancel_when_orphaned=True,
 )
 
 
 def forget_code_analysis_caches() -> None:
     """Clear all in-memory report/graph/history projections and the resolved disk cache path."""
-    global _fdu_cache_dir
+    global _fdu_cache_dir, _history_cache_dir
     report_cache.clear()
     graph_cache.clear()
     history_cache.clear()
     raw_history_cache.clear()
     _fdu_cache_dir = _FDU_CACHE_SENTINEL
+    _history_cache_dir = _FDU_CACHE_SENTINEL
 
 
 register_root_callback(forget_code_analysis_caches)
@@ -108,4 +134,5 @@ __all__ = [
     "raw_history_cache",
     "report_cache",
     "resolve_fdu_cache_dir",
+    "resolve_history_cache_dir",
 ]
