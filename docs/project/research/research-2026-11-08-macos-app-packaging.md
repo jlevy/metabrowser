@@ -1343,14 +1343,15 @@ environment and had the plugin mode reinstall Metabrowser with `--with`.
 [Loading Plugins from Any Source](research-2026-11-12-plugin-sources.md) found that
 install unresolvable for the motivating plugin, because of Metabrowser’s exact pins, and
 the owner ruled out reinstalling Metabrowser to add a plugin.
-[Plugin Sources, Process Isolation, and Out-of-Process Plugin Environments](../specs/active/plan-2026-11-12-plugin-sources.md)
-proposes replacing that section’s install mechanics and project-plugin sketch.
-Under the proposal, plugins would come from registered sources or a trusted repository.
-Python plugins would run on their own interpreters in workers, with operating-system
-confinement for repository plugins.
-Updating the app-managed runtime’s base would leave registered plugin environments in
-place. The plan is a draft and its eleven decisions await the owner.
-The signed bundle would continue to hold no plugins.
+[Plugin Sources, Process Isolation, and Out-of-Process Plugin Environments](../specs/archive/plan-2026-11-12-plugin-sources.md)
+proposed replacing that section’s install mechanics and project-plugin sketch.
+Under that archived proposal, plugins would have come from registered sources or a
+trusted repository, with Python plugins running on their own interpreters in workers
+under operating-system confinement for repository plugins.
+Updating the app-managed runtime’s base would have left registered plugin environments
+in place.
+That plan was archived on 2027-01-01 pending a replacement multi-backend plugin
+plan; the signed bundle continues to hold no plugins.
 
 ## References
 

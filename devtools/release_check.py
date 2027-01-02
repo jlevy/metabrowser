@@ -379,11 +379,17 @@ def evaluate_readiness(
         reh_note = matching_evidence(product, sha, ask, download)
         items.append(ReadinessItem(f"Rehearsal ({rehearsal_workflow})", "PASS", reh_note))
     except (ReleaseError, RuntimeError, ValueError) as exc:
+        detail = str(exc)
+        if not require_rehearsal:
+            detail = (
+                f"{detail} (optional for routine releases; "
+                "pass --require-rehearsal for pipeline changes)"
+            )
         items.append(
             ReadinessItem(
                 f"Rehearsal ({rehearsal_workflow})",
                 "FAIL" if require_rehearsal else "WARN",
-                str(exc),
+                detail,
             )
         )
 
@@ -403,23 +409,21 @@ def render_report(product: Product, sha: str, items: Sequence[ReadinessItem]) ->
     if product == "python":
         lines.extend(
             [
-                f"1. Rehearse safely: gh workflow run release-rehearsal.yml --ref main -f commit_sha={sha}",
-                "2. Require Python rehearsal evidence, review Nightly and run make test-live-github signed in.",
-                "   Check performance, browser and Mac visuals, and offline upgrades with the rehearsed wheel.",
-                f"3. Tag approved commit: gh api repos/jlevy/metabrowser/git/refs -f ref=refs/tags/vX.Y.Z -f sha={sha}",
-                "4. Watch publish.yml succeed on PyPI, then create public GitHub Release with --verify-tag.",
-                "5. Run post-release PyPI smoke test and fresh Agent Skill install verification.",
+                f"1. Tag approved commit directly: gh api repos/jlevy/metabrowser/git/refs -f ref=refs/tags/vX.Y.Z -f sha={sha}",
+                "2. Watch publish.yml (cache-free _release-gate.yml -> publish-pypi -> verify-pypi); if it fails, fix forward under the next patch version (or rerun transient outages at the same tag).",
+                "3. Create public GitHub Release with --verify-tag: gh release create vX.Y.Z --verify-tag --title 'CLI vX.Y.Z' --notes-file <notes>",
+                "4. Run post-release PyPI smoke test and fresh Agent Skill install verification.",
+                f"Optional (release-pipeline or packaging changes only): gh workflow run release-rehearsal.yml --ref main -f commit_sha={sha} and re-run with --require-rehearsal.",
             ]
         )
     else:
         lines.extend(
             [
-                f"1. If native CI skipped this commit, run gh workflow run macos-app.yml --ref main -f commit_sha={sha}",
-                f"   Rehearse safely: gh workflow run macos-release-rehearsal.yml --ref main -f commit_sha={sha}",
-                "2. Require app rehearsal evidence, review Nightly and run make test-live-github signed in.",
-                "   Verify setup and upgrades with the qualified PyPI CLI minimum and review app notes.",
-                f"3. Tag approved commit: gh api repos/jlevy/metabrowser/git/refs -f ref=refs/tags/macos-vX.Y.Z -f sha={sha}",
-                "4. Watch macos-release.yml (check -> test -> sign -> draft), verify draft DMG + SHA-256, and publish with --latest=false.",
+                f"1. Tag approved commit directly: gh api repos/jlevy/metabrowser/git/refs -f ref=refs/tags/macos-vX.Y.Z -f sha={sha}",
+                "2. Watch macos-release.yml (check -> cache-free test + PyPI CLI qualification -> sign -> draft); if it fails, fix forward under the next patch version (or rerun transient outages at the same tag).",
+                "3. Mandatory physical-Mac XProtect check (~30 s): make macos-check-release TAG=macos-vX.Y.Z BUILT=ci EXPECTED_TEAM_ID=$EXPECTED_TEAM_ID",
+                "4. Publish with gh release edit macos-vX.Y.Z --draft=false --latest=false, re-run make macos-check-release, and update apps/macos/PUBLISHED_RELEASE.json on main.",
+                f"Optional (release-pipeline, packaging, or signing changes only): gh workflow run macos-release-rehearsal.yml --ref main -f commit_sha={sha} and re-run with --require-rehearsal (if native CI skipped a docs-only commit, dispatch macos-app.yml with -f commit_sha={sha}).",
             ]
         )
     return "\n".join(lines)

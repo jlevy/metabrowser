@@ -575,12 +575,12 @@ status: 200
       2
     ]
   },
-  "pretty_yaml": "k: 1\nlist:\n  - 1\n  - 2\n",
   "node_count": 5,
   "max_depth": 2,
   "comments_supported": false,
   "parse_error": null,
-  "truncated": false
+  "truncated": false,
+  "yaml_available": true
 }
 --- stderr ---
 # metab api '/api/plugin/binary/chunk?path=g1-Ymlu/g1-c2FtcGxlLmJpbg' -C file://<ORIGIN>

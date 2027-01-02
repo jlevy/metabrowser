@@ -80,7 +80,7 @@ async function main() {
     fetchCalls.push({ plugin, route, params });
     return {
       parsed: { path: params.path, ok: true },
-      pretty_yaml: `path: ${params.path}\n`,
+      yaml_available: true,
       parse_error: null,
       truncated: false,
     };
@@ -209,7 +209,7 @@ async function main() {
       resolveSlow = () =>
         resolve({
           parsed: { path: params.path, singleFlight: true },
-          pretty_yaml: "",
+          yaml_available: true,
           parse_error: null,
           truncated: false,
         });
@@ -247,7 +247,7 @@ async function main() {
       resolveJoined = () =>
         resolve({
           parsed: { path: params.path, survivedT2Abort: true },
-          pretty_yaml: "",
+          yaml_available: true,
           parse_error: null,
           truncated: false,
         });
@@ -300,7 +300,7 @@ async function main() {
     }
     return Promise.resolve({
       parsed: { path: params.path, recovered: true },
-      pretty_yaml: "",
+      yaml_available: true,
       parse_error: null,
       truncated: false,
     });
@@ -364,7 +364,7 @@ async function main() {
       resolveKeep = () =>
         resolve({
           parsed: { path: params.path, kept: true },
-          pretty_yaml: "",
+          yaml_available: true,
           parse_error: null,
           truncated: false,
         });
