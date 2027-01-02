@@ -4,8 +4,8 @@
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** Draft. Replaces the stdio-worker and OS-confinement design in
-`plan-2026-11-12-plugin-sources.md` (archived in pull request #1458).
+**Status:** Draft (revised after Review A). Replaces the stdio-worker and OS-confinement
+design in `plan-2026-11-12-plugin-sources.md` (archived in pull request #1458).
 
 ## Overview
 
@@ -27,42 +27,45 @@ ever depending on `metabrowser` itself.
 
 Because the macOS app already runs one `metab serve <root>` process per opened folder,
 enabling a backend attaches it strictly to that folder’s running server via a live,
-atomic plugin overlay.
-Enabling a backend switches open files immediately to the domain’s views; disabling or
-crashing a backend reverts cleanly to built-in fallbacks without destabilizing core
-browsing or any other window.
+atomic plugin overlay scoped exclusively to trusted worktree reads.
+Enabling a backend switches open worktree files immediately to the domain’s views;
+disabling or crashing a backend reverts cleanly to built-in fallbacks without
+destabilizing core browsing, pinned Git revision tabs, or any other window.
 
 ## Goals
 
 - **Protocol boundary, not a software dependency:** Plugin backends speak a small,
-  language-agnostic HTTP/1.1 contract (`mb-backend/v1`) over a Unix domain socket (or
-  loopback HTTP with a bearer token for attached dev servers).
-  A backend never needs to install or pin `metabrowser` or share its dependency lock.
+  language-agnostic HTTP/1.1 contract (`mb-backend/v1`) over a private Unix domain
+  socket (or authenticated loopback HTTP with mandatory bearer credentials for attached
+  dev servers). A backend never needs to install or pin `metabrowser` or share its
+  dependency lock.
 - **Instant per-repo activation without restart:** Enabling or attaching a backend on a
   running `metab` server hot-mounts its manifests, static assets, data hooks, and log
-  adapters and notifies open tabs over `/api/events` so the active file switches to the
-  new UI immediately.
-- **Complete isolation across repositories:** Enabling a backend for one repository
-  affects only that repository’s server instance and never changes behavior, memory
-  footprint, or stability in other open repositories.
+  adapters and reconciles open tabs over `/api/events` so the active worktree file
+  switches to the new UI immediately and recovers cleanly across disconnects.
+- **Scoped routing and lifecycle isolation across repositories and sources:** Enabling a
+  backend for one repository affects only trusted worktree reads on that server instance
+  and never alters pinned Git revisions, untrusted mirrors, or other open repositories.
 - **Fault containment:** A slow, broken, crashing, or missing backend never blocks
   window startup, never stalls core routes, and degrades only its own routes and views
-  via `plugin_error` envelopes and `/api/health` subsystem diagnostics.
+  via `plugin_error` envelopes, per-backend concurrency bounds, and `/api/health`
+  subsystem diagnostics.
 - **Works for both library repos and downstream consumers:** Opening either a domain
   library repository or a downstream application repository that depends on that library
   in its `.venv` passively discovers the available backend without executing repository
-  code, then launches it inside the repository’s own environment once the user approves.
+  code, then launches it inside the approved checkout’s own environment once the user
+  approves out-of-DOM.
 - **Single-origin security and CLI parity preserved:** Proxying through `metab` keeps
   `connect-src 'self'`, `_HostValidationMiddleware`, macOS `WKWebView` single-origin
   bridges, `metab remote` single-tunnel SSH forwarding, and full `metab show`,
   `metab api`, and `metab doctor` CLI parity intact by construction.
 - **Multi-backend federation:** One `metab` server can mount multiple backends at once
   (and one backend process can serve multiple plugins), allowing both manifest-level
-  extension (new kinds, extra view tabs on existing kinds, wire-level tables and
-  containers) and same-origin frontend data merging across backends.
+  extension (new kinds, extra view tabs on existing kinds, wire-level tables, and
+  hook-backed containers) and same-origin frontend data merging across backends.
 - **Low-friction Python authoring:** Ship an optional, tiny helper package
   (`metabrowser-backend`) that eliminates boilerplate for Python plugin authors while
-  remaining strictly optional to the protocol.
+  remaining strictly optional to the language-neutral protocol and conformance fixtures.
 
 ## Non-Goals
 
@@ -71,27 +74,39 @@ browsing or any other window.
   maintaining cross-platform kernel confinement (`sandbox-exec`, Landlock, seccomp
   allowlists, signed-app TCC attribution) adds severe complexity while in-page plugin
   JavaScript still shares the application origin’s authority.
-  In this design, enabling a backend is an explicit, honest trust decision for a
-  repository or local service the user trusts; process separation provides **dependency
-  isolation, crash resilience, and clean lifecycle**, not untrusted-code sandboxing.
+  In this design, enabling a backend is an explicit, honest trust decision: trusted
+  backend code runs with the user’s OS filesystem privileges and trusted JS shares the
+  page’s JavaScript thread.
+  Process separation provides **dependency isolation, deterministic routing isolation,
+  crash recovery, and clean lifecycle**, not untrusted-code sandboxing.
 - **Confining in-page plugin JavaScript:** Trusted backend JS runs in the application
-  page under `window.metabrowser` with error-boundary fault containment per view mount.
+  page under `window.metabrowser` with error-boundary fault containment per view mount
+  and reversible UI registration.
   An isolated `iframe sandbox` and `postMessage` view tier for untrusted third-party UIs
   is out of scope and can be layered independently later without changing
   `mb-backend/v1`.
 - **Automatic execution of repository code:** Opening a folder never spawns a
-  repository’s backend or runs its interpreter until the user explicitly enables it.
+  repository’s backend or runs its interpreter until the user explicitly approves it
+  through an out-of-DOM surface (CLI or macOS native sheet).
 - **Automatic environment provisioning:** Metabrowser reports when a declared
   environment is missing rather than guessing `uv sync` or executing repository build
   commands.
 - **Git-pin and untrusted-mirror backend execution in v1:** Backends activate only on
-  trusted local folder roots (`--untrusted`, Git URL mirrors, and pinned revisions stay
-  built-in only). A read-only host content callback for Git pins is deferred until a real
-  backend needs it.
-- **Replacing `[[external_tool]]` or `--plugins-dir`:** Pure JS-only plugins stay on
-  `--plugins-dir`, and stateless CLI binaries (`fdu`, linters) stay on
-  `[[external_tool]]` and `plugin_subprocess.py`. HTTP backends complete the third tier
-  for stateful, library-heavy, or repo-scoped plugins.
+  trusted local worktree reads (`--untrusted`, Git URL mirrors, and pinned Git
+  revisions—even inside a server whose primary root is a trusted local checkout—stay
+  built-in only and cause zero backend calls).
+  A read-only host content callback for Git pins is deferred until a real backend needs
+  it.
+- **Windows supervised sidecars in v1:** Python’s `asyncio` excludes Unix-domain
+  connection and server APIs on Windows, and `src/metabrowser/home.py` currently fails
+  closed on Windows for private storage.
+  Windows v1 supports explicit, bearer-authenticated loopback attachment
+  (`metab serve --backend`); supervised Windows sidecars are gated on verified Windows
+  private storage and process-tree cleanup.
+- **Replacing `[[external_tool]]`, installed entry points, or `--plugins-dir`:** Pure
+  JS-only plugins stay on `--plugins-dir`, installed plugins keep working, and stateless
+  CLI binaries (`fdu`, linters) stay on `[[external_tool]]` and `plugin_subprocess.py`.
+  HTTP backends complete the tier for stateful, library-heavy, or repo-scoped plugins.
 
 ## Background
 
@@ -104,18 +119,18 @@ Three concrete consumer patterns drive this design:
    Markdown specs, JSON resource reports, generated structure reports, and two JSONL
    execution-log formats), six server-side JSON `GET` hooks computing graph models,
    charts, and rollups using the library’s own Pydantic and SoftSchema models, two JSONL
-   log adapters feeding Metabrowser’s built-in Log viewer and live tailing, and browser
-   views reusing core `markdown` and `agents` providers via `mb.plugins.load(...)`.
-   Today this plugin must install into Metabrowser’s Python environment and pin an exact
-   `metabrowser` release, causing version skew and unresolvable dependency conflicts
-   against the global `metab` CLI and macOS app.
+   log adapters feeding Metabrowser’s built-in Log viewer and live `/api/stream`
+   tailing, and browser views reusing core `markdown` and `agents` providers via
+   `mb.plugins.load(...)`. Today this plugin must install into Metabrowser’s Python
+   environment and pin an exact `metabrowser` release, causing version skew and
+   unresolvable dependency conflicts against the global `metab` CLI and macOS app.
 2. **A downstream application repository depending on that library:** An application
    repository locks the workflow library in its own `.venv` alongside its own domain
    extensions (loaded dynamically by the library’s hooks) and potentially its own
    app-specific plugin views.
-   When opened in the native macOS app, the user wants a one-click way to enable the
-   repository’s plugin backends inside that repository’s `.venv` so domain files render
-   immediately, without altering any other open window.
+   When opened in the native macOS app, the user wants a one-click way (through a native
+   approval sheet) to enable the repository’s plugin backends inside that repository’s
+   `.venv` so domain files render immediately, without altering any other open window.
 3. **Polyglot or externally managed local backends:** A developer iterating on a plugin
    with hot reload or a debugger, or a repository whose domain engine is written in
    Rust, Go, or Node, wants to attach a local HTTP server directly to a running
@@ -142,102 +157,166 @@ OS-level kernel confinement layer across macOS, Linux, and Windows even though b
 UI code remained in-origin.
 Moving to an explicit-trust HTTP protocol removes both commitments while directly
 reusing the HTTP contracts Metabrowser already exposes for data hooks, static assets,
-navigation containers, and table sources
+hook-backed containers, and table sources
 ([arch-plugin-system.md](../../architecture/arch-plugin-system.md)).
 
 ## Design
 
 ### Approach
 
-Separate **where plugin code runs** from **how the browser reaches it**:
+Separate **where plugin code runs**, **who authorizes execution**, and **how the browser
+reaches it**:
 
 ```text
-Browser / macOS WKWebView / metab CLI
-        │  Single origin: http://127.0.0.1:<port>
-        │  (CSP connect-src 'self', Host allowlist, metab remote SSH tunnel, CLI parity)
-        ▼
+Browser / macOS WKWebView                     Operator CLI / macOS Native Sheet
+  │ Single origin: http://127.0.0.1:<port>      │ Out-of-DOM authority:
+  │ (read, toggle already-approved only)        │ - State-home DirLock backends.toml
+  ▼                                             │ - Private 0700 per-server control socket
 Core `metab` server (one process per opened folder)
-  ├── Static built-in plugins (always available, cannot be shadowed)
-  ├── Live PluginRuntimeSnapshot overlay (atomic swap, SSE `plugins_changed`)
-  │     ├── Passive discovery (.metabrowser/backends.toml and .venv entry_points.txt)
-  │     ├── Per-clone trust registry (~/.local/state/metabrowser/backends.toml)
-  │     └── Dynamic reverse proxy, circuit breaker, and /api/health subsystems
+  ├── base_snapshot (built-ins, installed entry points, --plugins-dir; immutable)
+  │     └── ALWAYS used for pinned Git revisions, --untrusted roots, and Git mirrors
+  ├── worktree_snapshot (base_snapshot and active backends; single-owner atomic swap)
+  │     ├── Scoped strictly to trusted local worktree reads (per-request bound source)
+  │     ├── Overlay fingerprint in /api/file ETags and projection/sniff caches
+  │     └── Dynamic reverse proxy (buffered hooks, verified static assets, concurrency cap)
   └── Trusted Plugin Backends (separate processes, own runtime/env, language-agnostic)
-        ├── Supervised local sidecar (Unix domain socket and stdin-EOF lifeline)
-        └── Attached external or dev server (Unix socket or loopback HTTP with bearer token)
+        ├── Supervised local sidecar (0700 Unix socket, Darwin guardian / Linux PDEATHSIG)
+        └── Attached external or dev server (Unix socket, or loopback HTTP with mandatory bearer)
 ```
 
 ### The `mb-backend/v1` Wire Protocol
 
-A backend is any HTTP/1.1 server speaking `mb-backend/v1` over either a **Unix domain
-socket** (default for supervised local sidecars on macOS and Linux—eliminating port
-collisions, macOS Local Network prompts, and stray browser-tab access) or **loopback
-HTTP** (`127.0.0.1:<port>` with `Authorization: Bearer <token>` for attached dev
-servers).
+A backend is any HTTP/1.1 server speaking `mb-backend/v1` over either:
+
+- **Unix domain socket** (default for supervised local sidecars on macOS and Linux,
+  placed inside a per-server `0700` runtime directory—eliminating port collisions, macOS
+  Local Network prompts, and stray browser-tab access), or
+- **Loopback HTTP (`127.0.0.1:<port>`) with mandatory `Authorization: Bearer <token>`**
+  on **every endpoint** (`/_mb/health`, `/_mb/manifest`, `/_mb/static/*`, `/_mb/hook/*`,
+  and all optional extension endpoints).
+  Unauthenticated TCP backends are refused.
 
 One backend process may expose **one or more plugins**, and one `metab` server may mount
 **multiple backend processes** simultaneously.
+
+#### Credential Handling and Peer Identity
+
+- **No secrets in URLs, argv, logs, or browser payloads:** Bearer tokens are read only
+  from an environment variable (`--token-env VAR` or `METABROWSER_BACKEND_TOKEN_<ID>`),
+  a `0600` token file (`--token-file PATH`), or stdin during `metab backends attach`.
+  Tokens are never accepted on CLI flags or inside target URLs and are redacted from
+  stderr logs, event logs, and diagnostics.
+- **Peer identity on handshake and reconnect:** `GET /_mb/health` returns `backend_id`
+  and a random per-process `instance_id` minted when the backend starts.
+  Attached TCP sessions bind to `(backend_id, instance_id, manifest_digest)`. If a
+  reconnect or health check observes a different `backend_id` or `instance_id` (for
+  example, another local process reusing a port after restart), core trips the backend
+  into `peer_changed`, refuses to serve its routes or assets, and requires explicit
+  operator re-attachment rather than silently mounting swapped JavaScript.
+
+#### Versioning and Optional Capability Separation
+
+The wire contract separates three orthogonal version dimensions:
+
+1. **Wire protocol (`protocol: "mb-backend/v1"`):** Transport and `/_mb/*` endpoint
+   framing.
+2. **Plugin SDK (`sdk_version` in each plugin’s `manifest.toml`):** Browser SDK and
+   manifest schema compatibility, checked by `manifest.py`’s pre-schema Cargo caret gate
+   (`mb-jn5e`).
+3. **Optional backend capabilities (`capabilities: ["log_adapter", "table_source"]` in
+   `/_mb/health`):** Feature flags declaring which optional extension endpoints the
+   backend implements, validated by language-neutral JSON conformance fixtures.
 
 #### Required Endpoints
 
 | Method and Path | Purpose | Wire Contract |
 | --- | --- | --- |
-| `GET /_mb/health` | Liveness and protocol handshake | `200 OK` JSON: `{protocol: "mb-backend/v1", backend_id, status: "ok" \| "degraded", plugins: [...], detail?: string}` |
+| `GET /_mb/health` | Liveness, handshake, and peer identity | `200 OK` JSON: `{protocol: "mb-backend/v1", backend_id, instance_id, capabilities: [...], status: "ok" \| "degraded", plugins: [...], detail?: string}` |
 | `GET /_mb/manifest` | Plugin declarations and asset inventories | `200 OK` JSON: `{protocol: "mb-backend/v1", generation: "<digest>", plugins: [{name, manifest_toml, assets: [{path, sha256, bytes}]}]}` |
-| `GET /_mb/static/<plugin>/<file>` | Browser JS, CSS, templates, and icons | Raw file bytes with `Content-Type` and optional `ETag`. Core proxies at `/plugin-static/<plugin>/<file>` under a generation stamp and enforces `X-Content-Type-Options: nosniff`. |
-| `ANY /_mb/hook/<plugin>/<route>` | Domain data-hook routes declared in `[[data_hook]]` | Proxied by core at `/api/plugin/<plugin>/<route>` preserving query string, method, bounded request body, and streaming or conditional responses (`If-None-Match`, `ETag`, `Cache-Control`, `Accept-Encoding`). |
+| `GET /_mb/static/<plugin>/<file>` | Browser JS, CSS, templates, and icons | Manifest-inventory-only raw bytes with `Content-Type`. Core serves under content-stamped `/plugin-static/<plugin>/<sha256>/<file>`, verifies exact `bytes` length and `sha256` before caching or forwarding, enforces `X-Content-Type-Options: nosniff`, and returns HTTP `404` or `502` on missing or mismatched assets (never a `200` JSON envelope). |
+| `ANY /_mb/hook/<plugin>/<route>` | Domain data-hook routes declared in `[[data_hook]]` | Proxied at `/api/plugin/<plugin>/<route>` only for methods declared in `[[data_hook]].methods`. In v1, core **buffers** responses up to a measured byte cap before sending `http.response.start`, guaranteeing that timeouts, disconnects, oversize bodies, or 5xx replies convert cleanly into `plugin_error` without partial-body corruption. Streaming hooks are deferred until a concrete consumer needs post-commit abort and cancellation semantics. |
 
 #### Optional Extension Endpoints (Federated Wire Surfaces)
 
+- **Containers reuse existing `[[kind]].container` hooks:** Existing `manifest.py`
+  already models container expansion via `[[kind]].container.children` naming one of the
+  plugin’s declared `[[data_hook]]` routes.
+  Remote containers reuse that exact contract over `/_mb/hook/<plugin>/<route>` with no
+  separate `[[container]]` manifest table or `/_mb/container/*` endpoint.
+
 | Method and Path | Purpose | Wire Contract |
 | --- | --- | --- |
-| `POST /_mb/log-adapter/<plugin>/<adapter>/parse` | JSONL log parsing for built-in Log view and live `/api/tail` and `/api/stream` | Request JSON: `{lines: [str, ...], flush: bool, session_id?: str}`. Response JSON: `{events: [LogEvent, ...]}` matching `metabrowser.logutil.parsing.LogEvent`. |
-| `GET /_mb/container/<plugin>/<kind>/children` | Navigation container expansion | Matches existing container wire shape: `?path=<container>` → `{children: [{name, path, badge?, muted?}]}`. |
-| `GET /_mb/table/<plugin>/<kind>/{tables,schema,rows,record,card}` | Built-in Table view over backend-owned tabular formats | Matches the exact wire envelopes already defined in `metabrowser.table_source` (`tables_wire`, `schema_wire`, `page_wire`, `record_wire`, `card_wire`, `error_wire`). |
+| `POST /_mb/log-adapter/<plugin>/<adapter>/parse` | Stateful JSONL log parsing for `/api/file` and live `/api/stream` | Request JSON: `{session_id?: str, seq?: int, lines: [str, ...], flush: bool, close?: bool}`. Response JSON: `{events: [LogEvent, ...]}` matching `metabrowser.logutil.parsing.LogEvent` (and `410 Gone` if an expired `session_id` is referenced). |
+| `GET /_mb/table/<plugin>/<kind>/{tables,schema,rows,record,card}` | Built-in Table view over backend-owned tabular formats | Matches `metabrowser.table_source` wire envelopes (`tables_wire`, `schema_wire`, `page_wire`, `record_wire`, `card_wire`, `error_wire`) and the language-neutral JSON conformance fixtures covering query validation, cursors, generations, and refusal payloads. |
 
-#### Host-Injected Context Headers (Core to Backend)
+#### Stateful Log-Adapter Session and Replay Contract
 
-On every proxied request, core injects:
+Live JSONL streaming (`src/metabrowser/sse.py`, route `/api/stream`; there is no
+`/api/tail` route) retains stateful parser context across batches and primes new readers
+to a complete-line cursor:
 
-- `X-Metabrowser-Protocol: mb-backend/v1`
-- `X-Metabrowser-Root: <canonical served root path>`
-- `X-Metabrowser-Subject: folder` (reserved for future source kinds)
-- `X-Metabrowser-Deadline-Ms: <remaining budget in ms>`
-- `X-Metabrowser-Request-Id: <correlation id for event log spans>`
+- **One-shot `/api/file` parse:** Core sends a self-contained single-pass parse (or
+  bounded chunks under one ephemeral `session_id` ending with
+  `flush: true, close: true`). Failed or degraded parses are never cached.
+- **Per-reader `/api/stream` session:** Each SSE reader owns its own `session_id` with
+  monotonic `seq` starting at `0`. When connecting at `start_cursor > 0`, core replays
+  prefix lines up to the complete-line `acknowledged_cursor` (bounded by
+  `_LARGE_FILE_BYTES`, matching `_prime_parser_to_cursor` in `sse.py`) before streaming
+  appends.
+- **Abandon-and-re-prime recovery:** If a batch request times out, returns a transport
+  or 5xx error, drops a reply (leaving backend `seq` ambiguous), or gets `410 Gone`
+  after a backend restart or idle expiry, core abandons that `session_id`, opens a fresh
+  `session_id`, and re-primes from line `0` to `acknowledged_cursor` without re-emitting
+  already-acknowledged events.
+  On SSE disconnect, file rotation, or truncation, core sends a best-effort
+  `close: true`, and backends enforce an idle session TTL and a maximum active-session
+  cap so abandoned sessions never leak memory.
 
-#### Host-Enforced Proxy Policy (Backend to Browser)
+#### Outbound Header Allowlist and Host-Enforced Proxy Policy
 
 Core owns the HTTP boundary (`plugin_loader/static_assets.py` and the new backend proxy)
-and never forwards backend responses blindly:
+and never forwards headers or responses blindly:
 
-- Always sets `X-Content-Type-Options: nosniff`.
-- Strips hop-by-hop headers and refuses `Set-Cookie`, `Access-Control-*`, and `Location`
-  redirects from backend hooks.
-- Blocks backends from injecting core-owned `X-Metabrowser-*` response headers.
-- Enforces measured per-request timeouts and response byte limits; timeouts, connection
-  refusals, malformed responses, or 5xx replies map to core’s existing degraded
-  `plugin_error` JSON envelope (`200 OK` with
-  `{type: "plugin_error", plugin, route, error, detail, warning}` and
-  `Cache-Control: no-store`, matching `plugin_loader/static_assets.py`) and record a
-  structured span in `event_log`.
-- Validates every manifest returned by `/_mb/manifest` through `PluginManifest` and the
-  SDK version gate (`manifest.py`, pre-schema `0.MINOR[.PATCH]` check from `mb-jn5e`). A
-  backend plugin that fails validation or collides with a built-in plugin name is
-  refused with a clear diagnostic while valid sibling plugins and all built-ins keep
-  running.
+- **Outbound (Core to Backend):** Core builds outbound headers from an explicit
+  allowlist (stripping caller `Authorization`, `Cookie`, and any incoming
+  `X-Metabrowser-*` headers), attaches the backend’s configured bearer credential when
+  using loopback HTTP, and injects host context headers exactly once:
+  - `X-Metabrowser-Protocol: mb-backend/v1`
+  - `X-Metabrowser-Root: <canonical served root path>`
+  - `X-Metabrowser-Subject: worktree`
+  - `X-Metabrowser-Deadline-Ms: <remaining budget in ms>`
+  - `X-Metabrowser-Request-Id: <correlation id for event log spans>`
+- **Inbound (Backend to Browser):**
+  - Always sets `X-Content-Type-Options: nosniff`.
+  - Strips hop-by-hop headers and refuses all `3xx` redirects, `Set-Cookie`,
+    `Access-Control-*`, `Location`, and backend-supplied `X-Metabrowser-*` headers
+    before mounting or forwarding.
+  - Enforces measured per-request timeouts, buffered response byte caps, and
+    **per-backend in-flight concurrency and queue bounds** so a burst of slow backend
+    requests cannot exhaust host connections or stall core routes.
+  - Maps hook timeouts, connection refusals, saturation, malformed responses, oversize
+    bodies, or 5xx replies to core’s existing degraded `plugin_error` JSON envelope
+    (`200 OK` with `{type: "plugin_error", plugin, route, error, detail, warning}` and
+    `Cache-Control: no-store`, matching `plugin_loader/static_assets.py`) and records a
+    structured span in `event_log`. Static asset errors always return HTTP error status
+    codes (`404` or `502`), never a `200` JSON envelope.
 
-### Declarative Manifest Extensions
+### Declarative Remote Manifest Subset and Deterministic Ownership
 
-To support HTTP backends without executing backend code on the classification hot path:
+Remote manifests are validated against a **strict declarative-only subset** before any
+import-capable loader or offer resolver ever inspects them:
 
-1. **Manifest `[[data_hook]]` without Python `sidekick`:** For a remote backend
-   manifest, `[[data_hook]]` requires `route` and `methods` while `sidekick` is omitted
-   (core dispatches to `/_mb/hook/<plugin>/<route>`). Existing in-process entry-point
-   manifests keep requiring `sidekick`.
+1. **No in-process Python callables:** Remote manifests must omit every field that
+   imports or invokes local Python or binaries (`[plugin].register`,
+   `[[data_hook]].sidekick`, `[[table_source]].adapter`, `offer`, `directory_offer`,
+   `availability`, and `[[external_tool]]`). Any manifest containing a forbidden field
+   is rejected with a clear diagnostic while valid sibling plugins stay mounted.
 
-2. **Declarative `[[log_adapter]]` head predicates:** A backend plugin that serves
-   custom `.jsonl` formats declares bounded, host-evaluated head predicates in its
-   manifest:
+2. **Remote `[[data_hook]]`:** Requires `route` and explicit `methods` (without
+   `sidekick`), dispatched to `/_mb/hook/<plugin>/<route>`.
+
+3. **Declarative `[[log_adapter]]` head predicates:** A backend plugin serving custom
+   `.jsonl` formats declares bounded, host-evaluated head predicates in its manifest:
 
    ```toml
    [[log_adapter]]
@@ -257,55 +336,134 @@ To support HTTP backends without executing backend code on the classification ho
    Core evaluates these bounded predicates over the existing
    `_JSONL_ADAPTER_SNIFF_LINES` prefix in `server.py` without waking any backend for
    unrelated `.jsonl` files.
-   Only files that match a backend-owned adapter call
-   `POST /_mb/log-adapter/<plugin>/<adapter>/parse` during `/api/file` and live
-   `/api/tail` and `/api/stream` tailing.
+   Only files matching a backend-owned adapter call
+   `POST /_mb/log-adapter/<plugin>/<adapter>/parse` during `/api/file` and
+   `/api/stream`.
 
-3. **Wire-backed `[[table_source]]`:** A backend manifest may declare `[[table_source]]`
-   with `kind` and `wire = true` (omitting `adapter = "mod:fn"`), routing
-   `/api/plugin/table/*` for that kind through `/_mb/table/<plugin>/<kind>/*`.
+4. **Wire-backed `[[table_source]]`:** Declares `kind` and `wire = true` (omitting
+   `adapter`), routing `/api/plugin/table/*` for that kind through
+   `/_mb/table/<plugin>/<kind>/*`.
 
-### Live Hot-Enable and Hot-Disable (`PluginRuntimeSnapshot`)
+5. **Deterministic ownership, non-overridable built-ins, and requirement
+   recomputation:**
+   - **Built-in surfaces are non-overridable:** Remote backends cannot shadow a built-in
+     plugin name, a built-in `(kind, view_id)` slot (remote backends may append new view
+     IDs to a built-in kind, never replace an existing built-in view ID), a built-in
+     log-adapter name, or a built-in table-source kind.
+   - **Unique ownership across backends:** Across active backends, plugin names,
+     `(kind, view_id)` slots, log-adapter names, and table-source kind bindings must
+     have unique owners. Collisions are resolved deterministically by canonical
+     `(backend_id, plugin_name)` ordering—never by startup or enable order—rejecting the
+     colliding plugin with a diagnostic while healthy siblings remain mounted.
+   - **Deterministic classifier precedence:** Built-in vs backend kind rules break ties
+     by explicit manifest priority and then canonical `(backend_id, plugin_name)`.
+   - **Live `requires` recomputation:** Every overlay swap re-runs
+     `resolve_requirements` (`discovery.py`). If a backend providing plugin `X` is
+     disabled or degrades, any backend plugin requiring `X` is cleanly suspended in the
+     new snapshot and restored when `X` returns.
+
+### Live Hot-Enable, Per-Request Source Selection, Cache Identity, and Reversible Browser Activation
 
 Today `server.py` builds `_LOADED_PLUGINS`, `_PLUGIN_KIND_RULES`,
-`_PLUGIN_VIEWS_BY_KIND`, `_PLUGIN_CLASSIFY`, and mounted Starlette routes once at module
-import time. Enabling a backend inside a running Metabrowser window requires making the
-overlay dynamic without adding lock contention to hot request paths:
+`_PLUGIN_VIEWS_BY_KIND`, `_PLUGIN_CLASSIFY`, and Starlette routes once at import time,
+and `git/content_routes.py` imports those globals directly.
+Making activation live and safe across multi-source servers requires five coordinated
+invariants:
 
-1. **Immutable runtime snapshot:** Extract plugin runtime state in `server.py` into a
-   frozen `PluginRuntimeSnapshot` dataclass (`builtins` base and active `backends`
-   overlay) stored on `app.state.plugin_runtime`:
-   - `plugins` (ordered list: built-ins, entry points, `--plugins-dir`, active backends)
-   - `text_classifier`, `binary_classifier`, `magic_rules`, `folder_markers`
-   - `views_by_kind`, `folder_offers`, `directory_offers`, `file_offers`
-   - `asset_config_payload` (exact JSON shape consumed by
-     `MetabrowserPluginHost.configureAssets`)
-   - `backend_routes` (lookup map `(plugin_name, route) -> BackendClient`)
-   - `remote_log_adapters` (declarative detectors and `BackendClient` parser binding)
-   - `generation` (monotonic integer incremented on every overlay change)
-2. **Fixed Starlette catch-all dispatchers:** Mount two stable routes once at startup
-   for backend-owned static files and hooks (falling back from static built-in routes or
-   resolving through `app.state.plugin_runtime`), avoiding mutating Starlette’s router
-   table at runtime.
-3. **Atomic swap and live browser update:**
-   - Enabling, disabling, restarting, or tripping the circuit breaker on a backend
-     builds a new `PluginRuntimeSnapshot`, swaps `app.state.plugin_runtime` atomically,
-     clears `_JSONL_ADAPTER_CACHE`, updates `tree.set_folder_markers`, and broadcasts a
-     `plugins_changed` SSE event on `/api/events` carrying
-     `{generation, changed_backends}`.
-   - Add `GET /api/plugins/assets` returning the current `asset_config_payload`.
-   - In `static/plugin-sdk.js`, make `MetabrowserPluginHost.configureAssets(config)`
-     re-entrant on hot updates: register newly added plugin descriptors, detach removed
-     plugins’ view registrations and stale stylesheet tags cleanly, and keep already
-     loaded built-in plugins untouched.
-   - In `static/app.js`, handling `plugins_changed` fetches `/api/plugins/assets`, calls
-     `configureAssets`, clears `fileCache` and `fileETags`, marks retained preview
-     surfaces dirty in `surface-store.js`, updates folder markers in the tree, and
-     re-renders the currently open file or folder if its kind or view list changed—so an
-     open domain document transitions immediately to its custom UI.
-4. **Frontend view fault containment:** Wrap plugin `render()` and `dispose()` calls in
-   `view-composition.js` so an exception from a backend plugin’s JS stays scoped to that
-   view tab with a clean fallback notice and never breaks navigation or other tabs.
+#### 1. Per-Request Source Selection (`base_snapshot` vs `worktree_snapshot`)
+
+A single `metab serve` process can serve working-tree reads and pinned Git revision
+reads simultaneously (`src/metabrowser/tree_sources.py` binds `scope[_BOUND_SOURCE]` and
+`source_for_read`; `git/content_routes.py` reads revisions under
+`UNTRUSTED_CAPABILITIES`):
+
+- Core keeps an immutable **`base_snapshot`** (built-ins, installed entry points, and
+  `--plugins-dir`, overlay digest `"base"`) alongside an atomically swapped
+  **`worktree_snapshot`** (`base_snapshot` plus active trusted backends).
+- Every request—shell HTML, `/api/plugins/assets`, `/api/file`, `/api/folder`,
+  `/api/plugin/*`, `/plugin-static/*`, `/api/stream`, container/table routes, and
+  `git/content_routes.py`—captures **one** snapshot at request entry via
+  `effective_plugin_runtime(app, bound_source, capabilities)` and passes it through
+  classification, views, offers, folder markers, tables, and hooks.
+- **Only trusted local worktree reads (`source.kind == "worktree"` with trusted
+  capabilities) receive `worktree_snapshot`.** Pinned revisions, `--untrusted` folders,
+  and Git mirrors always resolve `base_snapshot` and cause zero backend requests.
+  In the browser, backend views apply only to worktree pages and never to revision tabs.
+
+#### 2. Single-Owner Publication and SSE Reconnect Recovery
+
+- **`BackendManager`** serializes all desired-state transitions (enable, disable,
+  attach, detach, restart, circuit-breaker trip) and `worktree_snapshot` publication
+  under one asyncio lock.
+- **Attempt IDs:** Every pending start, health poll, restart, attach, or breaker
+  callback carries a monotonic `attempt_id`. Before publishing a ready client into a new
+  `PluginRuntimeSnapshot`, `BackendManager` verifies `attempt_id` still matches the
+  backend’s current desired state; superseded clients are immediately closed without
+  ever reaching `worktree_snapshot`.
+- **Snapshot identity and reconnect reconciliation:** Every snapshot carries
+  `server_instance_id` (random per server process), monotonic `generation`, and
+  deterministic `overlay_digest` (SHA-256 over canonical active
+  `(plugin_name, manifest_digest)`, or `"base"`).
+  - The initial shell bootstrap, `GET /api/plugins/assets`, the `/api/events` initial
+    SSE `snapshot` frame (`events_route.py` skips pre-connect ring events by design),
+    and live `plugins_changed` SSE events
+    (`{server_instance_id, generation, overlay_digest, changed_backends}`) all carry
+    `(server_instance_id, generation)`.
+  - On every SSE connect, reconnect, or `FsResyncRequired`, the browser compares the
+    frame’s `(server_instance_id, generation)` against its last applied pair; on any
+    mismatch it fetches `/api/plugins/assets`, discards any out-of-order response older
+    than the latest applied generation, and reconciles.
+
+#### 3. Fixed Dynamic Dispatchers and Cache / ETag Identity
+
+- Mount two fixed Starlette catch-all dispatchers at startup for dynamic
+  `/plugin-static/` and `/api/plugin/` lookup through the request’s captured snapshot
+  (never mutating Starlette’s router table at runtime).
+- **ETags and validators:** Include `overlay_digest` via `build_scoped_etag` in **both**
+  `/api/file` ETag paths (compressed `pre_etag` and main `etag` in `server.py`) and in
+  any folder/catalog/retained-view cache keys whose payload depends on active plugin
+  classification or views.
+  Using a content-derived `overlay_digest` (not only an in-memory counter) stays
+  coherent across server restarts and prevents stale HTTP `304` responses when a backend
+  is enabled, disabled, or replaced on an unchanged file.
+- **Projection and sniff caches:** Key `_PARSE_CACHE` (`projections.py`) and
+  `_JSONL_ADAPTER_CACHE` by `(filepath, overlay_digest)`, reject late writes from prior
+  generations, and **never cache a degraded or failed remote parse** so transient
+  backend errors remain immediately retryable upon recovery.
+
+#### 4. Reversible Browser Activation (`activate(mb)`)
+
+Because browsers cache imported ES module URLs for the lifetime of a document, clearing
+host maps alone does not re-run top-level registration on re-enable, and a slow `import`
+can finish after a backend is disabled:
+
+- **Explicit activation contract for hot-loadable modules:** Backend plugin modules
+  export `export function activate(mb) { ... return () => { /* dispose */ }; }` (while
+  existing built-in and static `--plugins-dir` plugins keep their existing top-level
+  registration unchanged).
+- **Generation-scoped registrar:** `MetabrowserPluginHost` passes a registrar `mb` bound
+  to `(pluginName, activationToken)` and records every registered view, contribution
+  slot, stylesheet `<link>`, and listener in one `ActivationRecord`.
+  - If an async `import()` completes after the plugin was disabled or superseded by a
+    newer generation, `activate` is not called (and any stale registrar calls are
+    refused).
+  - On disable or replacement, the host calls the disposer inside an error boundary,
+    revokes all tracked views, contributions, stylesheets, and listeners, clears
+    `_pluginLoads`, `_pluginStyleLoads`, and `_pluginAssetLoads` entries for that
+    plugin, and cascades revocation to dependent plugins whose `requires` broke.
+  - On **re-enable of the exact same URL**, calling `mod.activate(freshRegistrar)`
+    re-registers all views cleanly even when the browser returns the cached ES module
+    namespace; when backend asset digests change, content-stamped
+    `/plugin-static/<plugin>/<sha256>/<file>` URLs force a fresh module import.
+  - In `static/app.js`, applying a new asset generation clears `fileCache` and
+    `fileETags`, marks retained preview surfaces dirty in `surface-store.js`, refreshes
+    tree folder markers, and re-renders an active worktree view if its kind or views
+    changed.
+- **Scope of revocation:** View-mount `render()` and `dispose()` run inside error
+  boundaries in `view-composition.js`. Revocation cleanly removes UI registrations,
+  stylesheets, listeners, and active mounts; it cannot unload arbitrary JavaScript
+  already evaluated in the page heap without reloading the tab, which is why backends
+  are explicitly trusted.
 
 ### Multi-Backend Frontend and API Federation
 
@@ -314,113 +472,158 @@ origin:
 
 - **Cross-backend view composition:** A plugin view can fetch from core routes (for
   example, `/api/plugin/agents/charts` or `/api/file`) and from multiple mounted
-  backends in parallel without CORS or multi-origin CSP changes.
-- **Extra view tabs on existing kinds:** Because `PluginRuntimeSnapshot` runs
-  `merge_views` across built-ins and active backends, a backend can register additional
-  view tabs on built-in kinds (`markdown`, `json`, `folder`) or on another backend’s
-  kinds.
-- **Shared SDK federation helper (`mb.federate`):** Add a small browser SDK helper built
-  on `request-error.js` and `navigation.js` claims that fans out requests across named
+  backends in parallel without CORS, multi-origin CSP changes, or server-to-server
+  reverse callbacks.
+- **Extra view tabs on existing kinds:** A backend can append new view tabs onto
+  built-in kinds (`markdown`, `json`, `folder`) or onto another backend’s kinds while
+  preserving non-overridable built-in view IDs.
+- **Shared SDK federation helper (`mb.federate`):** A small browser SDK helper built on
+  `request-error.js` and `navigation.js` claims that fans out requests across named
   plugin hook routes, aborts on navigation, and returns `{results, degraded}` so
   multi-backend views degrade partially when one backend is unavailable.
-- **Folder Overview and contribution slots:** Expose safe registration over
+- **Folder Overview and contribution slots:** Generation-scoped registration over
   `static/contribution-registry.js` and `mb.objects` so enabled backends can contribute
-  Folder Overview cards or status badges alongside core inventory metadata, cleanly
-  disposed if the backend is disabled.
+  Folder Overview cards or status badges alongside core inventory metadata and have them
+  revoked automatically on disable.
 
-### Discovery, Trust, and Lifecycle
+### Discovery, Exact Launch Binding, Out-of-DOM Trust, Control Channel, and Supervision
 
-#### 1. Passive Discovery (Zero Code Executed)
+#### 1. Passive Discovery and Exact Python Entry-Point Execution (Zero Code Executed)
 
-When `metab` serves a trusted local folder (and whenever the user refreshes backend
-discovery), `BackendDiscovery` scans two passive sources under strict byte and file
-bounds without spawning any repository interpreter:
+When `metab` inspects a trusted local folder, `BackendDiscovery` scans two passive
+sources under strict byte and file bounds without spawning any repository interpreter:
 
-1. **Explicit repository manifest (`.metabrowser/backends.toml`):** Declares one or more
-   backends checked into the repository:
+1. **Explicit repository manifest (`.metabrowser/backends.toml`):**
 
    ```toml
    [[backend]]
    id = "domain-service"
    display_name = "Domain Service"
    description = "Visualizations and analysis for this repository's artifacts"
-   command = ["uv", "run", "--no-sync", "domain-metab-backend", "--root", "{root}", "--socket", "{socket}"]
+   command = ["uv", "run", "--project", "{exec_cwd}", "--no-sync", "domain-metab-backend", "--root", "{root}", "--socket", "{socket}"]
    env_passthrough = ["DOMAIN_HOME"]
    ```
 
 2. **Environment entry-point metadata (`metabrowser.backends`):** Scans
    `<primary_checkout>/.venv/lib/python*/site-packages/*.dist-info/entry_points.txt`
-   (and workspace `pyproject.toml` files when `.venv` is absent) as plain text for the
-   `[project.entry-points."metabrowser.backends"]` group (for example,
-   `workflow = "workflow.metabrowser_backend:main"`).
-   - If the entry point is present in `.venv`, `metab` proposes launching it with
-     `<venv>/bin/python -m <module> --root {root} --socket {socket}` (or invoking its
-     callable entrypoint wrapper).
-   - If declared in `pyproject.toml` without a built `.venv`, `metab` shows the backend
-     as `environment_missing` with an informational note instead of running setup code.
-   - **Why this solves the downstream-repo case:** Any repository whose `.venv` depends
-     on a library shipping a `metabrowser.backends` entry point discovers that backend
-     automatically, and running it via the repository’s own `.venv/bin/python` ensures
-     all of the repository’s own library extensions and dependencies are loaded.
+   (and workspace `pyproject.toml` when `.venv` is absent) as plain text for
+   `[project.entry-points."metabrowser.backends"]` entries of strict `module.path:attr`
+   identifier grammar (never imported during discovery).
+   - **Exact callable invocation:** Because custom entry-point groups do not generate
+     `bin/` console wrappers and `python -m <module>` exits without calling `:main` when
+     a module lacks a `__main__` block, approved launch invokes:
+     `<approved_venv>/bin/python -P -c <fixed importlib bootstrap> <module> <attr> --root <served_root> --socket <socket> --exit-on-eof`
+     passing `<module>` and `<attr>` as positional `sys.argv` parameters (never
+     interpolated into the `-c` source string).
+   - If declared in `pyproject.toml` without a built `.venv`, `metab` reports
+     `environment_missing` with an informational note instead of running setup commands.
+   - **Why this solves downstream consumer repos:** Any repository whose `.venv` depends
+     on a library shipping a `metabrowser.backends` entry point discovers it passively,
+     and executing it via that repository’s `.venv/bin/python -P` loads all of the
+     repository’s own dependencies and library extensions.
 
-#### 2. Trust Registry in the State Home
+#### 2. Separating Approved Execution Context from Served Data Root
 
-All trust decisions and global or scoped registrations live in one private, fail-closed
-file under Metabrowser’s state home (`~/.local/state/metabrowser/backends.toml`), read
-and atomically written through `src/metabrowser/home.py` (`state_directory`,
-`PrivateDirectory`, and its lock).
-Extending `cli/doctor.py` to check `METABROWSER_STATE_DIR` and `XDG_STATE_HOME`
-divergence between Terminal and app-launched servers (`mb-eazg`) ensures CLI and macOS
-app always see the same registry.
+A linked Git worktree must never silently redirect a primary checkout’s approved launch
+to an unreviewed branch’s `.venv` or working-directory imports:
 
-Three registration kinds share one schema:
+- **Canonical launch description and digest:** Before approval and before every launch
+  or automatic restart, core resolves one canonical launch description:
+  `{exec_cwd, launcher_executable, project_or_venv, provider_or_entry_point, argv_template, env_passthrough_names}`
+  and hashes the full structure into `launch_digest` (SHA-256). Any edit—including an
+  `env_passthrough`-only edit or a changed launcher path—changes `launch_digest` and
+  suspends auto-start until re-approved.
+- **Separate `exec_cwd` from `{root}`:** Supervised backends spawn with `cwd = exec_cwd`
+  (`<primary_checkout>`), with `-P` (`PYTHONSAFEPATH=1`) for Python and explicit
+  `--project <primary_checkout> --no-sync` when `uv run` is used, passing the active
+  folder strictly as data via `--root <served_root>` and `X-Metabrowser-Root`.
+- **Honest trust scope and per-worktree overrides:** Approving a checkout explicitly
+  trusts that checkout’s approved environment and the dynamic extensions it loads.
+  Where a linked worktree cannot share the primary checkout’s execution context—or
+  explicitly wants to run its *own* modified backend or `.venv`—it requires separate
+  explicit approval bound to that worktree rather than silently inheriting the primary
+  checkout’s approval.
 
-- **Per-clone repository approval (`kind = "repository"`):** Binds to a clone-owned
-  random token stored under `.git/metabrowser-clone-id`, the canonical clone path, the
-  backend `id`, and a SHA-256 digest of the approved launch command and executable path.
-  - Linked Git worktrees listed in the clone’s `worktrees/*/gitdir` inherit the primary
-    clone’s approved backend using the primary checkout’s environment and declaration
-    (preventing an unreviewed branch in a linked worktree from silently changing the
-    executed command).
-  - If `.metabrowser/backends.toml` changes its command or executable, the digest
-    mismatch suspends auto-start and asks for approval again.
-  - Approval copy is explicit and honest: *“Trusted backend: runs as your user account
-    and loads JavaScript into this repository’s Metabrowser window.
-    Other repositories are unaffected.”*
-- **Global or folder-scoped operator backend (`kind = "registered"`):** Explicitly added
-  by the user via `metab backends add` or Settings (`scope = "everywhere"` or
-  `folders = [...]`), either as a supervised command or an attached endpoint.
-- **Ephemeral attached dev backend (`--backend` or live attach):**
-  `metab serve . --backend workflow=http://127.0.0.1:8123` (or
-  `--backend workflow=unix:///tmp/workflow.sock`) connects to an already-running local
-  server with optional `--backend-token` or `METABROWSER_BACKEND_TOKEN_<ID>` for rapid
-  iteration with hot reload or a debugger.
+#### 3. Out-of-DOM Trust Authority, Per-Server Control Socket, and Cross-Process Registry
 
-#### 3. Process Supervision, Lifeline, and Health
+Three distinct states are kept separate:
 
-Supervised sidecars reuse Metabrowser’s process-group lifecycle conventions
-(`plugin_subprocess.py` and `git/process.py` patterns):
+1. **Persistent approval and startup policy**
+   (`~/.local/state/metabrowser/backends.toml`): Read and atomically updated under a
+   state-home **`DirLock`** writer lock matching `src/metabrowser/recent_targets.py`
+   (`with _writing(home):` re-read, validate expected record/digest, then
+   `write_private_file_atomic(..., lock_temporaries=False)`), while keeping damaged or
+   newer-format trust files **fail-closed** (never auto-resetting a damaged trust
+   registry to empty). Extending `cli/doctor.py` to check `METABROWSER_STATE_DIR` and
+   `XDG_STATE_HOME` divergence (`mb-eazg`) ensures Terminal and app-launched servers
+   share one registry.
+   - **Per-clone repository approval (`kind = "repository"`):** Bound to a clone-owned
+     random token under `.git/metabrowser-clone-id`, canonical clone path, backend `id`,
+     canonical `launch_digest`, and desired startup policy (`auto_start: bool`).
+   - **Operator registration (`kind = "registered"`):** Added via `metab backends add`
+     (`scope = "everywhere"` or `folders = [...]`).
+2. **Per-server live runtime state and private control socket:** Each trusted local
+   `metab serve` instance creates an owner-only Unix control socket under
+   `state_directory()/run/server-<instance_id>.sock` with a companion JSON descriptor
+   (`{instance_id, pid, root, url, socket}`), cleaned up on exit and pruned when its PID
+   is dead.
+   - `metab backends ps [--root PATH] [--json]` lists running server instances.
+   - `metab backends attach <id>=<target> [--instance ID | --root PATH]` and
+     `metab backends detach <id> [--instance ID | --root PATH]` address a specific
+     running server over its private `0700` control socket (refusing with a listing when
+     multiple servers share `--root` without `--instance`).
+   - **Stop/detach versus revoke:** `disable` or `detach` affects only the targeted
+     running server (and **never kills** an externally attached service).
+     `metab backends revoke <id>` removes persistent approval under `DirLock` and
+     signals matching running servers over their control sockets to stop and unmount it;
+     supervised auto-restarts also re-read `backends.toml` before respawning so a
+     revoked backend never restarts.
+3. **One-shot CLI inspection parity:** `metab show`, `metab api`, and `metab check`
+   accept `--backend <id>=<target>` (Phase 1) and opt-in `--with-approved-backends`
+   (Phase 2) so in-process CLI commands exercise the exact same backend configuration as
+   a running server.
 
-- **Startup:** Spawned in a new session and process group (`start_new_session=True`,
-  `close_fds=True`, `cwd=<served_root>`, explicit environment allowlist and declared
-  `env_passthrough`) with a private Unix socket created under a `0700` per-server
-  runtime directory (`home.py`), and `stdin=PIPE` held open by `metab`.
-- **Parent-exit lifeline:** `metab` passes `--exit-on-eof` (matching its own macOS app
-  contract); closing stdin when `metab` exits—or even dies via `SIGKILL`—causes the
-  sidecar to exit promptly.
-  On graceful disable or shutdown, `metab` closes stdin, sends `SIGTERM` to the
-  backend’s process group, waits a measured grace period, then sends `SIGKILL` and reaps
-  the leader before retiring the socket path.
-- **Non-blocking readiness and circuit breaker:** Core starts serving the folder
-  immediately while enabled backends start in background tasks and poll
-  `GET /_mb/health` up to a measured startup deadline.
-  Repeated crashes trip a per-backend cooldown and circuit breaker so a broken backend
-  cannot spin CPU or spam restarts; the user can click **Restart** or inspect its
-  capped, secret-redacted stderr tail.
-- **Observability:** Each discovered, enabled, or degraded backend exposes an in-memory
-  subsystem row in `GET /api/health` (`health_routes.py`, zero subprocesses or disk I/O
-  on poll) and surfaces in the status popover and a dedicated Backends popover with
-  Enable, Disable, Restart, and View Log actions.
+#### Authorization Matrix
+
+| Operation | CLI / Control Socket | macOS Native Sheet | Browser HTTP (loopback) | Browser HTTP (non-loopback) | `metab open` / Untrusted / Revision |
+| --- | --- | --- | --- | --- | --- |
+| Discover / list backends (`GET /api/backends`) | Allowed | Allowed | Allowed (read-only) | Allowed (read-only) | Refused / base-only |
+| First-time repo approval or changed `launch_digest` | Allowed (`--expect <digest>`) | Allowed (native confirmation outside `WKWebView`) | **Refused (`403`)** | **Refused (`403`)** | **Refused** |
+| Register global backend / live `attach` new endpoint | Allowed | Allowed | **Refused (`403`)** | **Refused (`403`)** | **Refused** |
+| Toggle already-approved backend (`enable` / `disable` / `restart`) | Allowed | Allowed | Allowed (exact stored `launch_digest` re-checked) | **Refused (`403`)** | **Refused** |
+| Revoke persistent trust (`revoke`) | Allowed | Allowed | **Refused (`403`)** | **Refused (`403`)** | **Refused** |
+
+Approval copy is explicit and honest: *“Trusted backend: runs as your user account with
+access to your files and loads JavaScript into this repository’s Metabrowser window.
+Other repositories and Git revision views are unaffected.”*
+
+#### 4. Process Supervision and Surviving Cleanup Owner
+
+The supervised-launch contract is separate from the four HTTP endpoints:
+
+- **macOS (primary native app platform):** Generalize and reuse the repository’s
+  existing Darwin session guardian (`src/metabrowser/git/darwin_group.py`), which owns
+  an exclusive lifeline pipe and deterministically reaps the backend’s entire session
+  and process group (including hung children and grandchildren) even if `metab` dies via
+  `SIGKILL`.
+- **Linux:** Spawn in a new session/process group (`start_new_session=True`,
+  `close_fds=True`, explicit environment allowlist plus approved `env_passthrough`,
+  `cwd = exec_cwd`), combine `PR_SET_PDEATHSIG` with cooperative `--exit-on-eof` and
+  graceful `SIGTERM` → grace period → `SIGKILL` process-group teardown, and document the
+  exact kernel boundary for non-cooperating grandchildren after parent `SIGKILL`.
+- **Stale-socket recovery:** Every `metab serve` startup sweeps dead-PID socket and
+  descriptor entries under `state_directory()/run/` before creating its own runtime
+  directory.
+- **Attached services untouched:** Guardian ownership and termination sequences apply
+  strictly to supervised sidecars; detaching or stopping `metab` never signals an
+  externally attached server.
+- **Non-blocking readiness, breaker, and health:** Core serves the folder immediately
+  while enabled backends start asynchronously and poll `GET /_mb/health` up to a
+  measured startup deadline.
+  Repeated crashes trip a per-backend cooldown and circuit breaker; each backend exposes
+  an in-memory subsystem row in `GET /api/health` (`health_routes.py`, zero subprocesses
+  or disk I/O on poll) plus a capped, secret-redacted stderr tail via
+  `GET /api/backends/{id}/log`.
 
 ### Optional Mini Python Helper (`metabrowser-backend`)
 
@@ -428,235 +631,291 @@ To reduce boilerplate for Python plugin authors without creating a dependency on
 `metabrowser`:
 
 - A tiny, standalone, standard-library-first package (`packages/metabrowser-backend/` in
-  this repository, published independently as `metabrowser-backend`, ~200 LOC, zero
-  dependency on `metabrowser`, `softschema`, `pydantic`, or `kpress`).
+  this repository, independent `pyproject.toml`, published independently to PyPI once
+  `mb-backend/v1` is validated against a real library and downstream checkout; ~200 LOC,
+  zero dependency on `metabrowser`, `softschema`, `pydantic`, or `kpress`).
+- Language-neutral JSON fixtures—not this Python helper—define `mb-backend/v1`
+  conformance.
 - Provides:
-  1. `BackendApp` (minimal ASGI app—runs directly on `uvicorn` if the plugin already has
-     Starlette or Uvicorn, or via a built-in stdlib `http.server` Unix-socket server for
+  1. `BackendApp` (minimal ASGI app—runs on `uvicorn` if the plugin already uses
+     Starlette or Uvicorn, or via a built-in stdlib Unix-socket/HTTP server for
      zero-dependency backends).
-  2. Automatic `GET /_mb/health`, `GET /_mb/manifest` (reading `manifest.toml` and
-     computing asset SHA-256 digests), and traversal-guarded `GET /_mb/static/*`.
+  2. Automatic `GET /_mb/health` (with minted `instance_id` and advertised
+     `capabilities`), `GET /_mb/manifest` (reading `manifest.toml` and computing asset
+     SHA-256 digests and byte lengths), and traversal-guarded `GET /_mb/static/*`.
   3. Registration helpers: `@app.hook("viz-model")`,
-     `@app.log_adapter("batch_run", parser_factory=...)`, `@app.table_source(...)`, and
-     `@app.container(...)`.
+     `@app.log_adapter("batch_run", parser_factory=...)`, and `@app.table_source(...)`
+     (plus standard `@app.hook` for `[[kind]].container.children`).
   4. Safe root-contained helpers bound to the backend’s active `--root` or
      `X-Metabrowser-Root`: `resolve_path`, `resolve_directory`, `relativize_path`, and a
      gzip-transparent `ArtifactPath` reader.
   5. Built-in CLI runner (`run_backend_cli(app)`) handling `--root`, `--socket`,
-     `--host`, `--port`, `--token-env`, and `--exit-on-eof` (stdin lifeline thread).
-- Non-Python authors ignore this package completely and implement the 4 required HTTP
-  endpoints directly against a checked-in conformance test suite
-  (`metab backends check`).
+     `--host`, `--port`, `--token-env`, `--token-file`, and `--exit-on-eof`.
+- Non-Python authors ignore this package completely and validate directly against
+  `metab backends check`.
 
 ### Components
 
 | Component | Path (New or Modified) | Responsibility |
 | --- | --- | --- |
-| Protocol and client | `src/metabrowser/backends/protocol.py`, `src/metabrowser/backends/client.py` | `mb-backend/v1` types, async Unix-socket and loopback HTTP/1.1 proxy client (stdlib `asyncio` or an audited dependency under `SUPPLY-CHAIN-SECURITY.md`), bounds, header policy, and circuit breaker |
-| Discovery and trust | `src/metabrowser/backends/discovery.py`, `src/metabrowser/backends/registry.py` | Passive `.metabrowser/backends.toml` and `.venv` `entry_points.txt` scanner; state-home `backends.toml` fail-closed persistence and clone-token binding |
-| Supervision | `src/metabrowser/backends/supervisor.py` | Process-group spawn, private Unix-socket directory, stdin-EOF lifeline, stderr ring buffer, readiness probe, and graceful or forced teardown |
-| Live overlay | `src/metabrowser/plugin_loader/runtime.py`, `src/metabrowser/server.py` | Immutable `PluginRuntimeSnapshot`, catch-all dynamic static and hook dispatchers, `/api/plugins/assets`, `/api/backends*` routes, and `plugins_changed` SSE |
-| Manifest and JSONL | `src/metabrowser/plugin_loader/manifest.py`, `src/metabrowser/plugin_loader/classify.py`, `src/metabrowser/jsonl_view.py` | Remote `[[data_hook]]`, declarative `[[log_adapter]]` head predicates, wire-backed `[[table_source]]`, and batched HTTP log parsing |
-| Health and CLI | `src/metabrowser/health_routes.py`, `src/metabrowser/cli/commands/backends_cmd.py`, `src/metabrowser/cli/backends_cli.py`, `src/metabrowser/cli/doctor.py` | In-memory backend health rows, `metab backends` subcommands, `--backend` serve flag, and `mb-eazg` state-home divergence check |
-| Browser shell | `src/metabrowser/static/plugin-sdk.js`, `src/metabrowser/static/app.js`, `src/metabrowser/static/view-composition.js` | Re-entrant `configureAssets`, `plugins_changed` live refresh, view mount error boundaries, `mb.federate`, and repo backend enable banner |
-| Native macOS app | `apps/macos/metab-contract.toml`, `apps/macos/Sources/ShellCore/Setup/`, `apps/macos/Sources/Metabrowser/` | Thin Settings > Plugins and Backends panel reading `metab backends list --json`, native confirmation for repo-proposed backend enablement, and contract goldens |
+| Protocol, fixtures, and client | `src/metabrowser/backends/protocol.py`, `src/metabrowser/backends/client.py`, `tests/fixtures/backend_protocol/` | `mb-backend/v1` types, versioned language-neutral conformance fixtures, async Unix-socket and authenticated loopback HTTP/1.1 client, allowlist headers, peer identity check, buffered caps, and concurrency limiter |
+| Discovery and trust | `src/metabrowser/backends/discovery.py`, `src/metabrowser/backends/registry.py` | Passive `.metabrowser/backends.toml` and `.venv` `entry_points.txt` scanner; canonical launch-description digest; fail-closed `DirLock` state-home `backends.toml` and clone-token binding |
+| Supervision and control | `src/metabrowser/backends/supervisor.py`, `src/metabrowser/backends/control.py`, `src/metabrowser/git/darwin_group.py` | Generalized Darwin session guardian, Linux `PDEATHSIG` and process-group lifecycle, private `0700` runtime dir, per-server admin control socket, stale-socket sweep, and redacted stderr ring buffer |
+| Live overlay and caches | `src/metabrowser/plugin_loader/runtime.py`, `src/metabrowser/server.py`, `src/metabrowser/git/content_routes.py`, `src/metabrowser/projections.py`, `src/metabrowser/events_route.py` | Single-owner `BackendManager`, `base_snapshot` vs `worktree_snapshot` per-request resolution, attempt IDs, `overlay_digest`-scoped ETags and projection caches, `/api/plugins/assets`, `/api/backends*`, and SSE generation reconciliation |
+| Manifest and JSONL | `src/metabrowser/plugin_loader/manifest.py`, `src/metabrowser/plugin_loader/classify.py`, `src/metabrowser/jsonl_view.py`, `src/metabrowser/sse.py` | Strict declarative remote manifest validator, non-overridable built-in view slots, deterministic ownership, declarative `[[log_adapter]]`, wire-backed `[[table_source]]`, and stateful abandon-and-re-prime `/api/stream` sessions |
+| Health and CLI | `src/metabrowser/health_routes.py`, `src/metabrowser/cli/commands/backends_cmd.py`, `src/metabrowser/cli/backends_cli.py`, `src/metabrowser/cli/present.py`, `src/metabrowser/cli/doctor.py` | In-memory backend health rows, `metab backends ps |
+| Browser shell | `src/metabrowser/static/plugin-sdk.js`, `src/metabrowser/static/app.js`, `src/metabrowser/static/view-composition.js`, `src/metabrowser/static/surface-store.js` | Explicit `activate(mb)` generation-scoped registrar and revocation, SSE `(server_instance_id, generation)` reconciliation, worktree-only overlay guard, view error boundaries, `mb.federate`, and backend status controls |
+| Native macOS app | `apps/macos/metab-contract.toml`, `apps/macos/Sources/ShellCore/Setup/`, `apps/macos/Sources/Metabrowser/` | Thin Settings > Plugins and Backends panel reading `metab backends list --json`, native Swift approval sheet outside `WKWebView`, and contract goldens |
 | Optional Python helper | `packages/metabrowser-backend/` | Zero-Metabrowser-dependency mini library and CLI runner for Python backends |
 
 ### API Changes
 
-#### Server HTTP Routes (All Reachable via `metab api` and Covered in Parity Registry)
+#### Server HTTP Routes (Reachable via `metab api` and Covered in Parity Registry)
 
-- `GET /api/backends` — lists passively discovered, registered, attached, and running
-  backends for the active root with state (`available`, `starting`, `running`,
-  `degraded`, `stopped`, `environment_missing`, `approval_changed`), declared plugins,
-  and effective source.
-- `POST /api/backends/{id}/enable` — activates an approved or explicitly confirmed
-  backend on this running server (requires same-origin proof, `application/json`, and
-  expected command digest; returns updated status).
-- `POST /api/backends/{id}/disable` — stops the backend on this server, removes its live
-  overlay, and broadcasts `plugins_changed`.
-- `POST /api/backends/{id}/restart` — recycles a degraded or updated supervised backend
-  and reloads its manifest.
-- `GET /api/backends/{id}/log` — returns the bounded, redacted recent stderr lines for
-  diagnostics.
-- `GET /api/plugins/assets` — returns the live `configureAssets` descriptor payload for
-  hot-reloading browser plugin state.
-- SSE `/api/events`: new `plugins_changed` event `{generation, backends}`.
+- `GET /api/backends` — lists discovered, registered, attached, and running backends for
+  the active root with state (`available`, `starting`, `running`, `degraded`,
+  `peer_changed`, `stopped`, `environment_missing`, `approval_changed`), declared
+  plugins, effective source, and resolved `launch_digest`.
+- `POST /api/backends/{id}/enable` — starts an **already-approved** backend whose
+  resolved `launch_digest` matches the stored approval (loopback only; returns `403` for
+  undecided, digest-changed, or non-loopback requests).
+- `POST /api/backends/{id}/disable` — stops or detaches the backend on this server only,
+  swaps `worktree_snapshot`, and broadcasts `plugins_changed`.
+- `POST /api/backends/{id}/restart` — recycles a degraded or updated approved supervised
+  backend (re-checking `backends.toml` and `launch_digest` before respawn).
+- `GET /api/backends/{id}/log` — returns the bounded, redacted recent stderr lines.
+- `GET /api/plugins/assets` — returns
+  `{server_instance_id, generation, overlay_digest, plugins, kinds}` derived from the
+  request’s bound source (`base_snapshot` for revision or untrusted requests;
+  `worktree_snapshot` for trusted worktree reads).
+- SSE `/api/events`: initial `snapshot` frame includes
+  `{server_instance_id, plugin_generation, overlay_digest}`; live `plugins_changed`
+  event carries `{server_instance_id, generation, overlay_digest, changed_backends}`.
 
 #### CLI Commands
 
-- `metab serve <root> --backend <id>=<url_or_unix_socket>` — attach one or more external
-  backends for this session.
-  (Explicitly refused by `metab open`, pinned by test, preserving the agent sandbox
-  command prefix.)
+- `metab serve|show|api|check <target> --backend <id>=<url_or_unix_socket>` — attach one
+  or more external backends for this invocation (with `--token-env` / `--token-file` for
+  mandatory TCP bearer credentials; explicitly refused by `metab open` and its detached
+  `serve` handoff).
+- `metab backends ps [--root PATH] [--json]` — list live trusted local server instances
+  and their `instance_id`, PID, root, and URL.
+- `metab backends attach <id>=<target> [--instance ID | --root PATH] [--token-env VAR | --token-file PATH]`
+  and `metab backends detach <id> [--instance ID | --root PATH]` — live attach or detach
+  against a specific running server via its private `0700` control socket (never killing
+  an attached external service).
 - `metab backends list [--root PATH] [--json]` — inspect discovered, registered, and
-  active backends.
-- `metab backends enable <id> [--root PATH] [--expect SHA256]`, `disable <id>`, `add`,
-  and `remove` — manage per-clone approvals and operator registrations from the
-  terminal.
-- `metab backends check <url_or_socket>` — protocol conformance checker for any Python
-  or non-Python backend implementation.
+  approved backends with resolved launch descriptions and digests.
+- `metab backends enable <id> [--root PATH] [--expect SHA256]`, `disable <id>`,
+  `revoke <id>`, `add`, and `remove` — out-of-DOM approval, startup policy, revocation,
+  and operator registration under `DirLock`.
+- `metab backends check <url_or_socket> [--token-env VAR | --token-file PATH]` — run the
+  versioned language-neutral protocol and advertised-capability conformance suite.
 - `metab doctor` — validates state-home readability, flags Terminal-versus-app
   `XDG_STATE_HOME` and `METABROWSER_STATE_DIR` divergence (`mb-eazg`), and reports
-  backend manifest or SDK problems.
+  backend manifest, ownership, or SDK problems.
 
-#### Security Boundary Check
+#### Security Boundary Check and Planned Dedicated Reviews
 
 Per [arch-threat-model.md](../../architecture/arch-threat-model.md):
 
-- Persistent trust writes (`POST /api/backends/{id}/enable` for an undecided repo
-  backend) are gated behind an explicit confirmation token or `--expect <digest>` and
-  cannot be triggered by a cross-site page (`_HostValidationMiddleware` same-origin
-  proof and `application/json`), an untrusted folder (`--untrusted`), a Git mirror or
-  pin, or `metab open`.
-- Proxy response headers enforce `nosniff`, refuse cookies, CORS headers, and redirects,
-  and keep active HTML and SVG responses sandboxed unless explicitly permitted.
+- Initial approval, changed-digest re-approval, registration, revocation, and live
+  endpoint attachment are strictly out-of-DOM (CLI, `0700` control socket, or macOS
+  native sheet); the served browser HTTP origin can never mint execution trust or mount
+  an unapproved endpoint.
+- Remote manifests cannot specify any in-process Python callable or override built-in
+  view slots; TCP endpoints require bearer auth off argv/URL and verify peer identity
+  `(backend_id, instance_id)` on reconnect; revisions and untrusted sources never enter
+  `worktree_snapshot`.
 - Update `arch-threat-model.md`, `arch-views-models-routes.md`,
-  `arch-parity-registry.md`, and `arch-plugin-system.md` in the same PRs that introduce
-  each route and boundary.
+  `arch-parity-registry.md`, and `arch-plugin-system.md` in the same pull requests that
+  introduce each route and boundary.
+- When implementation pull requests open, schedule dedicated **security** review of
+  launch/attachment authority, **correctness** review of snapshot publication and
+  stateful log replay, and **performance** review of proxy and log-adapter concurrency
+  under load.
 
 ## Implementation Plan
 
 Keep delivery to **three cohesive, independently verifiable phases**, each producing
 immediate end-to-end value:
 
-### Phase 1: `mb-backend/v1` Protocol, Live Overlay Proxy, Attached Mode, and Mini Python Helper
+### Phase 1: `mb-backend/v1` Protocol, Per-Source Live Overlay, Control Socket, Reversible SDK, and Mini Helper
 
-Deliver a working end-to-end multi-backend slice without supervision or app UI churn:
+Deliver a race-free, cache-coherent, end-to-end multi-backend slice with live CLI
+attachment and language-neutral conformance:
 
-- [ ] Refactor `server.py` plugin state into immutable `PluginRuntimeSnapshot` with
-  fixed dynamic `/plugin-static/` and `/api/plugin/` proxy dispatchers and
+- [ ] Refactor `server.py` and `git/content_routes.py` plugin state into immutable
+  `base_snapshot` and single-owner `worktree_snapshot` resolved per request via
+  `effective_plugin_runtime(app, bound_source, capabilities)`, with fixed dynamic
+  `/plugin-static/` and `/api/plugin/` dispatchers.
+- [ ] Implement `BackendManager` (serialized publication and `attempt_id` cancellation),
+  `overlay_digest`-scoped ETags (`build_scoped_etag` on both `/api/file` paths) and
+  projection/sniff cache keys (never caching degraded remote parses), and SSE
+  `(server_instance_id, generation)` reconciliation on `/api/events` and
   `GET /api/plugins/assets`.
-- [ ] Implement `backends/protocol.py` and `backends/client.py` (Unix-socket and
-  loopback HTTP proxy, header policy, measured timeouts and response caps,
-  `plugin_error` degradation, circuit breaker, and `GET /api/health` subsystem rows).
-- [ ] Extend `manifest.py` to admit remote `[[data_hook]]` declarations without local
-  `sidekick` specs and keep built-in plugin names non-shadowable.
-- [ ] Add `metab serve --backend <id>=<target>` (with refusal test on `metab open`),
-  `metab backends check`, and live `/api/backends` inspection and hot attach or detach
-  broadcasting `plugins_changed` over `/api/events`.
-- [ ] Update `static/plugin-sdk.js`, `static/app.js`, and `static/view-composition.js`
-  for re-entrant `configureAssets`, live view re-classification on `plugins_changed`,
-  and view-mount error boundaries.
-- [ ] Create the optional mini Python helper package (`packages/metabrowser-backend/`)
-  with a minimal runnable example and verify a non-Python (Node or shell) mock server
-  passes `metab backends check`.
+- [ ] Implement `backends/protocol.py`, `backends/client.py`, and versioned JSON
+  conformance fixtures (`tests/fixtures/backend_protocol/`): Unix-socket and mandatory
+  bearer-authenticated loopback HTTP client, peer `(backend_id, instance_id)` binding,
+  outbound header allowlist, buffered v1 hooks up to a measured cap, verified static
+  assets with HTTP errors, per-backend concurrency bounds, `plugin_error` degradation,
+  and `/api/health` subsystem rows.
+- [ ] Implement strict declarative remote-manifest validation in `manifest.py` (banning
+  all Python callables, protecting built-in `(kind, view_id)` slots, deterministic
+  ownership and classifier tie-breaking, live `resolve_requirements`).
+- [ ] Implement the private `0700` per-server control socket (`backends/control.py`),
+  `metab backends ps|attach|detach|check`, `--backend` on `serve`/`show`/`api`/`check`,
+  and `metab open` refusal (CLI flags and detached `serve` handoff).
+- [ ] Update `static/plugin-sdk.js`, `static/app.js`, `static/surface-store.js`, and
+  `static/view-composition.js` for explicit `activate(mb)` generation-scoped
+  registration and revocation, worktree-only overlay scoping, SSE reconnect
+  reconciliation, and view-mount error boundaries.
+- [ ] Create `packages/metabrowser-backend/` (independent packaging, zero `metabrowser`
+  dependency) and prove both Python and Node mock backends pass `metab backends check`.
 - [ ] Update Parity Registry, Route Map, Threat Model, and CLI and DOM goldens.
 
-### Phase 2: Passive Discovery, Supervised Sidecars, Per-Clone Trust Registry, and macOS App Integration
+### Phase 2: Passive Discovery, Exact Launch Binding, `DirLock` Registry, Guardian Supervision, and macOS App
 
 Deliver one-click per-repo enablement inside the native macOS app and CLI:
 
 - [ ] Implement `backends/discovery.py` (bounded, import-free scanner for
-  `.metabrowser/backends.toml` and `.venv/**/dist-info/entry_points.txt` or
-  `pyproject.toml` `metabrowser.backends`).
-- [ ] Implement `backends/registry.py` in the private state home (`home.py` lock and
-  atomic write, clone token under `.git/`, verified worktree back-pointer inheritance,
-  command-digest invalidation) and close `mb-eazg` in `cli/doctor.py`.
-- [ ] Implement `backends/supervisor.py` (process-group launch, private `0700` Unix
-  socket dir, stdin-EOF lifeline, stderr ring buffer, non-blocking startup, clean
-  teardown on disable, exit, or `SIGKILL`).
-- [ ] Add `metab backends list`, `enable`, `disable`, `add`, and `remove`, plus
-  `POST /api/backends/{id}/{enable,disable,restart}` and `GET /api/backends/{id}/log`.
-- [ ] Add non-blocking in-page backend notification and enable controls (for CLI browser
-  users) and thin macOS app integration (`apps/macos/metab-contract.toml`, Settings >
-  Plugins and Backends panel, native approval sheet, `AppContractTests`, and raising the
-  CLI version floor in the accompanying minor release).
+  `.metabrowser/backends.toml` and `.venv/**/dist-info/entry_points.txt` /
+  `pyproject.toml` `metabrowser.backends`) and exact callable invocation via
+  `<approved_venv>/bin/python -P -c <bootstrap> <module> <attr>`.
+- [ ] Implement canonical launch-description resolution and `launch_digest` separating
+  `exec_cwd` (`<primary_checkout>`) from `--root <served_root>`, with separate approval
+  required when a linked worktree needs its own environment or modified backend.
+- [ ] Implement `backends/registry.py` in the private state home using `DirLock`
+  (`recent_targets.py` writer pattern, fail-closed on damage/newer schema, clone token
+  under `.git/`, live revocation broadcast over control sockets, pre-restart re-check)
+  and close `mb-eazg` in `cli/doctor.py`.
+- [ ] Generalize `src/metabrowser/git/darwin_group.py` and implement
+  `backends/supervisor.py` (Darwin session guardian on macOS, `PR_SET_PDEATHSIG` and
+  process-group teardown on Linux, private `0700` Unix socket dir, startup stale-socket
+  sweep, redacted stderr ring buffer, non-blocking startup).
+- [ ] Add `metab backends list|enable|disable|revoke|add|remove`, loopback-only toggle
+  routes `POST /api/backends/{id}/{enable,disable,restart}` (exact approved
+  `launch_digest` required; `403` on unapproved/changed/non-loopback), and
+  `GET /api/backends/{id}/log`.
+- [ ] Add thin macOS app integration (`apps/macos/metab-contract.toml`, Settings >
+  Plugins and Backends panel, native Swift approval sheet outside `WKWebView`,
+  `AppContractTests`, and raising the CLI version floor in the accompanying minor
+  release) plus a non-blocking CLI browser status banner displaying exact out-of-DOM
+  approval instructions.
 
-### Phase 3: Wire-Level Federated Extension Surfaces (JSONL Log Adapters, Tables, Containers, and Frontend Composition)
+### Phase 3: Wire-Level Federated Extension Surfaces (Stateful JSONL Log Adapters, Tables, Containers, and Frontend Composition)
 
 Complete full feature parity for rich domain library plugins and multi-backend merging:
 
 - [ ] Add declarative `[[log_adapter]]` head-predicate schema to `manifest.py` and
-  `classify.py`, and wire batched `POST /_mb/log-adapter/<plugin>/<adapter>/parse` into
-  `jsonl_view.py` and live `/api/tail` and `/api/stream` tailing.
-- [ ] Wire remote `[[container]]` children and wire-backed `[[table_source]]`
-  (`/_mb/table/<plugin>/<kind>/{tables,schema,rows,record,card}`) into core’s container
-  resolver and `table` plugin routes.
+  `classify.py`, and wire stateless `/api/file` and stateful per-reader `/api/stream`
+  sessions (`session_id`, `seq`, prefix priming, abandon-and-re-prime recovery, `410`
+  expiry handling, `close: true`) into `jsonl_view.py` and `sse.py`.
+- [ ] Wire wire-backed `[[table_source]]`
+  (`/_mb/table/<plugin>/<kind>/{tables,schema,rows,record,card}`) and language-neutral
+  table/container conformance fixtures (reusing `[[kind]].container.children` data
+  hooks) into core’s container resolver and `table` plugin routes.
 - [ ] Add `mb.federate` multi-backend fetch helper (abort-on-navigation and partial
-  degradation) and backend-safe registration for Folder Overview and contribution slots
-  on `contribution-registry.js` and `mb.objects`.
+  degradation) and generation-scoped Folder Overview / contribution slot registration on
+  `contribution-registry.js` and `mb.objects`.
 - [ ] Validate end to end against a real multi-kind workflow-engine backend (both its
   own checkout and a downstream repository depending on it in `.venv`), measuring
-  startup latency, proxy overhead, JSONL batched-parse throughput, and memory footprint,
-  and record measured bounds beside every constant.
+  startup latency, Unix-socket proxy overhead, concurrent load responsiveness, JSONL
+  batched throughput, and memory footprint, and record measured bounds beside every
+  constant.
 
 ## Testing Strategy
 
-- **Protocol conformance and polyglot proof:** Run `metab backends check` in unit tests
-  against both a Python backend built on `metabrowser-backend` and a tiny Node HTTP
-  backend (proving zero Python or Metabrowser dependency in the wire protocol).
-- **Fault-injection and stability tests:** Verify core browsing stays green and
-  responsive while a backend (a) fails to start, (b) hangs past its request deadline,
-  (c) returns oversized bodies or forbidden headers (`Set-Cookie`, `Location`,
-  `X-Metabrowser-*`), (d) crashes mid-request (`SIGKILL`), and (e) throws inside its
-  browser `render()` function.
-  Verify per-backend circuit breaker and clean recovery on Restart.
-- **Process-tree cleanup tests:** Spawn a supervised sidecar, then test normal disable,
-  normal server shutdown, and abrupt `SIGKILL` of the parent `metab` process—asserting
-  the sidecar exits via its stdin-EOF lifeline and no orphan process or stale socket
-  file remains.
-- **Hot-enable and hot-disable browserless and Chrome tests:** Drive `tests/dom/`
-  session goldens and a real Chrome test where an open Markdown or JSONL file initially
-  renders as generic `markdown` or `unknown-jsonl`, a backend is enabled live,
-  `plugins_changed` fires, and the open pane switches in place to the custom view;
-  disabling reverts it cleanly.
-- **Per-repo isolation and trust-boundary tests:** Run two concurrent `metab` servers on
-  separate folders, enable a backend on folder A, and verify folder B sees zero routes,
-  assets, or kinds from it.
-  Test forged `.git` worktree links, modified `.metabrowser/backends.toml` command
-  digests (forcing re-approval), `--untrusted` and Git-pin refusal, and `metab open`
-  flag refusal.
-- **CLI and macOS app contract parity:** Add tryscript goldens for `metab backends`,
-  `metab api /api/backends`, and `metab doctor` state-home divergence (`mb-eazg`), plus
-  `apps/macos/metab-contract.toml` and `AppContractTests` coverage in Phase 2.
-- **Paired performance measurements:** Measure cold backend launch, Unix-socket hook
-  round-trip overhead, and batched JSONL log-adapter throughput before setting default
-  timeouts, batch sizes, and buffer caps in code.
+- **First end-to-end acceptance test:** Start `metab serve` on a Git checkout with both
+  a worktree tab and a pinned Git revision tab open on the same path (holding different
+  bytes). Attach a real backend from a second CLI process via `metab backends attach`,
+  verify the worktree tab switches live while the revision tab causes zero backend calls
+  (including across a pin switch mid-request), disconnect the tab’s `/api/events` SSE
+  stream, detach the backend (confirming the external backend process stays alive),
+  reconnect SSE with an unchanged filesystem, and verify the built-in view returns.
+- **Protocol conformance and polyglot proof:** Run `metab backends check` against both a
+  Python backend built on `metabrowser-backend` and a non-Python (Node) server across
+  required endpoints and advertised optional capabilities (paged table, stale cursor,
+  invalid query refusal, virtual container child, and stateful log adapter).
+- **Linked-worktree and launch-binding tests:** Exercise two real linked worktrees with
+  conflicting `.venv` providers, an `env_passthrough`-only edit invalidating
+  `launch_digest`, and a downstream `.venv` entry point exposing only
+  `def main(argv=None)` with no `__main__` block or console script (proving discovery
+  never imports it and approved launch runs it cleanly).
+- **Out-of-DOM authority and transport security tests:** Verify direct HTTP `POST`
+  attempts to approve an undecided backend, attach an endpoint, or toggle over a
+  non-loopback bind return `403`; test `metab open` flag and handoff refusal; test
+  missing TCP bearer credentials, listener replacement (`instance_id` change →
+  `peer_changed`), redirect refusal, and token redaction across logs.
+- **Publication races, cache identity, and reversible SDK tests:** Race disable during
+  startup, two simultaneous enables, and out-of-order `/api/plugins/assets` responses;
+  verify conditional `If-None-Match` on unchanged `.md`, `.md.gz`, and `.jsonl` files
+  never returns stale `304` or stale `unknown` parses across enable/disable/replacement
+  and never caches transient failures; run Node/DOM SDK probes for unchanged-URL
+  disable→re-enable, same-name v1→v2 replacement, late `import()` after disable, and
+  throwing `activate()`.
+- **Manifest ownership and fault-injection tests:** Enable conflicting backends in both
+  orders (`A` then `B` vs `B` then `A`), inject forbidden Python callable fields
+  alongside valid siblings, attempt built-in `(kind, view_id)` shadowing, drop a
+  provider plugin with active dependents, fail a hook mid-body after the first chunk,
+  verify bad static asset digests return HTTP `502`, and verify core routes stay
+  responsive under a burst of slow backend requests.
+- **Cross-process registry and guardian cleanup tests:** Race a revoke of backend `A`
+  against registration of `B` in two concurrent processes (verifying both survive under
+  `DirLock`) and verify damaged registries fail closed.
+  Test supervised cleanup on normal disable, server exit, parent `SIGKILL` before
+  readiness, a non-reading child with a grandchild, leader exiting first, and
+  stale-socket recovery.
+- **Stateful log-adapter equivalence tests:** Compare `/api/file` preview plus streamed
+  `/api/stream` appends (with two concurrent readers and a dropped batch reply forcing
+  abandon-and-re-prime) against one continuous parse on a stateful fixture.
+- **CLI and macOS app contract parity:** Run two concurrent servers on one root and
+  control only the targeted `--instance` from a third CLI process; add tryscript goldens
+  for `metab backends`, `metab api /api/backends`, and `metab doctor` (`mb-eazg`), plus
+  `apps/macos/metab-contract.toml` and `AppContractTests` in Phase 2.
 
 ## Rollout Plan
 
-- **Phase 1** is strictly additive: existing built-in plugins, entry-point plugins, and
-  `--plugins-dir` plugins keep working unchanged.
-  Ship behind explicit `--backend` invocation first so real downstream plugins can
-  migrate and exercise `mb-backend/v1`.
-- **Phase 2** ships discovery, supervised sidecars, and the macOS Settings and contract
-  additions in a `metab` minor release and raises the macOS app’s minimum CLI version
-  floor (`docs/dev-publishing.md`).
-- **Phase 3** unlocks full migration for JSONL log-adapter and table or container domain
-  plugins, allowing downstream libraries to drop their `metabrowser` package dependency
-  completely.
+- **Phase 1** is strictly additive: existing built-in plugins, installed entry-point
+  plugins, and `--plugins-dir` plugins keep working unchanged.
+  Ship behind explicit `--backend` and `metab backends attach` first so real downstream
+  plugins can migrate and exercise `mb-backend/v1` and `packages/metabrowser-backend/`
+  before freezing the helper API.
+- **Phase 2** ships passive discovery, supervised sidecars, `DirLock` registry, and the
+  macOS Settings and native approval sheet in a `metab` minor release and raises the
+  macOS app’s minimum CLI version floor (`docs/dev-publishing.md`).
+- **Phase 3** unlocks full migration for stateful JSONL log-adapter and table/container
+  domain plugins, allowing downstream libraries to drop their `metabrowser` package
+  dependency completely.
 - Keep existing in-process `metabrowser.plugins` entry points supported until downstream
   consumers have run cleanly on `mb-backend/v1` for at least one release cycle.
 
-## Open Questions
+## Resolved Decisions and Open Questions
 
-1. **Helper package location and distribution:** Should `metabrowser-backend` live in a
-   workspace directory (`packages/metabrowser-backend/`) published to PyPI alongside
-   Metabrowser, or start as a tiny standalone repository or copyable single-file module
-   until `mb-backend/v1` settles?
-2. **Backend-to-core callback for shared built-in hooks:** In the motivating workflow
-   plugin, one chart hook falls back to core’s agent-log chart extractor.
-   Is having the frontend call `/api/plugin/agents/charts` directly (same origin, zero
-   server-to-server callback) sufficient, or do we also want an optional
-   reverse-callback token so a backend can query core’s read-only `/api/raw` or
-   `/api/plugin/*` endpoints?
-3. **In-page approval versus native or CLI-only approval:** For a CLI `metab serve .`
-   session in a regular browser (without the macOS app), should clicking **Enable** in
-   the web UI approve a repo-proposed backend (protected by same-origin proof, command
-   digest, and an explicit confirmation modal), or should first-time trust writes
-   require a terminal confirmation or macOS native sheet while the web UI only toggles
-   already trusted backends?
-4. **Windows transport:** Unix domain sockets work cleanly on macOS and Linux (and
-   modern Windows 10 and 11 support AF_UNIX in Python 3.12+, though client transport
-   behavior on Windows needs verification).
-   Should Windows supervised sidecars default to loopback HTTP with a random per-launch
-   bearer token?
-5. **Multi-window memory sharing (future):** Per-folder sidecars give strict isolation
-   and clean lifecycle.
-   If opening many worktrees of the same repository later shows meaningful memory
-   pressure, we can measure and evaluate an opt-in shared-daemon mode behind the same
-   `mb-backend/v1` protocol without changing any backend implementation.
+### Resolved for v1
+
+- **First-time trust and live attachment authority:** Strictly out-of-DOM (CLI or macOS
+  native Swift confirmation sheet); the served browser UI only toggles already-approved
+  backends matching their stored `launch_digest`.
+- **Windows v1 transport scope:** Explicit bearer-authenticated loopback attachment
+  only; Windows supervision waits for verified private storage in `home.py` and
+  process-tree cleanup.
+- **Backend-to-core callbacks:** Unidirectional Core → Backend in v1; views compose
+  same-origin built-in routes (such as `/api/plugin/agents/charts`) via `mb.federate`.
+- **One sidecar per serving instance:** Keeps fault isolation and lifecycle simple while
+  passing `X-Metabrowser-Root` on every request so an opt-in shared daemon remains
+  possible later only if multi-worktree memory measurements justify its complexity.
+
+### Open for Owner Confirmation
+
+1. **Helper package publishing cadence:** Confirm keeping
+   `packages/metabrowser-backend/` in-repo with independent packaging (unpublished
+   during Phase 1 validation against a real library and downstream checkout, then
+   published to PyPI as `metabrowser-backend`).
+2. **Linked-worktree modified-backend workflow:** Confirm requiring separate explicit
+   approval whenever a linked worktree wants to run its own modified `.venv` or
+   `.metabrowser/backends.toml` rather than inheriting the primary checkout’s approved
+   `exec_cwd` environment.
 
 ## References
 
