@@ -1916,6 +1916,8 @@ type MetabrowserPluginData = {
   pretty_yaml?: string;
   sizeBytes?: number;
   truncated?: unknown;
+  yaml_available?: boolean;
+  yaml_truncated?: boolean;
   [key: string]: unknown;
 };
 
@@ -2892,6 +2894,9 @@ type MetabrowserSdk = {
     host: HTMLElement,
     options: Parameters<typeof import("./structured-excerpt.js").mountStructuredExcerpt>[2],
   ): Promise<ReturnType<typeof import("./structured-excerpt.js").mountStructuredExcerpt>>;
+  createCopyButton(
+    ...args: Parameters<typeof import("./copy-button.js").createCopyButton>
+  ): Promise<ReturnType<typeof import("./copy-button.js").createCopyButton>>;
   mountMarkdownFragment(
     host: HTMLElement,
     options: { path: string; sourceText: string; signal?: AbortSignal },

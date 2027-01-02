@@ -10,8 +10,8 @@ adds the isolation findings
 Extends [Native macOS App for Metabrowser](research-2026-11-08-macos-app-packaging.md)
 (2026-11-08), whose section Adding Plugins Without Rebuilding the App kept every Python
 plugin inside a runtime’s own environment.
-The decisions this brief supports are in
-[Plugin Sources, Process Isolation, and Out-of-Process Plugin Environments](../specs/active/plan-2026-11-12-plugin-sources.md).
+The archived design this brief supported is in
+[Plugin Sources, Process Isolation, and Out-of-Process Plugin Environments](../specs/archive/plan-2026-11-12-plugin-sources.md).
 
 ## Overview
 
@@ -616,7 +616,7 @@ Stdio gives the lifeline for free and needed no dependencies in the spike.
 ## Recommendations
 
 Adopt Option H, specified in
-[Plugin Sources, Process Isolation, and Out-of-Process Plugin Environments](../specs/active/plan-2026-11-12-plugin-sources.md):
+[Plugin Sources, Process Isolation, and Out-of-Process Plugin Environments](../specs/archive/plan-2026-11-12-plugin-sources.md):
 a runtime the host injects into one worker per plugin environment per server, started
 through one core isolation facility, a registry of scoped plugin sources in the state
 home, declarative log-adapter detection, a caret gate on one plugin API version, and

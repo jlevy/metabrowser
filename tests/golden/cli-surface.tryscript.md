@@ -123,7 +123,6 @@ present [WORDS] Open a page for someone in the app or a browser
 inspect [WORDS] Inspect files, logs, and comparisons from the CLI
 review-workflow [WORDS] Read changes and publish a review guide
 pull-requests [WORDS] Pull-request and stack comparisons
-interface [WORDS] Walk through Files, Commits, and Pulls
 guided-review [WORDS] Use and write pull-request and stack guides
 files [WORDS] File, folder, search, and live-update views
 history [WORDS] Git revisions, history, and diffs

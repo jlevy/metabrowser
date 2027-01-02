@@ -5,8 +5,8 @@ They answer whether Python data hooks and log parsing can be served from a plugi
 environment, what that costs, how such a worker fails, and whether the operating system
 can confine it. The results and their reading are in
 [Loading Plugins from Any Source](../../docs/project/research/research-2026-11-12-plugin-sources.md);
-the design that follows from them is
-[Plugin Sources, Process Isolation, and Out-of-Process Plugin Environments](../../docs/project/specs/active/plan-2026-11-12-plugin-sources.md).
+the archived design that followed from them is
+[Plugin Sources, Process Isolation, and Out-of-Process Plugin Environments](../../docs/project/specs/archive/plan-2026-11-12-plugin-sources.md).
 
 ## Two Shapes
 
