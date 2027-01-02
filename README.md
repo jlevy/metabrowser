@@ -17,6 +17,23 @@ and replaces browsing files in an IDE or on `github.com`.
 
 ## Quick Start
 
+Metabrowser setup has three parts:
+
+1. **`metab` CLI (required for the macOS app and CLI):** Install with
+   [uv](https://docs.astral.sh/uv/) (or launch **Metabrowser.app**, which guides setup).
+   Local folder browsing and local Git history work immediately.
+2. **GitHub CLI (`gh`) (optional for local files; required for GitHub features):** Local
+   files and local Git history work completely fine without `gh`. Install `gh`
+   (`brew install gh`) and sign in (`gh auth login --hostname github.com`) for GitHub
+   pull requests, issues, private repositories, and cloud mirrors; missing, outdated, or
+   signed-out `gh` is handled gracefully.
+3. **Agent Skill (optional, for coding agents):** Run `metab skill install --global` so
+   Claude Code, Codex, Gemini, Antigravity, and other coding agents can open targets and
+   inspect workspaces with `metab`.
+
+Run `metab doctor` (or **Help > Check Setup…** / **Settings > CLI Setup (`⌘,`)** in
+**Metabrowser.app**) anytime to inspect all three and get copyable fix commands.
+
 Choose one of two install paths (both share the `metab` CLI and update independently):
 
 ### On macOS (Recommended): Native macOS App and CLI
@@ -30,19 +47,23 @@ Starting with the native app walks you through installing `uv` and `metab`, givi
    [GitHub Releases](https://github.com/jlevy/metabrowser/releases) (look for **macOS
    App v\***; Developer ID signed and Apple notarized).
 2. Open the disk image, drag **Metabrowser.app** to **Applications**, and launch it.
-3. Follow the welcome setup prompt to install `uv` and `metab` (includes copyable
-   commands and a one-click prompt for your coding agent).
+3. Follow the welcome setup prompt or **Settings > CLI Setup (`⌘,`)** to check and
+   install `metab`, optional `gh`, and the Agent Skill (includes copyable commands, a
+   one-click prompt for your coding agent, and **Help > Check Setup…** for full
+   diagnostics).
 
 ### On Linux, Windows, Intel Mac, or CLI and Web Browser Only
 
-Install `metab` with [uv](https://docs.astral.sh/uv/) (no Mac app required):
+Install `metab` with [uv](https://docs.astral.sh/uv/) (no Mac app required; recommended
+command for macOS, Linux, and x86-64 Windows):
 
 ```shell
-uv tool install metabrowser@latest
+uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'
 metab open .
 ```
 
-Or run once without installing:
+On Windows ARM64 or free-threaded builds, run `uv tool install metabrowser@latest`. Or
+run once without installing:
 
 ```shell
 uvx metabrowser@latest open .
@@ -52,10 +73,10 @@ uvx metabrowser@latest open .
 order: **Metabrowser.app** finds `metab` on your machine, and `metab open` hands targets
 to **Metabrowser.app** when installed on macOS or opens your web browser otherwise
 (`--open-in app` or `--open-in browser` overrides it).
-Local folders work on macOS, Linux, and Windows; Git history needs Git, and cached
-GitHub URLs or pull requests need macOS, Linux, or WSL (plus a signed-in
-[GitHub CLI (`gh`)](docs/guide-installation.md#git-and-github-setup) for private URLs or
-fresh pull-request data):
+Local folders work on macOS, Linux, and Windows without `gh`; local Git history needs
+Git, and cached GitHub URLs, pull requests, issues, or private repositories need macOS,
+Linux, or WSL plus a signed-in
+[GitHub CLI (`gh`)](docs/guide-installation.md#git-and-github-setup):
 
 ```shell
 metab open https://github.com/owner/repo/pull/123
@@ -75,7 +96,9 @@ metab skill install --global   # available across all repositories (~/.agents/sk
 metab skill install --project  # run from the repository root (.agents/skills/metabrowser)
 ```
 
-Re-run the same command after updating `metab` to refresh the skill.
+Re-run the same command after updating `metab` to refresh the skill, and run
+`metab doctor` (or check **Settings > CLI Setup (`⌘,`)** in **Metabrowser.app**) to
+verify `metab`, `gh`, and skill status together.
 On `metab` 0.21.0 (or as a fallback), copy `skills/metabrowser/` into
 `~/.agents/skills/metabrowser` or `.agents/skills/metabrowser` at the repository root (a
 pinned `npx skills` install is also supported).

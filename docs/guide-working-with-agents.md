@@ -8,6 +8,13 @@ your browser,
 and stacks. To see what an agent did during a run, open its
 [session log](reference-plugin-agents.md#reading-agent-logs) in Metabrowser.
 
+Agent workflows build on Metabrowser’s three-part setup: the required `metab` CLI,
+optional GitHub CLI (`gh`, signed in with `gh auth login --hostname github.com` for pull
+requests, issues, private repositories, and Guided Reviews; local folders and local Git
+history work without `gh`), and the optional Agent Skill
+(`metab skill install --global`). Run `metab doctor` (or open **Settings > CLI Setup
+(`⌘,`)** / **Help > Check Setup…** in **Metabrowser.app**) anytime to inspect all three.
+
 ## Install the Skill
 
 The `metabrowser` agent skill teaches your coding agent how to open files, diffs, agent
@@ -48,9 +55,9 @@ that use the copy fallback so the `.claude` copy updates alongside `.agents`.
   Installation replaces intact managed copies atomically and is idempotent; if local
   edits or extra files exist inside the skill directory, `metab` refuses to overwrite
   them until you move them aside or pass `--force`.
-- **Check alignment:** run `metab skill status` (or `metab doctor`, which emits an
-  advisory warning if an installed copy differs from the current `metab` build or has
-  local modifications).
+- **Check alignment:** run `metab skill status` or `metab doctor` (or check **Settings
+  \> CLI Setup (`⌘,`)** in **Metabrowser.app**), which report whether the skill is
+  installed, up to date, outdated, or locally modified alongside `metab` and `gh`.
 - **Inspect or remove:** run `metab skill show` to print the bundled `SKILL.md`, or
   `metab skill uninstall --global` (or `--project`, plus `--claude` if used) to remove a
   managed skill directory.
@@ -256,7 +263,9 @@ stack guide after this push.”
 
 The agent writes a `guided-review` block (or a `stack-review` block on the top layer of
 a native stack), pins it to the exact merge base and head commits, publishes it to the
-PR description with `gh`, and verifies the outline and every step and line range through
+PR description with a signed-in `gh` CLI
+([Git and GitHub Setup](guide-installation.md#git-and-github-setup)), and verifies the
+outline and every step and line range through
 `metab api '/api/plugin/github/guided-review?number=N&step=K' -C URL --json` (or
 `?stack=S&step=K` for a stack, omitting `&step=K` for step 1 plus the full outline)
 before handing you the page.

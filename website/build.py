@@ -77,7 +77,7 @@ APP = ROOT / "src/metabrowser"
 HOME = "website/index.md"
 PUBLIC_REPO_EXAMPLES_NOTE = (
     "Pass any public GitHub URL to `uvx` or `metab open` "
-    "(requires Git; macOS, Linux, or WSL for GitHub URLs). "
+    "(requires Git; macOS, Linux, or WSL for GitHub URLs; no `gh` sign-in needed for public clones). "
     "The first run mirrors the repository locally; subsequent opens are instant."
 )
 _CF_TOKEN_RE = re.compile(r"^[A-Za-z0-9]{16,64}$")
@@ -890,10 +890,14 @@ def _render_home_markdown(
                     "- Links: [Installation guide](docs/installation.md#the-macos-app) | "
                     f"[Release notes]({release_url})"
                 ),
+                (
+                    "- Setup: The app walks you through "
+                    "[installing the `metab` CLI](docs/installation.md#install-metab) and "
+                    "[installing `gh` (GitHub CLI)](docs/installation.md#git-and-github-setup) "
+                    "for GitHub support (optional for local files)."
+                ),
                 "",
                 "### CLI and web for macOS, Windows, and Linux",
-                "",
-                "Requires [uv](docs/installation.md#install-uv):",
                 "",
                 "```shell",
                 f"{launch.command} .",
@@ -902,6 +906,39 @@ def _render_home_markdown(
                 (
                     "Browse your current folder, try a public repository below, or "
                     "[install permanently](docs/installation.md#install-metab) with `uv tool install`."
+                ),
+                "",
+                "Requirements:",
+                "",
+                "- [Install uv](docs/installation.md#install-uv)",
+                (
+                    "- [Install `gh` (GitHub CLI)](docs/installation.md#git-and-github-setup) "
+                    "for GitHub support (optional for local files)"
+                ),
+                "",
+                "### Three-Part Setup Overview",
+                "",
+                (
+                    "1. **`metab` CLI (required):** Install with "
+                    "[uv](docs/installation.md#install-metab). Local folders and Git history "
+                    "work immediately."
+                ),
+                (
+                    "2. **GitHub CLI (`gh`) (optional):** Local files work without `gh`. "
+                    "Install and run `gh auth login` for "
+                    "[GitHub PRs, issues, and private repos]"
+                    "(docs/installation.md#git-and-github-setup)."
+                ),
+                (
+                    "3. **Agent Skill (optional):** Run `metab skill install --global` so "
+                    "[coding agents](docs/working-with-agents.md) can inspect workspaces "
+                    "and open targets."
+                ),
+                "",
+                (
+                    "Run `metab doctor` (or **Help > Check Setup…** / "
+                    "**Settings > CLI Setup** in the macOS app) anytime to "
+                    "[check all three](docs/installation.md#diagnose-your-setup)."
                 ),
             ]
         ),

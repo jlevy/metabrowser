@@ -1,6 +1,31 @@
 # Installation
 
-There are two ways to install Metabrowser:
+Metabrowser setup has three parts:
+
+1. **`metab` CLI (required for the macOS app and CLI):** Install with [uv](#install-uv)
+   (`uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'`, or run
+   immediately via `uvx metabrowser@latest open .`). Local folders and local Git history
+   work immediately. See [The macOS App](#the-macos-app) and
+   [Install `metab`](#install-metab).
+2. **GitHub CLI (`gh`) (optional for local files; required for GitHub features):** Local
+   folder browsing and local Git history work completely fine without `gh`. Install `gh`
+   (`brew install gh`) and sign in (`gh auth login --hostname github.com`) for GitHub
+   pull requests, issues, private repositories, and cloud mirrors; Metabrowser handles
+   missing, outdated, or signed-out `gh` gracefully.
+   See [Git and GitHub Setup](#git-and-github-setup).
+3. **Agent Skill (optional, for coding agents):** Run `metab skill install --global` (or
+   `--project` from a repository root; available in `metab` 0.22.0 or later, with a
+   direct folder copy fallback for earlier releases) so Claude Code, Codex, Gemini,
+   Antigravity, and other coding agents can open targets and inspect workspaces with
+   `metab`. See [The Agent Skill](#the-agent-skill).
+
+Run `metab doctor` (or **Help > Check Setup…** / **Settings > CLI Setup (`⌘,`)** in
+**Metabrowser.app**) anytime to inspect all three parts and get copyable fix commands.
+See [Diagnose Your Setup](#diagnose-your-setup).
+
+## Choose an Install Path
+
+There are two ways to start:
 
 1. **On macOS (recommended), [The macOS App](#the-macos-app) and CLI:** Download the
    latest signed disk image (`Metabrowser-<version>-arm64.dmg`; Apple silicon / `arm64`
@@ -20,10 +45,6 @@ There are two ways to install Metabrowser:
 either order. `Metabrowser.app` discovers an installed `metab` automatically on launch,
 and `metab open` discovers an installed `Metabrowser.app` and hands targets directly to
 it (or opens your web browser when the app is not installed).
-
-For coding agents, install the bundled [Agent Skill](#the-agent-skill) with
-`metab skill install --global` (or `--project` from a repository root; available in
-`metab` 0.22.0 or later, with a direct folder copy fallback for earlier releases).
 
 ## Release Status
 
@@ -89,11 +110,12 @@ signing details.
 If a compatible `metab` is already installed, the app discovers it automatically on
 launch. If `metab` is missing, older than the app requires, or skipped during automatic
 discovery, the app opens a welcome setup prompt; click **Open CLI Setup** to open
-**Settings > CLI Setup**, which shows the installed `metab` version alongside what the
-app recommends, Astral uv installation instructions, a copyable
+**Settings > CLI Setup**, which shows all three setup parts (`metab` CLI, optional
+GitHub CLI `gh`, and the Agent Skill) with live status, Astral uv installation
+instructions when needed, a copyable
 `uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'` command, a
-**Copy Instructions for Agent** button, and **Refresh** (while also watching for `metab`
-to appear automatically).
+**Copy Instructions for Agent** button, **Check Setup…** (`metab doctor`), and
+**Refresh** (while also watching for `metab` to appear automatically).
 
 If the published CLI meets the app’s minimum, follow [Install metab](#install-metab) to
 install or update it where the app can find it.
@@ -362,9 +384,12 @@ metab doctor --json
 
 The first command gives a readable report.
 The second gives the same checks as JSON for scripts and agents.
-The report identifies the installation, how it found relevant settings and tools, which
-capabilities are affected, and any commands or documentation that can help.
-An exit status of zero can include warnings.
+The report inspects all three setup parts (`metab`, Git and `gh`, and the Agent Skill)
+alongside optional tools, showing how Metabrowser found settings and executables, which
+capabilities are affected, and copyable fix commands.
+An exit status of zero can include warnings or informational rows for optional tools
+(such as unconfigured `gh` or an uninstalled Agent Skill) while local files and local
+Git history keep working.
 Use the row for the operation that failed to choose a remedy.
 [Diagnostics](reference-cli.md#diagnostics-and-plugins) describes what the checks cover.
 
@@ -385,7 +410,9 @@ original operation.
 ## Git and GitHub Setup
 
 Git and the GitHub CLI (`gh`) are separate tools; installing Metabrowser installs
-neither.
+neither. Local folder browsing and local Git history work completely fine without `gh`;
+missing, outdated, or signed-out `gh` affects only GitHub pull requests, issues, private
+repositories, and cloud mirrors.
 
 | What you want to do | Extra tools |
 | --- | --- |
@@ -556,8 +583,10 @@ metab skill uninstall --global    # Remove the global skill directory
 metab skill uninstall --project   # Run from the repository root to remove the project skill directory
 ```
 
-`metab doctor` also checks whether any installed `metabrowser` skill copy is behind your
-current `metab` release and reminds you to refresh it.
+`metab doctor` (and **Settings > CLI Setup** in **Metabrowser.app**) checks whether the
+Agent Skill is installed, up to date, outdated, or locally modified, and provides the
+`metab skill install --global` command when it is missing or behind your `metab`
+release.
 
 ### What Installing the Skill Does
 
