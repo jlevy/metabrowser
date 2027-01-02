@@ -1,8 +1,7 @@
 # GitHub Plugin Reference
 
 The built-in GitHub plugin provides pull requests, stacks, and their comparison data.
-Follow the [UI Walkthrough](guide-ui-walkthrough.md) for a first review, or use
-[Pull Request Workflows](agent-pull-request-workflows.md) from the CLI.
+Use [Pull Request Workflows](agent-pull-request-workflows.md) for CLI review workflows.
 
 Cloning needs Git, and reading pull requests from GitHub needs GitHub CLI (`gh`), signed
 in; [installation](guide-installation.md#git-and-github-setup) says how to set them up.

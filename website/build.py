@@ -1604,7 +1604,7 @@ def render(output: Path, media: Path | None, *, include_mirrors: bool = True) ->
         menu_html = _render_settings_menu(glyphs, include_reading_font=False)
         hero_block = (
             '<section class="mb-hero">'
-            f'<img class="mb-hero-logo" src="{icon}" width="64" height="64" alt="">'
+            f'<span class="mb-hero-logo-wrap"><img class="mb-hero-logo" src="{icon}" width="64" height="64" alt=""></span>'
             '<span class="mb-hero-wordmark">METABROWSER</span>'
             f"{hero_html}"
             "</section>"
@@ -1749,7 +1749,7 @@ def render(output: Path, media: Path | None, *, include_mirrors: bool = True) ->
         '  <main class="kpress-page-main kpress-viewport mb-home-pane">\n'
         '    <div class="mb-home-page">\n'
         '      <section class="mb-hero">\n'
-        f'        <img class="mb-hero-logo" src="/{icon}" width="64" height="64" alt="">\n'
+        f'        <span class="mb-hero-logo-wrap"><img class="mb-hero-logo" src="/{icon}" width="64" height="64" alt=""></span>\n'
         "        <h1>Page not found.</h1>\n"
         "        <p>The page you requested does not exist on metabrowser.dev. "
         '<a href="/">Return to the overview</a> or <a href="/docs/">browse the docs</a>.</p>\n'

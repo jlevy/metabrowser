@@ -144,7 +144,7 @@ async function testStructuredLifecycle() {
     },
     fetchPluginData: async () => ({
       parsed: {},
-      pretty_yaml: "",
+      yaml_available: true,
       parse_error: null,
       truncated: false,
     }),

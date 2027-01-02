@@ -162,7 +162,6 @@ files by default; adjust the
   online manuals
 - [Installation Guide](docs/guide-installation.md) and
   [The macOS App](docs/guide-macos-app.md)
-- [UI Walkthrough](docs/guide-ui-walkthrough.md) for a tour of Files, Commits, and Pulls
 - [Working With Agents](docs/guide-working-with-agents.md) and
   [Agent Workflows](docs/agent-workflows.md) for the Agent Skill, page handoffs, and CLI
   parity

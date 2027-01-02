@@ -40,12 +40,16 @@ def test_parse_small_json(tmp_path: Path) -> None:
     assert payload.parse_error is None
     assert payload.truncated is False
     assert payload.parsed == {"a": 1, "b": [True, False, None]}
-    assert payload.pretty_yaml.strip() != ""
-    # YAML output preserves insertion order and uses key: value form.
-    assert "a:" in payload.pretty_yaml
+    assert payload.serialized is False
+    assert payload.pretty_yaml == ""
     assert payload.node_count > 0
     # Root + 2 children + 3 list items = 6 nodes.
     assert payload.node_count == 6
+    serialized = parser_mod.serialize_structured_payload(payload)
+    assert serialized.serialized is True
+    assert serialized.pretty_yaml.strip() != ""
+    # YAML output preserves insertion order and uses key: value form.
+    assert "a:" in serialized.pretty_yaml
 
 
 def test_parse_root_json_null_as_valid_data(tmp_path: Path) -> None:
@@ -57,8 +61,10 @@ def test_parse_root_json_null_as_valid_data(tmp_path: Path) -> None:
     assert payload.parsed is None
     assert payload.parse_error is None
     assert payload.truncated is False
-    assert payload.pretty_yaml.strip().startswith("null")
+    assert payload.serialized is False
+    assert payload.pretty_yaml == ""
     assert payload.node_count == 1
+    assert parser_mod.serialize_structured_payload(payload).pretty_yaml.strip().startswith("null")
 
 
 def test_parse_jsonc_with_comments_and_trailing_commas(tmp_path: Path) -> None:
@@ -236,7 +242,8 @@ def test_yaml_serialization_collapses_blank_lines(tmp_path: Path) -> None:
     f = tmp_path / "a.json"
     # Crafted to potentially produce blank padding in the YAML output.
     f.write_text(json.dumps({"a": {"sub": 1}, "b": {"sub2": 2}, "c": {"sub3": 3}}))
-    payload = parse_structured_bytes(f.read_bytes(), ".json")
+    payload = parse_structured_bytes(f.read_bytes(), ".json", serialize=True)
+    assert payload.pretty_yaml.strip() != ""
     assert "\n\n\n" not in payload.pretty_yaml
 
 
@@ -383,11 +390,21 @@ def test_parsed_endpoint_serializes_yaml_dates_binary_sets_and_non_finite_floats
     assert plugin is not None and not isinstance(plugin, str), plugin
     with TestClient(Starlette(routes=build_plugin_routes([plugin]))) as client:
         resp = client.get("/api/plugin/structured/parsed", params={"path": "exotic.yaml"})
+        yaml_resp = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "exotic.yaml", "projection": "yaml"},
+        )
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["parse_error"] is None
     assert body["truncated"] is False
-    assert body["pretty_yaml"].strip() != ""
+    assert "pretty_yaml" not in body
+    assert body["yaml_available"] is True
+    assert yaml_resp.status_code == 200, yaml_resp.text
+    yaml_body = yaml_resp.json()
+    assert yaml_body["type"] == "structured_yaml"
+    assert yaml_body["yaml_truncated"] is False
+    assert yaml_body["pretty_yaml"].strip() != ""
     assert body["parsed"] == {
         "day": "2024-01-02",
         "at": "2024-01-02T03:04:05+00:00",
@@ -581,3 +598,595 @@ def test_count_nodes_and_depth_handles_subclasses_and_containers() -> None:
 
     od = OrderedDict([("a", (1, 2)), ("b", frozenset({3, 4}))])
     assert _count_nodes_and_depth(od) == (7, 2)
+
+
+def test_default_parsed_endpoint_never_serializes_yaml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Default ``GET /api/plugin/structured/parsed`` must never invoke YAML emission."""
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import paths_safe
+    from metabrowser.plugin_loader.discovery import _try_load_plugin
+    from metabrowser.plugin_loader.static_assets import build_plugin_routes
+
+    structured_dir = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "metabrowser"
+        / "builtin_plugins"
+        / "structured"
+    )
+    paths_safe._set_root_dir(tmp_path)
+    parser_mod._PAYLOAD_CACHE.clear()
+    (tmp_path / "sample.json").write_text('{"a": 1, "items": [1, 2, 3]}', encoding="utf-8")
+
+    def _forbid(*_args: object, **_kwargs: object) -> str:
+        raise AssertionError("default /api/plugin/structured/parsed must not serialize YAML")
+
+    monkeypatch.setattr(parser_mod, "_serialize_to_yaml", _forbid)
+    monkeypatch.setattr(parser_mod, "_pretty_yaml", _forbid)
+
+    plugin = _try_load_plugin(structured_dir, source="builtin:test")
+    assert plugin is not None and not isinstance(plugin, str), plugin
+    with TestClient(Starlette(routes=build_plugin_routes([plugin]))) as client:
+        resp = client.get("/api/plugin/structured/parsed", params={"path": "sample.json"})
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "pretty_yaml" not in body
+    assert body["yaml_available"] is True
+    assert body["parsed"] == {"a": 1, "items": [1, 2, 3]}
+
+
+def test_yaml_projection_reuses_cached_parse_supports_304_mtime_hash_and_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``?projection=yaml`` reuses the cached parse, keeps ETags deterministic, and enforces budget."""
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import paths_safe
+    from metabrowser.builtin_plugins import structured as structured_pkg
+    from metabrowser.plugin_loader.discovery import _try_load_plugin
+    from metabrowser.plugin_loader.static_assets import build_plugin_routes
+
+    structured_dir = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "metabrowser"
+        / "builtin_plugins"
+        / "structured"
+    )
+    paths_safe._set_root_dir(tmp_path)
+    parser_mod._PAYLOAD_CACHE.clear()
+    (tmp_path / "sample.json").write_text('{"a": 1, "b": [2, 3]}\n', encoding="utf-8")
+    (tmp_path / "bad.json").write_text("{not valid", encoding="utf-8")
+    (tmp_path / "note.md").write_text("# doc\n", encoding="utf-8")
+
+    parse_calls = 0
+    yaml_calls = 0
+    real_parse = structured_pkg._parse
+    real_serialize = parser_mod._serialize_to_yaml
+
+    async def counted_parse(*args: object, **kwargs: object) -> object:
+        nonlocal parse_calls
+        parse_calls += 1
+        return await real_parse(*args, **kwargs)  # type: ignore[arg-type]
+
+    def counted_serialize(value: object) -> str:
+        nonlocal yaml_calls
+        yaml_calls += 1
+        return real_serialize(value)
+
+    monkeypatch.setattr(structured_pkg, "_parse", counted_parse)
+    monkeypatch.setattr(parser_mod, "_serialize_to_yaml", counted_serialize)
+
+    plugin = _try_load_plugin(structured_dir, source="builtin:test")
+    assert plugin is not None and not isinstance(plugin, str), plugin
+    with TestClient(Starlette(routes=build_plugin_routes([plugin]))) as client:
+        # 1. Default /parsed parses once and performs 0 YAML serializations.
+        parsed_resp = client.get("/api/plugin/structured/parsed", params={"path": "sample.json"})
+        assert parsed_resp.status_code == 200
+        parsed_body = parsed_resp.json()
+        parsed_etag = parsed_resp.headers["etag"]
+        assert "pretty_yaml" not in parsed_body
+        assert parsed_body["yaml_available"] is True
+        assert (parse_calls, yaml_calls) == (1, 0)
+
+        # 2. First ?projection=yaml reuses the cached parse (no second read/parse) and dumps once.
+        yaml_resp = client.get(
+            "/api/plugin/structured/parsed",
+            params={
+                "path": "sample.json",
+                "projection": "yaml",
+                "mtime_hash": parsed_body["mtime_hash"],
+            },
+        )
+        assert yaml_resp.status_code == 200
+        yaml_body = yaml_resp.json()
+        yaml_etag = yaml_resp.headers["etag"]
+        assert yaml_etag != parsed_etag
+        assert "parsed" not in yaml_body
+        assert yaml_body["type"] == "structured_yaml"
+        assert yaml_body["pretty_yaml"] == "a: 1\nb:\n  - 2\n  - 3\n"
+        assert yaml_body["yaml_truncated"] is False
+        assert (parse_calls, yaml_calls) == (1, 1)
+
+        # 3. Repeat ?projection=yaml hits the serialized cache (0 parses, 0 extra dumps).
+        yaml_repeat = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "sample.json", "projection": "yaml"},
+        )
+        assert yaml_repeat.status_code == 200
+        assert yaml_repeat.json() == yaml_body
+        assert yaml_repeat.headers["etag"] == yaml_etag
+        assert (parse_calls, yaml_calls) == (1, 1)
+
+        # 4. 304 Not Modified on ?projection=yaml.
+        yaml_304 = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "sample.json", "projection": "yaml"},
+            headers={"if-none-match": yaml_etag},
+        )
+        assert yaml_304.status_code == 304 and yaml_304.content == b""
+
+        # 5. Default /parsed body and ETag remain identical after cached YAML is populated.
+        parsed_after = client.get("/api/plugin/structured/parsed", params={"path": "sample.json"})
+        assert parsed_after.status_code == 200
+        assert parsed_after.json() == parsed_body
+        assert parsed_after.headers["etag"] == parsed_etag
+        parsed_304 = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "sample.json"},
+            headers={"if-none-match": parsed_etag},
+        )
+        assert parsed_304.status_code == 304
+
+        # 6. Stale mtime_hash on ?projection=yaml returns 409 even with matching If-None-Match.
+        stale = client.get(
+            "/api/plugin/structured/parsed",
+            params={
+                "path": "sample.json",
+                "projection": "yaml",
+                "mtime_hash": "stale-fingerprint",
+            },
+            headers={"if-none-match": yaml_etag},
+        )
+        assert stale.status_code == 409
+        assert stale.json()["status"] == "changed"
+
+        # 7. Error / invalid projection / unsupported ext / 404 handling.
+        assert (
+            client.get(
+                "/api/plugin/structured/parsed",
+                params={"path": "sample.json", "projection": "bogus"},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.get(
+                "/api/plugin/structured/parsed",
+                params={"path": "note.md", "projection": "yaml"},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.get(
+                "/api/plugin/structured/parsed",
+                params={"path": "absent.json", "projection": "yaml"},
+            ).status_code
+            == 404
+        )
+        bad_yaml = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "bad.json", "projection": "yaml"},
+        )
+        assert bad_yaml.status_code == 200
+        assert bad_yaml.json()["parse_error"] is not None
+        assert bad_yaml.json()["pretty_yaml"] == ""
+        assert bad_yaml.json()["yaml_truncated"] is False
+
+        # 8. Node budget enforcement: node_count > STRUCTURED_PRETTY_YAML_MAX_NODES.
+        monkeypatch.setattr(parser_mod, "STRUCTURED_PRETTY_YAML_MAX_NODES", 3)
+        parser_mod._PAYLOAD_CACHE.clear()
+        over_parsed = client.get("/api/plugin/structured/parsed", params={"path": "sample.json"})
+        assert over_parsed.status_code == 200
+        assert over_parsed.json()["yaml_available"] is False
+        assert over_parsed.headers["etag"] != parsed_etag
+
+        over_yaml = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "sample.json", "projection": "yaml"},
+        )
+        assert over_yaml.status_code == 200
+        assert over_yaml.json()["pretty_yaml"] == ""
+        assert over_yaml.json()["yaml_truncated"] is True
+        assert yaml_calls == 1, "over-budget ?projection=yaml must not invoke YAML emitter"
+
+
+def test_yaml_projection_works_on_pinned_git_revision_and_enforces_lease(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``?projection=yaml`` works identically on pinned Git revisions and honors lease checks."""
+    import asyncio
+
+    from metabrowser.builtin_plugins import structured as structured_pkg
+    from metabrowser.git.tree_source import GitPath
+    from metabrowser.source import ContentRef, SourceLease
+    from tests.git_pin_harness import fast_import_store, pinned_client
+
+    store, commit = fast_import_store(
+        tmp_path,
+        files={b"dir/payload.json": b'{"k": 1, "list": [1, 2]}\n'},
+    )
+    wire = GitPath.from_segments(b"dir", b"payload.json").to_wire()
+
+    parse_calls = 0
+    real_parse = structured_pkg._parse
+
+    async def counted_parse(*args: object, **kwargs: object) -> object:
+        nonlocal parse_calls
+        parse_calls += 1
+        return await real_parse(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(structured_pkg, "_parse", counted_parse)
+
+    async def run() -> None:
+        parser_mod._PAYLOAD_CACHE.clear()
+        async with pinned_client(store, commit) as (client, _subject):
+            parsed = await client.get("/api/plugin/structured/parsed", params={"path": wire})
+            assert parsed.status_code == 200
+            parsed_body = parsed.json()
+            assert "pretty_yaml" not in parsed_body
+            assert parsed_body["yaml_available"] is True
+            assert parse_calls == 1
+
+            yaml_resp = await client.get(
+                "/api/plugin/structured/parsed",
+                params={
+                    "path": wire,
+                    "projection": "yaml",
+                    "mtime_hash": parsed_body["mtime_hash"],
+                },
+            )
+            assert yaml_resp.status_code == 200
+            yaml_body = yaml_resp.json()
+            assert yaml_body["type"] == "structured_yaml"
+            assert yaml_body["pretty_yaml"] == "k: 1\nlist:\n  - 1\n  - 2\n"
+            assert yaml_body["yaml_truncated"] is False
+            assert parse_calls == 1, "pinned ?projection=yaml must reuse cached parse"
+
+            hit = await client.get(
+                "/api/plugin/structured/parsed",
+                params={"path": wire, "projection": "yaml"},
+                headers={"if-none-match": yaml_resp.headers["etag"]},
+            )
+            assert hit.status_code == 304
+
+            stale = await client.get(
+                "/api/plugin/structured/parsed",
+                params={"path": wire, "projection": "yaml", "mtime_hash": "0" * 40},
+            )
+            assert stale.status_code == 409
+
+            # Lease release before 304 check must answer 409.
+            lease = SourceLease(generation=1)
+            real_resolve = structured_pkg.resolve_content
+
+            async def leased_resolve(raw_path: str) -> ContentRef | None:
+                ref = await real_resolve(raw_path)
+                if ref is None:
+                    return None
+                return ContentRef(
+                    identity=ref.identity,
+                    logical_ext=ref.logical_ext,
+                    fingerprint=ref.fingerprint,
+                    stored_size=ref.stored_size,
+                    reader=ref.reader,
+                    lease=lease,
+                    storage_tag=ref.storage_tag,
+                )
+
+            monkeypatch.setattr(structured_pkg, "resolve_content", leased_resolve)
+            first_leased = await client.get(
+                "/api/plugin/structured/parsed",
+                params={"path": wire, "projection": "yaml"},
+            )
+            assert first_leased.status_code == 200
+            lease.release()
+            released_304 = await client.get(
+                "/api/plugin/structured/parsed",
+                params={"path": wire, "projection": "yaml"},
+                headers={"if-none-match": first_leased.headers["etag"]},
+            )
+            assert released_304.status_code == 409
+
+            # A2: Released lease must also return 409 on 200 cache hits (default /parsed
+            # and warm ?projection=yaml) as well as warm-parse / cold-yaml serialization.
+            released_parsed_200 = await client.get(
+                "/api/plugin/structured/parsed",
+                params={"path": wire},
+            )
+            assert released_parsed_200.status_code == 409
+
+            released_yaml_200 = await client.get(
+                "/api/plugin/structured/parsed",
+                params={"path": wire, "projection": "yaml"},
+            )
+            assert released_yaml_200.status_code == 409
+
+            # Warm unserialized cache under a fresh lease, then release before ?projection=yaml.
+            parser_mod._PAYLOAD_CACHE.clear()
+            lease2 = SourceLease(generation=2)
+            lease = lease2
+            warm_parsed = await client.get(
+                "/api/plugin/structured/parsed",
+                params={"path": wire},
+            )
+            assert warm_parsed.status_code == 200
+            lease2.release()
+            released_cold_yaml = await client.get(
+                "/api/plugin/structured/parsed",
+                params={"path": wire, "projection": "yaml"},
+            )
+            assert released_cold_yaml.status_code == 409
+
+            # Lease released mid-serialization must return 409 and NOT cache serialized YAML.
+            parser_mod._PAYLOAD_CACHE.clear()
+            lease3 = SourceLease(generation=3)
+            lease = lease3
+            warm_parsed3 = await client.get(
+                "/api/plugin/structured/parsed",
+                params={"path": wire},
+            )
+            assert warm_parsed3.status_code == 200
+            real_serialize_payload = structured_pkg.serialize_structured_payload
+
+            def releasing_serialize(
+                payload: parser_mod.StructuredPayload,
+            ) -> parser_mod.StructuredPayload:
+                result = real_serialize_payload(payload)
+                lease3.release()
+                return result
+
+            monkeypatch.setattr(structured_pkg, "serialize_structured_payload", releasing_serialize)
+            mid_release = await client.get(
+                "/api/plugin/structured/parsed",
+                params={"path": wire, "projection": "yaml"},
+            )
+            assert mid_release.status_code == 409
+            ref_now = await real_resolve(wire)
+            assert ref_now is not None
+            from metabrowser.builtin_plugins.structured.nodes_route import structured_ref_scope
+
+            cached_after = parser_mod.lookup_structured_payload(
+                ref_now.identity,
+                ref_now.logical_ext,
+                ref_now.fingerprint,
+                scope=structured_ref_scope(ref_now),
+            )
+            assert cached_after is not None and cached_after.serialized is False
+        parser_mod._PAYLOAD_CACHE.clear()
+
+    asyncio.run(run())
+
+
+def test_payload_cache_preserves_serialized_and_over_budget_yaml_skips_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A3: Late serialize=False never downgrades serialized=True; over-budget skips thread."""
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import paths_safe
+    from metabrowser.builtin_plugins import structured as structured_pkg
+    from metabrowser.plugin_loader.discovery import _try_load_plugin
+    from metabrowser.plugin_loader.static_assets import build_plugin_routes
+
+    parser_mod._PAYLOAD_CACHE.clear()
+    raw = b'{"a": 1, "b": [2, 3]}'
+    unserialized = parse_structured_bytes(raw, ".json", serialize=False)
+    serialized = parser_mod.serialize_structured_payload(unserialized)
+    assert serialized.serialized is True and serialized.pretty_yaml != ""
+
+    parser_mod.remember_structured_payload("a.json", ".json", "fp1", serialized, scope="s")
+    parser_mod.remember_structured_payload("a.json", ".json", "fp1", unserialized, scope="s")
+    kept = parser_mod.lookup_structured_payload("a.json", ".json", "fp1", scope="s")
+    assert kept is not None
+    assert kept.serialized is True
+    assert kept.pretty_yaml == serialized.pretty_yaml
+
+    # Over-budget ?projection=yaml must not invoke serialize_structured_payload or _serialize_to_yaml.
+    structured_dir = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "metabrowser"
+        / "builtin_plugins"
+        / "structured"
+    )
+    paths_safe._set_root_dir(tmp_path)
+    parser_mod._PAYLOAD_CACHE.clear()
+    (tmp_path / "big.json").write_text('{"a": [1, 2, 3, 4, 5]}', encoding="utf-8")
+    monkeypatch.setattr(parser_mod, "STRUCTURED_PRETTY_YAML_MAX_NODES", 3)
+
+    plugin = _try_load_plugin(structured_dir, source="builtin:test")
+    assert plugin is not None and not isinstance(plugin, str), plugin
+    with TestClient(Starlette(routes=build_plugin_routes([plugin]))) as client:
+        warm = client.get("/api/plugin/structured/parsed", params={"path": "big.json"})
+        assert warm.status_code == 200
+        assert warm.json()["yaml_available"] is False
+
+        def _forbid(*_args: object, **_kwargs: object) -> object:
+            raise AssertionError("over-budget ?projection=yaml must not serialize or spawn thread")
+
+        monkeypatch.setattr(structured_pkg, "serialize_structured_payload", _forbid)
+        monkeypatch.setattr(parser_mod, "_serialize_to_yaml", _forbid)
+
+        over = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "big.json", "projection": "yaml"},
+        )
+        assert over.status_code == 200
+        assert over.json()["yaml_truncated"] is True
+        assert over.json()["pretty_yaml"] == ""
+
+
+def test_runtime_parse_max_bytes_change_invalidates_etags_and_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A4: Monkeypatching parser.STRUCTURED_PARSE_MAX_BYTES invalidates ETags and cached parses."""
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import paths_safe
+    from metabrowser.plugin_loader.discovery import _try_load_plugin
+    from metabrowser.plugin_loader.static_assets import build_plugin_routes
+
+    structured_dir = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "metabrowser"
+        / "builtin_plugins"
+        / "structured"
+    )
+    paths_safe._set_root_dir(tmp_path)
+    parser_mod._PAYLOAD_CACHE.clear()
+    (tmp_path / "sample.json").write_text('{"alpha": 123, "beta": "value"}\n', encoding="utf-8")
+
+    plugin = _try_load_plugin(structured_dir, source="builtin:test")
+    assert plugin is not None and not isinstance(plugin, str), plugin
+    with TestClient(Starlette(routes=build_plugin_routes([plugin]))) as client:
+        parsed_ok = client.get("/api/plugin/structured/parsed", params={"path": "sample.json"})
+        yaml_ok = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "sample.json", "projection": "yaml"},
+        )
+        assert parsed_ok.status_code == 200 and parsed_ok.json()["truncated"] is False
+        assert yaml_ok.status_code == 200 and yaml_ok.json()["truncated"] is False
+        parsed_etag = parsed_ok.headers["etag"]
+        yaml_etag = yaml_ok.headers["etag"]
+
+        # Lower parser.STRUCTURED_PARSE_MAX_BYTES without clearing _PAYLOAD_CACHE.
+        monkeypatch.setattr(parser_mod, "STRUCTURED_PARSE_MAX_BYTES", 10)
+        parsed_trunc = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "sample.json"},
+            headers={"if-none-match": parsed_etag},
+        )
+        assert parsed_trunc.status_code == 200
+        assert parsed_trunc.headers["etag"] != parsed_etag
+        assert parsed_trunc.json()["truncated"] is True
+        assert parsed_trunc.json()["parsed"] is None
+        assert parsed_trunc.json()["yaml_available"] is False
+
+        yaml_trunc = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "sample.json", "projection": "yaml"},
+            headers={"if-none-match": yaml_etag},
+        )
+        assert yaml_trunc.status_code == 200
+        assert yaml_trunc.headers["etag"] != yaml_etag
+        assert yaml_trunc.json()["truncated"] is True
+        assert yaml_trunc.json()["pretty_yaml"] == ""
+        assert yaml_trunc.json()["yaml_truncated"] is False
+
+        # Raising the cap back must invalidate the cached truncated entry too.
+        monkeypatch.setattr(parser_mod, "STRUCTURED_PARSE_MAX_BYTES", 1024)
+        parsed_restored = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "sample.json"},
+            headers={"if-none-match": parsed_trunc.headers["etag"]},
+        )
+        assert parsed_restored.status_code == 200
+        assert parsed_restored.json()["truncated"] is False
+        assert parsed_restored.json()["parsed"] == {"alpha": 123, "beta": "value"}
+
+
+def test_mid_read_filesystem_replacement_returns_409_without_caching(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A6: Replacing a filesystem file mid-read returns 409 without caching stale fingerprint."""
+    import asyncio
+
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    from metabrowser import paths_safe
+    from metabrowser.builtin_plugins import structured as structured_pkg
+    from metabrowser.builtin_plugins.structured.nodes_route import structured_ref_scope
+    from metabrowser.plugin_loader.discovery import _try_load_plugin
+    from metabrowser.plugin_loader.static_assets import build_plugin_routes
+
+    structured_dir = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "metabrowser"
+        / "builtin_plugins"
+        / "structured"
+    )
+    paths_safe._set_root_dir(tmp_path)
+    parser_mod._PAYLOAD_CACHE.clear()
+    target = tmp_path / "raced.json"
+    target.write_text('{"v": 1}\n', encoding="utf-8")
+    initial_ref = asyncio.run(structured_pkg.resolve_content("raced.json"))
+    assert initial_ref is not None
+    old_fp = initial_ref.fingerprint
+    old_scope = structured_ref_scope(initial_ref)
+
+    real_read = structured_pkg.read_content_window
+    replaced = False
+
+    async def racing_read(*args: object, **kwargs: object) -> object:
+        nonlocal replaced
+        if not replaced:
+            replaced = True
+            target.write_text('{"v": 2, "replaced": true}\n', encoding="utf-8")
+        return await real_read(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(structured_pkg, "read_content_window", racing_read)
+
+    plugin = _try_load_plugin(structured_dir, source="builtin:test")
+    assert plugin is not None and not isinstance(plugin, str), plugin
+    with TestClient(Starlette(routes=build_plugin_routes([plugin]))) as client:
+        raced_resp = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "raced.json", "projection": "yaml", "mtime_hash": old_fp},
+        )
+        assert raced_resp.status_code == 409
+        assert raced_resp.json()["status"] == "changed"
+        assert (
+            parser_mod.lookup_structured_payload("raced.json", ".json", old_fp, scope=old_scope)
+            is None
+        )
+
+        # Follow-up read sees the replacement cleanly.
+        fresh_resp = client.get(
+            "/api/plugin/structured/parsed",
+            params={"path": "raced.json", "projection": "yaml"},
+        )
+        assert fresh_resp.status_code == 200
+        assert fresh_resp.json()["pretty_yaml"] == "v: 2\nreplaced: true\n"
+
+
+def test_structured_tree_copy_yaml_session() -> None:
+    """Tree view fetches ?projection=yaml lazily on click, caches it, and aborts on dispose."""
+    require_node()
+    script = Path(__file__).resolve().parent / "dom" / "structured-tree-copy-yaml-session.js"
+    result = subprocess.run(
+        ["node", str(script)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, (
+        f"structured tree copy YAML session failed:\nstdout: {result.stdout!r}\nstderr: {result.stderr!r}"
+    )
+    summary = json.loads(result.stdout)
+    assert summary["initialYamlFetches"] == 0
+    assert summary["cachedRepeatYamlFetches"] == 1
+    assert summary["overBudgetButtonOmitted"] is True
+    assert summary["abortedOnDispose"] is True
+    assert summary["retainedPaneIsolated"] is True
+    assert summary["concurrentMountPreservedNewest"] is True

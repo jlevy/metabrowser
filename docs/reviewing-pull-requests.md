@@ -1,6 +1,5 @@
 # Reviewing Pull Requests
 
-Start with the [UI Walkthrough](guide-ui-walkthrough.md#pulls).
 See the [GitHub Plugin Reference](reference-plugin-github.md) for the review interface,
 cached data, and stack comparisons.
 

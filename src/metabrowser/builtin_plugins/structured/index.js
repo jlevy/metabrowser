@@ -21,9 +21,20 @@ if (!mb) {
 const tree = await mb.loadStructuredTree();
 const { renderInlineTree, expansion } = tree;
 
-// Track the currently mounted tree-view instance so dispose can
-// tear down its scroll listener when the preview pane is replaced.
-let _activeTreeHandle = null;
+// Track mounted tree-view instances and mount generations per container so dispose
+// tears down scroll listeners and aborts any in-flight on-demand Copy-as-YAML fetch
+// without clobbering retained panes or letting a stale async render overwrite a newer one.
+/** @type {WeakMap<HTMLElement, { dispose: () => void }>} */
+const _treeHandles = new WeakMap();
+/** @type {WeakMap<HTMLElement, number>} */
+const _treeMountSeq = new WeakMap();
+
+/** @param {HTMLElement} container @returns {number} */
+function nextTreeMountSeq(container) {
+  const next = (_treeMountSeq.get(container) ?? 0) + 1;
+  _treeMountSeq.set(container, next);
+  return next;
+}
 
 // Bounded LRU cache of `/api/plugin/structured/parsed` payloads warmed during T2 idle while
 // `table` (`Values`) is mounted, so switching to `Tree` renders synchronously with 0 fetches.
@@ -332,6 +343,8 @@ function renderSourceFallback(container, ctx) {
 }
 
 function renderTree(container, ctx) {
+  const seq = nextTreeMountSeq(container);
+  const isCurrent = () => container.isConnected && _treeMountSeq.get(container) === seq;
   return mb.perf.measure("renderStructured:tree", async () => {
     const path = ctx.path ?? "";
     const revision = readParsedRevision(ctx.raw);
@@ -355,6 +368,9 @@ function renderTree(container, ctx) {
               throw err;
             }
           }
+          if (!isCurrent()) {
+            return;
+          }
         }
         if (data === undefined) {
           // Only store a fresh miss in `parsedTreeCache` when the caller supplied a file
@@ -365,13 +381,12 @@ function renderTree(container, ctx) {
             : await mb.fetchPluginData("structured", "parsed", { path });
         }
       } catch (err) {
-        // The fetch may resolve after the user has navigated away;
-        // the shell detaches our container before mounting the next
-        // file's pane. Writing to a detached node is harmless but
-        // listeners we'd attach below would never get disposed.
-        if (!container.isConnected) {
+        // The fetch may resolve after the user has navigated away or a newer render
+        // or dispose took ownership of this container.
+        if (!isCurrent()) {
           return;
         }
+        _treeHandles.get(container)?.dispose();
         console.warn("structured data load failed", err);
         const row = container.ownerDocument.createElement("div");
         row.className = "notice-row";
@@ -393,7 +408,7 @@ function renderTree(container, ctx) {
         return;
       }
     }
-    if (!container.isConnected) {
+    if (!isCurrent()) {
       return;
     }
 
@@ -401,46 +416,99 @@ function renderTree(container, ctx) {
     // silently fall back to the syntax-highlighted source view so the
     // file always renders as plain text rather than an error banner.
     if (data.parse_error || data.truncated) {
+      _treeHandles.get(container)?.dispose();
       return renderSourceFallback(container, ctx);
     }
-    // Wrap so the host's copy-as-YAML button frames the tree.
-    // The copy delegate reads a hidden <code> child; we stash the
-    // canonical YAML there.
-    const wrapper = window.document.createElement("div");
+    // Wrap so the host's on-demand Copy-as-YAML button frames the tree.
+    // Canonical YAML is fetched lazily via `?projection=yaml` on first click
+    // and cached for this mounted Tree instance so opening Tree pays zero
+    // serialization cost.
+    const doc = container.ownerDocument || window.document;
+    const wrapper = doc.createElement("div");
     wrapper.className = "content-copy-wrap";
-    const copyBtn = window.document.createElement("button");
-    copyBtn.className = "icon-btn icon-btn-reveal icon-btn-overlay content-copy-btn";
-    copyBtn.type = "button";
-    // The SDK's delegated copy listener runs it; it reads the hidden <code> below.
-    copyBtn.setAttribute("data-mb-copy", "wrap");
-    mb.ownDelegate(copyBtn);
-    copyBtn.setAttribute("data-tip-text", "Copy as YAML");
-    copyBtn.setAttribute("aria-label", "Copy as YAML");
-    copyBtn.innerHTML = mb.icons.copy || "Copy";
-    wrapper.appendChild(copyBtn);
-    const copyPayload = window.document.createElement("code");
-    copyPayload.style.display = "none";
-    copyPayload.textContent = data.pretty_yaml || "";
-    wrapper.appendChild(copyPayload);
-    const treeMount = window.document.createElement("div");
+    const copyController = new AbortController();
+    if (data.yaml_available !== false && typeof mb.createCopyButton === "function") {
+      /** @type {string | null} */
+      let cachedYaml = null;
+      const yamlRevision =
+        typeof data.mtime_hash === "string" && data.mtime_hash ? data.mtime_hash : "";
+      const readYaml = async (/** @type {AbortSignal} */ signal) => {
+        if (cachedYaml !== null) {
+          return cachedYaml;
+        }
+        /** @type {Record<string, string>} */
+        const params = { path, projection: "yaml" };
+        if (yamlRevision) {
+          params.mtime_hash = yamlRevision;
+        }
+        const yamlData = await mb.fetchPluginData("structured", "parsed", params, { signal });
+        if (
+          !yamlData ||
+          yamlData.parse_error ||
+          yamlData.truncated ||
+          yamlData.yaml_truncated ||
+          typeof yamlData.pretty_yaml !== "string" ||
+          yamlData.pretty_yaml.length === 0
+        ) {
+          throw new Error("Copy as YAML is unavailable for this file.");
+        }
+        cachedYaml = yamlData.pretty_yaml;
+        return cachedYaml;
+      };
+      const copyBtn = await mb.createCopyButton(
+        doc,
+        "Copy as YAML",
+        readYaml,
+        copyController.signal,
+      );
+      if (!isCurrent()) {
+        copyController.abort();
+        return;
+      }
+      copyBtn.className = "icon-btn icon-btn-reveal icon-btn-overlay content-copy-btn";
+      wrapper.appendChild(copyBtn);
+    }
+    const treeMount = doc.createElement("div");
     treeMount.className = "structured-tree-mount";
     wrapper.appendChild(treeMount);
 
+    _treeHandles.get(container)?.dispose();
     container.innerHTML = "";
     container.appendChild(wrapper);
 
-    _activeTreeHandle = renderInlineTree(treeMount, data.parsed, {
+    const inlineHandle = renderInlineTree(treeMount, data.parsed, {
       virtualize: true,
       initialExpansion: "standalone",
     });
+
+    let disposed = false;
+    const handle = {
+      dispose() {
+        if (disposed) {
+          return;
+        }
+        disposed = true;
+        copyController.abort();
+        if (inlineHandle && typeof inlineHandle.dispose === "function") {
+          inlineHandle.dispose();
+        }
+        if (_treeHandles.get(container) === handle) {
+          _treeHandles.delete(container);
+        }
+      },
+    };
+    _treeHandles.set(container, handle);
+    return handle;
   });
 }
 
-function disposeTree() {
-  if (_activeTreeHandle && typeof _activeTreeHandle.dispose === "function") {
-    _activeTreeHandle.dispose();
+/** @param {HTMLElement | null | undefined} container */
+function disposeTree(container) {
+  if (!container) {
+    return;
   }
-  _activeTreeHandle = null;
+  nextTreeMountSeq(container);
+  _treeHandles.get(container)?.dispose();
 }
 
 // The stable embedding contract: what a plugin that requires this one gets from
