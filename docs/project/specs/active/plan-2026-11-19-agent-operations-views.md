@@ -327,10 +327,12 @@ of scope and puts a new page on the `folder` kind instead (its Decision 19).
   `.codex`, and the home view is then the folder’s default.
   Serving `~/.claude` opens on its home; serving `~` opens on the combined home.
 
-- **The session page is the session’s own file.** A Claude Code transcript and a plain
-  Codex rollout are `agent-log` files, which gain a Session view.
-  A compressed Codex rollout is an `agent-thread` file: its Session and Log views read
-  `thread_history`, so it opens before Metabrowser reads zstd.
+- **The session page is the session’s own file.** A Claude Code transcript and a Codex
+  rollout (plain or `.jsonl.zst`) are `agent-log` files, which gain a Session view.
+  Inside an indexed Codex home, opening a rollout lands on its SQLite-backed Session
+  view directly without eagerly decompressing or parsing the full JSONL stream until the
+  reader switches to Log, Charts, or Raw JSON; `thread_history` stays the fallback for
+  Session when a rollout is absent or unreadable.
 
 - **Agents home.** One page for each home under the served root, and a combined page
   when the root holds both.

@@ -42,7 +42,7 @@ Convention
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, Literal, NotRequired, TypedDict, cast
+from typing import Any, Literal, NotRequired, TypedDict, cast, get_args
 
 from metabrowser.file_type_filters import FILE_TYPE_FAMILIES, family_for_extension
 from metabrowser.file_type_registry import (
@@ -53,6 +53,9 @@ from metabrowser.settings import (
     ROLLUP_FILE_TYPE_FILENAME_LIMIT,
     ROLLUP_FILE_TYPE_REMAINING_LIMIT,
 )
+
+CompressionName = Literal["gzip", "zstd", "zlib", "bzip2", "xz"]
+_VALID_COMPRESSION_NAMES: frozenset[str] = frozenset(get_args(CompressionName))
 
 
 class FileNode(TypedDict, total=False):
@@ -80,7 +83,7 @@ class FileNode(TypedDict, total=False):
     ext: str
     logical_ext: str
     compressed: bool
-    compression: Literal["gzip", "zlib"]
+    compression: CompressionName
     gitignored: bool
 
 
@@ -157,6 +160,21 @@ def _validate_file(node: dict[str, Any], *, _path: str) -> None:
         f"file.mtime not numeric at {_path!r}: {node['mtime']!r} "
         f"(None on a file is a contract violation — was a dir node mistakenly tagged?)"
     )
+    if "compressed" in node:
+        assert isinstance(node["compressed"], bool), (
+            f"file.compressed not bool at {_path!r}: {node['compressed']!r}"
+        )
+    if "compression" in node:
+        assert node.get("compressed") is True, (
+            f"file.compression requires compressed=True at {_path!r}: {node!r}"
+        )
+        assert node["compression"] in _VALID_COMPRESSION_NAMES, (
+            f"file.compression unknown at {_path!r}: {node['compression']!r}"
+        )
+    if "logical_ext" in node:
+        assert isinstance(node["logical_ext"], str), (
+            f"file.logical_ext not str at {_path!r}: {node['logical_ext']!r}"
+        )
 
 
 def _validate_dir(node: dict[str, Any], *, _path: str) -> None:

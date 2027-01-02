@@ -25,9 +25,11 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
-from metabrowser import paths_safe
+import pytest
+
+from metabrowser import gz_io, paths_safe
 from metabrowser.events import (
     EventEnvelope,
     FsChange,
@@ -43,7 +45,7 @@ from metabrowser.tree import (
     _dir_tree,
     build_inventory_tree_from_entries,
 )
-from metabrowser.wire_models import validate_tree_node
+from metabrowser.wire_models import CompressionName, validate_tree_node
 from tests.inventory_harness import inventory_harness
 
 # ── Test fixtures ────────────────────────────────────────────
@@ -67,6 +69,10 @@ def _build_full_fixture(root: Path) -> None:
     (root / "data" / "events.jsonl.gz").write_bytes(
         b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\x00\xab\xae\x05\x00\x00\x00\x00\x00\x00\x00"
     )
+    (root / "data" / "notes.md.zst").write_bytes(gz_io.compress_zstd(b"# zst\n"))
+    (root / "data" / "notes.md.bz2").write_bytes(b"BZh9")
+    (root / "data" / "notes.md.xz").write_bytes(b"\xfd7zXZ\x00")
+    (root / "data" / "notes.md.zlib").write_bytes(b"\x78\x9c")
     (root / "deep").mkdir()
     sub = root / "deep" / "a" / "b" / "c"
     sub.mkdir(parents=True)
@@ -368,3 +374,35 @@ def test_fs_change_wire_payload_omits_write_token() -> None:
         frame = encode_sse(EventEnvelope(id=1, event=change)).decode()
         assert "write_token" not in frame
         assert "generation" not in frame
+
+
+def test_compression_name_literal_matches_registered_codecs() -> None:
+    """``CompressionName`` in ``wire_models`` never drifts from ``gz_io.CODECS``."""
+    assert set(get_args(CompressionName)) == {codec.name for codec in gz_io.CODECS.values()}
+
+
+@pytest.mark.parametrize(
+    ("patch", "match"),
+    [
+        ({"compressed": "yes"}, "file.compressed not bool"),
+        ({"compression": "gzip"}, "file.compression requires compressed=True"),
+        ({"compressed": True, "compression": "brotli"}, "file.compression unknown"),
+        (
+            {"compressed": True, "compression": "zstd", "logical_ext": 42},
+            "file.logical_ext not str",
+        ),
+    ],
+)
+def test_validate_tree_node_rejects_malformed_compression_fields(
+    patch: dict[str, Any], match: str
+) -> None:
+    node: dict[str, Any] = {
+        "name": "notes.md.zst",
+        "path": "notes.md.zst",
+        "type": "file",
+        "size": 10,
+        "mtime": 1700000000.0,
+        **patch,
+    }
+    with pytest.raises(AssertionError, match=match):
+        validate_tree_node(node)

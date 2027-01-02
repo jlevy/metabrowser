@@ -54,6 +54,7 @@ from metabrowser.builtin_plugins.sqlite.database import (
     written_pinned_database,
 )
 from metabrowser.builtin_plugins.sqlite.reader import COUNT_CAP, PAGE_INLINE_BYTES
+from metabrowser.gz_io import ArtifactCompressionError, ArtifactDecompressionLimitError
 from metabrowser.plugin_api import (
     TABLE_CARD_MAX_FIELDS,
     TABLE_CELL_PREVIEW_CHARS,
@@ -95,6 +96,7 @@ from metabrowser.plugin_api import (
     positional_cursor,
     text_cell,
 )
+from metabrowser.source import get_source_session
 from metabrowser.sqlite_access import VALUE_MAX_BYTES, SqliteAccessError
 from metabrowser.sqlite_readers import BLOB_MAX_BYTES, request_deadline
 
@@ -245,12 +247,22 @@ class SqliteSource:
             if handle.local_path is not None:
                 self._database = served_database(handle.local_path, self._subject)
             else:
-                if handle.ref.stored_size is not None and handle.ref.stored_size > BLOB_MAX_BYTES:
+                if (
+                    get_source_session().subject.filesystem_root is None
+                    and handle.ref.stored_size is not None
+                    and handle.ref.stored_size > BLOB_MAX_BYTES
+                ):
                     raise blob_too_large()
                 self._database = written_pinned_database(handle.ref, self._subject)
                 if self._database is None:
                     window = handle.read_window(max_bytes=BLOB_MAX_BYTES + 1)
                     self._database = pinned_database(handle.ref, window.data, self._subject)
+        except ArtifactDecompressionLimitError as exc:
+            raise access_error(blob_too_large()) from exc
+        except ArtifactCompressionError as exc:
+            raise SourceUnreadableError(
+                exc.reader_message, state="damaged", detail=str(exc)
+            ) from exc
         except OSError as exc:
             raise SourceUnreadableError("This file is no longer available.") from exc
         except SqliteAccessError as exc:

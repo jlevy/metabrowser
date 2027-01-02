@@ -12,7 +12,7 @@ from pathlib import Path
 
 from metabrowser.content_errors import ContentUnavailableError
 from metabrowser.directory_content import PathParts, _DirectoryRecord
-from metabrowser.gz_io import ArtifactPath
+from metabrowser.gz_io import ArtifactCompressionError, ArtifactPath
 from metabrowser.inventory_engine.contract import canonical_inventory_path, native_inventory_path
 from metabrowser.source import (
     ContentRef,
@@ -148,6 +148,8 @@ class _FilesystemDirectoryFile:
                         raise OSError("the listed file changed during the read")
                 finally:
                     os.close(fd)
+        except ArtifactCompressionError:
+            raise
         except OSError as exc:
             raise ContentUnavailableError(self.backend.identity(self.parts)) from exc
 

@@ -339,6 +339,7 @@ explicit expansion can be tuned independently.
 | `TEXT_PREVIEW_CHUNK_BYTES` | `settings.py` | The source view’s first chunk: opening latency |
 | `TEXT_PREVIEW_MAX_CHUNK_BYTES` | `settings.py` | The largest Load more: per-click main-thread time |
 | `TEXT_PREVIEW_REQUEST_MAX_BYTES` | `settings.py` | One text request, and the stream window of a compressed file or Git blob |
+| `_COMPRESSED_EXACT_SIZE_DISK_MAX_BYTES`, `_COMPRESSED_EXACT_SIZE_PROBE_MAX_EXTRA_BYTES`, `_COMPRESSED_EXACT_SIZE_PROBE_MAX_CPU_SECONDS` | `server.py` | Disk size, extra bytes, and CPU sub-budget for the speculative tail probe that populates `size_uncompressed` on initial default compressed text previews without eagerly scanning multi-megabyte compressed streams |
 | `FRONTMATTER_MAX_BYTES`, `FRONTMATTER_MAX_EXPANDED_SIZE`, `YAML_MAX_DEPTH` | `frontmatter_yaml.py` | The front-matter text any path parses, its size with every YAML alias written out, and its nesting; past any of them the front matter is refused, the reason in the answer’s `frontmatter_error_detail`, and the file reads as text |
 | `TEXT_NODE_MAX_LENGTH` | `static/source-append.js` | WebKit’s layout of the text one Load more appends |
 | `SYNTAX_HIGHLIGHT_MAX_BYTES` | `settings.py` | Highlight.js main-thread work and token-span DOM |

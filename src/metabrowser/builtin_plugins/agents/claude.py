@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from metabrowser.plugin_api import ArtifactPath
+
 from .kinds import CLAUDE_RULES, classify, tool_family
 from .model import (
     DriftCollector,
@@ -65,6 +67,9 @@ _TOOL_ARGUMENT_KEYS: Final = ("command", "file_path", "pattern", "url", "descrip
 # Message models that are not a real model.
 _SYNTHETIC_MODEL: Final = "<synthetic>"
 
+# Maximum decoded prefix scanned for the first non-replay user record's `turnOrigin`.
+_ORIGIN_SCAN_BYTES: Final = 2 * 1024 * 1024
+
 
 @dataclass(frozen=True, slots=True)
 class _Found:
@@ -89,18 +94,21 @@ def _scan(home: Home) -> list[_Found]:
         except OSError:
             continue
         for entry in entries:
-            name = entry.name
             if entry.is_file():
-                for suffix in (".jsonl", ".jsonl.zst"):
-                    if name.endswith(suffix):
-                        found.append(_Found(name[: -len(suffix)], entry, None, None))
-                        break
+                logical = ArtifactPath(entry).logical_name
+                if logical.endswith(".jsonl"):
+                    found.append(_Found(logical[: -len(".jsonl")], entry, None, None))
             elif entry.is_dir():
                 subagents = entry / "subagents"
                 if not subagents.is_dir():
                     continue
-                for transcript in sorted(subagents.glob(f"{_AGENT_PREFIX}*.jsonl")):
-                    stem = transcript.name[: -len(".jsonl")]
+                for transcript in sorted(subagents.iterdir()):
+                    if not transcript.is_file():
+                        continue
+                    logical = ArtifactPath(transcript).logical_name
+                    if not (logical.startswith(_AGENT_PREFIX) and logical.endswith(".jsonl")):
+                        continue
+                    stem = logical[: -len(".jsonl")]
                     meta = read_small_json(subagents / f"{stem}.meta.json")
                     found.append(_Found(stem, transcript, entry.name, meta))
     return found
@@ -174,7 +182,7 @@ def _fast(item: _Found, child_ids: list[str] | tuple[str, ...]) -> SessionSummar
         title = as_str(item.meta.get("description"))
         model = as_str(item.meta.get("model"))
         models = (model,) if model else ()
-    if not item.path.name.endswith(".zst"):
+    if not ArtifactPath(item.path).is_compressed:
         head, tail = edge_records(item.path)
         for record in head:
             if _is_replay(record, item.session_id, subagent):
@@ -311,11 +319,18 @@ def _drift_key(event: Event) -> str:
 
 
 def _walk(
-    path: Path, session_id: str, *, subagent: bool, drift: DriftCollector | None
+    path: Path,
+    session_id: str,
+    *,
+    subagent: bool,
+    drift: DriftCollector | None,
+    reader_out: list[JsonlReader] | None = None,
 ) -> Iterator[tuple[dict[str, object], list[Event], bool]]:
     """Each record of a transcript with its events and whether it is a replay."""
 
     reader = JsonlReader(path)
+    if reader_out is not None:
+        reader_out.append(reader)
     tool_names: dict[str, str] = {}
     for number, record in reader:
         if record is None:
@@ -338,10 +353,11 @@ def _walk(
 def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, DriftSummary]:
     """Read the whole transcript, bounded, and fill in what the fast pass left out.
 
-    Compressed ``.jsonl.zst`` transcripts are decoded transparently through
-    :class:`JsonlReader`; unreadable or damaged archives leave the summary unchanged with
-    ``drift.truncated`` set. Status is ``failed`` when the last conversation event is an
-    error and ``finished`` otherwise; never ``running``, which only :func:`live` can say.
+    Compressed transcripts are decoded transparently through :class:`JsonlReader`;
+    unreadable, truncated, or damaged archives set ``drift.truncated`` and keep the
+    prior status (never marking an incomplete transcript ``finished``). Status is
+    ``failed`` when the last conversation event of a complete read is an error and
+    ``finished`` otherwise; never ``running``, which only :func:`live` can say.
     """
 
     del home
@@ -355,11 +371,25 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     cwd = branch = title = None
     first = last = None
     last_kind: str | None = None
-    for record, events, replay in _walk(path, session.session_id, subagent=subagent, drift=drift):
+    detected_origin: str | None = None
+    readers: list[JsonlReader] = []
+    for record, events, replay in _walk(
+        path, session.session_id, subagent=subagent, drift=drift, reader_out=readers
+    ):
         records += 1
         if replay:
             replayed += 1
             continue
+        if (
+            not subagent
+            and detected_origin is None
+            and readers
+            and readers[0].bytes_read <= _ORIGIN_SCAN_BYTES
+            and record.get("type") == "user"
+        ):
+            origin_field = as_str(record.get("turnOrigin"))
+            if origin_field:
+                detected_origin = "scheduled" if origin_field == "scheduled" else "human"
         title = _title_of(record) or title
         cwd = cwd or as_str(record.get("cwd"))
         branch = branch or as_str(record.get("gitBranch"))
@@ -378,9 +408,15 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
                 last_kind = event.kind
     origin = session.origin
     if not subagent and origin == "human":
-        origin = _origin_of(path, session.session_id)
+        origin = detected_origin or "human"
     if records == 0 and drift.truncated:
         return session, drift.freeze()
+    status = (
+        session.status if drift.truncated else ("failed" if last_kind == "error" else "finished")
+    )
+    ended_at = (
+        session.ended_at if drift.truncated else (last if last is not None else session.ended_at)
+    )
     updated = dataclasses.replace(
         session,
         title=title or session.title,
@@ -388,31 +424,19 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
         cwd=cwd or session.cwd,
         git_branch=branch or session.git_branch,
         started_at=first if first is not None else session.started_at,
-        ended_at=last if last is not None else session.ended_at,
+        ended_at=ended_at,
         records=records,
         replayed_records=replayed,
         turns=turns,
         models=tuple(models) or session.models,
-        status="failed" if last_kind == "error" else "finished",
+        status=status,
         family_versions=dict(FAMILY_VERSIONS),
     )
     return updated, drift.freeze()
 
 
-def _origin_of(path: Path, session_id: str) -> str:
-    """``scheduled`` when the first own prompt's ``turnOrigin`` says so, else ``human``."""
-
-    for _, record in JsonlReader(path, budget=2 * 1024 * 1024):
-        if record is None or _is_replay(record, session_id, False):
-            continue
-        origin = as_str(record.get("turnOrigin"))
-        if record.get("type") == "user" and origin:
-            return "scheduled" if origin == "scheduled" else "human"
-    return "human"
-
-
 def stream(home: Home, session_id: str) -> Iterator[Event]:
-    """Yield a session's normalized events in file order, including ``.jsonl.zst``.
+    """Yield a session's normalized events in file order, including compressed transcripts.
 
     This finds the transcript by walking ``projects/``; a caller that already knows the
     file uses :func:`stream_file`.
@@ -424,10 +448,16 @@ def stream(home: Home, session_id: str) -> Iterator[Event]:
     yield from stream_file(item.path, session_id, subagent=item.parent_sid is not None)
 
 
-def stream_file(path: Path, session_id: str, *, subagent: bool) -> Iterator[Event]:
-    """Yield the normalized events of one transcript file, including ``.jsonl.zst``."""
+def stream_file(
+    path: Path,
+    session_id: str,
+    *,
+    subagent: bool,
+    drift: DriftCollector | None = None,
+) -> Iterator[Event]:
+    """Yield the normalized events of one transcript file, recording truncation on *drift*."""
 
-    for _, events, _ in _walk(path, session_id, subagent=subagent, drift=None):
+    for _, events, _ in _walk(path, session_id, subagent=subagent, drift=drift):
         yield from events
 
 

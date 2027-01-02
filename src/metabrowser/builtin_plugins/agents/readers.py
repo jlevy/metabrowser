@@ -11,6 +11,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -19,6 +20,13 @@ from urllib.parse import quote
 from metabrowser.plugin_api import ArtifactCompressionError, ArtifactPath
 
 from .model import DriftCollector
+
+# Optional per-pass decoded-byte accumulator bound by HomeCatalog._summarize so
+# SUMMARY_PASS_BUDGET_BYTES charges actual decoded bytes for compressed transcripts
+# without altering provider `summarize(home, session)` signatures.
+SUMMARY_DECODED_BYTES: Final[ContextVar[list[int] | None]] = ContextVar(
+    "agents_summary_decoded_bytes", default=None
+)
 
 # The most bytes of one transcript or rollout a summary or stream reads. A transcript
 # line is read whole, so a budget is checked between lines. Measured on the maintainer's
@@ -124,16 +132,20 @@ class JsonlReader:
     """Iterate a JSONL file as (line number, object or ``None``), within a byte budget.
 
     ``None`` stands for a line that is not a JSON object. ``truncated`` is set when the
-    budget ended the read. Compressed files (``.gz``, ``.zst``, ``.bz2``, ``.xz``,
-    ``.zlib``) are decompressed on the fly through :class:`ArtifactPath` and the budget
-    counts decompressed bytes.
+    budget or a read/compression error ended the read, and ``bytes_read`` records the
+    decoded bytes consumed during the latest iteration. Compressed files (``.gz``,
+    ``.zst``, ``.bz2``, ``.xz``, ``.zlib``) are decompressed on the fly through
+    :class:`ArtifactPath` (buffered for line reads) and the budget counts decompressed bytes.
     """
 
     path: Path
     budget: int = MAX_READ_BYTES
     truncated: bool = False
+    bytes_read: int = 0
 
     def __iter__(self) -> Iterator[tuple[int, dict[str, object] | None]]:
+        self.truncated = False
+        self.bytes_read = 0
         artifact = ArtifactPath(self.path)
         spent = 0
         number = 0
@@ -145,10 +157,12 @@ class JsonlReader:
                         return
                     number += 1
                     spent += len(line)
+                    self.bytes_read = spent
                     oversize = len(line) > MAX_LINE_BYTES and not line.endswith(b"\n")
                     while oversize:
                         rest = handle.readline(MAX_LINE_BYTES)
                         spent += len(rest)
+                        self.bytes_read = spent
                         if spent > self.budget:
                             self.truncated = True
                             return
@@ -164,6 +178,10 @@ class JsonlReader:
                         yield number, _decode_line(text)
         except (ArtifactCompressionError, OSError, EOFError):
             self.truncated = True
+        finally:
+            sink = SUMMARY_DECODED_BYTES.get()
+            if sink is not None and self.bytes_read > 0:
+                sink.append(self.bytes_read)
 
 
 def _decode_line(text: bytes) -> dict[str, object] | None:

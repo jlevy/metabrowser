@@ -601,7 +601,7 @@ def _error_event(session_id: str, segment: str, error: tuple[int, float | None, 
 
 
 def _rollout_events(path: Path, session_id: str, drift: DriftCollector | None) -> Iterator[Event]:
-    """Events of a plain or gzip rollout, one per line."""
+    """Events of a plain or compressed rollout, one per line."""
 
     reader = JsonlReader(path)
     call_names: dict[str, str] = {}
@@ -837,10 +837,16 @@ def stream(home: Home, session_id: str) -> Iterator[Event]:
     yield from stream_paths(home, session_id, paths)
 
 
-def stream_paths(home: Home, session_id: str, paths: tuple[str, ...]) -> Iterator[Event]:
+def stream_paths(
+    home: Home,
+    session_id: str,
+    paths: tuple[str, ...],
+    *,
+    drift: DriftCollector | None = None,
+) -> Iterator[Event]:
     """Yield a thread's events given its rollout files, as the catalog already holds them."""
 
-    yield from _events(home, session_id, paths, None)
+    yield from _events(home, session_id, paths, drift)
 
 
 def _select_list(columns: Iterable[str]) -> str:

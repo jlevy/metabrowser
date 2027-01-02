@@ -128,17 +128,21 @@ Define a frozen `CompressionCodec` dataclass:
 | `name` | Canonical envelope tag (`gzip`, `zstd`, `zlib`, `bzip2`, `xz`) |
 | `glyph` | Single-character `.compression-badge` icon (`G`, `Z`, `L`, `B`, `X`) |
 | `label` | Human-readable file-header badge label (`Gzip`, `Zstd`, `Zlib`, `Bzip2`, `XZ`) |
-| `http_encoding` | RFC 9110 `Content-Encoding` token (`gzip`, `zstd`) or `None` |
+| `http_encoding` | RFC 9110 `Content-Encoding` token (`gzip`) or `None` |
 | `raw_mime_type` | MIME type returned when serving unmodified bytes via `/raw?raw=1` |
 
 Registered codecs:
 
 - **`.gz` (`gzip`, `G`, `Content-Encoding: gzip`):** stdlib `gzip.GzipFile` wrapped by
   `_BoundedCompressedReader` + `_BoundedStreamReader`.
-- **`.zst` (`zstd`, `Z`, `Content-Encoding: zstd`):** stdlib `compression.zstd` on
-  Python 3.14+ and `backports.zstd==1.9.0` on Python 3.12–3.13, wrapped by
-  `_BoundedCompressedReader` + `_BoundedStreamReader`. Supports concatenated frames and
-  rejects empty, truncated, or trailing-garbage streams.
+- **`.zst` (`zstd`, `Z`, no HTTP passthrough):** stdlib `compression.zstd` on Python
+  3.14+ and `backports.zstd==1.9.0` on Python 3.12–3.13, wrapped by
+  `_BoundedCompressedReader` + `_BoundedStreamReader` with an explicit window-memory cap
+  (`ARTIFACT_MAX_ZSTD_WINDOW_LOG`) and concurrency slot cap.
+  Supports concatenated frames and rejects empty, truncated, or trailing-garbage
+  streams. HTTP `Content-Encoding: zstd` passthrough is disabled because browsers enforce
+  RFC 9659’s 8 MiB window cap and fail on valid high-window frames; `/raw` serves
+  bounded identity bytes with strong `ETag` and `Content-Length` instead.
 - **`.zlib` (`zlib`, `L`, no HTTP passthrough):** incremental `zlib.decompressobj()`
   under `_BoundedDecompressorReader` with `max_length`.
 - **`.bz2` (`bzip2`, `B`, no HTTP passthrough):** incremental `bz2.BZ2Decompressor()`
@@ -202,14 +206,15 @@ their real on-disk extension and size.
     `ArtifactCompressionError` to a structured error response consistently.
 - **`/raw` and `/raw/{path}`:**
   - Generalize `_accepts_gzip` into `_accepts_encoding(accept_encoding, token)`.
-  - Pass through on-disk bytes with `Content-Encoding: <token>` and
-    `Vary: Accept-Encoding` whenever `codec.http_encoding` is set and the client accepts
-    it (`gzip`, `zstd`); otherwise stream-decompress under `ArtifactPath.open_binary`
-    bounds.
-  - Add `?raw=1` query switch to return exact unmodified on-disk bytes (no
-    `Content-Encoding`, `Content-Type` from `codec.raw_mime_type` or
-    `application/octet-stream`), plus `&download=1` to include a safe
-    `Content-Disposition: attachment; filename="..."` header.
+  - Pass through on-disk bytes with `Content-Encoding: gzip` and `Vary: Accept-Encoding`
+    only in trusted mode (`active_content`) within `ARTIFACT_MAX_COMPRESSED_BYTES` when
+    the client accepts `gzip`; under `--untrusted` and for `.zst`/`.bz2`/`.xz`/`.zlib`,
+    stream-decompress under `ArtifactPath.open_binary` bounds with strong `ETag`,
+    `Content-Length`, and `304` validation.
+  - Add `?raw=1` query switch to return exact unmodified on-disk bytes (exempted from
+    outer `TimedGZipMiddleware`, no `Content-Encoding`, `Content-Type` from
+    `codec.raw_mime_type` or `application/octet-stream`), plus `&download=1` to include
+    a sanitized `Content-Disposition: attachment; filename="..."` header.
 
 #### 4. Plugin Boundary Alignments
 
@@ -251,11 +256,14 @@ their real on-disk extension and size.
     read pass, and omitted when a large compressed file is served as a truncated bounded
     preview.
 - `/raw` and `/raw/{path}`:
-  - Supports `Content-Encoding: zstd` passthrough alongside `gzip` when advertised in
-    `Accept-Encoding`.
+  - Keeps trusted-mode `Content-Encoding: gzip` passthrough within
+    `ARTIFACT_MAX_COMPRESSED_BYTES`; serves bounded identity bytes (with `ETag`,
+    `Content-Length`, and `304` revalidation) for `.zst` (avoiding browser RFC 9659 8
+    MiB window failures), non-HTTP codecs (`.bz2`, `.xz`, `.zlib`), and all compressed
+    files under `--untrusted`.
   - Adds query flags `raw=1` (serve exact unmodified on-disk compressed bytes without
-    `Content-Encoding`) and `download=1` (attach `Content-Disposition: attachment` with
-    the sanitized basename).
+    `Content-Encoding`, exempted from outer `TimedGZipMiddleware`) and `download=1`
+    (attach `Content-Disposition: attachment` with the sanitized basename).
 - `METABROWSER_SETTINGS`:
   - Adds `COMPRESSION_CODECS` (`dict[str, {suffix, glyph, label}]`).
 
@@ -315,10 +323,11 @@ their real on-disk extension and size.
 - **Non-eager preview invariant:** a compressed file whose full uncompressed payload
   exceeds a tight preview budget (or full-stream cap) opens its first bounded text
   preview chunk cleanly without scanning the whole stream.
-- **`/raw` contracts:** `Content-Encoding: gzip` and `Content-Encoding: zstd`
-  passthrough when accepted, identity stream decompression when not accepted (or for
-  `.bz2`/`.xz`/`.zlib`), and `?raw=1` / `&download=1` returning byte-identical on-disk
-  compressed bytes without `Content-Encoding`.
+- **`/raw` contracts:** trusted-mode `Content-Encoding: gzip` passthrough when accepted
+  within compressed-size bounds, bounded identity stream decompression with `ETag` and
+  `Content-Length` for `.zst`, `.bz2`, `.xz`, `.zlib`, and all compressed files under
+  `--untrusted`, and `?raw=1` / `&download=1` returning byte-identical on-disk
+  compressed bytes exempted from outer `TimedGZipMiddleware`.
 - **Plugin boundary tests:** `TableHandle._local_path` returns `None` for compressed
   `.sqlite.zst`/`.db.gz`; single-file SoftSchema `describe` validates `.md.zst` and
   `.yaml.zst`; `agents` reads real `.jsonl.zst` transcripts cleanly.

@@ -85,7 +85,6 @@ from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from itertools import compress
-from pathlib import Path
 from typing import Any, Literal
 
 from starlette.requests import Request
@@ -151,7 +150,7 @@ from metabrowser.git.tree_source import (
     resolve_git_blob_entry,
     split_git_container_wire,
 )
-from metabrowser.gz_io import ArtifactPath
+from metabrowser.gz_io import _string_suffix_lower, codec_for_name
 from metabrowser.http_caching import (
     build_scoped_etag,
     etag_headers,
@@ -285,15 +284,13 @@ def _nav_tree_node(
             ext = derive_ext(name)
             if ext:
                 node["ext"] = ext
-            artifact = ArtifactPath(Path(name))
-            if artifact.is_compressed:
-                inner = artifact.logical_ext
+            codec = codec_for_name(name)
+            if codec is not None:
+                inner = _string_suffix_lower(name[: -len(codec.suffix)])
                 if inner:
                     node["logical_ext"] = inner
                 node["compressed"] = True
-                compression = artifact.compression
-                if compression is not None:
-                    node["compression"] = compression
+                node["compression"] = codec.name
     if ages is not None:
         stamp = kept_time[0] if kept_time is not None and entry.is_tree else _age_of(entry, ages)
         if stamp is not None:

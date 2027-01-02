@@ -145,6 +145,39 @@ def test_the_real_package_passes(capsys: pytest.CaptureFixture[str]) -> None:
     assert "plugin-only: prettyfmt (agents); pypdfium2 (pdf)." in capsys.readouterr().out
 
 
+def test_relative_import_module_is_ignored_and_bare_import_module_detected(
+    tmp_path: Path,
+) -> None:
+    source = (
+        "from importlib import import_module\n"
+        'import_module(".helper", __package__)\n'
+        'import_module("yaml")\n'
+    )
+    assert third_party_imports([_write(tmp_path / "a.py", source)]) == {"yaml"}
+
+
+def test_backports_namespace_tracks_submodules_not_blanket_top_level(tmp_path: Path) -> None:
+    # A backports.zstd marker backport is recognized as backports-zstd...
+    ok_report = check(
+        core_files=[_write(tmp_path / "ok.py", "import starlette, backports.zstd\n")],
+        plugins={},
+        runtime={"starlette", "backports-zstd"},
+        providers=PROVIDERS,
+    )
+    assert ok_report.problems == []
+
+    # ...while an undeclared/uninstalled rogue backports submodule still fails.
+    bad_report = check(
+        core_files=[_write(tmp_path / "bad.py", "import starlette, backports.rogue_pkg\n")],
+        plugins={},
+        runtime={"starlette"},
+        providers=PROVIDERS,
+    )
+    assert bad_report.problems == [
+        "core imports backports.rogue_pkg, which no installed distribution provides"
+    ]
+
+
 # ── The manifest field ───────────────────────────────────────
 
 

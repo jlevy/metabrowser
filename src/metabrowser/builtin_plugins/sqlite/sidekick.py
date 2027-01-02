@@ -39,6 +39,7 @@ from metabrowser.builtin_plugins.sqlite.database import (
     Database,
     blob_too_large,
     cached,
+    live_local_database_path,
     pinned_database,
     segment_name,
     served_database,
@@ -48,6 +49,7 @@ from metabrowser.builtin_plugins.sqlite.database import (
 )
 from metabrowser.builtin_plugins.sqlite.source import catalog_tables
 from metabrowser.content_errors import ContentReadError
+from metabrowser.gz_io import ArtifactCompressionError, ArtifactDecompressionLimitError
 from metabrowser.plugin_api import TableInfo
 from metabrowser.source import (
     ContentRef,
@@ -55,7 +57,6 @@ from metabrowser.source import (
     read_content_window,
     resolve_content,
     resolve_content_container,
-    resolve_session_identity,
 )
 from metabrowser.sqlite_access import SqliteAccessError
 from metabrowser.sqlite_readers import BLOB_MAX_BYTES, request_deadline
@@ -90,24 +91,34 @@ async def _resolve(path: str) -> tuple[ContentRef, str] | JSONResponse:
 
 
 async def _database(ref: ContentRef) -> Database | None:
-    """The database *ref* names, or None when its file is gone. Raises
-    :class:`SqliteAccessError` for a blob too large to read from a revision."""
+    """The database *ref* names, or None when its file is gone.
+
+    Uses live access for a plain local database and a bounded, read-only
+    materialized copy for a pinned Git blob or compressed filesystem database
+    (sharing the same cache key and bounds as :class:`SqliteSource`).
+    """
     subject = subject_key()
-    if get_source_session().subject.filesystem_root is not None:
-        target = resolve_session_identity(ref.identity)
-        if target is None or not target.is_file():
-            return None
-        real = await asyncio.to_thread(target.resolve)
-        try:
-            return await asyncio.to_thread(served_database, real, subject)
-        except OSError:
-            return None
-    if ref.stored_size is not None and ref.stored_size > BLOB_MAX_BYTES:
+    is_fs = get_source_session().subject.filesystem_root is not None
+    if is_fs:
+        real = await asyncio.to_thread(live_local_database_path, ref)
+        if real is not None:
+            try:
+                return await asyncio.to_thread(served_database, real, subject)
+            except OSError:
+                return None
+    elif ref.stored_size is not None and ref.stored_size > BLOB_MAX_BYTES:
         raise blob_too_large(BLOB_MAX_BYTES)
     written = await run_in_threadpool(written_pinned_database, ref, subject)
     if written is not None:
         return written
-    window = await read_content_window(ref, max_bytes=BLOB_MAX_BYTES + 1)
+    try:
+        window = await read_content_window(ref, max_bytes=BLOB_MAX_BYTES + 1)
+    except ArtifactDecompressionLimitError as exc:
+        raise blob_too_large(BLOB_MAX_BYTES) from exc
+    except ArtifactCompressionError as exc:
+        raise SqliteAccessError("damaged", exc.reader_message, detail=str(exc)) from exc
+    except ContentReadError:
+        return None
     if len(window.data) > BLOB_MAX_BYTES:
         raise blob_too_large(BLOB_MAX_BYTES)
     return await run_in_threadpool(pinned_database, ref, window.data, subject)

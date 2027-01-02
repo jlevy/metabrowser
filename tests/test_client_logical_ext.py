@@ -35,7 +35,7 @@ def test_tree_uses_server_logical_ext_metadata() -> None:
 
 def test_get_logical_name_uses_injected_compression_codecs() -> None:
     js = _app_js()
-    assert "function getLogicalName(entry)" in js
+    assert "function getLogicalName(entry" in js
     assert "entry?.compressed" in js
     assert "COMPRESSION_CODECS" in js
     codecs = client_settings_dict()["COMPRESSION_CODECS"]
@@ -52,9 +52,9 @@ def test_get_logical_name_uses_injected_compression_codecs() -> None:
 
 
 def test_tree_emit_uses_logical_name_for_icon_dispatch() -> None:
-    """`getFileIcon(getLogicalName(node))`, not `getFileIcon(node.name)`."""
+    """`getFileIcon(getLogicalName(node, ...))`, not `getFileIcon(node.name)`."""
     js = _app_js()
-    assert "getFileIcon(getLogicalName(node))" in js
+    assert "getFileIcon(getLogicalName(node" in js
     # Make sure the old direct call site is gone (would re-introduce
     # the .gz-classifies-wrong bug).
     assert "getFileIcon(node.name)" not in js

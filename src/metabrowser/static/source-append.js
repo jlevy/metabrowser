@@ -187,6 +187,50 @@
   }
 
   /**
+   * Validate a Load more `/api/file` JSON payload before touching the DOM or
+   * cache. Deferred compressed validation can return HTTP 200 with
+   * `{ type: "error", error: "..." }`; rejecting invalid envelopes here keeps
+   * the last good prefix, cursor, and partial-file controls intact.
+   *
+   * @param {Record<string, any>} _cached
+   * @param {unknown} chunk
+   * @param {number} expectedOffset
+   * @returns {{ ok: true } | { ok: false, message: string }}
+   */
+  function validateChunkResponse(_cached, chunk, expectedOffset) {
+    if (!chunk || typeof chunk !== "object") {
+      return { ok: false, message: "" };
+    }
+    const envelope = /** @type {Record<string, unknown>} */ (chunk);
+    if (envelope.type === "error") {
+      const msg = typeof envelope.error === "string" ? envelope.error.trim() : "";
+      return { ok: false, message: msg };
+    }
+    if (envelope.type !== "text_chunk") {
+      return { ok: false, message: "" };
+    }
+    if (typeof envelope.content !== "string") {
+      return { ok: false, message: "" };
+    }
+    if (typeof envelope.content_truncated !== "boolean") {
+      return { ok: false, message: "" };
+    }
+    if (typeof envelope.content_offset !== "number" || envelope.content_offset !== expectedOffset) {
+      return { ok: false, message: "" };
+    }
+    if (typeof envelope.bytes_read !== "number" || !Number.isFinite(envelope.bytes_read)) {
+      return { ok: false, message: "" };
+    }
+    if (envelope.bytes_read < expectedOffset) {
+      return { ok: false, message: "" };
+    }
+    if (envelope.content_truncated && envelope.bytes_read === expectedOffset) {
+      return { ok: false, message: "" };
+    }
+    return { ok: true };
+  }
+
+  /**
    * Construct the next immutable cache value without advancing the live
    * cursor. A fallback render can therefore fail without losing the Load more
    * control or making retry skip bytes.
@@ -195,11 +239,18 @@
    * @param {Record<string, any>} chunk
    */
   function nextCacheValue(cached, chunk) {
+    const measuredUncompressed =
+      typeof chunk.size_uncompressed === "number" &&
+      Number.isFinite(chunk.size_uncompressed) &&
+      chunk.size_uncompressed >= 0
+        ? { size_uncompressed: chunk.size_uncompressed }
+        : {};
     return {
       ...cached,
+      ...measuredUncompressed,
       content: (cached.content || "") + (chunk.content || ""),
       content_bytes: (cached.content_bytes || 0) + (chunk.content_bytes || 0),
-      bytes_read: chunk.bytes_read || cached.bytes_read,
+      bytes_read: chunk.bytes_read ?? cached.bytes_read,
       content_truncated: !!chunk.content_truncated,
       highlight_disabled: !!chunk.highlight_disabled,
     };
@@ -426,5 +477,6 @@
     syncLoadMoreFooter,
     syncTruncationWarning,
     textPieces,
+    validateChunkResponse,
   });
 })(typeof window !== "undefined" ? window : globalThis);

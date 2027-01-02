@@ -1093,15 +1093,41 @@
     );
   }
 
-  /** @param {HTMLElement} host */
-  function showTextChunkLoadError(host) {
-    const warning = host.querySelector(".metabrowser-source-truncation-warning");
-    if (!warning) {
+  /** @param {HTMLElement} host @param {string} [detail] */
+  function showTextChunkLoadError(host, detail) {
+    const rows = [
+      host.querySelector(".metabrowser-source-truncation-warning"),
+      host.querySelector(".metabrowser-source-more-footer"),
+    ].filter(Boolean);
+    if (rows.length === 0) {
       return;
     }
-    warning.setAttribute("role", "alert");
-    warning.innerHTML =
-      "<strong>Could not load more content.</strong> Select Load more to try again.";
+    const reason = typeof detail === "string" && detail.trim() ? detail.trim() : "";
+    const esc = (/** @type {string} */ value) =>
+      window.metabrowser?.escapeHtml
+        ? window.metabrowser.escapeHtml(value)
+        : value
+            .replaceAll("&", "&amp;")
+            .replaceAll("<", "&lt;")
+            .replaceAll(">", "&gt;")
+            .replaceAll('"', "&quot;");
+    const bodyHtml = reason
+      ? `<strong>Could not load more content.</strong> ${esc(reason)} Select Load more to try again.`
+      : "<strong>Could not load more content.</strong> Select Load more to try again.";
+    for (const row of rows) {
+      if (!row) {
+        continue;
+      }
+      const box = row.querySelector(".notice");
+      if (box) {
+        box.setAttribute("data-severity", "error");
+        box.setAttribute("role", "alert");
+        box.innerHTML = bodyHtml;
+      } else {
+        row.setAttribute("role", "alert");
+        row.innerHTML = bodyHtml;
+      }
+    }
   }
 
   /**

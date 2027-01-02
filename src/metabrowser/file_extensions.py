@@ -31,7 +31,7 @@ The browser's ``ArtifactPath`` layer provides transparent bounded reads.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import Final
 
@@ -121,16 +121,26 @@ SYNTAX_LANGUAGE_BY_BASENAME: Final[Mapping[str, str]] = MappingProxyType(
 )
 
 
+_strip_compression_suffix_fn: Callable[[str], str] | None = None
+
+
 def syntax_language_for_path(path_or_name: str, ext: str = "") -> str:
     """Resolve a logical path through the shipped syntax registry."""
-    from metabrowser.gz_io import strip_compression_suffix
+    global _strip_compression_suffix_fn
+    if _strip_compression_suffix_fn is None:
+        from metabrowser.gz_io import strip_compression_suffix
 
-    basename = path_or_name.replace("\\", "/").rsplit("/", 1)[-1]
-    basename = strip_compression_suffix(basename).lower()
+        _strip_compression_suffix_fn = strip_compression_suffix
+
+    slash = path_or_name.rfind("/")
+    bslash = path_or_name.rfind("\\")
+    sep = slash if slash > bslash else bslash
+    basename = path_or_name[sep + 1 :] if sep >= 0 else path_or_name
+    basename = _strip_compression_suffix_fn(basename).lower()
     logical_ext = ext.lower()
     if not logical_ext:
         dot = basename.rfind(".")
-        logical_ext = basename[dot:] if dot > 0 else ""
+        logical_ext = basename[dot:] if 0 < dot < len(basename) - 1 else ""
     return SYNTAX_LANGUAGE_BY_BASENAME.get(basename, "") or SYNTAX_LANGUAGE_BY_EXTENSION.get(
         logical_ext, ""
     )

@@ -3382,26 +3382,68 @@
   }
 
   /**
+   * Logical total byte count for a text payload, or null when unknown (for
+   * example a truncated compressed stream whose on-disk `size` is compressed
+   * bytes and whose `size_uncompressed` is omitted until EOF).
+   *
+   * @param {Record<string, any> | null | undefined} data
+   * @returns {number | null}
+   */
+  function knownTotalBytes(data) {
+    if (!data) {
+      return null;
+    }
+    if (
+      typeof data.size_uncompressed === "number" &&
+      Number.isFinite(data.size_uncompressed) &&
+      data.size_uncompressed >= 0
+    ) {
+      return data.size_uncompressed;
+    }
+    if (
+      typeof data.logical_size === "number" &&
+      Number.isFinite(data.logical_size) &&
+      data.logical_size >= 0
+    ) {
+      return data.logical_size;
+    }
+    if (data.compressed) {
+      return null;
+    }
+    if (typeof data.size === "number" && Number.isFinite(data.size) && data.size >= 0) {
+      return data.size;
+    }
+    return null;
+  }
+
+  /**
    * How much of a partially-loaded payload is showing, or null when it is
    * complete. One reading of the payload, so the banner, the footer control,
    * and the header readout cannot disagree about whether more remains.
    *
    * @param {Record<string, any> | null | undefined} data
-   * @returns {{loaded: string, total: string} | null}
+   * @returns {{loaded: string, total: string} | {loaded: string, total: null, readout: string} | null}
    */
   function textPreviewProgress(data) {
     if (!data) {
       return null;
     }
-    const totalBytes = data.size_uncompressed || data.logical_size || data.size || 0;
+    const totalBytes = knownTotalBytes(data);
     const bytesRead = data.bytes_read || data.content_bytes || 0;
     const truncated =
       !!data.content_truncated ||
-      (typeof data.bytes_read === "number" && totalBytes > 0 && bytesRead < totalBytes);
+      (typeof data.bytes_read === "number" &&
+        totalBytes !== null &&
+        totalBytes > 0 &&
+        bytesRead < totalBytes);
     if (!truncated) {
       return null;
     }
-    return { loaded: formatSize(bytesRead), total: formatSize(totalBytes) };
+    const loaded = formatSize(bytesRead);
+    if (totalBytes === null) {
+      return { loaded, total: null, readout: `${loaded} loaded.` };
+    }
+    return { loaded, total: formatSize(totalBytes) };
   }
 
   /**
@@ -3584,17 +3626,34 @@
     return languageByExtension[ext || ""] || "";
   }
 
+  /** @type {Record<string, { suffix: string, glyph: string, label: string }> | null | undefined} */
+  let cachedCodecMap = null;
+  /** @type {string[]} */
+  let cachedCompressionSuffixes = [];
+
+  /**
+   * @param {Record<string, { suffix: string, glyph: string, label: string }> | undefined} codecMap
+   * @returns {string[]}
+   */
+  function compressionSuffixesFor(codecMap) {
+    if (!codecMap || typeof codecMap !== "object") {
+      return [];
+    }
+    if (codecMap === cachedCodecMap) {
+      return cachedCompressionSuffixes;
+    }
+    cachedCodecMap = codecMap;
+    cachedCompressionSuffixes = Object.values(codecMap)
+      .map((entry) => entry?.suffix)
+      .filter((suffix) => typeof suffix === "string" && suffix.length > 0);
+    return cachedCompressionSuffixes;
+  }
+
   /** @param {string} pathOrName @param {string} [ext] */
   function langForPath(pathOrName, ext = "") {
     const settings = syntaxLanguageSettings();
     const languageByBasename = settings.SYNTAX_LANGUAGE_BY_BASENAME || {};
-    const codecMap = settings.COMPRESSION_CODECS;
-    const compressionSuffixes =
-      codecMap && typeof codecMap === "object"
-        ? Object.values(codecMap)
-            .map((entry) => entry?.suffix)
-            .filter((suffix) => typeof suffix === "string" && suffix.length > 0)
-        : [".gz", ".zst", ".zlib", ".bz2", ".xz"];
+    const compressionSuffixes = compressionSuffixesFor(settings.COMPRESSION_CODECS);
     const pathParts = String(pathOrName || "")
       .replaceAll("\\", "/")
       .split("/");
@@ -3608,7 +3667,7 @@
     let logicalExtension = ext.toLowerCase();
     if (!logicalExtension) {
       const dot = basename.lastIndexOf(".");
-      logicalExtension = dot > 0 ? basename.slice(dot) : "";
+      logicalExtension = dot > 0 && dot < basename.length - 1 ? basename.slice(dot) : "";
     }
     return languageByBasename[basename] || langForExtension(logicalExtension);
   }
@@ -3675,10 +3734,10 @@
     if (Number.isFinite(declaredLines) && declaredLines > estimatedTotalLines) {
       estimatedTotalLines = Math.ceil(declaredLines);
     }
-    const totalBytes = Number(data.size_uncompressed || data.logical_size || data.size || 0);
+    const totalBytes = knownTotalBytes(data);
     const bytesRead = Number(data.bytes_read || data.content_bytes || 0);
     if (
-      Number.isFinite(totalBytes) &&
+      totalBytes !== null &&
       Number.isFinite(bytesRead) &&
       totalBytes > bytesRead &&
       bytesRead > 0 &&

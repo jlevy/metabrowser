@@ -172,6 +172,10 @@ def _read_failure(subpath: str, exc: ContentReadError, ceiling: int) -> JSONResp
 
     if exc.http_status == 413:
         return _error("Preview unavailable.", 413, path=subpath, max_preview_bytes=ceiling)
+    if exc.http_status == 504:
+        return _error(exc.reader_message, 504, path=subpath)
+    if exc.http_status == 501:
+        return _error(exc.reader_message, 501, path=subpath)
     if exc.http_status == 422:
         return _error("This compressed file could not be read.", 422, path=subpath)
     return _unavailable(subpath)

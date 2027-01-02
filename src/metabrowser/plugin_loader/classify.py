@@ -269,6 +269,15 @@ def _match_one(rule: KindMatch, ctx: FileContext) -> bool:
     named ``.pdf`` is not.
     """
     if rule.magic is not None:
+        # Guard extension matching BEFORE touching `ctx.head` so unrelated text
+        # files (`.py`, `.md`, `.json`, etc.) never open or decompress a prefix
+        # solely to fail an extension check.
+        if rule.ext is None and rule.exts is None:
+            return False
+        if rule.ext is not None and ctx.ext != rule.ext:
+            return False
+        if rule.exts is not None and ctx.ext not in rule.exts:
+            return False
         return text_magic_matches(rule, ctx.ext, ctx.head)
     artifact = ArtifactPath(ctx.path)
     logical_path = ctx.path.with_name(artifact.logical_name)
@@ -450,11 +459,14 @@ def classify_identity(
 def classify_magic(rules: list[CompiledKindRule], prefix: bytes) -> str | None:
     """The kind whose ``magic`` bytes *prefix* holds, or None.
 
-    *prefix* is the leading bytes of a file, on disk, that every other rule left to the
-    ``binary`` fallback: the sniff prefix the caller already read
-    (``SNIFF_PREFIX_BYTES``), never decompressed, so ``x.sqlite.gz`` stays binary. Every
-    magic rule is checked whatever the file's name; its ``ext`` or ``exts`` decide only
-    the tree's chevron. Higher priority wins, then discovery order.
+    *prefix* is the leading logical bytes of a file that every other rule left
+    to the ``binary`` fallback: the sniff prefix the caller already read
+    (``SNIFF_PREFIX_BYTES``). Single-file compressed artifacts (such as
+    ``report.pdf.zst`` or ``app.sqlite.zst``) pass their bounded decompressed
+    logical prefix, while opaque container archives (``.tar.gz``) pass raw disk
+    bytes and stay ``binary``. Every magic rule is checked whatever the file's
+    name; its ``ext`` or ``exts`` decide only the tree's chevron. Higher
+    priority wins, then discovery order.
     """
 
     for compiled in sorted(rules, key=lambda item: item.sort_key):

@@ -200,7 +200,9 @@ Session, Log, Charts, and Raw JSON views keys of their own.
 
 A patch file also expands in the tree like a folder, with one row per changed file.
 A compressed copy of a supported file, whose name ends in `.gz`, `.zst`, `.zlib`,
-`.bz2`, or `.xz`, opens as the file it holds.
+`.bz2`, or `.xz`, opens as the file it holds (including compressed PDFs and SQLite
+databases, when the Python build includes the corresponding codec) and offers a raw
+download link in the file header for the unmodified bytes on disk.
 A large source file opens with its beginning and a **Load more** button.
 Plugins add views for other formats ([plugin authoring](plugin-sdk-reference.md)).
 

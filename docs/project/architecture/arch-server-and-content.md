@@ -107,9 +107,11 @@ Two spellings of a path reach the server, and each has one entry point:
 Changing the root fires every `register_root_callback`, which clears root-scoped caches.
 Individually compressed single files (`.gz`, `.zst`, `.zlib`, `.bz2`, and `.xz`) keep
 their logical extension and are read transparently through `gz_io.ArtifactPath`, within
-the decompression bounds that module defines.
-Multi-file container archives (such as `.tar.gz` and `.tar.zst`), bare single-suffix
-files, and double-compressed names stay opaque on disk rather than unwrapping.
+the decompression bounds that module defines (returning `501` /
+`ArtifactCodecUnavailableError` when the Python build lacks an optional stdlib codec
+such as `bz2`, `lzma`, or `zstd`). Multi-file container archives (such as `.tar.gz` and
+`.tar.zst`), bare single-suffix files, and double-compressed names stay opaque on disk
+rather than unwrapping.
 Bounded previews on `/api/file` stream in a single pass without eagerly scanning an
 entire large compressed stream.
 For link cards, `/api/file?metadata=1` returns the file size, the available age
@@ -348,8 +350,11 @@ an inline handler.
 
 ### Raw Responses
 
-Every `/raw` and `/raw/{path}` response, including `gzip` and `zstd` passthrough,
-`?raw=1` unmodified on-disk downloads, SVG, HTML, and error bodies, carries the sandbox
+Every `/raw` and `/raw/{path}` response, including trusted-mode `gzip` passthrough,
+bounded identity decompression (used for `zstd` to avoid browser RFC 9659 window caps,
+non-HTTP codecs `.bz2`/`.xz`/`.zlib`, and all compressed files under active-content-off
+or `--untrusted`), `?raw=1` unmodified on-disk downloads (exempted from outer
+`TimedGZipMiddleware`), SVG, HTML, and error bodies, carries the sandbox
 `raw_sandbox_csp` builds from `_RAW_SANDBOX_TOKENS` (`capabilities.py`) and
 `X-Content-Type-Options: nosniff`. The sandbox assigns an opaque origin, so script in a
 browsed file cannot read the application document, cookies, storage, or `/api`

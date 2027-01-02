@@ -19,7 +19,7 @@ import logging
 from collections.abc import Iterable
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import IO, Any, cast
 
 from metabrowser.gz_io import ArtifactPath
 from metabrowser.logutil.parsing import LogEvent, create_parser, detect_adapter
@@ -70,6 +70,49 @@ def parse_jsonl_bytes(data: bytes) -> dict[str, Any]:
     )
 
 
+class _CountingBinaryStream:
+    """Thin binary stream wrapper that counts exact decoded bytes before text decoding.
+
+    Wrapped under :class:`io.TextIOWrapper` so CRLF newline normalization and
+    UTF-8 replacement characters never skew compressed ``size_uncompressed`` /
+    ``bytes_read`` counts.
+    """
+
+    def __init__(self, inner: IO[bytes]) -> None:
+        self._inner = inner
+        self.bytes_read = 0
+
+    def read(self, size: int = -1) -> bytes:
+        chunk = self._inner.read(size)
+        self.bytes_read += len(chunk)
+        return chunk
+
+    def read1(self, size: int = -1) -> bytes:
+        read1 = getattr(self._inner, "read1", None)
+        chunk = cast(bytes, read1(size) if callable(read1) else self._inner.read(size))
+        self.bytes_read += len(chunk)
+        return chunk
+
+    def readable(self) -> bool:
+        return True
+
+    def writable(self) -> bool:
+        return False
+
+    def seekable(self) -> bool:
+        return False
+
+    @property
+    def closed(self) -> bool:
+        return self._inner.closed
+
+    def flush(self) -> None:
+        self._inner.flush()
+
+    def close(self) -> None:
+        self._inner.close()
+
+
 def _parse_jsonl_file(filepath: Path) -> dict[str, Any]:
     """Parse a JSONL log file and return structured events + summary.
 
@@ -89,12 +132,30 @@ def _parse_jsonl_file(filepath: Path) -> dict[str, Any]:
         )
     large_file = not artifact.is_compressed and file_size > _LARGE_FILE_BYTES
     max_raw_total = _LARGE_FILE_RAW_CAP if artifact.is_compressed or large_file else None
+    if artifact.is_compressed:
+        with artifact.open_binary(max_output_bytes=_JSONL_PARSE_MAX_BYTES) as binary:
+            counter = _CountingBinaryStream(binary)
+            text_stream = io.TextIOWrapper(
+                cast(IO[bytes], counter), encoding="utf-8", errors="replace"
+            )
+            try:
+                return _parse_jsonl_stream(
+                    text_stream,
+                    file_size=file_size,
+                    source=str(filepath),
+                    is_compressed=True,
+                    large_file=large_file,
+                    max_raw_total=max_raw_total,
+                    binary_counter=counter,
+                )
+            finally:
+                text_stream.close()
     with artifact.open_text(errors="replace", max_output_bytes=_JSONL_PARSE_MAX_BYTES) as fh:
         return _parse_jsonl_stream(
             fh,
             file_size=file_size,
             source=str(filepath),
-            is_compressed=artifact.is_compressed,
+            is_compressed=False,
             large_file=large_file,
             max_raw_total=max_raw_total,
         )
@@ -108,6 +169,7 @@ def _parse_jsonl_stream(
     is_compressed: bool,
     large_file: bool,
     max_raw_total: int | None,
+    binary_counter: _CountingBinaryStream | None = None,
 ) -> dict[str, Any]:
     detection_buffer: list[str] = []
     parser = None
@@ -168,7 +230,10 @@ def _parse_jsonl_stream(
 
     logical_bytes_read = 0
     for raw_line in fh:
-        logical_bytes_read += len(raw_line.encode("utf-8", errors="replace"))
+        if binary_counter is not None:
+            logical_bytes_read = binary_counter.bytes_read
+        else:
+            logical_bytes_read += len(raw_line.encode("utf-8", errors="replace"))
         if logical_bytes_read > _JSONL_PARSE_MAX_BYTES:
             raise JsonlParseLimitError(
                 f"JSONL content exceeds {_JSONL_PARSE_MAX_BYTES} decompressed bytes"
@@ -209,7 +274,7 @@ def _parse_jsonl_stream(
     events.extend(parser.flush())
 
     if is_compressed:
-        file_size = logical_bytes_read
+        file_size = binary_counter.bytes_read if binary_counter is not None else logical_bytes_read
         large_file = file_size > _LARGE_FILE_BYTES
     max_per_event_raw = _LARGE_FILE_PER_EVENT_RAW if large_file else None
 

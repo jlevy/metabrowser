@@ -15,7 +15,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
-from frontmatter_format import FmFormatError, FmStyle, fmf_split_frontmatter
+from frontmatter_format import FmFormatError, fmf_split_frontmatter
 
 from metabrowser.content_sniff import SNIFF_PREFIX_BYTES, ContentClass, sniff_artifact
 from metabrowser.file_extensions import JSONL_EXTS
@@ -27,7 +27,6 @@ from metabrowser.frontmatter_yaml import (
 )
 from metabrowser.gz_io import (
     ArtifactCompressionError,
-    ArtifactDecompressionLimitError,
     ArtifactDecompressionTimeoutError,
     ArtifactPath,
 )
@@ -89,18 +88,14 @@ def _frontmatter_mapping(metadata_text: str) -> dict[str, Any]:
     return cast("dict[str, Any]", parsed)
 
 
-def _read_plain_frontmatter(path: Path) -> dict[str, Any] | None:
-    """Parse the frontmatter at the head of an uncompressed file, in any fmf style.
+def _parse_frontmatter_from_head(head: bytes, *, complete: bool) -> dict[str, Any] | None:
+    """Parse frontmatter from a bounded logical byte prefix, in any fmf style.
 
-    Reads at most FRONTMATTER_MAX_BYTES, so an opening fence that is never closed
-    costs one bounded read. Bytes that are not UTF-8 inside the frontmatter mean the
-    file has none, as ``fmf_read_frontmatter`` treats a binary file; outside it, in
-    the body, they do not matter.
+    Bytes that are not UTF-8 inside the frontmatter mean the file has none, as
+    ``fmf_read_frontmatter`` treats a binary file; outside it, in the body,
+    invalid UTF-8 bytes do not matter. Shared by plain and compressed files so
+    both apply identical frontmatter semantics.
     """
-
-    with path.open("rb") as source:
-        head = source.read(FRONTMATTER_MAX_BYTES + 1)
-    complete = len(head) <= FRONTMATTER_MAX_BYTES
     text = head[:FRONTMATTER_MAX_BYTES].decode("utf-8", "surrogateescape")
     try:
         metadata_text, _, _ = fmf_split_frontmatter(text, strict=True)
@@ -117,42 +112,16 @@ def _read_plain_frontmatter(path: Path) -> dict[str, Any] | None:
     return _frontmatter_mapping(metadata_text)
 
 
-def _read_compressed_markdown_frontmatter(path: Path) -> dict[str, Any] | None:
-    """Parse YAML frontmatter from a bounded compressed Markdown stream.
+def _read_frontmatter(path: Path) -> dict[str, Any] | None:
+    """Read and parse bounded frontmatter from a plain or transparently compressed file.
 
-    The decode stops at FRONTMATTER_MAX_BYTES. Reaching it after the opening fence
-    means the fence is not closed within the bound; reaching it on the first line means
-    the file has no front matter; and a decode past its CPU-time budget keeps its own
-    meaning, an unreadable file.
+    Reads at most ``FRONTMATTER_MAX_BYTES + 1`` logical bytes so an opening fence
+    that is never closed costs one bounded read and invalid UTF-8 bytes in the
+    Markdown body never hide valid frontmatter.
     """
-    in_fence = False
-    try:
-        with ArtifactPath(path).open_text(
-            errors="strict", max_output_bytes=FRONTMATTER_MAX_BYTES
-        ) as source:
-            first_line = source.readline()
-            if not first_line or first_line.rstrip() != FmStyle.yaml.start:
-                return None
-            in_fence = True
-
-            metadata_lines: list[str] = []
-            for line in source:
-                if line.rstrip() == FmStyle.yaml.end:
-                    metadata_text = "".join(metadata_lines)
-                    if not metadata_text:
-                        return None
-                    return _frontmatter_mapping(metadata_text)
-                metadata_lines.append(line)
-    except UnicodeDecodeError:
-        return None
-    except ArtifactDecompressionTimeoutError:
-        raise
-    except ArtifactDecompressionLimitError as exc:
-        if not in_fence:
-            return None
-        raise unclosed_frontmatter_error() from exc
-
-    raise FmFormatError(f"Delimiter `{FmStyle.yaml.end}` for end of frontmatter not found")
+    with ArtifactPath(path).open_binary(max_output_bytes=FRONTMATTER_MAX_BYTES + 1) as source:
+        head = source.read(FRONTMATTER_MAX_BYTES + 1)
+    return _parse_frontmatter_from_head(head, complete=len(head) <= FRONTMATTER_MAX_BYTES)
 
 
 class FileContext:
@@ -177,6 +146,8 @@ class FileContext:
         "_head_loaded",
         "_json_top_level_cache",
         "_json_top_level_loaded",
+        "_prefix_bytes",
+        "_prefix_complete",
         "_yaml_top_level_cache",
         "_yaml_top_level_loaded",
         "adapter",
@@ -190,6 +161,9 @@ class FileContext:
         ext: str,
         adapter: str | None = None,
         content_class: ContentClass | None = None,
+        *,
+        prefix_bytes: bytes | None = None,
+        prefix_complete: bool = False,
     ) -> None:
         self.path = path
         self.ext = ext
@@ -199,6 +173,8 @@ class FileContext:
         # inventory would populate it the same way, which is the point of
         # taking it here rather than reading unconditionally.
         self._content_class_cache: ContentClass | None = content_class
+        self._prefix_bytes: bytes | None = prefix_bytes
+        self._prefix_complete: bool = prefix_complete
         self._frontmatter_cache: dict[str, Any] | None = None
         self._frontmatter_loaded = False
         self._frontmatter_parse_error: str | None = None
@@ -206,8 +182,10 @@ class FileContext:
         self._json_top_level_loaded = False
         self._yaml_top_level_cache: dict[str, Any] | None = None
         self._yaml_top_level_loaded = False
-        self._head_cache: bytes | None = None
-        self._head_loaded = False
+        self._head_cache: bytes | None = (
+            prefix_bytes[:SNIFF_PREFIX_BYTES] if prefix_bytes is not None else None
+        )
+        self._head_loaded = prefix_bytes is not None
 
     @property
     def head(self) -> bytes | None:
@@ -248,11 +226,18 @@ class FileContext:
         if not self._frontmatter_loaded:
             self._frontmatter_loaded = True
             try:
-                artifact = ArtifactPath(self.path)
-                if self.ext == ".md" and artifact.is_compressed:
-                    raw = _read_compressed_markdown_frontmatter(self.path)
+                if self._prefix_bytes is not None and (
+                    self._prefix_complete or len(self._prefix_bytes) > FRONTMATTER_MAX_BYTES
+                ):
+                    raw = _parse_frontmatter_from_head(
+                        self._prefix_bytes,
+                        complete=self._prefix_complete
+                        and len(self._prefix_bytes) <= FRONTMATTER_MAX_BYTES,
+                    )
                 else:
-                    raw = _read_plain_frontmatter(self.path)
+                    raw = _read_frontmatter(self.path)
+            except ArtifactDecompressionTimeoutError:
+                raise
             except (OSError, ValueError) as exc:
                 # OSError on unreadable file — leave parse_error unset
                 # (we'll get a separate error elsewhere); record YAML
@@ -279,9 +264,18 @@ class FileContext:
         """Lazily load a bounded, complete top-level JSON mapping."""
         if not self._json_top_level_loaded:
             self._json_top_level_loaded = True
-            from metabrowser.plugin_loader.classify import _json_top_level
+            from metabrowser.plugin_loader.classify import (
+                _JSON_CLASSIFICATION_MAX_BYTES,
+                _json_top_level,
+                json_mapping_from_bytes,
+            )
 
-            self._json_top_level_cache = _json_top_level(self.path)
+            if self._prefix_bytes is not None and (
+                self._prefix_complete or len(self._prefix_bytes) > _JSON_CLASSIFICATION_MAX_BYTES
+            ):
+                self._json_top_level_cache = json_mapping_from_bytes(self._prefix_bytes)
+            else:
+                self._json_top_level_cache = _json_top_level(self.path)
         return self._json_top_level_cache
 
     @property
@@ -298,10 +292,17 @@ class FileContext:
             self._yaml_top_level_loaded = True
             # Import locally: the classifier module imports this one.
             from metabrowser.plugin_loader.classify import (
+                _YAML_PREFIX_BYTES,
                 _yaml_top_level,
+                yaml_mapping_from_bytes,
             )
 
-            self._yaml_top_level_cache = _yaml_top_level(self.path)
+            if self._prefix_bytes is not None and (
+                self._prefix_complete or len(self._prefix_bytes) >= _YAML_PREFIX_BYTES
+            ):
+                self._yaml_top_level_cache = yaml_mapping_from_bytes(self._prefix_bytes)
+            else:
+                self._yaml_top_level_cache = _yaml_top_level(self.path)
         return self._yaml_top_level_cache
 
 

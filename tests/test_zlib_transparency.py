@@ -136,7 +136,14 @@ def test_zlib_text_preview_and_tree_use_logical_wire_identity(tmp_path: Path) ->
     assert body["logical_ext"] == ".txt"
     assert body["compressed"] is True
     assert body["compression"] == "zlib"
-    assert body["size_uncompressed"] == len(payload)
+    # Narrowed partial offset reads do not speculatively drain the whole stream;
+    # initial default reads report exact size_uncompressed in one pass.
+    assert "size_uncompressed" not in body
+
+    full_body = _json_response(
+        asyncio.run(server.api_file(_Request(path=source.name)))  # pyright: ignore[reportArgumentType]
+    )
+    assert full_body["size_uncompressed"] == len(payload)
 
     async def read_tree() -> Any:
         async with inventory_harness(tmp_path) as harness:

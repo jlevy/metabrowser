@@ -157,7 +157,10 @@ Ordinary `[[kind]]` rules therefore see text and JSONL files only; a `magic` rul
 A magic rule takes only `ext` or `exts` beside it, which decide the tree’s container
 chevron and nothing else, so a `.db` file that is not SQLite stays binary and a database
 named `History` is SQLite.
-A compressed file is checked on its compressed bytes, so `x.sqlite.gz` stays binary.
+An individually compressed single file (`.gz`, `.zst`, `.zlib`, `.bz2`, or `.xz`) is
+checked on its bounded logical prefix (`sniff_artifact_prefix` in `content_sniff.py`),
+so `x.sqlite.gz` and `report.pdf.zst` classify by their logical bytes while multi-file
+archives such as `.tar.gz` stay opaque binary.
 Every classification site applies it: `api_file`, the container walk
 (`_classify_content_kind`), the table routes’ kind on a served folder and on a pin, and
 a Git blob (`plugin_magic_kind` in `git/content_routes.py`), which a stored blob’s own
