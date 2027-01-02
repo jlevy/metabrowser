@@ -616,37 +616,51 @@ def test_the_table_and_the_tree_share_one_parse_in_either_order(
     calls: list[tuple[str, bool]] = []
     real = structured.parse_structured_bytes
 
-    def counted(data: bytes, ext: str, *, serialize: bool = True) -> parser.StructuredPayload:
+    def counted(data: bytes, ext: str, *, serialize: bool = False) -> parser.StructuredPayload:
         calls.append((ext, serialize))
         return real(data, ext, serialize=serialize)
 
     monkeypatch.setattr(structured, "parse_structured_bytes", counted)
     path = _write(tmp_path, "a.json", [{"a": 1}])
     tree = client.get("/api/plugin/structured/parsed", params={"path": path})
-    assert (tree.status_code, tree.json()["pretty_yaml"]) == (200, "  - a: 1\n")
+    assert tree.status_code == 200
+    assert "pretty_yaml" not in tree.json() and tree.json()["yaml_available"] is True
     for route in ("schema", "rows", "record", "card"):
         _ok(client, route, path, **({"key": "@1"} if route in ("record", "card") else {}))
-    assert calls == [(".json", True)]
-    # A table read first parses without the canonical YAML, which the Tree view's route
-    # writes from that parse when it is first shown.
+    yaml_copy = client.get(
+        "/api/plugin/structured/parsed", params={"path": path, "projection": "yaml"}
+    )
+    assert (yaml_copy.status_code, yaml_copy.json()["pretty_yaml"]) == (200, "  - a: 1\n")
+    assert calls == [(".json", False)]
+    # A table read first parses without canonical YAML, which Tree view and on-demand
+    # Copy-as-YAML both reuse without re-parsing.
     other = _write(tmp_path, "b.json", [{"a": 1}])
     _ok(client, "rows", other)
     _ok(client, "schema", other)
     for _ in range(2):
         tree = client.get("/api/plugin/structured/parsed", params={"path": other})
-        assert (tree.status_code, tree.json()["pretty_yaml"]) == (200, "  - a: 1\n")
-    assert calls == [(".json", True), (".json", False)]
+        assert tree.status_code == 200 and tree.json()["yaml_available"] is True
+    for _ in range(2):
+        yaml_copy = client.get(
+            "/api/plugin/structured/parsed", params={"path": other, "projection": "yaml"}
+        )
+        assert (yaml_copy.status_code, yaml_copy.json()["pretty_yaml"]) == (200, "  - a: 1\n")
+    assert calls == [(".json", False), (".json", False)]
     # A document that is not a list of records is parsed once, however often the Table
     # tab asks, and its refusal is remembered for the file's generation.
     mapping = _write(tmp_path, "c.json", {"a": 1})
     for route in ("schema", "rows", "rows", "schema"):
         assert _get(client, route, mapping)[0] == 422
-    assert calls == [(".json", True), (".json", False), (".json", False)]
+    assert calls == [(".json", False), (".json", False), (".json", False)]
     parser._PAYLOAD_CACHE.clear()  # pyright: ignore[reportPrivateUsage]
     assert _get(client, "rows", mapping)[0] == 422
-    assert calls == [(".json", True), (".json", False), (".json", False)]
+    assert calls == [(".json", False), (".json", False), (".json", False)]
     tree = client.get("/api/plugin/structured/parsed", params={"path": mapping})
-    assert (tree.status_code, tree.json()["pretty_yaml"]) == (200, "a: 1\n")
+    assert tree.status_code == 200 and tree.json()["yaml_available"] is True
+    yaml_copy = client.get(
+        "/api/plugin/structured/parsed", params={"path": mapping, "projection": "yaml"}
+    )
+    assert (yaml_copy.status_code, yaml_copy.json()["pretty_yaml"]) == (200, "a: 1\n")
 
 
 def test_a_git_pin_reads_a_record_list(tmp_path: Path) -> None:

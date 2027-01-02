@@ -436,3 +436,51 @@ def test_release_check_python_validates_version_changelog_and_app_contract(tmp_p
         download=lambda _id: _archive(record2),
     )
     assert all(item.status == "PASS" for item in items_minor)
+
+
+def test_routine_release_check_treats_missing_rehearsal_as_non_blocking_warn(
+    tmp_path: Path,
+) -> None:
+    repo, sha = _init_repo(tmp_path)
+
+    def ci_only_ask(endpoint: str) -> Json:
+        if "/artifacts?" in endpoint:
+            return {"artifacts": []}
+        if "/jobs?" in endpoint:
+            return {"jobs": [{"name": "ci-ok", "conclusion": "success"}]}
+        return {
+            "workflow_runs": [
+                {
+                    "id": 2000,
+                    "run_attempt": 1,
+                    "status": "completed",
+                    "conclusion": "success",
+                    "head_sha": sha,
+                    "head_branch": "main",
+                    "event": "push",
+                }
+            ]
+        }
+
+    _, items = evaluate_readiness(
+        root=repo,
+        product="python",
+        commit=sha,
+        main_ref="main",
+        ask=ci_only_ask,
+    )
+    assert not any(item.status == "FAIL" for item in items)
+    rehearsal = next(item for item in items if item.name == "Rehearsal (release-rehearsal.yml)")
+    assert rehearsal.status == "WARN"
+    assert "optional for routine releases" in rehearsal.detail
+
+    py_report = render_report("python", sha, items)
+    assert "1. Tag approved commit directly:" in py_report
+    assert "Optional (release-pipeline or packaging changes only):" in py_report
+    assert "release-rehearsal.yml" in py_report
+
+    mac_report = render_report("macos", sha, items)
+    assert "1. Tag approved commit directly:" in mac_report
+    assert "make macos-check-release" in mac_report
+    assert "Optional (release-pipeline, packaging, or signing changes only):" in mac_report
+    assert "macos-release-rehearsal.yml" in mac_report
