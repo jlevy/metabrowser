@@ -566,11 +566,17 @@ def test_the_github_failures_the_app_reads_are_metabs(monkeypatch: pytest.Monkey
     printed = (GOLDEN / "cli-github-not-found.txt").read_text(encoding="utf-8").splitlines()
     assert found in printed and without_gh in printed
 
-    old_status = github_gh_status._too_old("/opt/homebrew/bin/gh", "2.80.0")
+    # Use explicit canonical paths so `install_method()` is deterministic across macOS and Linux
+    # regardless of whether Homebrew `gh` exists on the test host.
+    old_status_brew = github_gh_status._too_old("/opt/homebrew/Cellar/gh/2.80.0/bin/gh", "2.80.0")
+    old_status_other = github_gh_status._too_old("/usr/local/custom/gh", "2.80.0")
     monkeypatch.setattr(github_provider, "gh_executable", lambda: "/opt/homebrew/bin/gh")
-    monkeypatch.setattr(github_provider, "kept_github_status", lambda: old_status)
-    not_found_old_gh = prefix + describe_remote_failure("not_found_or_private", repository)
-    assert upgrade_hint in not_found_old_gh and install_hint not in not_found_old_gh
+    monkeypatch.setattr(github_provider, "kept_github_status", lambda: old_status_brew)
+    not_found_old_gh_brew = prefix + describe_remote_failure("not_found_or_private", repository)
+    monkeypatch.setattr(github_provider, "kept_github_status", lambda: old_status_other)
+    not_found_old_gh_other = prefix + describe_remote_failure("not_found_or_private", repository)
+    for line in (not_found_old_gh_brew, not_found_old_gh_other):
+        assert upgrade_hint in line and install_hint not in line
 
     missing_status = github_gh_status._refused(None, github_gh.GhUnavailableError())
     logged_out_status = github_gh_status._refused(
@@ -579,7 +585,7 @@ def test_the_github_failures_the_app_reads_are_metabs(monkeypatch: pytest.Monkey
     )
     sign_in_required = {
         f"{prefix}{github_provider.GithubSignInRequiredError(repository, 42, status)}"
-        for status in (missing_status, old_status, logged_out_status)
+        for status in (missing_status, old_status_brew, old_status_other, logged_out_status)
     }
 
     demo = "https://github.com/octo/demo"
@@ -588,7 +594,8 @@ def test_the_github_failures_the_app_reads_are_metabs(monkeypatch: pytest.Monkey
     built = {
         found,
         without_gh,
-        not_found_old_gh,
+        not_found_old_gh_brew,
+        not_found_old_gh_other,
         *(prefix + describe_remote_failure(state, demo) for state in printed_states),
         *sign_in_required,
     }

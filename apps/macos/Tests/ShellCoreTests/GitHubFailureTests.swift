@@ -12,9 +12,12 @@ enum GitHubFailureSamples {
     /// No `gh` was found, so Git had no credential to offer.
     static let notFoundWithoutGh =
         "Error: https://github.com/octo/absent was not found, or it is private and could not be read (not_found_or_private); if it is private, install GitHub CLI (gh) and sign in with gh auth login; nothing was published"
-    /// `gh` was found, but older than `GH_MINIMUM`.
+    /// `gh` was found (Homebrew), but older than `GH_MINIMUM`.
     static let notFoundOldGh =
         "Error: https://github.com/octo/absent was not found, or it is private and could not be read (not_found_or_private); if it is private, update GitHub CLI (gh): brew upgrade gh; nothing was published"
+    /// `gh` was found (non-Homebrew), but older than `GH_MINIMUM`.
+    static let notFoundOldGhOther =
+        "Error: https://github.com/octo/absent was not found, or it is private and could not be read (not_found_or_private); if it is private, update GitHub CLI (gh): https://cli.github.com/; nothing was published"
     static let unreachable =
         "Error: https://github.com/octo/demo could not be reached; check the network connection (network_unreachable); nothing was published"
     static let rateLimited =
@@ -31,6 +34,8 @@ enum GitHubFailureSamples {
         "Error: pull request 42 of https://github.com/octo/absent cannot be read: Metabrowser could not find GitHub CLI (gh). Install it from https://cli.github.com/, then run gh auth login --hostname github.com. (gh_missing); nothing was cloned"
     static let ghTooOld =
         "Error: pull request 42 of https://github.com/octo/absent cannot be read: GitHub CLI 2.80.0 cannot report the signed-in account, so Metabrowser opens no pull request it has not cached; that needs gh 2.81.0 or later. To update it: brew upgrade gh. (gh_too_old); nothing was cloned"
+    static let ghTooOldOther =
+        "Error: pull request 42 of https://github.com/octo/absent cannot be read: GitHub CLI 2.80.0 cannot report the signed-in account, so Metabrowser opens no pull request it has not cached; that needs gh 2.81.0 or later. To update it: https://cli.github.com/. (gh_too_old); nothing was cloned"
 }
 
 private let repository = URL(string: "https://github.com/octo/absent")!
@@ -44,6 +49,7 @@ private let repository = URL(string: "https://github.com/octo/absent")!
         #expect(diagnosed(GitHubFailureSamples.notFound)?.kind == .notFound)
         #expect(diagnosed(GitHubFailureSamples.notFoundWithoutGh)?.kind == .notFoundWithoutGitHubCLI)
         #expect(diagnosed(GitHubFailureSamples.notFoundOldGh)?.kind == .gitHubCLITooOld)
+        #expect(diagnosed(GitHubFailureSamples.notFoundOldGhOther)?.kind == .gitHubCLITooOld)
         #expect(diagnosed(GitHubFailureSamples.unreachable)?.kind == .network)
         #expect(diagnosed(GitHubFailureSamples.timedOut)?.kind == .network)
         #expect(diagnosed(GitHubFailureSamples.rateLimited)?.kind == .rateLimited)
@@ -51,6 +57,7 @@ private let repository = URL(string: "https://github.com/octo/absent")!
         #expect(diagnosed(GitHubFailureSamples.notSignedIn)?.kind == .notSignedIn)
         #expect(diagnosed(GitHubFailureSamples.ghMissing)?.kind == .noGitHubCLI)
         #expect(diagnosed(GitHubFailureSamples.ghTooOld)?.kind == .gitHubCLITooOld)
+        #expect(diagnosed(GitHubFailureSamples.ghTooOldOther)?.kind == .gitHubCLITooOld)
     }
 
     /// `(gh)` in the middle of a sentence is no state: a state ends its clause.
