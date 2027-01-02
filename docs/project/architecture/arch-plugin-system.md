@@ -97,14 +97,16 @@ plugin loads exactly the providers it declares.
 
 ## Manifests
 
-`load_manifest` parses `manifest.toml` with `tomllib` into Pydantic models that forbid
-unknown keys, then `PluginManifest.validate_consistency` collects every problem at once:
-the SDK gate below, an empty or contradictory match predicate, a duplicate view id or
-second default view in a kind, a data-hook route that repeats or contains `/`, a
-malformed `module:callable`, a container naming a route the plugin does not declare, and
-an extra asset that is not a plain filename.
-`keymap.view_key_error` refuses a view key that is not one letter, or that the shell
-reserves in every kind.
+`load_manifest` parses `manifest.toml` with `tomllib`, checks the SDK gate on raw TOML
+ahead of schema validation so unknown fields from a newer SDK do not mask an upgrade
+diagnostic, then validates into Pydantic models that forbid unknown keys and runs
+`PluginManifest.validate_consistency`. `validate_consistency` enforces the same SDK gate
+for direct model construction and collects every remaining problem at once: an empty or
+contradictory match predicate, a duplicate view id or second default view in a kind, a
+data-hook route that repeats or contains `/`, a malformed `module:callable`, a container
+naming a route the plugin does not declare, and an extra asset that is not a plain
+filename. `keymap.view_key_error` refuses a view key that is not one letter, or that the
+shell reserves in every kind.
 
 A kind’s tabs are `merge_views` of the built-in `VIEW_REGISTRY` in `file_kinds.py` and
 every plugin’s `[[view]]` entries in discovery order.

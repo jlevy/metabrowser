@@ -1592,8 +1592,9 @@ A 0.9 manifest fails on a 0.10 host, and a 0.10 manifest fails on a 0.9 host.
 
 1. Keep a working 0.19.0 environment for users who still need the old plugin.
    In a separate environment, check the new host with `metab --version` and
-   `metab plugins show markdown --json`. The built-in plugin’s `plugin.sdk_version`
-   identifies the SDK to target.
+   `metab plugins show markdown --json`. A built-in plugin’s `plugin.sdk_version` shows
+   the minimum SDK minor (and patch) that manifest targets; when an incompatible plugin
+   is refused, `metab doctor` reports the host’s exact `PLUGIN_SDK_VERSION`.
 
 2. Find calls to `window.metabrowser.renderIndexProgress`, including calls through
    aliases and wrappers.

@@ -34,38 +34,46 @@ from metabrowser.keymap import view_key_error
 # SDK contract version
 
 # The plugin SDK contract this host provides. An addition bumps the patch;
-# a break bumps the minor and updates every built-in manifest in the same
-# commit. Published two-component versions mean patch zero.
+# a break bumps the minor (or major at 1.0+) and updates every built-in manifest
+# in the same commit. Published two-component versions mean patch zero.
 PLUGIN_SDK_VERSION = "0.10"
 
 # Metabrowser 0.4.0 allowed manifests to omit sdk_version. Such a manifest
 # targets the only SDK that existed under that contract. Keep this value pinned
 # when PLUGIN_SDK_VERSION changes so omission fails the ordinary mismatch gate.
 _IMPLICIT_PLUGIN_SDK_VERSION = "0.1"
-_SDK_VERSION_PATTERN = re.compile(r"0\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?")
+_SDK_VERSION_PATTERN = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?")
 
 
-def _parse_sdk_version(version: str) -> tuple[int, int] | None:
+def _parse_sdk_version(version: str) -> tuple[int, int, int] | None:
     match = _SDK_VERSION_PATTERN.fullmatch(version)
     if match is None:
         return None
     try:
-        return int(match[1]), int(match[2] or "0")
+        return int(match[1]), int(match[2]), int(match[3] or "0")
     except ValueError:
         # Manifest-supplied components can exceed Python's integer digit limit.
         return None
 
 
-def _sdk_version_problem(name: str, version: str) -> str | None:
+def _sdk_version_compatible(requested: tuple[int, int, int], host: tuple[int, int, int]) -> bool:
+    if host[0] == 0:
+        return requested[:2] == host[:2] and requested[2] <= host[2]
+    return requested[0] == host[0] and requested[1:] <= host[1:]
+
+
+def _sdk_version_problem(name: str | None, version: str) -> str | None:
     host = _parse_sdk_version(PLUGIN_SDK_VERSION)
-    assert host is not None, "invalid host plugin SDK version"
+    if host is None:
+        raise ValueError(f"invalid host plugin SDK version: {PLUGIN_SDK_VERSION!r}")
+    subject = f"plugin '{name}'" if name is not None else "plugin manifest"
     requested = _parse_sdk_version(version)
     if requested is None:
-        return f"plugin '{name}' has invalid sdk_version {version!r}; use 0.MINOR[.PATCH]"
-    if requested[0] == host[0] and requested[1] <= host[1]:
+        return f"{subject} has invalid sdk_version {version!r}; use MAJOR.MINOR[.PATCH]"
+    if _sdk_version_compatible(requested, host):
         return None
     message = (
-        f"plugin '{name}' targets browser SDK {version!r}, "
+        f"{subject} targets plugin SDK {version!r}, "
         f"but this Metabrowser provides {PLUGIN_SDK_VERSION!r}"
     )
     if requested > host:
@@ -802,13 +810,20 @@ def load_manifest(path: Path) -> PluginManifest:
     """
     with path.open("rb") as f:
         data = tomllib.load(f)
-    # A manifest for a newer SDK can contain fields this schema has never seen.
+    # A manifest for a newer SDK can contain fields or identifier shapes this schema
+    # has never seen. Check explicit sdk_version values ahead of Pydantic even when
+    # [plugin].name is absent or fails today's _PLUGIN_NAME rule; keep the valid-name
+    # guard when sdk_version is omitted so an empty [plugin] still reports missing name.
     plugin = data.get("plugin")
     if isinstance(plugin, Mapping):
-        name = plugin.get("name")
+        raw_name = plugin.get("name")
+        safe_name = (
+            raw_name if isinstance(raw_name, str) and _PLUGIN_NAME.fullmatch(raw_name) else None
+        )
+        explicit_version = "sdk_version" in plugin
         version = plugin.get("sdk_version", _IMPLICIT_PLUGIN_SDK_VERSION)
-        if isinstance(name, str) and _PLUGIN_NAME.fullmatch(name) and isinstance(version, str):
-            problem = _sdk_version_problem(name, version)
+        if isinstance(version, str) and (explicit_version or safe_name is not None):
+            problem = _sdk_version_problem(safe_name, version)
             if problem is not None:
                 raise ValueError(f"Plugin manifest {path} has 1 problem(s):\n  - {problem}")
     manifest = PluginManifest.model_validate(data)

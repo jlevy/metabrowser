@@ -133,13 +133,13 @@ def _try_load_plugin(plugin_dir: Path, source: str) -> LoadedPlugin | str | None
     manifest_path = plugin_dir / "manifest.toml"
     if not manifest_path.is_file():
         return None  # not a plugin; quietly skip
-    index_js = plugin_dir / "index.js"
-    if not index_js.is_file():
-        return f"{plugin_dir}: manifest.toml present but index.js missing"
     try:
         manifest = load_manifest(manifest_path)
     except (OSError, ValueError) as exc:
         return f"{manifest_path}: {exc}"
+    index_js = plugin_dir / "index.js"
+    if not index_js.is_file():
+        return f"{plugin_dir}: manifest.toml present but index.js missing"
     name = manifest.plugin.name
     availability: PluginAvailability | None = None
     availability_spec = manifest.plugin.availability
