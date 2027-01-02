@@ -403,6 +403,15 @@ def _check_softschema_collection_in_chrome(measured: dict[str, Any]) -> None:
     assert "Role" in diags and any("guest" in msg for msg in diags["Role"]), diags
     assert "Tags" in diags and any("unknown-topic" in msg for msg in diags["Tags"]), diags
 
+    subtable = measured["softschemaSubtablePaint"]
+    assert subtable["hasSubtable"] is True, subtable
+    assert subtable["subtableLayout"] == "auto", subtable
+    assert subtable["subtableRowCursor"] == "auto", subtable
+    assert subtable["subtableThPaddingTop"] == subtable["tokenPaddingTop"], subtable
+    assert subtable["subtableThPaddingBottom"] == subtable["tokenPaddingBottom"], subtable
+    assert subtable["mainGridLayout"] == "fixed", subtable
+    assert subtable["mainGridRowCursor"] == "pointer", subtable
+
 
 def test_the_table_view_in_chrome(tmp_path: Path, chrome_profile: Path) -> None:
     measured = _measure(tmp_path, chrome_profile)

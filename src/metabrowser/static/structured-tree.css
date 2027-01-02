@@ -260,14 +260,14 @@
   overflow-x: auto;
 }
 
-.structured-subtable {
+.structured-subtable-wrap > .structured-subtable {
   width: 100%;
+  table-layout: auto;
   border: var(--panel-border);
   border-collapse: collapse;
 }
 
-.structured-subtable th,
-.structured-subtable td {
+.structured-subtable-wrap > .structured-subtable :is(th, td) {
   padding: var(--panel-cell-padding);
   text-align: start;
   vertical-align: top;

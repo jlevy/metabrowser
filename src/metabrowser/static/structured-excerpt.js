@@ -19,8 +19,8 @@ let excerptId = 0;
  *   scrollPanels?: boolean,
  *   tree?: {initialExpansion?: MetabrowserStructuredInitialExpansion, expandRoot?: boolean, indentChars?: number},
  *   readTree?: (position: Position, signal: AbortSignal) => unknown,
- *   openRecordTable?: (pointer: string) => void,
- *   recordTableHref?: (pointer: string) => string,
+ *   openRecordTable?: (pointer: string) => void, // RFC 6901 JSON Pointer ("" for root array; "/" for root key "")
+ *   recordTableHref?: (pointer: string) => string, // RFC 6901 JSON Pointer ("" for root array; "/" for root key "")
  * }} options
  */
 export function mountStructuredExcerpt(host, mb, options) {

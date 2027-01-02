@@ -1569,7 +1569,7 @@ async function main() {
           node: {
             kind: "array",
             child_count: 7,
-            record_table_pointer: "/",
+            record_table_pointer: "",
             record_table_columns: ["id", "name", "role"],
           },
           children: itemRows,
@@ -1577,7 +1577,8 @@ async function main() {
         }),
         {
           openRecordTable: (pointer) => rootSubOpened.push(pointer),
-          recordTableHref: (pointer) => `/view/items.json?table=${encodeURIComponent(pointer)}`,
+          recordTableHref: (pointer) =>
+            pointer ? `/view/items.json?table=${encodeURIComponent(pointer)}` : "/view/items.json",
         },
       );
       await rootSubMount.ready;
@@ -1601,9 +1602,9 @@ async function main() {
         item.classList?.contains("structured-open-table-link"),
       )[0];
       assert.ok(rootOpenLink);
-      assert.equal(rootOpenLink.href, "/view/items.json?table=%2F");
+      assert.equal(rootOpenLink.href, "/view/items.json");
       rootOpenLink.listeners.get("click")();
-      assert.deepEqual(rootSubOpened, ["/"]);
+      assert.deepEqual(rootSubOpened, [""]);
       descendants(
         rootSubHost,
         (item) => item.localName === "button" && item.textContent === "Show items",

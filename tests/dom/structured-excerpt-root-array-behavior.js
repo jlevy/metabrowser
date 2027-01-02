@@ -155,7 +155,10 @@ async function main() {
       initialExpansion: "embedded",
       pages: async () => createMemoryStructuredPages(listings),
       openRecordTable: (pointer) => opened.push(pointer),
-      recordTableHref: (pointer) => `/view/companies/acme.md?table=${encodeURIComponent(pointer)}`,
+      recordTableHref: (pointer) =>
+        pointer
+          ? `/view/companies/acme.md?table=${encodeURIComponent(pointer)}`
+          : "/view/companies/acme.md",
     });
     await turn();
     await turn();
@@ -185,7 +188,7 @@ async function main() {
     )[0];
     assert.ok(openLink, "openRecordTable + recordTableHref renders Open as table link");
     assert.equal(openLink.textContent, "Open as table");
-    assert.equal(openLink.href, "/view/companies/acme.md?table=%2F");
+    assert.equal(openLink.href, "/view/companies/acme.md");
     let prevented = false;
     openLink.listeners.get("click")({
       button: 0,
@@ -203,7 +206,7 @@ async function main() {
       },
     });
     assert.equal(prevented, true, "plain click prevents default");
-    assert.deepEqual(opened, ["/"]);
+    assert.deepEqual(opened, [""]);
 
     // Tree and Source tabs see the root array.
     findTab(host, "Tree").listeners.get("click")();
@@ -309,7 +312,7 @@ async function main() {
     assert.ok(hostBtn.textContent.includes("1 row"));
     assert.ok(!hostBtn.textContent.includes("1 rows"));
     btn.listeners.get("click")();
-    assert.deepEqual(opened, ["/"]);
+    assert.deepEqual(opened, [""]);
     handleBtn.dispose();
 
     const hostPlain = doc.createElement("div");
@@ -398,7 +401,7 @@ async function main() {
     descendants(hostExcerpt, (el) =>
       el.classList?.contains("structured-open-table-btn"),
     )[0].listeners.get("click")();
-    assert.deepEqual(opened, ["/"]);
+    assert.deepEqual(opened, [""]);
     mountedExcerpt.dispose();
 
     let recordsMounted = 0;
@@ -523,7 +526,7 @@ async function main() {
       node: {
         kind: "array",
         child_count: 2,
-        record_table_pointer: "/",
+        record_table_pointer: "",
         record_table_columns: ["a", "b", "c"],
       },
       children: [
@@ -614,7 +617,7 @@ async function main() {
             kind: "array",
             child_count: 2,
             partial: true,
-            record_table_pointer: "/",
+            record_table_pointer: "",
             record_table_columns: ["id"],
           },
           children: [
@@ -638,7 +641,7 @@ async function main() {
           node: {
             kind: "array",
             child_count: 2,
-            record_table_pointer: "/",
+            record_table_pointer: "",
             record_table_columns: ["id"],
           },
           children: [
@@ -678,6 +681,208 @@ async function main() {
       );
       mounted.dispose();
     }
+  }
+
+  // 7. RFC 6901 pointer contract: explicit "" root pointer (without record_table_columns)
+  //    infers columns and exposes Open as table in both Compact table and Show items modes,
+  //    while an empty-string key "" on a root mapping emits "/" (distinct from root "").
+  {
+    const scalar = (value, kind = typeof value) => ({ kind, value, child_count: 0 });
+    const openedRoot = [];
+    const rootHost = doc.createElement("div");
+    const rootMount = mountNodeTable(
+      rootHost,
+      async () => ({
+        status: "ready",
+        format: "json",
+        document_count: 1,
+        node: {
+          kind: "array",
+          child_count: 2,
+          record_table_pointer: "",
+        },
+        children: [
+          {
+            segment: 0,
+            node: {
+              kind: "object",
+              child_count: 2,
+              children: [
+                { segment: "k", node: scalar("v1") },
+                { segment: "n", node: scalar("1", "number") },
+              ],
+            },
+          },
+          {
+            segment: 1,
+            node: {
+              kind: "object",
+              child_count: 2,
+              children: [
+                { segment: "k", node: scalar("v2") },
+                { segment: "n", node: scalar("2", "number") },
+              ],
+            },
+          },
+        ],
+        next_offset: null,
+      }),
+      {
+        openRecordTable: (pointer) => openedRoot.push(pointer),
+      },
+    );
+    await rootMount.ready;
+    const sub = descendants(rootHost, (el) => el.classList?.contains("structured-subtable"))[0];
+    assert.ok(sub, 'explicit RFC 6901 "" root pointer renders .structured-subtable');
+    assert.deepEqual(
+      descendants(sub, (el) => el.localName === "th").map((th) => th.textContent),
+      ["k", "n"],
+      'explicit "" root pointer infers columns when record_table_columns is omitted',
+    );
+    const compactOpenBtn = descendants(rootHost, (el) =>
+      el.classList?.contains("structured-open-table-btn"),
+    )[0];
+    assert.ok(compactOpenBtn, 'explicit "" root pointer renders Open as table in Compact table');
+    compactOpenBtn.listeners.get("click")();
+    descendants(
+      rootHost,
+      (el) => el.localName === "button" && el.textContent === "Show items",
+    )[0].listeners.get("click")();
+    const rawOpenBtn = descendants(rootHost, (el) =>
+      el.classList?.contains("structured-open-table-btn"),
+    )[0];
+    assert.ok(rawOpenBtn, 'explicit "" root pointer renders Open as table in Show items');
+    rawOpenBtn.listeners.get("click")();
+    assert.deepEqual(openedRoot, ["", ""]);
+    rootMount.dispose();
+
+    // Empty-string key "" on a root mapping encodes as "/" under RFC 6901, distinct from root "".
+    const openedEmptyKey = [];
+    const emptyKeyHost = doc.createElement("div");
+    const emptyKeyPages = createMemoryStructuredPages({ "": [{ a: 1, b: 2 }] });
+    const emptyKeyMount = mountNodeTable(emptyKeyHost, emptyKeyPages.table, {
+      openRecordTable: (pointer) => openedEmptyKey.push(pointer),
+    });
+    await emptyKeyMount.ready;
+    const emptyKeyOpenBtn = descendants(emptyKeyHost, (el) =>
+      el.classList?.contains("structured-open-table-btn"),
+    )[0];
+    assert.ok(emptyKeyOpenBtn, 'mapping key "" renders Open as table');
+    emptyKeyOpenBtn.listeners.get("click")();
+    assert.deepEqual(openedEmptyKey, ["/"]);
+    emptyKeyMount.dispose();
+  }
+
+  // 8. Lifecycle guards: aborted Load 1 settling during Load 2 must not clear Load 2's busy
+  //    state, and retained mode-toggle buttons clicked after dispose() must be no-ops.
+  {
+    const rows = Array.from({ length: 24 }, (_, i) => ({ id: i, name: `Row ${i}` }));
+    const rawPages = createMemoryStructuredPages(rows);
+    /** @type {Array<() => void>} */
+    const releases = [];
+    const host = doc.createElement("div");
+    const mounted = mountNodeTable(host, async (pos, signal, depth, limit) => {
+      if (pos.offset > 0) {
+        return new Promise((resolve) => {
+          releases.push(() => resolve(rawPages.table(pos, signal, depth, limit)));
+        });
+      }
+      return rawPages.table(pos, signal, depth, limit);
+    });
+    await mounted.ready;
+
+    // Load 1 -> Compact table (aborts Load 1) -> Show items -> Load 2 in flight.
+    descendants(
+      host,
+      (el) => el.localName === "button" && el.textContent === "Show items",
+    )[0].listeners.get("click")();
+    const table1 = descendants(host, (el) => el.classList?.contains("structured-node-grid"))[0];
+    descendants(
+      host,
+      (el) => el.localName === "button" && el.textContent === "More…",
+    )[0].listeners.get("click")();
+    await turn();
+    assert.equal(table1.getAttribute("aria-busy"), "true");
+    assert.equal(releases.length, 1);
+
+    descendants(
+      host,
+      (el) => el.localName === "button" && el.textContent === "Compact table",
+    )[0].listeners.get("click")();
+    descendants(
+      host,
+      (el) => el.localName === "button" && el.textContent === "Show items",
+    )[0].listeners.get("click")();
+    const table2 = descendants(host, (el) => el.classList?.contains("structured-node-grid"))[0];
+    descendants(
+      host,
+      (el) => el.localName === "button" && el.textContent === "More…",
+    )[0].listeners.get("click")();
+    await turn();
+    assert.equal(table2.getAttribute("aria-busy"), "true");
+    assert.equal(releases.length, 2);
+
+    // Settling aborted Load 1 must leave Load 2 busy and untouched.
+    releases[0]();
+    await turn();
+    await turn();
+    assert.equal(
+      table2.getAttribute("aria-busy"),
+      "true",
+      "aborted Load 1 finally must not clear Load 2 aria-busy",
+    );
+    assert.equal(
+      table1.getAttribute("aria-busy"),
+      "true",
+      "aborted Load 1 finally must not mutate detached table1",
+    );
+
+    // Settling Load 2 clears busy and finishes paging all 24 rows.
+    releases[1]();
+    await turn();
+    assert.equal(table2.getAttribute("aria-busy"), "false");
+    assert.equal(
+      descendants(host, (el) => el.localName === "button" && el.textContent === "More…").length,
+      0,
+    );
+    mounted.dispose();
+
+    // Retained Compact table / Show items buttons after dispose() must not call onSelect or mutate DOM.
+    const selections = [];
+    const postHost = doc.createElement("div");
+    const postMount = mountNodeTable(postHost, rawPages.table, {
+      onSelect: (pos) => selections.push(pos),
+    });
+    await postMount.ready;
+    const retainedShowItems = descendants(
+      postHost,
+      (el) => el.localName === "button" && el.textContent === "Show items",
+    )[0];
+    retainedShowItems.listeners.get("click")();
+    const retainedCompact = descendants(
+      postHost,
+      (el) => el.localName === "button" && el.textContent === "Compact table",
+    )[0];
+    const detachedContent = postHost.lastChild;
+    const selectionsBeforeDispose = selections.length;
+    postMount.dispose();
+    retainedCompact.listeners.get("click")();
+    assert.equal(
+      selections.length,
+      selectionsBeforeDispose,
+      "post-dispose Compact table click must not invoke onSelect",
+    );
+    assert.equal(
+      descendants(detachedContent, (el) => el.classList?.contains("structured-subtable")).length,
+      0,
+      "post-dispose Compact table click must not mutate detached content",
+    );
+    retainedShowItems.listeners.get("click")();
+    assert.equal(
+      descendants(detachedContent, (el) => el.classList?.contains("structured-node-grid")).length,
+      1,
+      "post-dispose Show items click must not re-render into detached content",
+    );
   }
 
   console.log("structured excerpt root array OK");

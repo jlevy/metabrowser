@@ -78,8 +78,8 @@ function total(node) {
  * @param {{
  *   mountRecords?: (container: HTMLElement, createRowCopy?: CreateRowCopy) => Promise<{dispose: () => void, suspend?: () => void, resume?: () => void}>,
  *   openSource?: (position: Position) => void,
- *   openRecordTable?: (pointer: string) => void,
- *   recordTableHref?: (pointer: string) => string,
+ *   openRecordTable?: (pointer: string) => void, // RFC 6901 JSON Pointer ("" for root array; "/" for root key "")
+ *   recordTableHref?: (pointer: string) => string, // RFC 6901 JSON Pointer ("" for root array; "/" for root key "")
  *   onSelect?: (position: Position) => void,
  *   copyRow?: (position: Position, signal: AbortSignal) => Promise<string>,
  *   loadMore?: ReadPage,
@@ -260,7 +260,7 @@ export function mountNodeTable(host, readPage, options = {}) {
         ? `Showing ${previewRows.length} of ${node.child_count} rows`
         : `${node.child_count} ${node.child_count === 1 ? "row" : "rows"}`;
     footer.append(summaryLabel);
-    if (pointer) {
+    if (typeof pointer === "string") {
       const footerOpen = createOpenTableControl(pointer, subject);
       if (footerOpen) {
         footer.append(footerOpen);
@@ -528,8 +528,8 @@ export function mountNodeTable(host, readPage, options = {}) {
         failure = structuredFailure(error, "Values");
       } finally {
         loading = false;
-        options.busy?.(false);
         if (!signal.aborted && options.alive()) {
+          options.busy?.(false);
           render();
         }
       }
@@ -613,8 +613,9 @@ export function mountNodeTable(host, readPage, options = {}) {
       const end = doc.createComment("");
       body.insertBefore(end, before);
       const tablePointer = node.record_table_pointer;
+      const hasTablePointer = typeof tablePointer === "string";
       const tableColumns = node.record_table_columns?.slice(0, SUBTABLE_PREVIEW_COLS) ?? [];
-      const canSubtable = Boolean(tablePointer && tableColumns.length);
+      const canSubtable = hasTablePointer && tableColumns.length > 0;
       let showRawItems = false;
       const initial = node.children ?? [];
       const firstPageSize = Math.min(node.child_count, VALUES_PAGE_SIZE);
@@ -668,7 +669,9 @@ export function mountNodeTable(host, readPage, options = {}) {
       opener.replaceChildren(preview, countLabel, chevron);
       const text = inlineValue(opener);
       addValueCopy(text, node, address, signal);
-      const openTableControl = tablePointer ? createOpenTableControl(tablePointer, subject) : null;
+      const openTableControl = hasTablePointer
+        ? createOpenTableControl(tablePointer, subject)
+        : null;
       if (openTableControl) {
         const valueRow = doc.createElement("div");
         valueRow.className = "structured-node-value-actions";
@@ -728,6 +731,9 @@ export function mountNodeTable(host, readPage, options = {}) {
             pointer: tablePointer,
             subject,
             onShowItems: () => {
+              if (signal.aborted) {
+                return;
+              }
               showRawItems = true;
               redraw(false);
             },
@@ -839,6 +845,9 @@ export function mountNodeTable(host, readPage, options = {}) {
             if (showRawItems && canSubtable && hasSubtableFields(visible)) {
               const { content: modeContent } = controlCell(body, address.path.length, end);
               const compactToggle = button("Compact table", () => {
+                if (signal.aborted) {
+                  return;
+                }
                 showRawItems = false;
                 redraw(false);
               });
@@ -1002,6 +1011,9 @@ export function mountNodeTable(host, readPage, options = {}) {
         }
         picker.value = String(address.document);
         picker.addEventListener("change", () => {
+          if (request.signal.aborted) {
+            return;
+          }
           position = { document: Number(picker.value), path: [], offset: 0 };
           void show();
         });
@@ -1082,20 +1094,21 @@ export function mountNodeTable(host, readPage, options = {}) {
       const rootTableEligible =
         hasChildren && node.kind === "array" && !node.partial && !page.preview;
       const rootTablePointer = rootTableEligible
-        ? (node.record_table_pointer ?? (page.record_table ? "/" : undefined))
+        ? (node.record_table_pointer ?? (page.record_table ? "" : undefined))
         : undefined;
+      const hasRootTablePointer = typeof rootTablePointer === "string";
       const explicitRootColumns = node.record_table_columns?.slice(0, SUBTABLE_PREVIEW_COLS);
       const rootTableColumns = rootTableEligible
         ? explicitRootColumns && explicitRootColumns.length > 0
           ? explicitRootColumns
-          : rootTablePointer && explicitRootColumns === undefined
+          : hasRootTablePointer && explicitRootColumns === undefined
             ? inferSubtableColumns(rootVisible)
             : []
         : [];
       const rootPreview = rootVisible.slice(0, SUBTABLE_PREVIEW_ROWS);
       const canRootSubtable =
         rootTableColumns.length > 0 &&
-        Boolean(rootTablePointer || node.record_table_columns?.length) &&
+        (hasRootTablePointer || Boolean(node.record_table_columns?.length)) &&
         rootVisible.length > 0 &&
         rootVisible.every((item) => item.node.kind === "object") &&
         hasSubtableFields(rootPreview);
@@ -1131,7 +1144,7 @@ export function mountNodeTable(host, readPage, options = {}) {
           compactToggle = button("Compact table", onCompactTable);
           compactToggle.className = "btn structured-subtable-toggle";
           modeActions.append(compactToggle);
-          if (rootTablePointer) {
+          if (hasRootTablePointer) {
             const openControl = createOpenTableControl(rootTablePointer, rootSubject);
             if (openControl) {
               modeActions.append(openControl);
@@ -1166,9 +1179,12 @@ export function mountNodeTable(host, readPage, options = {}) {
             context: "values",
             focus: table,
             visible: () => true,
-            alive: () => body.parentNode === table,
+            alive: () => body.parentNode === table && table.parentNode === content,
             blocked: () => loadingMore,
             busy(loading) {
+              if (gridSignal.aborted || table.parentNode !== content) {
+                return;
+              }
               paging = loading;
               table.setAttribute("aria-busy", String(loading));
             },
@@ -1196,6 +1212,9 @@ export function mountNodeTable(host, readPage, options = {}) {
 
         /** @param {boolean} [restoreFocus] */
         function renderRoot(restoreFocus = false) {
+          if (request.signal.aborted) {
+            return;
+          }
           const hadFocus = restoreFocus && Boolean(rootElement?.contains(doc.activeElement));
           gridDescendants?.abort();
           gridDescendants = undefined;
@@ -1210,6 +1229,9 @@ export function mountNodeTable(host, readPage, options = {}) {
               pointer: rootTablePointer,
               subject: rootSubject,
               onShowItems: () => {
+                if (request.signal.aborted) {
+                  return;
+                }
                 showRawItems = true;
                 renderRoot(true);
               },
@@ -1225,6 +1247,9 @@ export function mountNodeTable(host, readPage, options = {}) {
           gridDescendants = new AbortController();
           const gridSignal = AbortSignal.any([request.signal, gridDescendants.signal]);
           const { table, compactToggle } = buildRootGrid(gridSignal, () => {
+            if (request.signal.aborted || gridSignal.aborted) {
+              return;
+            }
             showRawItems = false;
             options.onSelect?.(address);
             renderRoot(true);
