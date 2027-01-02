@@ -1148,7 +1148,7 @@ show: .gemini/antigravity/brain/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1/.system_gen
 route: /view/.gemini/antigravity/brain/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1/.system_generated/logs/transcript_full.jsonl
 object: file .gemini/antigravity/brain/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1/.system_generated/logs/transcript_full.jsonl
 kind: agent-log
-views: session (default, key E), log (key V), charts (key C), raw (key S)
+views: session (default, key E), log (key V), charts (key C), raw (key S), tail (key L)
 model: jsonl envelope; size=1516
 ? 0
 ```

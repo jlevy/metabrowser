@@ -18,6 +18,7 @@ import json
 import logging
 from collections.abc import Iterable
 from dataclasses import asdict
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,45 @@ _JSONL_PARSE_MAX_BYTES = 64 * 1024 * 1024
 
 class JsonlParseLimitError(ValueError):
     """A JSONL artifact exceeded the parser's decompressed-input ceiling."""
+
+
+def sniff_jsonl_file_adapter(filepath: Path) -> str:
+    """Classify a live JSONL file from complete lines in one bounded prefix."""
+    from metabrowser.gz_io import (
+        ArtifactCompressionError,
+        ArtifactDecompressionLimitError,
+        ArtifactDecompressionTimeoutError,
+    )
+
+    artifact = ArtifactPath(filepath)
+    if artifact.is_compressed:
+        chunks: list[bytes] = []
+        remaining = _MAX_LINE_LEN
+        try:
+            with artifact.open_binary(max_output_bytes=_MAX_LINE_LEN) as stream:
+                while remaining > 0:
+                    chunk = stream.read(min(remaining, 64 * 1024))
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    remaining -= len(chunk)
+        except (
+            ArtifactDecompressionLimitError,
+            ArtifactCompressionError,
+            ArtifactDecompressionTimeoutError,
+        ):
+            pass
+        prefix = b"".join(chunks)
+    else:
+        with filepath.open("rb") as stream:
+            prefix = stream.read(_MAX_LINE_LEN)
+    complete = prefix.rpartition(b"\n")[0] if b"\n" in prefix else prefix
+    decoded = (line.decode(errors="replace").strip() for line in io.BytesIO(complete))
+    lines = list(islice((line for line in decoded if line), 20))
+    try:
+        return detect_adapter(lines)
+    except RecursionError:
+        return "unknown"
 
 
 def parse_jsonl_bytes(data: bytes) -> dict[str, Any]:

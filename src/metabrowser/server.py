@@ -295,6 +295,7 @@ from metabrowser.source import (
     require_filesystem_hooks,
     require_filter_capabilities,
     require_source_capability,
+    resolve_content,
     resolve_session_identity,
     session_filesystem_root,
     unsupported_source_payload,
@@ -4546,8 +4547,22 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
         return _file_unavailable_response(subpath, target)
 
     artifact = ArtifactPath(target)
-    file_mtime = _file_mtime(target)
     ext = artifact.logical_ext
+    root = session.subject.filesystem_root
+    native = native_inventory_path(subpath)
+    # The registered live reader opens the requested path without following aliases.
+    local_ext = (
+        ext
+        if os.name == "posix"
+        and root is not None
+        and native is not None
+        and target.is_relative_to(root)
+        and target.relative_to(root).as_posix() == native
+        and canonical_inventory_path(native) == subpath
+        and not artifact.is_compressed
+        else None
+    )
+    file_mtime = _file_mtime(target)
     logical_size: int | None
     try:
         disk_size = artifact.disk_size
@@ -4584,15 +4599,19 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
         ),
     )
     mtime_hash = file_mtime_hash(target)
+    projection = request.query_params.get("projection", "full")
+    if projection not in ("full", "metadata"):
+        projection = "full"
+    etag_suffix = "" if projection == "full" else f"-{projection}"
 
     # Pre-scan 304 short-circuit for compressed artifacts: when the client
-    # already holds the validator for this file's stat fingerprint and window,
-    # return 304 before performing a full gzip/zlib decompression validation scan.
+    # already holds the validator for this file's stat fingerprint, window,
+    # and projection, return 304 before performing a full decompression scan.
     if (
         artifact.is_compressed
         and requested_text_offset + text_limit <= _TEXT_PREVIEW_MAX_CHUNK_BYTES
     ):
-        pre_etag = _etag_for(f"{mtime_hash}-{requested_text_offset}-{text_limit}")
+        pre_etag = _etag_for(f"{mtime_hash}-{requested_text_offset}-{text_limit}{etag_suffix}")
         if matches_if_none_match(request, pre_etag, wildcard=False):
             return Response(
                 status_code=304,
@@ -4669,7 +4688,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
     # alone, one tag covered every chunk, and the 304 path had to be fenced off
     # to `text_offset == 0` to stay correct — the knowledge lived in a guard at
     # one call site instead of in the tag.
-    etag = _etag_for(f"{mtime_hash}-{text_offset}-{text_limit}")
+    etag = _etag_for(f"{mtime_hash}-{text_offset}-{text_limit}{etag_suffix}")
     etag_headers = {"etag": etag, "cache-control": "no-cache"}
 
     # 304 short-circuit. Repeat clicks on an unchanged file return zero
@@ -4683,15 +4702,68 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
     # ``foo.ndjson.gz`` land in this branch the same as ``foo.jsonl``.
     if ext in JSONL_EXTS:
         try:
+            from metabrowser.jsonl_view import (
+                _JSONL_PARSE_MAX_BYTES,
+                JsonlParseLimitError,
+                sniff_jsonl_file_adapter,
+            )
             from metabrowser.projections import (
                 parse_jsonl_file_cached,
             )
 
             with server_timing.phase("read"):
-                parsed = await asyncio.to_thread(parse_jsonl_file_cached, target)
-                adapter = parsed.get("summary", {}).get("adapter")
-                kind = await asyncio.to_thread(_classify_with_plugins, target, ext, adapter)
-            views = _views_for_kind(kind)
+                parsed: dict[str, Any] | None = None
+                views: list[dict[str, Any]] | None = None
+                kind = ""
+                if projection == "metadata":
+                    adapter = await asyncio.to_thread(sniff_jsonl_file_adapter, target)
+                    kind = await asyncio.to_thread(_classify_with_plugins, target, ext, adapter)
+                    candidate_views = _views_for_kind(kind, local_ext=local_ext)
+                    default_view = next(
+                        (v for v in candidate_views if v.get("default")),
+                        candidate_views[0] if candidate_views else None,
+                    )
+                    if default_view is not None and _view_accepts_metadata(
+                        kind, str(default_view.get("id", ""))
+                    ):
+                        # When the file exceeds the full-parse ceiling, offer only metadata views.
+                        if logical_size is not None and logical_size > _JSONL_PARSE_MAX_BYTES:
+                            views = _views_for_kind(kind, local_ext=local_ext, metadata_only=True)
+                            parsed = {
+                                "events": [],
+                                "raw_text": "",
+                                "summary": {"adapter": adapter},
+                                "metadata_only": True,
+                                "projection_limited": True,
+                            }
+                        else:
+                            views = candidate_views
+                            parsed = {
+                                "events": [],
+                                "raw_text": "",
+                                "summary": {"adapter": adapter},
+                                "metadata_only": True,
+                            }
+                if parsed is None:
+                    try:
+                        parsed = await asyncio.to_thread(parse_jsonl_file_cached, target)
+                    except JsonlParseLimitError:
+                        adapter = await asyncio.to_thread(sniff_jsonl_file_adapter, target)
+                        kind = await asyncio.to_thread(_classify_with_plugins, target, ext, adapter)
+                        views = _views_for_kind(kind, local_ext=local_ext, metadata_only=True)
+                        if not views:
+                            raise
+                        parsed = {
+                            "events": [],
+                            "raw_text": "",
+                            "summary": {"adapter": adapter},
+                            "metadata_only": True,
+                            "projection_limited": True,
+                        }
+                    else:
+                        adapter = parsed.get("summary", {}).get("adapter")
+                        kind = await asyncio.to_thread(_classify_with_plugins, target, ext, adapter)
+                        views = _views_for_kind(kind, local_ext=local_ext)
             return JSONResponse(
                 {
                     "type": "jsonl",
@@ -4843,7 +4915,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
                 file_prefix = (content[:cap].encode("utf-8", errors="replace"), ext)
             return (
                 classified,
-                _views_for_kind(classified, target=target, prefix=file_prefix),
+                _views_for_kind(classified, target=target, prefix=file_prefix, local_ext=local_ext),
                 *_markdown_frontmatter(ctx, ext),
             )
 
@@ -5111,6 +5183,133 @@ def _kpress_render_headers(etag: str) -> dict[str, str]:
     return {"ETag": etag, "Cache-Control": "no-cache"}
 
 
+_KPRESS_FRAGMENT_BATCH_MAX = 64
+# Aggregate byte and wall-clock ceilings for one batched fragment render so a single
+# POST cannot monopolize the shared Markdown projection child across 64 distinct turns.
+_KPRESS_FRAGMENT_BATCH_MAX_BYTES = 2 * 1024 * 1024
+_KPRESS_FRAGMENT_BATCH_DEADLINE_S = 10.0
+
+
+async def _render_inert_fragment(
+    request: Request,
+    subpath: str,
+    content: str,
+    size: int,
+    *,
+    identity: str | None = None,
+) -> dict[str, Any] | Response:
+    key = identity if identity is not None else await asyncio.to_thread(text_identity, content)
+    try:
+        with server_timing.phase("render"):
+            rendered = await unless_disconnected(
+                request,
+                shared_worker().render_inert(
+                    InertRender(
+                        source_text=content,
+                        source_path=subpath,
+                        identity=key,
+                        kind="markdown",
+                        view="document",
+                        ext=".md",
+                        mtime_hash=key,
+                        size=size,
+                        include_toc="off",
+                        allow_images=False,
+                    )
+                ),
+            )
+    except InertRenderRefused as refused:
+        return JSONResponse(
+            kpress_refusal_payload(refused, subpath),
+            status_code=refused.http_status,
+            headers={"cache-control": "no-cache"},
+        )
+    except kpress_adapter.KPressInvalidRequestError as exc:
+        return _kpress_render_refusal(str(exc))
+    except kpress_adapter.KPressRenderError as exc:
+        return JSONResponse(
+            {
+                "type": "kpress_render_error",
+                "error": kpress_adapter.RENDER_FAILED_MESSAGE,
+                "detail": str(exc),
+            },
+            status_code=502,
+        )
+    if rendered is None:
+        return Response(status_code=CLIENT_CLOSED)
+    return rendered
+
+
+async def _kpress_fragment(request: Request, subpath: str, content: str, size: int) -> Response:
+    try:
+        source = await resolve_content(subpath)
+    except (ContentReadError, SourceChangedError) as exc:
+        return JSONResponse(content_error_wire(exc), status_code=exc.http_status)
+    if source is None:
+        return JSONResponse({"error": "Not found"}, status_code=404)
+    rendered = await _render_inert_fragment(request, subpath, content, size)
+    if isinstance(rendered, Response):
+        return rendered
+    return JSONResponse(rendered, headers={"cache-control": "no-cache"})
+
+
+def _measure_fragment_batch(fragments: list[str]) -> tuple[list[tuple[str, int]], int]:
+    """Compute each fragment's content identity and UTF-8 byte length off the event loop."""
+    entries: list[tuple[str, int]] = []
+    total = 0
+    for item in fragments:
+        encoded = item.encode("utf-8")
+        size = len(encoded)
+        total += size
+        entries.append((text_identity(item), size))
+    return entries, total
+
+
+async def _kpress_fragments_batch(
+    request: Request,
+    subpath: str,
+    fragments: list[str],
+    entries: list[tuple[str, int]],
+) -> Response:
+    try:
+        source = await resolve_content(subpath)
+    except (ContentReadError, SourceChangedError) as exc:
+        return JSONResponse(content_error_wire(exc), status_code=exc.http_status)
+    if source is None:
+        return JSONResponse({"error": "Not found"}, status_code=404)
+    seen: dict[str, dict[str, Any]] = {}
+    out: list[dict[str, Any]] = []
+    shared_assets: dict[str, Any] = {}
+    try:
+        async with asyncio.timeout(_KPRESS_FRAGMENT_BATCH_DEADLINE_S):
+            for item, (key, item_size) in zip(fragments, entries, strict=True):
+                cached = seen.get(key)
+                if cached is None:
+                    rendered = await _render_inert_fragment(
+                        request, subpath, item, item_size, identity=key
+                    )
+                    if isinstance(rendered, Response):
+                        return rendered
+                    if not shared_assets and isinstance(rendered.get("assets"), dict):
+                        shared_assets = rendered["assets"]
+                    cached = {"html": rendered.get("html", "")}
+                    seen[key] = cached
+                out.append(cached)
+    except TimeoutError:
+        return JSONResponse(
+            {
+                "type": "kpress_render_error",
+                "error": kpress_adapter.RENDER_FAILED_MESSAGE,
+                "detail": "Fragment batch exceeded render deadline",
+            },
+            status_code=504,
+            headers={"cache-control": "no-cache"},
+        )
+    return JSONResponse(
+        {"fragments": out, "assets": shared_assets}, headers={"cache-control": "no-cache"}
+    )
+
+
 @log_async_calls(if_slower_than=0.1)
 async def api_kpress_render(request: Request) -> Response:
     """Render a safe served-root-relative file through the KPress adapter."""
@@ -5138,6 +5337,35 @@ async def api_kpress_render(request: Request) -> Response:
         subpath = body.get("path", "")
         view = body.get("view", "document")
         profile_value = body.get("profile")
+        fragment = body.get("fragment", False)
+        fragments_value = body.get("fragments")
+        if fragments_value is not None:
+            if (
+                not all(isinstance(value, str) for value in (subpath, view))
+                or view != "document"
+                or profile_value is not None
+                or not isinstance(fragments_value, list)
+                or len(fragments_value) > _KPRESS_FRAGMENT_BATCH_MAX
+                or not all(isinstance(item, str) for item in fragments_value)
+            ):
+                return _kpress_render_refusal("Invalid fragment batch request")
+            try:
+                entries, total_size = await asyncio.to_thread(
+                    _measure_fragment_batch, fragments_value
+                )
+            except UnicodeEncodeError as exc:
+                return _kpress_render_refusal(f"Invalid fragment encoding: {exc}")
+            if total_size > _KPRESS_FRAGMENT_BATCH_MAX_BYTES:
+                return JSONResponse(
+                    {
+                        "type": "kpress_render_error",
+                        "error": kpress_adapter.RENDER_TOO_LARGE_MESSAGE,
+                        "detail": "Fragment batch exceeds safety limits",
+                        "max_size": _KPRESS_FRAGMENT_BATCH_MAX_BYTES,
+                    },
+                    status_code=413,
+                )
+            return await _kpress_fragments_batch(request, subpath, fragments_value, entries)
         source_override = body.get("source_text")
         # Same JSON-type contract as export: an absent or null profile means
         # the default, and a present one must be a string. `false` or `0` is a
@@ -5145,6 +5373,7 @@ async def api_kpress_render(request: Request) -> Response:
         if (
             not all(isinstance(value, str) for value in (subpath, view))
             or not isinstance(source_override, str)
+            or not isinstance(fragment, bool)
             or (profile_value is not None and not isinstance(profile_value, str))
         ):
             return _kpress_render_refusal("Invalid render body fields")
@@ -5163,6 +5392,10 @@ async def api_kpress_render(request: Request) -> Response:
                 },
                 status_code=413,
             )
+        if fragment:
+            if view != "document" or profile is not None:
+                return _kpress_render_refusal("Fragments use the document view without a profile")
+            return await _kpress_fragment(request, subpath, source_override, source_size)
     else:
         subpath = request.query_params.get("path", "")
         view = request.query_params.get("view", "document")
@@ -6145,7 +6378,14 @@ for _idx, _plugin in enumerate(_LOADED_PLUGINS):
             CompiledKindRule(rule=_kr, plugin_name=_plugin.name, discovery_index=_idx)
         )
     for _view in _plugin.manifest.view:
-        _PLUGIN_VIEWS_BY_KIND.setdefault(_view.kind, []).append(view_entry(_view))
+        _entry = view_entry(_view)
+        if _view.local_file:
+            _entry["local_file"] = True
+        if _view.local_file_exts is not None:
+            _entry["local_file_exts"] = frozenset(_view.local_file_exts)
+        if _view.accepts_metadata:
+            _entry["accepts_metadata"] = True
+        _PLUGIN_VIEWS_BY_KIND.setdefault(_view.kind, []).append(_entry)
 
 # Folder views a plugin offers only where its predicate accepts the folder, by view id.
 _FOLDER_OFFERS: dict[str, FolderOffer | None] = resolve_folder_offers(_LOADED_PLUGINS)
@@ -6529,12 +6769,21 @@ install_table_sources(
 )
 
 
+def _view_accepts_metadata(kind: str, view_id: str) -> bool:
+    return any(
+        v.get("id") == view_id and bool(v.get("accepts_metadata"))
+        for v in _PLUGIN_VIEWS_BY_KIND.get(kind, [])
+    )
+
+
 def _views_for_kind(
     kind: str,
     *,
     target: Path | None = None,
     prefix: tuple[bytes, str] | None = None,
     active_content: bool | None = None,
+    local_ext: str | None = None,
+    metadata_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Return the merged view list for a kind: built-in registry + plugin manifests.
 
@@ -6564,8 +6813,33 @@ def _views_for_kind(
     entry passes neither, so its kind's offered views are never kept, and the first such
     answer logs a warning for the plugin's author. Reading *target* touches the disk, so
     a caller on the event loop that passes it runs this in a thread.
+
+    *local_ext* is the logical extension (possibly empty) of an uncompressed local file
+    opened through a direct path. *metadata_only* keeps only views declaring
+    ``accepts_metadata``.
     """
-    merged = merge_views(VIEW_REGISTRY.get(kind, []), _PLUGIN_VIEWS_BY_KIND.get(kind, []))
+    plugin_views = _PLUGIN_VIEWS_BY_KIND.get(kind, [])
+    if metadata_only or any(
+        view.get("local_file") or view.get("accepts_metadata") for view in plugin_views
+    ):
+        plugin_views = [
+            {
+                key: value
+                for key, value in view.items()
+                if key not in ("local_file", "local_file_exts", "accepts_metadata")
+            }
+            for view in plugin_views
+            if (not metadata_only or view.get("accepts_metadata"))
+            and (
+                not view.get("local_file")
+                or (
+                    local_ext is not None
+                    and ("local_file_exts" not in view or local_ext in view["local_file_exts"])
+                )
+            )
+        ]
+    builtin = [] if metadata_only else VIEW_REGISTRY.get(kind, [])
+    merged = merge_views(builtin, plugin_views)
     out = check_view_keys(kind, merged).views
     if kind == "folder":
         out = _offered_folder_views(out, target)

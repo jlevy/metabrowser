@@ -104,7 +104,7 @@ function loadLogRenderers() {
 // the latest render goes on.
 /**
  * @param {"renderLog" | "renderCharts" | "renderRaw"} render
- * @param {"disposeLog" | "disposeCharts" | null} dispose
+ * @param {"disposeLog" | "disposeCharts" | "disposeRaw" | null} dispose
  */
 function rendererView(render, dispose) {
   /** @type {WeakMap<HTMLElement, number>} */
@@ -135,6 +135,6 @@ function rendererView(render, dispose) {
 }
 mb.registerView("agent-log", "log", rendererView("renderLog", "disposeLog"));
 mb.registerView("agent-log", "charts", rendererView("renderCharts", "disposeCharts"));
-mb.registerView("agent-log", "raw", rendererView("renderRaw", null));
+mb.registerView("agent-log", "raw", rendererView("renderRaw", "disposeRaw"));
 
 export { loadLogRenderers };

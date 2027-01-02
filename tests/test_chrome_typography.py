@@ -55,6 +55,8 @@ MONO_ALLOWED_SELECTORS = frozenset(
         ".source-line-numbers",
         ".log-event-raw pre",
         ".log-event-raw code",
+        # Tail displays the file's literal lines, whose alignment is part of the content.
+        ".log-tail-output",
         # A diff's lines and its excerpts in review comments and Guided Review.
         ".metabrowser-diff-host .diff-line",
         ".metabrowser-diff-host .diff-split-side",

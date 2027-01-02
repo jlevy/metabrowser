@@ -41,6 +41,7 @@ folder        builtin active -                      markdown                    
 github        builtin active -                      markdown,diff               5    47
 html          builtin active html                   -                           2     -
 image         builtin active -                      -                           1     -
+log-tail      builtin active -                      -                           3     1
 markdown      builtin active markdown,mermaid       pdf                         4     -
 pdf           builtin active pdf                    -                           1     2
 softschema    builtin active -                      markdown,structured,        4     2
@@ -387,6 +388,31 @@ $ metab plugins list --json
       "disabled_data_hooks": []
     },
     {
+      "name": "log-tail",
+      "display_name": "Log Tail",
+      "version": "0.0.1",
+      "source": "builtin",
+      "enabled": true,
+      "availability_summary": null,
+      "remedy": null,
+      "static_root": "[BUILTIN]/log_tail",
+      "kinds": [],
+      "requires": [],
+      "python_requires": [
+        "starlette"
+      ],
+      "views": [
+        "tail",
+        "tail",
+        "tail"
+      ],
+      "view_count": 3,
+      "data_hooks": [
+        "records"
+      ],
+      "disabled_data_hooks": []
+    },
+    {
       "name": "markdown",
       "display_name": "Markdown",
       "version": "0.0.1",
@@ -723,7 +749,10 @@ $ metab plugins show markdown --json
         "container_class": "content-body metabrowser-kpress-host md-body",
         "printable": true,
         "print_profile": "document",
-        "render_runtime": "kpress"
+        "render_runtime": "kpress",
+        "local_file": false,
+        "local_file_exts": null,
+        "accepts_metadata": null
       },
       {
         "kind": "markdown",
@@ -734,7 +763,10 @@ $ metab plugins show markdown --json
         "container_class": "content-body metabrowser-source-host",
         "printable": true,
         "print_profile": "source",
-        "render_runtime": "client"
+        "render_runtime": "client",
+        "local_file": false,
+        "local_file_exts": null,
+        "accepts_metadata": null
       },
       {
         "kind": "mermaid",
@@ -745,7 +777,10 @@ $ metab plugins show markdown --json
         "container_class": "content-body metabrowser-kpress-host md-body",
         "printable": false,
         "print_profile": "plain",
-        "render_runtime": "kpress"
+        "render_runtime": "kpress",
+        "local_file": false,
+        "local_file_exts": null,
+        "accepts_metadata": null
       },
       {
         "kind": "mermaid",
@@ -756,7 +791,10 @@ $ metab plugins show markdown --json
         "container_class": "content-body metabrowser-source-host",
         "printable": true,
         "print_profile": "source",
-        "render_runtime": "client"
+        "render_runtime": "client",
+        "local_file": false,
+        "local_file_exts": null,
+        "accepts_metadata": null
       }
     ],
     "data_hooks": [],
@@ -811,7 +849,7 @@ recorded on its own: the answer is on stdout, and stderr is empty.
 ```console
 $ metab doctor 2>/dev/null
 metab doctor: open_in browser (environment); metab open looks for no app
-metab doctor: 17 plugin(s) OK (1 disabled)
+metab doctor: 18 plugin(s) OK (1 disabled)
 plugin requirements:
   agents: requires structured
   delimited: requires table
@@ -845,7 +883,7 @@ $ metab doctor >/dev/null
 $ metab doctor --json 2>/dev/null
 {
   "ok": true,
-  "plugin_count": 17,
+  "plugin_count": 18,
   "problems": [],
   "open_in": {
     "value": "browser",

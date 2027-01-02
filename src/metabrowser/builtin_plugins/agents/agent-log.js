@@ -30,8 +30,73 @@ const fc = filterControls;
 
 // ── Per-view filter and raw-payload state ───────────────────────
 const logViewStates = new WeakMap();
+const logLoadGenerations = new WeakMap();
+const logAbortControllers = new WeakMap();
+const rawLoadGenerations = new WeakMap();
+const rawAbortControllers = new WeakMap();
 const chartsRenderGenerations = new WeakMap();
 const chartsAbortControllers = new WeakMap();
+
+function nextGeneration(map, abortMap, container) {
+  const prev = abortMap.get(container);
+  if (prev) {
+    prev.abort();
+    abortMap.delete(container);
+  }
+  const generation = (map.get(container) || 0) + 1;
+  map.set(container, generation);
+  return generation;
+}
+
+function renderMetadataNotice(container, message) {
+  container.innerHTML = `<div class="notice" role="status">${mb.escapeHtml(message)}</div>`;
+}
+
+async function loadFullJsonl(container, ctx, generationMap, abortMap, renderWithData) {
+  const generation = nextGeneration(generationMap, abortMap, container);
+  if (ctx.raw?.projection_limited) {
+    renderMetadataNotice(
+      container,
+      "This file is larger than the full-parse ceiling. Use Session or Tail to inspect it.",
+    );
+    return;
+  }
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  if (controller) {
+    abortMap.set(container, controller);
+  }
+  container.innerHTML =
+    '<div class="preview-empty mb-delayed-loading"><span class="sr-only">Loading log…</span></div>';
+  try {
+    const fullData = await mb.fetchJsonl(ctx.path, {
+      projection: "full",
+      signal: controller ? controller.signal : undefined,
+    });
+    if (generation !== generationMap.get(container) || controller?.signal.aborted) {
+      return;
+    }
+    if (typeof window.CustomEvent === "function") {
+      window.dispatchEvent(
+        new window.CustomEvent("metabrowser:jsonl-upgraded", {
+          detail: { path: ctx.path, data: fullData },
+        }),
+      );
+    }
+    renderWithData(fullData);
+  } catch (_err) {
+    if (generation !== generationMap.get(container) || controller?.signal.aborted) {
+      return;
+    }
+    renderMetadataNotice(
+      container,
+      "Could not read the full log. Reload the page to try again, or switch to Session or Tail.",
+    );
+  } finally {
+    if (controller && abortMap.get(container) === controller) {
+      abortMap.delete(container);
+    }
+  }
+}
 
 function nextChartsRenderGeneration(container) {
   const previous = chartsAbortControllers.get(container);
@@ -423,12 +488,12 @@ function renderRawHtml(data) {
   );
 }
 
-function renderLog(container, ctx) {
+function mountLogData(container, data) {
   disposeLog(container);
   const state = newLogViewState();
   logViewStates.set(container, state);
   mb.perf.measure("renderAgentLog:log", () => {
-    container.innerHTML = renderLogHtml(ctx.raw, state);
+    container.innerHTML = renderLogHtml(data, state);
     const unbindFilters = bindFilterBar(container, state);
     // One delegated listener opens an event, rather than an inline handler on each
     // header: the page policy for an untrusted source runs no inline handler.
@@ -467,10 +532,22 @@ function renderLog(container, ctx) {
   });
 }
 
+function renderLog(container, ctx) {
+  disposeLog(container);
+  if (ctx.raw?.metadata_only) {
+    return loadFullJsonl(container, ctx, logLoadGenerations, logAbortControllers, (fullData) => {
+      mountLogData(container, fullData);
+    });
+  }
+  mountLogData(container, ctx.raw);
+  return undefined;
+}
+
 function disposeLog(container) {
   if (!container) {
     return;
   }
+  nextGeneration(logLoadGenerations, logAbortControllers, container);
   const state = logViewStates.get(container);
   if (!state) {
     return;
@@ -488,9 +565,24 @@ function renderLogEvent(container, event, index) {
 }
 
 function renderRaw(container, ctx) {
+  nextGeneration(rawLoadGenerations, rawAbortControllers, container);
+  if (ctx.raw?.metadata_only) {
+    return loadFullJsonl(container, ctx, rawLoadGenerations, rawAbortControllers, (fullData) => {
+      mb.perf.measure("renderAgentLog:raw", () => {
+        container.innerHTML = renderRawHtml(fullData);
+      });
+    });
+  }
   mb.perf.measure("renderAgentLog:raw", () => {
     container.innerHTML = renderRawHtml(ctx.raw);
   });
+  return undefined;
+}
+
+function disposeRaw(container) {
+  if (container) {
+    nextGeneration(rawLoadGenerations, rawAbortControllers, container);
+  }
 }
 
 async function renderCharts(container, ctx) {
@@ -542,11 +634,19 @@ function disposeCharts(container) {
 // What index.js's `loadLogRenderers` answers. renderLogEvent is for the shell's live
 // stream handler, which appends one batch of new events to an already-rendered log
 // pane without re-rendering the whole thing.
-export { disposeCharts, disposeLog, renderCharts, renderLog, renderLogEvent, renderRaw };
+export {
+  disposeCharts,
+  disposeLog,
+  disposeRaw,
+  renderCharts,
+  renderLog,
+  renderLogEvent,
+  renderRaw,
+};
 
 mb.registerView("agent-log", "log", { render: renderLog, dispose: disposeLog });
 mb.registerView("agent-log", "charts", {
   render: renderCharts,
   dispose: disposeCharts,
 });
-mb.registerView("agent-log", "raw", { render: renderRaw });
+mb.registerView("agent-log", "raw", { render: renderRaw, dispose: disposeRaw });

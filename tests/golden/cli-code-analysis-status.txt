@@ -60,6 +60,9 @@ exit: 0
         "printable": false,
         "print_profile": "plain",
         "render_runtime": null,
+        "local_file": false,
+        "local_file_exts": null,
+        "accepts_metadata": null,
         "offer": "metabrowser.builtin_plugins.code_analysis.offer:offers_code_analysis",
         "before": "treemap"
       }

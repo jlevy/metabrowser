@@ -20,6 +20,12 @@ from metabrowser.directory_content import (
     DirectoryRef,
     resolve_content_directory,
 )
+from metabrowser.follow_file import (
+    FollowChangedError,
+    FollowLine,
+    FollowPage,
+    read_live_file,
+)
 from metabrowser.gz_io import (
     ArtifactCompressionError,
     ArtifactDecompressionLimitError,
@@ -278,10 +284,13 @@ __all__ = [
     "ContentWindow",
     "FieldRef",
     "FieldType",
-    "FolderTableHandle",
-    "FolderTableSourceAdapter",
     "Filter",
     "FilterOp",
+    "FolderTableHandle",
+    "FolderTableSourceAdapter",
+    "FollowChangedError",
+    "FollowLine",
+    "FollowPage",
     "JsonlParseLimitError",
     "PluginAvailability",
     "PluginCacheUnavailableError",
@@ -347,6 +356,7 @@ __all__ = [
     "lookup_agent_charts",
     "plugin_cache_directory",
     "read_content_window",
+    "read_live_file",
     "real_cell",
     "register_log_adapter",
     "registered_log_adapters",

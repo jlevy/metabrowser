@@ -38,7 +38,7 @@ show: people.jsonl
 route: /view/people.jsonl
 object: file people.jsonl
 kind: unknown-jsonl
-views: log (default, key V), table (key A), raw (key S)
+views: log (default, key V), table (key A), raw (key S), tail (key L)
 model: jsonl envelope; size=[..]
 ? 0
 ```
@@ -49,7 +49,7 @@ show: metrics.ndjson
 route: /view/metrics.ndjson
 object: file metrics.ndjson
 kind: unknown-jsonl
-views: log (default, key V), table (key A), raw (key S)
+views: log (default, key V), table (key A), raw (key S), tail (key L)
 model: jsonl envelope; size=[..]
 ? 0
 ```

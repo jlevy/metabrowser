@@ -34,6 +34,7 @@ work.
 | `A` | Agents, the home of a Claude Code or Codex history | A folder that is or holds a Claude Code or Codex home is shown |
 | `C` | Charts | An agent log is shown |
 | `L` | Latency | An event log is shown |
+| `L` | Tail | A plain-text log or JSONL file can be followed live |
 | `B` | By kind | An event log is shown |
 | `E` | Errors | An event log is shown |
 | `D` | Info: how a SQLite database was read, its pages and log, and the SQLite library | A SQLite database or one of its tables is shown |
