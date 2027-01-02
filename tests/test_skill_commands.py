@@ -1425,7 +1425,7 @@ def test_the_skill_is_read_as_commands(skill: str, guide: str) -> None:
     assert read >= RECIPE_ROUTES and named >= PROSE_ROUTES, (read, named)
     assert any(not command.whole for command in found)
     assert len(_recipes(skill)) == 10
-    assert len(present_recipes(skill)) == 4
+    assert len(present_recipes(skill)) == 5
     assert len([c for c in commands(guide, GUIDE.name) if c.whole]) >= 8
 
 

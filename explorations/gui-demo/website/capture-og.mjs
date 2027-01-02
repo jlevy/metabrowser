@@ -1,5 +1,5 @@
 // Render the 1200x630 Open Graph social share PNG directly in Chrome using the
-// site's own self-hosted Public fontset, design tokens, logo, and Overview still.
+// site's own self-hosted Public fontset, design tokens, logo, and Treemap still.
 //
 // Usage:
 //   node explorations/gui-demo/website/capture-og.mjs http://127.0.0.1:PORT/ website/posters/og-image.png
@@ -49,16 +49,16 @@ try {
 
   await evaluate(`(async () => {
     const icon = document.querySelector(".mb-hero-logo")?.getAttribute("src") ?? "";
-    const headline = document.querySelector(".mb-hero > h1")?.textContent?.trim() ?? "";
-    const subtitle = (document.querySelector(".mb-hero > h1 + p")?.textContent ?? "")
-      .replace(/\\s+/g, " ")
-      .trim();
-    const still = document.querySelector("#still img")?.getAttribute("src") ?? "";
-    if (!icon || !headline || !subtitle || !still) {
-      throw new Error("Missing hero logo, headline, subtitle, or overview still on live site");
+    const tagline = document.querySelector(".mb-hero > h1")?.textContent?.trim() ?? "";
+    const still = document.querySelector("#demo-treemap")?.getAttribute("href") ?? "";
+    if (!icon || !tagline || !still) {
+      throw new Error("Missing hero logo, tagline, or treemap still on live site");
     }
     const style = document.createElement("style");
     style.textContent = \`
+      * {
+        box-sizing: border-box;
+      }
       html, body {
         margin: 0;
         padding: 0;
@@ -68,12 +68,12 @@ try {
         background: var(--bg);
         color: var(--text);
         font-family: var(--font-sans);
+        -webkit-font-smoothing: antialiased;
       }
       .og-canvas {
-        box-sizing: border-box;
         width: 1200px;
         height: 630px;
-        padding: 40px 64px 0;
+        padding: 42px 56px 0;
         display: flex;
         flex-direction: column;
         align-items: center;
@@ -81,52 +81,48 @@ try {
         background: var(--bg);
       }
       .og-brand {
-        display: inline-flex;
+        display: flex;
+        flex-direction: column;
         align-items: center;
-        gap: 14px;
-        margin-bottom: 18px;
+        margin-bottom: 26px;
       }
       .og-brand img {
         display: block;
-        width: 56px;
-        height: 56px;
+        width: 64px;
+        height: 64px;
+        margin-bottom: 18px;
+        filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.1));
       }
       .og-brand-name {
         font-family: var(--font-sans);
         font-size: 26px;
         font-weight: var(--weight-bold);
         letter-spacing: 0.14em;
-        font-variant-caps: all-small-caps;
+        padding-left: 0.14em;
+        text-transform: uppercase;
         color: var(--text);
         line-height: 1;
+        margin-bottom: 18px;
       }
-      .og-title {
+      .og-tagline {
         font-family: var(--kpress-host-font-serif);
-        font-size: 52px;
+        font-size: 35px;
         font-weight: var(--mb-prose-body-weight, 400);
-        letter-spacing: -0.022em;
-        line-height: 1.12;
+        letter-spacing: -0.02em;
+        line-height: 1.2;
         color: var(--text);
-        max-width: 22ch;
-        text-wrap: balance;
-        margin: 0 0 14px;
-      }
-      .og-sub {
-        font-family: var(--font-sans);
-        font-size: 20px;
-        line-height: 1.4;
-        color: var(--text);
-        max-width: 58ch;
-        margin: 0 0 26px;
+        white-space: nowrap;
+        max-width: 1088px;
+        margin: 0;
       }
       .og-frame {
-        width: 100%;
-        flex: 1;
+        width: 920px;
+        flex: 1 1 auto;
         min-height: 0;
-        border: var(--kpress-card-border, var(--panel-border));
+        border: 1px solid #d5dbe2;
         border-bottom: 0;
-        border-radius: 10px 10px 0 0;
-        box-shadow: var(--kpress-card-shadow, var(--shadow-md));
+        border-radius: 12px 12px 0 0;
+        box-shadow: 0 10px 32px rgba(15, 23, 42, 0.1), 0 2px 8px rgba(15, 23, 42, 0.05);
         overflow: hidden;
         background: var(--bg);
       }
@@ -141,17 +137,27 @@ try {
     document.body.innerHTML = "";
     const canvas = document.createElement("div");
     canvas.className = "og-canvas";
-    canvas.innerHTML = \`
-      <div class="og-brand">
-        <img src="\${icon}" width="56" height="56" alt="">
-        <span class="og-brand-name">Metabrowser</span>
-      </div>
-      <h1 class="og-title"></h1>
-      <p class="og-sub"></p>
-      <div class="og-frame"><img src="\${still}" alt=""></div>
-    \`;
-    canvas.querySelector(".og-title").textContent = headline;
-    canvas.querySelector(".og-sub").textContent = subtitle;
+    const brand = document.createElement("div");
+    brand.className = "og-brand";
+    const logoImg = document.createElement("img");
+    logoImg.src = icon;
+    logoImg.width = 64;
+    logoImg.height = 64;
+    logoImg.alt = "";
+    const brandName = document.createElement("span");
+    brandName.className = "og-brand-name";
+    brandName.textContent = "METABROWSER";
+    const taglineEl = document.createElement("p");
+    taglineEl.className = "og-tagline";
+    taglineEl.textContent = tagline;
+    brand.append(logoImg, brandName, taglineEl);
+    const frame = document.createElement("div");
+    frame.className = "og-frame";
+    const stillImg = document.createElement("img");
+    stillImg.src = still;
+    stillImg.alt = "";
+    frame.append(stillImg);
+    canvas.append(brand, frame);
     document.body.append(canvas);
     await Promise.all(
       [...document.images].map((img) =>
@@ -167,21 +173,34 @@ try {
     await new Promise(requestAnimationFrame);
   })()`);
 
-  // Assert the real self-hosted Public fonts rendered (never system fallbacks).
+  // Assert the real self-hosted Public fonts rendered (never system fallbacks) and tagline stays single-line without clipping.
   const { root } = await send("DOM.getDocument", { depth: 0 });
-  for (const [selector, family] of [
-    [".og-title", "Gelasio"],
+  for (const [selector, expectedFamily] of [
     [".og-brand-name", "Public Sans"],
-    [".og-sub", "Public Sans"],
+    [".og-tagline", "Gelasio"],
   ]) {
     const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector });
     assert.ok(nodeId, `Missing ${selector}`);
     const { fonts } = await send("CSS.getPlatformFontsForNode", { nodeId });
     assert.ok(
-      fonts.some((f) => f.isCustomFont && f.familyName.startsWith(family)),
-      `${selector}: expected ${family}, got ${JSON.stringify(fonts)}`,
+      fonts.some((f) => f.isCustomFont && f.familyName.startsWith(expectedFamily)),
+      `${selector}: expected ${expectedFamily}, got ${JSON.stringify(fonts)}`,
     );
   }
+  const taglineFit = await evaluate(`(() => {
+    const el = document.querySelector(".og-tagline");
+    const rect = el.getBoundingClientRect();
+    return {
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    };
+  })()`);
+  assert.ok(
+    taglineFit.scrollWidth <= taglineFit.clientWidth && taglineFit.width <= 1088,
+    `Tagline overflowed OG frame: ${JSON.stringify(taglineFit)}`,
+  );
 
   const shot = await send("Page.captureScreenshot", { format: "png" });
   const bytes = Buffer.from(shot.data, "base64");

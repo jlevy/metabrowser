@@ -1998,7 +1998,7 @@ function initRootDetails() {
   const location = details.querySelector(".root-details-location");
   const mirrorLocation = queryHtml(".header-path")?.dataset.mirrorLocation;
   if (location && mirrorLocation) {
-    location.textContent = mirrorLocation;
+    window.MetabrowserFormatters.setBreakableUrlContent(location, mirrorLocation);
   }
   const actions = details.querySelector(".root-details-actions");
   const revision = details.querySelector(".git-commit-revision[data-revision]");

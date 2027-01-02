@@ -3,6 +3,33 @@
 /* ── Shared chrome and header ───────────────────────────────── */
 :root {
   --mb-site-max-width: 1440px;
+  --mb-btn-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --mb-btn-duration: 200ms;
+  --mb-cta-sheen-duration: 600ms;
+  --mb-cta-hover-bg: oklch(50.8% 0.145 246.71);
+  --mb-cta-sheen: oklch(100% 0 0 / 0.18);
+  --mb-cta-shadow: 0 1px 2px oklch(25% 0.08 246.71 / 0.18);
+  --mb-cta-shadow-hover:
+    0 4px 12px oklch(45% 0.13 246.71 / 0.26), 0 1px 2px oklch(25% 0.08 246.71 / 0.16);
+  --mb-cta-shadow-active: 0 1px 3px oklch(45% 0.13 246.71 / 0.22);
+  --mb-btn-hover-bg: color-mix(in srgb, var(--link) 6%, var(--bg));
+  --mb-btn-active-bg: color-mix(in srgb, var(--link) 11%, var(--bg));
+  --mb-action-link-hover-border: color-mix(in srgb, var(--link) 38%, var(--border));
+  --mb-btn-shadow-hover: 0 2px 6px oklch(0% 0 0 / 0.07), 0 1px 2px oklch(0% 0 0 / 0.04);
+  --mb-btn-shadow-active: 0 1px 2px oklch(0% 0 0 / 0.05);
+}
+
+[data-kpress-resolved-theme="dark"] {
+  --mb-cta-hover-bg: oklch(79.5% 0.132 246.71);
+  --mb-cta-sheen: oklch(100% 0 0 / 0.18);
+  --mb-cta-shadow: 0 1px 3px oklch(0% 0 0 / 0.35);
+  --mb-cta-shadow-hover: 0 4px 14px oklch(0% 0 0 / 0.46), 0 0 0 1px oklch(85% 0.08 246.71 / 0.2);
+  --mb-cta-shadow-active: 0 1px 3px oklch(0% 0 0 / 0.4);
+  --mb-btn-hover-bg: color-mix(in srgb, var(--link) 10%, var(--bg));
+  --mb-btn-active-bg: color-mix(in srgb, var(--link) 16%, var(--bg));
+  --mb-action-link-hover-border: color-mix(in srgb, var(--link) 44%, var(--border));
+  --mb-btn-shadow-hover: 0 2px 8px oklch(0% 0 0 / 0.32), 0 1px 2px oklch(0% 0 0 / 0.22);
+  --mb-btn-shadow-active: 0 1px 2px oklch(0% 0 0 / 0.28);
 }
 
 body.kpress-frame {
@@ -15,16 +42,6 @@ body.kpress-frame {
   overflow: hidden;
 }
 
-@view-transition {
-  navigation: auto;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  @view-transition {
-    navigation: none;
-  }
-}
-
 .mb-site-header {
   flex-shrink: 0;
   background: var(--bg);
@@ -32,8 +49,14 @@ body.kpress-frame {
   font: var(--weight-normal) var(--nav-font-size) / 1.5 var(--font-sans);
   color: var(--text);
   position: relative;
-  z-index: 20;
-  view-transition-name: mb-site-header;
+  /* Sit above KPress floating chrome (.kpress-toc at 200, .kpress-doc-actions at 250). */
+  z-index: 260;
+}
+
+/* Keep the site's gear popover above the header, mobile manuals drawer, and KPress's
+   floating controls (.kpress-doc-actions at 250, .kpress-menu at 300), below tooltips (1000). */
+#settings-menu {
+  z-index: 320;
 }
 
 .mb-site-bar {
@@ -66,7 +89,7 @@ body.kpress-frame {
   font-size: calc(var(--mark) * 0.65);
   font-weight: var(--weight-bold);
   line-height: 1;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.09em;
   font-variant-caps: all-small-caps;
   white-space: nowrap;
   text-decoration: none;
@@ -147,16 +170,23 @@ body.kpress-frame {
 
 .kpress-page-main .kpress-site-footer,
 .kpress-page-main:has(.kpress-toc) .kpress-site-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 16px;
+  display: block;
+  text-align: center;
   border-top: 1px solid var(--border);
   margin: 2rem auto 0;
-  padding: 1.25rem 0 2.5rem;
+  padding: 1.5rem 0 2.5rem;
   width: min(92%, var(--doc-measure));
-  font: var(--weight-normal) var(--nav-font-size) / 1.5 var(--font-sans);
+  font: var(--weight-normal) var(--nav-font-size) / 1.6 var(--font-sans);
   color: var(--muted);
+}
+
+.kpress-site-footer p {
+  margin: 0 0 6px;
+  overflow-wrap: break-word;
+}
+
+.kpress-site-footer p:last-child {
+  margin-bottom: 0;
 }
 
 .kpress-site-footer a {
@@ -169,6 +199,11 @@ body.kpress-frame {
   text-decoration: underline;
 }
 
+.kpress-site-footer .mb-footer-agent code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
 /* ── Two-pane /docs/ document browser ───────────────────────── */
 .mb-doc-shell {
   box-sizing: border-box;
@@ -177,7 +212,8 @@ body.kpress-frame {
   margin: 0 auto;
 }
 
-body.mb-docs-body .mb-doc-pane > .kpress-doc {
+body.mb-docs-body .mb-doc-pane > .kpress-doc,
+body.mb-docs-body .mb-doc-pane > .kpress-doc:has(> .kpress-doc-layout > .kpress-toc) {
   padding-inline: 28px;
   padding-top: 32px;
 }
@@ -193,11 +229,24 @@ body.mb-docs-body .kpress-site-footer {
   width: min(calc(100% - 56px), var(--doc-measure));
 }
 
+/* KPress sets z-index: 250 on .kpress-doc-actions for fixed viewport placement and keeps
+   that z-index when relocating into .kpress-long-text as position: absolute, which paints
+   the [md] badge above the site header, mobile drawer, and #settings-menu. Keep the
+   in-card badge at z-index: 1 alongside .kpress-code-copy and .kpress-diagram-toolbar. */
+.kpress-long-text .kpress-doc-actions {
+  z-index: 1;
+}
+
+/* Offset KPress's floating narrow-viewport TOC toggle below the 45px sticky site header. */
+.kpress-toc-toggle {
+  top: calc(45px + 0.75rem);
+}
+
 .mb-doc-backdrop {
   position: fixed;
   inset: 0;
   background: var(--modal-scrim);
-  z-index: 25;
+  z-index: 270;
 }
 
 @media (width < 960px) {
@@ -209,7 +258,7 @@ body.mb-docs-body .kpress-site-footer {
     top: 45px;
     bottom: 0;
     left: 0;
-    z-index: 30;
+    z-index: 280;
     width: min(82vw, 280px);
     padding: 16px 12px 32px;
     border-right: 1px solid var(--border);
@@ -220,8 +269,9 @@ body.mb-docs-body .kpress-site-footer {
   body.mb-docs-nav-open .mb-doc-sidebar {
     transform: translateX(0);
   }
-  body.mb-docs-body .mb-doc-pane > .kpress-doc {
-    padding-inline: 18px;
+  body.mb-docs-body .mb-doc-pane > .kpress-doc,
+  body.mb-docs-body .mb-doc-pane > .kpress-doc:has(> .kpress-doc-layout > .kpress-toc) {
+    padding-inline: 20px;
   }
 }
 
@@ -253,6 +303,18 @@ body.mb-docs-body .kpress-site-footer {
   margin: 0 0 22px;
 }
 
+.mb-hero-wordmark {
+  font-family: var(--font-sans);
+  font-size: 1.5rem;
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.14em;
+  padding-left: 0.14em;
+  text-transform: uppercase;
+  line-height: 1;
+  color: var(--text);
+  margin: 0 0 20px;
+}
+
 .mb-hero > h1 {
   font-family: var(--kpress-host-font-serif);
   font-size: clamp(2.1rem, 3.5vw, 2.9rem);
@@ -265,7 +327,7 @@ body.mb-docs-body .kpress-site-footer {
   margin: 0 0 18px;
 }
 
-.mb-hero > h1 + p {
+.mb-hero > p {
   font-family: var(--font-sans);
   font-size: 1.125rem;
   line-height: 1.5;
@@ -273,6 +335,10 @@ body.mb-docs-body .kpress-site-footer {
   max-width: 56ch;
   text-wrap: balance;
   margin: 0;
+}
+
+.mb-hero > p + p {
+  margin-top: 10px;
 }
 
 .mb-start > h2,
@@ -290,10 +356,10 @@ body.mb-docs-body .kpress-site-footer {
 }
 
 body.mb-home-body .kpress-site-footer {
-  max-width: 1040px;
+  max-width: 62ch;
   width: calc(100% - 48px);
-  margin: 12px auto 0;
-  padding: 24px 0 48px;
+  margin: 0 auto;
+  padding: 28px 0 48px;
 }
 
 /* ── Compact unified Get Started strip ──────────────────────── */
@@ -342,16 +408,35 @@ body.mb-home-body .kpress-site-footer {
 
 /* High-contrast primary CTA using Metabrowser's exact single blue accent. */
 :root .mb-start a.btn.mb-cta {
+  position: relative;
+  overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  background: var(--link);
+  background-color: var(--link);
   border-color: var(--link);
   color: var(--bg);
   font-weight: var(--weight-bold);
   padding: 6px 15px;
   text-decoration: none;
+  box-shadow: var(--mb-cta-shadow);
+  transition:
+    background-color var(--mb-btn-duration) var(--mb-btn-ease),
+    border-color var(--mb-btn-duration) var(--mb-btn-ease),
+    box-shadow var(--mb-btn-duration) var(--mb-btn-ease),
+    color var(--mb-btn-duration) var(--mb-btn-ease),
+    transform var(--mb-btn-duration) var(--mb-btn-ease);
+}
+
+:root .mb-start a.btn.mb-cta::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(112deg, transparent 22%, var(--mb-cta-sheen) 50%, transparent 78%);
+  transform: translateX(-95%);
+  opacity: 0;
 }
 
 :root .mb-start a.btn.mb-cta svg {
@@ -360,10 +445,27 @@ body.mb-home-body .kpress-site-footer {
 }
 
 :root .mb-start a.btn.mb-cta:hover {
-  background: var(--link);
-  border-color: var(--link);
+  background-color: var(--mb-cta-hover-bg);
+  border-color: var(--mb-cta-hover-bg);
   color: var(--bg);
-  filter: var(--viz-hover-filter);
+  box-shadow: var(--mb-cta-shadow-hover);
+  transform: translateY(-1px);
+}
+
+:root .mb-start a.btn.mb-cta:hover::after {
+  transform: translateX(95%);
+  opacity: 1;
+  transition: transform var(--mb-cta-sheen-duration) var(--mb-btn-ease);
+}
+
+:root .mb-start a.btn.mb-cta:active {
+  transform: translateY(0);
+  box-shadow: var(--mb-cta-shadow-active);
+}
+
+:root .mb-start a.btn.mb-cta:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset-outset);
 }
 
 .mb-start-meta {
@@ -393,10 +495,30 @@ body.mb-home-body .kpress-site-footer {
   overflow-x: auto;
 }
 
-:root .mb-copy-btn {
+:root .mb-command-bar button.btn.mb-copy-btn {
   white-space: nowrap;
   min-width: 6.2em;
   flex-shrink: 0;
+  transition:
+    background-color var(--mb-btn-duration) var(--mb-btn-ease),
+    border-color var(--mb-btn-duration) var(--mb-btn-ease),
+    box-shadow var(--mb-btn-duration) var(--mb-btn-ease),
+    color var(--mb-btn-duration) var(--mb-btn-ease),
+    transform var(--mb-btn-duration) var(--mb-btn-ease);
+}
+
+:root .mb-command-bar button.btn.mb-copy-btn:hover {
+  background-color: var(--mb-btn-hover-bg);
+  border-color: var(--link);
+  color: var(--link);
+  box-shadow: var(--mb-btn-shadow-hover);
+  transform: translateY(-0.5px);
+}
+
+:root .mb-command-bar button.btn.mb-copy-btn:active {
+  background-color: var(--mb-btn-active-bg);
+  box-shadow: var(--mb-btn-shadow-active);
+  transform: translateY(0);
 }
 
 .mb-copy-btn svg {
@@ -430,13 +552,24 @@ body.mb-home-body .kpress-site-footer {
   background: var(--bg);
   border-bottom: 1px solid var(--border);
   padding: 0;
-  margin: 0 0 18px;
+  margin: 0 0 16px;
   justify-content: center;
 }
 
 .mb-showcase .tabs a {
   flex: 0 0 auto;
   white-space: nowrap;
+}
+
+.mb-showcase-caption {
+  max-width: 78ch;
+  min-height: 1.5em;
+  margin: 0 auto 16px;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--text);
+  font-size: var(--document-body-font-size);
+  line-height: 1.5;
 }
 
 .mb-showcase-frame {
@@ -469,35 +602,49 @@ body.mb-home-body .kpress-site-footer {
   margin: 0;
 }
 
-/* Caption and actions sit cleanly below the framed screenshot on --bg with a gap. */
+/* Actions sit cleanly centered below the framed showcase on --bg with a gap. */
 .mb-showcase-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 10px 16px;
   margin-top: 18px;
   padding: 0 2px;
-}
-
-.mb-showcase-foot .caption {
-  color: var(--text);
-  font-size: var(--document-body-font-size);
-  margin: 0;
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 14px;
-  margin-left: auto;
 }
 
-.mb-action-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+:root .mb-showcase .btn.mb-icon-btn-inline,
+:root .mb-dialog .btn.mb-dialog-close {
+  transition:
+    background-color var(--mb-btn-duration) var(--mb-btn-ease),
+    border-color var(--mb-btn-duration) var(--mb-btn-ease),
+    box-shadow var(--mb-btn-duration) var(--mb-btn-ease),
+    color var(--mb-btn-duration) var(--mb-btn-ease),
+    transform var(--mb-btn-duration) var(--mb-btn-ease);
+}
+
+:root .mb-showcase .btn.mb-icon-btn-inline:hover,
+:root .mb-dialog .btn.mb-dialog-close:hover {
+  background-color: var(--mb-btn-hover-bg);
+  border-color: var(--link);
+  color: var(--link);
+  box-shadow: var(--mb-btn-shadow-hover);
+  transform: translateY(-1px);
+}
+
+:root .mb-showcase .btn.mb-icon-btn-inline:active,
+:root .mb-dialog .btn.mb-dialog-close:active {
+  background-color: var(--mb-btn-active-bg);
+  box-shadow: var(--mb-btn-shadow-active);
+  transform: translateY(0);
 }
 
 :root .mb-showcase .btn.mb-icon-btn-inline:not([hidden]),
@@ -541,6 +688,53 @@ body.mb-home-body .kpress-site-footer {
   text-decoration: underline;
 }
 
+:root .mb-showcase .actions a.mb-action-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  min-block-size: calc(
+    1.5 *
+    var(--ui-small-font-size) +
+    2 *
+    var(--btn-padding-y) +
+    2 *
+    var(--btn-border-width)
+  );
+  padding: 3px 10px;
+  border: var(--btn-border-width) solid transparent;
+  border-radius: var(--radius-button);
+  color: var(--link);
+  line-height: 1.35;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--mb-btn-duration) var(--mb-btn-ease),
+    border-color var(--mb-btn-duration) var(--mb-btn-ease),
+    box-shadow var(--mb-btn-duration) var(--mb-btn-ease),
+    color var(--mb-btn-duration) var(--mb-btn-ease),
+    transform var(--mb-btn-duration) var(--mb-btn-ease);
+}
+
+:root .mb-showcase .actions a.mb-action-link:hover {
+  background-color: var(--mb-btn-hover-bg);
+  border-color: var(--mb-action-link-hover-border);
+  box-shadow: var(--mb-btn-shadow-hover);
+  transform: translateY(-1px);
+  text-decoration: none;
+}
+
+:root .mb-showcase .actions a.mb-action-link:active {
+  background-color: var(--mb-btn-active-bg);
+  box-shadow: var(--mb-btn-shadow-active);
+  transform: translateY(0);
+}
+
+:root .mb-showcase .actions a.mb-action-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
 .mb-showcase-tour {
   display: flex;
   justify-content: center;
@@ -552,10 +746,27 @@ body.mb-home-body .kpress-site-footer {
   align-items: center;
   gap: 6px;
   text-decoration: none;
+  transition:
+    background-color var(--mb-btn-duration) var(--mb-btn-ease),
+    border-color var(--mb-btn-duration) var(--mb-btn-ease),
+    box-shadow var(--mb-btn-duration) var(--mb-btn-ease),
+    color var(--mb-btn-duration) var(--mb-btn-ease),
+    transform var(--mb-btn-duration) var(--mb-btn-ease);
 }
 
 :root .mb-showcase a.btn.mb-tour-btn:hover {
+  background-color: var(--mb-btn-hover-bg);
+  border-color: var(--link);
+  color: var(--link);
+  box-shadow: var(--mb-btn-shadow-hover);
+  transform: translateY(-1px);
   text-decoration: none;
+}
+
+:root .mb-showcase a.btn.mb-tour-btn:active {
+  background-color: var(--mb-btn-active-bg);
+  box-shadow: var(--mb-btn-shadow-active);
+  transform: translateY(0);
 }
 
 /* ── Walkthrough native <dialog> modal ──────────────────────── */
@@ -680,6 +891,11 @@ html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
   margin: 0 0 10px;
 }
 
+.mb-home-page .mb-colophon > p.mb-colophon-credits {
+  margin: 18px 0;
+  line-height: 1.8;
+}
+
 .mb-home-page .mb-colophon > p:last-child {
   margin-bottom: 0;
 }
@@ -701,9 +917,11 @@ html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
   display: inline-flex;
   align-items: center;
   vertical-align: -0.12em;
-  margin-left: 0.22em;
+  margin-left: 0.1em;
   opacity: 0.72;
-  transition: opacity var(--transition-fast);
+  transition:
+    opacity var(--mb-btn-duration) var(--mb-btn-ease),
+    transform var(--mb-btn-duration) var(--mb-btn-ease);
 }
 
 :root :is(.mb-site-header, .mb-home-page, .mb-doc-pane, .kpress-site-footer) .mb-dir-arrow svg {
@@ -717,6 +935,58 @@ html[data-kpress-prose-font="sans"] .kpress .kpress-prose h2 {
 a:hover .mb-dir-arrow,
 a:focus-visible .mb-dir-arrow {
   opacity: 1;
+}
+
+a:hover .mb-dir-arrow[data-dir="right"],
+a:focus-visible .mb-dir-arrow[data-dir="right"] {
+  transform: translateX(1.5px);
+}
+
+a:hover .mb-dir-arrow[data-dir="down"],
+a:focus-visible .mb-dir-arrow[data-dir="down"] {
+  transform: translateY(1.5px);
+}
+
+a:hover .mb-dir-arrow[data-dir="external"],
+a:focus-visible .mb-dir-arrow[data-dir="external"] {
+  transform: translate(1.25px, -1.25px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root .mb-start a.btn.mb-cta,
+  :root .mb-command-bar button.btn.mb-copy-btn,
+  :root .mb-showcase .btn.mb-icon-btn-inline,
+  :root .mb-dialog .btn.mb-dialog-close,
+  :root .mb-showcase a.btn.mb-tour-btn,
+  :root .mb-showcase .actions a.mb-action-link {
+    transition: none;
+  }
+
+  a .mb-dir-arrow {
+    transition: none;
+  }
+
+  :root .mb-start a.btn.mb-cta::after,
+  :root .mb-start a.btn.mb-cta:hover::after {
+    display: none;
+  }
+
+  :root .mb-start a.btn.mb-cta:hover,
+  :root .mb-start a.btn.mb-cta:active,
+  :root .mb-command-bar button.btn.mb-copy-btn:hover,
+  :root .mb-command-bar button.btn.mb-copy-btn:active,
+  :root .mb-showcase .btn.mb-icon-btn-inline:hover,
+  :root .mb-showcase .btn.mb-icon-btn-inline:active,
+  :root .mb-dialog .btn.mb-dialog-close:hover,
+  :root .mb-dialog .btn.mb-dialog-close:active,
+  :root .mb-showcase a.btn.mb-tour-btn:hover,
+  :root .mb-showcase a.btn.mb-tour-btn:active,
+  :root .mb-showcase .actions a.mb-action-link:hover,
+  :root .mb-showcase .actions a.mb-action-link:active,
+  a:hover .mb-dir-arrow[data-dir],
+  a:focus-visible .mb-dir-arrow[data-dir] {
+    transform: none;
+  }
 }
 
 :root :is(.mb-showcase, .mb-start, .mb-site-header) [hidden] {
@@ -738,7 +1008,7 @@ a:focus-visible .mb-dir-arrow {
   }
   :root .mb-site-header .header-path.wordmark {
     --mark: 20px;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
   }
   .mb-site-nav-group {
     gap: 4px;
@@ -761,8 +1031,10 @@ a:focus-visible .mb-dir-arrow {
   :root .mb-showcase .tabs {
     --tab-padding-x: var(--tab-compact-padding-x);
   }
+  .mb-showcase-caption {
+    min-height: 3em;
+  }
   .actions {
-    margin-left: 0;
     gap: 10px;
   }
 }

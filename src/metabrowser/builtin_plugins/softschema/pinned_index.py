@@ -234,35 +234,28 @@ async def _scope(folder: DirectoryRef) -> DirectoryRef | None:
             reads_left -= 1
             try:
                 window = await read_content_window(ref, max_bytes=offer.SNIFF_BYTES)
-                if not offer.has_schema_marker(
-                    ref.logical_ext, window.data.removeprefix(b"\xef\xbb\xbf")
-                ):
+                if not offer.has_schema_marker(ref.logical_ext, window.data):
                     continue
                 offered = True
                 samples += 1
-                is_md = ref.logical_ext.lower() == ".md"
-                if window.has_more and (
-                    is_md
-                    or (ref.stored_size is not None and ref.stored_size <= offer.POINTER_BYTES)
-                ):
-                    window = await read_content_window(ref, max_bytes=offer.POINTER_BYTES)
-                if not window.has_more or is_md:
-                    pointer = await asyncio.to_thread(
-                        offer.relative_schema_pointer, text_name, window.data
-                    )
-                    if pointer and not offer.pointer_enters_denied_dir(pointer.split("/")):
-                        target = await parent.resolve(pointer.encode("utf-8"))
-                        if target is not None and target.file is not None and target.parts:
-                            target_parts = [
-                                part.decode("utf-8", errors="ignore") for part in target.parts
-                            ]
-                            if offer.is_schema_filename(
-                                target_parts[-1]
-                            ) and not offer.pointer_enters_denied_dir(target_parts):
-                                pointer_found = True
-                                common = target.parts[:-1]
-                                while prefix != common[: len(prefix)]:
-                                    prefix = prefix[:-1]
+                if window.has_more:
+                    window = await read_content_window(ref, max_bytes=offer.POINTER_BYTES + 1)
+                pointer = await asyncio.to_thread(
+                    offer.relative_schema_pointer, text_name, window.data
+                )
+                if pointer and not offer.pointer_enters_denied_dir(pointer.split("/")):
+                    target = await parent.resolve(pointer.encode("utf-8"))
+                    if target is not None and target.file is not None and target.parts:
+                        target_parts = [
+                            part.decode("utf-8", errors="ignore") for part in target.parts
+                        ]
+                        if offer.is_schema_filename(
+                            target_parts[-1]
+                        ) and not offer.pointer_enters_denied_dir(target_parts):
+                            pointer_found = True
+                            common = target.parts[:-1]
+                            while prefix != common[: len(prefix)]:
+                                prefix = prefix[:-1]
             except (ContentReadError, UnicodeError):
                 folder.require_active()
                 readable = False

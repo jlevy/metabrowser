@@ -58,7 +58,8 @@ status: 200
     "manual_offline": false,
     "constrained": false,
     "recovery_epoch": 0,
-    "hosts": {}
+    "hosts": {},
+    "recent_transitions": []
   },
   "subsystems": [
     {
@@ -309,7 +310,8 @@ status: 200
     "manual_offline": true,
     "constrained": false,
     "recovery_epoch": 0,
-    "hosts": {}
+    "hosts": {},
+    "recent_transitions": []
   },
   "subsystems": [
     {
@@ -1118,6 +1120,7 @@ status: 200
       ]
     }
   ],
+  "connectivity": [],
   "probe": null,
   "page_reports": {
     "count": 0,

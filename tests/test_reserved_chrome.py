@@ -170,7 +170,11 @@ def test_every_tab_fills_one_toolbar_slot_at_one_height() -> None:
     app = (STATIC / "app.js").read_text(encoding="utf-8")
     assert '<div class="nav-filter-bar-main nav-toolbar-row">' in app
     panel = (GITHUB / "pulls-panel.js").read_text(encoding="utf-8")
-    assert 'filters.classList.add("nav-toolbar-row");' in panel
+    issues_panel = (GITHUB / "issues-panel.js").read_text(encoding="utf-8")
+    list_chrome = (GITHUB / "github-list-chrome.js").read_text(encoding="utf-8")
+    assert "mountListNavStateChooser(" in panel
+    assert "mountListNavStateChooser(" in issues_panel
+    assert 'filters.classList.add("nav-toolbar-row");' in list_chrome
     # The Commits tally is a metadata line, and one line of that is the slot's height, so in
     # the slot it keeps its own padding above and below and gives up only its inset and rule;
     # it wraps as the line does.
@@ -379,11 +383,11 @@ def test_a_title_holds_two_lines_and_never_more() -> None:
     css = _github_css()
     assert not re.search(r"(?m)^\.github-pull-title\s*\{", css)
     assert "min-height" not in _rule(css, ".github-pull-title-with-state")
-    clamp = _rule(css, ".github-pull-title-text")
-    assert "-webkit-line-clamp: 2;" in clamp and "line-clamp: 2;" in clamp
-    assert "overflow: hidden;" in clamp
+    title_text = _rule(css, ".github-pull-title-text")
+    assert "display: inline;" in title_text
+    assert "line-clamp" not in title_text
     cold = _rule(css, ".github-pull-title:not(.github-pull-title-with-state)")
-    assert "-webkit-line-clamp: 2;" in cold and "line-clamp: 2;" in cold
+    assert "display: block;" in cold
     assert not re.search(r"(?m)^\.git-commit-subject\.page-heading\s*\{", _css())
 
 
@@ -486,11 +490,13 @@ def test_the_stack_chip_ends_the_row_of_ages_under_the_number() -> None:
 
     css = _github_css()
     page = (GITHUB / "pull-page.js").read_text(encoding="utf-8")
-    assert "placeChildren(titleRow, [title, stackColumn, counterpartSlot]);" in page
+    assert "placeChildren(titleRow, [titleActions, title]);" in page
     title_row = _rule(css, ".github-pull-title-row")
     assert "position: relative;" in title_row
-    assert "minmax(min(100%, 7.5rem), 1fr)" in title_row
-    assert "grid-auto-columns: minmax(0, auto);" in title_row
+    assert "display: flow-root;" in title_row
+    title_actions = _rule(css, ".github-pull-title-actions")
+    assert "float: inline-end;" in title_actions
+    assert "calc(100% - 7.5rem - 8px)" in title_actions
     stacks = _rule(css, ".github-pull-stacks")
     assert "display: flex;" in stacks and "min-width: 0;" in stacks
     assert (
@@ -645,11 +651,10 @@ def test_the_pulls_rows_use_inline_ages_and_filter_counts_keep_their_widths() ->
     )
     assert column in css
     assert "var(--tree-icon-slot) + 6px" not in css
-    count = _rule(css, ".github-pulls-filters .count")
-    assert "min-width: 3ch;" in count
-    assert "font-variant-numeric: var(--tabular-numerals);" in count
-    # Pending, the count is as wide as it will be once it lands.
-    assert "width: 3ch;" in _rule(css, ".github-pulls-filters .count.tally-pending")
+    # Inline control tallies on Pulls/Issues filter chips use the shell's shared
+    # `.control-tally` primitive (verified in tests/test_design_vocabulary.py and
+    # tests/test_control_tally_chrome.py), never a plugin-local `.count` override.
+    assert ".github-pulls-filters .count" not in css
 
 
 def test_a_pulls_rows_title_comes_first_and_runs_to_the_end() -> None:
@@ -664,14 +669,15 @@ def test_a_pulls_rows_title_comes_first_and_runs_to_the_end() -> None:
     css = _github_css()
     assert re.search(
         r"\.github-pulls-row > \.github-pulls-heading,\s*\.github-pull-stack-member\s*"
-        r"\{[^}]*grid-template-columns: var\(--tree-icon-slot\) minmax\(0, 1fr\) auto;",
+        r"\{[^}]*grid-template-columns: var\(--tree-icon-slot\) minmax\(0, 1fr\);",
         css,
     )
     copy = _rule(css, ".github-pull-row-copy")
+    assert "display: flow-root;" in copy
     assert "overflow-wrap: anywhere;" in copy and "white-space: normal;" in copy
     assert "line-clamp" not in copy
     end = _rule(css, ".github-pull-row-end")
-    assert "align-self: start;" in end and "white-space: nowrap;" in end
+    assert "float: inline-end;" in end and "white-space: nowrap;" in end
     assert ".github-pulls-heading > .github-pulls-tail" not in css
     assert "--github-pulls-lines-room: 5.6em;" in _rule(css, ".github-pulls-row")
     assert "width: var(--github-pulls-lines-room);" in _rule(css, ".github-pulls-change-pending")

@@ -239,6 +239,7 @@ def test_gh_fast_fail_retry_recovers_rest_and_graphql_resets_without_double_spen
         # When coordinator already reports offline, REST connection_reset does not retry.
         fi.take_calls()
         coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
+        coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
         assert coord.host_state(network_cause.GITHUB_API_HOST).state == "offline"
         fi.flaky(1, cause="connection_reset", target="gh")
         with pytest.raises(gh.GhError):
@@ -378,7 +379,8 @@ def test_offline_coordinator_blocks_doomed_spawns_and_recovery_clears_holds(
     repo = _make_repo(tmp_path, monkeypatch, clock=clock)
     _install_gh(tmp_path, monkeypatch, {})
 
-    # Mark api.github.com offline (next_probe_at = now + 5s).
+    # Mark api.github.com offline (2 consecutive transport failures -> next_probe_at = now + 10s).
+    coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
     coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
     assert coord.host_state(network_cause.GITHUB_API_HOST).state == "offline"
 
@@ -422,6 +424,7 @@ def test_offline_coordinator_blocks_doomed_spawns_and_recovery_clears_holds(
         # Record pre-recovery network_error stamps at t=0 across all snapshot surfaces, then
         # verify they hold automatic refreshes before recovery and clear IMMEDIATELY upon
         # record_success / sleep_wake (ending 180-300 s post-reconnect lockouts).
+        coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
         coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
         failed_stamp = PullRefreshStamp(
             outcome="network_error",
@@ -525,6 +528,7 @@ def test_offline_coordinator_blocks_doomed_spawns_and_recovery_clears_holds(
 
     with fault_injection(monkeypatch, clock=clock) as fi, bind_connectivity(coord):
         pull_timeline.forget()
+        coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
         coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
         assert pull_timeline.timeline_refresh_wanted(served, ask) == "not_due"
         ans_offline = pull_timeline.timeline_envelope(served, None, number=7, record_revision=rev)
@@ -921,6 +925,7 @@ def test_a1_auto_offline_half_open_canary_recovers_in_github_status_and_check_fi
     with fault_injection(monkeypatch, clock=clock) as fi, bind_connectivity(coord):
         # 1. Auto-offline within backoff defers with zero gh spawns.
         coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
+        coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
         assert coord.host_state(network_cause.GITHUB_API_HOST).state == "offline"
 
         deferred_status = asyncio.run(gh_status.github_status(version=False))
@@ -929,16 +934,17 @@ def test_a1_auto_offline_half_open_canary_recovers_in_github_status_and_check_fi
             asyncio.run(GithubProvider().check_first_clone(GITHUB_SOURCE, free_bytes=10**9))
         fi.assert_zero_spawns("gh")
 
-        # 2. Advance past 5 s backoff -> check_first_clone() grants single canary, runs gh,
+        # 2. Advance past 10 s backoff -> check_first_clone() grants single canary, runs gh,
         # and heals ConnectivityCoordinator back to "online"!
-        clock.advance(10.0)
+        clock.advance(15.0)
         asyncio.run(GithubProvider().check_first_clone(GITHUB_SOURCE, free_bytes=10**9))
         assert coord.host_state(network_cause.GITHUB_API_HOST).state == "online"
 
         # 3. Direct github_status() also probes and heals once auto-offline backoff expires.
         coord.record_failure(network_cause.GITHUB_API_HOST, "connect_timeout")
+        coord.record_failure(network_cause.GITHUB_API_HOST, "connect_timeout")
         assert coord.host_state(network_cause.GITHUB_API_HOST).state == "offline"
-        clock.advance(10.0)
+        clock.advance(15.0)
         healed_status = asyncio.run(gh_status.github_status(version=False))
         assert healed_status.state == "ok"
         assert coord.host_state(network_cause.GITHUB_API_HOST).state == "online"
@@ -1133,6 +1139,7 @@ def test_a4_core_pr_catalog_prefetch_cores_files_commits_honor_connectivity_and_
             commits_view = pull_commits_route.PullCommitsView(7, repo, rc, False, None, None)
 
             # 1. Auto-detected offline defers all automatic scheduling predicates.
+            coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
             coord.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
             assert (
                 pull_list_route.refresh_wanted(
@@ -1410,3 +1417,117 @@ def test_leaving_manual_offline_immediately_supersedes_pre_recovery_probe_failur
             assert pull_list_route.refresh_wanted(pulls_view, pull_list_route.RefreshRequest("all"))
     finally:
         asyncio.run(refresh_coord.aclose())
+
+
+def test_gh_api_tls_handshake_timeout_with_reachable_probe_stays_degraded_and_not_double_counted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """mb-r99f + mb-5d2z: A single gh api TLS handshake timeout accompanied by a reachable
+    probe records consecutive_failures == 1, stays degraded (not offline), captures detail
+    'TLS handshake timeout', and is NOT double-counted by ListProbe._run or ServedPull._probe."""
+
+    from metabrowser.builtin_plugins.github import pull_list_probe, served_pull
+    from metabrowser.builtin_plugins.github.pull_record import (
+        PULL_RECORD_SCHEMA,
+        PullRecord,
+        PullRequest,
+        PullSide,
+        Truncation,
+    )
+
+    clock = DualClock(start_wall=FETCHED_AT)
+    repo = _make_repo(tmp_path, monkeypatch, clock=clock)
+    _install_gh(tmp_path, monkeypatch, {})
+
+    reachable = network_cause.ProbeResult(
+        host="api.github.com",
+        port=443,
+        via_proxy=False,
+        verdict="reachable",
+        dns_ms=4.0,
+        attempts=(network_cause.Attempt("140.82.112.6", "connected", 55.0),),
+        timeout_s=3.0,
+        control=None,
+        at=time.monotonic(),
+        at_wall=utc_stamp(clock.now()),
+    )
+
+    async def fake_run_in(*_args: Any, **_kwargs: Any) -> Any:
+        return gh._Completed(  # pyright: ignore[reportPrivateUsage]
+            1,
+            b"",
+            b"Get https://api.github.com/repos/octo/demo/pulls: net/http: TLS handshake timeout\n",
+        )
+
+    async def fake_probe(*_args: Any, **_kwargs: Any) -> network_cause.ProbeResult:
+        network_cause.remember_probe(reachable)
+        return reachable
+
+    monkeypatch.setattr(gh, "_run_in", fake_run_in)
+    monkeypatch.setattr(network_cause, "probe", fake_probe)
+    monkeypatch.setattr(network_cause, "recent_probe", lambda: reachable)
+
+    # 1. ListProbe._run() going through get_response -> gh_api records failure ONCE.
+    coord_list = _coordinator(clock)
+    probe = pull_list_probe.ListProbe()
+    with bind_connectivity(coord_list):
+        asyncio.run(probe._run(repo))  # pyright: ignore[reportPrivateUsage]
+    host_list = coord_list.host_state(network_cause.GITHUB_API_HOST)
+    assert host_list.state == "degraded"
+    assert host_list.cause == "connect_timeout"
+    assert host_list.consecutive_failures == 1
+    assert host_list.last_probe == reachable
+    transitions = coord_list.recent_transitions()
+    assert len(transitions) == 1
+    assert transitions[0]["to_state"] == "degraded"
+    assert transitions[0]["detail"] == "TLS handshake timeout"
+    assert transitions[0]["probe"]["reachable"] is True
+    assert transitions[0]["probe"]["latency_ms"] == 55.0
+
+    # 2. ServedPull._probe() going through pulls.probe_pull_request -> gh_api records ONCE.
+    coord_pull = _coordinator(clock)
+    sp = served_pull.ServedPull(published=repo, number=7, fetched_at=utc_stamp(clock.now()))
+    sample_record = PullRecord(
+        schema_version=PULL_RECORD_SCHEMA,
+        source=repo.source,
+        number=7,
+        reader=f"gh:{READER}",
+        fetched_at=utc_stamp(clock.now()),
+        etags={},
+        pull=PullRequest(
+            number=7,
+            title="Demo",
+            body="",
+            body_truncated=False,
+            state="open",
+            draft=False,
+            merged=False,
+            merged_by=None,
+            commits=1,
+            merge_commit_sha=None,
+            author="octo",
+            created_at=utc_stamp(clock.now()),
+            updated_at=utc_stamp(clock.now()),
+            merged_at=None,
+            closed_at=None,
+            base=PullSide(ref="main", sha="1" * 40, repository="octo/demo"),
+            head=PullSide(ref="topic", sha="2" * 40, repository="octo/demo"),
+            labels=(),
+            html_url="https://github.com/octo/demo/pull/7",
+        ),
+        issue_comments=(),
+        reviews=(),
+        review_comments=(),
+        comparison=None,
+        truncated=Truncation(
+            issue_comments=False, reviews=False, review_comments=False, text=False
+        ),
+        unavailable={},
+    )
+    with bind_connectivity(coord_pull):
+        asyncio.run(sp._probe(sample_record, None, None))  # pyright: ignore[reportPrivateUsage]
+    host_pull = coord_pull.host_state(network_cause.GITHUB_API_HOST)
+    assert host_pull.state == "degraded"
+    assert host_pull.cause == "connect_timeout"
+    assert host_pull.consecutive_failures == 1
+    assert host_pull.last_probe == reachable

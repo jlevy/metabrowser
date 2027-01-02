@@ -64,9 +64,14 @@ ANSWERED_LOG_KEY = "answered"
 
 # ── Document reading width ──────────────────────────────────
 
-# New profiles read documents at this many logical characters per line. The
-# host-wide browser preference overrides it after the reader makes a choice.
-DOC_MAX_CHARS_DEFAULT = 102
+# New profiles read documents and boxed prose at this many logical characters per
+# line. The host-wide browser preference overrides it after the reader makes a
+# choice. Calibrated in headless Chrome against the default Public fontset
+# (Gelasio 0.474 serif, Public Sans 0.477 sans, 15 px body): 98 logical characters
+# yields ~94 average / ~98 max wrapped characters across both standalone Markdown
+# documents (696.8 px text, 776.8 px wide card silhouette, matching KPress's prior
+# 782.3 px card at 102) and boxed PR/issue/commit cards (701.2 px text).
+DOC_MAX_CHARS_DEFAULT = 98
 
 # ── Text preview chunking ────────────────────────────────────
 

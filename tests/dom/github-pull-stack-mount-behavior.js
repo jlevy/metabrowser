@@ -255,8 +255,11 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
   // The stack's slot sits in `.github-pull-title-row` beside View on GitHub (hidden until
   // memberships arrive); Tier 2 (`github-pull-meta`) holds its row strut with no Refresh.
   const titleRow = warm.querySelector(".github-pull-title-row");
+  const titleActions = titleRow.children[0];
+  assert.ok(titleActions.classes.has("github-pull-title-actions"));
   assert.ok(
-    titleRow.children[1].classes.has("github-pull-stacks") && titleRow.children[1].hidden === true,
+    titleActions.children[0].classes.has("github-pull-stacks") &&
+      titleActions.children[0].hidden === true,
   );
   assert.ok(
     warm.querySelector(".github-pull-meta").children.at(-1).classes.has("github-pull-stack-strut"),
@@ -290,8 +293,8 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
   assert.equal(trigger.getAttribute("aria-label"), "Navigate Stack #286, position 2 of 3");
   assert.equal(trigger.getAttribute("aria-haspopup"), "menu");
   assert(
-    titleRow.children[1].contains(trigger),
-    "stack control sits in the title row beside View on GitHub",
+    titleRow.children[0].contains(trigger),
+    "stack control sits in the title row's actions beside View on GitHub",
   );
   // The same nodes, by identity, in the same order.
   const same = (now, before) =>
@@ -337,13 +340,13 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
   assert.deepEqual(
     memberLinks().map((link) => shownText(link).replaceAll("\u00a0", " ")),
     [
-      "Stack change 8 · 3/3 · contributor #8",
-      "Stack change 7 · 2/3 · forker #7",
-      "Stack change 6 · 1/3 · contributor #6",
+      "#8 Stack change 8 · 3/3 · contributor",
+      "#7 Stack change 7 · 2/3 · forker",
+      "#6 Stack change 6 · 1/3 · contributor",
     ],
   );
-  // Every member uses the 3-column grid: state icon, wrapping copy (title, place, author),
-  // and upper-right trailing column (readiness glyph + #N) (`mb-2zu1`).
+  // Every member uses the 2-column grid with a `flow-root` copy block floating readiness + `#N`
+  // inline-end on line 1 (`mb-892r`).
   const classOf = (node) => node.className || node.getAttribute("class");
   const layout = (link) => ({
     parts: link.children.map(classOf),
@@ -355,17 +358,17 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
     tip: link.getAttribute("data-tip-text"),
   });
   const line = [
+    "span.github-pull-row-end",
     "span.github-pull-stack-member-title",
     "span.github-pull-stack-member-position",
     "span.github-pull-stack-member-by",
   ];
   // The readiness's words follow the state icon, out of view, and its glyph's cell + `#N`
-  // anchor to upper-right column 3 (`.github-pull-row-end`).
+  // float inline-end inside `.github-pull-row-copy` so wrapped lines span full width (`mb-892r`).
   const parts = [
     "github-pull-state-icon",
     "sr-only github-pull-readiness-said",
     "github-pull-row-copy",
-    "github-pull-row-end",
   ];
   assert.deepEqual(memberLinks().map(layout), [
     { parts, line, state: null, named: null, tip: "Stack change 8" },
@@ -373,7 +376,8 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
     { parts, line, state: null, named: null, tip: "Stack change 6" },
   ]);
   const readinessOf = (link) => {
-    const cell = link.children[3].children.find(
+    const end = link.children[2].children[0];
+    const cell = end.children.find(
       (node) => node.getAttribute?.("class") === "github-pull-stack-member-readiness",
     );
     const glyph = cell.children[0];
@@ -389,7 +393,11 @@ const { Element, recorded, root, settle, perf } = require("./github-pull-page-mo
     { said: "", glyph: null, hidden: "true" },
   ]);
   for (const [at, link] of memberLinks().entries()) {
-    assert.equal(link.children[3].children.at(-1).textContent, `#${8 - at}`);
+    const end = link.children[2].children[0];
+    const numEl = end.children.find(
+      (node) => node.getAttribute?.("class") === "github-pull-stack-member-number",
+    );
+    assert.equal(numEl.textContent, `#${8 - at}`);
     assert.equal(
       classOf(link.children[2].children.filter((node) => typeof node === "object").at(-1)),
       "github-pull-stack-member-by",

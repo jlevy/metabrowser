@@ -317,7 +317,7 @@ try {
   check(
     "the stack page title names Stack Overview and keeps its number",
     await evaluate(
-      `document.querySelector(".github-pull-stack-page h1")?.textContent === "Stack Overview #70"`,
+      `document.querySelector(".github-pull-stack-page h1")?.textContent === "#70 Stack Overview"`,
     ),
   );
   // Opened from the menu, the stack's Stack Overview row in the Pulls tab is the current row

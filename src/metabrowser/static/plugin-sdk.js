@@ -1206,6 +1206,18 @@
     return global.MetabrowserFormatters.age(Number(secondsSinceEpoch) || 0, options);
   }
 
+  // Wrap-friendly URL/path nodes with zero-width `<wbr>` opportunities at slashes and
+  // query/fragment delimiters (docs/design-system.md, "URLs in Menus and Narrow Surfaces").
+  /** @param {string} text @returns {Array<Node | string>} */
+  function breakableUrlNodes(text) {
+    return global.MetabrowserFormatters.breakableUrlNodes(global.document, text);
+  }
+
+  /** @param {Element} element @param {string} text */
+  function setBreakableUrlContent(element, text) {
+    global.MetabrowserFormatters.setBreakableUrlContent(element, text, global.document);
+  }
+
   // A commit's or pull request's title, for its element to hold: a conventional-commit
   // prefix at regular weight in `span.title-prefix`, then the rest at the title's own weight
   // (docs/design-system.md, "Titles"). The nodes belong to the page's document.
@@ -1491,6 +1503,8 @@
     formatFileCount: formatFileCount,
     formatAge: formatAge,
     formatTimestamp: formatTimestamp,
+    breakableUrlNodes: breakableUrlNodes,
+    setBreakableUrlContent: setBreakableUrlContent,
     titleNodes: titleNodes,
     shortCommit: shortCommit,
     countPartsNodes: countPartsNodes,

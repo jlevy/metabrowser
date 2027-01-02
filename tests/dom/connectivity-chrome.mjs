@@ -1,9 +1,9 @@
 // Headless Chrome E2E matrix for connectivity, MenuMeters, and Cloud Status popover:
 //   Scenario 1: Header control geometry & ordering (left group #header-home ->
-//               #nav-network-btn; right-aligned #root-details -> #nav-refresh ->
-//               #settings-control), calm 8-bar completed-history header thumbnail
-//               placed left of the status-colored Cloud icon, stacked OKLCH segments,
-//               pointer-only tooltip stability (mouseenter vs keyboard focus), and
+//               #root-details; right-aligned #nav-network-btn -> #settings-control,
+//               with #nav-refresh inside #network-status-panel), calm 8-bar completed-history
+//               header thumbnail placed left of the status-colored Cloud icon, stacked OKLCH
+//               segments, pointer-only tooltip stability (mouseenter vs keyboard focus), and
 //               Light/Dark computed WCAG contrast & distinct shapes for all 5 Cloud
 //               icon states and --meter-* tokens.
 //   Scenario 2: Narrow sidebar clamping (210 px), body-portaled #network-status-panel,
@@ -237,7 +237,7 @@ try {
     const settings = document.getElementById("settings-control");
     const refresh = document.getElementById("nav-refresh");
     const network = document.getElementById("nav-network-btn");
-    if (!header || !home || !info || !settings || !refresh || !network) {
+    if (!header || !home || !info || !settings || !network) {
       return null;
     }
     const order = [...header.children].map((el) => el.id || el.className);
@@ -247,6 +247,28 @@ try {
     };
     const meter = network.querySelector(".nav-network-meter");
     const icon = network.querySelector(".nav-network-icon");
+    const cloudSvg = icon?.querySelector("svg") ?? null;
+    const cloudBody = cloudSvg?.querySelector(".nav-network-cloud-body") ?? null;
+    const cloudSvgRect = cloudSvg ? cloudSvg.getBoundingClientRect() : null;
+    const cloudBBox = cloudBody ? cloudBody.getBBox() : null;
+    const cloudStrokeW = cloudBody ? parseFloat(getComputedStyle(cloudBody).strokeWidth) || 0 : 0;
+    const cloudScaleY = cloudSvgRect ? cloudSvgRect.height / 24 : 0;
+    const cloudInk =
+      cloudSvgRect && cloudBBox
+        ? {
+            top: cloudSvgRect.top + (cloudBBox.y - cloudStrokeW / 2) * cloudScaleY,
+            bottom:
+              cloudSvgRect.top + (cloudBBox.y + cloudBBox.height + cloudStrokeW / 2) * cloudScaleY,
+            height: (cloudBBox.height + cloudStrokeW) * cloudScaleY,
+          }
+        : null;
+    const homeName = home.querySelector(".header-home-name");
+    const homeNameRect = homeName ? homeName.getBoundingClientRect() : null;
+    const homeNameCs = homeName ? getComputedStyle(homeName) : null;
+    const homeNameBaseline =
+      homeNameRect && homeNameCs
+        ? homeNameRect.bottom - (parseFloat(homeNameCs.paddingBottom) || 0)
+        : null;
     const viewport = meter?.querySelector(".nav-network-tape-viewport") ?? null;
     const tape = meter?.querySelector(".nav-network-tape") ?? null;
     const divider = meter?.querySelector(".nav-network-meter-divider") ?? null;
@@ -259,19 +281,21 @@ try {
       domOrder: {
         home: order.indexOf("header-home"),
         info: order.indexOf("root-details"),
-        settings: order.indexOf("settings-control"),
-        refresh: order.indexOf("nav-refresh"),
         network: order.indexOf("nav-network-btn"),
+        settings: order.indexOf("settings-control"),
+        refreshInHeader: order.indexOf("nav-refresh"),
       },
+      refreshInPanel: Boolean(refresh && document.getElementById("network-status-panel")?.contains(refresh)),
       hasStateDot: network.querySelector(".nav-network-state-dot") !== null,
       header: box(header),
       home: box(home),
+      homeNameBaseline,
       info: box(info),
       settings: box(settings),
-      refresh: box(refresh),
       network: box(network),
       meter: meterBox,
       icon: icon ? box(icon) : null,
+      cloudInk,
       viewport: viewport ? box(viewport) : null,
       viewportOverflow: viewport ? getComputedStyle(viewport).overflow : "",
       hasDivider: divider !== null,
@@ -310,15 +334,16 @@ try {
   await evaluate(`window.MetabrowserNetworkStatus.monitor.start()`);
 
   check(
-    "header: left group (#header-home -> #nav-network-btn) precedes right group (#root-details -> #nav-refresh -> #settings-control)",
+    "header: left group (#header-home -> #root-details) precedes right group (#nav-network-btn -> #settings-control) and #nav-refresh lives in #network-status-panel",
     headerLayout !== null &&
       headerLayout.domOrder.home >= 0 &&
-      headerLayout.domOrder.home < headerLayout.domOrder.network &&
-      headerLayout.domOrder.network < headerLayout.domOrder.info &&
-      headerLayout.domOrder.info < headerLayout.domOrder.refresh &&
-      headerLayout.domOrder.refresh < headerLayout.domOrder.settings &&
+      headerLayout.domOrder.home < headerLayout.domOrder.info &&
+      headerLayout.domOrder.info < headerLayout.domOrder.network &&
+      headerLayout.domOrder.network < headerLayout.domOrder.settings &&
+      headerLayout.domOrder.refreshInHeader === -1 &&
+      headerLayout.refreshInPanel === true &&
       headerLayout.hasStateDot === false,
-    headerLayout?.domOrder,
+    { domOrder: headerLayout?.domOrder, refreshInPanel: headerLayout?.refreshInPanel },
   );
   check(
     "header: all header controls have non-zero bounding boxes",
@@ -327,44 +352,36 @@ try {
       headerLayout.home.height > 0 &&
       headerLayout.info.width > 0 &&
       headerLayout.info.height > 0 &&
-      headerLayout.settings.width > 0 &&
-      headerLayout.settings.height > 0 &&
-      headerLayout.refresh.width > 0 &&
-      headerLayout.refresh.height > 0 &&
       headerLayout.network.width > 0 &&
-      headerLayout.network.height > 0,
+      headerLayout.network.height > 0 &&
+      headerLayout.settings.width > 0 &&
+      headerLayout.settings.height > 0,
     headerLayout,
   );
   check(
-    "header: [home][cloud] sit tightly on the left and [i][refresh][gear] sit tightly on the right (<= 4 px intra-group gap, >= 8 px between groups, zero overlap)",
+    "header: [home][i] sit tightly on the left and [cloud][gear] sit tightly on the right (<= 4 px intra-group gap, >= 8 px between groups, zero overlap)",
     headerLayout !== null &&
-      headerLayout.home.right <= headerLayout.network.left + TOLERANCE_PX &&
-      headerLayout.network.left - headerLayout.home.right <= 4 + TOLERANCE_PX &&
-      headerLayout.network.right + 8 - TOLERANCE_PX <= headerLayout.info.left &&
-      headerLayout.info.right <= headerLayout.refresh.left + TOLERANCE_PX &&
-      headerLayout.refresh.left - headerLayout.info.right <= 4 + TOLERANCE_PX &&
-      headerLayout.refresh.right <= headerLayout.settings.left + TOLERANCE_PX &&
-      headerLayout.settings.left - headerLayout.refresh.right <= 4 + TOLERANCE_PX &&
+      headerLayout.home.right <= headerLayout.info.left + TOLERANCE_PX &&
+      headerLayout.info.left - headerLayout.home.right <= 4 + TOLERANCE_PX &&
+      headerLayout.info.right + 8 - TOLERANCE_PX <= headerLayout.network.left &&
+      headerLayout.network.right <= headerLayout.settings.left + TOLERANCE_PX &&
+      headerLayout.settings.left - headerLayout.network.right <= 4 + TOLERANCE_PX &&
       headerLayout.network.top >= headerLayout.header.top - TOLERANCE_PX &&
       headerLayout.network.bottom <= headerLayout.header.bottom + TOLERANCE_PX &&
       headerLayout.settings.right <= headerLayout.header.right + TOLERANCE_PX,
     {
       home: headerLayout?.home,
-      network: headerLayout?.network,
       info: headerLayout?.info,
-      refresh: headerLayout?.refresh,
+      network: headerLayout?.network,
       settings: headerLayout?.settings,
-      gapHomeToNet: headerLayout
-        ? Math.round((headerLayout.network.left - headerLayout.home.right) * 10) / 10
+      gapHomeToInfo: headerLayout
+        ? Math.round((headerLayout.info.left - headerLayout.home.right) * 10) / 10
         : null,
-      gapNetToInfo: headerLayout
-        ? Math.round((headerLayout.info.left - headerLayout.network.right) * 10) / 10
+      gapInfoToNet: headerLayout
+        ? Math.round((headerLayout.network.left - headerLayout.info.right) * 10) / 10
         : null,
-      gapInfoToRefresh: headerLayout
-        ? Math.round((headerLayout.refresh.left - headerLayout.info.right) * 10) / 10
-        : null,
-      gapRefreshToSettings: headerLayout
-        ? Math.round((headerLayout.settings.left - headerLayout.refresh.right) * 10) / 10
+      gapNetToSettings: headerLayout
+        ? Math.round((headerLayout.settings.left - headerLayout.network.right) * 10) / 10
         : null,
     },
   );
@@ -397,6 +414,27 @@ try {
       hasLiveSlot: headerLayout?.hasLiveSlot,
       historyCount: headerLayout?.historyCount,
       historyTransitionDuration: headerLayout?.historyTransitionDuration,
+    },
+  );
+  check(
+    "MenuMeters header alignment: activity bar bottom aligns with Cloud icon painted bottom and repo name baseline within 1 px, and track stays shorter than the Cloud icon box",
+    headerLayout !== null &&
+      headerLayout.meter !== null &&
+      headerLayout.icon !== null &&
+      headerLayout.cloudInk !== null &&
+      headerLayout.homeNameBaseline !== null &&
+      headerLayout.meter.height < headerLayout.icon.height - 1.0 &&
+      headerLayout.bars.every(
+        (bar) =>
+          Math.abs(bar.box.bottom - headerLayout.cloudInk.bottom) <= 1.0 &&
+          Math.abs(bar.box.bottom - headerLayout.homeNameBaseline) <= 1.0,
+      ),
+    {
+      meter: headerLayout?.meter,
+      icon: headerLayout?.icon,
+      cloudInk: headerLayout?.cloudInk,
+      homeNameBaseline: headerLayout?.homeNameBaseline,
+      barBottoms: headerLayout?.bars?.map((bar) => bar.box.bottom),
     },
   );
   check(
@@ -790,15 +828,16 @@ try {
     };
   })()`);
   check(
-    "header (180 px min sidebar): #header-root-kind stays inside #header-home with zero overlap onto #nav-network-btn and right-aligned gear stays inside header",
+    "header (180 px min sidebar): #header-root-kind stays inside #header-home with zero overlap onto #root-details and right-aligned [cloud][gear] stay inside header",
     Math.abs(minSidebarGeometry.paneWidth - 180) <= 2 &&
       minSidebarGeometry.home.width > 0 &&
       minSidebarGeometry.kind.width > 0 &&
       minSidebarGeometry.kind.left >= minSidebarGeometry.home.left - TOLERANCE_PX &&
       minSidebarGeometry.kind.right <= minSidebarGeometry.home.right + TOLERANCE_PX &&
-      minSidebarGeometry.home.right <= minSidebarGeometry.network.left + TOLERANCE_PX &&
-      minSidebarGeometry.kind.right <= minSidebarGeometry.network.left + TOLERANCE_PX &&
-      minSidebarGeometry.network.right <= minSidebarGeometry.info.left + TOLERANCE_PX &&
+      minSidebarGeometry.home.right <= minSidebarGeometry.info.left + TOLERANCE_PX &&
+      minSidebarGeometry.kind.right <= minSidebarGeometry.info.left + TOLERANCE_PX &&
+      minSidebarGeometry.info.right <= minSidebarGeometry.network.left + TOLERANCE_PX &&
+      minSidebarGeometry.network.right <= minSidebarGeometry.btn.left + TOLERANCE_PX &&
       minSidebarGeometry.home.left >= minSidebarGeometry.header.left - TOLERANCE_PX &&
       minSidebarGeometry.btn.right <= minSidebarGeometry.header.right + TOLERANCE_PX,
     minSidebarGeometry,
@@ -823,8 +862,14 @@ try {
   const wideSettingsMenu = await evaluate(`(() => {
     const nameEl = document.getElementById("header-home-name");
     const verEl = document.querySelector("#settings-menu .menu-version");
+    const homeEl = document.getElementById("header-home");
+    const infoEl = document.getElementById("root-details");
+    const netEl = document.getElementById("nav-network-btn");
     const btn = document.getElementById("settings-btn");
     const menu = document.getElementById("settings-menu");
+    const wideHomeRect = homeEl.getBoundingClientRect();
+    const wideInfoRect = infoEl.getBoundingClientRect();
+    const wideNetRect = netEl.getBoundingClientRect();
     const prevName = nameEl.textContent;
     const prevVer = verEl.textContent;
     nameEl.textContent = "organization-very-long-repository-name-for-wide-sidebar-test";
@@ -834,6 +879,10 @@ try {
     const menuRect = menu.getBoundingClientRect();
     const out = {
       viewportWidth: window.innerWidth,
+      wideHomeRight: wideHomeRect.right,
+      wideInfoLeft: wideInfoRect.left,
+      wideInfoRight: wideInfoRect.right,
+      wideNetLeft: wideNetRect.left,
       btnLeft: btnRect.left,
       btnRight: btnRect.right,
       left: menuRect.left,
@@ -872,6 +921,18 @@ try {
     verEl.textContent = prevVer;
     return out;
   })()`);
+  check(
+    "header (450 px wide sidebar): [i] stays tightly beside repo name while [cloud][gear] sit far right",
+    wideSettingsMenu.wideInfoLeft >= wideSettingsMenu.wideHomeRight - TOLERANCE_PX &&
+      wideSettingsMenu.wideInfoLeft - wideSettingsMenu.wideHomeRight <= 4 + TOLERANCE_PX &&
+      wideSettingsMenu.wideNetLeft - wideSettingsMenu.wideInfoRight >= 100,
+    {
+      wideHomeRight: wideSettingsMenu.wideHomeRight,
+      wideInfoLeft: wideSettingsMenu.wideInfoLeft,
+      wideInfoRight: wideSettingsMenu.wideInfoRight,
+      wideNetLeft: wideSettingsMenu.wideNetLeft,
+    },
+  );
   check(
     "settings menu (450 px wide sidebar): stays aligned under #settings-btn with no clipping or detachment",
     wideSettingsMenu.btnLeft > 150 &&
@@ -969,6 +1030,7 @@ try {
     const badgeSlot = panel.querySelector(".network-status-badge-slot");
     const badge = panel.querySelector(".network-status-badge");
     const offlineBtn = panel.querySelector(".network-status-offline-host button");
+    const refreshBtn = panel.querySelector("#nav-refresh");
     const checkBtn = panel.querySelector(".network-status-check");
     const fullBtn = panel.querySelector(".network-status-full-btn");
     const firstTabId = panel.querySelector(".network-status-nav .tab-btn")?.dataset.healthTab ?? "";
@@ -986,6 +1048,7 @@ try {
     const bRect = badge.getBoundingClientRect();
     const bsRect = badgeSlot?.getBoundingClientRect() ?? null;
     const oRect = offlineBtn.getBoundingClientRect();
+    const rRect = refreshBtn ? refreshBtn.getBoundingClientRect() : null;
     const mRect = meterRow.getBoundingClientRect();
     const wmRect = wideMeter.getBoundingClientRect();
     const wvRect = wideViewport.getBoundingClientRect();
@@ -1063,6 +1126,18 @@ try {
       badgeSlotSizerCount: badgeSlot?.querySelectorAll(".file-header-badge-sizer").length ?? 0,
       badgeHeightMatch: bsRect ? Math.abs(bsRect.height - bRect.height) <= 0.5 : false,
       offlineBesideBadge: oRect.left >= bRect.right - 1,
+      refreshRightOfOffline: Boolean(
+        rRect &&
+          rRect.width > 0 &&
+          rRect.left > oRect.right &&
+          rRect.right <= iRect.left + 1 &&
+          Math.abs(rRect.top + rRect.height / 2 - (oRect.top + oRect.height / 2)) <= 1.5 &&
+          Math.abs(rRect.height - oRect.height) <= 1.0,
+      ),
+      refreshRect: rRect
+        ? { left: rRect.left, right: rRect.right, top: rRect.top, height: rRect.height }
+        : null,
+      offlineRect: { left: oRect.left, right: oRect.right, top: oRect.top, height: oRect.height },
       hasCheckBtn: checkBtn !== null,
       firstTabId,
       fullBtnRadius: parseFloat(getComputedStyle(fullBtn).borderTopLeftRadius) || 0,
@@ -1115,6 +1190,7 @@ try {
       popoverHeaderVisuals.badgeSlotSizerCount >= 4 &&
       popoverHeaderVisuals.badgeHeightMatch &&
       popoverHeaderVisuals.offlineBesideBadge &&
+      popoverHeaderVisuals.refreshRightOfOffline &&
       !popoverHeaderVisuals.hasCheckBtn &&
       popoverHeaderVisuals.firstTabId === "timeline" &&
       popoverHeaderVisuals.fullBtnRadius >= popoverHeaderVisuals.fullBtnHeight / 2 - 0.5 &&
@@ -1157,6 +1233,50 @@ try {
       popoverHeaderVisuals.wideLiveTip.startsWith("Now (live 10s):") &&
       popoverHeaderVisuals.panelHeight >= popoverHeaderVisuals.viewportHeight - 100,
     popoverHeaderVisuals,
+  );
+
+  // Clicking #nav-refresh inside the open Cloud Status popover runs MetabrowserRefreshPlan,
+  // swaps the glyph slot to a spinner without shifting button width, and settles cleanly.
+  const popoverRefreshCheck = await evaluate(`(async () => {
+    const btn = document.getElementById("nav-refresh");
+    if (!btn) return null;
+    const widthBefore = Math.round(btn.getBoundingClientRect().width * 10) / 10;
+    const beforeCount = window.__mbTreeRefreshProbe ?? 0;
+    const onCleared = () => {
+      window.__mbTreeRefreshProbe = (window.__mbTreeRefreshProbe ?? 0) + 1;
+    };
+    window.addEventListener("metabrowser:file-cache-cleared", onCleared, { once: true });
+    btn.click();
+    const refreshingAttr = btn.dataset.refreshing ?? "";
+    const spinnerShown = getComputedStyle(btn.querySelector(".nav-refresh-spinner")).display !== "none";
+    const svgHidden = getComputedStyle(btn.querySelector("svg")).display === "none";
+    const widthDuring = Math.round(btn.getBoundingClientRect().width * 10) / 10;
+    const deadline = Date.now() + 8000;
+    while (btn.dataset.refreshing === "true" && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    window.removeEventListener("metabrowser:file-cache-cleared", onCleared);
+    return {
+      widthBefore,
+      widthDuring,
+      widthShift: Math.round(Math.abs(widthDuring - widthBefore) * 10) / 10,
+      refreshingAttr,
+      spinnerShown,
+      svgHidden,
+      settled: btn.dataset.refreshing !== "true" && !btn.hasAttribute("aria-disabled"),
+      firedRefresh: (window.__mbTreeRefreshProbe ?? 0) > beforeCount,
+    };
+  })()`);
+  check(
+    "popover Refresh button: clicking #nav-refresh triggers refresh, spins without shifting width, and settles cleanly",
+    popoverRefreshCheck !== null &&
+      popoverRefreshCheck.refreshingAttr === "true" &&
+      popoverRefreshCheck.spinnerShown === true &&
+      popoverRefreshCheck.svgHidden === true &&
+      popoverRefreshCheck.widthShift <= 0.5 &&
+      popoverRefreshCheck.settled === true &&
+      popoverRefreshCheck.firedRefresh === true,
+    popoverRefreshCheck,
   );
 
   // On a local Git checkout with no remote, compact popover defaults to API + Git Sync
@@ -1655,14 +1775,14 @@ try {
     tickVerification,
   );
   check(
-    "MenuMeters contiguous bars (header thumbnail): 14 px track shows remote-only API + Git Sync + Errors (skipping Local) as pure contiguous 2.0 px slices with 0.0 px vertical gaps, caps at 7 slices, and paints zero 1 px overflow slivers",
-    Math.abs(tickVerification.headerTrackHeightPx - 14) <= TOLERANCE_PX &&
+    "MenuMeters contiguous bars (header thumbnail): 10 px track shows remote-only API + Git Sync + Errors (skipping Local) as pure contiguous 2.0 px slices with 0.0 px vertical gaps, caps at 5 slices, and paints zero 1 px overflow slivers",
+    Math.abs(tickVerification.headerTrackHeightPx - 10) <= TOLERANCE_PX &&
       tickVerification.header.bytesOnly.mode === "idle" &&
       tickVerification.header.bytesOnly.tickCount === 0 &&
       fixedBricks(tickVerification.header.req1, 1, false, 1, 2, 0) &&
       fixedBricks(tickVerification.header.req3, 2, false, 1, 2, 0) &&
       fixedBricks(tickVerification.header.req7, 5, false, 2, 2, 0) &&
-      fixedBricks(tickVerification.header.req12, 7, true, 3, 2, 0) &&
+      fixedBricks(tickVerification.header.req12, 5, true, 3, 2, 0) &&
       fixedBricks(tickVerification.header.req30, 3, false, 3, 2, 0),
     tickVerification.header,
   );
@@ -2406,47 +2526,102 @@ try {
   // C2: Verify embedded `.event-log-kind` badges inside multi-part `.event-log-row-head`
   // disclosure buttons stay square (`0px`), carry no clickable-chip `::after` hover layer,
   // and draw no duplicate focus ring when the row button receives keyboard focus.
+  // Wait for Timeline + Local rows to settle and pause the 250 ms live monitor across the
+  // CDP pseudo-state audit so an async live refresh cannot detach `nodeId` between
+  // `DOM.querySelector` and `CSS.forcePseudoState`.
   await send("DOM.enable");
   await send("CSS.enable");
-  await evaluate(`(async () => {
-    const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  await evaluate(`(() => {
     const panel = document.getElementById("network-status-panel");
     const localChip = panel.querySelector(".event-log-traffic-chip-local");
     if (localChip?.getAttribute("aria-pressed") !== "true") {
       localChip?.click();
-      await raf();
     }
   })()`);
-  const rowHeadDoc = await send("DOM.getDocument", { depth: 0 });
-  const rowHeadQuery = await send("DOM.querySelector", {
-    nodeId: rowHeadDoc.root.nodeId,
-    selector: "#network-status-panel .event-log-row-head",
-  });
+  await waitFor(`(() => {
+    const panel = document.getElementById("network-status-panel");
+    if (!panel || panel.hidden) return false;
+    if (panel.querySelector(".network-status-event-log .loading-progress")) return false;
+    return panel.querySelector(".event-log-row-head") !== null;
+  })()`);
+  /**
+   * Apply CDP `CSS.forcePseudoState` to a live node matched by *selectors* (first match wins),
+   * run *readFn*, and always clear forced pseudo-states in `finally`. Retries cleanly if an
+   * in-flight render detaches the node between `DOM.querySelector` and `CSS.forcePseudoState`.
+   *
+   * @param {string[]} selectors
+   * @param {string[]} forcedPseudoClasses
+   * @param {(matchedSelector: string) => Promise<unknown>} readFn
+   */
+  const withForcedPseudoState = async (selectors, forcedPseudoClasses, readFn) => {
+    const isMissingNode = (err) =>
+      typeof err?.message === "string" && err.message.includes("Could not find node");
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const docResp = await send("DOM.getDocument", { depth: 0 });
+      let nodeId = 0;
+      let matchedSelector = "";
+      for (const selector of selectors) {
+        const found = await send("DOM.querySelector", {
+          nodeId: docResp.root.nodeId,
+          selector,
+        });
+        if (found.nodeId) {
+          nodeId = found.nodeId;
+          matchedSelector = selector;
+          break;
+        }
+      }
+      if (!nodeId) {
+        return null;
+      }
+      try {
+        await send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses });
+      } catch (err) {
+        if (isMissingNode(err) && attempt < 2) {
+          await sleep(50);
+          continue;
+        }
+        throw err;
+      }
+      try {
+        return await readFn(matchedSelector);
+      } finally {
+        await send("CSS.forcePseudoState", { nodeId, forcedPseudoClasses: [] }).catch((err) => {
+          if (!isMissingNode(err)) {
+            throw err;
+          }
+        });
+      }
+    }
+    return null;
+  };
   let eventLogKindAudit = null;
-  if (rowHeadQuery.nodeId) {
-    await send("CSS.forcePseudoState", {
-      nodeId: rowHeadQuery.nodeId,
-      forcedPseudoClasses: ["hover", "focus", "focus-visible"],
-    });
-    eventLogKindAudit = await evaluate(`(() => {
-      const panel = document.getElementById("network-status-panel");
-      const head = panel.querySelector(".event-log-row-head");
-      const kind = head?.querySelector(".event-log-kind");
-      if (!head || !kind) return null;
-      const headCs = getComputedStyle(head);
-      const kindCs = getComputedStyle(kind);
-      const afterCs = getComputedStyle(kind, "::after");
-      return {
-        borderRadius: kindCs.borderRadius,
-        afterContent: afterCs.content,
-        kindOutlineStyle: kindCs.outlineStyle,
-        headOutlineStyle: headCs.outlineStyle,
-      };
-    })()`);
-    await send("CSS.forcePseudoState", {
-      nodeId: rowHeadQuery.nodeId,
-      forcedPseudoClasses: [],
-    });
+  await evaluate(`window.MetabrowserNetworkStatus?.monitor?.stop()`);
+  try {
+    eventLogKindAudit = await withForcedPseudoState(
+      [
+        '#network-status-panel .event-log-row:not([data-tone="unfinished"]) .event-log-row-head',
+        "#network-status-panel .event-log-row-head",
+      ],
+      ["hover", "focus", "focus-visible"],
+      (matchedSelector) =>
+        evaluate(`(() => {
+          const head = document.querySelector(${JSON.stringify(matchedSelector)});
+          const kind = head?.querySelector(".event-log-kind");
+          if (!head || !kind) return null;
+          const headCs = getComputedStyle(head);
+          const kindCs = getComputedStyle(kind);
+          const afterCs = getComputedStyle(kind, "::after");
+          return {
+            borderRadius: kindCs.borderRadius,
+            afterContent: afterCs.content,
+            kindOutlineStyle: kindCs.outlineStyle,
+            headOutlineStyle: headCs.outlineStyle,
+          };
+        })()`),
+    );
+  } finally {
+    await evaluate(`window.MetabrowserNetworkStatus?.monitor?.start()`);
   }
   check(
     "static .event-log-kind inside multi-part .event-log-row-head stays square (0px) with no clickable-chip hover overlay or duplicate focus ring",

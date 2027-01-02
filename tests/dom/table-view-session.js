@@ -2685,6 +2685,27 @@ async function tableErgonomicsAndResilienceInvariants() {
   assert.ok(wide.widths.cut >= 11, "truncation ellipsis adds column width");
   assert.equal(wide.lines, 2);
 
+  // Truncated O(limit) JSON text preview without fabricated exact length
+  const truncatedView = model.presentCell(
+    { text: '[{"idx":0,"vals":[0,1]}', truncated: true },
+    { name: "payload", type: "json" },
+  );
+  assert.equal(truncatedView.kind, "text");
+  assert.equal(truncatedView.truncated, true);
+  assert.equal(truncatedView.cut, null);
+  assert.equal(truncatedView.size, null);
+  assert.ok(
+    truncatedView.tip?.includes("Truncated; the record shows more"),
+    "truncated cell tooltip names truncation without fabricating a character count",
+  );
+  const truncWidth = model.columnWidths(
+    ["payload"],
+    [{ key: "1", cells: { payload: { text: "1234567890", truncated: true } } }],
+    [{ name: "payload", type: "json" }],
+  );
+  assert.ok(truncWidth.widths.payload >= 11, "truncated ellipsis adds column width");
+  assert.equal(truncWidth.lines, 2);
+
   // CSV and JSON exports
   const expFields = [
     { name: "a", type: "text" },

@@ -28,10 +28,13 @@ refresh Guided Reviews.
 
 `Metabrowser.app` and the `metab` CLI discover each other automatically regardless of
 which you install first.
-Run `metab open <target>` to open a target in the user’s default destination (the native
-macOS app when installed, or a web browser otherwise); pass `--open-in browser` or
-`--open-in app` when the user asks for one explicitly.
-Use `metab help <command>` for arguments and options.
+Run `metab open <target>` to hand a target to the native macOS app when installed (on an
+interactive terminal without the app, it runs a foreground server in your browser).
+In non-interactive agent runs where no native app is available (or with
+`--open-in browser`), pass `metab open --detach <target>` to opt into a detached
+background server that prints its URL, PID, and log, or run `metab serve <target>` under
+your own process manager; pass `--open-in app` when the user asks for the native app
+explicitly. Use `metab help <command>` for arguments and options.
 
 ## Install and Update This Skill
 

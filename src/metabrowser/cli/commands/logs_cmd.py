@@ -92,6 +92,14 @@ def _logs_open(
         help="macOS bundle identifier to hand the event log to.",
         show_default=False,
     ),
+    detach: bool = typer.Option(
+        False,
+        "--detach",
+        help=(
+            "Start a detached background server when opening in a browser "
+            "(prints URL, PID, and log)."
+        ),
+    ),
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
@@ -102,6 +110,8 @@ def _logs_open(
     context = prepare_command_context(ctx, allow_config_dir=False)
     if open_in == "browser" and app_bundle_id is not None:
         ctx.fail("--app-bundle-id is not valid with --open-in browser, which looks for no app")
+    if open_in == "app" and detach:
+        ctx.fail("--detach is only valid when opening in a browser")
     from metabrowser.cli.event_log_cli import event_log_directory, newest_segment
     from metabrowser.cli.present import run_present
 
@@ -114,6 +124,8 @@ def _logs_open(
         output_format=context.output_format,
         app_bundle_id=app_bundle_id,
         open_in=open_in,
+        detach=detach,
+        log_level=context.log_level,
     )
 
 

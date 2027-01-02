@@ -548,7 +548,12 @@ class GithubProvider:
             )
         elif host_view is not None and host_view.state == "degraded":
             level = "degraded"
-            summary = "GitHub returned an error. Showing saved data while retrying."
+            if host_view.cause in network_cause.TRANSPORT_CAUSES:
+                summary = (
+                    "GitHub connection timed out or dropped. Showing saved data while retrying."
+                )
+            else:
+                summary = "GitHub returned an error. Showing saved data while retrying."
         elif probe_failure_active and latest_failed_probe is not None:
             if latest_failed_probe[1] in network_cause.TRANSPORT_CAUSES:
                 level = "offline"

@@ -13,6 +13,7 @@ import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
+from metabrowser.builtin_plugins.code_analysis import fdu_status as fdu_status_mod
 from metabrowser.builtin_plugins.code_analysis.cache import (
     ProjectionCache,
     forget_code_analysis_caches,
@@ -52,6 +53,7 @@ _NO_REAL_FDU = str((Path(__file__).parent / "no-real-fdu").resolve())
 
 
 def _prepend_fixture_fdu(monkeypatch: pytest.MonkeyPatch, variant: str = "ok") -> None:
+    monkeypatch.setattr(fdu_status_mod, "CODE_ANALYSIS_ENABLED", True)
     current = os.environ.get("PATH", "")
     monkeypatch.setenv("PATH", f"{_FIXTURE_FDU_DIR}{os.pathsep}{current}")
     monkeypatch.setenv("FAKE_FDU_STATUS", variant)
@@ -822,6 +824,7 @@ def test_live_fdu_report_and_graph_exclude_gitignored_trees(
     if ver is None or version_below_minimum(ver, FDU_MINIMUM):
         return
 
+    monkeypatch.setattr(fdu_status_mod, "CODE_ANALYSIS_ENABLED", True)
     forget_fdu_status()
     forget_code_analysis_caches()
 

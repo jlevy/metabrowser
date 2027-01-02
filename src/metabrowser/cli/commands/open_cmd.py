@@ -55,6 +55,14 @@ def _open_action(
         help="macOS bundle identifier to hand TARGET to (env: METABROWSER_APP_BUNDLE_ID).",
         show_default=False,
     ),
+    detach: bool = typer.Option(
+        False,
+        "--detach",
+        help=(
+            "Start a detached background server when opening in a browser "
+            "(prints URL, PID, and log)."
+        ),
+    ),
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
@@ -71,6 +79,8 @@ def _open_action(
     context = prepare_command_context(ctx, allow_config_dir=False, offline=offline)
     if open_in == "browser" and app_bundle_id is not None:
         ctx.fail("--app-bundle-id is not valid with --open-in browser, which looks for no app")
+    if open_in == "app" and detach:
+        ctx.fail("--detach is only valid when opening in a browser")
     resolved_target, log_dir = resolve_target_or_event_log(
         ctx, target, event_log=event_log, command_name="open"
     )
@@ -89,6 +99,9 @@ def _open_action(
         output_format=context.output_format,
         app_bundle_id=app_bundle_id,
         open_in=open_in,
+        detach=detach,
+        log_level=context.log_level,
+        offline=offline,
     )
 
 

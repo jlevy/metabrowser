@@ -59,23 +59,23 @@ $ node tests/dom/github-pull-first-paint-behavior.js
     "whileHeld": {
       "holding": true,
       "blocks": false,
-      "heading": "Count to two in the app #7"
+      "heading": "#7 Count to two in the app"
     },
     "final": true,
-    "heading": "Count to two in the app #7"
+    "heading": "#7 Count to two in the app"
   },
   "landingAfterBlocksShowed": {
     "whileHeld": {
       "holding": true,
       "sameBlocks": true,
       "cover": true,
-      "heading": "Count to two in the app #7"
+      "heading": "#7 Count to two in the app"
     },
     "shown": {
       "blocks": false,
       "holding": false,
       "final": true,
-      "heading": "Count to two in the app #7"
+      "heading": "#7 Count to two in the app"
     }
   },
   "cancelledWhileHeld": {

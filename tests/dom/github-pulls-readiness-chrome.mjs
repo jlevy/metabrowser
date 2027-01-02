@@ -234,10 +234,14 @@ const READ = `(() => {
     const number = end.querySelector(".github-pulls-number");
     const tail = row.querySelector(".github-pulls-tail");
     const title = copy.querySelector(".github-pulls-title");
-    const titleLines = [...title.getClientRects()];
+    const titleLines = [...title.getClientRects()].filter((r) => r.width > 0.5);
+    const line1Right = titleLines
+      .filter((r) => r.top < box(end).bottom - 1)
+      .reduce((max, r) => Math.max(max, r.right), box(copy).left);
     rows[id] = {
       level: row.closest("li").dataset.level,
       head: box(head), copy: box(copy), end: box(end), cell: box(cell), number: box(number),
+      line1Right,
       tail: box(tail), age: box(tail.querySelector(".github-pulls-age")),
       glyph: box(glyph?.querySelector("svg") ?? null), tone: glyph?.dataset.tone ?? null,
       ink: glyph ? getComputedStyle(glyph).color : null,
@@ -350,11 +354,21 @@ async function main() {
             (r) =>
               near(r.number.right, right) &&
               near(r.end.top, r.head.top) &&
-              r.copy.right <= r.end.left + TOLERANCE_PX,
+              r.line1Right <= r.end.left + TOLERANCE_PX &&
+              near(r.copy.right, r.head.right),
           ) &&
             after.rows[INDENTED]?.level === "2" &&
             after.rows[106]?.level === "1",
-          JSON.stringify(drawn.map((r) => [r.head.right, r.number.right, r.end.top, r.head.top])),
+          JSON.stringify(
+            drawn.map((r) => [
+              r.head.right,
+              r.number.right,
+              r.end.top,
+              r.head.top,
+              r.line1Right,
+              r.end.left,
+            ]),
+          ),
         );
         for (const id of ROWS) {
           const r = after.rows[id];
