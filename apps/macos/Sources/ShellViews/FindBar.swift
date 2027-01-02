@@ -36,7 +36,7 @@ import ShellCore
             button.imagePosition = .imageOnly
             button.toolTip = label
             button.setAccessibilityLabel(label)
-            button.minimumIntrinsicSize = NSSize(width: 24, height: 22)
+            button.minimumIntrinsicSize = NSSize(width: 24, height: NativeChromeStyle.titleBarControlHeight)
             button.target = self
             button.action = action
         }

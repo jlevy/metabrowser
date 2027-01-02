@@ -286,8 +286,117 @@ private final class NavigationPulseTarget: NSObject {
         #expect(host.firstResponder is NSTextView)
         #expect(!bar.ownsFocus(in: host), "focused NSTextView must keep standard macOS Command-Left/Right text editing")
 
-        host.makeFirstResponder(bar.back)
+        // Title-bar navigation arrows refuse first responder so they can never hold focus.
+        #expect(!bar.back.acceptsFirstResponder)
+        #expect(!bar.back.becomeFirstResponder())
+        _ = host.makeFirstResponder(bar.back)
+        #expect(host.firstResponder !== bar.back)
+        #expect(host.firstResponder === host)
+
+        // Non-text window focus (such as the window itself or a non-text button) keeps
+        // Command-Left/Right navigation active.
+        #expect(host.makeFirstResponder(nil))
         #expect(bar.ownsFocus(in: host))
+        let doneButton = ChromePushButton(title: "Done", target: nil, action: nil)
+        content.addSubview(doneButton)
+        #expect(host.makeFirstResponder(doneButton))
+        #expect(bar.ownsFocus(in: host))
+    }
+
+    @Test func clickingTitleBarArrowsKeepsWebViewFocusAndCommandArrowsWorking() async throws {
+        await runAppKitEventLoop()
+        var received: [NavigationHistoryRequests.Direction] = []
+        let requests = NavigationHistoryRequests { _, _, request in
+            if case .commandArrow(let direction) = request {
+                received.append(direction)
+            }
+        }
+        let configuration = WebConfiguration.make(navigationHistory: requests)
+        configuration.websiteDataStore = .nonPersistent()
+        let frame = NSRect(x: 0, y: 0, width: 640, height: 400)
+        let webView = DropAwareWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 360), configuration: configuration)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        let mark = TitleBarMarkController().button
+        mark.frame = NSRect(x: 640 - mark.frame.width, y: 364, width: mark.frame.width, height: 32)
+        let bar = NavigationTitleBar(trailingView: mark)
+        bar.frame = NSRect(x: 0, y: 364, width: 590, height: 32)
+        bar.update(FolderNavigationState(url: origin, back: true, forward: true))
+        content.addSubview(webView)
+        content.addSubview(bar)
+        content.addSubview(mark)
+        bar.layoutSubtreeIfNeeded()
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(webView)
+
+        let watcher = SwipeProbeWatcher()
+        webView.navigationDelegate = watcher
+        webView.loadHTMLString("<!doctype html><body><p>Page content</p></body>", baseURL: origin)
+        #expect(await eventually { watcher.loaded })
+        #expect(window.firstResponder === webView)
+
+        // Click Back, Forward, Mark, and Chooser in the title bar: none may steal first responder from webView.
+        bar.chooser.chooser = { NSMenu() }
+        bar.layoutSubtreeIfNeeded()
+        for arrow in [bar.back, bar.forward] {
+            arrow.isHostWindowKey = { true }
+            let center = arrow.convert(NSPoint(x: arrow.bounds.midX, y: arrow.bounds.midY), to: nil)
+            let down = try #require(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: center, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            let up = try #require(NSEvent.mouseEvent(
+                with: .leftMouseUp, location: center, modifierFlags: [], timestamp: 0.01,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0))
+            arrow.nextTrackingEvent = { _ in up }
+            arrow.mouseDown(with: down)
+            #expect(window.firstResponder === webView)
+        }
+        var markMenusOpened = 0
+        mark.presentMenu = { _, _, _ in markMenusOpened += 1 }
+        let markCenter = mark.convert(
+            NSPoint(x: mark.placement.highlight.midX, y: mark.placement.highlight.midY), to: nil)
+        let markDown = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: markCenter, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 3, clickCount: 1, pressure: 1))
+        let markUp = try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: markCenter, modifierFlags: [], timestamp: 0.01,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 4, clickCount: 1, pressure: 0))
+        mark.mouseDown(with: markDown)
+        mark.mouseUp(with: markUp)
+        #expect(markMenusOpened == 1)
+        #expect(window.firstResponder === webView)
+
+        var chooserMenusOpened = 0
+        bar.chooser.presentChooser = { _, _, _ in chooserMenusOpened += 1 }
+        let chooserCenter = bar.chooser.convert(
+            NSPoint(x: bar.chooser.bounds.midX, y: bar.chooser.bounds.midY), to: nil)
+        let chooserDown = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: chooserCenter, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 5, clickCount: 1, pressure: 1))
+        let chooserUp = try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: chooserCenter, modifierFlags: [], timestamp: 0.01,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 6, clickCount: 1, pressure: 0))
+        bar.chooser.mouseDown(with: chooserDown)
+        bar.chooser.mouseUp(with: chooserUp)
+        #expect(chooserMenusOpened == 1)
+        #expect(window.firstResponder === webView)
+
+        // Immediately after clicking title-bar buttons (with default body focus), ⌘← and ⌘→
+        // continue routing cleanly to history navigation.
+        for (keyCode, scalar): (UInt16, UnicodeScalar) in [
+            (NavigationKeyEquivalent.leftArrowKeyCode, UnicodeScalar(NSLeftArrowFunctionKey)!),
+            (NavigationKeyEquivalent.rightArrowKeyCode, UnicodeScalar(NSRightArrowFunctionKey)!),
+        ] {
+            let chars = String(scalar)
+            let event = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.command, .numericPad, .function],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: chars,
+                charactersIgnoringModifiers: chars, isARepeat: false, keyCode: keyCode))
+            _ = window.performKeyEquivalent(with: event)
+        }
+        #expect(await eventually { received == [.back, .forward] })
     }
 
     @Test func navigationTitleBarTooltipsAndHoverStatesCoverEnabledAndDisabledControls() async throws {

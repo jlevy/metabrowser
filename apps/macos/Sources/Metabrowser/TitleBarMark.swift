@@ -74,6 +74,7 @@ final class TitleBarMarkButton: NSView {
         hoverPlateController = ChromeHoverPlateController(
             in: self, cornerRadius: TitleBarMarkLayout.highlightCornerRadius)
         hoverPlateController.setFrame(layout.highlight)
+        focusRingType = .none
         syncHoverPlate(animated: false)
         toolTip = ProjectLinks.markMenuLabel
         setAccessibilityElement(true)
@@ -159,6 +160,8 @@ final class TitleBarMarkButton: NSView {
         placement.highlight.contains(convert(point, from: superview)) ? self : nil
     }
 
+    override var acceptsFirstResponder: Bool { false }
+    override func becomeFirstResponder() -> Bool { false }
     override var mouseDownCanMoveWindow: Bool { false }
     /// A click in a window that is not key opens the menu at once, as the window buttons
     /// act on a first click.

@@ -7288,16 +7288,20 @@ adds rules specific to macOS chrome and native views:
   (`preferredWidth(maxWidth:)`) so empty space between a short name and Back stays
   outside the non-draggable control and drags or zooms the window like the rest of the
   title bar.
-- **Unified hover plates, transitions, and pointing-hand cursors:** Every interactive
-  control across the native macOS shell shares one interaction contract
-  (`NativeChromeStyle` in `ShellCore` and `ChromeHoverPlate` / `ChromeButton` /
+- **Unified hover plates, transitions, focus behavior, and pointing-hand cursors:**
+  Every interactive control across the native macOS shell shares one interaction
+  contract (`NativeChromeStyle` in `ShellCore` and `ChromeHoverPlate` / `ChromeButton` /
   `ChromePushButton` / `ChromeHoverPlateController` in `ShellViews`). Every clickable
   title-bar control (folder chooser, Back/Forward arrows, copy-link icon, internal URL
   button, and trailing `MB` mark dropdown), `WebPane` header button, and `FindBar` step
   arrow draws the same continuous rounded hover plate (`NativeChromeStyle.cornerRadius`)
-  with smooth ease-out hover and press transitions
-  (`NativeChromeStyle.hoverTransitionDuration` / `pressTransitionDuration`) that
-  collapse to instant changes when macOS Reduce Motion is active.
+  at one aligned control height (`NativeChromeStyle.titleBarControlHeight`) with smooth
+  ease-out hover and press transitions (`NativeChromeStyle.hoverTransitionDuration` /
+  `pressTransitionDuration`) that collapse to instant changes when macOS Reduce Motion
+  is active. Frameless `ChromeButton` controls and title-bar chrome refuse keyboard first
+  responder (`refusesFirstResponder = true`, `focusRingType = .none`) so clicking
+  title-bar or header controls never draws a narrow icon focus ring or steals keyboard
+  focus and `⌘←`/`⌘→` navigation away from the active page or search field.
   Every Settings, Setup, Doctor, Updates, Welcome, Status, and dialog push button routes
   through `NativePushButton` / `ChromePushButton`, and SwiftUI toggles and disclosures
   apply `.nativePointerCursor()`. Enabled interactive controls show

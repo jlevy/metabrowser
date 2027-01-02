@@ -71,21 +71,27 @@ import Testing
         let layout = TitleBarMarkLayout(markAspectRatio: aspectRatio, barHeight: barHeight)
         // A whole-point accessory and a whole-point stem: 14.19 points from the edge.
         #expect(TitleBarMarkLayout.edgeGap == 14)
-        #expect(layout.width == 36)
-        #expect(layout.mark.minX == 3)
+        #expect(layout.width == 38)
+        #expect(layout.mark.minX == 5)
         #expect(layout.trailingGap >= TitleBarMarkLayout.edgeGap && layout.trailingGap < TitleBarMarkLayout.edgeGap + 0.5)
         #expect(abs(layout.trailingGap - 14.186) < 0.001)
     }
 
-    @Test func theRoundedHighlightSurroundsTheMarkClearOfTheEdge() {
+    @Test func theRoundedHighlightMatchesSharedTitleBarControlHeightAndClearsTheEdge() {
         let layout = TitleBarMarkLayout(markAspectRatio: aspectRatio, barHeight: barHeight)
         #expect(layout.highlight.contains(layout.mark))
-        // Three points past the ink on every side, sharing the unified title-bar corner
-        // radius (`NativeChromeStyle.cornerRadius`).
-        #expect(layout.highlight == layout.mark.insetBy(dx: -3, dy: -3))
+        // Matches the unified title-bar hover-plate height (`NativeChromeStyle.titleBarControlHeight`)
+        // and corner radius (`NativeChromeStyle.cornerRadius`), centered on the title bar.
+        #expect(TitleBarMarkLayout.highlightHeight == NativeChromeStyle.titleBarControlHeight)
+        #expect(layout.highlight.height == NativeChromeStyle.titleBarControlHeight)
+        #expect(layout.highlight.midY == barHeight / 2)
+        #expect(layout.highlight.minY == (barHeight - NativeChromeStyle.titleBarControlHeight) / 2)
+        #expect(layout.highlight == layout.mark.insetBy(
+            dx: -TitleBarMarkLayout.highlightPadding.width,
+            dy: -TitleBarMarkLayout.highlightPadding.height))
         #expect(TitleBarMarkLayout.highlightCornerRadius == NativeChromeStyle.cornerRadius)
-        // It never reaches the window's trailing edge: 11.19 points short of it.
-        #expect(abs(layout.highlightTrailingGap - 11.186) < 0.001)
+        // Clear of the window's rounded trailing corner: 9.19 points short of the edge.
+        #expect(abs(layout.highlightTrailingGap - 9.186) < 0.001)
         #expect(layout.highlight.minX >= 0 && layout.highlight.maxX <= layout.width)
         #expect(layout.highlight.minY >= 0 && layout.highlight.maxY <= barHeight)
     }

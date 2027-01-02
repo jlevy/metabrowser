@@ -20,14 +20,14 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
     private static let originVisibleMinimumTextWidth: CGFloat = 150
     private static let arrowWidth: CGFloat = 27
     private static let controlGap: CGFloat = 5
-    /// Tight rounded-square copy-link button: `link` SF Symbol ink measures `14 pt` wide, so
-    /// `20 pt` leaves `3 pt` horizontal hover padding on each side (matching
-    /// `TitleBarMarkLayout.highlightPadding`).
-    private static let copyWidth: CGFloat = 20
+    /// Rounded-square copy-link button sized to `NativeChromeStyle.titleBarControlHeight`
+    /// (`22 × 22 pt`), leaving `4 pt` horizontal hover padding around the `14 pt` `link`
+    /// SF Symbol ink.
+    private static let copyWidth: CGFloat = NativeChromeStyle.titleBarControlHeight
     /// Adjacent non-overlapping frame gap between `copy` and `openInBrowser`: combined with
-    /// `copy`'s `3 pt` trailing margin, `NavigationURLButton.leadingPadding` (`2 pt`), and
-    /// `NSTextFieldCell`'s `3 pt` leading inset, this gives `8 pt` link-to-URL ink spacing
-    /// (measured on macOS 26.5) so the link icon reads as paired with the URL.
+    /// `copy`'s `4 pt` trailing margin, `NavigationURLButton.leadingPadding` (`2 pt`), and
+    /// `NSTextFieldCell`'s `3 pt` leading inset, this gives `9 pt` link-to-URL ink spacing
+    /// so the link icon reads as paired with the URL.
     private static let pairGap: CGFloat = 0
 
     private enum DisabledToolTipSlot: Int {
@@ -128,7 +128,7 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
 
     override func layout() {
         super.layout()
-        let controlHeight = TitleBarTitleView.hoverHeight
+        let controlHeight = NativeChromeStyle.titleBarControlHeight
         // AppKit gives both title-bar accessories the full title-bar height.
         let controlY = bounds.midY - controlHeight / 2
         let metrics = horizontalMetrics(forWidth: bounds.width)
@@ -352,10 +352,13 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
             + (parts.percentEncodedFragment.map { "#" + $0 } ?? "")
     }
 
+    /// Whether non-text window chrome owns focus (as opposed to an `NSText` / `NSTextView`
+    /// field editor such as the Find bar), so window-level navigation shortcuts (`⌘←`,
+    /// `⌘→`, `[`, `]`) remain active even when focus is outside the web view.
     func ownsFocus(in hostWindow: NSWindow) -> Bool {
         if hostWindow.firstResponder === hostWindow { return true }
-        guard let view = hostWindow.firstResponder as? NSView, !(view is NSTextView) else { return false }
-        return view.isDescendant(of: self)
+        guard let view = hostWindow.firstResponder as? NSView else { return false }
+        return !(view is NSText)
     }
 }
 
@@ -474,7 +477,6 @@ final class NavigationArrow: ChromeButton {
             return
         }
         cancelPulse()
-        window?.makeFirstResponder(self)
         highlight(true)
         defer {
             if !isPulsing {
@@ -574,7 +576,7 @@ final class NavigationURLButton: ChromeButton {
     private static let arrowGap: CGFloat = 0
     private static let arrowWidth: CGFloat = 12
     private static let trailingPadding: CGFloat = 3
-    private static let emptyWidth: CGFloat = 20
+    private static let emptyWidth: CGFloat = NativeChromeStyle.titleBarControlHeight
     static let chromeWidth: CGFloat = leadingPadding + arrowGap + arrowWidth + trailingPadding
 
     let addressLabel = NSTextField(labelWithString: "")

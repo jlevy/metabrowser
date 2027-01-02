@@ -272,6 +272,9 @@ public final class ChromeHoverPlateController {
 /// - `NSCursor.pointingHand` on hover when enabled, standard arrow cursor when disabled
 ///   (`resetCursorRects()` + `.cursorUpdate` + cursor-rect invalidation on `isEnabled`)
 /// - Zero hover plate when disabled, and automatic hover cleanup on hide / window / app deactivation
+/// - Refuses keyboard first responder (`refusesFirstResponder = true`, `focusRingType = .none`)
+///   so clicking title-bar or header chrome never steals focus from the active page or search
+///   field and never draws a narrow focus ring around an icon
 open class ChromeButton: NSButton {
     public let hoverPlate: ChromeHoverPlate
     private var trackingArea: NSTrackingArea?
@@ -363,6 +366,8 @@ open class ChromeButton: NSButton {
         super.init(frame: frameRect)
         isBordered = false
         setButtonType(.momentaryChange)
+        refusesFirstResponder = true
+        focusRingType = .none
         wantsLayer = true
         hoverPlate.attach(to: layer)
         syncChromeState(animated: false)
@@ -370,6 +375,15 @@ open class ChromeButton: NSButton {
 
     @available(*, unavailable)
     public required init?(coder: NSCoder) { fatalError("unused") }
+
+    override open var acceptsFirstResponder: Bool {
+        !refusesFirstResponder && super.acceptsFirstResponder
+    }
+
+    override open func becomeFirstResponder() -> Bool {
+        guard !refusesFirstResponder else { return false }
+        return super.becomeFirstResponder()
+    }
 
     override open var intrinsicContentSize: NSSize {
         let base = super.intrinsicContentSize
