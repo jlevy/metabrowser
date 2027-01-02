@@ -1118,7 +1118,7 @@ def render(output: Path, media: Path | None) -> None:
         + kpress_notices
         + "\n"
     )
-    credits = asset(output, "credits.txt", notices.encode())
+    _ = asset(output, "credits.txt", notices.encode())
     header = Template((SITE / "header.html").read_text(encoding="utf-8"))
 
     def save_image(name: str, data: bytes) -> str:
@@ -1273,16 +1273,12 @@ def render(output: Path, media: Path | None) -> None:
                 header_html="",
                 transform_tree=transform,
                 footer_html=(
-                    '<p class="mb-footer-meta">'
-                    f'© 2027 Joshua Levy · <a href="{REPO}/blob/main/LICENSE">License</a>'
-                    f' · <a href="{base}{credits}">Credits</a>'
-                    + (f' · <a href="{escape(md_name)}">Markdown</a>' if home else "")
-                    + "</p>"
-                    + '<p class="mb-footer-agent">'
-                    + f"Agents: run <code>{escape(uvx_cli)} docs</code> or read "
-                    + f'<a href="{base}llms.txt">llms.txt</a> '
-                    + "(every page also serves <code>.md</code>)."
-                    + "</p>"
+                    '<p class="mb-footer-meta">© 2027 Joshua Levy</p>'
+                    '<p class="mb-footer-agent">'
+                    f"Agents: run <code>{escape(uvx_cli)} docs</code> or read "
+                    f'<a href="{base}llms.txt">llms.txt</a> '
+                    "(every page also serves <code>.md</code>)."
+                    "</p>"
                 ),
             ),
         )
