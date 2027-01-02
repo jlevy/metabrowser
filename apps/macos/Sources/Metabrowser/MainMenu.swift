@@ -1,4 +1,5 @@
 import AppKit
+import ShellCore
 
 /// The menu bar, built in code. Items with a nil target travel the responder chain:
 /// the key window's web view answers Cut, Copy, Paste, Select All, and Undo itself,
@@ -102,14 +103,42 @@ enum MainMenu {
             .separator(),
             item("Bring All to Front", #selector(NSApplication.arrangeInFront(_:))),
         ])
-        NSApp.helpMenu = main.addSubmenu("Help", [
-            item("Metabrowser Documentation", #selector(AppDelegate.openDocumentation(_:))),
-            .separator(),
-            item("Check Setup…", #selector(AppDelegate.showCheckSetup(_:))),
-            item("Open Logs Folder", #selector(AppDelegate.openLogsFolder(_:))),
-            item("Open Event Log", #selector(AppDelegate.openEventLog(_:))),
-        ])
+        NSApp.helpMenu = main.addSubmenu(
+            "Help",
+            projectMenuItems() + [
+                .separator(),
+                item("Check Setup…", #selector(AppDelegate.showCheckSetup(_:))),
+                item("Open Logs Folder", #selector(AppDelegate.openLogsFolder(_:))),
+                item("Open Event Log", #selector(AppDelegate.openEventLog(_:))),
+            ])
         return main
+    }
+
+    /// The shared project items for both the Help menu and each window's title-bar mark
+    /// dropdown, built from `ProjectMenuItem.allCases` so their titles, order, and
+    /// selectors stay identical by construction.
+    static func projectMenuItems(target: AnyObject? = nil) -> [NSMenuItem] {
+        ProjectMenuItem.allCases.map { entry in
+            let menuItem = item(entry.title, selector(for: entry))
+            menuItem.target = target
+            menuItem.representedObject = entry
+            return menuItem
+        }
+    }
+
+    /// The dropdown menu opened by each window's title-bar mark.
+    static func projectMenu(target: AnyObject? = nil) -> NSMenu {
+        let menu = NSMenu(title: ProjectLinks.markMenuLabel)
+        projectMenuItems(target: target).forEach(menu.addItem)
+        return menu
+    }
+
+    static func selector(for entry: ProjectMenuItem) -> Selector {
+        switch entry {
+        case .website: #selector(AppDelegate.openWebsite(_:))
+        case .documentation: #selector(AppDelegate.openDocumentation(_:))
+        case .code: #selector(AppDelegate.openCode(_:))
+        }
     }
 
     /// A menu item, with its key equivalent's modifiers: the one place the app sets a

@@ -815,6 +815,216 @@ async function main() {
       catalog.calls.at(-1)?.kind === "markTruncated" && pending.length === 1,
     );
   }
+
+  // ── Scan-time continuity refetch cooldown stops resync+onopen storms ──
+  {
+    const catalog = makeCatalog();
+    const { impl, pending } = makeFetch();
+    let clockMs = 1_000;
+    const timers = [];
+    const cancelled = [];
+    const feed = sandbox.MetabrowserCatalogFeed.create({
+      catalog,
+      fetchImpl: impl,
+      now: () => clockMs,
+      partialRefetchCooldownMs: 15_000,
+      scheduleRetry: (callback, delayMs) => {
+        const handle = timers.length + 1;
+        timers.push({ handle, callback, delayMs, active: true });
+        return handle;
+      },
+      cancelRetry: (handle) => {
+        cancelled.push(handle);
+        const timer = timers.find((item) => item.handle === handle);
+        if (timer) {
+          timer.active = false;
+        }
+      },
+    });
+    feed.start();
+    feed.onSentinelSnapshot();
+    await tick();
+    pending[0].resolve(jsonResponse({ complete: false, files: [{ p: "a.txt", e: ".txt" }] }));
+    await tick();
+    await tick();
+
+    // fs.resync_required calls onResync() immediately, then SSE reconnects 1 s later
+    // and calls start(). During a partial scan, start() must not abort the resync
+    // fetch or issue a duplicate fetch; it coalesces onto one deferred cooldown timer.
+    clockMs = 2_000;
+    feed.onResync();
+    await tick();
+    clockMs = 3_000;
+    feed.start();
+    feed.onSentinelSnapshot();
+    clockMs = 5_000;
+    feed.start();
+    await tick();
+    check(
+      "resync plus partial reconnects coalesce instead of double-fetching",
+      pending.length === 2 && timers.length === 1 && timers[0].delayMs === 14_000,
+      { fetches: pending.length, timers: timers.map((t) => t.delayMs) },
+    );
+
+    pending[1].resolve(jsonResponse({ complete: false, files: [{ p: "resync.txt", e: ".txt" }] }));
+    await tick();
+    await tick();
+    check(
+      "in-flight resync snapshot still applies while reconnect waits on cooldown",
+      catalog.calls.some(
+        (call) => call.kind === "bulk" && call.files.some((file) => file.p === "resync.txt"),
+      ),
+    );
+
+    // Terminal completion cancels any pending partial cooldown and fetches immediately.
+    feed.onIndexComplete();
+    await tick();
+    check(
+      "completion cancels partial cooldown and fetches authoritative snapshot immediately",
+      cancelled.includes(timers[0].handle) && pending.length === 3,
+      { fetches: pending.length, cancelled },
+    );
+    pending[2].resolve(jsonResponse({ complete: true, files: [{ p: "final.txt", e: ".txt" }] }));
+    await tick();
+    await tick();
+    check(
+      "authoritative completion applies after cancelled partial cooldown",
+      catalog.calls.at(-1)?.kind === "bulk" && catalog.calls.at(-1)?.authoritative === true,
+    );
+  }
+
+  // ── Deferred cooldown invariants: authoritative repair, journal rotation, timer, clock skew, onResync ETag ──
+  {
+    const catalog = makeCatalog();
+    const seenHeaders = [];
+    const pending = [];
+    scene.pending = pending;
+    const impl = (_endpoint, init) => {
+      seenHeaders.push(init?.headers || {});
+      let resolve;
+      let reject;
+      const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      pending.push({ resolve, reject });
+      return promise;
+    };
+    let clockMs = 10_000;
+    const timers = [];
+    const feed = sandbox.MetabrowserCatalogFeed.create({
+      catalog,
+      fetchImpl: impl,
+      now: () => clockMs,
+      partialRefetchCooldownMs: 15_000,
+      scheduleRetry: (callback, delayMs) => {
+        const handle = timers.length + 1;
+        timers.push({ handle, callback, delayMs, active: true });
+        return handle;
+      },
+      cancelRetry: (handle) => {
+        const timer = timers.find((item) => item.handle === handle);
+        if (timer) {
+          timer.active = false;
+        }
+      },
+    });
+    // Initial fetch with ETag establishes appliedEtag.
+    feed.start();
+    feed.onSentinelSnapshot();
+    await tick();
+    pending[0].resolve({
+      ok: true,
+      status: 200,
+      headers: { get: (k) => (k.toLowerCase() === "etag" ? '"etag-1"' : null) },
+      text: () =>
+        Promise.resolve(JSON.stringify({ complete: true, files: [{ p: "a.txt", e: ".txt" }] })),
+    });
+    await tick();
+    await tick();
+
+    // onResync() drops appliedEtag (so a cleared catalog never gets a 304) and starts Fetch #1.
+    clockMs = 11_000;
+    feed.onResync();
+    await tick();
+    check(
+      "onResync drops stale If-None-Match so a cleared catalog receives a 200 body",
+      !("If-None-Match" in seenHeaders[1]),
+      { headers: seenHeaders[1] },
+    );
+
+    // Pre-gap delta buffers while Fetch #1 is in flight, then SSE reconnects under cooldown.
+    feed.onCatalogChange({ upserts: [{ p: "ghost-deleted.txt", e: ".txt" }], removes: [] });
+    clockMs = 12_000;
+    feed.start();
+    await tick();
+    // Fetch #1 returns authoritative complete: true from BEFORE the reconnect gap.
+    // Because a continuity refetch was deferred, the feed must immediately fire a
+    // post-reconnect repair fetch and must NOT replay the pre-gap ghost-deleted.txt delta.
+    pending[1].resolve(jsonResponse({ complete: true, files: [{ p: "pre-gap.txt", e: ".txt" }] }));
+    await tick();
+    await tick();
+    check(
+      "pre-reconnect authoritative fetch triggers immediate repair without replaying pre-gap deltas",
+      pending.length === 3 &&
+        !catalog.calls.some(
+          (call) =>
+            call.kind === "bulk" &&
+            call.buffered?.some((b) => b.upserts?.some((u) => u.p === "ghost-deleted.txt")),
+        ),
+      { fetches: pending.length },
+    );
+    pending[2].resolve(
+      jsonResponse({ complete: false, files: [{ p: "post-gap.txt", e: ".txt" }] }),
+    );
+    await tick();
+    await tick();
+
+    // First partial reconnect starts immediately; second within cooldown coalesces on a timer.
+    clockMs = 13_000;
+    feed.start();
+    await tick();
+    pending[3].resolve(jsonResponse({ complete: false, files: [] }));
+    await tick();
+    await tick();
+    clockMs = 14_000;
+    feed.start();
+    await tick();
+    const activeCooldown = timers.at(-1);
+    check(
+      "second partial reconnect coalesces onto a cooldown timer",
+      pending.length === 4 && activeCooldown?.active === true && activeCooldown.delayMs === 14_000,
+      { fetches: pending.length, delayMs: activeCooldown?.delayMs },
+    );
+    // Firing the cooldown timer runs the single deferred continuity refetch.
+    clockMs = 28_000;
+    activeCooldown.callback();
+    await tick();
+    check("cooldown timer expiry runs the deferred continuity refetch", pending.length === 5, {
+      fetches: pending.length,
+    });
+    // Failure clears cooldown so a reconnect recovers immediately without waiting 15 s.
+    pending[4].reject(new Error("transient outage"));
+    await tick();
+    await tick();
+    clockMs = 28_500;
+    feed.start();
+    await tick();
+    check("reconnect after fetch failure bypasses cooldown immediately", pending.length === 6, {
+      fetches: pending.length,
+    });
+    pending[5].resolve(jsonResponse({ complete: false, files: [] }));
+    await tick();
+    await tick();
+    // Backward clock jump (clockMs < lastPartialContinuityAt) fails open immediately.
+    clockMs = 1_000;
+    feed.start();
+    await tick();
+    check("backward clock skew fails open instead of pinning cooldown", pending.length === 7, {
+      fetches: pending.length,
+    });
+    feed.dispose();
+  }
 }
 
 // A steady staged change that finishes while a refetch is in flight must not

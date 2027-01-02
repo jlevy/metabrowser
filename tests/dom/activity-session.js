@@ -321,17 +321,35 @@ function createMiniDocument() {
           node._textContent = "";
           node._innerHTML = String(val);
           if (node._innerHTML.includes("data-chip-key")) {
-            const groupRe = /<span([^>]*)>([\s\S]*?)<\/span>/g;
+            const openGroupRe = /<span([^>]*\bclass="[^"]*\bchip-group\b[^"]*"[^>]*)>/g;
+            const spanTagRe = /<(\/?)span\b[^>]*>/g;
             const attrRe = /([a-zA-Z0-9_-]+)="([^"]*)"/g;
             const btnRe = /<button([^>]*)>([\s\S]*?)<\/button>/g;
             let matchedGroup = false;
-            for (const gm of node._innerHTML.matchAll(groupRe)) {
+            for (const gm of node._innerHTML.matchAll(openGroupRe)) {
+              const bodyStart = gm.index + gm[0].length;
+              spanTagRe.lastIndex = bodyStart;
+              let depth = 1;
+              let bodyEnd = -1;
+              for (const tm of node._innerHTML.matchAll(spanTagRe)) {
+                if (tm.index < bodyStart) {
+                  continue;
+                }
+                depth += tm[1] === "/" ? -1 : 1;
+                if (depth === 0) {
+                  bodyEnd = tm.index;
+                  break;
+                }
+              }
+              if (bodyEnd < 0) {
+                continue;
+              }
               matchedGroup = true;
               const span = doc.createElement("span");
               for (const am of gm[1].matchAll(attrRe)) {
                 span.setAttribute(am[1], am[2]);
               }
-              for (const bm of gm[2].matchAll(btnRe)) {
+              for (const bm of node._innerHTML.slice(bodyStart, bodyEnd).matchAll(btnRe)) {
                 const btn = doc.createElement("button");
                 for (const am of bm[1].matchAll(attrRe)) {
                   btn.setAttribute(am[1], am[2]);

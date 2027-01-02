@@ -1237,6 +1237,94 @@ async function main() {
         fieldDiags,
       };
     })()`);
+    // Embedded root-array `.structured-subtable` mounted inside `.table-view > .table-record`
+    // must keep `table-layout: auto`, default row cursor, and `--panel-cell-padding` on headers
+    // without `.table-view .table-scroll > .data-grid` rules leaking across sibling panes.
+    measured.softschemaSubtablePaint = await chrome.evaluate(`(async () => {
+      const rec = __t().q(".table-record");
+      const mainGrid = __t().q(".table-scroll > .data-grid");
+      const mainRow = mainGrid?.querySelector("tbody tr:not(.table-spacer)");
+      const host = document.createElement("div");
+      host.className = "table-record-value table-record-json";
+      rec.append(host);
+      const tokenProbe = document.createElement("div");
+      tokenProbe.style.padding = "var(--panel-cell-padding)";
+      rec.append(tokenProbe);
+      const readPage = async () => ({
+        status: "ready",
+        format: "json",
+        document_count: 1,
+        node: {
+          kind: "array",
+          child_count: 2,
+          record_table_pointer: "",
+          record_table_columns: ["symbol", "exchange", "price"],
+        },
+        children: [
+          {
+            segment: 0,
+            node: {
+              kind: "object",
+              child_count: 3,
+              children: [
+                { segment: "symbol", node: { kind: "string", value: "ACME", child_count: 0 } },
+                { segment: "exchange", node: { kind: "string", value: "NYSE", child_count: 0 } },
+                { segment: "price", node: { kind: "number", value: "100", child_count: 0 } },
+              ],
+            },
+          },
+          {
+            segment: 1,
+            node: {
+              kind: "object",
+              child_count: 3,
+              children: [
+                { segment: "symbol", node: { kind: "string", value: "BETA", child_count: 0 } },
+                { segment: "exchange", node: { kind: "string", value: "NASDAQ", child_count: 0 } },
+                { segment: "price", node: { kind: "number", value: "200", child_count: 0 } },
+              ],
+            },
+          },
+        ],
+        next_offset: null,
+      });
+      const handle = await window.metabrowser.mountStructuredExcerpt(host, {
+        label: "Listings",
+        ext: ".json",
+        path: "entities/broken.md",
+        pages: async () => ({
+          table: readPage,
+          tree: async () => [],
+          source: async () => ({ status: "ready", format: "json", source_text: "[]" }),
+          copyRow: async () => "{}",
+        }),
+      });
+      try {
+        for (let i = 0; i < 60 && !host.querySelector(".structured-subtable"); i++) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        const subtable = host.querySelector(".structured-subtable");
+        const th = subtable?.querySelector("thead th");
+        const tr = subtable?.querySelector("tbody tr");
+        const probeStyle = getComputedStyle(tokenProbe);
+        const thStyle = th ? getComputedStyle(th) : null;
+        return {
+          hasSubtable: Boolean(subtable),
+          subtableLayout: subtable ? getComputedStyle(subtable).tableLayout : null,
+          subtableRowCursor: tr ? getComputedStyle(tr).cursor : null,
+          subtableThPaddingTop: thStyle?.paddingTop ?? null,
+          subtableThPaddingBottom: thStyle?.paddingBottom ?? null,
+          tokenPaddingTop: probeStyle.paddingTop,
+          tokenPaddingBottom: probeStyle.paddingBottom,
+          mainGridLayout: mainGrid ? getComputedStyle(mainGrid).tableLayout : null,
+          mainGridRowCursor: mainRow ? getComputedStyle(mainRow).cursor : null,
+        };
+      } finally {
+        handle?.dispose?.();
+        host.remove();
+        tokenProbe.remove();
+      }
+    })()`);
     await shot("9-softschema-record");
     phase("softschema");
     measured.exceptions = problems;

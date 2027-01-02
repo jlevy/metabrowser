@@ -112,7 +112,7 @@ import Testing
 
     @Test func commandConstantsNameTheUvAndMetabInstallCommands() {
         #expect(SetupGuide.uvInstallCommand == "curl -LsSf https://astral.sh/uv/install.sh | sh")
-        #expect(SetupGuide.metabInstallCommand == "uv tool install metabrowser@latest")
+        #expect(SetupGuide.metabInstallCommand == "uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'")
     }
 
     @Test func placesLookedSummaryKeepsFoundAndStandardLocationsWhileCollapsingLongMissingPathRuns() {

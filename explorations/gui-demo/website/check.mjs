@@ -184,6 +184,7 @@ try {
       theme,
       [main, ".tabs"],
       [
+        [".mb-hero-wordmark", "Public Sans"],
         [".mb-hero > h1", "Gelasio"],
         [".mb-hero > h1 + p", "Public Sans"],
         [".mb-card-body", "Public Sans"],
@@ -222,11 +223,25 @@ try {
 
       const siteHeaders = document.querySelectorAll("header.mb-site-header").length;
       const kpressSiteHeaders = document.querySelectorAll(".kpress-site-header").length;
+      const tabsEl = document.querySelector(".mb-showcase .tabs");
+      const tabsRect = tabsEl.getBoundingClientRect();
+      const captionEl = document.querySelector(".mb-showcase-caption");
+      const captionRect = captionEl.getBoundingClientRect();
       const frame = document.querySelector(".mb-showcase-frame").getBoundingClientRect();
       const footEl = document.querySelector(".mb-showcase-foot");
       const foot = footEl.getBoundingClientRect();
+      const actionsRect = footEl.querySelector(".actions").getBoundingClientRect();
       const tourEl = document.getElementById("tour");
       const tourRect = tourEl.getBoundingClientRect();
+      const frameTopBeforeTabs = frame.top;
+      let maxFrameTopShift = 0;
+      const showcaseTabs = [...tabsEl.querySelectorAll("a")];
+      for (const tab of showcaseTabs) {
+        tab.click();
+        const nextTop = document.querySelector(".mb-showcase-frame").getBoundingClientRect().top;
+        maxFrameTopShift = Math.max(maxFrameTopShift, Math.abs(nextTop - frameTopBeforeTabs));
+      }
+      showcaseTabs[0].click();
       const wordmark = document.querySelector(".mb-site-header .wordmark").getBoundingClientRect();
       const nav = document.querySelector(".mb-site-header nav").getBoundingClientRect();
       const settings = document.getElementById("settings-btn").getBoundingClientRect();
@@ -311,6 +326,15 @@ try {
       return {
         siteHeaders,
         kpressSiteHeaders,
+        captionAboveFrameGap: frame.top - captionRect.bottom,
+        captionBelowTabsGap: captionRect.top - tabsRect.bottom,
+        captionCenterOffset: Math.abs(
+          (captionRect.left + captionRect.right) / 2 - (frame.left + frame.right) / 2,
+        ),
+        actionsCenterOffset: Math.abs(
+          (actionsRect.left + actionsRect.right) / 2 - (frame.left + frame.right) / 2,
+        ),
+        maxFrameTopShift,
         captionGap: foot.top - frame.bottom,
         tourInFoot: footEl.contains(tourEl),
         tourBelowFoot: tourRect.top >= foot.bottom - 1,
@@ -346,8 +370,29 @@ try {
       `${theme} settings button clipped past viewport (${homeMetrics.settingsRight} > ${homeMetrics.viewportWidth})`,
     );
     assert.ok(
+      homeMetrics.captionBelowTabsGap >= 10,
+      `${theme} showcase caption must sit cleanly below tabs (gap=${homeMetrics.captionBelowTabsGap}px)`,
+    );
+    assert.ok(
+      homeMetrics.captionAboveFrameGap >= 10,
+      `${theme} showcase caption must sit cleanly above frame (gap=${homeMetrics.captionAboveFrameGap}px)`,
+    );
+    assert.ok(
+      homeMetrics.captionCenterOffset <= 2,
+      `${theme} showcase caption must be centered above frame (offset=${homeMetrics.captionCenterOffset}px)`,
+    );
+    assert.ok(
+      homeMetrics.actionsCenterOffset <= 2,
+      `${theme} showcase actions must be centered below frame (offset=${homeMetrics.actionsCenterOffset}px)`,
+    );
+    assert.equal(
+      homeMetrics.maxFrameTopShift,
+      0,
+      `${theme} switching showcase tabs must not shift frame vertically (shift=${homeMetrics.maxFrameTopShift}px)`,
+    );
+    assert.ok(
       homeMetrics.captionGap >= 10,
-      `${theme} showcase caption must be separated from frame (gap=${homeMetrics.captionGap}px)`,
+      `${theme} showcase actions must be separated from frame (gap=${homeMetrics.captionGap}px)`,
     );
     assert.equal(
       homeMetrics.tourInFoot,
@@ -457,7 +502,7 @@ try {
     await assertLinkCardHoverNoUnderline(theme);
     await evaluate(`document.querySelector('${docs}').click()`);
     await waitFor(
-      `document.querySelector('${docs}.active') && !!document.querySelector('.mb-doc-sidebar .mb-doc-nav-item.active')`,
+      `document.querySelector('${main} a.tab-btn.active[aria-current="page"]')?.textContent?.trim() === "Docs" && !!document.querySelector('.mb-doc-sidebar .mb-doc-nav-item.active')`,
     );
     await evaluate(`document.querySelector('.mb-doc-sidebar a[href="installation.html"]').click()`);
     await waitFor(
@@ -576,6 +621,59 @@ try {
     await evaluate("document.querySelector('#settings-menu [data-font-choice=\"sans\"]').click()");
     await waitFor("document.documentElement.dataset.kpressProseFont === 'sans'");
     await evaluate("document.getElementById('settings-btn').click()");
+
+    // Verify medium-width docs layout (768px..959px, sidebar hidden, card shadow active):
+    // document card must keep clean symmetric padding on both sides, never flush left.
+    await send("Page.navigate", { url: new URL("docs/working-with-agents.html", url).href });
+    await waitFor("document.readyState === 'complete'");
+    for (const width of [840, 920]) {
+      await send("Emulation.setDeviceMetricsOverride", {
+        width,
+        height: 900,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
+      const med = await evaluate(`(() => {
+        const pane = document.querySelector(".mb-doc-pane");
+        const card = document.querySelector(".kpress-long-text");
+        const bar = document.querySelector(".mb-site-bar");
+        const barCs = getComputedStyle(bar);
+        const paneRect = pane.getBoundingClientRect();
+        const cardRect = card.getBoundingClientRect();
+        const cardShadow = getComputedStyle(card).boxShadow;
+        return {
+          width: window.innerWidth,
+          cardLeftGap: Math.round((cardRect.left - paneRect.left) * 100) / 100,
+          cardRightGap: Math.round((pane.clientWidth - (cardRect.right - paneRect.left)) * 100) / 100,
+          headerPadLeft: parseFloat(barCs.paddingLeft),
+          paneOverflow: pane.scrollWidth - pane.clientWidth,
+          cardShadow,
+        };
+      })()`);
+      assert.ok(
+        med.cardLeftGap >= med.headerPadLeft - 0.5,
+        `${theme} medium-width (${width}px) docs card must keep left padding >= header gutter: ${JSON.stringify(med)}`,
+      );
+      assert.ok(
+        med.cardRightGap >= med.headerPadLeft - 0.5,
+        `${theme} medium-width (${width}px) docs card must keep right padding >= header gutter: ${JSON.stringify(med)}`,
+      );
+      assert.ok(
+        Math.abs(med.cardLeftGap - med.cardRightGap) <= 2,
+        `${theme} medium-width (${width}px) docs card must stay centered with symmetric side gutters: ${JSON.stringify(med)}`,
+      );
+      assert.ok(
+        med.paneOverflow <= 0,
+        `${theme} medium-width (${width}px) docs pane must not overflow horizontally: ${JSON.stringify(med)}`,
+      );
+    }
+    await send("Emulation.setDeviceMetricsOverride", {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
     console.log(`${theme} passed`);
   }
 } finally {

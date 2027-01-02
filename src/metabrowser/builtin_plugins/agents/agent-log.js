@@ -367,7 +367,8 @@ function renderFilterBar(events, state) {
 
   const options = kinds.map((kind) => ({
     value: kind,
-    label: `${kindLabel(kind)} (${mb.formatInteger(counts[kind])})`,
+    label: kindLabel(kind),
+    tally: mb.formatInteger(counts[kind]),
   }));
   return (
     '<div class="agent-log-filter-bar">' +

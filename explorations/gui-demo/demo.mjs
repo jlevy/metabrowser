@@ -96,9 +96,9 @@ export const DEMOS = {
     scenario: "pr-review.vidtk.md",
     set: [],
     deliver: ["--webp", "--still"],
-    pulls: [974],
+    pulls: [974, 1414, 1415, 1420, 1421, 1422, 1424, 1425],
     about:
-      "Pulls list, # Quick Search, Guided Review, PR Commits (M), Docs diff, Split/Unified, and Issues (I)",
+      "Pulls list, native GitHub stacked PRs, # Quick Search, Guided Review, PR Commits (M), Docs diff, Split/Unified, and Issues (I)",
   },
   "quick-chrome": {
     scenario: "quick.vidtk.md",
@@ -370,6 +370,42 @@ async function checkUi(scenario, settings, out, env) {
 }
 
 /**
+ * Pre-capture health gate for live demo filming: assert the local server reports online
+ * (green) Cloud Status so no filmed video or still shows a degraded/offline cloud.
+ * @param {string} base
+ */
+async function assertServerOnline(base) {
+  const deadline = Date.now() + 15000;
+  let last = null;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`${base}/api/health`, { signal: AbortSignal.timeout(2000) });
+      if (response.ok) {
+        const body = await response.json();
+        last = body;
+        const conn = body?.connectivity;
+        const ghHost = conn?.hosts?.["github.com"];
+        if (
+          body?.level === "online" &&
+          conn?.state === "online" &&
+          conn?.manual_offline === false &&
+          (!ghHost || ghHost.state === "online")
+        ) {
+          return;
+        }
+      }
+    } catch {
+      // Retry until deadline.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(
+    `Pre-capture health gate failed: expected online (green) Cloud Status on ${base}/api/health, ` +
+      `got ${JSON.stringify({ level: last?.level, connectivity: last?.connectivity })}`,
+  );
+}
+
+/**
  * Set up the app and run a demo or a UI check against the same warmed server.
  * @param {string} name @param {string[]} argv @param {boolean} [inspectUi]
  */
@@ -386,7 +422,10 @@ async function make(name, argv, inspectUi = false) {
   }
   const pulls = usesPulls(demo);
   const githubAt = ours.indexOf("--github");
-  const github = githubAt < 0 ? (pulls ? "live" : "cache") : ours[githubAt + 1];
+  // Live demo filming defaults to `live` so Cloud Status stays online (green) across all
+  // demos; `--check-ui` keeps `cache` for local non-Pulls scenarios.
+  const github =
+    githubAt < 0 ? (inspectUi ? (pulls ? "live" : "cache") : "live") : ours[githubAt + 1];
   if (github !== "live" && github !== "cache") {
     throw new Error(`--github is live or cache, not "${github}"`);
   }
@@ -441,6 +480,9 @@ async function make(name, argv, inspectUi = false) {
       console.log(`UI check: ${out}`);
       process.exitCode = await checkUi(scenario, settings, out, env);
       return;
+    }
+    if (github === "live") {
+      await assertServerOnline(server.base);
     }
     const { status } = await vidtk(
       ["make", scenario, ...settings, ...demo.deliver, "--out", out, ...passed],

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,9 @@ import pytest
 from click.testing import CliRunner
 from starlette.testclient import TestClient
 
+from metabrowser.builtin_plugins.code_analysis import fdu_status as fdu_status_mod
 from metabrowser.builtin_plugins.code_analysis.fdu_status import (
+    CODE_ANALYSIS_ENABLED,
     FDU_MINIMUM_LABEL,
     INSTALL_COMMAND,
     INSTALL_PAGE,
@@ -84,7 +87,61 @@ def test_fdu_upgrade_remedy_matches_install_method(tmp_path: Path) -> None:
     assert other_remedy.url == INSTALL_PAGE
 
 
+def test_code_analysis_disabled_by_default_without_spawning_fdu(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With the default flag off, code-analysis stays disabled and never spawns fdu."""
+    assert CODE_ANALYSIS_ENABLED is False
+    monkeypatch.setenv(
+        "PATH",
+        f"{_STATUS_GH}{os.pathsep}{_STATUS_FDU}{os.pathsep}{os.environ.get('PATH', '')}",
+    )
+    monkeypatch.setenv("FAKE_FDU_STATUS", "ok")
+    forget_fdu_status()
+
+    real_run = subprocess.run
+
+    def _forbid_fdu(args: Any, *pos: Any, **kwargs: Any) -> Any:
+        cmd = args[0] if isinstance(args, (list, tuple)) and args else str(args)
+        if Path(str(cmd)).name == "fdu":
+            raise AssertionError(f"fdu subprocess must not be spawned while disabled: {args!r}")
+        return real_run(args, *pos, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", _forbid_fdu)
+
+    avail = plugin_availability()
+    assert avail.enabled is False
+    assert avail.doctor_state == "info"
+    assert avail.summary == "Disabled while in progress"
+    assert avail.check_id == "fdu"
+    assert avail.check_title == "fdu (Code Analysis)"
+    assert avail.remedy is None
+
+    result = discover_plugins()
+    assert result.errors == []
+    assert "code-analysis" not in {p.name for p in result.plugins}
+    assert "code-analysis" not in plugin_asset_trees(result.plugins)
+    assert not any(view.id == "code" for plugin in result.plugins for view in plugin.manifest.view)
+    assert not any(
+        "code-analysis" in getattr(route, "path", "")
+        for route in build_plugin_routes(result.plugins)
+    )
+    disabled = next(d for d in result.disabled if d.plugin.name == "code-analysis")
+    assert disabled.availability == avail
+
+    doc_res = _runner.invoke(_cli, ["doctor", "--json"])
+    assert doc_res.exit_code == 0
+    doc = json.loads(doc_res.stdout)
+    assert doc["ok"] is True
+    fdu_chk = next(c for c in doc["checks"] if c["id"] == "fdu")
+    assert fdu_chk["title"] == "fdu (Code Analysis)"
+    assert fdu_chk["state"] == "info"
+    assert fdu_chk["summary"] == "Disabled while in progress"
+    assert fdu_chk["remedy"] is None
+
+
 def test_code_analysis_self_disables_when_fdu_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fdu_status_mod, "CODE_ANALYSIS_ENABLED", True)
     clean_path = _path_without_fdu(f"{_STATUS_GH}{os.pathsep}{os.environ.get('PATH', '')}")
     monkeypatch.setenv("PATH", clean_path)
     forget_fdu_status()
@@ -123,6 +180,7 @@ def test_code_analysis_self_disables_when_fdu_missing(monkeypatch: pytest.Monkey
 def test_code_analysis_enables_automatically_when_fdu_available(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(fdu_status_mod, "CODE_ANALYSIS_ENABLED", True)
     monkeypatch.setenv(
         "PATH",
         f"{_STATUS_GH}{os.pathsep}{_STATUS_FDU}{os.pathsep}{os.environ.get('PATH', '')}",
@@ -172,6 +230,7 @@ def test_code_analysis_enables_automatically_when_fdu_available(
 def test_incompatible_fdu_leaves_no_code_tab_routes_or_assets(
     monkeypatch: pytest.MonkeyPatch, variant: str
 ) -> None:
+    monkeypatch.setattr(fdu_status_mod, "CODE_ANALYSIS_ENABLED", True)
     monkeypatch.setenv(
         "PATH",
         f"{_STATUS_GH}{os.pathsep}{_STATUS_FDU}{os.pathsep}{os.environ.get('PATH', '')}",
@@ -193,6 +252,7 @@ def test_incompatible_fdu_leaves_no_code_tab_routes_or_assets(
 def test_code_analysis_disables_with_warning_when_fdu_too_old_or_failed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(fdu_status_mod, "CODE_ANALYSIS_ENABLED", True)
     monkeypatch.setenv(
         "PATH",
         f"{_STATUS_GH}{os.pathsep}{_STATUS_FDU}{os.pathsep}{os.environ.get('PATH', '')}",

@@ -497,6 +497,62 @@ th.event-log-cell:nth-child(7) {
 
 /* ── Errors ─────────────────────────────────────────────────── */
 
+.event-log-connectivity {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  background: var(--sidebar-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-document);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: var(--tabular-numerals);
+}
+
+.event-log-connectivity-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.event-log-connectivity-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.event-log-connectivity-item:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.event-log-connectivity-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.event-log-connectivity-item[data-tone="ok"] .event-log-connectivity-text {
+  color: var(--event-log-ok);
+}
+
+.event-log-connectivity-item[data-tone="degraded"] .event-log-connectivity-text {
+  color: var(--status-warning-text);
+}
+
+.event-log-connectivity-item[data-tone="failed"] .event-log-connectivity-text {
+  color: var(--event-log-failed);
+}
+
+.event-log-connectivity-item[data-tone="quiet"] .event-log-connectivity-text {
+  color: var(--muted);
+}
+
 .event-log-cause {
   margin: 0 0 12px;
   padding: 8px 12px;

@@ -70,8 +70,8 @@
    * `key`, on a dropdown's option, is the letter that chooses its row while the menu is
    * open and has focus; the shell's keymap gives it to the shortcut registry.
    * @typedef {{value: string, label: string, tip?: string, className?: string,
-   *            count?: number | string, icon?: string, iconClass?: string,
-   *            ageClass?: string, key?: string}} ChipOption
+   *            count?: number | string, tally?: number | string, icon?: string,
+   *            iconClass?: string, ageClass?: string, key?: string}} ChipOption
    * @typedef {{key: string, select?: string, layout?: string, label: string,
    *            options: ChipOption[], value: string | string[] | null,
    *            className?: string, showCheck?: boolean}} ChipGroupSpec
@@ -100,10 +100,19 @@
             : ` aria-pressed="${on}"`;
         const tip = opt.tip ? ` data-tip-text="${esc(opt.tip)}"` : "";
         const extra = opt.className ? ` ${esc(opt.className)}` : "";
+        const tallyText =
+          typeof opt.tally === "number"
+            ? Number.isFinite(opt.tally)
+              ? opt.tally.toLocaleString()
+              : ""
+            : opt.tally !== undefined && opt.tally !== null
+              ? String(opt.tally).trim()
+              : "";
+        const tally = tallyText ? `<span class="control-tally"> ${esc(tallyText)}</span>` : "";
         return (
           `<button type="button" class="chip${extra}"` +
           ` data-chip-key="${esc(spec.key)}" data-chip-value="${esc(opt.value)}"` +
-          `${state}${tip}>${esc(opt.label)}</button>`
+          `${state}${tip}>${esc(opt.label)}${tally}</button>`
         );
       })
       .join("");
@@ -468,12 +477,26 @@
         continue;
       }
       const style = view.getComputedStyle(line);
-      const room =
+      const actualRoom =
         line.getBoundingClientRect().width -
         parseFloat(style.paddingLeft) -
         parseFloat(style.paddingRight) -
         parseFloat(style.borderLeftWidth) -
         parseFloat(style.borderRightWidth);
+      // Inside `.tree-pane > *`, `--pane-header-padding-x` snaps `--pane-header-padding-x-raw`
+      // (`clamp(8px, 4cqi, 20px)`) to whole pixels (`round(nearest, 4cqi, 1px)`), so
+      // `actualRoom` dips by -1 px at every 25 px step boundary where padding jumps +1 px on
+      // each side. That padding is already deducted once (either on `line` itself or on its
+      // parent `.nav-toolbar`), so deduct only the rounding slack (`<= 2 px`) between the
+      // snapped padding and its continuous upper bound `rawPad + 0.5` — never the full
+      // padding a second time. `room` stays strictly monotonic in pane width and <= `actualRoom`.
+      const rawPad = parseFloat(style.getPropertyValue("--pane-header-padding-x-raw"));
+      const snappedPad = parseFloat(style.getPropertyValue("--pane-header-padding-x"));
+      const snapSlack =
+        Number.isFinite(rawPad) && rawPad > 0 && Number.isFinite(snappedPad) && snappedPad > 0
+          ? Math.max(0, 2 * (rawPad + 0.5 - snappedPad))
+          : 0;
+      const room = actualRoom - snapSlack;
       const fits = joinedGroupFits({ joined: joinedWidth(group), room });
       if (fits && group.hasAttribute("data-fit")) {
         group.removeAttribute("data-fit");

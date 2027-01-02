@@ -746,7 +746,7 @@ async function run() {
     assert.ok(whileHeld.sameBlocks, "the blocks that showed stay, the same node, while held");
     assert.equal(
       whileHeld.heading,
-      "Count to two in the app #7",
+      "#7 Count to two in the app",
       "the record's heading shows while the body is held",
     );
     session.holdMarkdown(false);

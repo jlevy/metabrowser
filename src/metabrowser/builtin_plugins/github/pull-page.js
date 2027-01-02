@@ -416,8 +416,6 @@ export const TABS = Object.freeze([
   "files",
   "checks",
 ]);
-/** How far a title may overhang its two-line box and still be whole: its descenders. */
-const TITLE_OVERHANG_PX = 4;
 /**
  * Each tab's label and key, in `TABS` order. Conversation, the default, keeps its C, and
  * Docs its D. Guided Review takes the R of gui-ded P-*r*, a review's letter, since Docs holds
@@ -7610,6 +7608,10 @@ export function mountPullPage(container, ctx, mb) {
   // number (github/styles.css). Each tab, and each changed file the Files tab is at, has its own
   // counterpart, so the button follows the page's address: the SDK asks once per address.
   const counterpartSlot = h("span", { class: "view-header-end", "data-counterpart": "" });
+  const titleActions = h("div", { class: "github-pull-title-actions" }, [
+    stackColumn,
+    counterpartSlot,
+  ]);
   // The title's row, one node for the page's life: a new one each paint would take the button
   // out of the page and back, closing its menu and dropping its focus.
   const titleRow = h("div", { class: "github-pull-title-row" });
@@ -7666,17 +7668,7 @@ export function mountPullPage(container, ctx, mb) {
       const repeatsOpened = !repeatsClosed && age(pull.created).textContent === updated;
       const also = { label: "updated", iso: pull.updated };
       const title = headerPart("title", [pull.state, pull.title, pull.number], () => {
-        const { heading, titleText } = pullTitle(pull.state, pull.title, pull.number);
-        // Two lines at most: a title cut short there carries the whole of it in its
-        // tooltip. Cut short is a line or more hidden; a title of two lines that fit
-        // overhangs its box by a pixel or two of descender (62 against 60 px, Chrome 152).
-        heading.addEventListener("pointerenter", () => {
-          if (titleText.scrollHeight - titleText.clientHeight > TITLE_OVERHANG_PX) {
-            heading.dataset.tipText = `${pull.title} #${pull.number}`;
-          } else {
-            delete heading.dataset.tipText;
-          }
-        });
+        const { heading } = pullTitle(pull.state, pull.title, pull.number);
         return heading;
       });
       if (changes.has("title")) {
@@ -7745,7 +7737,7 @@ export function mountPullPage(container, ctx, mb) {
         ...(paintReadiness(model.readiness) ? [readinessSlot] : []),
         ...labelNodes,
       ]);
-      placeChildren(titleRow, [title, stackColumn, counterpartSlot]);
+      placeChildren(titleRow, [titleActions, title]);
       children.push(titleRow, stateRow, labelsRow, branchesRow);
       for (const [name, node] of /** @type {[string, HTMLElement][]} */ ([
         ["state", stateRow],
@@ -7764,6 +7756,7 @@ export function mountPullPage(container, ctx, mb) {
       }
       const seed = coldSeed;
       placeChildren(titleRow, [
+        titleActions,
         headerPart("loading title", [model.number, seed], () =>
           seed === null
             ? h("h1", { class: "page-heading github-pull-title" }, [
@@ -7771,8 +7764,6 @@ export function mountPullPage(container, ctx, mb) {
               ])
             : pullTitle(seed.state, seed.title, model.number).heading,
         ),
-        stackColumn,
-        counterpartSlot,
       ]);
       children.push(titleRow);
       // While the record is on its way the header keeps all rows it will have, empty, at
@@ -8159,11 +8150,10 @@ export function mountPullPage(container, ctx, mb) {
       scrollToCommentFragment(body, mb, sessionAbort.signal);
       return;
     }
-    if (typeof mb.navigation?.openRoute === "function") {
-      void mb.navigation.openRoute(safe);
-    } else {
-      window.location.assign(safe);
+    if (typeof mb.navigation?.openRoute === "function" && mb.navigation.openRoute(safe) === true) {
+      return;
     }
+    window.location.assign(safe);
   }
 
   /**

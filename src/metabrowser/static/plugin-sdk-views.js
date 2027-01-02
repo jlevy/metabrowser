@@ -2065,7 +2065,7 @@
     kindLine.textContent = kind;
     const nameLine = doc.createElement("div");
     nameLine.className = "git-ref-menu-name";
-    nameLine.textContent = data.label;
+    global.MetabrowserFormatters.setBreakableUrlContent(nameLine, data.label, doc);
     context.append(kindLine, nameLine);
     const status = doc.createElement("div");
     status.className = "git-ref-menu-status";
@@ -2104,7 +2104,7 @@
     const destination = doc.createElement("div");
     if (url) {
       destination.className = "menu-link-url";
-      destination.textContent = url;
+      global.MetabrowserFormatters.setBreakableUrlContent(destination, url, doc);
       destination.setAttribute("id", `${contextId}-url`);
       destination.setAttribute("aria-hidden", "true");
       const open = externalLinkMenuItem(url, "Open on GitHub", () => close(true));
@@ -4398,7 +4398,7 @@
     const destinationId = `counterpart-url-${++counterpartDestinationId}`;
     destination.setAttribute("id", destinationId);
     destination.setAttribute("aria-hidden", "true");
-    destination.textContent = counterpart.url;
+    global.MetabrowserFormatters.setBreakableUrlContent(destination, counterpart.url, doc);
     let copies = 0;
     const [copy, external] = externalLinkMenuItems(counterpart.url, {
       onActivate: () => close(true),
@@ -6758,7 +6758,10 @@
 
   /** @type {Window["metabrowser"]["mountStructuredNodeTable"]} */
   const mountStructuredNodeTable = async (host, readPage, options) => {
-    const { mountNodeTable } = await import("./structured-node-table.js");
+    const [{ mountNodeTable }] = await Promise.all([
+      import("./structured-node-table.js"),
+      _loadStylesheet("/static/structured-tree.css").catch(() => {}),
+    ]);
     return mountNodeTable(host, readPage, { partialNotice: partialNoticeHtml, ...options });
   };
 

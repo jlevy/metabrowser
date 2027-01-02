@@ -1,12 +1,13 @@
 import CoreGraphics
 
-/// Where the app icon's mark sits in the title bar's trailing accessory, which links to
-/// the project on GitHub. AppKit places a trailing accessory flush with the window's
+/// Where the app icon's mark sits in the title bar's trailing accessory, which opens the
+/// Metabrowser project menu. AppKit places a trailing accessory flush with the window's
 /// trailing edge and as tall as the title bar (measured on macOS 26.5).
 ///
 /// The mark is 13 points tall and centered in the title bar's height, as the window
-/// buttons are. Its ink ends about 14 points before the window's trailing edge, and a
-/// square-cornered hover highlight reaches 3 points past it on every side.
+/// buttons are. Its ink ends about 14 points before the window's trailing edge, and its
+/// rounded hover highlight shares `NativeChromeStyle.titleBarControlHeight` (`22 pt`) and
+/// `NativeChromeStyle.cornerRadius` with every adjacent title-bar button.
 public nonisolated struct TitleBarMarkLayout: Equatable, Sendable {
     public static let markHeight: CGFloat = 13
     /// From the mark's ink to the window's trailing edge: 14 points. Compared by eye with
@@ -15,12 +16,20 @@ public nonisolated struct TitleBarMarkLayout: Equatable, Sendable {
     /// keeps the mark clear of the window's rounded top corner, which the 9 points it first
     /// had crowded.
     public static let edgeGap: CGFloat = 14
-    /// How far the hover highlight reaches past the mark's ink, on every side.
-    public static let highlightPadding = CGSize(width: 3, height: 3)
-    /// The hover highlight's corner radius: none, square as the web page's hover on the
-    /// heading that names the folder (`.header-path`, whose `border-radius` is the
-    /// chrome radius, 0, measured in Chrome).
-    public static let highlightCornerRadius: CGFloat = 0
+    /// The hover highlight's height: shared with every other interactive title-bar control
+    /// (`NativeChromeStyle.titleBarControlHeight`) so the mark's hover plate matches the
+    /// height and vertical center of the adjacent navigation buttons by construction.
+    public static let highlightHeight: CGFloat = NativeChromeStyle.titleBarControlHeight
+    /// How far the hover highlight reaches past the mark's ink: `5 pt` horizontally (a
+    /// whole point so the leading stem stays crisp, matching `NavigationURLButton`'s
+    /// horizontal ink margin) and `(highlightHeight - markHeight) / 2` vertically so the
+    /// plate height equals `NativeChromeStyle.titleBarControlHeight`.
+    public static let highlightPadding = CGSize(
+        width: 5,
+        height: (highlightHeight - markHeight) / 2)
+    /// The hover highlight's corner radius: shared with every other interactive title-bar
+    /// control (`NativeChromeStyle.cornerRadius`).
+    public static let highlightCornerRadius: CGFloat = NativeChromeStyle.cornerRadius
 
     /// The accessory's width: the highlight's reach before the mark, the mark, and the
     /// edge gap, rounded up to a whole point, so the accessory, flush with the window's
