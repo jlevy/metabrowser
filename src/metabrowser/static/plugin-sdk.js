@@ -153,6 +153,20 @@
 
   // Internal registry: kindId -> Map<viewId, {render, dispose?}>.
   const _viewRegistry = new Map();
+  // Built-in/base `(kindId, viewId)` slots registered outside hot backend plugins
+  // are non-overridable by remote plugins.
+  /** @type {Set<string>} */
+  const _builtinViewSlots = new Set();
+  /** @type {((detail: MetabrowserPublicOverlayChangeDetail) => void) | null} */
+  let _onOverlayChanged = null;
+  /** @type {any} */
+  let _overlayController = null;
+  /** @type {MetabrowserPublicPluginAssetsConfig | null} */
+  let _lastAssetsConfig = null;
+  /** @type {string | null} */
+  let _serverInstanceId = null;
+  let _pluginGeneration = 0;
+  let _overlayDigest = "base";
   /** Bounds a missing manifest-owned plugin asset load/error event. */
   const _pluginAssetLoadTimeoutMs = 10_000;
   /** Detects cached stylesheets whose browsers expose `sheet` without a load event. */
@@ -320,10 +334,10 @@
     });
   }
 
-  /** @param {{plugins: Record<string, MetabrowserPluginAssets>, kinds: Record<string, string[]>}} config */
-  function configureAssets(config) {
-    _plugins = new Map(Object.entries(config.plugins));
-    _pluginKinds = new Map(Object.entries(config.kinds));
+  /** @param {MetabrowserPublicPluginAssetsConfig} config */
+  function _replaceAssetTable(config) {
+    _plugins = new Map(Object.entries(config.plugins || {}));
+    _pluginKinds = new Map(Object.entries(config.kinds || {}));
     for (const [kind, names] of _pluginKinds) {
       for (const name of names) {
         if (!_plugins.has(name)) {
@@ -331,6 +345,107 @@
         }
       }
     }
+    if (typeof config.server_instance_id === "string") {
+      _serverInstanceId = config.server_instance_id;
+    }
+    if (typeof config.generation === "number") {
+      _pluginGeneration = config.generation;
+    }
+    if (typeof config.overlay_digest === "string") {
+      _overlayDigest = config.overlay_digest;
+    }
+    _lastAssetsConfig = config;
+  }
+
+  function _clearPluginCaches(name) {
+    _pluginLoads.delete(name);
+    _pluginStyleLoads.delete(name);
+    const prefix = `${name}:`;
+    for (const key of Array.from(_pluginAssetLoads.keys())) {
+      if (key.startsWith(prefix)) {
+        _pluginAssetLoads.delete(key);
+      }
+    }
+    if (global.document?.head?.querySelectorAll) {
+      for (const el of global.document.head.querySelectorAll(
+        `[data-metabrowser-plugin-asset^="${name}:"], link[rel="modulepreload"][data-metabrowser-plugin="${name}"]`,
+      )) {
+        el.remove?.();
+      }
+    }
+  }
+
+  async function _ensureOverlayController() {
+    if (_overlayController) {
+      return _overlayController;
+    }
+    if (!global.MetabrowserBackendOverlay) {
+      await ensureAsset("backend-overlay");
+    }
+    if (!_overlayController && global.MetabrowserBackendOverlay) {
+      _overlayController = global.MetabrowserBackendOverlay.createOverlayController({
+        registerView: _registerViewInternal,
+        unregisterView,
+        clearPluginCaches: _clearPluginCaches,
+        replaceAssetTable: _replaceAssetTable,
+        getBaseSdk: () => global.metabrowser,
+        onOverlayChanged: (detail) => {
+          _onOverlayChanged?.(detail);
+        },
+      });
+      if (_lastAssetsConfig) {
+        _overlayController.applyAssetsConfig(_lastAssetsConfig, { initial: true });
+      }
+    }
+    return _overlayController;
+  }
+
+  /** @param {MetabrowserPublicPluginAssetsConfig} config */
+  function configureAssets(config) {
+    if (_overlayController) {
+      _overlayController.applyAssetsConfig(config);
+      return;
+    }
+    _replaceAssetTable(config);
+  }
+
+  async function reconcilePlugins(signalMeta) {
+    if (!signalMeta || typeof signalMeta !== "object") {
+      return { fetched: false, applied: false, changed: false };
+    }
+    const incomingGen =
+      typeof signalMeta.generation === "number"
+        ? signalMeta.generation
+        : typeof signalMeta.plugin_generation === "number"
+          ? signalMeta.plugin_generation
+          : null;
+    const incomingInstance =
+      typeof signalMeta.server_instance_id === "string" ? signalMeta.server_instance_id : null;
+    const incomingDigest =
+      typeof signalMeta.overlay_digest === "string" ? signalMeta.overlay_digest : null;
+    if (
+      !_overlayController &&
+      incomingInstance === _serverInstanceId &&
+      incomingGen === _pluginGeneration &&
+      (incomingDigest === null || incomingDigest === _overlayDigest)
+    ) {
+      return { fetched: false, applied: false, changed: false };
+    }
+    const ctrl = await _ensureOverlayController();
+    if (!ctrl) {
+      return { fetched: false, applied: false, changed: false };
+    }
+    return ctrl.reconcileFromServer(signalMeta, async () => {
+      const resp = await fetch("/api/plugins/assets", { cache: "no-store" });
+      if (!resp.ok) {
+        throw new Error(`/api/plugins/assets returned HTTP ${resp.status}`);
+      }
+      return resp.json();
+    });
+  }
+
+  function setOnOverlayChanged(listener) {
+    _onOverlayChanged = typeof listener === "function" ? listener : null;
   }
 
   /** @type {Map<string, Promise<unknown>>} */
@@ -398,6 +513,7 @@
     preload = global.document.createElement("link");
     preload.setAttribute("rel", "modulepreload");
     preload.setAttribute("href", descriptor.module);
+    preload.setAttribute("data-metabrowser-plugin", descriptor.name);
     global.document.head.append(preload);
     return styles;
   }
@@ -411,6 +527,25 @@
     let loading = null;
     const promise = (async () => {
       try {
+        if (descriptor.hotLoadable === true) {
+          const ctrl = await _ensureOverlayController();
+          const claim = ctrl?.beginHotImport(descriptor);
+          if (!claim) {
+            return {};
+          }
+          await _startPluginAssets(descriptor);
+          for (let index = 0; index < descriptor.scripts.length; index += 1) {
+            await _ensurePluginAsset(
+              `${descriptor.name}:script:${index}`,
+              "script",
+              descriptor.scripts[index],
+              {},
+            );
+          }
+          const mod = await import(descriptor.module);
+          await ctrl.completeHotActivation(descriptor, mod, claim);
+          return mod;
+        }
         await _startPluginAssets(descriptor);
         for (let index = 0; index < descriptor.scripts.length; index += 1) {
           await _ensurePluginAsset(
@@ -550,15 +685,19 @@
 
   global.MetabrowserPluginHost = Object.freeze({
     attachFileCatalog,
+    clearPluginCaches: _clearPluginCaches,
     configureAssets,
     isOwnedDelegate,
     loadPluginsForKind,
     ownsElement,
+    reconcilePlugins,
     registerLoadMoreAction,
+    setOnOverlayChanged,
     shortcutQueue: _shortcutQueue,
+    unregisterView,
   });
 
-  function registerView(kindId, viewId, spec) {
+  function _registerViewInternal(kindId, viewId, spec, options) {
     if (typeof kindId !== "string" || !kindId) {
       throw new Error("registerView: kindId must be a non-empty string");
     }
@@ -568,12 +707,49 @@
     if (!spec || typeof spec.render !== "function") {
       throw new Error("registerView: spec must be { render: function, dispose?: function }");
     }
+    const slotKey = `${kindId}\0${viewId}`;
+    if (options?.hot === true && _builtinViewSlots.has(slotKey)) {
+      console.warn(
+        `metabrowser refused hot plugin attempt to override built-in view (${kindId}, ${viewId})`,
+      );
+      return false;
+    }
     let bucket = _viewRegistry.get(kindId);
     if (!bucket) {
       bucket = new Map();
       _viewRegistry.set(kindId, bucket);
     }
+    if (options?.hot !== true) {
+      _builtinViewSlots.add(slotKey);
+    }
     bucket.set(viewId, spec);
+    return true;
+  }
+
+  function registerView(kindId, viewId, spec) {
+    _registerViewInternal(kindId, viewId, spec, { hot: false });
+  }
+
+  function unregisterView(kindId, viewId, expectedSpec) {
+    const bucket = _viewRegistry.get(kindId);
+    if (!bucket) {
+      return false;
+    }
+    if (bucket.get(viewId) !== expectedSpec) {
+      return false;
+    }
+    bucket.delete(viewId);
+    if (bucket.size === 0) {
+      _viewRegistry.delete(kindId);
+    }
+    return true;
+  }
+
+  async function federate(calls, options) {
+    if (!global.MetabrowserBackendOverlay) {
+      await ensureAsset("backend-overlay");
+    }
+    return global.MetabrowserBackendOverlay.federate(calls, options);
   }
 
   function getRegisteredView(kindId, viewId) {
@@ -1498,6 +1674,7 @@
     render: render,
     escapeHtml: escapeHtml,
     fetchPluginData: fetchPluginData,
+    federate: federate,
     fetchJsonl: fetchJsonl,
     fetchCompleteText: fetchCompleteText,
     fetchText: fetchText,

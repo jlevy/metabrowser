@@ -1257,10 +1257,18 @@
       // attached inside it, out of the container. Detaching twice is harmless.
       releaseShortcutsWithin(container);
       if (typeof record.handle?.dispose === "function") {
-        record.handle.dispose();
+        try {
+          record.handle.dispose();
+        } catch (error) {
+          console.error("plugin view handle.dispose() error:", error);
+        }
       }
       if (typeof renderer.dispose === "function") {
-        renderer.dispose(container);
+        try {
+          renderer.dispose(container);
+        } catch (error) {
+          console.error("plugin view renderer.dispose() error:", error);
+        }
       }
     });
     try {

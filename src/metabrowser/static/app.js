@@ -7020,6 +7020,16 @@ function startFolderHeaderSubscription(path) {
 
 // The partial-content notice's Load more runs the shell's text loader by name.
 window.MetabrowserPluginHost?.registerLoadMoreAction?.("loadMoreCurrentText", loadMoreCurrentText);
+window.MetabrowserPluginHost?.setOnOverlayChanged?.((detail) => {
+  fileCache.clear();
+  fileETags.clear();
+  fileCacheGeneration += 1;
+  window.MetabrowserSurfaceStore?.shell()?.markAllFilesDirty();
+  window.dispatchEvent(new CustomEvent("metabrowser:plugins-changed", { detail }));
+  if (!isGitRevisionSource() && typeof currentPath === "string") {
+    void selectFile(currentPath, undefined, true);
+  }
+});
 
 /** @type {Readonly<MetabrowserViewHeaderBuilders> | null} */
 var viewHeader = null;
@@ -8945,6 +8955,9 @@ function _createInventoryEventSource() {
         if (data.complete === true) {
           inventoryChangeHighlightingActive = true;
         }
+        if (data.server_instance_id !== undefined || data.plugin_generation !== undefined) {
+          void window.MetabrowserPluginHost?.reconcilePlugins?.(data).catch(() => {});
+        }
       } else {
         recentContinuity.dirtyActiveRequest();
         for (const path of fileCache.keys()) {
@@ -8999,6 +9012,17 @@ function _createInventoryEventSource() {
       var detail = JSON.parse(e.data);
       if (detail && typeof detail === "object") {
         window.dispatchEvent(new CustomEvent("metabrowser:health-update", { detail }));
+      }
+    } catch (_e) {
+      /* ignore */
+    }
+  });
+  inventoryEventSource.addEventListener("plugins.changed", (e) => {
+    _noteEsActivity();
+    try {
+      var detail = JSON.parse(e.data);
+      if (detail && typeof detail === "object") {
+        void window.MetabrowserPluginHost?.reconcilePlugins?.(detail).catch(() => {});
       }
     } catch (_e) {
       /* ignore */
