@@ -25,6 +25,16 @@ targets:
   # request. A press on the title opens the pull request; one on the row's change counts
   # shows its files instead, so the point is in the first line.
   pulls.row: { selector: ".github-pulls-row[data-number]", nth: "$1", at: [0.5, 0.2] }
+  # Pulls filter segmented tab (`open`, `closed`, `all`; github/pulls-panel.js).
+  pulls.filter: '[data-pulls-filter="$1"]'
+  # A native GitHub stack heading row, by stack number (github/pulls-panel.js).
+  pulls.stack: '.github-pulls-stack-row[data-stack="$1"]'
+  # A native GitHub stack's Stack Overview row, by stack number (github/pulls-panel.js).
+  pulls.stack.overview: '.github-pulls-whole-row[data-stack="$1"]'
+  # Toggle button inside Stack Overview to expand/collapse the stacked PR list (stack-page.js).
+  stack.members.toggle: '#preview-pane > .pull-stack-host .github-pull-stack-members-toggle, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-stack-host .github-pull-stack-members-toggle'
+  # A specific pull request row in the Pulls nav list, by PR number (github/pulls-panel.js).
+  pulls.number: { selector: '.github-pulls-row[data-number="$1"]', at: [0.5, 0.2] }
   # A pull request page's tab, by its visible label: Guided Review, Conversation, Commits,
   # Docs, Changes, Checks (github/pull-page.js). Uses `text` matching rather than `role/name`
   # because count-badged tabs set `aria-label="Changes (N)"` etc.
@@ -374,6 +384,36 @@ waits:
     absent_visible:
       - "#preview-pane .mb-delayed-loading"
       - "#preview-pane .spinner"
+  # The Cloud Status indicator in the header is online (green) and not manually offline.
+  online.healthy:
+    present: ['#nav-network-btn[data-health="online"]:not([data-manual-offline="true"])']
+  # Pulls filter (`open`, `closed`, `all`) is active and rows are drawn.
+  pulls.filter.on:
+    present: ['[data-pulls-filter="$1"][aria-selected="true"]', ".github-pulls-row[data-number]"]
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
+      - "#preview-pane .mb-refreshing"
+  # Native GitHub stack $1 is expanded or collapsed in the Pulls nav column.
+  pulls.stack.open:
+    present: ['.github-pulls-whole-row[data-stack="$1"]']
+  pulls.stack.closed:
+    absent: ['.github-pulls-whole-row[data-stack="$1"]']
+  # Stack Overview page (/stack/<n>) has its header, members list, and body drawn.
+  stack.ready:
+    present:
+      - '#preview-pane > .pull-stack-host > .github-pull-header, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-stack-host > .github-pull-header'
+      - '#preview-pane > .pull-stack-host .github-pull-stack-members, #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-stack-host .github-pull-stack-members'
+    absent_visible:
+      - "#preview-pane .mb-delayed-loading"
+      - "#preview-pane .spinner"
+      - '#preview-pane [data-tone="refreshing"]'
+      - "#preview-pane .mb-refreshing"
+  # Stack Overview members card is expanded showing stacked PR layers.
+  stack.members.open:
+    present:
+      - '#preview-pane > .pull-stack-host .github-pull-stack-members-body:not(.github-pull-stack-members-body-collapsed), #preview-pane > .preview-surface-host[data-surface-state="active"] > .pull-stack-host .github-pull-stack-members-body:not(.github-pull-stack-members-body-collapsed)'
   # Full folder Treemap is active and its directory cells are rendered (folder-treemap.js).
   treemap.ready:
     present:
