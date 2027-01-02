@@ -6,12 +6,20 @@
 // from the keyboard, and a row's title is an anchor to the session's file.
 
 import { durationText } from "./home-model.js";
-import { agentLabel, separatorHtml, sessionFile, sessionLinkHtml, titleOf } from "./support.js";
+import {
+  agentLabel,
+  separatorHtml,
+  sessionFile,
+  sessionLinkAttributes,
+  sessionLinkHtml,
+  titleOf,
+} from "./support.js";
 
 /**
  * @typedef {object} SessionRow
  * @property {string} agent
  * @property {string} session_id
+ * @property {string} [home]
  * @property {string | null} title
  * @property {string} origin
  * @property {string | null} project
@@ -158,6 +166,7 @@ export function sessionTableHtml(mb, rows, options) {
  * @typedef {object} RowItem One line of a list of sessions, whichever route it came from.
  * @property {string} agent
  * @property {string} session_id
+ * @property {string} [home]
  * @property {string} title
  * @property {string | null} path The session's file, or `null` for a title with no link.
  * @property {number | null} at When the session was last active, in epoch seconds.
@@ -167,8 +176,8 @@ export function sessionTableHtml(mb, rows, options) {
  */
 
 /**
- * A session as a two-line row, as the home's Active sessions and Latest sessions list them.
- * The first line is the agent, the title link, and the age at its end, which never wraps;
+ * A session as a two-line row, as the home's Active sessions and Recent sessions list them.
+ * The first line is the title, the muted agent, and the age at its end, which never wraps;
  * the second, muted line is a status badge when there is one, the project, and the model,
  * each cut short with an ellipsis rather than wrapped, so a long path never pushes the age
  * onto a line of its own (docs/design-system.md, "Session Rows").
@@ -195,20 +204,64 @@ export function sessionRowsHtml(mb, items, options) {
         : "";
       const meta =
         badge + (project && model ? `${project}${separatorHtml(mb)}${model}` : project + model);
-      return (
-        `<li class="agents-session-row" data-agent="${text(item.agent)}" data-session="${text(item.session_id)}">` +
+      const age = mb.ageLabelHtml(item.at, { style: "relative", now: options.now });
+      const content =
         '<div class="agents-row-line">' +
-        `<span class="agents-agent">${text(agentLabel(item.agent))}</span>` +
-        sessionLinkHtml(mb, item.title, item.path, "agents-session-link agents-row-title") +
-        mb.ageLabelHtml(item.at, {
-          style: "relative",
-          now: options.now,
-          className: "agents-row-age",
-        }) +
+        `<span class="agents-row-title">${text(item.title)}</span>` +
+        `<span class="agents-row-provider agents-muted">${text(agentLabel(item.agent))}</span>` +
+        (age ? `<span class="agents-row-age compact-timestamp">${age}</span>` : "") +
         "</div>" +
-        `<div class="agents-row-meta agents-muted">${meta}</div></li>`
+        `<div class="agents-row-meta agents-muted">${meta}</div>`;
+      const itemHtml = item.path
+        ? `<a class="agents-session-item" ${sessionLinkAttributes(mb, item.path)}>${content}</a>`
+        : `<div class="agents-session-item">${content}</div>`;
+      return (
+        `<li class="agents-session-row" data-agent="${text(item.agent)}" data-session="${text(item.session_id)}" data-home="${text(item.home ?? "")}">` +
+        itemHtml +
+        "</li>"
       );
     })
     .join("");
   return `<ul class="agents-session-rows" aria-label="${text(options.label)}">${rows}</ul>`;
+}
+
+/**
+ * Both overview rosters use the route's origin groups and the same entity rows.
+ * Unconfirmed origins share the right column, labeled separately from known automation.
+ *
+ * @param {MetabrowserPublicSdk} mb
+ * @param {ReadonlyArray<RowItem & {group: string}>} items
+ * @param {{label: string, empty: string, now: number}} options
+ */
+export function sessionGroupsHtml(mb, items, options) {
+  const groups = [
+    { id: "human", label: "Human-started" },
+    { id: "automated", label: "Automated" },
+  ];
+  const columns = groups.map(({ id, label }) => {
+    const rows = items.filter((item) => item.group === id);
+    const unconfirmed = id === "automated" ? items.filter((item) => item.group === "unknown") : [];
+    const content = rows.length
+      ? sessionRowsHtml(mb, rows, { label: `${options.label}: ${label}`, now: options.now })
+      : unconfirmed.length
+        ? ""
+        : `<p class="agents-empty">${mb.escapeHtml(options.empty)}</p>`;
+    const pending = unconfirmed.length
+      ? '<div class="agents-origin-unconfirmed">' +
+        `<p class="agents-muted agents-unconfirmed-heading">Origin unconfirmed <span>${mb.formatInteger(unconfirmed.length)}</span></p>` +
+        sessionRowsHtml(mb, unconfirmed, {
+          label: `${options.label}: Origin unconfirmed`,
+          now: options.now,
+        }) +
+        "</div>"
+      : "";
+    return (
+      `<section class="agents-session-group" data-agents-group="${id}">` +
+      `<h4 class="agents-group-heading">${label} <span class="agents-muted">${mb.formatInteger(rows.length)}</span></h4>` +
+      content +
+      pending +
+      "</section>"
+    );
+  });
+  return `<div class="agents-session-groups">${columns.join("")}</div>`;
 }

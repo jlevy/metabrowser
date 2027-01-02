@@ -248,6 +248,19 @@ ADAPTER_PRAGMAS: Final = frozenset(
     }
 )
 
+# Bounded extensions admitted only for the ``readonly_query`` guest-query op (used by
+# plugins such as ``agents`` reading external application SQLite stores through
+# ``sqlite_readers``). Keeping them separate from ``ADAPTER_FUNCTIONS`` leaves the
+# SQLite table-view allowlist untouched.
+GUEST_QUERY_VALUE_MAX_BYTES: Final = 8 * 1024 * 1024
+GUEST_QUERY_OPCODE_BUDGET: Final = 50_000_000
+GUEST_QUERY_MAX_STATEMENTS: Final = 32
+GUEST_QUERY_MAX_ROWS: Final = 200_000
+GUEST_QUERY_FUNCTIONS: Final = frozenset(
+    {"substr", "length", "coalesce", "ifnull", "lower", "upper", "json_each"}
+)
+GUEST_QUERY_SCHEMA_PRAGMAS: Final = frozenset({"table_info", "index_info"})
+
 # ── Waiting out a writer ───────────────────────────────────────
 
 # Backoff between attempts while a journal is live or a read fails validation: the first
@@ -716,6 +729,36 @@ def choose(obs: Observation, *, immutable_content: bool, copy_failures: int) -> 
 # ── Connections ────────────────────────────────────────────────
 
 
+def _make_authorizer(
+    *,
+    extra_functions: frozenset[str] = frozenset(),
+    extra_schema_pragmas: frozenset[str] = frozenset(),
+) -> Callable[[int, str | None, str | None, str | None, str | None], int]:
+    """Build a read-only SQLite authorizer admitting adapter primitives plus optional read-only extras."""
+    allowed_functions = ADAPTER_FUNCTIONS | extra_functions
+    allowed_schema_pragmas = ADAPTER_SCHEMA_PRAGMAS | extra_schema_pragmas
+
+    def authorizer(
+        action: int, arg1: str | None, arg2: str | None, _db: str | None, inside: str | None
+    ) -> int:
+        if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_RECURSIVE):
+            return sqlite3.SQLITE_OK
+        if action == sqlite3.SQLITE_FUNCTION:
+            if inside is not None or (arg2 or "").lower() in allowed_functions:
+                return sqlite3.SQLITE_OK
+            return sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_PRAGMA:
+            name = (arg1 or "").lower()
+            if name in allowed_schema_pragmas or (arg2 is None and name in ADAPTER_PRAGMAS):
+                return sqlite3.SQLITE_OK
+            return sqlite3.SQLITE_DENY
+        if action == sqlite3.SQLITE_TRANSACTION:
+            return sqlite3.SQLITE_OK
+        return sqlite3.SQLITE_DENY
+
+    return authorizer
+
+
 def _authorizer(
     action: int, arg1: str | None, arg2: str | None, _db: str | None, inside: str | None
 ) -> int:
@@ -813,7 +856,20 @@ def bound_work(connection: sqlite3.Connection, *, opcodes: int, deadline: float 
     connection.set_progress_handler(bounded, PROGRESS_OPCODES)
 
 
-def configure(connection: sqlite3.Connection, *, deadline: float, opcodes: int) -> None:
+def _decode_utf8_tolerant(raw: bytes) -> str:
+    return raw.decode("utf-8", "replace")
+
+
+def configure(
+    connection: sqlite3.Connection,
+    *,
+    deadline: float,
+    opcodes: int,
+    value_max_bytes: int = VALUE_MAX_BYTES,
+    extra_functions: frozenset[str] = frozenset(),
+    extra_schema_pragmas: frozenset[str] = frozenset(),
+    tolerant_utf8: bool = False,
+) -> None:
     """Apply the work budget, the guest connection settings, `query_only`, and the
     reads-only authorizer.
 
@@ -821,10 +877,20 @@ def configure(connection: sqlite3.Connection, *, deadline: float, opcodes: int) 
     parsed under it as well as under the watchdog. The authorizer comes last, since it
     refuses the settings' own pragmas.
     """
+    if tolerant_utf8:
+        connection.text_factory = _decode_utf8_tolerant
     bound_work(connection, opcodes=opcodes, deadline=deadline)
-    apply_settings(connection)
+    apply_settings(connection, value_max_bytes=value_max_bytes)
     connection.execute("PRAGMA query_only=ON")
-    connection.set_authorizer(_authorizer)
+    if extra_functions or extra_schema_pragmas:
+        connection.set_authorizer(
+            _make_authorizer(
+                extra_functions=extra_functions,
+                extra_schema_pragmas=extra_schema_pragmas,
+            )
+        )
+    else:
+        connection.set_authorizer(_authorizer)
 
 
 def is_database_header(header: bytes) -> bool:
@@ -833,7 +899,16 @@ def is_database_header(header: bytes) -> bool:
 
 
 @contextlib.contextmanager
-def _connection(uri: str, *, deadline: float, opcodes: int) -> Generator[sqlite3.Connection]:
+def _connection(
+    uri: str,
+    *,
+    deadline: float,
+    opcodes: int,
+    value_max_bytes: int = VALUE_MAX_BYTES,
+    extra_functions: frozenset[str] = frozenset(),
+    extra_schema_pragmas: frozenset[str] = frozenset(),
+    tolerant_utf8: bool = False,
+) -> Generator[sqlite3.Connection]:
     """A configured connection that a watchdog interrupts at *deadline*."""
     connection = sqlite3.connect(
         uri, uri=True, timeout=BUSY_TIMEOUT_SECONDS, isolation_level=None, cached_statements=0
@@ -850,7 +925,15 @@ def _connection(uri: str, *, deadline: float, opcodes: int) -> Generator[sqlite3
     watchdog.daemon = True
     watchdog.start()
     try:
-        configure(connection, deadline=deadline, opcodes=opcodes)
+        configure(
+            connection,
+            deadline=deadline,
+            opcodes=opcodes,
+            value_max_bytes=value_max_bytes,
+            extra_functions=extra_functions,
+            extra_schema_pragmas=extra_schema_pragmas,
+            tolerant_utf8=tolerant_utf8,
+        )
         connection.execute("BEGIN")
         yield connection
     finally:
@@ -964,6 +1047,10 @@ def read[T](
     immutable_content: bool = False,
     opcodes: int = READ_OPCODE_BUDGET,
     attempts: int | None = None,
+    value_max_bytes: int = VALUE_MAX_BYTES,
+    extra_functions: frozenset[str] = frozenset(),
+    extra_schema_pragmas: frozenset[str] = frozenset(),
+    tolerant_utf8: bool = False,
 ) -> tuple[T, Access]:
     """Run *fn* in one short read transaction on the database at *path*.
 
@@ -989,7 +1076,17 @@ def read[T](
         if plan is not None and not (plan.validate and plan.mode != "private_copy" and obs.racy()):
             try:
                 outcome = _attempt(
-                    real, obs, plan, fn, deadline=deadline, scratch=scratch, opcodes=opcodes
+                    real,
+                    obs,
+                    plan,
+                    fn,
+                    deadline=deadline,
+                    scratch=scratch,
+                    opcodes=opcodes,
+                    value_max_bytes=value_max_bytes,
+                    extra_functions=extra_functions,
+                    extra_schema_pragmas=extra_schema_pragmas,
+                    tolerant_utf8=tolerant_utf8,
                 )
             except _Transient as exc:
                 transient, outcome = exc, None
@@ -1041,6 +1138,10 @@ def _attempt[T](
     deadline: float,
     scratch: Path,
     opcodes: int,
+    value_max_bytes: int = VALUE_MAX_BYTES,
+    extra_functions: frozenset[str] = frozenset(),
+    extra_schema_pragmas: frozenset[str] = frozenset(),
+    tolerant_utf8: bool = False,
 ) -> tuple[T, tuple[str, ...]] | None:
     """One read under *plan*: its value and notices, or None when it failed validation."""
     notices: list[str] = []
@@ -1048,7 +1149,16 @@ def _attempt[T](
     try:
         if plan.mode == "read_only":
             value = _read_through_log(
-                real, obs, fn, deadline=deadline, opcodes=opcodes, notices=notices
+                real,
+                obs,
+                fn,
+                deadline=deadline,
+                opcodes=opcodes,
+                notices=notices,
+                value_max_bytes=value_max_bytes,
+                extra_functions=extra_functions,
+                extra_schema_pragmas=extra_schema_pragmas,
+                tolerant_utf8=tolerant_utf8,
             )
         else:
             target = real
@@ -1060,7 +1170,15 @@ def _attempt[T](
                 if not obs.unchanged(observe(real)):
                     return None
             uri = _uri(target, "read_only" if plan.mode == "private_copy" else "immutable")
-            with _connection(uri, deadline=deadline, opcodes=opcodes) as connection:
+            with _connection(
+                uri,
+                deadline=deadline,
+                opcodes=opcodes,
+                value_max_bytes=value_max_bytes,
+                extra_functions=extra_functions,
+                extra_schema_pragmas=extra_schema_pragmas,
+                tolerant_utf8=tolerant_utf8,
+            ) as connection:
                 value = fn(connection)
     except _LookAgain:
         return None
@@ -1089,6 +1207,10 @@ def _read_through_log[T](
     deadline: float,
     opcodes: int,
     notices: list[str],
+    value_max_bytes: int = VALUE_MAX_BYTES,
+    extra_functions: frozenset[str] = frozenset(),
+    extra_schema_pragmas: frozenset[str] = frozenset(),
+    tolerant_utf8: bool = False,
 ) -> T:
     """A `mode=ro` read through a live log, with the race check.
 
@@ -1122,7 +1244,15 @@ def _read_through_log[T](
             # crashes between this question and the connection is the one window left,
             # as narrow as the one the notice below reports.
             raise _LookAgain
-        with _connection(_uri(real, "read_only"), deadline=deadline, opcodes=opcodes) as connection:
+        with _connection(
+            _uri(real, "read_only"),
+            deadline=deadline,
+            opcodes=opcodes,
+            value_max_bytes=value_max_bytes,
+            extra_functions=extra_functions,
+            extra_schema_pragmas=extra_schema_pragmas,
+            tolerant_utf8=tolerant_utf8,
+        ) as connection:
             value = fn(connection)
             path_state = _stat(shm_path)
             held_links = os.fstat(held).st_nlink
@@ -1272,6 +1402,107 @@ def _info_op(args: dict[str, Any], deadline: float) -> dict[str, Any]:
     )
 
 
+def _require_regular_database_and_sidecars(path: Path) -> None:
+    """Refuse symlinks and non-regular files on *path* and its SQLite sidecars."""
+    try:
+        main_stat = os.lstat(path)
+    except OSError as exc:
+        raise SqliteAccessError("unreadable", UNREADABLE_MESSAGE, detail=str(exc)) from exc
+    if not stat.S_ISREG(main_stat.st_mode):
+        raise SqliteAccessError("refused", UNREADABLE_MESSAGE, detail="not a regular file")
+    for suffix in SIDECAR_SUFFIXES:
+        side = sidecar(path, suffix)
+        try:
+            side_stat = os.lstat(side)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise SqliteAccessError("unreadable", UNREADABLE_MESSAGE, detail=str(exc)) from exc
+        if not stat.S_ISREG(side_stat.st_mode):
+            raise SqliteAccessError(
+                "refused", UNREADABLE_MESSAGE, detail=f"sidecar {suffix} is not a regular file"
+            )
+
+
+def _json_cell(value: object) -> object:
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value).decode("utf-8", "replace")
+    if isinstance(value, float):
+        return value if value == value and abs(value) != float("inf") else None
+    return value
+
+
+def _readonly_query_op(args: dict[str, Any], deadline: float) -> list[dict[str, Any]]:
+    """Run a bounded batch of read-only SQL statements in one isolated guest transaction."""
+    path = Path(args["path"])
+    _require_regular_database_and_sidecars(path)
+    raw_statements = args.get("statements")
+    if not isinstance(raw_statements, list) or not (
+        1 <= len(raw_statements) <= GUEST_QUERY_MAX_STATEMENTS
+    ):
+        raise SqliteAccessError("refused", UNREADABLE_MESSAGE, detail="invalid statements batch")
+    raw_value_max = int(args.get("value_max_bytes", GUEST_QUERY_VALUE_MAX_BYTES))
+    value_max = max(1, min(GUEST_QUERY_VALUE_MAX_BYTES, raw_value_max))
+    raw_opcodes = int(args.get("opcodes", GUEST_QUERY_OPCODE_BUDGET))
+    opcodes = max(1, min(GUEST_QUERY_OPCODE_BUDGET, raw_opcodes))
+
+    def run_batch(connection: sqlite3.Connection) -> list[dict[str, Any]]:
+        results: list[dict[str, Any]] = []
+        for item in raw_statements:
+            if not isinstance(item, dict) or not isinstance(item.get("sql"), str):
+                raise SqliteAccessError("refused", UNREADABLE_MESSAGE, detail="invalid statement")
+            sql = item["sql"]
+            params = item.get("params") or []
+            if not isinstance(params, list):
+                raise SqliteAccessError("refused", UNREADABLE_MESSAGE, detail="invalid params")
+            raw_max_rows = int(item.get("max_rows", GUEST_QUERY_MAX_ROWS))
+            max_rows = max(0, min(GUEST_QUERY_MAX_ROWS, raw_max_rows))
+            continue_on_error = bool(item.get("continue_on_error", False))
+            try:
+                cursor = connection.execute(sql, tuple(params))
+                fetched = cursor.fetchmany(max_rows + 1) if max_rows > 0 else []
+                truncated = len(fetched) > max_rows
+                rows = [[_json_cell(cell) for cell in row] for row in fetched[:max_rows]]
+                cursor.close()
+                results.append({"ok": True, "rows": rows, "truncated": truncated})
+            except sqlite3.Error as exc:
+                code = _error_code(exc)
+                if not continue_on_error or code in (
+                    _TRANSIENT_CODES
+                    | {
+                        sqlite3.SQLITE_INTERRUPT,
+                        sqlite3.SQLITE_NOMEM,
+                        sqlite3.SQLITE_CORRUPT,
+                        sqlite3.SQLITE_NOTADB,
+                    }
+                ):
+                    raise
+                classified = _classify(exc)
+                results.append(
+                    {
+                        "ok": False,
+                        "state": classified.state,
+                        "error": str(classified),
+                        "detail": str(exc),
+                        "rows": [],
+                    }
+                )
+        return results
+
+    output, _access = read(
+        path,
+        run_batch,
+        deadline=deadline,
+        scratch=Path(args["scratch"]),
+        opcodes=opcodes,
+        value_max_bytes=value_max,
+        extra_functions=GUEST_QUERY_FUNCTIONS,
+        extra_schema_pragmas=GUEST_QUERY_SCHEMA_PRAGMAS,
+        tolerant_utf8=True,
+    )
+    return output
+
+
 type Op = Callable[[dict[str, Any], float], Any]
 
 # What a reader process answers, by request name: each takes the request's arguments
@@ -1281,6 +1512,7 @@ type Op = Callable[[dict[str, Any], float], Any]
 OPS: Final[dict[str, Op]] = {
     "ping": lambda _args, _deadline: None,
     "info": _info_op,
+    "readonly_query": _readonly_query_op,
 }
 
 

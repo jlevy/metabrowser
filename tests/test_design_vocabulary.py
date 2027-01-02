@@ -2446,8 +2446,14 @@ _DISCLOSURE_TOGGLES: dict[str, tuple[str, ...]] = {
     "agents/conversation.js": (
         'summary.className = "section-disclosure-trigger disclosure-toggle"',
     ),
+    "agents/home.js": (
+        'toggle.className = "agents-section-toggle section-disclosure-trigger disclosure-toggle"',
+    ),
     "agents/session.js": (
         'class="section-disclosure-trigger disclosure-toggle agents-children-summary"',
+    ),
+    "agents/usage-meter.js": (
+        'sourceSummary.className = "section-disclosure-trigger disclosure-toggle"',
     ),
     "event_log/event-log-views.js": ('"disclosure-toggle event-log-row-head"',),
     "structured-tree.js": ('" srow-container disclosure-toggle"',),
@@ -2569,6 +2575,12 @@ _TOGGLE_GLYPHS: dict[str, tuple[tuple[str, str], ...]] = {
         (
             "<summary",
             'class="section-disclosure-trigger disclosure-toggle agents-children-summary"',
+        ),
+    ),
+    "agents/usage-meter.js": (
+        (
+            'createElement("summary")',
+            'sourceSummary.className = "section-disclosure-trigger disclosure-toggle"',
         ),
     ),
     "structured-tree.js": (('srow-chevron"', '" srow-container disclosure-toggle"'),),

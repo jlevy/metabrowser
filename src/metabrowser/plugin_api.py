@@ -10,7 +10,9 @@ names. Names can evolve before 1.0, with release notes documenting changes.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -156,6 +158,115 @@ from metabrowser.tool_install import Remedy
 if TYPE_CHECKING:
     from starlette.applications import Starlette
     from starlette.requests import Request
+
+
+class GuestSqliteError(Exception):
+    """A read against an external SQLite database through the isolated reader pool failed."""
+
+    def __init__(self, state: str, message: str, *, detail: str = "") -> None:
+        super().__init__(message)
+        self.state = state
+        self.detail = detail
+
+
+@dataclass(frozen=True, slots=True)
+class GuestSqliteStatement:
+    """One bounded read-only SQL statement executed inside an isolated guest reader process."""
+
+    sql: str
+    params: tuple[object, ...] = ()
+    max_rows: int | None = None
+    continue_on_error: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class GuestSqliteResult:
+    """Result of one statement from :func:`query_guest_sqlite`."""
+
+    ok: bool
+    rows: tuple[tuple[object, ...], ...] = ()
+    truncated: bool = False
+    state: str | None = None
+    error: str | None = None
+
+
+def query_guest_sqlite(
+    path: Path,
+    statements: Sequence[GuestSqliteStatement],
+    *,
+    timeout_seconds: float = 15.0,
+    value_max_bytes: int | None = None,
+    opcodes: int | None = None,
+    subject: str | None = None,
+) -> tuple[GuestSqliteResult, ...]:
+    """Execute read-only SQL *statements* on external SQLite file *path* in a reader subprocess.
+
+    Runs through :mod:`metabrowser.sqlite_readers` so the server process never holds a
+    SQLite connection or POSIX lock on another application's database. Refuses symlinks
+    on *path* and its sidecars, applies read-only authorizer and memory/opcode/deadline
+    bounds, and raises :class:`GuestSqliteError` on refusal, damage, or timeout.
+    """
+    from metabrowser import sqlite_access, sqlite_readers
+
+    if not statements:
+        return ()
+    pool = sqlite_readers.reader_pool()
+    if subject is None:
+        try:
+            subject = str(served_root())
+        except (RuntimeError, UnsupportedSourceCapabilityError):
+            subject = str(path.parent)
+    deadline = time.monotonic() + max(0.1, float(timeout_seconds))
+    effective_value_max = (
+        sqlite_access.GUEST_QUERY_VALUE_MAX_BYTES if value_max_bytes is None else value_max_bytes
+    )
+    effective_opcodes = sqlite_access.GUEST_QUERY_OPCODE_BUDGET if opcodes is None else opcodes
+    payload = [
+        {
+            "sql": stmt.sql,
+            "params": list(stmt.params),
+            "max_rows": (
+                sqlite_access.GUEST_QUERY_MAX_ROWS if stmt.max_rows is None else stmt.max_rows
+            ),
+            "continue_on_error": stmt.continue_on_error,
+        }
+        for stmt in statements
+    ]
+    try:
+        with pool.scratch() as scratch:
+            raw = pool.call(
+                "readonly_query",
+                {
+                    "path": str(path),
+                    "scratch": str(scratch),
+                    "statements": payload,
+                    "value_max_bytes": effective_value_max,
+                    "opcodes": effective_opcodes,
+                },
+                deadline=deadline,
+                subject=subject,
+            )
+    except sqlite_access.SqliteAccessError as exc:
+        raise GuestSqliteError(exc.state, str(exc), detail=exc.detail) from exc
+    if not isinstance(raw, list) or len(raw) != len(statements):
+        raise GuestSqliteError("reader_stopped", "The database reader returned an invalid reply.")
+    out: list[GuestSqliteResult] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            raise GuestSqliteError("reader_stopped", "The database reader returned an invalid row.")
+        ok = bool(entry.get("ok"))
+        rows_raw = entry.get("rows") or []
+        rows = tuple(tuple(row) for row in rows_raw if isinstance(row, list))
+        out.append(
+            GuestSqliteResult(
+                ok=ok,
+                rows=rows,
+                truncated=bool(entry.get("truncated")),
+                state=str(entry["state"]) if isinstance(entry.get("state"), str) else None,
+                error=str(entry["error"]) if isinstance(entry.get("error"), str) else None,
+            )
+        )
+    return tuple(out)
 
 
 def publish_plugin_event(
@@ -354,6 +465,9 @@ __all__ = [
     "FollowChangedError",
     "FollowLine",
     "FollowPage",
+    "GuestSqliteError",
+    "GuestSqliteResult",
+    "GuestSqliteStatement",
     "JsonlParseLimitError",
     "PLUGIN_EVENT_MAX_BYTES",
     "PluginAvailability",
@@ -427,6 +541,7 @@ __all__ = [
     "lookup_agent_charts",
     "plugin_cache_directory",
     "publish_plugin_event",
+    "query_guest_sqlite",
     "read_content_window",
     "read_live_file",
     "real_cell",

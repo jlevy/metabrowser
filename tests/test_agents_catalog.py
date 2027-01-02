@@ -357,7 +357,7 @@ def test_catalog_reports_homes_totals_histogram_and_days(served: syn.SyntheticHo
     assert isinstance(histogram, dict)
     buckets = histogram["buckets"]  # pyright: ignore[reportUnknownVariableType]
     assert sum(b["count"] for b in buckets) == 13  # pyright: ignore[reportUnknownVariableType]
-    assert buckets[0] == {"lower": 0, "upper": 1024, "count": 11}  # pyright: ignore[reportUnknownVariableType]
+    assert buckets[0] == {"lower": 0, "upper": 1024, "count": 10}  # pyright: ignore[reportUnknownVariableType]
     assert buckets[-1]["upper"] is None  # pyright: ignore[reportUnknownVariableType]
     assert body["engines"] == {"session": "builtin", "drift": "builtin"}
     freshness = body["freshness"]
@@ -644,7 +644,7 @@ def test_records_bad_parameters(served: syn.SyntheticHomes) -> None:
 
 def test_live_lists_what_a_probe_or_a_recent_update_vouches_for(served: syn.SyntheticHomes) -> None:
     body = ok(routes.live_handler)
-    assert list(body) == ["folder", "now", "total", "sessions"]
+    assert list(body) == ["folder", "now", "total", "sessions", "recent"]
     live = rows(body)
     assert {(r["agent"], r["session_id"]) for r in live} == {
         ("claude", syn.S1),
@@ -654,8 +654,14 @@ def test_live_lists_what_a_probe_or_a_recent_update_vouches_for(served: syn.Synt
     claude_row = next(r for r in live if r["agent"] == "claude")
     assert claude_row["source"] == "pid-file"
     assert claude_row["title"] == "Synthetic session"  # joined from the catalog
+    assert claude_row["group"] == "human"
+    assert claude_row["origin"] == "human"
     updated = [r["updated_at"] for r in live]
     assert updated == sorted(updated, reverse=True)  # pyright: ignore[reportArgumentType]
+    recent = body["recent"]
+    assert isinstance(recent, dict)
+    assert recent["limit"] == routes.RECENT_ROWS  # pyright: ignore[reportUnknownMemberType]
+    assert len(recent["sessions"]) == routes.RECENT_ROWS  # pyright: ignore[reportUnknownMemberType]
 
 
 # -- what a response may contain ---------------------------------------------------------

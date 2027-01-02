@@ -270,7 +270,7 @@ against every built-in plugin manifest and golden transcript.
 ## Agent Catalog
 
 The `agents` plugin keeps a catalog of the Claude Code, Codex, Antigravity, and Gemini
-CLI sessions under a served folder and answers seven data hooks from it.
+CLI sessions under a served folder and answers nine data hooks from it.
 The
 [operational views plan](../specs/active/plan-2026-11-19-agent-operations-views.md#engines-and-the-catalog)
 and the
@@ -291,8 +291,10 @@ ETags (`304 Not Modified`).
 | `session` | `agent` and `id`, or `path`, the session’s source file | One row, its parent, its children, and its drift |
 | `records` | the session as above; `kind`, `tool`, `locator`, `limit`, `cursor` | One page of the session’s normalized events, with `next_cursor`, which is null at the end and where the scan bound stopped (`truncated`) |
 | `conversation` | `path`, or `agent`+`id`+`home`; optional `before` or `after` cursor, `limit`, `include_prompt=0` | Bounded live-tailed conversation page (`rows`, `before`/`after` cursors, `more`, `reset`, `lookback_pages`, `source` watch metadata, and `family` parent/children) across rollout files, Codex indexed history, and Gemini CLI JSON chats |
-| `live` | `folder` | Sessions a pid file, an active turn, a recent update, or an Antigravity presence lock vouches for |
+| `live` | `folder` | Active sessions a pid file, an active turn, a recent update, or an Antigravity presence lock vouches for, plus the `recent` roster grouped by recorded origin (`human`, `automated`, `unknown`) |
 | `watch` | `POST` JSON: `action` (`watch`/`unwatch`), `scope` (`home`/`session`), `folder` or `path` / `agent`+`id`, optional `ttl` | Deduplicated lease acceptance, applied TTL, and active watch count for `SessionMonitor` |
+| `usage` | `folder`; `range` (`live`, `5m`, `15m`, `60m`, `6h`, `24h`, `7d`, `30d`, `90d`, `all`); `bucket` (`5s`, `10s`, `30s`, `1m` for `live`); optional `now`, `sync=1`, `pricing=1` | Four-provider deduplicated token metering, clock-aligned buckets, recent completions, sub-token coverage denominators, rate limits, and optional `urollup` list-price estimates |
+| `turn-activity` | `folder`; `range` (`live`–`all`); optional `now`, `sync=1` | Peak distinct Codex sessions with a recorded terminal turn underway per clock interval, read via isolated guest SQLite |
 
 Paths in `folder` and `path` are served-root-relative and resolve through `plugin_api`;
 every path in a response is relative to the served root, and a project shows the user’s
@@ -324,7 +326,7 @@ its own).
 
 | View | Kind | Offered | Reads |
 | --- | --- | --- | --- |
-| Agents (`agents`), the default | `folder` | Where `holds_homes` accepts the folder: a Claude Code, Codex, Antigravity, or Gemini CLI home, or a folder holding `.claude`, `.codex`, `.gemini`, or `antigravity` | `catalog`, `sessions` for the recent rows, `live` |
+| Agents (`agents`), the default | `folder` | Where `holds_homes` accepts the folder: a Claude Code, Codex, Antigravity, or Gemini CLI home, or a folder holding `.claude`, `.codex`, `.gemini`, or `antigravity` | `catalog`, `live` (active and recent rosters), `usage`, `turn-activity` |
 | Sessions (`agent-sessions`) | `folder` | The same | `sessions`, one page at a time, with its filters, sort, and page |
 | Session (`session`), the default | `agent-log`, `agent-thread` | Every file of the kind | `session`, `conversation`, and `records` by the file’s `path`; a file in no agent home falls back to the Log |
 | Log (`log`) | `agent-thread` | Every file of the kind | `records` by `path` |

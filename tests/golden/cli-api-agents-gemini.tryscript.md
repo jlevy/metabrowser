@@ -1172,7 +1172,151 @@ status: 200
   "folder": "",
   "now": 1800000000.0,
   "total": 0,
-  "sessions": []
+  "sessions": [],
+  "recent": {
+    "total": 5,
+    "limit": 8,
+    "sessions": [
+      {
+        "agent": "gemini",
+        "session_id": "session-2026-11-18T11-00-gemini2",
+        "home": ".gemini",
+        "title": "Run failing shell command",
+        "parent_id": null,
+        "child_ids": [],
+        "origin": "human",
+        "project": "/work/zeta",
+        "git_branch": null,
+        "started_at": 1799914200.0,
+        "ended_at": 1799914210.0,
+        "last_activity": 1799914210.0,
+        "duration_seconds": 10.0,
+        "size_bytes": 371,
+        "records": 2,
+        "replayed_records": 0,
+        "turns": 1,
+        "models": [],
+        "status": "failed",
+        "summarized": true,
+        "source_paths": [
+          ".gemini/tmp/proj-zeta/chats/session-2026-11-18T11-00-gemini2.json"
+        ],
+        "group": "human"
+      },
+      {
+        "agent": "gemini",
+        "session_id": "session-2026-11-18T10-00-gemini1",
+        "home": ".gemini",
+        "title": "Summarize the build scripts",
+        "parent_id": null,
+        "child_ids": [],
+        "origin": "human",
+        "project": "/work/zeta",
+        "git_branch": null,
+        "started_at": 1799914100.0,
+        "ended_at": 1799914140.0,
+        "last_activity": 1799914140.0,
+        "duration_seconds": 40.0,
+        "size_bytes": 790,
+        "records": 3,
+        "replayed_records": 0,
+        "turns": 1,
+        "models": [
+          "gemini-cli-2.5"
+        ],
+        "status": "finished",
+        "summarized": true,
+        "source_paths": [
+          ".gemini/tmp/proj-zeta/chats/session-2026-11-18T10-00-gemini1.json"
+        ],
+        "group": "human"
+      },
+      {
+        "agent": "antigravity",
+        "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3",
+        "home": ".gemini/antigravity",
+        "title": "Deploy check",
+        "parent_id": null,
+        "child_ids": [],
+        "origin": "human",
+        "project": "/work/epsilon",
+        "git_branch": null,
+        "started_at": 1799913800.0,
+        "ended_at": 1799913805.0,
+        "last_activity": 1799913805.0,
+        "duration_seconds": 5.0,
+        "size_bytes": 323,
+        "records": 2,
+        "replayed_records": 0,
+        "turns": 1,
+        "models": [],
+        "status": "failed",
+        "summarized": true,
+        "source_paths": [
+          ".gemini/antigravity/brain/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3/.system_generated/logs/transcript.jsonl"
+        ],
+        "group": "human"
+      },
+      {
+        "agent": "antigravity",
+        "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+        "home": ".gemini/antigravity",
+        "title": "Auth inspection",
+        "parent_id": null,
+        "child_ids": [
+          "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2"
+        ],
+        "origin": "human",
+        "project": "/work/delta",
+        "git_branch": null,
+        "started_at": 1799913700.0,
+        "ended_at": 1799913718.0,
+        "last_activity": 1799913718.0,
+        "duration_seconds": 18.0,
+        "size_bytes": 1516,
+        "records": 7,
+        "replayed_records": 0,
+        "turns": 1,
+        "models": [
+          "gemini-test-pro"
+        ],
+        "status": "finished",
+        "summarized": true,
+        "source_paths": [
+          ".gemini/antigravity/brain/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1/.system_generated/logs/transcript_full.jsonl"
+        ],
+        "group": "human"
+      },
+      {
+        "agent": "antigravity",
+        "session_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2",
+        "home": ".gemini/antigravity",
+        "title": "Security Reviewer",
+        "parent_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+        "child_ids": [],
+        "origin": "subagent",
+        "project": "/work/delta",
+        "git_branch": null,
+        "started_at": 1799913713.0,
+        "ended_at": 1799913714.0,
+        "last_activity": 1799913714.0,
+        "duration_seconds": 1.0,
+        "size_bytes": 381,
+        "records": 2,
+        "replayed_records": 0,
+        "turns": 1,
+        "models": [
+          "gemini-test-flash"
+        ],
+        "status": "finished",
+        "summarized": true,
+        "source_paths": [
+          ".gemini/antigravity/brain/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2/.system_generated/logs/transcript_full.jsonl"
+        ],
+        "group": "automated"
+      }
+    ]
+  }
 }
 ? 0
 ```

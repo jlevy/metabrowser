@@ -10,7 +10,7 @@ Claude Code (``projects/-work-alpha/``):
   The 15 own records yield 21 events covering every kind; 2 are ``unknown``.
 - ``agent-aaa`` and ``agent-bbb``, subagents of ``S1`` (``bbb`` is a child of ``aaa``).
 - ``S2``: a scheduled session that ends in an API error stub.
-- ``S3``: a ``.jsonl.zst`` transcript, listed from ``stat`` only.
+- ``S3``: a ``.jsonl.zst`` transcript written as a deterministic raw Zstandard frame.
 - ``sessions/4242.json`` names ``S1`` (alive in tests); ``sessions/4343.json`` names ``S2``
   and is a stale pid file.
 
@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import struct
 from collections.abc import Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -198,6 +199,27 @@ class SyntheticGeminiHomes:
     root: Path
     antigravity: Home
     gemini: Home
+
+
+def _zstd_raw_frame(payload: bytes) -> bytes:
+    """Encode *payload* as a deterministic RFC 8878 single raw-block zstd frame.
+
+    Produces identical compressed bytes on every platform and Python version so
+    golden fixtures never drift across libzstd versions.
+    """
+    if len(payload) > 0x1FFFF:
+        raise ValueError("deterministic raw zstd fixture helper supports payloads up to 128 KiB")
+    header = b"\x28\xb5\x2f\xfd\xa0" + struct.pack("<I", len(payload))
+    block_hdr = struct.pack("<I", 1 | (len(payload) << 3))[:3]
+    return header + block_hdr + payload
+
+
+def _write_jsonl_zst(path: Path, lines: Iterable[object], *, mtime: float | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = "".join((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in lines)
+    path.write_bytes(_zstd_raw_frame(text.encode("utf-8")))
+    if mtime is not None:
+        os.utime(path, (mtime, mtime))
 
 
 def _write_jsonl(path: Path, lines: Iterable[object], *, mtime: float | None = None) -> None:
@@ -404,8 +426,35 @@ def _build_claude(home: Path) -> None:
         mtime=T0 + 3601,
     )
     zst = project / f"{S3}.jsonl.zst"
-    zst.write_bytes(b"\x28\xb5\x2f\xfd" + b"x" * 96)
-    os.utime(zst, (T0 + 10, T0 + 10))
+    _write_jsonl_zst(
+        zst,
+        [
+            {
+                "type": "user",
+                **_env(S3, 5, cwd="/work/alpha", turnOrigin="human"),
+                "uuid": "u_s3_1",
+                "parentUuid": None,
+                "message": {"role": "user", "content": "archived task"},
+            },
+            {
+                "type": "assistant",
+                **_env(S3, 9, cwd="/work/alpha"),
+                "uuid": "u_s3_2",
+                "parentUuid": "u_s3_1",
+                "message": {
+                    "id": "msg_s3",
+                    "model": "claude-test-1",
+                    "content": [{"type": "text", "text": "archived reply"}],
+                    "usage": {
+                        "input_tokens": 15,
+                        "output_tokens": 7,
+                        "cache_read_input_tokens": 4,
+                    },
+                },
+            },
+        ],
+        mtime=T0 + 10,
+    )
     (project / "memory").mkdir()
     (project / "memory" / "note.md").write_text("not a transcript\n", encoding="utf-8")
     (project / S1 / "tool-results").mkdir()
@@ -519,20 +568,88 @@ def _build_codex(home: Path, omit_thread_columns: tuple[str, ...]) -> None:
         hour: int,
         *,
         history: str | None = None,
-        suffix: str = ".jsonl.zst",
-        size: int = 0,
+        model: str = "gpt-test-1",
+        response_id: str,
+        offset: float,
+        input_tokens: int,
+        output_tokens: int,
+        cached_input_tokens: int | None = None,
     ) -> Path:
         tail = f"_{history}" if history else ""
-        path = day / f"rollout-2026-11-18T{hour:02d}-00-00-{thread}{tail}{suffix}"
-        # The zstd frame magic, then padding: not text, so the file is served as binary,
-        # as a real compressed rollout is. The sizes the goldens pin are unchanged.
-        path.write_bytes((b"\x28\xb5\x2f\xfd" + b"z" * size)[:size])
+        path = day / f"rollout-2026-11-18T{hour:02d}-00-00-{thread}{tail}.jsonl.zst"
+        turn_id = f"turn-{response_id}"
+        usage_body: dict[str, object] = {
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+        }
+        if cached_input_tokens is not None:
+            usage_body["cached_input_tokens"] = cached_input_tokens
+        lines: list[object] = [
+            {
+                "timestamp": iso(T0 + offset - 2),
+                "ordinal": 1,
+                "type": "session_meta",
+                "payload": {"id": history or thread},
+            },
+            {
+                "timestamp": iso(T0 + offset - 1),
+                "ordinal": 2,
+                "type": "turn_context",
+                "payload": {"turn_id": turn_id, "model": model},
+            },
+            {
+                "timestamp": iso(T0 + offset),
+                "ordinal": 3,
+                "type": "token_usage_record",
+                "payload": {
+                    "response_id": response_id,
+                    "thread_id": history or thread,
+                    "turn_id": turn_id,
+                    "usage": usage_body,
+                },
+            },
+        ]
+        _write_jsonl_zst(path, lines, mtime=T0 + offset)
         return path
 
-    rollout(T1, 0, size=40)
-    rollout(T3, 1, size=30)
-    rollout(T4, 2, size=50)
-    rollout(T4, 3, history=H4, size=70)
+    rollout(
+        T1,
+        0,
+        model="gpt-test-1",
+        response_id="resp_t1",
+        offset=201,
+        input_tokens=100,
+        output_tokens=40,
+        cached_input_tokens=20,
+    )
+    rollout(
+        T3,
+        1,
+        model="gpt-test-1",
+        response_id="resp_t3",
+        offset=301,
+        input_tokens=60,
+        output_tokens=25,
+    )
+    rollout(
+        T4,
+        2,
+        model="gpt-test-2",
+        response_id="resp_t4a",
+        offset=401,
+        input_tokens=80,
+        output_tokens=30,
+    )
+    rollout(
+        T4,
+        3,
+        history=H4,
+        model="gpt-test-2",
+        response_id="resp_t4b",
+        offset=405,
+        input_tokens=50,
+        output_tokens=18,
+    )
     t8_path = day / f"rollout-2026-11-18T04-00-00-{T8}.jsonl"
     _write_jsonl(t8_path, _t8_rollout())
 
@@ -603,6 +720,7 @@ def _build_codex(home: Path, omit_thread_columns: tuple[str, ...]) -> None:
             "rollout_ordinal": ordinal,
             "status": status,
             "error_json": error,
+            "started_at": int(T0 + 150 + ordinal),
             "completed_at": None if status == "inProgress" else int(T0 + 200 + ordinal),
         }
 

@@ -35,9 +35,8 @@ flowchart TD
         USERDB["User-browsed SQLite 3 files\n(magic header; .sqlite/.sqlite3/.db/.db3/.s3db)"]
         WORKER["Isolated python -I reader pool\nsqlite_readers.py + sqlite_access.py\n(builtin_plugins/sqlite)"]
         CODEXDB["External ~/.codex stores\n(state_<N>.sqlite, thread_history_<N>.sqlite,\nsqlite/codex.db)"]
-        AGENTSRO["In-process read-only opener\nbuiltin_plugins/agents/readers.py\n(open_readonly, PRAGMA query_only = 1)"]
         USERDB --> WORKER
-        CODEXDB --> AGENTSRO
+        CODEXDB --> WORKER
     end
 
     subgraph Internal["Internal Writable WAL Caches (Owned by Metabrowser)"]
@@ -57,7 +56,8 @@ allowlist entry below.
 | Surface | Role | On-Disk Path | Connection Boundary | Key Checks |
 | --- | --- | --- | --- | --- |
 | User SQLite databases | External read-only | Any file starting with the SQLite 3 magic header (nav-tree extensions `.sqlite`, `.sqlite3`, `.db`, `.db3`, `.s3db` in `builtin_plugins/sqlite/manifest.toml`; working tree or Git blob) | `sqlite_readers.py` and `sqlite_access._connection` (worker module `builtin_plugins/sqlite/reader.py`) | `tests/test_sqlite_access.py`, `tests/test_sqlite_guest_access.py`, `tests/test_sqlite_tables.py` |
-| Codex agent history stores | External read-only | `~/.codex/{state_<N>.sqlite, thread_history_<N>.sqlite, sqlite/codex.db}` | `builtin_plugins/agents/readers.py::open_readonly` (called by `builtin_plugins/agents/codex.py`) | `tests/test_sqlite_pool_boundary.py` |
+| Codex agent history stores | External read-only | `~/.codex/{state_<N>.sqlite, thread_history_<N>.sqlite, sqlite/codex.db}` | `sqlite_readers.py` + `sqlite_access.py::readonly_query` via `plugin_api.query_guest_sqlite` (`builtin_plugins/agents/readers.py::GuestSqliteConnection`) | `tests/test_agents_readers.py`, `tests/test_agents_codex.py`, `tests/test_sqlite_pool_boundary.py` |
+| Agents session and usage ledger | Internal writable WAL cache | `plugins/agents/ledger-<agent>-<hash>.sqlite` | `LOCAL_SQLITE_POOL` via `plugin_api.open_plugin_sqlite` (`builtin_plugins/agents/ledger.py`) | `tests/test_agents_ledger_and_monitor.py`, `tests/test_sqlite_pool_boundary.py` |
 | GitHub provider catalog | Internal writable WAL cache | `sources/<slug>/provider/<format-id>/catalog.sqlite3` | `LOCAL_SQLITE_POOL` (`builtin_plugins/github/pull_catalog.py`, `issue_catalog.py`) | `tests/test_local_sqlite_wal.py`, `tests/test_github_pull_list.py`, `tests/test_github_drawn_from_disk.py`, `tests/test_sqlite_pool_boundary.py` |
 | SoftSchema collection cache | Internal writable WAL cache | `plugins/softschema/<sha256>.sqlite` | `LOCAL_SQLITE_POOL` (`builtin_plugins/softschema/indexer.py`) | `tests/test_softschema_sqlite_cache.py`, `tests/test_local_sqlite_wal.py`, `tests/test_sqlite_pool_boundary.py` |
 
@@ -85,25 +85,19 @@ Two read-only paths currently exist in `src/metabrowser/`:
   subject. Pinned Git blobs are written once to a private read-only file bounded by
   `BLOB_MAX_BYTES` and `BLOBS_MAX_BYTES` (`sqlite_readers.py`) and read with
   `immutable=1`.
-- **In-process read-only Codex history reader
-  (`src/metabrowser/builtin_plugins/agents/readers.py::open_readonly`):**
-  `builtin_plugins/agents/codex.py` reads Codex’s `~/.codex/state_<N>.sqlite`,
-  `thread_history_<N>.sqlite`, and `sqlite/codex.db` in-process on both the background
-  `HomeCatalog` worker thread (`codex.discover` and `codex.summarize` in
-  `builtin_plugins/agents/catalog.py`) and Starlette HTTP request threadpool threads
-  (`HomeCatalog.live()` via `_scope` in `builtin_plugins/agents/routes.py` for
-  `state_<N>.sqlite` and `sqlite/codex.db`, plus `records_handler` → `_open_stream` →
-  `codex.stream_paths()` for `thread_history_<N>.sqlite`). To avoid creating `-wal` or
-  `-shm` sidecars beside an idle Codex store, `open_readonly` opens `?mode=ro` only when
-  both `-wal` and `-shm` already exist on disk and uses `?mode=ro&immutable=1`
-  otherwise, immediately sets `PRAGMA query_only = 1` with `SQLITE_BUSY_SECONDS`,
-  decodes text tolerantly, checks column drift via `check_table`, and caps query work
-  with explicit SQL limits (`DISCOVER_LIMIT`, `LIVE_THREAD_LIMIT`, `TITLE_READ_CHARS`,
-  `EDGE_LIMIT`, `MAX_ITEMS`, `MAX_ITEM_CHARS`, `MAX_THREAD_CHARS` in `codex.py`).
-  Because this reader runs in-process across the background worker and concurrent
-  request threads (sharing the server’s POSIX `(process, inode)` lock table when
-  `?mode=ro` is active), it is explicitly allowlisted in
-  `tests/test_sqlite_pool_boundary.py`.
+- **Isolated guest-query Codex history reader
+  (`src/metabrowser/plugin_api.py::query_guest_sqlite` and
+  `src/metabrowser/builtin_plugins/agents/readers.py::GuestSqliteConnection`):**
+  `builtin_plugins/agents/codex.py`, `conversation.py`, `usage_sources.py`, and
+  `turn_activity.py` read Codex’s `~/.codex/state_<N>.sqlite`,
+  `thread_history_<N>.sqlite`, and `sqlite/codex.db` through the same
+  `sqlite_readers.py` subprocess pool using `sqlite_access.py::OPS["readonly_query"]`
+  (`GUEST_QUERY_VALUE_MAX_BYTES`, `GUEST_QUERY_OPCODE_BUDGET`, `GUEST_QUERY_FUNCTIONS`,
+  `GUEST_QUERY_SCHEMA_PRAGMAS`), with symlink and hot-journal refusal, tolerant UTF-8
+  decoding, column-drift checking (`check_table`), and explicit SQL row caps
+  (`DISCOVER_LIMIT`, `LIVE_THREAD_LIMIT`, `TITLE_READ_CHARS`, `EDGE_LIMIT`, `MAX_ITEMS`,
+  `MAX_ITEM_CHARS`, `MAX_THREAD_CHARS`). No external SQLite connection runs in the
+  server process.
 
 ### Internal Writable WAL Caches
 
@@ -190,9 +184,9 @@ No module under `src/metabrowser/` may open a file-backed database with
 this rule by AST scan and fails on any unapproved file-backed call or stale allowlist
 entry. Only three narrow exceptions exist outside `local_sqlite.py`:
 
-- **External read-only readers:** `sqlite_access._connection` (inside
-  `sqlite_readers.py` subprocesses) and
-  `builtin_plugins/agents/readers.py::open_readonly` (external Codex history stores).
+- **External read-only reader:** `sqlite_access._connection` (inside `sqlite_readers.py`
+  subprocesses, serving both `builtin_plugins/sqlite/` and
+  `plugin_api.query_guest_sqlite`).
 - **Private unpublished seed staging:** `_stage_candidate` and `_prepare_candidate` in
   `builtin_plugins/github/pull_catalog.py`, which open only a private `.staged` copy
   created by `LOCAL_SQLITE_POOL.copy_database(...)` inside

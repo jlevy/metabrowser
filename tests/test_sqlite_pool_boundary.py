@@ -33,10 +33,6 @@ _APPROVED_FILE_CONNECT_CALLERS: dict[tuple[str, str], str] = {
         "_connection",
     ): "isolated read-only worker subprocess connection for external user databases (sqlite_readers.py)",
     (
-        "metabrowser.builtin_plugins.agents.readers",
-        "open_readonly",
-    ): "read-only opener (?mode=ro or ?mode=ro&immutable=1, query_only=1) for external ~/.codex SQLite stores",
-    (
         "metabrowser.builtin_plugins.github.pull_catalog",
         "_stage_candidate",
     ): "unpublished private .staged seed copy created inside LOCAL_SQLITE_POOL.initialize_from under DirLock",

@@ -24,6 +24,7 @@ session that is not there.
 from __future__ import annotations
 
 import asyncio
+import heapq
 import json
 import math
 import os
@@ -52,17 +53,19 @@ from metabrowser.plugin_api import (
     served_root,
 )
 
-from . import antigravity, claude, conversation
+from . import antigravity, claude, codex, conversation, usage, usage_history, usage_sources
 from . import catalog as catalogs
 from . import monitor as monitors
 from .homes import home_of, homes_in
 from .kinds import KINDS
 from .model import (
     ORIGINS,
+    Agent,
     DriftSummary,
     Event,
     Home,
     LiveSession,
+    RateLimitRecord,
     SessionSummary,
     merge_drift,
     parse_timestamp,
@@ -75,6 +78,9 @@ from .readers import as_dict, as_str, clip
 # Rows a `sessions` page returns by default, and the most it will.
 PAGE_DEFAULT: Final = 100
 PAGE_MAX: Final = 500
+
+# The overview's recent roster stays short; every active session is shown separately.
+RECENT_ROWS: Final = 8
 
 # Events a `records` page returns by default, and the most it will.
 RECORDS_DEFAULT: Final = 200
@@ -208,7 +214,10 @@ def _moment(request: Request, name: str) -> float | None:
     if raw is None:
         return None
     try:
-        return float(raw)
+        seconds = float(raw)
+        if not math.isfinite(seconds):
+            raise _bad(name, f"{name} must be finite")
+        return seconds
     except ValueError:
         pass
     parsed = parse_timestamp(raw)
@@ -320,6 +329,7 @@ def _scope(
     folder: str | None = None,
     wait: bool = True,
     include_live: bool = True,
+    summaries: bool = True,
 ) -> _Scope:
     if homes is None or folder is None:
         folder, homes = _resolve_homes(_text(request, "folder") or "")
@@ -337,7 +347,9 @@ def _scope(
     try:
         for home in homes:
             catalog = catalogs.catalog_for(home, generation)
-            if waiting:
+            if waiting and not summaries:
+                catalog.refresh(0.0)
+            elif waiting:
                 catalog.complete(max(0.0, deadline - time.monotonic()))
             else:
                 catalog.refresh(catalogs.FIRST_PASS_WAIT_SECONDS if wait else 0.0)
@@ -1134,17 +1146,34 @@ def conversation_handler(request: Request) -> dict[str, object]:
     }
 
 
+def _overview_group(session: SessionSummary | None, summarized: bool) -> str:
+    """Classify recorded origin, never a title or a stale running status.
+
+    Claude's discovery pass cannot distinguish a scheduled first prompt from a human
+    prompt. Keep that origin unknown until the summary pass reads it.
+    """
+
+    if session is None:
+        return "unknown"
+    if session.parent_id or session.origin in ("subagent", "review", "scheduled", "automation"):
+        return "automated"
+    if session.origin == "human" and (session.agent != "claude" or summarized):
+        return "human"
+    return "unknown"
+
+
 @_guarded
 def live_handler(request: Request) -> Response:
-    """Sessions something vouches for now, with what the catalog knows of each."""
+    """Active and recent rosters from one liveness and catalog snapshot."""
 
     scope = _scope(request, wait=False)
     etag = _scope_etag("agents/live", request, scope)
 
     def build() -> dict[str, object]:
+        sessions = scope.sessions()
         known = {
-            (session.agent, session.session_id, rel): session
-            for session, rel, _ in scope.sessions()
+            (session.agent, session.session_id, rel): (session, done)
+            for session, rel, done in sessions
         }
         rows: list[dict[str, object]] = []
         ordered = sorted(
@@ -1152,12 +1181,15 @@ def live_handler(request: Request) -> Response:
         )
         for home, item in ordered:
             relative = scope.homes[(home.agent, str(home.path))]
-            session = known.get((item.agent, item.session_id, relative))
+            found = known.get((item.agent, item.session_id, relative))
+            session, done = found if found else (None, False)
             rows.append(
                 {
                     "agent": item.agent,
                     "session_id": item.session_id,
                     "home": relative,
+                    "group": _overview_group(session, done),
+                    "origin": session.origin if session else None,
                     "source": item.source,
                     "status": item.status,
                     "project": _clipped(_project(item.cwd)),
@@ -1170,14 +1202,132 @@ def live_handler(request: Request) -> Response:
                     "updated_at": item.updated_at,
                 }
             )
+        active = {(row["agent"], row["session_id"], row["home"]) for row in rows}
+        recent = [
+            row for row in sessions if (row[0].agent, row[0].session_id, row[1]) not in active
+        ]
+        # Select the short roster from the existing snapshot without sorting the full
+        # catalog or reading any additional source files on the live polling path.
+        newest = heapq.nsmallest(
+            RECENT_ROWS,
+            recent,
+            key=lambda row: (
+                -(row[0].last_activity if row[0].last_activity is not None else float("-inf")),
+                row[0].agent,
+                row[0].session_id,
+                row[1],
+            ),
+        )
         return {
             "folder": scope.folder,
             "now": scope.now,
             "total": len(rows),
             "sessions": rows[:LIVE_MAX],
+            "recent": {
+                "total": len(recent),
+                "limit": RECENT_ROWS,
+                "sessions": [
+                    {**_row(session, home, done), "group": _overview_group(session, done)}
+                    for session, home, done in newest
+                ],
+            },
         }
 
     return _conditional_json(request, etag, build)
+
+
+@_guarded
+def usage_handler(request: Request) -> dict[str, object]:
+    """Metered responses in a trailing time range across all four providers."""
+
+    period = _choice(request, "range", tuple(usage.RANGES)) or "live"
+    live_bucket = _choice(request, "bucket", tuple(usage.LIVE_BUCKETS))
+    if live_bucket is not None and period != "live":
+        raise _bad("bucket", "bucket applies to the live range")
+    include_pricing = _flag(request, "pricing")
+    requested_now = _moment(request, "now")
+    if requested_now is not None and not 0 <= requested_now <= 253402300799:
+        raise _bad("now", "expected an epoch time between 1970 and 9999")
+    deadline = time.monotonic() + catalogs.SYNC_TIMEOUT_SECONDS
+    scope = _scope(request, wait=False, summaries=period == "live")
+    covered: Counter[str] = Counter()
+    sources: set[str] = set()
+    facts: list[tuple[str, usage.Observation]] = []
+    rate_limits: list[tuple[Agent, RateLimitRecord]] = []
+    for snap in scope.snapshots:
+        covered["pending_homes"] += int(snap.fast_at is None)
+        covered["empty_codex_catalogs"] += int(
+            snap.home.agent == "codex" and snap.fast_at is not None and not snap.entries
+        )
+        covered["limited_homes"] += int(
+            snap.home.agent == "codex" and snap.total >= codex.DISCOVER_LIMIT
+        )
+        covered["discovery_errors"] += int(snap.state == "error" or bool(snap.drift.read_errors))
+        if period != "live":
+            continue
+        running = {item.session_id for home, item in scope.live if home == snap.home}
+        entries = [entry.summary for entry in snap.entries]
+        if snap.fast_at is None and snap.home.agent == "codex":
+            entries = codex.discover(snap.home, limit=usage_sources.FILES_PER_HOME)
+        facts.extend(
+            usage_sources.sample_home(
+                snap.home,
+                entries,
+                running,
+                _home_source,
+                covered,
+                sources,
+                rate_limits=rate_limits,
+            )
+        )
+    if period != "live":
+        result = usage_history.query(
+            served_root(),
+            scope.folder,
+            period,
+            scope.now,
+            requested_now is not None,
+            scope.snapshots,
+            {(home, item.session_id) for home, item in scope.live},
+            _home_source,
+            covered,
+            max(0.0, deadline - time.monotonic()) if _flag(request, "sync") else 0.0,
+            include_pricing=include_pricing,
+        )
+        return {"folder": scope.folder, **result}
+    result = usage.reduce_usage(
+        facts, period, scope.now, live_bucket=live_bucket, rate_limits=rate_limits
+    )
+    return {
+        "folder": scope.folder,
+        **result,
+        "coverage": usage_sources.coverage_json(covered, sources),
+    }
+
+
+@_guarded
+def turn_activity_handler(request: Request) -> dict[str, object]:
+    """Peak distinct Codex sessions with a recorded turn underway, by clock interval."""
+
+    from . import turn_history
+
+    period = _choice(request, "range", tuple(usage.RANGES)) or "live"
+    folder, homes = _resolve_homes(_text(request, "folder") or "")
+    requested = _moment(request, "now")
+    now = catalogs.CLOCK() if requested is None else requested
+    if not 0 <= now <= 253402300799:
+        raise _bad("now", "expected an epoch time between 1970 and 9999")
+    result = turn_history.query(
+        served_root(),
+        folder,
+        period,
+        now,
+        requested is not None,
+        homes,
+        _home_source,
+        turn_history.QUERY_SECONDS if _flag(request, "sync") else 0.0,
+    )
+    return {"folder": folder, **result}
 
 
 async def _read_watch_body(request: Request) -> dict[str, object]:

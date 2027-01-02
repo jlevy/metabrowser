@@ -2,8 +2,9 @@
 
 What it reads, and nothing else:
 
-- ``projects/<enc-cwd>/<sid>.jsonl``: a main session (``.jsonl.zst`` is listed from
-  ``stat`` only; this provider has no zstd reader).
+- ``projects/<enc-cwd>/<sid>.jsonl`` (and ``.jsonl.zst``): a main session. Fast-pass
+  discovery uses ``stat`` only for compressed archives; summary and streaming decode
+  them transparently through :class:`JsonlReader`.
 - ``projects/<enc-cwd>/<sid>/subagents/agent-<aid>.jsonl`` and its ``.meta.json``: a
   child session of ``<sid>``, or of the agent its ``parentAgentId`` names. A subagent's
   session id is its file stem, ``agent-<aid>``.
@@ -499,20 +500,16 @@ def extract_usage_line(raw: bytes) -> UsageDelta | None:
 def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, DriftSummary]:
     """Read the whole transcript, bounded, and fill in what the fast pass left out.
 
-    A compressed transcript comes back unchanged. Status is ``failed`` when the last
-    conversation event is an error, ``interrupted`` when the last turn was aborted, and
-    ``finished`` otherwise; never ``running``, which only :func:`live` can say.
+    Compressed ``.jsonl.zst`` transcripts are decoded transparently through
+    :class:`JsonlReader`; unreadable or damaged archives leave the summary unchanged with
+    ``drift.truncated`` set. Status is ``failed`` when the last conversation event is an
+    error, ``interrupted`` when the last turn was aborted, and ``finished`` otherwise;
+    never ``running``, which only :func:`live` can say.
     """
 
     drift = DriftCollector()
     path = Path(session.source_paths[0]) if session.source_paths else None
-    if (
-        path is None
-        or path.name.endswith(".zst")
-        or path.is_symlink()
-        or not path.is_file()
-        or not is_within(path, home.path)
-    ):
+    if path is None or path.is_symlink() or not path.is_file() or not is_within(path, home.path):
         return session, drift.freeze()
     subagent = session.origin == "subagent"
     records = replayed = turns = 0
@@ -557,6 +554,8 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
     origin = session.origin
     if not subagent and origin == "human" and turn_origin is not None:
         origin = turn_origin
+    if records == 0 and drift.truncated:
+        return session, drift.freeze()
     updated = dataclasses.replace(
         session,
         title=title or session.title,
@@ -576,7 +575,7 @@ def summarize(home: Home, session: SessionSummary) -> tuple[SessionSummary, Drif
 
 
 def stream(home: Home, session_id: str) -> Iterator[Event]:
-    """Yield a session's normalized events in file order; none for a compressed one.
+    """Yield a session's normalized events in file order, including ``.jsonl.zst``.
 
     This finds the transcript by walking ``projects/``; a caller that already knows the
     file uses :func:`stream_file`.
@@ -589,10 +588,8 @@ def stream(home: Home, session_id: str) -> Iterator[Event]:
 
 
 def stream_file(path: Path, session_id: str, *, subagent: bool) -> Iterator[Event]:
-    """Yield the normalized events of one transcript file; none for a compressed one."""
+    """Yield the normalized events of one transcript file, including ``.jsonl.zst``."""
 
-    if path.name.endswith(".zst"):
-        return
     for _, events, _ in _walk(path, session_id, subagent=subagent, drift=None):
         yield from events
 

@@ -8,11 +8,12 @@ What it reads, and nothing else, every database read-only and by index:
 - ``thread_history_<N>.sqlite``: ``thread_turns`` and ``thread_items``, the stream. Rows
   are keyed by *history id*: the thread id for its first segment and the id after the
   underscore in ``rollout-<ts>-<thread>_<history>.jsonl*`` for each later segment, so a
-  stream reads every segment or a busy thread looks idle. A compressed ``.jsonl.zst``
-  rollout needs no zstd, since the history store is the readable copy.
+  stream reads every segment or a busy thread looks idle. When history rows exist, the
+  history store remains the primary indexed copy; when they are absent, ``.jsonl``,
+  ``.jsonl.gz``, and ``.jsonl.zst`` rollouts decode transparently via :class:`JsonlReader`.
 - ``sqlite/codex.db``: ``active_chat_turns``, the one source of "running now".
-- Plain ``.jsonl`` and ``.jsonl.gz`` rollouts, only when the history store has no rows
-  for a thread. They carry metering and turn context the history lacks.
+- Rollouts (``.jsonl``, ``.jsonl.gz``, ``.jsonl.zst``): read when the history store has
+  no rows for a thread, and for metering and turn context that the history store lacks.
 
 An ``inProgress`` turn proves nothing: most are orphans from a crash. Only
 ``active_chat_turns`` (seen recently) and a very recent ``threads.updated_at_ms`` make a
@@ -51,6 +52,7 @@ from .model import (
 )
 from .readers import (
     SQLITE_VALUE_MAX_BYTES,
+    GuestSqliteConnection,
     JsonlReader,
     as_dict,
     as_int,
@@ -339,7 +341,7 @@ def history_db(home: Home) -> Path | None:
 
 
 def _query(
-    conn: sqlite3.Connection,
+    conn: GuestSqliteConnection,
     sql: str,
     args: tuple[object, ...] = (),
     drift: DriftCollector | None = None,
@@ -403,6 +405,12 @@ def _history_ids(session_id: str, paths: tuple[str, ...]) -> list[str]:
         if hid and hid not in ids:
             ids.append(hid)
     return ids
+
+
+def history_ids(session_id: str, paths: tuple[str, ...]) -> list[str]:
+    """The history ids of a thread's segments: the thread id first, then later ones."""
+
+    return _history_ids(session_id, paths)
 
 
 def _seconds(ms: object, seconds: object) -> float | None:
@@ -735,7 +743,7 @@ def _item_event(
 
 
 def _history_events(
-    conn: sqlite3.Connection, session_id: str, segments: list[str], drift: DriftCollector | None
+    conn: GuestSqliteConnection, session_id: str, segments: list[str], drift: DriftCollector | None
 ) -> Iterator[Event]:
     """Items of every segment in ordinal order, with turn errors merged in by ordinal."""
 
@@ -772,27 +780,52 @@ def _history_events(
         pending = iter(errors)
         next_error = next(pending, None)
         try:
-            refresh_progress(conn)
-            cursor = conn.execute(
-                "SELECT rollout_ordinal, created_at_ms, "
-                "CASE WHEN octet_length(item_json) <= ? "
-                "THEN substr(item_json, 1, ?) ELSE NULL END, "
-                "item_type, octet_length(item_json) "
-                "FROM thread_items WHERE thread_id = ? "
-                "ORDER BY rollout_ordinal LIMIT ?",
-                (
-                    SQLITE_VALUE_MAX_BYTES,
-                    MAX_ITEM_CHARS,
-                    segment,
-                    MAX_ITEMS - thread_items + 1,
-                ),
-            )
+            last_ordinal: int | None = None
+            last_rowid: int | None = None
             while not stopped:
+                remaining_items = MAX_ITEMS - thread_items + 1
+                batch_limit = min(_FETCH, remaining_items)
+                if batch_limit <= 0:
+                    break
                 refresh_progress(conn)
-                rows = cursor.fetchmany(_FETCH)  # pyright: ignore[reportAny]
+                if last_ordinal is None or last_rowid is None:
+                    rows = conn.execute(
+                        "SELECT COALESCE(rollout_ordinal, 0), rowid, created_at_ms, "
+                        "CASE WHEN octet_length(item_json) <= ? "
+                        "THEN substr(item_json, 1, ?) ELSE NULL END, "
+                        "item_type, octet_length(item_json) "
+                        "FROM thread_items WHERE thread_id = ? "
+                        "ORDER BY COALESCE(rollout_ordinal, 0), rowid LIMIT ?",
+                        (
+                            SQLITE_VALUE_MAX_BYTES,
+                            MAX_ITEM_CHARS,
+                            segment,
+                            batch_limit,
+                        ),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT COALESCE(rollout_ordinal, 0), rowid, created_at_ms, "
+                        "CASE WHEN octet_length(item_json) <= ? "
+                        "THEN substr(item_json, 1, ?) ELSE NULL END, "
+                        "item_type, octet_length(item_json) "
+                        "FROM thread_items WHERE thread_id = ? "
+                        "AND (COALESCE(rollout_ordinal, 0) > ? "
+                        "OR (COALESCE(rollout_ordinal, 0) = ? AND rowid > ?)) "
+                        "ORDER BY COALESCE(rollout_ordinal, 0), rowid LIMIT ?",
+                        (
+                            SQLITE_VALUE_MAX_BYTES,
+                            MAX_ITEM_CHARS,
+                            segment,
+                            last_ordinal,
+                            last_ordinal,
+                            last_rowid,
+                            batch_limit,
+                        ),
+                    ).fetchall()
                 if not rows:
                     break
-                for ordinal_raw, created, raw_json, item_type, length in rows:  # pyright: ignore[reportAny]
+                for ordinal_raw, rowid_raw, created, raw_json, item_type, length in rows:
                     thread_items += 1
                     thread_chars += min(as_int(length) or 0, MAX_ITEM_CHARS)
                     if thread_items > MAX_ITEMS or thread_chars > MAX_THREAD_CHARS:
@@ -802,6 +835,8 @@ def _history_events(
                         capped = True
                         break
                     ordinal = as_int(ordinal_raw) or 0
+                    last_ordinal = ordinal
+                    last_rowid = as_int(rowid_raw) or 0
                     while next_error is not None and next_error[0] <= ordinal:
                         yield _error_event(session_id, segment, next_error)
                         next_error = next(pending, None)
@@ -816,6 +851,8 @@ def _history_events(
                         item,
                         drift,
                     )
+                if len(rows) < batch_limit:
+                    break
         except sqlite3.Error:
             if drift is not None:
                 drift.read_error("history.thread_items")
@@ -980,12 +1017,10 @@ def _ordinal(record: dict[str, object], line: int) -> int:
     return line if value is None else value
 
 
-def _plain_rollouts(home: Home, paths: tuple[str, ...]) -> list[Path]:
+def _readable_rollouts(home: Home, paths: tuple[str, ...]) -> list[Path]:
     root = home.path.resolve()
     result: list[Path] = []
     for raw in sorted(paths):
-        if raw.endswith(".zst"):
-            continue
         candidate = Path(raw)
         if not candidate.is_symlink() and candidate.is_file() and is_within(candidate, root):
             result.append(candidate)
@@ -1009,7 +1044,7 @@ def _events(
         finally:
             conn.close()
     if not emitted:
-        for rollout in _plain_rollouts(home, paths):
+        for rollout in _readable_rollouts(home, paths):
             yield from _rollout_events(rollout, session_id, drift)
 
 
