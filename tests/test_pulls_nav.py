@@ -488,19 +488,29 @@ def test_a_commits_address_in_a_folder_draws_no_commits(tmp_path: Path) -> None:
 
 
 def test_a_rows_text_is_only_ever_text() -> None:
-    """The one markup the panel parses is the shell's own chip group.
+    """The panel parses no markup at all; the shared nav chooser parses only the shell's chip group.
 
     The panel session's `paint` is the evidence: it builds the rows and reads a title written
     as markup back as one text node. This is the second line, for code the session's rows do
-    not reach: nothing else in the module parses markup at all. Mutation check: assign a row's
-    title to `innerHTML` and both fail.
+    not reach: nothing in `pulls-panel.js` parses markup at all, and the extracted
+    `mountListNavStateChooser` helper in `github-list-chrome.js` parses only the shell's own
+    `controls.groupHtml(`. Mutation check: assign a row's title to `innerHTML` and both fail.
     """
 
     source = PANEL.read_text(encoding="utf-8")
-    assert source.count("innerHTML") == 1
-    assert "filters.innerHTML = controls.groupHtml(" in source
+    assert "innerHTML" not in source
     assert "insertAdjacentHTML" not in source
     assert "outerHTML" not in source
+    assert "mountListNavStateChooser(" in source
+
+    list_chrome = PANEL.with_name("github-list-chrome.js").read_text(encoding="utf-8")
+    assert "insertAdjacentHTML" not in list_chrome
+    assert "outerHTML" not in list_chrome
+    chooser_start = list_chrome.index("export function mountListNavStateChooser(")
+    chooser_end = list_chrome.index("\nexport function ", chooser_start + 1)
+    chooser_body = list_chrome[chooser_start:chooser_end]
+    assert chooser_body.count("innerHTML") == 1
+    assert "filters.innerHTML = controls.groupHtml(" in chooser_body
     # The window's internally measured numeric gap is the sole inline style. Values from
     # GitHub remain text; neither titles nor refs reach a style or class assignment.
     style_lines = re.findall(r"^.*\.style\..*$", source, re.MULTILINE)

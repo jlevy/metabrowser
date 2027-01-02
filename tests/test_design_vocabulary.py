@@ -3109,8 +3109,12 @@ def test_the_pulls_tab_carries_the_shells_primitives() -> None:
     )
     assert "pullStateIcon(" in member_row and "pullStateIcon(" in page
     assert 'aria-label", PULL_STATES[state].label' in state
-    # Filters and the operational host belong to the shell.
-    assert "controls.groupHtml(" in panel
+    # Filters and the operational host belong to the shell (via the shared GitHub nav chooser).
+    list_chrome = (REPO_ROOT / BUILTIN_PLUGINS / "github/github-list-chrome.js").read_text(
+        encoding="utf-8"
+    )
+    assert "mountListNavStateChooser(" in panel
+    assert "controls.groupHtml(" in list_chrome
     assert 'class: "github-pulls-status nav-metadata"' in panel
     assert "mb.mountOperationalStatus(" in panel
     # The browserless Pulls session owns the progress and operational lifecycle checks.
@@ -6647,11 +6651,18 @@ def test_issues_sidebar_and_list_pills_follow_design_vocabulary() -> None:
     github_dir = REPO_ROOT / BUILTIN_PLUGINS / "github"
     issues_panel = _strip_js_comments((github_dir / "issues-panel.js").read_text(encoding="utf-8"))
     # Sidebar filter bars must use the shared chip-group filter controls, never `.tab-bar`.
+    list_chrome = _strip_js_comments(
+        (github_dir / "github-list-chrome.js").read_text(encoding="utf-8")
+    )
     assert "tab-bar" not in issues_panel, (
         "issues-panel.js must use mb.filterControls.groupHtml inside .nav-toolbar-row, not .tab-bar"
     )
-    assert "nav-toolbar-row" in issues_panel
-    assert "controls.groupHtml" in issues_panel
+    assert "mountListNavStateChooser(" in issues_panel
+    assert "nav-toolbar-row" in list_chrome
+    assert "controls.groupHtml" in list_chrome
+    assert list_chrome.index("options.toolbar.replaceChildren(filters)") < list_chrome.index(
+        "controls.bind(filters,"
+    ), "mountListNavStateChooser must attach to toolbar before controls.bind"
     assert "renderListNavTotalLine" in issues_panel
 
     # Static GitHub pills must use compact chrome tokens without duplicate declarations.
@@ -8016,10 +8027,14 @@ def test_control_tallies_share_one_spacing_and_ink_primitive() -> None:
                 )
 
     # Every production tally surface uses `.control-tally` or `tally` on `groupHtml`.
+    # Pulls and Issues sidebar state choosers share `mountListNavStateChooser` in
+    # `github-list-chrome.js` so their DOM, `.control-tally` span, and mount-before-bind
+    # toolbar contract stay identical by construction.
     for rel, needle in (
-        ("src/metabrowser/builtin_plugins/github/pulls-panel.js", 'class: "control-tally"'),
+        ("src/metabrowser/builtin_plugins/github/pulls-panel.js", "mountListNavStateChooser("),
+        ("src/metabrowser/builtin_plugins/github/issues-panel.js", "mountListNavStateChooser("),
         (
-            "src/metabrowser/builtin_plugins/github/issues-panel.js",
+            "src/metabrowser/builtin_plugins/github/github-list-chrome.js",
             'tally.className = "control-tally"',
         ),
         (

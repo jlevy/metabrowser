@@ -20,6 +20,7 @@ import {
   describeListEmptyState,
   formatListQueryParams,
   hasActiveListFilters,
+  mountListNavStateChooser,
   renderListNavTotalLine,
 } from "./github-list-chrome.js";
 import { issueKeep, prefetchIssueBundle } from "./issue-page.js";
@@ -142,8 +143,6 @@ export function shouldDeferHiddenIssuesStart(pathname, panelShown, currentIssueN
   return isOverviewRoute && !isOverviewPrimarySettled(store);
 }
 const ISSUE_FILTER_GROUP = "issues-filter";
-const ISSUE_LISTS = /** @type {const} */ (["open", "closed", "all"]);
-const ISSUE_LIST_LABELS = Object.freeze({ open: "Open", closed: "Closed", all: "All" });
 /** @type {readonly Record<string, any>[]} */
 const NO_ROWS = Object.freeze([]);
 
@@ -1314,7 +1313,7 @@ export function mountIssuesPanel(container, ctx, mb) {
     doc,
   });
 
-  // Toolbar filter chip group (`Show [Open] [Closed] [All]`), matching `pulls-panel.js`.
+  // Toolbar filter chip group (`Show [Open] [Closed] [All]`), shared with `pulls-panel.js`.
   const controls = mb.filterControls;
   /** @type {HTMLElement | null} */
   let filtersEl = null;
@@ -1326,40 +1325,18 @@ export function mountIssuesPanel(container, ctx, mb) {
     typeof controls.groupHtml === "function" &&
     typeof controls.bind === "function"
   ) {
-    filtersEl = doc.createElement("div");
-    filtersEl.className = "github-pulls-filters nav-toolbar-row";
-    filtersEl.innerHTML = controls.groupHtml({
+    const chooser = mountListNavStateChooser(doc, controls, {
       key: ISSUE_FILTER_GROUP,
-      select: "one",
-      layout: "joined",
-      label: "Show",
-      options: ISSUE_LISTS.map((value) => ({ value, label: ISSUE_LIST_LABELS[value] })),
       value: controller.query().state,
-    });
-    filterTallies = [...filtersEl.querySelectorAll("button")].flatMap((button) => {
-      const chip = /** @type {HTMLButtonElement} */ (button);
-      const value = chip.dataset?.chipValue;
-      if (value !== "open" && value !== "closed" && value !== "all") {
-        return [];
-      }
-      const tally = doc.createElement("span");
-      tally.className = "control-tally";
-      tally.setAttribute("aria-hidden", "true");
-      chip.append(tally);
-      return [{ chip, value, tally }];
-    });
-    unbindFilters = controls.bind(filtersEl, {
-      onChange(key, value) {
-        if (
-          key === ISSUE_FILTER_GROUP &&
-          (value === "open" || value === "closed" || value === "all")
-        ) {
-          cancelPendingReveal();
-          controller.setFilter(value);
-        }
+      toolbar: host.toolbar,
+      onSelect(value) {
+        cancelPendingReveal();
+        controller.setFilter(value);
       },
     });
-    host.toolbar.replaceChildren(filtersEl);
+    filtersEl = chooser.element;
+    filterTallies = chooser.tallies;
+    unbindFilters = chooser.unbind;
     // Attach situational 1-9 numbers to the sidebar state chips, matching `pulls-panel.js`.
     if (typeof mb.shortcuts?.attach === "function") {
       for (const { chip, value } of filterTallies) {
@@ -2360,6 +2337,8 @@ export function mountIssuesPanel(container, ctx, mb) {
       warmupOf(mb)?.cancelScope?.("panel:issues");
       unbindFilters?.();
       unbindFilters = null;
+      filtersEl?.remove?.();
+      filtersEl = null;
       unsub();
       releaseRefresh?.();
       releaseTip?.();
