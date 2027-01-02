@@ -1846,7 +1846,7 @@ export function mountIssuePage(container, ctx, mb) {
     if (safe === null) {
       return;
     }
-    const replace = options.replace === true;
+    const replace = options?.replace === true;
     const hashIdx = safe.indexOf("#");
     if (hashIdx >= 0 && safe.slice(0, hashIdx) === window.location.pathname) {
       const historyMethod = replace ? "replaceState" : "pushState";
@@ -2531,11 +2531,17 @@ export function mountIssuePage(container, ctx, mb) {
             !model.redirectTo.includes("#")
               ? window.location.hash
               : "";
+          const candidate = `${model.redirectTo}${hash}`;
+          const target =
+            hash && safeInternalHref(candidate) !== null ? candidate : model.redirectTo;
           // Redirect before resolving readiness so the shell's replace-route call
           // invalidates this page's claim synchronously and issue-route never commits
           // or retains an empty redirected surface in the surface store.
-          openRoute(`${model.redirectTo}${hash}`, { replace: true });
-          resolveReady();
+          try {
+            openRoute(target, { replace: true });
+          } finally {
+            resolveReady();
+          }
           return;
         }
         paintHeader(model);

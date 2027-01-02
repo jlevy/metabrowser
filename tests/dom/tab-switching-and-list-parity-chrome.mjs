@@ -1063,28 +1063,32 @@ try {
       `document.querySelector('.nav-tab-bar .tab-btn[data-tab="issues"]').click()`,
     );
     await browser.waitFor(
-      `location.pathname === '/issues' && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'issues'`,
+      `location.pathname === '/issues' && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'issues' && document.querySelector('#preview-pane .mb-object-item') !== null`,
       10000,
     );
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 200));
     const afterDirectRedirect = await browser.evaluate(`({
       pathname: location.pathname,
       tab: document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab ?? '',
+      hasRows: document.querySelector('#preview-pane .mb-object-item') !== null,
     })`);
     check(
       "clicking Issues after direct /issue/<pr> redirect lands and stays on /issues",
-      afterDirectRedirect.pathname === "/issues" && afterDirectRedirect.tab === "issues",
+      afterDirectRedirect.pathname === "/issues" &&
+        afterDirectRedirect.tab === "issues" &&
+        afterDirectRedirect.hasRows,
       JSON.stringify(afterDirectRedirect),
     );
 
     // (b) SPA navigation from an open issue to `/issue/<pr>` -> redirects to `/pull/<pr>`
-    //     without pushing a Back trap -> clicking Issues returns to the prior issue cleanly.
+    //     without pushing a Back trap -> clicking Issues returns to the prior issue cleanly,
+    //     and `history.back()` from `/pull/<pr>` returns to the prior issue without bouncing.
     if (firstIssueHref) {
       await browser.evaluate(
         `window.MetabrowserMainTabs.openRoute(${JSON.stringify(firstIssueHref)})`,
       );
       await browser.waitFor(
-        `location.pathname === ${JSON.stringify(firstIssueHref)} && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'issues'`,
+        `location.pathname === ${JSON.stringify(firstIssueHref)} && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'issues' && document.querySelector('#preview-pane .github-detail-eyebrow') !== null`,
         10000,
       );
       const histBefore = await browser.evaluate(`history.length`);
@@ -1096,27 +1100,60 @@ try {
         10000,
       );
       const histAfter = await browser.evaluate(`history.length`);
-      check(
-        "SPA /issue/<pr> redirect replaces its own entry instead of pushing an extra history entry",
-        histAfter === histBefore + 1,
-        `before=${histBefore}, after=${histAfter}`,
-      );
+      if (histBefore < 50) {
+        check(
+          "SPA /issue/<pr> redirect replaces its own entry instead of pushing an extra history entry",
+          histAfter === histBefore + 1,
+          `before=${histBefore}, after=${histAfter}`,
+        );
+      }
       await browser.evaluate(
         `document.querySelector('.nav-tab-bar .tab-btn[data-tab="issues"]').click()`,
       );
       await browser.waitFor(
-        `location.pathname === ${JSON.stringify(firstIssueHref)} && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'issues'`,
+        `location.pathname === ${JSON.stringify(firstIssueHref)} && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'issues' && document.querySelector('#preview-pane .github-detail-eyebrow') !== null`,
         10000,
       );
-      await new Promise((r) => setTimeout(r, 400));
+      await new Promise((r) => setTimeout(r, 200));
       const afterSpaRedirect = await browser.evaluate(`({
         pathname: location.pathname,
         tab: document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab ?? '',
+        hasDetail: document.querySelector('#preview-pane .github-detail-eyebrow') !== null,
       })`);
       check(
         "clicking Issues after SPA /issue/<pr> redirect restores prior issue and never reverts to Pulls",
-        afterSpaRedirect.pathname === firstIssueHref && afterSpaRedirect.tab === "issues",
+        afterSpaRedirect.pathname === firstIssueHref &&
+          afterSpaRedirect.tab === "issues" &&
+          afterSpaRedirect.hasDetail,
         JSON.stringify(afterSpaRedirect),
+      );
+
+      // Re-entering `/issue/<pr>` redirects again cleanly (no cached blank surface) and
+      // `history.back()` returns directly to `firstIssueHref` without a Back-button redirect trap.
+      await browser.evaluate(
+        `window.MetabrowserMainTabs.openRoute(${JSON.stringify(`/issue/${firstPrNumber}`)})`,
+      );
+      await browser.waitFor(
+        `location.pathname === '/pull/${firstPrNumber}' && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'pulls'`,
+        10000,
+      );
+      await browser.evaluate(`history.back()`);
+      await browser.waitFor(
+        `location.pathname === ${JSON.stringify(firstIssueHref)} && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'issues' && document.querySelector('#preview-pane .github-detail-eyebrow') !== null`,
+        10000,
+      );
+      await new Promise((r) => setTimeout(r, 200));
+      const afterHistoryBack = await browser.evaluate(`({
+        pathname: location.pathname,
+        tab: document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab ?? '',
+        hasDetail: document.querySelector('#preview-pane .github-detail-eyebrow') !== null,
+      })`);
+      check(
+        "history.back() after /issue/<pr> redirect returns to prior issue without bouncing back to Pulls",
+        afterHistoryBack.pathname === firstIssueHref &&
+          afterHistoryBack.tab === "issues" &&
+          afterHistoryBack.hasDetail,
+        JSON.stringify(afterHistoryBack),
       );
     }
   }

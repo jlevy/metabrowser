@@ -642,7 +642,7 @@
         }
         return true;
       }
-      const replace = options.replace === true;
+      const replace = options?.replace === true;
       const fromPanel = mainTabAtAddress();
       deps.flushPage();
       if (replace) {
@@ -687,7 +687,7 @@
      * @param {{replace?: boolean}} [options]
      */
     function land(panelId, href, state, show, options = {}) {
-      const replace = options.replace === true;
+      const replace = options?.replace === true;
       if (
         (panelId === "pulls" || panelId === "issues") &&
         window.METABROWSER_TREE_SOURCE !== undefined

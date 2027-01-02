@@ -1151,8 +1151,58 @@ function createTabContext(startHref) {
     assert.equal(env.ctx.location.pathname, "/issue/516");
   }
 
+  // 2b. Same-pathname hash navigation (`/issue/516` -> `/issue/516#comment-1` -> `/issue/519`
+  //     redirect -> Issues tab -> `/issue/516#comment-1`).
+  {
+    const env = createTabContext("/issue/516");
+    env.ctx.history.replaceState(null, "", "/issue/516#comment-1");
+    env.mainTabs.remember();
+    assert.equal(env.navigation.openRoute("/issue/519"), true);
+    assert.equal(env.navigation.openRoute("/pull/519", { replace: true }), true);
+    assert.equal(env.mainTabs.active(), "pulls");
+    assert.equal(env.ctx.location.pathname, "/pull/519");
+
+    env.mainTabs.open("issues", { fromClick: true });
+    assert.equal(env.mainTabs.active(), "issues");
+    assert.equal(env.ctx.location.pathname, "/issue/516");
+    assert.equal(env.ctx.location.hash, "#comment-1");
+  }
+
+  // 2c. Multi-step Issues navigation (`/issue/516` -> `/issue/517` -> `/issue/519` redirect ->
+  //     Issues tab -> `/issue/517` -> `/pull/10` -> Issues tab -> `/issue/517`).
+  {
+    const env = createTabContext("/issue/516");
+    assert.equal(env.navigation.openRoute("/issue/517"), true);
+    assert.equal(env.navigation.openRoute("/issue/519"), true);
+    assert.equal(env.navigation.openRoute("/pull/519", { replace: true }), true);
+    assert.equal(env.mainTabs.active(), "pulls");
+
+    env.mainTabs.open("issues", { fromClick: true });
+    assert.equal(env.mainTabs.active(), "issues");
+    assert.equal(env.ctx.location.pathname, "/issue/517");
+
+    assert.equal(env.navigation.openRoute("/pull/10"), true);
+    assert.equal(env.mainTabs.active(), "pulls");
+    assert.equal(env.ctx.location.pathname, "/pull/10");
+
+    env.mainTabs.open("issues", { fromClick: true });
+    assert.equal(env.mainTabs.active(), "issues");
+    assert.equal(env.ctx.location.pathname, "/issue/517");
+  }
+
+  // 2d. Passing `null` options to `openRoute` does not throw.
+  {
+    const env = createTabContext("/issue/516");
+    assert.equal(env.navigation.openRoute("/pull/10", null), true);
+    assert.equal(env.mainTabs.active(), "pulls");
+    assert.equal(env.ctx.location.pathname, "/pull/10");
+  }
+
   // 3. `issue-page.js` calls `mb.navigation.openRoute(target, { replace: true })` BEFORE
-  //    resolving `ready`, preserves hash fragments, and falls back to `location.replace` if
+  //    resolving `ready` (verified via FIFO microtask ordering and real `issue-route.js`
+  //    surface-store staging where `commit` is never called and `cancelStage` runs),
+  //    preserves valid hash fragments, drops malformed hashes, always resolves `ready` in
+  //    `finally` even if `openRoute` throws, and falls back to `location.replace` when
   //    `openRoute` returns false.
   {
     const page = await openPage();
@@ -1199,10 +1249,13 @@ function createTabContext(startHref) {
       return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({}) };
     });
 
+    // (a) Strict FIFO microtask ordering: if `resolveReady()` had been called BEFORE
+    //     `openRoute()`, `"ready"` would run before `"after-openRoute-microtask"`.
     const events = [];
     mb.navigation = {
       openRoute(href, options) {
         events.push({ type: "openRoute", href, options });
+        queueMicrotask(() => events.push({ type: "after-openRoute-microtask" }));
         return true;
       },
     };
@@ -1211,13 +1264,87 @@ function createTabContext(startHref) {
     const handle1 = issuePageMod.mountIssuePage(host1, { number: 519 }, mb);
     handle1.ready.then(() => events.push({ type: "ready" }));
     await handle1.ready;
-    assert.equal(events[0].type, "openRoute", "redirect must fire before ready resolves");
+    assert.deepEqual(
+      events.map((e) => e.type),
+      ["openRoute", "after-openRoute-microtask", "ready"],
+      "openRoute must run before resolveReady so microtasks fire in strict order",
+    );
     assert.equal(events[0].href, "/pull/519#issuecomment-77");
     assert.deepEqual(events[0].options, { replace: true });
-    assert.equal(events[1].type, "ready");
     handle1.dispose();
 
-    // Fallback when `mb.navigation.openRoute` returns false (e.g. cold load before pull-route).
+    // (b) Real `issue-route.js` `createViewMount`: redirect invalidates claim synchronously,
+    //     cancelling the staged surface and never calling `store.commit`.
+    const routeCtx = { window: globalThis.window, document: doc };
+    vm.runInNewContext(fs.readFileSync(path.join(staticDir, "issue-route.js"), "utf8"), routeCtx);
+    let activeClaim = 1;
+    let commits = 0;
+    let cancels = 0;
+    const mockStore = {
+      stage(spec) {
+        const stageHost = doc.createElement("div");
+        return { key: spec.key, host: stageHost, committed: false, cancelled: false };
+      },
+      commit() {
+        commits += 1;
+        return true;
+      },
+      cancelStage(stage) {
+        if (!stage.cancelled) {
+          stage.cancelled = true;
+          cancels += 1;
+        }
+      },
+      updateEntryMeta() {},
+    };
+    let viewHandle = null;
+    mb.navigation = {
+      openRoute() {
+        // Simulate shell `leavePreview()` invalidating the claim and disposing the unready page.
+        activeClaim += 1;
+        viewHandle?.dispose?.();
+        return true;
+      },
+    };
+    const mountView = routeCtx.window.MetabrowserIssueRoute.createViewMount({
+      sdk: {
+        ensureKindAssets: async () => {},
+        getRegisteredView: () => ({
+          render: (container, ctx) => issuePageMod.mountIssuePage(container, ctx, mb),
+        }),
+      },
+      isCurrent: (c) => c === activeClaim,
+      renderHtml() {},
+      renderNode() {},
+      beginNavigation: () => true,
+      endNavigation() {},
+      stageNode: () => null,
+      showLoadFailure() {},
+      getSurfaceStore: () => mockStore,
+    });
+    viewHandle = await mountView(activeClaim, "issue", { number: 519 });
+    await viewHandle.ready;
+    assert.equal(commits, 0, "redirected /issue/<pr> must never commit to surface store");
+    assert.equal(cancels, 1, "redirected /issue/<pr> must cancel its staged surface");
+
+    // (c) Malformed hash is dropped safely rather than blocking the redirect.
+    const seenTargets = [];
+    globalThis.window.location.hash = `#${"a".repeat(5000)}`;
+    mb.navigation = {
+      openRoute(href) {
+        seenTargets.push(href);
+        return true;
+      },
+    };
+    const hostBadHash = doc.createElement("div");
+    doc.body.appendChild(hostBadHash);
+    const handleBadHash = issuePageMod.mountIssuePage(hostBadHash, { number: 519 }, mb);
+    await handleBadHash.ready;
+    assert.deepEqual(seenTargets, ["/pull/519"]);
+    handleBadHash.dispose();
+
+    // (d) Fallback when `mb.navigation.openRoute` returns false (e.g. cold load before pull-route).
+    globalThis.window.location.hash = "#issuecomment-77";
     const replaced = [];
     const assigned = [];
     globalThis.window.location.replace = (href) => replaced.push(href);
