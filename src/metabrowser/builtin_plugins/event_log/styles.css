@@ -93,6 +93,12 @@
   container-type: inline-size;
 }
 
+/* Clip the vertical boundary only while a live row-insertion slide is in flight so rows
+   emerging from the insertion edge never paint over the summary strip above. */
+.event-log-body[data-animating-insert="true"] {
+  overflow-y: clip;
+}
+
 /* A notice sits in the body's column, in line with the rows it speaks of. */
 .event-log-notice {
   margin: 4px 0 4px calc(var(--event-log-depth, 0) * var(--event-log-indent));
@@ -108,6 +114,34 @@
 .event-log-row {
   margin-left: calc(var(--event-log-depth, 0) * var(--event-log-indent));
   border-bottom: 1px solid var(--border);
+}
+
+.event-log-row[data-traffic="api"] {
+  --event-log-arrive-bg: var(--meter-api-bg);
+}
+
+.event-log-row[data-traffic="git_sync"] {
+  --event-log-arrive-bg: var(--meter-git-sync-bg);
+}
+
+.event-log-row[data-traffic="local"] {
+  --event-log-arrive-bg: var(--meter-local-bg);
+}
+
+@keyframes event-log-row-arrive {
+  from {
+    background-color: var(--event-log-arrive-bg, var(--highlight-bg));
+  }
+}
+
+.event-log-row-entering {
+  animation: event-log-row-arrive 380ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .event-log-row-entering {
+    animation: none;
+  }
 }
 
 .event-log-row-head {

@@ -191,3 +191,21 @@ def test_open_browser_report_uses_unfinished_running_tone() -> None:
         "closedReport": [False, "ok", "ok", ""],
         "unfinished": [True, "unfinished", "unfinished", "running"],
     }
+
+
+def test_live_event_log_row_insertion_animation_invariants() -> None:
+    """Browserless invariants for directional live row insertion animations in Cloud Menu Meters."""
+    import subprocess
+
+    from tests.required_tools import require_node
+
+    script = Path(__file__).resolve().parent / "dom" / "event-log-row-animation-behavior.js"
+    result = subprocess.run(
+        [require_node(), str(script)],
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert "all invariants passed" in result.stdout

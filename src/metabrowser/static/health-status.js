@@ -76,7 +76,7 @@
 
   const LIVE_POLL_MS = 250;
   const GLIDE_POLL_MS = 500;
-  const LIVE_LOG_REFRESH_MIN_MS = 1000;
+  const LIVE_LOG_REFRESH_MIN_MS = LIVE_POLL_MS;
   const LIVE_TAIL_SCROLL_THRESHOLD_PX = 16;
   const IDLE_POLL_MS = 10000;
   const FOLDER_POLL_MS = 30000;
@@ -359,7 +359,8 @@
    *   folderPollMs?: number,
    * }} HealthMonitorDeps
    * @typedef {{
-   *   refresh(): void,
+   *   refresh(options?: { animate?: boolean }): void,
+   *   cancelAnimations?(): void,
    *   setView(view: "errors" | "timeline" | "kinds" | "latency"): void,
    *   setCategories?(categories: ReadonlyArray<TrafficFilterCategory>): void,
    *   getCategories?(): ReadonlyArray<TrafficFilterCategory>,
@@ -4481,6 +4482,9 @@
         tabBtn.setAttribute("aria-selected", String(selected));
       }
       const showGithub = tab === "github";
+      if (showGithub) {
+        minibrowser?.cancelAnimations?.();
+      }
       eventLogSlot.hidden = showGithub;
       githubSlot.hidden = !showGithub;
     }
@@ -4501,7 +4505,7 @@
         if (minibrowser.getView() !== view) {
           minibrowser.setView(view);
         } else if (!categoriesChanged && options.forceRefresh) {
-          minibrowser.refresh();
+          minibrowser.refresh({ animate: false });
         }
         return;
       }
@@ -5100,6 +5104,7 @@
       }
       panel.hidden = true;
       stopCountdownTimer();
+      minibrowser?.cancelAnimations?.();
       button.setAttribute("aria-expanded", "false");
       githubAbort?.abort();
       githubAbort = null;
