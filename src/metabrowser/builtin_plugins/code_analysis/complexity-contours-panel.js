@@ -828,11 +828,14 @@ export function mountComplexityContoursPanel(host, api) {
     if (disposed || suspended) {
       return;
     }
-    const rect = canvas.getBoundingClientRect?.();
-    const cw = Math.max(240, Math.round(rect?.width || stageEl.clientWidth || DEFAULT_STAGE_WIDTH));
+    const stageRect = stageEl.getBoundingClientRect?.();
+    const cw = Math.max(
+      240,
+      Math.round(stageRect?.width || stageEl.clientWidth || DEFAULT_STAGE_WIDTH),
+    );
     const ch = Math.max(
       200,
-      Math.round(rect?.height || stageEl.clientHeight || DEFAULT_STAGE_HEIGHT),
+      Math.round(stageRect?.height || stageEl.clientHeight || DEFAULT_STAGE_HEIGHT),
     );
     const dpr = Math.min(3, Math.max(1, doc.defaultView?.devicePixelRatio || 1));
     const tw = Math.max(1, Math.round(cw * dpr));
@@ -863,9 +866,6 @@ export function mountComplexityContoursPanel(host, api) {
             noteY: hoveredNoteY,
           }
         : null;
-
-    canvas.style.width = `${cw}px`;
-    canvas.style.height = `${ch}px`;
 
     compositor.render({
       tw,

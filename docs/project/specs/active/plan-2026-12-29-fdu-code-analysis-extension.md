@@ -609,14 +609,16 @@ in scope.
 
 ## Post-MVP Follow-Ups
 
-- **Visualizations and expanded analysis:** The original design proposed Complexity and
-  Coupling Terrain, Bow-Tie Core-Periphery Dependency Well, and Codebase Karyotype with
-  Symbol Micro-Locus navigation.
-  They are unshipped prototypes, not dependencies of the report view.
-  Start future `vizz` work with a question the summary cannot answer, such as which
-  folders depend on each other; a subsystem coupling matrix is one candidate.
-  Establish coverage and scope semantics before adding graph totals, rankings, or
-  cross-filtering.
+- **Code River, Complexity Contours, and structural hotspots (`mb-e87t`, in UX
+  review):** Builds on the report-first **Code** tab with non-blocking
+  `/api/plugin/code-analysis/graph` (condensation DAG layers, transitive blast radius,
+  structural audit findings, depth profile, and review annotations) and bounded
+  `/api/plugin/code-analysis/history` (multi-axis Git Code River, pull-request lineage,
+  and per-file churn), adding the **Code River** (with zero-Git Import Depth fallback
+  and live playhead coupling), **Complexity Contours & Spatial Review Lens** (KDE
+  contours, 3 Y-axes, 6 color axes, and Tufte right-margin review notes), inline **Code
+  Cycle Inspector**, language cross-filtering, and **Structural Hotspots** tables while
+  preserving zero eager startup bytes and measured-SLOC honesty.
 - **Additional report tables:** Document metrics, classification, file rankings, and age
   distributions remain available through the report API and CLI. Add browser
   presentations only for a concrete use case beyond the source-line summary.

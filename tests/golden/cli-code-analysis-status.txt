@@ -103,6 +103,8 @@ exit: 0
       "code-analysis-model.js",
       "code-analysis-view.js",
       "code-analysis.css",
+      "code-river-engine.js",
+      "code-river-panel.js",
       "complexity-contours-engine.js",
       "complexity-contours-panel.js",
       "cycle-inspector.js",
