@@ -467,12 +467,13 @@ Invisible characters are shown safely.
   surfaces update banners whenever a newer `Metabrowser.app` or `metab` release is
   available. When no usable `metab` is selected, it shows tailored setup steps for your
   state, Astral uv installation instructions, a copyable
-  `uv tool install metabrowser@latest` command, a **Copy Instructions for Agent**
-  button, and the directory Metabrowser watches automatically; once `metab` is
-  connected, the update commands and agent handoff stay close at hand.
-  **Refresh** in either **CLI Setup** or **Plugins** searches for `metab`, Git, `gh`,
-  and `fdu` again. After installing `fdu`, check its path here and choose **File >
-  Restart Server** in each open folder where you want to use Code Analysis.
+  `uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'` command, a
+  **Copy Instructions for Agent** button, and the directory Metabrowser watches
+  automatically; once `metab` is connected, the update commands and agent handoff stay
+  close at hand. **Refresh** in either **CLI Setup** or **Plugins** searches for `metab`,
+  Git, `gh`, and `fdu` again.
+  After installing `fdu`, check its path here and choose **File > Restart Server** in
+  each open folder where you want to use Code Analysis.
   **Choose metab…** selects an executable (confirming with a neutral notice for a
   trusted binary and offering **Restart Open Folders** when open windows run a different
   version), and **Places looked** lists every location checked.
@@ -579,7 +580,8 @@ background update check (`metab updates --json`, respecting cache settings and
 
 Click **Open CLI Setup** to open **Settings > CLI Setup**, which shows the version this
 app requires, why discovery skipped or rejected any candidates it found, Astral uv
-installation commands, the copyable `uv tool install metabrowser@latest` command, and
+installation commands, the copyable
+`uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest'` command, and
 **Copy Instructions for Agent** to copy self-contained setup and verification
 instructions for a coding agent.
 After installing or updating `metab`, click **Refresh** or use **Choose metab…** to

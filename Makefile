@@ -30,7 +30,7 @@ unexport NPM_CONFIG_MINIMUM_RELEASE_AGE
 # npm 11. Repository installs must use the reviewed .npmrc policy instead.
 unexport NPM_CONFIG_BEFORE
 
-.PHONY: default install hooks-install biome-fix biome-fix-staged browser-types format format-markdown lint lint-check playground fonts-pull test test-parallel test-serial test-chrome test-goldens test-admitted-git audit lock upgrade build verify clean
+.PHONY: default install hooks-install biome-fix biome-fix-staged browser-types format format-markdown lint lint-check playground fonts-pull test test-parallel test-serial test-chrome test-goldens test-admitted-git test-yaml-accelerator audit lock upgrade build verify clean
 
 ENV_STAMP := .venv/.metab-env.stamp
 PYTHON_LOCK_DEPS := pyproject.toml uv.lock uv.toml
@@ -99,7 +99,7 @@ browser-types:
 
 # A CI job calls each test tier's target directly, so each ensures locked environments
 # are installed first through a file-backed stamp that skips reinstalling unchanged locks.
-format lint lint-check test test-parallel test-serial test-chrome test-goldens test-admitted-git audit build: | $(ENV_STAMP)
+format lint lint-check test test-parallel test-serial test-chrome test-goldens test-admitted-git test-yaml-accelerator audit build: | $(ENV_STAMP)
 
 lint:
 	$(UV_RUN) python -m devtools.lint --repo-checks
@@ -394,6 +394,39 @@ ADMITTED_GIT_TESTS := \
 test-admitted-git:
 	$(SHARD_FILES) --tier admitted-git $(if $(SHARD),--shard $(SHARD)) -- \
 		$(UV_RUN) pytest -rs --file-durations=25 -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0
+
+# YAML C-accelerator parity lane (CPython+GIL only; ruamel.yaml.clib==0.2.15 has no
+# cp314t or win_arm64 wheel). Uses `--isolated --extra yaml-accelerator` so `.venv`
+# stays unmodified while verifying identical behavior across accelerated (`c-first`) and
+# forced pure-Python (`METABROWSER_PURE_YAML=1 SOFTSCHEMA_PURE_YAML=1
+# FRONTMATTER_FORMAT_PURE_YAML=1`) modes, including deterministic pure-Python YAML
+# emission when `ruamel.yaml.clib` is installed.
+YAML_ACCELERATOR_TESTS := \
+	tests/test_frontmatter_yaml.py \
+	tests/test_frontmatter_bounds.py \
+	tests/test_api_file_frontmatter.py \
+	tests/test_structured_plugin.py \
+	tests/test_structured_yaml_timestamps.py \
+	tests/test_structured_nodes.py \
+	tests/test_structured_diff_projection.py \
+	tests/test_structured_e2e.py \
+	tests/test_softschema_pinned_reader.py \
+	tests/test_softschema_sqlite_cache.py \
+	tests/test_softschema_table_source.py
+
+UV_RUN_YAML_ACCEL := $(UV) run --frozen --isolated --extra yaml-accelerator --group dev
+
+test-yaml-accelerator:
+	$(UV_RUN_YAML_ACCEL) python -c \
+		"import frontmatter_format, softschema, metabrowser.frontmatter_yaml as fy; assert softschema.yaml_parser_mode() == 'c-first', softschema.yaml_parser_mode(); assert frontmatter_format.yaml_parser_mode() == 'c-first', frontmatter_format.yaml_parser_mode(); assert fy.yaml_parser_mode() == 'c-first', fy.yaml_parser_mode()"
+	$(STRICT_SKIPS) $(UV_RUN_YAML_ACCEL) pytest -rs -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0 \
+		$(YAML_ACCELERATOR_TESTS)
+	METABROWSER_PURE_YAML=1 SOFTSCHEMA_PURE_YAML=1 FRONTMATTER_FORMAT_PURE_YAML=1 \
+		$(UV_RUN_YAML_ACCEL) python -c \
+		"import frontmatter_format, softschema, metabrowser.frontmatter_yaml as fy; assert softschema.yaml_parser_mode() == 'pure', softschema.yaml_parser_mode(); assert frontmatter_format.yaml_parser_mode() == 'pure', frontmatter_format.yaml_parser_mode(); assert fy.yaml_parser_mode() == 'pure', fy.yaml_parser_mode()"
+	METABROWSER_PURE_YAML=1 SOFTSCHEMA_PURE_YAML=1 FRONTMATTER_FORMAT_PURE_YAML=1 \
+		$(STRICT_SKIPS) $(UV_RUN_YAML_ACCEL) pytest -rs -n $(PYTEST_WORKERS) --dist loadfile --max-worker-restart=0 \
+		$(YAML_ACCELERATOR_TESTS)
 
 # Additional checks for Nightly and releases. See "Test Tiers" in docs/dev-e2e-testing.md.
 .PHONY: test-macos test-live-github test-live-github-installation

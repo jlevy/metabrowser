@@ -488,6 +488,10 @@ DROPS = {
         CI_TEXT.replace("run: make lint-check audit", "run: make lint-check"),
         "ci.yml job lint runs no `make audit`",
     ),
+    "the yaml-accelerator parity check dropped": (
+        CI_TEXT.replace("run: make test-yaml-accelerator", "run: make build"),
+        "ci.yml job distribution runs no `make test-yaml-accelerator`",
+    ),
     "vidtk's audit dropped": (
         CI_TEXT.replace("run: make demo-check demo-audit", "run: make demo-check"),
         "ci.yml job demo runs no `make demo-audit`",

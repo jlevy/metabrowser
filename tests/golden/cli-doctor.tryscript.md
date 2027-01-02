@@ -17,6 +17,7 @@ env:
   METABROWSER_STATE_DIR: "/tmp/metabrowser-doctor-golden-never-created/state"
   METABROWSER_EVENT_LOG: "1"
   METABROWSER_CACHE_RESERVE_MB: "0"
+  METABROWSER_PURE_YAML: "0"
   SOFTSCHEMA_PURE_YAML: "1"
 patterns:
   FAKE_GH: '[^\s"]+/fixtures/github-status/gh'
@@ -89,7 +90,8 @@ metab: ok: metab [METAB_VERSION]
   version: [METAB_VERSION]
   executable: [EXECUTABLE]
   python: [PYTHON]
-  SoftSchema YAML parser: pure
+  Metabrowser YAML parser: c-first
+  SoftSchema YAML parser: pure (on CPython+GIL, install accelerator with: uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest')
   installed: [INSTALL_LOCATION]
   app: not looked for
   version policy: checks the app's declared minimum when known and tool capability/security floors; does not query the latest release
@@ -233,8 +235,12 @@ $ metab doctor --json
           "value": "[PYTHON]"
         },
         {
+          "name": "Metabrowser YAML parser",
+          "value": "c-first"
+        },
+        {
           "name": "SoftSchema YAML parser",
-          "value": "pure"
+          "value": "pure (on CPython+GIL, install accelerator with: uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest')"
         },
         {
           "name": "installed",
@@ -707,8 +713,12 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor
           "value": "[PYTHON]"
         },
         {
+          "name": "Metabrowser YAML parser",
+          "value": "c-first"
+        },
+        {
           "name": "SoftSchema YAML parser",
-          "value": "pure"
+          "value": "pure (on CPython+GIL, install accelerator with: uv tool install --python 3.14+gil 'metabrowser[yaml-accelerator]@latest')"
         },
         {
           "name": "installed",
