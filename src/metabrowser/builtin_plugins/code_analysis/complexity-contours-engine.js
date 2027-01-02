@@ -1892,7 +1892,7 @@ export function paintContoursBase(ctx, layout, theme) {
   const { grid, peak } = layout.kde;
   const cellW = plotW / (KDE_GRID_X - 1);
   const cellH = plotH / (KDE_GRID_Y - 1);
-  const tone = theme.isDark ? "#8ea4bd" : "#5a6b7d";
+  const tone = theme.isDark ? "#98b0cb" : "#4f6277";
 
   ctx.save();
   ctx.beginPath();
@@ -1917,12 +1917,14 @@ export function paintContoursBase(ctx, layout, theme) {
           lvl = li + 1;
         }
       }
-      ctx.fillStyle = hexWithAlpha(tone, (theme.isDark ? 0.028 : 0.021) * lvl);
+      ctx.fillStyle = hexWithAlpha(tone, (theme.isDark ? 0.03 : 0.022) * lvl);
       ctx.fillRect(padL + ix * cellW, padT + iy * cellH, cellW + 0.6, cellH + 0.6);
     }
   }
 
   // 2. 5-level Marching Squares isolines
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
   for (let li = 0; li < CONTOUR_LEVELS.length; li += 1) {
     const thr = CONTOUR_LEVELS[li] * peak;
     ctx.beginPath();
@@ -1991,8 +1993,8 @@ export function paintContoursBase(ctx, layout, theme) {
         }
       }
     }
-    ctx.strokeStyle = hexWithAlpha(tone, (theme.isDark ? 0.16 : 0.14) + li * 0.032);
-    ctx.lineWidth = li === CONTOUR_LEVELS.length - 1 ? 1.0 : 0.65;
+    ctx.strokeStyle = hexWithAlpha(tone, (theme.isDark ? 0.36 : 0.34) + li * 0.068);
+    ctx.lineWidth = li === CONTOUR_LEVELS.length - 1 ? 1.45 : 1.05;
     ctx.stroke();
   }
 
