@@ -284,6 +284,23 @@
         ? "grid"
         : (family ? window.MetabrowserFileTypeTaxonomy?.iconForFamily?.(family) : null) || "file";
       const showSize = !(isContainerChild && !(typeof data.size === "number" && data.size > 0));
+      const uncompressedHtml =
+        showSize &&
+        data.compressed &&
+        typeof data.size_uncompressed === "number" &&
+        Number.isFinite(data.size_uncompressed)
+          ? `<span class="file-header-uncompressed" data-tip-text="Decompressed size">${sizeHtml(data.size_uncompressed, "file-header-size")} uncompressed</span>`
+          : "";
+      const rawDownloadPath =
+        data.compressed && path && !isContainerChild
+          ? `/raw?path=${encodeURIComponent(path)}&raw=1&download=1`
+          : "";
+      const rawDownloadHref = rawDownloadPath
+        ? (window.MetabrowserSourceRoutes?.rawHref(rawDownloadPath) ?? rawDownloadPath)
+        : "";
+      const rawDownloadHtml = rawDownloadHref
+        ? `<a class="file-header-raw-download" href="${esc(rawDownloadHref)}" download="${esc(name)}" data-tip-text="Download unmodified on-disk compressed file">Raw</a>`
+        : "";
       return viewHeaderHtml({
         path: path,
         // Copy path at the eyebrow's end, so the title keeps the heading row's width.
@@ -301,7 +318,9 @@
           renderBadges(data) +
           viewHeaderItemsHtml([
             showSize ? sizeHtml(data.size, "file-header-size") : "",
+            uncompressedHtml,
             viewHeaderAgeHtml(data.mtime),
+            rawDownloadHtml,
           ]),
       });
     }
@@ -351,9 +370,16 @@
       // Mirrors the .compression-badge overlay on the tree icon, with
       // text rather than a glyph since file-header badges are larger.
       if (data?.compressed) {
-        const label = data.compression
-          ? data.compression.charAt(0).toUpperCase() + data.compression.slice(1)
-          : "Compressed";
+        const codecs = window.METABROWSER_SETTINGS?.COMPRESSION_CODECS;
+        const codecInfo =
+          data.compression && codecs && Object.hasOwn(codecs, data.compression)
+            ? codecs[data.compression]
+            : null;
+        const label =
+          codecInfo?.label ||
+          (data.compression
+            ? data.compression.charAt(0).toUpperCase() + data.compression.slice(1)
+            : "Compressed");
         badges +=
           '<span class="file-header-badge badge-compressed" data-tip-text="On-disk file is ' +
           esc(label.toLowerCase()) +

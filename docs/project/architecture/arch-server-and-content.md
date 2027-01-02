@@ -105,8 +105,13 @@ Two spellings of a path reach the server, and each has one entry point:
   identity with `native_inventory_path` before the same containment check.
 
 Changing the root fires every `register_root_callback`, which clears root-scoped caches.
-Gzip and zlib files keep their logical extension and are read transparently through
-`gz_io.ArtifactPath`, within the decompression bounds that module defines.
+Individually compressed single files (`.gz`, `.zst`, `.zlib`, `.bz2`, and `.xz`) keep
+their logical extension and are read transparently through `gz_io.ArtifactPath`, within
+the decompression bounds that module defines.
+Multi-file container archives (such as `.tar.gz` and `.tar.zst`), bare single-suffix
+files, and double-compressed names stay opaque on disk rather than unwrapping.
+Bounded previews on `/api/file` stream in a single pass without eagerly scanning an
+entire large compressed stream.
 For link cards, `/api/file?metadata=1` returns the file size, the available age
 timestamp, and a Markdown document’s `title` from bounded front matter.
 It returns these fields without building a content preview.
@@ -343,15 +348,15 @@ an inline handler.
 
 ### Raw Responses
 
-Every `/raw` and `/raw/{path}` response, including gzip passthrough, SVG, HTML, and
-error bodies, carries the sandbox `raw_sandbox_csp` builds from `_RAW_SANDBOX_TOKENS`
-(`capabilities.py`) and `X-Content-Type-Options: nosniff`. The sandbox assigns an opaque
-origin, so script in a browsed file cannot read the application document, cookies,
-storage, or `/api` responses.
-Its type is the one the file’s name gives; for a name that gives none, the file’s
-leading bytes may (`media_type_from_prefix` in `content_sniff.py`), so a PDF without a
-`.pdf` extension, which the `pdf` plugin claims by its bytes, is answered as a PDF
-rather than as `application/octet-stream`, which `nosniff` would leave a browser to
+Every `/raw` and `/raw/{path}` response, including `gzip` and `zstd` passthrough,
+`?raw=1` unmodified on-disk downloads, SVG, HTML, and error bodies, carries the sandbox
+`raw_sandbox_csp` builds from `_RAW_SANDBOX_TOKENS` (`capabilities.py`) and
+`X-Content-Type-Options: nosniff`. The sandbox assigns an opaque origin, so script in a
+browsed file cannot read the application document, cookies, storage, or `/api`
+responses. Its type is the one the file’s name gives; for a name that gives none, the
+file’s leading bytes may (`media_type_from_prefix` in `content_sniff.py`), so a PDF
+without a `.pdf` extension, which the `pdf` plugin claims by its bytes, is answered as a
+PDF rather than as `application/octet-stream`, which `nosniff` would leave a browser to
 download. `frame-ancestors` is omitted so nested frames inside a sandboxed page still
 load: the opaque ancestor origin would never match `'self'`. `/raw` is not behind the
 API origin check, because stylesheets and images must load as subresources; a previewed

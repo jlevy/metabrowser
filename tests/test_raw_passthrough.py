@@ -27,8 +27,8 @@ from starlette.responses import FileResponse, StreamingResponse
 
 from metabrowser import gz_io
 from metabrowser import server as proc_browser
-from metabrowser.gz_io import ArtifactDecompressionLimitError
-from metabrowser.server import _accepts_gzip
+from metabrowser.gz_io import ArtifactDecompressionLimitError, compress_zstd
+from metabrowser.server import _accepts_encoding, _accepts_gzip
 
 _SAMPLE_BYTES = b'{"event": "init"}\n{"event": "message", "text": "hello"}\n' * 100
 
@@ -51,8 +51,14 @@ class _Headers:
 
 
 class _FakeRequest:
-    def __init__(self, path: str, accept_encoding: str = "") -> None:
-        self.query_params = _Params({"path": path})
+    def __init__(
+        self,
+        path: str,
+        accept_encoding: str = "",
+        extra_params: dict[str, str] | None = None,
+    ) -> None:
+        params = {"path": path, **(extra_params or {})}
+        self.query_params = _Params(params)
         self.path_params: dict[str, str] = {}
         self.headers = _Headers({"accept-encoding": accept_encoding})
 
@@ -68,8 +74,12 @@ def _setup(tmp_path: Path) -> tuple[Path, Path]:
     return plain, gz
 
 
-def _call(path: str, accept_encoding: str = "") -> Any:
-    fake = _FakeRequest(path, accept_encoding=accept_encoding)
+def _call(
+    path: str,
+    accept_encoding: str = "",
+    extra_params: dict[str, str] | None = None,
+) -> Any:
+    fake = _FakeRequest(path, accept_encoding=accept_encoding, extra_params=extra_params)
     return asyncio.run(proc_browser.raw_file(fake))  # pyright: ignore[reportArgumentType]
 
 
@@ -183,15 +193,61 @@ def test_raw_gz_identity_rejects_limit_before_response(
     source.write_bytes(gzip.compress(b"payload", mtime=0))
     proc_browser._set_root_dir(tmp_path)
 
-    def _raise_limit(_path: Path) -> int:
+    def _raise_limit(_codec: Any, _path: Path) -> int:
         raise ArtifactDecompressionLimitError("decompressed content exceeds test limit")
 
-    monkeypatch.setattr(gz_io, "_gzip_uncompressed_size", _raise_limit)
+    monkeypatch.setattr(gz_io, "_uncompressed_size", _raise_limit)
 
     response = _call(source.name, accept_encoding="identity")
 
     assert response.status_code == 413
     assert not isinstance(response, StreamingResponse)
+
+
+def test_raw_zstd_passthrough_identity_and_raw_escape_hatch(tmp_path: Path) -> None:
+    payload = b"# Hello zstd\n" * 40
+    zst = tmp_path / "doc.md.zst"
+    encoded = compress_zstd(payload)
+    zst.write_bytes(encoded)
+    proc_browser._set_root_dir(tmp_path)
+
+    assert _accepts_encoding("gzip, deflate, br, zstd", "zstd") is True
+    assert _accepts_encoding("gzip, deflate, br", "zstd") is False
+    assert _accepts_encoding("zstd;q=0, *", "zstd") is False
+
+    # Client advertises zstd -> passthrough verbatim with Content-Encoding: zstd
+    passthrough = _call("doc.md.zst", accept_encoding="gzip, zstd")
+    assert isinstance(passthrough, FileResponse)
+    assert passthrough.headers["content-encoding"] == "zstd"
+    assert passthrough.headers["vary"] == "Accept-Encoding"
+    assert Path(passthrough.path) == zst
+
+    # Client does not advertise zstd -> stream-decompress transparently
+    identity = _call("doc.md.zst", accept_encoding="gzip, deflate")
+    assert isinstance(identity, StreamingResponse)
+    assert identity.headers.get("content-encoding") is None
+    chunks: list[bytes] = []
+
+    async def _drain() -> None:
+        async for chunk in identity.body_iterator:
+            assert isinstance(chunk, (bytes, bytearray, memoryview))
+            chunks.append(bytes(chunk))
+
+    asyncio.run(_drain())
+    assert b"".join(chunks) == payload
+
+    # ?raw=1&download=1 -> exact unmodified on-disk bytes, no Content-Encoding, attachment header
+    raw_download = _call(
+        "doc.md.zst",
+        accept_encoding="gzip, zstd",
+        extra_params={"raw": "1", "download": "1"},
+    )
+    assert isinstance(raw_download, FileResponse)
+    assert raw_download.headers.get("content-encoding") is None
+    assert raw_download.media_type == "application/zstd"
+    assert 'filename="doc.md.zst"' in raw_download.headers["content-disposition"]
+    assert Path(raw_download.path).read_bytes() == encoded
+    assert raw_download.headers["etag"] != passthrough.headers["etag"]
 
 
 # ── /raw endpoint: 404 path ────────────────────────────────────────

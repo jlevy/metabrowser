@@ -187,7 +187,7 @@ Session, Log, Charts, and Raw JSON views keys of their own.
 | Markdown (`.md`) | Document, rendered by KPress, and Source |
 | Mermaid diagrams (`.mmd`, `.mermaid`) | Diagram and Source |
 | JSON and YAML | Values for fields, nested lists, and records, Tree for the parsed structure, and Source for the file’s text |
-| JSONL logs | Log, a timeline of events, and Raw JSON; a coding agent’s session log opens on Session and adds Charts, and Codex’s compressed rollouts (`rollout-*.jsonl.zst`) open as Session and Log |
+| JSONL logs | Log, a timeline of events, and Raw JSON; a coding agent’s session log (including `.jsonl.zst` archives) opens on Session and adds Charts |
 | Event logs (`events-*.jsonl`) | Timeline, Latency, By kind, Errors, and Raw JSON: Metabrowser’s own log of what it served and how long each took |
 | CSV and TSV | Table and Source |
 | Code and text | Source, with syntax highlighting where a grammar exists |
@@ -199,8 +199,9 @@ Session, Log, Charts, and Raw JSON views keys of their own.
 | Other binary files | Bytes, a view of the file’s bytes |
 
 A patch file also expands in the tree like a folder, with one row per changed file.
-A compressed copy of a supported file, whose name ends in `.gz` or `.zlib`, opens as the
-file it holds. A large source file opens with its beginning and a **Load more** button.
+A compressed copy of a supported file, whose name ends in `.gz`, `.zst`, `.zlib`,
+`.bz2`, or `.xz`, opens as the file it holds.
+A large source file opens with its beginning and a **Load more** button.
 Plugins add views for other formats ([plugin authoring](plugin-sdk-reference.md)).
 
 ### SQLite

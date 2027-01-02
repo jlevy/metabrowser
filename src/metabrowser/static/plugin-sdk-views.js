@@ -3564,11 +3564,12 @@
   }
 
   /**
-   * The server's syntax-language tables, which the settings type does not name.
+   * The server's syntax-language and compression tables, which the settings type does not name.
    *
    * @typedef {{
    *   SYNTAX_LANGUAGE_BY_BASENAME?: Record<string, string>,
    *   SYNTAX_LANGUAGE_BY_EXTENSION?: Record<string, string>,
+   *   COMPRESSION_CODECS?: Record<string, { suffix: string, glyph: string, label: string }>,
    * }} SyntaxLanguageSettings
    */
 
@@ -3585,12 +3586,20 @@
 
   /** @param {string} pathOrName @param {string} [ext] */
   function langForPath(pathOrName, ext = "") {
-    const languageByBasename = syntaxLanguageSettings().SYNTAX_LANGUAGE_BY_BASENAME || {};
+    const settings = syntaxLanguageSettings();
+    const languageByBasename = settings.SYNTAX_LANGUAGE_BY_BASENAME || {};
+    const codecMap = settings.COMPRESSION_CODECS;
+    const compressionSuffixes =
+      codecMap && typeof codecMap === "object"
+        ? Object.values(codecMap)
+            .map((entry) => entry?.suffix)
+            .filter((suffix) => typeof suffix === "string" && suffix.length > 0)
+        : [".gz", ".zst", ".zlib", ".bz2", ".xz"];
     const pathParts = String(pathOrName || "")
       .replaceAll("\\", "/")
       .split("/");
     let basename = (pathParts[pathParts.length - 1] || "").toLowerCase();
-    for (const compressionSuffix of [".gz", ".zlib"]) {
+    for (const compressionSuffix of compressionSuffixes) {
       if (basename.endsWith(compressionSuffix)) {
         basename = basename.slice(0, -compressionSuffix.length);
         break;

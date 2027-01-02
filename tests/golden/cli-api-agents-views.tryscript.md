@@ -61,7 +61,7 @@ status: 200
   "total": 12,
   "available": 13,
   "totals": {
-    "size_bytes": 7612,
+    "size_bytes": 8177,
     "running": 2
   },
   "facets": {
@@ -77,9 +77,9 @@ status: 200
     },
     "status": {
       "running": 2,
-      "finished": 4,
+      "finished": 5,
       "failed": 2,
-      "unknown": 5
+      "unknown": 4
     },
     "project": [
       [
@@ -88,7 +88,7 @@ status: 200
       ],
       [
         "/work/alpha",
-        1
+        2
       ],
       [
         "/work/beta",
@@ -101,15 +101,15 @@ status: 200
         7
       ],
       [
+        "claude-test-1",
+        2
+      ],
+      [
         "claude-sub-1",
         1
       ],
       [
         "claude-sub-2",
-        1
-      ],
-      [
-        "claude-test-1",
         1
       ],
       [
@@ -205,7 +205,7 @@ status: 200
       "ended_at": 1799998200.0,
       "last_activity": 1799998200.0,
       "duration_seconds": 600.0,
-      "size_bytes": 120,
+      "size_bytes": 389,
       "records": 4,
       "replayed_records": 0,
       "turns": 2,
@@ -260,7 +260,7 @@ status: 200
       "ended_at": 1799996400.0,
       "last_activity": 1799996400.0,
       "duration_seconds": 600.0,
-      "size_bytes": 40,
+      "size_bytes": 195,
       "records": 11,
       "replayed_records": 0,
       "turns": 2,
@@ -419,18 +419,20 @@ status: 200
       "parent_id": null,
       "child_ids": [],
       "origin": "human",
-      "project": null,
+      "project": "/work/alpha",
       "git_branch": null,
-      "started_at": null,
-      "ended_at": null,
+      "started_at": 1799913605.0,
+      "ended_at": 1799913609.0,
       "last_activity": 1799913610.0,
-      "duration_seconds": null,
-      "size_bytes": 100,
-      "records": null,
+      "duration_seconds": 4.0,
+      "size_bytes": 241,
+      "records": 2,
       "replayed_records": 0,
-      "turns": null,
-      "models": [],
-      "status": "unknown",
+      "turns": 1,
+      "models": [
+        "claude-test-1"
+      ],
+      "status": "finished",
       "summarized": true,
       "source_paths": [
         ".claude/projects/-work-alpha/33333333-3333-4333-8333-333333333333.jsonl.zst"
@@ -495,7 +497,7 @@ status: 200
     "ended_at": 1799996400.0,
     "last_activity": 1799996400.0,
     "duration_seconds": 600.0,
-    "size_bytes": 40,
+    "size_bytes": 195,
     "records": 11,
     "replayed_records": 0,
     "turns": 2,
@@ -695,18 +697,19 @@ model: folder envelope; readme_path=
 ? 0
 ```
 
-## Test: a compressed rollout is an agent thread
+## Test: a compressed rollout streams as an agent log
 
-Metabrowser reads no zstd, so the file’s kind is claimed by its path, and it opens on
-its Session view.
+Metabrowser decompresses `.jsonl.zst` transparently, so the rollout opens as an
+`agent-log` on its Session view with the full Log, Charts, and Raw JSON views alongside
+it.
 
 ```console
 $ METABROWSER_CACHE_DIR=$PWD/cache metab show .codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst -C root
 show: .codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst
 route: /view/.codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst
 object: file .codex/sessions/2026/11/18/rollout-2026-11-18T00-00-00-00000000-0000-4000-8000-000000000001.jsonl.zst
-kind: agent-thread
-views: session (default, key E), log (key V)
-model: binary envelope; size=40
+kind: agent-log
+views: session (default, key E), log (key V), charts (key C), raw (key S)
+model: jsonl envelope; size=195
 ? 0
 ```

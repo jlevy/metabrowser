@@ -240,8 +240,8 @@ def _thread_manifest(match: dict[str, Any], **kind: Any) -> PluginManifest:
 
 @pytest.fixture
 def thread_kind(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A plugin kind claiming compressed rollouts, which the server finds binary."""
-    manifest = _thread_manifest({"path_glob": "**/sessions/**/*.jsonl.zst"})
+    """A plugin kind claiming compressed rollouts in a format the server leaves binary."""
+    manifest = _thread_manifest({"path_glob": "**/sessions/**/*.jsonl.lz4"})
     rules = [CompiledKindRule(rule=manifest.kind[0], plugin_name="threads", discovery_index=0)]
     monkeypatch.setattr(server, "_PLUGIN_BINARY_KIND_RULES", rules)
     monkeypatch.setattr(server, "_PLUGIN_CLASSIFY_BINARY", build_classifier(rules))
@@ -252,11 +252,11 @@ def thread_kind(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.usefixtures("thread_kind")
 def test_a_binary_kind_rule_claims_a_binary_file_by_its_path(tmp_path: Path) -> None:
     server._set_root_dir(tmp_path)
-    rollout = tmp_path / "sessions" / "2026" / "rollout.jsonl.zst"
+    rollout = tmp_path / "sessions" / "2026" / "rollout.jsonl.lz4"
     rollout.parent.mkdir(parents=True)
-    rollout.write_bytes(b"\x28\xb5\x2f\xfd" + bytes(range(256)) * 8)
+    rollout.write_bytes(b"\x04\x22\x4d\x18" + bytes(range(256)) * 8)
 
-    result = _api_file("sessions/2026/rollout.jsonl.zst")
+    result = _api_file("sessions/2026/rollout.jsonl.lz4")
 
     assert result["type"] == "binary"
     assert result["kind"] == "agent-thread"
@@ -267,20 +267,20 @@ def test_a_binary_kind_rule_claims_a_binary_file_by_its_path(tmp_path: Path) -> 
 @pytest.mark.usefixtures("thread_kind")
 def test_a_binary_file_outside_the_rule_stays_binary(tmp_path: Path) -> None:
     server._set_root_dir(tmp_path)
-    (tmp_path / "other.jsonl.zst").write_bytes(bytes(range(256)) * 8)
+    (tmp_path / "other.jsonl.lz4").write_bytes(bytes(range(256)) * 8)
 
-    assert _api_file("other.jsonl.zst")["kind"] == "binary"
+    assert _api_file("other.jsonl.lz4")["kind"] == "binary"
 
 
 @pytest.mark.usefixtures("thread_kind")
 def test_a_binary_kind_rule_is_never_asked_about_a_text_file(tmp_path: Path) -> None:
     """The rule claims by path, so a text file at that path keeps its text kind."""
     server._set_root_dir(tmp_path)
-    text = tmp_path / "sessions" / "notes.jsonl.zst"
+    text = tmp_path / "sessions" / "notes.jsonl.lz4"
     text.parent.mkdir()
     text.write_text("plain text that happens to share the name\n")
 
-    assert _api_file("sessions/notes.jsonl.zst")["kind"] == "text"
+    assert _api_file("sessions/notes.jsonl.lz4")["kind"] == "text"
 
 
 def test_a_binary_kind_rule_matches_by_path_only() -> None:
@@ -296,11 +296,11 @@ def test_a_binary_claim_by_a_kind_without_views_keeps_the_bytes_view(
 ) -> None:
     monkeypatch.delitem(server._PLUGIN_VIEWS_BY_KIND, "agent-thread")
     server._set_root_dir(tmp_path)
-    rollout = tmp_path / "sessions" / "rollout.jsonl.zst"
+    rollout = tmp_path / "sessions" / "rollout.jsonl.lz4"
     rollout.parent.mkdir()
     rollout.write_bytes(bytes(range(256)) * 8)
 
-    result = _api_file("sessions/rollout.jsonl.zst")
+    result = _api_file("sessions/rollout.jsonl.lz4")
 
     assert result["kind"] == "binary"
     assert [v["id"] for v in result["views"]] == ["bytes"]

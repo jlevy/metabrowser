@@ -39,15 +39,6 @@ id = "agent-log"
 match = { ext = ".jsonl", adapter = "pi" }
 priority = 0
 
-# A Codex rollout that Codex has compressed with zstd. Metabrowser reads no zstd, so the
-# file's kind is claimed by its path, and its views read the thread's history store
-# through the `session` and `records` routes instead (agents/codex.py).
-[[kind]]
-id = "agent-thread"
-binary = true
-match = { path_glob = "**/sessions/**/rollout-*.jsonl.zst" }
-priority = 0
-
 [[data_hook]]
 route = "charts"
 sidekick = "metabrowser.builtin_plugins.agents.sidekick:charts_handler"
@@ -100,21 +91,6 @@ kind = "agent-log"
 id = "raw"
 label = "Raw JSON"
 key = "s"
-
-[[view]]
-kind = "agent-thread"
-id = "session"
-label = "Session"
-key = "e"
-default = true
-container_class = "content-body agents-session-host"
-
-[[view]]
-kind = "agent-thread"
-id = "log"
-label = "Log"
-key = "v"
-container_class = "content-body agents-session-host"
 
 [[data_hook]]
 route = "catalog"

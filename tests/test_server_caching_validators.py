@@ -178,12 +178,12 @@ def test_kpress_render_post_caches_by_source_override_and_sizes_gzip_off_loop(
     server._set_root_dir(tmp_path)
     server._KPRESS_RENDER_CACHE.clear()
 
-    size_threads: list[int] = []
-    real_gzip_size = gz_io._gzip_uncompressed_size
+    read_threads: list[int] = []
+    real_read_text = server._read_artifact_text
 
-    def tracked_size(path: Path) -> int:
-        size_threads.append(threading.get_ident())
-        return real_gzip_size(path)
+    def tracked_read_text(*args: Any, **kwargs: Any) -> Any:
+        read_threads.append(threading.get_ident())
+        return real_read_text(*args, **kwargs)
 
     renders = 0
     real_render = kpress_adapter.render_kpress_view
@@ -193,7 +193,7 @@ def test_kpress_render_post_caches_by_source_override_and_sizes_gzip_off_loop(
         renders += 1
         return real_render(**kwargs)
 
-    monkeypatch.setattr(gz_io, "_gzip_uncompressed_size", tracked_size)
+    monkeypatch.setattr(server, "_read_artifact_text", tracked_read_text)
     monkeypatch.setattr(kpress_adapter, "render_kpress_view", counted_render)
 
     async def run() -> int:
@@ -215,33 +215,29 @@ def test_kpress_render_post_caches_by_source_override_and_sizes_gzip_off_loop(
             assert r1.content == r2.content
             assert "Override B" in r3.json()["html"]
             assert renders == 2
+            # POST with explicit source_override does not re-read the compressed source body on disk.
+            assert read_threads == []
         return loop_thread
 
-    # Also verify directly on the active asyncio loop that logical_size runs off-loop.
+    # Also verify directly on the active asyncio loop that GET compressed reads run off-loop.
     async def check_off_loop() -> None:
         server._KPRESS_RENDER_CACHE.clear()
-        size_threads.clear()
+        read_threads.clear()
         loop_thread = threading.get_ident()
-        payload = json.dumps(
-            {
-                "path": "doc.md.gz",
-                "view": "rendered",
-                "source_text": "# Off-loop check\n",
-            }
-        ).encode()
 
-        class _FakePostRequest:
+        class _FakeGetRequest:
             def __init__(self) -> None:
-                self.method = "POST"
-                self.query_params: dict[str, str] = {}
+                self.method = "GET"
+                self.query_params: dict[str, str] = {
+                    "path": "doc.md.gz",
+                    "view": "rendered",
+                    "profile": "document",
+                }
                 self.headers: dict[str, str] = {}
 
-            async def stream(self) -> Any:
-                yield payload
-
-        resp = await server.api_kpress_render(_FakePostRequest())  # type: ignore[arg-type]
+        resp = await server.api_kpress_render(_FakeGetRequest())  # type: ignore[arg-type]
         assert resp.status_code == 200
-        assert size_threads and all(tid != loop_thread for tid in size_threads)
+        assert read_threads and all(tid != loop_thread for tid in read_threads)
 
     asyncio.run(run())
     asyncio.run(check_off_loop())
@@ -264,16 +260,16 @@ def test_api_file_304_skips_gzip_decompression_scan(
         assert first.json()["size_uncompressed"] == len(b"line one\nline two\n" * 100)
 
         # Simulate server restart / LRU eviction of the compressed-size cache.
-        gz_io._gzip_uncompressed_size_cached.cache_clear()
+        gz_io._uncompressed_size_cached.cache_clear()
         opens = 0
-        real_open = gz_io._open_gzip_binary
+        real_open = gz_io.ArtifactPath.open_binary
 
-        def counted_open(*args: Any, **kwargs: Any) -> Any:
+        def counted_open(self: gz_io.ArtifactPath, *args: Any, **kwargs: Any) -> Any:
             nonlocal opens
             opens += 1
-            return real_open(*args, **kwargs)
+            return real_open(self, *args, **kwargs)
 
-        monkeypatch.setattr(gz_io, "_open_gzip_binary", counted_open)
+        monkeypatch.setattr(gz_io.ArtifactPath, "open_binary", counted_open)
 
         hit = client.get(
             "/api/file",

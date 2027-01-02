@@ -8,7 +8,6 @@
 //
 //   folder      agents, agent-sessions  home.js, session-list.js      agents-views.css
 //   agent-log   session                 session.js                     agents-views.css
-//   agent-thread session, log           session.js                     agents-views.css
 //   agent-log   log, charts, raw        agent-log.js (the renderers)   agent-log.css
 //
 // agents-views.css and agent-log.css (`--agent-kind-*` and `--agent-tool-*`, which the
@@ -67,8 +66,6 @@ mb.registerView(
 const sessionPage = (/** @type {boolean} */ withHeader) =>
   lazyView(async () => (await import("./session.js")).createSessionView(mb, { withHeader }));
 mb.registerView("agent-log", "session", sessionPage(true));
-mb.registerView("agent-thread", "session", sessionPage(true));
-mb.registerView("agent-thread", "log", sessionPage(false));
 
 // The renderers and their stylesheet, loaded together once. A failed load is not kept,
 // so the next view tries again.

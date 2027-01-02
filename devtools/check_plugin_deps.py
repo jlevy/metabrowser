@@ -53,6 +53,16 @@ PLUGINS = PACKAGE / "builtin_plugins"
 # extra, a marker, or a URL.
 _REQUIREMENT_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 
+# Standard-library top-level modules added in newer supported Python releases (for
+# example PEP 784 `compression` in 3.14), imported behind a `sys.version_info` guard.
+_FUTURE_STDLIB_MODULES: frozenset[str] = frozenset({"compression"})
+
+# Marker-conditional stdlib backports declared in `[project].dependencies` that are not
+# installed in environments running a newer Python version.
+_MARKER_BACKPORT_PROVIDERS: Mapping[str, tuple[str, ...]] = {
+    "backports": ("backports-zstd",),
+}
+
 
 def _is_type_checking(test: ast.expr) -> bool:
     return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
@@ -79,6 +89,20 @@ class _Imports(ast.NodeVisitor):
         if node.level == 0 and node.module:
             self.modules.add(node.module.split(".")[0])
 
+    def visit_Call(self, node: ast.Call) -> None:
+        # Recognize literal `importlib.import_module("backports.zstd")` calls used for
+        # Python-version-conditional backports without weakening strict type checks.
+        if (
+            isinstance(node.func, ast.Attribute)
+            and node.func.attr == "import_module"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+            and node.args[0].value
+        ):
+            self.modules.add(node.args[0].value.split(".")[0])
+        self.generic_visit(node)
+
 
 def third_party_imports(files: Iterable[Path]) -> set[str]:
     """The top-level third-party modules these Python files import at run time."""
@@ -91,7 +115,9 @@ def third_party_imports(files: Iterable[Path]) -> set[str]:
     return {
         module
         for module in found
-        if module not in sys.stdlib_module_names and module not in {"__future__", "metabrowser"}
+        if module not in sys.stdlib_module_names
+        and module not in _FUTURE_STDLIB_MODULES
+        and module not in {"__future__", "metabrowser"}
     }
 
 
@@ -121,7 +147,10 @@ def _distribution(
     problems: list[str],
     who: str,
 ) -> str | None:
-    candidates = sorted({normalize_distribution(name) for name in providers.get(module, [])})
+    raw = providers.get(module)
+    if not raw and module in _MARKER_BACKPORT_PROVIDERS:
+        raw = [name for name in _MARKER_BACKPORT_PROVIDERS[module] if name in runtime]
+    candidates = sorted({normalize_distribution(name) for name in (raw or [])})
     if len(candidates) > 1:
         candidates = [name for name in candidates if name in runtime] or candidates
     if len(candidates) == 1:

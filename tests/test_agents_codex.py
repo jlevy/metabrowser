@@ -58,8 +58,12 @@ def test_discover_tree_title_time_and_size(home: Home) -> None:
     assert t1.last_activity == syn.NOW - 3600
     assert t1.started_at == syn.NOW - 3600 - 600
     assert (t1.cwd, t1.git_branch, t1.models) == ("/work/gamma", "main", ("gpt-test-1",))
-    assert t1.size_bytes == 40
-    assert found[syn.T4].size_bytes == 50 + 70  # both segments
+    day = home.path / "sessions/2026/11/18"
+    assert t1.size_bytes == (day / f"rollout-2026-11-18T00-00-00-{syn.T1}.jsonl.zst").stat().st_size
+    assert found[syn.T4].size_bytes == (
+        (day / f"rollout-2026-11-18T02-00-00-{syn.T4}.jsonl.zst").stat().st_size
+        + (day / f"rollout-2026-11-18T03-00-00-{syn.T4}_{syn.H4}.jsonl.zst").stat().st_size
+    )
     assert found[syn.T2].size_bytes == 0
     assert all(s.status == "unknown" and s.records is None for s in found.values())
 

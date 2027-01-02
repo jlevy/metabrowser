@@ -8,6 +8,8 @@ exist. No JS runtime in the test environment.
 from __future__ import annotations
 
 from metabrowser import server as proc_browser
+from metabrowser.gz_io import CODECS
+from metabrowser.settings import client_settings_dict
 
 
 def _app_js() -> str:
@@ -31,12 +33,19 @@ def test_tree_uses_server_logical_ext_metadata() -> None:
     assert 'data-logical-ext="' in js
 
 
-def test_get_logical_name_strips_supported_compression_suffixes() -> None:
+def test_get_logical_name_uses_injected_compression_codecs() -> None:
     js = _app_js()
     assert "function getLogicalName(entry)" in js
     assert "entry?.compressed" in js
-    assert 'gzip: ".gz"' in js
-    assert 'zlib: ".zlib"' in js
+    assert "COMPRESSION_CODECS" in js
+    codecs = client_settings_dict()["COMPRESSION_CODECS"]
+    assert set(codecs) == {codec.name for codec in CODECS.values()}
+    for codec in CODECS.values():
+        assert codecs[codec.name] == {
+            "suffix": codec.suffix,
+            "glyph": codec.glyph,
+            "label": codec.label,
+        }
 
 
 # ── Dispatch sites use logical name ───────────────────────────────
@@ -68,13 +77,15 @@ def test_tree_emit_attaches_data_logical_ext_attr_when_present() -> None:
     assert 'data-logical-ext="' in js
 
 
-def test_render_badges_emits_compressed_badge_for_compressed_files() -> None:
-    """Preview-pane file header gets a Compressed (or Gzip) badge whenever
-    the server response says ``compressed: true``. The header's builders are
-    view-header.js's."""
+def test_render_badges_and_header_expose_compressed_metadata() -> None:
+    """Preview-pane file header gets a codec badge, uncompressed size when
+    known, and a raw download link whenever ``compressed: true``."""
     js = _view_header_js()
     assert "if (data?.compressed)" in js
     assert "badge-compressed" in js
+    assert "file-header-uncompressed" in js
+    assert "file-header-raw-download" in js
+    assert "raw=1" in js
 
 
 # ── CSS ───────────────────────────────────────────────────────────

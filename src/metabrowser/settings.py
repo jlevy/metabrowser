@@ -31,6 +31,7 @@ from metabrowser.file_type_filters import (
     serialize_distribution_colors,
     serialize_file_type_registry,
 )
+from metabrowser.gz_io import serialize_compression_codecs
 from metabrowser.keymap import serialize_reserved_shell_keys
 
 # ── Server port ──────────────────────────────────────────────
@@ -941,6 +942,7 @@ def client_settings_dict(
         "SYNTAX_HIGHLIGHT_MAX_BYTES": syntax_highlight_max_bytes,
         "SYNTAX_LANGUAGE_BY_BASENAME": dict(SYNTAX_LANGUAGE_BY_BASENAME),
         "SYNTAX_LANGUAGE_BY_EXTENSION": dict(SYNTAX_LANGUAGE_BY_EXTENSION),
+        "COMPRESSION_CODECS": serialize_compression_codecs(),
         "TEXT_PREVIEW_CHUNK_BYTES": TEXT_PREVIEW_CHUNK_BYTES,
         "TEXT_PREVIEW_MAX_CHUNK_BYTES": TEXT_PREVIEW_MAX_CHUNK_BYTES,
         # The page's subject's block when its shell names one: a pin's is never the

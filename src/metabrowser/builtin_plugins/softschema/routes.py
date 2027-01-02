@@ -27,6 +27,7 @@ from metabrowser.frontmatter_yaml import (
     BoundedYamlError,
     load_bounded_yaml,
 )
+from metabrowser.gz_io import strip_compression_suffix
 from metabrowser.inventory_engine.contract import canonical_inventory_path, native_inventory_path
 from metabrowser.plugin_api import (
     TABLE_TOKEN_MAX_CHARS,
@@ -382,8 +383,9 @@ def _describe_record_with_reader(
 ) -> dict[str, Any] | None:
     from softschema.collection import scan_collection_reader
 
+    logical_record_rel = strip_compression_suffix(record_rel)
     reader = _SingleRecordReader(
-        record_rel,
+        logical_record_rel,
         record_bytes,
         schema_rel=schema_rel,
         schema_bytes=schema_bytes,
@@ -394,7 +396,7 @@ def _describe_record_with_reader(
         max_file_bytes=max(_RECORD_READ_MAX_BYTES, _SCHEMA_READ_MAX_BYTES),
         max_total_bytes=_RECORD_READ_MAX_BYTES + _SCHEMA_READ_MAX_BYTES,
     )
-    record = next((rec for rec in scan.records if rec.path == record_rel), None)
+    record = next((rec for rec in scan.records if rec.path == logical_record_rel), None)
     if record is None or record.metadata is None:
         return None
     fallback_label = _short_label(record.metadata.contract_id)
@@ -495,8 +497,9 @@ def _describe_record_single(
     schema_bytes: bytes | None = None
     schema_wire = None
 
+    logical_name = strip_compression_suffix(name)
     if resolved_file is not None and resolved_root is not None:
-        ref = relative_schema_pointer(name, raw)
+        ref = relative_schema_pointer(logical_name, raw)
         if ref is not None and not pointer_enters_denied_dir(ref.split("/")):
             try:
                 target = Path(os.path.normpath(resolved_file.parent / ref))
@@ -599,8 +602,11 @@ async def describe_handler(request: Request) -> JSONResponse:
         fs_root = session.subject.filesystem_root
         is_fs = fs_root is not None
         name = _file_name(ref, path, is_filesystem=is_fs)
+        logical_name = strip_compression_suffix(name)
         ext = ref.logical_ext.lower()
-        read_limit = _SCHEMA_READ_MAX_BYTES if is_schema_filename(name) else _RECORD_READ_MAX_BYTES
+        read_limit = (
+            _SCHEMA_READ_MAX_BYTES if is_schema_filename(logical_name) else _RECORD_READ_MAX_BYTES
+        )
         window = await session.lease.read(read_content_window(ref, max_bytes=read_limit))
         session.lease.require_held()
 
@@ -609,7 +615,7 @@ async def describe_handler(request: Request) -> JSONResponse:
         if window.has_more:
             return JSONResponse({"code": "softschema_not_found"}, status_code=404)
 
-        if is_schema_filename(name) or (
+        if is_schema_filename(logical_name) or (
             len(window.data) <= _SCHEMA_READ_MAX_BYTES and offers_schema_file(window.data, ext)
         ):
             described = await session.lease.read(

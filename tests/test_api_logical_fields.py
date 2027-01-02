@@ -211,14 +211,15 @@ def test_api_file_keeps_random_access_for_large_uncompressed_text(tmp_path: Path
     assert body["content"] == "tail"
 
 
-def test_api_file_truncated_gzip_degrades_to_binary(tmp_path: Path) -> None:
+def test_api_file_truncated_gzip_returns_structured_error(tmp_path: Path) -> None:
     (tmp_path / "broken.txt.gz").write_bytes(b"\x1f\x8b")
     proc_browser._set_root_dir(tmp_path)
 
     body = _call_file("broken.txt.gz")
 
-    assert body["type"] == "binary"
-    assert body["kind"] == "binary"
+    assert body["type"] == "error"
+    assert body["kind"] == "error"
+    assert body["error"] == "This compressed file is damaged."
     assert body["size"] == 2
     assert body["logical_ext"] == ".txt"
     assert body["compressed"] is True

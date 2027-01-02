@@ -79,6 +79,7 @@ def test_plugin_sdk_syntax_token_contracts() -> None:
                 {
                     "SYNTAX_LANGUAGE_BY_BASENAME": settings["SYNTAX_LANGUAGE_BY_BASENAME"],
                     "SYNTAX_LANGUAGE_BY_EXTENSION": settings["SYNTAX_LANGUAGE_BY_EXTENSION"],
+                    "COMPRESSION_CODECS": settings["COMPRESSION_CODECS"],
                 }
             ),
         ],

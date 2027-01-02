@@ -52,7 +52,7 @@ status: 200
       "sessions": 5,
       "summarized": 5,
       "running": 0,
-      "size_bytes": 4620,
+      "size_bytes": 4761,
       "oldest_activity": 1799913610.0,
       "newest_activity": 1799917201.0,
       "discover_limit_reached": false
@@ -64,7 +64,7 @@ status: 200
       "sessions": 8,
       "summarized": 8,
       "running": 2,
-      "size_bytes": 3022,
+      "size_bytes": 3611,
       "oldest_activity": 1799910000.0,
       "newest_activity": 1799999970.0,
       "discover_limit_reached": false
@@ -74,7 +74,7 @@ status: 200
     "sessions": 13,
     "summarized": 13,
     "running": 2,
-    "size_bytes": 7642,
+    "size_bytes": 8372,
     "by_agent": {
       "claude": 5,
       "codex": 8
@@ -236,7 +236,7 @@ status: 200
   "total": 13,
   "available": 13,
   "totals": {
-    "size_bytes": 7642,
+    "size_bytes": 8372,
     "running": 2
   },
   "facets": {
@@ -252,9 +252,9 @@ status: 200
     },
     "status": {
       "running": 2,
-      "finished": 4,
+      "finished": 5,
       "failed": 2,
-      "unknown": 5
+      "unknown": 4
     },
     "project": [
       [
@@ -263,7 +263,7 @@ status: 200
       ],
       [
         "/work/alpha",
-        1
+        2
       ],
       [
         "/work/beta",
@@ -276,15 +276,15 @@ status: 200
         7
       ],
       [
+        "claude-test-1",
+        2
+      ],
+      [
         "claude-sub-1",
         1
       ],
       [
         "claude-sub-2",
-        1
-      ],
-      [
-        "claude-test-1",
         1
       ],
       [
@@ -363,7 +363,7 @@ status: 200
       "sessions": 8,
       "summarized": 8,
       "running": 2,
-      "size_bytes": 3022,
+      "size_bytes": 3611,
       "oldest_activity": 1799910000.0,
       "newest_activity": 1799999970.0,
       "discover_limit_reached": false
@@ -373,7 +373,7 @@ status: 200
     "sessions": 8,
     "summarized": 8,
     "running": 2,
-    "size_bytes": 3022,
+    "size_bytes": 3611,
     "by_agent": {
       "codex": 8
     },
@@ -549,9 +549,9 @@ status: 200
     },
     "status": {
       "running": 2,
-      "finished": 4,
+      "finished": 5,
       "failed": 2,
-      "unknown": 5
+      "unknown": 4
     },
     "project": [
       [
@@ -560,7 +560,7 @@ status: 200
       ],
       [
         "/work/alpha",
-        1
+        2
       ],
       [
         "/work/beta",
@@ -573,15 +573,15 @@ status: 200
         7
       ],
       [
+        "claude-test-1",
+        2
+      ],
+      [
         "claude-sub-1",
         1
       ],
       [
         "claude-sub-2",
-        1
-      ],
-      [
-        "claude-test-1",
         1
       ],
       [
@@ -718,9 +718,9 @@ status: 200
     },
     "status": {
       "running": 2,
-      "finished": 4,
+      "finished": 5,
       "failed": 2,
-      "unknown": 5
+      "unknown": 4
     },
     "project": [
       [
@@ -729,7 +729,7 @@ status: 200
       ],
       [
         "/work/alpha",
-        1
+        2
       ],
       [
         "/work/beta",
@@ -742,15 +742,15 @@ status: 200
         7
       ],
       [
+        "claude-test-1",
+        2
+      ],
+      [
         "claude-sub-1",
         1
       ],
       [
         "claude-sub-2",
-        1
-      ],
-      [
-        "claude-test-1",
         1
       ],
       [
@@ -863,7 +863,7 @@ status: 200
   "total": 13,
   "available": 13,
   "totals": {
-    "size_bytes": 7642,
+    "size_bytes": 8372,
     "running": 2
   },
   "facets": {
@@ -879,9 +879,9 @@ status: 200
     },
     "status": {
       "running": 2,
-      "finished": 4,
+      "finished": 5,
       "failed": 2,
-      "unknown": 5
+      "unknown": 4
     },
     "project": [
       [
@@ -890,7 +890,7 @@ status: 200
       ],
       [
         "/work/alpha",
-        1
+        2
       ],
       [
         "/work/beta",
@@ -903,15 +903,15 @@ status: 200
         7
       ],
       [
+        "claude-test-1",
+        2
+      ],
+      [
         "claude-sub-1",
         1
       ],
       [
         "claude-sub-2",
-        1
-      ],
-      [
-        "claude-test-1",
         1
       ],
       [
@@ -1029,7 +1029,7 @@ status: 200
   "total": 13,
   "available": 13,
   "totals": {
-    "size_bytes": 7642,
+    "size_bytes": 8372,
     "running": 2
   },
   "facets": {
@@ -1045,9 +1045,9 @@ status: 200
     },
     "status": {
       "running": 2,
-      "finished": 4,
+      "finished": 5,
       "failed": 2,
-      "unknown": 5
+      "unknown": 4
     },
     "project": [
       [
@@ -1056,7 +1056,7 @@ status: 200
       ],
       [
         "/work/alpha",
-        1
+        2
       ],
       [
         "/work/beta",
@@ -1069,15 +1069,15 @@ status: 200
         7
       ],
       [
+        "claude-test-1",
+        2
+      ],
+      [
         "claude-sub-1",
         1
       ],
       [
         "claude-sub-2",
-        1
-      ],
-      [
-        "claude-test-1",
         1
       ],
       [
@@ -1210,9 +1210,9 @@ status: 200
     },
     "status": {
       "running": 2,
-      "finished": 4,
+      "finished": 5,
       "failed": 2,
-      "unknown": 5
+      "unknown": 4
     },
     "project": [
       [
@@ -1221,7 +1221,7 @@ status: 200
       ],
       [
         "/work/alpha",
-        1
+        2
       ],
       [
         "/work/beta",
@@ -1234,15 +1234,15 @@ status: 200
         7
       ],
       [
+        "claude-test-1",
+        2
+      ],
+      [
         "claude-sub-1",
         1
       ],
       [
         "claude-sub-2",
-        1
-      ],
-      [
-        "claude-test-1",
         1
       ],
       [
@@ -1333,7 +1333,7 @@ status: 200
   "total": 13,
   "available": 13,
   "totals": {
-    "size_bytes": 7642,
+    "size_bytes": 8372,
     "running": 2
   },
   "facets": {
@@ -1349,9 +1349,9 @@ status: 200
     },
     "status": {
       "running": 2,
-      "finished": 4,
+      "finished": 5,
       "failed": 2,
-      "unknown": 5
+      "unknown": 4
     },
     "project": [
       [
@@ -1360,7 +1360,7 @@ status: 200
       ],
       [
         "/work/alpha",
-        1
+        2
       ],
       [
         "/work/beta",
@@ -1373,15 +1373,15 @@ status: 200
         7
       ],
       [
+        "claude-test-1",
+        2
+      ],
+      [
         "claude-sub-1",
         1
       ],
       [
         "claude-sub-2",
-        1
-      ],
-      [
-        "claude-test-1",
         1
       ],
       [

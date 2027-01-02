@@ -55,9 +55,10 @@ $ node tests/dom/mirror-heading-session.js
         "a compressed file": {
           "icon": "icon-for-run.log",
           "title": "run.log.gz",
-          "line": "Gzip 2.0 KB · 3d ago",
+          "line": "Gzip 2.0 KB · 3d ago · Raw",
           "lineParts": [
             "file-header-badge badge-compressed",
+            "view-header-item",
             "view-header-item",
             "view-header-item"
           ],

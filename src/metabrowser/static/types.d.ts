@@ -4613,9 +4613,11 @@ declare global {
   type MetabrowserViewHeaderFile = {
     path: string;
     compressed?: boolean;
-    /** The compression's name, as `gzip`, where the file is compressed on disk. */
+    /** The compression's name, as `gzip` or `zstd`, where the file is compressed on disk. */
     compression?: string;
     size?: number | null;
+    /** Decompressed byte count when known for a compressed file. */
+    size_uncompressed?: number | null;
     /** Epoch seconds; absent where the time could not be read. */
     mtime?: number | null;
     kind?: string;
@@ -7694,6 +7696,10 @@ declare global {
     /** Container kinds by extension; see arch-plugin-system.md. */
     METABROWSER_CONTAINER_EXTS?: Record<string, { kind: string; plugin: string; children: string }>;
     METABROWSER_SETTINGS?: {
+      /** Registered single-file compression codecs (`gz_io.serialize_compression_codecs`). */
+      COMPRESSION_CODECS?: Readonly<
+        Record<string, Readonly<{ suffix: string; glyph: string; label: string }>>
+      >;
       /** Offer-gated view plugins by kind -> view_id -> plugin name (loaded on demand in view-composition.js). */
       OFFERED_VIEW_PLUGINS?: Readonly<Record<string, Readonly<Record<string, string>>>>;
       /** Configured fontsets available to `#app-font-select` (`fonts/routes.py`). */

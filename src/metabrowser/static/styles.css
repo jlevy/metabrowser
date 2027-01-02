@@ -6756,6 +6756,20 @@ a.tab-btn {
 .file-header-size {
   flex-shrink: 0;
 }
+.file-header-uncompressed {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.file-header-raw-download {
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.file-header-raw-download:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
 /* A badge is one word or two on one line, and centers its capital band, not
    the font's untrimmed line box. `--text-box-trim` (`trim-both cap alphabetic`)
    trims the line to capitals and baseline, and `align-content: center` centers

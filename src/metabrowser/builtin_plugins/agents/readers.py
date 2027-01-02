@@ -7,16 +7,16 @@ because both agents' schemas change faster than Metabrowser releases.
 
 from __future__ import annotations
 
-import gzip
 import json
 import re
 import sqlite3
-import zlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 from urllib.parse import quote
+
+from metabrowser.plugin_api import ArtifactCompressionError, ArtifactPath
 
 from .model import DriftCollector
 
@@ -124,8 +124,9 @@ class JsonlReader:
     """Iterate a JSONL file as (line number, object or ``None``), within a byte budget.
 
     ``None`` stands for a line that is not a JSON object. ``truncated`` is set when the
-    budget ended the read. A ``.gz`` file is decompressed on the fly and the budget counts
-    decompressed bytes.
+    budget ended the read. Compressed files (``.gz``, ``.zst``, ``.bz2``, ``.xz``,
+    ``.zlib``) are decompressed on the fly through :class:`ArtifactPath` and the budget
+    counts decompressed bytes.
     """
 
     path: Path
@@ -133,11 +134,11 @@ class JsonlReader:
     truncated: bool = False
 
     def __iter__(self) -> Iterator[tuple[int, dict[str, object] | None]]:
-        opener = gzip.open if self.path.suffix == ".gz" else open
+        artifact = ArtifactPath(self.path)
         spent = 0
         number = 0
         try:
-            with opener(self.path, "rb") as handle:
+            with artifact.open_binary(max_output_bytes=self.budget + MAX_LINE_BYTES + 1) as handle:
                 while True:
                     line = handle.readline(MAX_LINE_BYTES + 1)
                     if not line:
@@ -161,7 +162,7 @@ class JsonlReader:
                     text = line.strip()
                     if text:
                         yield number, _decode_line(text)
-        except (OSError, EOFError, zlib.error):
+        except (ArtifactCompressionError, OSError, EOFError):
             self.truncated = True
 
 

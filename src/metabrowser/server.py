@@ -54,6 +54,7 @@ from html import escape as html_escape
 from pathlib import Path
 from stat import S_ISREG
 from typing import TYPE_CHECKING, Any, Final, TextIO, cast
+from urllib.parse import quote
 
 from starlette.applications import Starlette
 from starlette.datastructures import MutableHeaders
@@ -834,22 +835,70 @@ def _query_choice(
     return value
 
 
+# Compressed files whose physical size is at or below this threshold finish
+# draining up to ``_TEXT_PREVIEW_CHUNK_BYTES`` during the same single-pass text
+# preview open so small/medium compressed files still report exact
+# ``size_uncompressed`` without a second decompression scan. Larger compressed
+# files stream only the requested window immediately and omit ``size_uncompressed``.
+_COMPRESSED_EXACT_SIZE_DISK_MAX_BYTES = 512 * 1024
+
+
 def _read_artifact_text_chunk(
     artifact: ArtifactPath, offset: int, limit: int
-) -> tuple[str, int, int, bool]:
-    with artifact.open_binary(max_output_bytes=offset + limit + 1) as fh:
-        if artifact.is_compressed:
-            remaining = offset
-            while remaining > 0:
-                skipped = fh.read(min(_RAW_STREAM_CHUNK, remaining))
-                if not skipped:
-                    break
-                remaining -= len(skipped)
-        else:
+) -> tuple[str, int, int, bool, int | None]:
+    if not artifact.is_compressed:
+        with artifact.open_binary() as fh:
             fh.seek(offset)
+            raw_with_probe = fh.read(limit + 1)
+        raw = raw_with_probe[:limit]
+        return (
+            raw.decode(errors="replace"),
+            len(raw),
+            offset + len(raw),
+            len(raw_with_probe) > limit,
+            None,
+        )
+
+    window_end = offset + limit + 1
+    try:
+        probe_tail = artifact.disk_size <= _COMPRESSED_EXACT_SIZE_DISK_MAX_BYTES
+    except OSError:
+        probe_tail = False
+    size_probe_cap = max(window_end, _TEXT_PREVIEW_CHUNK_BYTES) if probe_tail else window_end
+
+    with artifact.open_binary(max_output_bytes=size_probe_cap) as fh:
+        skipped_total = 0
+        remaining = offset
+        while remaining > 0:
+            skipped = fh.read(min(_RAW_STREAM_CHUNK, remaining))
+            if not skipped:
+                break
+            skipped_total += len(skipped)
+            remaining -= len(skipped)
+        if remaining > 0:
+            return "", 0, skipped_total, False, skipped_total
+
         raw_with_probe = fh.read(limit + 1)
-    raw = raw_with_probe[:limit]
-    return raw.decode(errors="replace"), len(raw), offset + len(raw), len(raw_with_probe) > limit
+        raw = raw_with_probe[:limit]
+        has_more = len(raw_with_probe) > limit
+        bytes_read = offset + len(raw)
+        if not has_more:
+            return raw.decode(errors="replace"), len(raw), bytes_read, False, bytes_read
+
+        logical_size: int | None = None
+        total_read = offset + len(raw_with_probe)
+        if probe_tail and total_read < size_probe_cap:
+            try:
+                while True:
+                    tail = fh.read(_RAW_STREAM_CHUNK)
+                    if not tail:
+                        logical_size = total_read
+                        break
+                    total_read += len(tail)
+            except ArtifactDecompressionLimitError:
+                logical_size = None
+
+    return raw.decode(errors="replace"), len(raw), bytes_read, True, logical_size
 
 
 def _clear_browser_caches() -> None:
@@ -4585,67 +4634,6 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
     )
     mtime_hash = file_mtime_hash(target)
 
-    # Pre-scan 304 short-circuit for compressed artifacts: when the client
-    # already holds the validator for this file's stat fingerprint and window,
-    # return 304 before performing a full gzip/zlib decompression validation scan.
-    if (
-        artifact.is_compressed
-        and requested_text_offset + text_limit <= _TEXT_PREVIEW_MAX_CHUNK_BYTES
-    ):
-        pre_etag = _etag_for(f"{mtime_hash}-{requested_text_offset}-{text_limit}")
-        if matches_if_none_match(request, pre_etag, wildcard=False):
-            return Response(
-                status_code=304,
-                headers={"etag": pre_etag, "cache-control": "no-cache"},
-            )
-
-    if artifact.is_compressed:
-        try:
-            # Validated compression scans must not run on the event loop.
-            with server_timing.phase("read"):
-                logical_size = await asyncio.to_thread(lambda: artifact.logical_size)
-        except ArtifactCompressionError as exc:
-            if artifact.is_gzip:
-                # Caller-specific readers below can still return a bounded preview
-                # or a limit error before reaching a malformed gzip trailer.
-                logical_size = None
-            else:
-                try:
-                    disk_size = target.stat().st_size
-                except OSError:
-                    return JSONResponse({"error": "Not found"}, status_code=404)
-                return JSONResponse(
-                    {
-                        "type": "error",
-                        "kind": "error",
-                        "views": [],
-                        "path": subpath,
-                        "size": disk_size,
-                        **_mtime_field(file_mtime),
-                        "error": exc.reader_message,
-                        "detail": str(exc),
-                        **_compression_identity_fields(artifact),
-                    }
-                )
-        except OSError:
-            return JSONResponse(
-                {
-                    "type": "binary",
-                    "kind": "binary",
-                    "views": _views_for_kind("binary"),
-                    "path": subpath,
-                    "size": disk_size,
-                    **_mtime_field(file_mtime),
-                    **_compression_identity_fields(artifact),
-                }
-            )
-    else:
-        logical_size = disk_size
-    compression_fields = (
-        _compression_envelope_fields(artifact, logical_size)
-        if logical_size is not None
-        else _compression_identity_fields(artifact)
-    )
     if (
         artifact.is_compressed
         and requested_text_offset + text_limit > _TEXT_PREVIEW_MAX_CHUNK_BYTES
@@ -4660,27 +4648,33 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
             },
             status_code=416,
         )
-    text_offset = (
-        requested_text_offset if logical_size is None else min(requested_text_offset, logical_size)
-    )
 
-    # The window is part of what the body is, so it is part of the validator,
-    # and the tag can only be built once the window is known. Keyed on the file
-    # alone, one tag covered every chunk, and the 304 path had to be fenced off
-    # to `text_offset == 0` to stay correct — the knowledge lived in a guard at
-    # one call site instead of in the tag.
-    etag = _etag_for(f"{mtime_hash}-{text_offset}-{text_limit}")
-    etag_headers = {"etag": etag, "cache-control": "no-cache"}
+    # Pre-read 304 short-circuit for compressed artifacts: when the client
+    # already holds the validator for this file's stat fingerprint and window,
+    # return 304 before decompressing any bytes. Keep ``wildcard=False`` so
+    # ``If-None-Match: *`` never masks a damaged compressed stream.
+    if artifact.is_compressed:
+        text_offset = requested_text_offset
+        etag = _etag_for(f"{mtime_hash}-{text_offset}-{text_limit}")
+        etag_headers = {"etag": etag, "cache-control": "no-cache"}
+        if matches_if_none_match(request, etag, wildcard=False):
+            return Response(status_code=304, headers=etag_headers)
+        logical_size = None
+    else:
+        logical_size = disk_size
+        text_offset = min(requested_text_offset, logical_size)
+        # The window is part of what the body is, so it is part of the validator,
+        # and the tag can only be built once the window is known.
+        etag = _etag_for(f"{mtime_hash}-{text_offset}-{text_limit}")
+        etag_headers = {"etag": etag, "cache-control": "no-cache"}
+        if matches_if_none_match(request, etag):
+            return Response(status_code=304, headers=etag_headers)
 
-    # 304 short-circuit. Repeat clicks on an unchanged file return zero
-    # bytes — meaningful over an SSH tunnel and free locally. Every chunk can
-    # take this path now, not only the first.
-    if matches_if_none_match(request, etag):
-        return Response(status_code=304, headers=etag_headers)
+    compression_fields = _compression_identity_fields(artifact)
 
     # JSONL/NDJSON gets parsed into structured events (single-pass streaming).
     # ``ext`` is the *logical* extension here, so ``foo.jsonl.gz`` and
-    # ``foo.ndjson.gz`` land in this branch the same as ``foo.jsonl``.
+    # ``foo.jsonl.zst`` land in this branch the same as ``foo.jsonl``.
     if ext in JSONL_EXTS:
         try:
             from metabrowser.projections import (
@@ -4692,6 +4686,11 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
                 adapter = parsed.get("summary", {}).get("adapter")
                 kind = await asyncio.to_thread(_classify_with_plugins, target, ext, adapter)
             views = _views_for_kind(kind)
+            jsonl_compression_fields = (
+                _compression_envelope_fields(artifact, parsed["bytes_read"])
+                if artifact.is_compressed and isinstance(parsed.get("bytes_read"), int)
+                else compression_fields
+            )
             return JSONResponse(
                 {
                     "type": "jsonl",
@@ -4701,7 +4700,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
                     "size": disk_size,
                     **_mtime_field(file_mtime),
                     "mtime_hash": mtime_hash,
-                    **compression_fields,
+                    **jsonl_compression_fields,
                     **parsed,
                 },
                 headers=etag_headers,
@@ -4715,6 +4714,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
                     "path": subpath,
                     "error": _jsonl_failure_message(exc),
                     "detail": str(exc),
+                    **compression_fields,
                 }
             )
 
@@ -4742,6 +4742,7 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
     if text_body:
         try:
             content_has_more = False
+            chunk_logical_size: int | None = logical_size
             if (
                 artifact.is_compressed
                 or text_offset > 0
@@ -4751,25 +4752,15 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
                     chunk = await asyncio.to_thread(
                         _read_artifact_text_chunk, artifact, text_offset, text_limit
                     )
-                content, content_bytes, bytes_read, content_has_more = chunk
+                content, content_bytes, bytes_read, content_has_more, measured_size = chunk
+                if artifact.is_compressed:
+                    chunk_logical_size = measured_size
             else:
                 with server_timing.phase("read"):
                     content = await asyncio.to_thread(target.read_text, errors="replace")
                 content_bytes = disk_size
                 bytes_read = disk_size
         except ArtifactCompressionError as exc:
-            if artifact.is_gzip:
-                return JSONResponse(
-                    {
-                        "type": "binary",
-                        "kind": "binary",
-                        "views": _views_for_kind("binary"),
-                        "path": subpath,
-                        "size": disk_size,
-                        **_mtime_field(file_mtime),
-                        **_compression_identity_fields(artifact),
-                    }
-                )
             return JSONResponse(
                 {
                     "type": "error",
@@ -4794,6 +4785,15 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
                 }
             )
 
+        text_compression_fields = (
+            _compression_envelope_fields(artifact, chunk_logical_size)
+            if artifact.is_compressed and chunk_logical_size is not None
+            else compression_fields
+        )
+        effective_offset = (
+            min(text_offset, chunk_logical_size) if chunk_logical_size is not None else text_offset
+        )
+
         if text_offset > 0:
             return JSONResponse(
                 {
@@ -4803,17 +4803,17 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
                     **_mtime_field(file_mtime),
                     "mtime_hash": mtime_hash,
                     "content": content,
-                    "content_offset": text_offset,
+                    "content_offset": effective_offset,
                     "content_bytes": content_bytes,
                     "bytes_read": bytes_read,
                     "content_truncated": content_has_more
-                    or (logical_size is not None and bytes_read < logical_size),
+                    or (chunk_logical_size is not None and bytes_read < chunk_logical_size),
                     "content_preview_limit": text_limit,
                     "content_max_preview_limit": _TEXT_PREVIEW_MAX_CHUNK_BYTES,
                     "highlight_disabled": (
                         _SYNTAX_HIGHLIGHT_MAX_BYTES <= 0 or bytes_read > _SYNTAX_HIGHLIGHT_MAX_BYTES
                     ),
-                    **compression_fields,
+                    **text_compression_fields,
                 },
                 headers=etag_headers,
             )
@@ -4865,13 +4865,13 @@ async def _api_file_impl(request: Request, session: SourceSession) -> JSONRespon
             "content_bytes": content_bytes,
             "bytes_read": bytes_read,
             "content_truncated": content_has_more
-            or (logical_size is not None and bytes_read < logical_size),
+            or (chunk_logical_size is not None and bytes_read < chunk_logical_size),
             "content_preview_limit": text_limit,
             "content_max_preview_limit": _TEXT_PREVIEW_MAX_CHUNK_BYTES,
             "highlight_disabled": (
                 _SYNTAX_HIGHLIGHT_MAX_BYTES <= 0 or bytes_read > _SYNTAX_HIGHLIGHT_MAX_BYTES
             ),
-            **compression_fields,
+            **text_compression_fields,
         }
         if frontmatter is not None:
             result["frontmatter"] = frontmatter
@@ -5296,8 +5296,8 @@ async def api_kpress_render(request: Request) -> Response:
                     _TEXT_PREVIEW_MAX_CHUNK_BYTES,
                 )
         elif artifact.is_compressed:
-            with server_timing.phase("read"):
-                logical_size = await asyncio.to_thread(lambda: artifact.logical_size)
+            assert source_override is not None
+            logical_size = len(source_override.encode("utf-8"))
         else:
             logical_size = disk_size
     except _ArtifactTextLimitError:
@@ -5324,8 +5324,6 @@ async def api_kpress_render(request: Request) -> Response:
             status_code=413,
         )
     except ArtifactCompressionError as exc:
-        if artifact.is_gzip:
-            return JSONResponse({"error": exc.reader_message, "detail": str(exc)}, status_code=404)
         return JSONResponse(
             {
                 "type": "kpress_render_error",
@@ -5806,18 +5804,19 @@ async def api_activity(request: Request) -> JSONResponse:
     )
 
 
-def _accepts_gzip(accept_encoding: str) -> bool:
-    """Return True if ``Accept-Encoding`` allows gzip per RFC 7231.
+def _accepts_encoding(accept_encoding: str, target_encoding: str) -> bool:
+    """Return True if ``Accept-Encoding`` allows *target_encoding* per RFC 9110.
 
     Honors comma-separated tokens with optional ``;q=`` weights:
-    ``gzip;q=0`` explicitly forbids gzip; ``*`` accepts gzip unless
-    paired with ``gzip;q=0``. Anything else without ``gzip`` or ``*``
-    falls through to false.
+    ``<token>;q=0`` explicitly forbids it; ``*`` accepts it unless paired with
+    ``<token>;q=0``. Anything else without the token or ``*`` falls through to
+    false.
     """
-    if not accept_encoding:
+    if not accept_encoding or not target_encoding:
         return False
+    wanted = target_encoding.lower()
     explicit_disable = False
-    has_gzip = False
+    has_token = False
     has_wildcard = False
     for token in accept_encoding.lower().split(","):
         token = token.strip()
@@ -5830,16 +5829,33 @@ def _accepts_gzip(accept_encoding: str) -> bool:
             if p.startswith("q="):
                 with contextlib.suppress(ValueError):
                     q = float(p[2:])
-        if encoding == "gzip":
+        if encoding == wanted:
             if q > 0:
-                has_gzip = True
+                has_token = True
             else:
                 explicit_disable = True
         elif encoding == "*" and q > 0:
             has_wildcard = True
     if explicit_disable:
         return False
-    return has_gzip or has_wildcard
+    return has_token or has_wildcard
+
+
+def _accepts_gzip(accept_encoding: str) -> bool:
+    """Return True if ``Accept-Encoding`` allows gzip per RFC 9110."""
+    return _accepts_encoding(accept_encoding, "gzip")
+
+
+def _attachment_disposition(filename: str) -> str:
+    """Format a safe RFC 6266 ``Content-Disposition: attachment`` header."""
+    clean = "".join(ch for ch in filename if ord(ch) >= 0x20 and ch != "\x7f")
+    ascii_fallback = "".join(
+        ch if 0x20 <= ord(ch) < 0x7F and ch not in {'"', "\\"} else "_" for ch in clean
+    ).strip()
+    if not ascii_fallback:
+        ascii_fallback = "download"
+    encoded = quote(clean or ascii_fallback, safe="")
+    return f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}"
 
 
 _RAW_STREAM_CHUNK = 64 * 1024
@@ -5860,7 +5876,13 @@ def _raw_target_from_request(request: Request) -> Path | None:
     return resolve_session_identity(request.query_params.get("path", ""))
 
 
-def _raw_identity(mtime_hash: str, stat: os.stat_result, *, passthrough: bool) -> str:
+def _raw_identity(
+    mtime_hash: str,
+    stat: os.stat_result,
+    *,
+    passthrough: bool | str,
+    force_raw: bool = False,
+) -> str:
     """What a ``/raw`` validator names: the file, the representation, and the trust profile.
 
     The file is named by its ``mtime_hash`` (name, size, modification time) with its change
@@ -5871,7 +5893,12 @@ def _raw_identity(mtime_hash: str, stat: os.stat_result, *, passthrough: bool) -
     """
     active = get_capabilities().active_content
     profile = "active" if active else "inert"
-    representation = "gzip" if passthrough else "identity"
+    if force_raw:
+        representation = "raw-bytes"
+    elif isinstance(passthrough, str):
+        representation = passthrough
+    else:
+        representation = "gzip" if passthrough else "identity"
     return (
         f"{mtime_hash}:{stat.st_ctime_ns}:{stat.st_ino}:{representation}:{profile}:"
         f"{raw_sandbox_csp(active_content=active)}"
@@ -5971,31 +5998,42 @@ async def raw_file(request: Request) -> Response:
         return PlainTextResponse("Not found", status_code=404)
 
     artifact = ArtifactPath(target)
-    media_type = artifact.mime_type
+    force_raw = request.query_params.get("raw") == "1"
+    as_download = request.query_params.get("download") == "1"
+    media_type = artifact.raw_mime_type if force_raw else artifact.mime_type
     if media_type == "application/octet-stream" and not artifact.is_compressed:
         # A name that gives no type: the file's leading bytes may (media_type_from_prefix).
         media_type = await asyncio.to_thread(_media_type_from_file, target) or media_type
-    accepts_gzip = _accepts_gzip(request.headers.get("accept-encoding", ""))
+    http_encoding = artifact.http_encoding
+    accept_encoding = request.headers.get("accept-encoding", "")
 
-    # Uncompressed path: stream the file as-is. ``FileResponse`` streams in
-    # fixed-size chunks rather than reading the whole file before the first
-    # byte, so the event loop stays responsive and memory stays bounded
-    # regardless of file size. ``_safe_path`` already rejected paths outside
-    # ROOT_DIR.
+    # Uncompressed path or explicit ``?raw=1`` escape hatch: stream the exact
+    # on-disk file as-is without ``Content-Encoding``.
     #
-    # Passthrough: client accepts gzip → ship the on-disk bytes verbatim
-    # with ``Content-Encoding: gzip`` so the browser decompresses
-    # transparently. Zero server CPU. Starlette's ``GZipMiddleware``
-    # skips responses with ``Content-Encoding`` already set, so we
-    # don't double-wrap.
-    passthrough = artifact.is_gzip and accepts_gzip
-    if not artifact.is_compressed or passthrough:
+    # Passthrough: client accepts the codec's HTTP Content-Encoding token
+    # (``gzip`` or ``zstd``) → ship the on-disk bytes verbatim with
+    # ``Content-Encoding`` so the browser decompresses transparently with zero
+    # server CPU. Starlette's ``GZipMiddleware`` skips responses with
+    # ``Content-Encoding`` already set, so we don't double-wrap.
+    passthrough = (
+        not force_raw
+        and http_encoding is not None
+        and _accepts_encoding(accept_encoding, http_encoding)
+    )
+    if force_raw or not artifact.is_compressed or passthrough:
         try:
             stat = target.stat()
             mtime_hash = file_mtime_hash(target)
         except OSError:
             return PlainTextResponse("Not found", status_code=404)
-        etag = _etag_for(_raw_identity(mtime_hash, stat, passthrough=passthrough))
+        etag = _etag_for(
+            _raw_identity(
+                mtime_hash,
+                stat,
+                passthrough=http_encoding if passthrough and http_encoding else False,
+                force_raw=force_raw,
+            )
+        )
         # The body is the reader's file and its headers are the trust profile's
         # (_RawTrustHeaderMiddleware). A response a browser keeps without asking is
         # replayed without reaching this server, so no address can revoke it: one kept
@@ -6011,13 +6049,15 @@ async def raw_file(request: Request) -> Response:
         # Responses" in docs/project/architecture/arch-server-and-content.md.
         version = request.query_params.get("v")
         current = (
-            version is not None
+            not force_raw
+            and not as_download
+            and version is not None
             and "path" not in getattr(request, "path_params", {})
             and _profile_independent(media_type)
             and version == _raw_version(target, stat)
         )
         headers = immutable_headers(etag) if current else etag_headers(etag)
-        if _profile_independent(media_type):
+        if _profile_independent(media_type) and not force_raw:
             # By this route's choice of type, so every answer it gives the image -- a 304,
             # which carries no type, and a multipart range answer, whose type is
             # multipart/byteranges, as much as a 200 -- has the policy both profiles send
@@ -6025,6 +6065,11 @@ async def raw_file(request: Request) -> Response:
             headers["Content-Security-Policy"] = raw_sandbox_csp(active_content=False)
         if passthrough:
             headers["Vary"] = "Accept-Encoding"
+        if as_download:
+            download_name = (
+                target.name if (force_raw or not artifact.is_compressed) else artifact.logical_name
+            )
+            headers["Content-Disposition"] = _attachment_disposition(download_name)
         # The tag alone: `*` names no profile, so it earns no 304 here.
         if matches_if_none_match(request, etag, wildcard=False):
             return Response(status_code=304, headers=headers)
@@ -6033,8 +6078,8 @@ async def raw_file(request: Request) -> Response:
         return FileResponse(target, media_type=media_type, headers=headers, stat_result=stat)
 
     # Validate every compressed identity response before StreamingResponse sends
-    # successful headers. Without this scan, malformed or over-limit gzip data
-    # can fail only after a 200 response and a partial body reach the client.
+    # successful headers. Without this scan, malformed or over-limit compressed
+    # data can fail only after a 200 response and a partial body reach the client.
     try:
         await asyncio.to_thread(lambda: artifact.logical_size)
     except ArtifactCompressionError as exc:
@@ -6043,9 +6088,9 @@ async def raw_file(request: Request) -> Response:
         status = 413 if isinstance(exc, ArtifactDecompressionLimitError) else 400
         return PlainTextResponse(exc.reader_message, status_code=status)
 
-    # Identity fallback: client refuses gzip (rare, e.g. ``curl`` without
-    # ``--compressed``). Stream-decompress so the client gets plain
-    # bytes.
+    # Identity fallback: client refuses the codec's Content-Encoding or the
+    # codec has no HTTP Content-Encoding token (zlib, bzip2, xz).
+    # Stream-decompress so the client gets plain bytes.
     def _iter_decompressed() -> Any:
         with artifact.open_binary() as fh:
             while True:
@@ -6054,10 +6099,14 @@ async def raw_file(request: Request) -> Response:
                     break
                 yield chunk
 
+    stream_headers = {"Vary": "Accept-Encoding"}
+    if as_download:
+        stream_headers["Content-Disposition"] = _attachment_disposition(artifact.logical_name)
+
     return StreamingResponse(
         _iter_decompressed(),
         media_type=media_type,
-        headers={"Vary": "Accept-Encoding"},
+        headers=stream_headers,
     )
 
 

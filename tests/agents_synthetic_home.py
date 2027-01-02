@@ -10,7 +10,8 @@ Claude Code (``projects/-work-alpha/``):
   The 15 own records yield 21 events covering every kind; 2 are ``unknown``.
 - ``agent-aaa`` and ``agent-bbb``, subagents of ``S1`` (``bbb`` is a child of ``aaa``).
 - ``S2``: a scheduled session that ends in an API error stub.
-- ``S3``: a ``.jsonl.zst`` transcript, listed from ``stat`` only.
+- ``S3``: a real ``.jsonl.zst`` transcript, listed from ``stat`` in fast-pass discovery
+  and decoded transparently during ``summarize`` and ``stream``.
 - ``sessions/4242.json`` names ``S1`` (alive in tests); ``sessions/4343.json`` names ``S2``
   and is a stale pid file.
 
@@ -38,6 +39,7 @@ from pathlib import Path
 from typing import Final
 
 from metabrowser.builtin_plugins.agents.model import Home
+from metabrowser.gz_io import compress_zstd
 
 NOW: Final = 1_800_000_000.0
 T0: Final = NOW - 86_400.0
@@ -367,7 +369,37 @@ def _build_claude(home: Path) -> None:
         mtime=T0 + 3601,
     )
     zst = project / f"{S3}.jsonl.zst"
-    zst.write_bytes(b"\x28\xb5\x2f\xfd" + b"x" * 96)
+    zst_payload = (
+        "\n".join(
+            json.dumps(row, separators=(",", ":"))
+            for row in (
+                {
+                    "type": "user",
+                    "sessionId": S3,
+                    "cwd": "/work/alpha",
+                    "timestamp": iso(T0 + 5),
+                    "uuid": "s3-u1",
+                    "parentUuid": None,
+                    "message": {"role": "user", "content": "Archived zstd prompt"},
+                },
+                {
+                    "type": "assistant",
+                    "sessionId": S3,
+                    "cwd": "/work/alpha",
+                    "timestamp": iso(T0 + 9),
+                    "uuid": "s3-a1",
+                    "parentUuid": "s3-u1",
+                    "message": {
+                        "id": "msg_s3_1",
+                        "model": "claude-test-1",
+                        "content": [{"type": "text", "text": "Archived zstd reply"}],
+                    },
+                },
+            )
+        )
+        + "\n"
+    ).encode("utf-8")
+    zst.write_bytes(compress_zstd(zst_payload))
     os.utime(zst, (T0 + 10, T0 + 10))
     (project / "memory").mkdir()
     (project / "memory" / "note.md").write_text("not a transcript\n", encoding="utf-8")
@@ -485,11 +517,29 @@ def _build_codex(home: Path, omit_thread_columns: tuple[str, ...]) -> None:
         suffix: str = ".jsonl.zst",
         size: int = 0,
     ) -> Path:
+        del size
         tail = f"_{history}" if history else ""
         path = day / f"rollout-2026-11-18T{hour:02d}-00-00-{thread}{tail}{suffix}"
-        # The zstd frame magic, then padding: not text, so the file is served as binary,
-        # as a real compressed rollout is. The sizes the goldens pin are unchanged.
-        path.write_bytes((b"\x28\xb5\x2f\xfd" + b"z" * size)[:size])
+        rows = (
+            {
+                "type": "session_meta",
+                "timestamp": iso(T0 + hour * 3600),
+                "payload": {"id": thread, "cwd": "/work/gamma"},
+            },
+            {
+                "type": "response_item",
+                "timestamp": iso(T0 + hour * 3600 + 5),
+                "payload": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": f"Prompt for {thread}"}],
+                },
+            },
+        )
+        payload = ("\n".join(json.dumps(row, separators=(",", ":")) for row in rows) + "\n").encode(
+            "utf-8"
+        )
+        path.write_bytes(compress_zstd(payload) if suffix.endswith(".zst") else payload)
         return path
 
     rollout(T1, 0, size=40)

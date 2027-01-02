@@ -46,6 +46,7 @@ from typing import Any, Literal, Protocol, cast, get_args
 
 from metabrowser.content_errors import ContentReadError
 from metabrowser.directory_content import DirectoryRef, resolve_content_directory
+from metabrowser.gz_io import ArtifactPath
 from metabrowser.settings import SLOW_OPERATION_LOG_SECONDS
 from metabrowser.source import (
     ContentRef,
@@ -1267,7 +1268,9 @@ def _local_path(ref: ContentRef) -> Path | None:
         target = resolve_session_identity(ref.identity)
     except ContentReadError:
         return None
-    return target.resolve() if target is not None else None
+    if target is None or ArtifactPath(target).is_compressed:
+        return None
+    return target.resolve()
 
 
 __all__ = [

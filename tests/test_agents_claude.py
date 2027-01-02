@@ -67,12 +67,19 @@ def test_subagents_are_children_and_nested_spawns_link_by_parent_agent(home: Hom
     assert b.parent_id == syn.AGENT_A
 
 
-def test_compressed_transcript_is_listed_from_stat_only(home: Home) -> None:
+def test_compressed_transcript_is_listed_from_stat_and_decodes_transparently(home: Home) -> None:
     s3 = _by_id(home)[syn.S3]
-    assert s3.size_bytes == 100
+    assert s3.size_bytes > 0
     assert (s3.cwd, s3.started_at, s3.title) == (None, None, None)
-    assert claude.summarize(home, s3) == (s3, claude.summarize(home, s3)[1])
-    assert list(claude.stream(home, syn.S3)) == []
+    summary, drift = claude.summarize(home, s3)
+    assert summary.records == 2
+    assert summary.turns == 1
+    assert summary.cwd == "/work/alpha"
+    assert summary.models == ("claude-test-1",)
+    assert summary.status == "finished"
+    assert not drift.truncated
+    events = list(claude.stream(home, syn.S3))
+    assert len(events) == 2
 
 
 def test_summarize_main_session(home: Home) -> None:

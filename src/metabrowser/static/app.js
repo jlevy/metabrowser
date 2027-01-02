@@ -361,14 +361,20 @@ function getExt(name) {
   return i >= 0 ? name.slice(i) : "";
 }
 
-const COMPRESSION_SUFFIX_BY_FORMAT = Object.freeze({
-  gzip: ".gz",
-  zlib: ".zlib",
-});
+function compressionCodecEntry(name) {
+  if (!name) {
+    return null;
+  }
+  const codecs = window.METABROWSER_SETTINGS?.COMPRESSION_CODECS;
+  if (codecs && typeof codecs === "object" && Object.hasOwn(codecs, name)) {
+    return codecs[name];
+  }
+  return null;
+}
 
 // Strip a recognized compression suffix before extension-based dispatch.
 function getLogicalName(entry) {
-  const suffix = COMPRESSION_SUFFIX_BY_FORMAT[entry?.compression];
+  const suffix = compressionCodecEntry(entry?.compression)?.suffix;
   if (entry?.compressed && suffix && entry.name?.toLowerCase().endsWith(suffix)) {
     return entry.name.slice(0, -suffix.length);
   }
@@ -2456,9 +2462,10 @@ function renderTreeNodes(nodes, isRoot, options) {
       var compressed = !!node.compressed;
       var iconCls = `tree-item-icon file-identity-icon ${fi.cls}${compressed ? " is-compressed" : ""}`;
       var compressionName = node.compression || "compressed";
-      var compressionGlyph = compressionName === "gzip" ? "G" : "Z";
+      var compressionCodec = compressionCodecEntry(node.compression);
+      var compressionGlyph = compressionCodec?.glyph || "Z";
       var compressionBadge = compressed
-        ? `<span class="compression-badge" data-tip-text="${esc(compressionName)} compressed">${compressionGlyph}</span>`
+        ? `<span class="compression-badge" data-tip-text="${esc(compressionName)} compressed">${esc(compressionGlyph)}</span>`
         : "";
       var logicalExtAttr = node.logical_ext ? ` data-logical-ext="${esc(node.logical_ext)}"` : "";
       // The index's bounded compound-tail extension, which the type filter
