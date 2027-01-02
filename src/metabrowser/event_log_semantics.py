@@ -25,12 +25,17 @@ Nothing here performs I/O or mutates records; unknown commands and jobs degrade 
 
 from __future__ import annotations
 
+import importlib
+import logging
 import re
 import shlex
+import threading
 import urllib.parse
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, cast
+
+log = logging.getLogger(__name__)
 
 _GRAPHQL_OP_RE: Final = re.compile(r"\bquery\s+([A-Za-z_][A-Za-z0-9_]*)\b")
 _PULL_KEY_RE: Final = re.compile(r"(?:^|[:/])(?:pull|files|commits|timeline)/(\d+)(?:$|\b)")
@@ -221,6 +226,111 @@ class RowSemantics:
     command: str | None = None
     summary: str | None = None
     params: dict[str, Any] | None = None
+
+
+ToolSemanticsParser = Callable[[str, Sequence[str]], RowSemantics | None]
+
+_TOOL_SEMANTICS_LOCK: Final = threading.Lock()
+_TOOL_SEMANTICS: dict[str, ToolSemanticsParser] = {}
+_FAILED_SEMANTICS_SPECS: set[tuple[str, str]] = set()
+
+
+def register_tool_semantics(tool_id: str, parser: ToolSemanticsParser) -> None:
+    """Register a custom Event Log command semantics *parser* for *tool_id*.
+
+    *parser* receives ``(span_name, clean_args)`` and returns a :class:`RowSemantics`
+    instance, or ``None`` to fall back to the built-in/generic parser.
+    """
+    if not tool_id.strip():
+        raise ValueError("tool_id must be a non-empty string")
+    if not callable(parser):
+        raise TypeError("parser must be callable")
+    key = tool_id.strip()
+    with _TOOL_SEMANTICS_LOCK:
+        _TOOL_SEMANTICS[key] = parser
+        _FAILED_SEMANTICS_SPECS.difference_update(
+            {pair for pair in _FAILED_SEMANTICS_SPECS if pair[0] == key}
+        )
+
+
+def _lookup_tool_semantics(tool_id: str) -> ToolSemanticsParser | None:
+    with _TOOL_SEMANTICS_LOCK:
+        parser = _TOOL_SEMANTICS.get(tool_id)
+    if parser is not None:
+        return parser
+    try:
+        from metabrowser.external_tools import external_tool_registry
+
+        spec = external_tool_registry().get_spec(tool_id)
+    except Exception as exc:
+        log.debug("external tool semantics lookup for %r failed: %r", tool_id, exc)
+        return None
+    if spec is None or not spec.semantics:
+        return None
+    cache_key = (tool_id, spec.semantics)
+    with _TOOL_SEMANTICS_LOCK:
+        parser = _TOOL_SEMANTICS.get(tool_id)
+        if parser is not None:
+            return parser
+        if cache_key in _FAILED_SEMANTICS_SPECS:
+            return None
+    try:
+        module_name, sep, attr = spec.semantics.partition(":")
+        if not sep or not module_name or not attr:
+            raise ValueError(f"malformed semantics callable spec {spec.semantics!r}")
+        module = importlib.import_module(module_name)
+        loaded = getattr(module, attr)
+        if not callable(loaded):
+            raise TypeError(f"{spec.semantics!r} is not callable")
+    except Exception as exc:
+        log.warning(
+            "could not load external tool semantics %r for %r: %r",
+            spec.semantics,
+            tool_id,
+            exc,
+        )
+        with _TOOL_SEMANTICS_LOCK:
+            _FAILED_SEMANTICS_SPECS.add(cache_key)
+        return None
+    typed_parser = cast(ToolSemanticsParser, loaded)
+    with _TOOL_SEMANTICS_LOCK:
+        _TOOL_SEMANTICS.setdefault(tool_id, typed_parser)
+        return _TOOL_SEMANTICS[tool_id]
+
+
+def _parse_generic_posix(
+    program: str, name: str, args: Sequence[str]
+) -> tuple[str, str, dict[str, Any]]:
+    """Generic POSIX flag/operand fallback parser for CLIs without custom semantics."""
+    cli = " ".join([program, *(_headline_token(word) for word in args)]) if args else program
+    flags: list[str] = []
+    operands: list[str] = []
+    after_dashdash = False
+    for arg in args:
+        if after_dashdash:
+            operands.append(arg)
+            continue
+        if arg == "--":
+            after_dashdash = True
+            continue
+        if arg.startswith("-") and arg != "-":
+            flags.append(arg)
+            continue
+        operands.append(arg)
+    params: dict[str, Any] = {}
+    if flags:
+        params["flags"] = flags
+    if operands:
+        params["operands"] = operands
+    if "--version" in flags or "-V" in flags:
+        summary = f"Check {program} version"
+    elif operands:
+        summary = f"Run {program} ({operands[0]})"
+    elif name and name != program:
+        summary = f"Run {name}"
+    else:
+        summary = f"Run {program}"
+    return cli, summary, params
 
 
 def _headline_token(token: str) -> str:
@@ -792,11 +902,40 @@ def describe_item(
 
     meta = attrs if attrs is not None else {}
     if kind == "subprocess":
+        raw_tool = meta.get("tool")
+        explicit_tool = raw_tool.strip() if isinstance(raw_tool, str) and raw_tool.strip() else None
         parsed = _program_and_args(name, meta.get("args"))
+        if parsed is None and isinstance(meta.get("args"), list) and explicit_tool is not None:
+            program_word = name.split(" ", 1)[0].strip() or explicit_tool
+            parsed = (program_word, [])
         if parsed is not None:
             program, words = parsed
             clean_words = [word for word in words if word != "…"]
             command = format_full_command(program, clean_words) if clean_words else program
+            tool_candidates = [explicit_tool] if explicit_tool else []
+            if program not in tool_candidates:
+                tool_candidates.append(program)
+            for candidate in tool_candidates:
+                parser = _lookup_tool_semantics(candidate)
+                if parser is None:
+                    continue
+                try:
+                    custom = parser(name, clean_words)
+                except Exception as exc:
+                    log.warning("tool semantics parser for %r failed: %r", candidate, exc)
+                    custom = None
+                if custom is not None:
+                    default_cli = (
+                        " ".join([program, *(_headline_token(word) for word in clean_words)])
+                        if clean_words
+                        else program
+                    )
+                    return RowSemantics(
+                        cli=custom.cli if custom.cli is not None else default_cli,
+                        command=custom.command if custom.command is not None else command,
+                        summary=custom.summary,
+                        params=custom.params,
+                    )
             if program == "gh":
                 if clean_words and clean_words[0] == "api":
                     cli, summary, params = _parse_gh_api(clean_words, caller)
@@ -805,9 +944,7 @@ def describe_item(
             elif program == "git":
                 cli, summary, params = _parse_git(clean_words)
             else:
-                cli = " ".join([program, *(_headline_token(word) for word in clean_words)])
-                summary = f"Run {name}"
-                params = {"args": clean_words} if clean_words else {}
+                cli, summary, params = _parse_generic_posix(program, name, clean_words)
             return RowSemantics(
                 cli=cli,
                 command=command,
@@ -819,6 +956,8 @@ def describe_item(
             return RowSemantics(cli=name, summary="GitHub CLI call")
         if name.startswith("git "):
             return RowSemantics(cli=name, summary=f"Run Git ({name})")
+        if explicit_tool is not None:
+            return RowSemantics(cli=name or explicit_tool, summary=f"Run {name or explicit_tool}")
         return RowSemantics()
 
     if kind == "job":
@@ -832,8 +971,10 @@ def describe_item(
 
 __all__ = [
     "RowSemantics",
+    "ToolSemanticsParser",
     "build_caller",
     "describe_item",
     "describe_job",
     "format_full_command",
+    "register_tool_semantics",
 ]

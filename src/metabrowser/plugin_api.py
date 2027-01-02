@@ -20,6 +20,7 @@ from metabrowser.directory_content import (
     DirectoryRef,
     resolve_content_directory,
 )
+from metabrowser.event_log_semantics import RowSemantics, register_tool_semantics
 from metabrowser.gz_io import (
     ArtifactCompressionError,
     ArtifactDecompressionLimitError,
@@ -55,8 +56,10 @@ from metabrowser.plugin_subprocess import (
     ToolErrorCode,
     ToolExecutionError,
     run_bounded_tool,
+    run_plugin_cli,
     stream_bounded_tool_lines,
     stream_bounded_tool_tokens,
+    stream_plugin_cli_lines,
 )
 from metabrowser.projections import extract_agent_charts_cached
 from metabrowser.source import (
@@ -305,6 +308,7 @@ __all__ = [
     "RecordNotFoundError",
     "RefFilter",
     "Remedy",
+    "RowSemantics",
     "SourceCapabilities",
     "SourceUnreadableError",
     "TABLE_CARD_MAX_FIELDS",
@@ -361,6 +365,7 @@ __all__ = [
     "read_content_window",
     "real_cell",
     "register_log_adapter",
+    "register_tool_semantics",
     "registered_log_adapters",
     "remember_agent_charts",
     "request_wants_ndjson",
@@ -373,6 +378,7 @@ __all__ = [
     "resolve_directory",
     "resolve_path",
     "run_bounded_tool",
+    "run_plugin_cli",
     "served_root",
     "source_capabilities",
     "stat_content",
@@ -380,5 +386,6 @@ __all__ = [
     "stored_cell",
     "stream_bounded_tool_lines",
     "stream_bounded_tool_tokens",
+    "stream_plugin_cli_lines",
     "text_cell",
 ]

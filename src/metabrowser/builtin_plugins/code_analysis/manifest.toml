@@ -20,6 +20,7 @@ unaffected = "all other Metabrowser views work without fdu"
 install_url = "https://github.com/jlevy/fdu"
 install_command = "uv tool install --no-build fdu"
 capability_probe = "metabrowser.builtin_plugins.code_analysis.fdu_status:probe_fdu_capabilities"
+semantics = "metabrowser.builtin_plugins.code_analysis.fdu_status:describe_fdu_command"
 
 [external_tool.upgrade_commands]
 homebrew = "brew upgrade fdu"

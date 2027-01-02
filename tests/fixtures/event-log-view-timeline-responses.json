@@ -28,6 +28,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],
@@ -587,6 +588,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],
@@ -1073,6 +1075,7 @@
             "kind": "subprocess",
             "traffic": "git_sync",
             "provider": "git",
+            "tool": "git",
             "name": "git fetch",
             "cli": "git fetch --prune -- https://github.com/octo/demo.git",
             "summary": "Fetch refs from github.com/octo/demo",
@@ -1163,6 +1166,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],
@@ -1325,6 +1329,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],
@@ -1428,6 +1433,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],
@@ -1474,6 +1480,7 @@
             "kind": "subprocess",
             "traffic": "api",
             "provider": "github",
+            "tool": "gh",
             "name": "gh api",
             "cli": "gh api graphql",
             "summary": "Refresh pull request #615 (GraphQL)",
@@ -1595,6 +1602,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],
@@ -1742,6 +1750,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],
@@ -1847,6 +1856,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],

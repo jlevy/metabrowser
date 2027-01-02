@@ -139,9 +139,12 @@ def test_activity_meter_rolling_buckets_and_in_flight() -> None:
     assert snap["in_flight"] == {
         "api": 1,
         "git_sync": 1,
+        "tool": 0,
         "local": 1,
+        "by_tool": {},
         "names": ["gh api", "git fetch", "GET /api/tree"],
     }
+    assert snap["tools"] == {}
 
     meter.leave(t1, outcome="ok", bytes_in=200, bytes_out=50)
     meter.leave(t_git, outcome="ok", bytes_in=500, bytes_out=20)
@@ -155,17 +158,25 @@ def test_activity_meter_rolling_buckets_and_in_flight() -> None:
     meter.record("link", outcome="timeout")
 
     snap2 = meter.snapshot()
-    assert snap2["in_flight"] == {"api": 0, "git_sync": 0, "local": 0, "names": []}
-    # Bucket layout: [api_ok, git_sync_ok, error_count, local_count, bytes_in, bytes_out]
+    assert snap2["in_flight"] == {
+        "api": 0,
+        "git_sync": 0,
+        "tool": 0,
+        "local": 0,
+        "by_tool": {},
+        "names": [],
+    }
+    assert snap2["tools"] == {}
+    # Bucket layout: [api_ok, git_sync_ok, error_count, local_count, bytes_in, bytes_out, tool_ok]
     # t=100 sits two seconds behind head t=102 -> index -3; t=102 sits at index -1.
-    assert snap2["buckets"][-3] == [1, 1, 0, 1, 710, 1070]
-    assert snap2["buckets"][-2] == [0, 0, 0, 0, 0, 0]
-    assert snap2["buckets"][-1] == [0, 0, 2, 0, 0, 0]
+    assert snap2["buckets"][-3] == [1, 1, 0, 1, 710, 1070, 0]
+    assert snap2["buckets"][-2] == [0, 0, 0, 0, 0, 0, 0]
+    assert snap2["buckets"][-1] == [0, 0, 2, 0, 0, 0, 0]
 
     # Advancing >= 30 s clears all buckets back to zero for stable idle ETags.
     now[0] = 135.0
     idle = meter.snapshot()
-    assert idle["buckets"] == [[0, 0, 0, 0, 0, 0]] * 30
+    assert idle["buckets"] == [[0, 0, 0, 0, 0, 0, 0]] * 30
 
     # snapshot_with_clock returns (snapshot, head_slot, slot_offset_ms) under one lock.
     now[0] = 135.375
@@ -212,8 +223,97 @@ def test_activity_meter_active_even_when_event_log_disabled() -> None:
         raise TimeoutError("timed out")
 
     after = event_log.activity_snapshot()
-    assert after["in_flight"] == {"api": 0, "git_sync": 0, "local": 0, "names": []}
-    assert after["buckets"][-1] == [1, 1, 1, 0, 448, 40]
+    assert after["in_flight"] == {
+        "api": 0,
+        "git_sync": 0,
+        "tool": 0,
+        "local": 0,
+        "by_tool": {},
+        "names": [],
+    }
+    assert after["tools"] == {}
+    assert after["buckets"][-1] == [1, 1, 1, 0, 448, 40, 0]
+
+
+def test_activity_meter_tracks_tool_channel_per_tool_counts_and_rolling_expiry() -> None:
+    now = [100.0]
+    meter = event_log.ActivityMeter(window_s=30, bucket_s=10, clock=lambda: now[0])
+
+    tok_fdu = meter.enter("tool", "fdu --view=summary", tool="fdu")
+    tok_rg = meter.enter("tool", "rg TODO", tool="rg")
+    during = meter.snapshot()
+    assert during["in_flight"] == {
+        "api": 0,
+        "git_sync": 0,
+        "tool": 2,
+        "local": 0,
+        "by_tool": {"fdu": 1, "rg": 1},
+        "names": ["fdu --view=summary", "rg TODO"],
+    }
+
+    meter.leave(tok_fdu, outcome="ok", bytes_in=4096)
+    meter.leave(tok_rg, outcome="failed", bytes_in=128)
+    # Cancelled and abandoned tool calls are neither ok nor failures and create no ghost tool stats.
+    meter.record("tool", outcome="cancelled", tool="linter")
+    meter.record("tool", outcome="abandoned", tool="linter")
+
+    snap1 = meter.snapshot()
+    assert snap1["in_flight"]["tool"] == 0
+    assert snap1["in_flight"]["by_tool"] == {}
+    assert snap1["buckets"][-1] == [0, 0, 1, 0, 4224, 0, 1]
+    assert snap1["tools"] == {
+        "fdu": {"ok": 1, "errors": 0, "bytes_in": 4096},
+        "rg": {"ok": 0, "errors": 1, "bytes_in": 128},
+    }
+
+    # Record a newer fdu call in a later bucket, then advance until the first bucket expires.
+    now[0] = 120.0
+    meter.record("tool", outcome="ok", bytes_in=512, tool="fdu")
+    snap2 = meter.snapshot()
+    assert snap2["tools"] == {
+        "fdu": {"ok": 2, "errors": 0, "bytes_in": 4608},
+        "rg": {"ok": 0, "errors": 1, "bytes_in": 128},
+    }
+
+    # At t=130 (3 buckets = 30s window covers [110, 120, 130]), t=100 has rolled out.
+    now[0] = 130.0
+    snap3 = meter.snapshot()
+    assert snap3["tools"] == {"fdu": {"ok": 1, "errors": 0, "bytes_in": 512}}
+    assert sum(b[6] for b in snap3["buckets"]) == 1
+    assert sum(b[2] for b in snap3["buckets"]) == 0
+
+    # Advancing past the full window empties tools completely.
+    now[0] = 160.0
+    snap4 = meter.snapshot()
+    assert snap4["tools"] == {}
+    assert snap4["buckets"] == [[0, 0, 0, 0, 0, 0, 0]] * 3
+
+
+def test_tool_subprocess_spans_meter_stdout_bytes_and_respect_explicit_traffic() -> None:
+    now = [400.0]
+    event_log.reset_activity_meter(clock=lambda: now[0])
+
+    with event_log.span("subprocess", "fdu --view=summary", attrs={"tool": "fdu"}) as fdu_sp:
+        during = event_log.activity_snapshot()
+        assert during["in_flight"]["tool"] == 1
+        assert during["in_flight"]["by_tool"] == {"fdu": 1}
+        assert "fdu --view=summary" in during["in_flight"]["names"]
+        fdu_sp.set(stdout_bytes=2048)
+
+    # Explicit traffic="api" keeps the span in API while still recording per-tool stats.
+    with event_log.span("subprocess", "gh api", attrs={"tool": "gh", "traffic": "api"}) as gh_sp:
+        during_gh = event_log.activity_snapshot()
+        assert during_gh["in_flight"]["api"] == 1
+        assert during_gh["in_flight"]["tool"] == 0
+        assert during_gh["in_flight"]["by_tool"] == {"gh": 1}
+        gh_sp.set(stdout_bytes=640)
+
+    after = event_log.activity_snapshot()
+    assert after["buckets"][-1] == [1, 0, 0, 0, 2688, 0, 1]
+    assert after["tools"] == {
+        "fdu": {"ok": 1, "errors": 0, "bytes_in": 2048},
+        "gh": {"ok": 1, "errors": 0, "bytes_in": 640},
+    }
 
 
 # ── GET /api/health, ETag 304, and self-observation exclusion ───
@@ -247,7 +347,10 @@ def test_api_health_etag_304_and_no_self_observation_loop(
             assert body["activity"]["rate_window_s"] == 10
             assert body["activity"]["window_s"] == 240
             assert len(body["activity"]["buckets"]) == 24
-            assert body["activity"]["buckets"] == [[0, 0, 0, 0, 0, 0]] * 24
+            assert body["activity"]["buckets"] == [[0, 0, 0, 0, 0, 0, 0]] * 24
+            assert body["activity"]["tools"] == {}
+            assert body["activity"]["in_flight"]["tool"] == 0
+            assert body["activity"]["in_flight"]["by_tool"] == {}
 
             # Polling /api/health again returns 304 Not Modified, carries fresh server clock
             # headers, and records zero activity!
@@ -721,14 +824,16 @@ def test_activity_meter_honors_explicit_traffic_service_and_excludes_cancelled_f
 
     after_ok = event_log.activity_snapshot()
     # 3 explicit API spans + 1 gh api subprocess = 4 API ok (parent job not double-counted).
-    assert after_ok["buckets"][-1] == [4, 0, 0, 0, 600, 60]
+    assert after_ok["buckets"][-1] == [4, 0, 0, 0, 600, 60, 0]
 
-    # Cancelled and abandoned spans across api, git_sync, link, and local NEVER count as Red Errors.
+    # Cancelled and abandoned spans across api, git_sync, tool, link, and local NEVER count as Red Errors.
     now[0] = 310.0
     for outcome in ("cancelled", "abandoned"):
         with event_log.span("subprocess", "gh api", attrs={"host": "api.github.com"}) as sp:
             sp.end(outcome)
         with event_log.span("subprocess", "git fetch", attrs={"args": ["fetch", "origin"]}) as sp:
+            sp.end(outcome)
+        with event_log.span("subprocess", "fdu", attrs={"tool": "fdu", "traffic": "tool"}) as sp:
             sp.end(outcome)
         with event_log.span("probe", "probe api.github.com:443") as sp:
             sp.end(outcome)
@@ -737,7 +842,8 @@ def test_activity_meter_honors_explicit_traffic_service_and_excludes_cancelled_f
 
     after_quiet = event_log.activity_snapshot()
     # bucket[2] (Red Errors) MUST be 0; only the 2 quiet local requests accrue in bucket[3].
-    assert after_quiet["buckets"][-1] == [0, 0, 0, 2, 0, 0]
+    assert after_quiet["buckets"][-1] == [0, 0, 0, 2, 0, 0, 0]
+    assert after_quiet["tools"] == {}
 
     # Actual failures (failed, timeout, never_completed) still surface in Red Errors.
     now[0] = 320.0
@@ -819,6 +925,69 @@ def test_live_views_in_progress_vs_never_completed_and_early_failed_refresh_jobs
                 )
             finally:
                 live_api.end("ok")
+    finally:
+        sink.close()
+
+
+def test_live_event_log_views_support_traffic_tool_and_tool_filter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "folder"
+    root.mkdir()
+    state, directory = _state_dir(tmp_path)
+    monkeypatch.setenv("METABROWSER_STATE_DIR", str(state))
+    server._set_root_dir(root)  # pyright: ignore[reportPrivateUsage]
+
+    sink = event_log.EventLog(directory, state)
+    try:
+        with event_log.installed(sink), TestClient(server.app) as client:
+            with (
+                event_log.span("job", "code_analysis.report_job"),
+                event_log.span(
+                    "subprocess",
+                    "fdu",
+                    attrs={
+                        "tool": "fdu",
+                        "traffic": "tool",
+                        "provider": "fdu",
+                        "plugin": "code-analysis",
+                        "args": ["--view=summary", "<root>"],
+                    },
+                ) as fdu_sp,
+            ):
+                fdu_sp.set(exit=0, stdout_bytes=1024)
+            with event_log.span("subprocess", "gh api", attrs={"args": ["api", "user"]}):
+                pass
+            with event_log.span("probe", "probe api.github.com:443"):
+                pass
+
+            # traffic=tool promotes fdu out of its wrapper job and excludes link probes and gh.
+            tool_resp = client.get("/api/event-log/view/timeline?traffic=tool")
+            assert tool_resp.status_code == 200
+            tool_body = tool_resp.json()
+            assert tool_body["traffic"] == ["tool"]
+            assert [r["name"] for r in tool_body["rows"]] == ["fdu"]
+            assert tool_body["rows"][0]["tool"] == "fdu"
+            assert tool_body["rows"][0]["traffic"] == "tool"
+            assert tool_body["rows"][0]["parent"] is None
+            assert tool_body["rows"][0]["caller"]["job"] == "code_analysis.report_job"
+
+            # ?tool=fdu filters across timeline, slowest, kinds, and errors, echoing query.tool.
+            by_fdu = client.get("/api/event-log/view/timeline?tool=fdu")
+            assert by_fdu.status_code == 200
+            by_fdu_body = by_fdu.json()
+            assert by_fdu_body["query"]["tool"] == ["fdu"]
+            assert [r["name"] for r in by_fdu_body["rows"]] == ["fdu"]
+
+            # ?tool=gh matches legacy gh subprocess spans without explicit attrs.tool.
+            by_gh = client.get("/api/event-log/view/timeline?tool=gh")
+            assert by_gh.status_code == 200
+            assert [(r["name"], r["tool"]) for r in by_gh.json()["rows"]] == [("gh api", "gh")]
+
+            # Invalid tool ID returns 400 invalid_query.
+            bad_tool = client.get("/api/event-log/view/timeline?tool=Bad!Tool")
+            assert bad_tool.status_code == 400
+            assert bad_tool.json()["code"] == "invalid_query"
     finally:
         sink.close()
 

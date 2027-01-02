@@ -28,6 +28,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],
@@ -143,6 +144,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],
@@ -629,6 +631,7 @@
             "kind": "subprocess",
             "traffic": "git_sync",
             "provider": "git",
+            "tool": "git",
             "name": "git fetch",
             "cli": "git fetch --prune -- https://github.com/octo/demo.git",
             "summary": "Fetch refs from github.com/octo/demo",
@@ -786,6 +789,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],
@@ -885,6 +889,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],
@@ -931,6 +936,7 @@
             "kind": "subprocess",
             "traffic": "local",
             "provider": "git",
+            "tool": "git",
             "name": "git diff-tree",
             "cli": "git diff-tree --raw -z 4922384 519dabc",
             "summary": "Compare Git trees",
@@ -1007,6 +1013,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],
@@ -1122,6 +1129,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],
@@ -1284,6 +1292,7 @@
             "kind": "subprocess",
             "traffic": "git_sync",
             "provider": "git",
+            "tool": "git",
             "name": "git fetch",
             "cli": "git fetch --prune -- https://github.com/octo/demo.git",
             "summary": "Fetch refs from github.com/octo/demo",

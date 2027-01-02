@@ -68,6 +68,7 @@ _MAX_NAME_FILTER: Final = 200
 # A whole number as the query string gives it: ASCII digits only (``str.isdigit`` also
 # takes ``²``, which ``int`` refuses), and few enough that ``int`` never refuses the length.
 _WHOLE_NUMBER: Final = re.compile(r"[0-9]{1,18}")
+_TOOL_ID: Final = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 _SORTS: Final = ("time", "duration")
 
 
@@ -83,6 +84,7 @@ class Query:
     kinds: tuple[str, ...] = ()
     outcomes: tuple[str, ...] = ()
     events: tuple[str, ...] = ()
+    tools: tuple[str, ...] = ()
     name: str | None = None
     client: str | None = None
     cause: str | None = None
@@ -97,6 +99,7 @@ class Query:
             "kind": list(self.kinds),
             "outcome": list(self.outcomes),
             "event": list(self.events),
+            **({"tool": list(self.tools)} if self.tools else {}),
             "name": self.name,
             "client": self.client,
             "cause": self.cause,
@@ -113,6 +116,15 @@ class Query:
             return False
         if self.events and record.get("event") not in self.events:
             return False
+        if self.tools:
+            raw_attrs = record.get("attrs")
+            tool = event_log.classify_tool(
+                str(record.get("kind", "")),
+                str(record.get("name", "")),
+                raw_attrs if isinstance(raw_attrs, dict) else None,
+            )
+            if tool not in self.tools:
+                return False
         if self.name is not None and self.name not in str(record.get("name", "")):
             return False
         if self.cause is not None:
@@ -144,6 +156,18 @@ def choices(raw: str | None, allowed: tuple[str, ...], field: str) -> tuple[str,
     return chosen
 
 
+def parse_tools(raw: str | None) -> tuple[str, ...]:
+    """Parse a comma-separated ``tool`` filter parameter, validating each ID."""
+
+    if raw is None or not raw.strip():
+        return ()
+    chosen = tuple(dict.fromkeys(part.strip() for part in raw.split(",") if part.strip()))
+    invalid = [value for value in chosen if _TOOL_ID.fullmatch(value) is None]
+    if invalid:
+        raise QueryError(f"tool must match {_TOOL_ID.pattern}; not {', '.join(invalid)}")
+    return chosen
+
+
 def parse_query(params: dict[str, str]) -> Query:
     """The filters in a request's query string, or :class:`QueryError`."""
 
@@ -152,6 +176,7 @@ def parse_query(params: dict[str, str]) -> Query:
         "kind",
         "outcome",
         "event",
+        "tool",
         "name",
         "client",
         "cause",
@@ -192,6 +217,7 @@ def parse_query(params: dict[str, str]) -> Query:
         kinds=choices(params.get("kind"), event_log.KINDS, "kind"),
         outcomes=choices(params.get("outcome"), event_log.OUTCOMES, "outcome"),
         events=choices(params.get("event"), event_log.EVENT_TYPES, "event"),
+        tools=parse_tools(params.get("tool")),
         name=name,
         client=client,
         cause=cause,
@@ -746,6 +772,7 @@ _LIVE_VIEW_COMMON_PARAMS: Final[frozenset[str]] = frozenset(
     {
         "filter",
         "traffic",
+        "tool",
         "limit",
         "kind",
         "outcome",
@@ -906,6 +933,8 @@ def read_live_view(
             table = views.filter_network(table)
         if traffic_filter:
             table = views.filter_traffic(table, traffic_filter)
+        if query.tools:
+            table = views.filter_tool(table, query.tools)
         if view == "timeline":
             answer = views.timeline(
                 table,
@@ -1024,6 +1053,7 @@ __all__ = [
     "is_expected_git_ref_check",
     "parse_moment",
     "parse_query",
+    "parse_tools",
     "read_live_view",
     "read_log",
     "record_time",

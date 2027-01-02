@@ -28,6 +28,7 @@ from metabrowser.builtin_plugins.code_analysis.cache import (
 )
 from metabrowser.builtin_plugins.code_analysis.fdu_runner import (
     FDU_GRAPH_DEPTH1_CONCURRENCY,
+    CodeAnalysisError,
     normalize_fdu_value,
     partition_clean_subtrees,
     redact_host_paths,
@@ -36,6 +37,7 @@ from metabrowser.builtin_plugins.code_analysis.fdu_runner import (
 )
 from metabrowser.builtin_plugins.code_analysis.fdu_status import (
     FDU_MINIMUM,
+    describe_fdu_command,
     fdu_executable,
     forget_fdu_status,
     parse_fdu_version,
@@ -52,6 +54,7 @@ from metabrowser.plugin_api import (
     MAX_SAFE_INTEGER,
     PluginCacheUnavailableError,
     ProgressiveCache,
+    ToolExecutionError,
     UnsupportedSourceCapabilityError,
 )
 from metabrowser.plugin_loader.discovery import discover_plugins
@@ -1573,7 +1576,14 @@ def test_graph_depth1_fallback_bounds_concurrency_to_semaphore(
         }
     ).encode("utf-8")
 
-    async def _fake_run_bounded_tool(argv: Any, **_kwargs: Any) -> BoundedToolResult:
+    async def _fake_run_plugin_cli(
+        tool_id: str,
+        args: Any,
+        **kwargs: Any,
+    ) -> BoundedToolResult:
+        assert tool_id == "fdu"
+        assert kwargs["plugin_name"] == "code-analysis"
+        assert args
         return BoundedToolResult(stdout=pop_payload, stderr=b"", returncode=0)
 
     active = 0
@@ -1581,14 +1591,17 @@ def test_graph_depth1_fallback_bounds_concurrency_to_semaphore(
     seen_depth1: list[str] = []
 
     async def _fake_stream_lines(
-        argv: list[str],
+        tool_id: str,
+        args: list[str],
         *,
         on_line: Any,
-        **_kwargs: Any,
+        **kwargs: Any,
     ) -> tuple[int, bytes]:
         nonlocal active, peak_active
-        assert "--scan-depth=1" in argv
-        root_arg = argv[1]
+        assert tool_id == "fdu"
+        assert kwargs["plugin_name"] == "code-analysis"
+        assert "--scan-depth=1" in args
+        root_arg = args[0]
         seen_depth1.append(Path(root_arg).name)
         active += 1
         peak_active = max(peak_active, active)
@@ -1629,8 +1642,8 @@ def test_graph_depth1_fallback_bounds_concurrency_to_semaphore(
             active -= 1
         return 0, b""
 
-    monkeypatch.setattr(runner_mod, "run_bounded_tool", _fake_run_bounded_tool)
-    monkeypatch.setattr(runner_mod, "stream_bounded_tool_lines", _fake_stream_lines)
+    monkeypatch.setattr(runner_mod, "run_plugin_cli", _fake_run_plugin_cli)
+    monkeypatch.setattr(runner_mod, "stream_plugin_cli_lines", _fake_stream_lines)
 
     async def _run() -> dict[str, object]:
         return await run_fdu_graph(tmp_path, served_base_path="", ignored="exclude", fresh=True)
@@ -1704,3 +1717,311 @@ def test_streaming_preserves_pre_stream_http_errors_and_mid_stream_ndjson_errors
         assert frames[-1]["status"] == 503
         assert frames[-1]["error"]["code"] == "fdu_failed"
         assert str(tmp_path) not in frames[-1]["error"]["error"]
+
+
+# ---------------------------------------------------------------------------
+# Event Log semantics (`describe_fdu_command`) & plugin-CLI runner routing
+# ---------------------------------------------------------------------------
+
+
+def test_describe_fdu_command_report_graph_files_and_version() -> None:
+    from metabrowser.plugin_loader.manifest import load_manifest
+
+    manifest_path = (
+        Path(__file__).resolve().parent.parent
+        / "src"
+        / "metabrowser"
+        / "builtin_plugins"
+        / "code_analysis"
+        / "manifest.toml"
+    )
+    manifest = load_manifest(manifest_path)
+    fdu_spec = next(spec for spec in manifest.external_tools if spec.id == "fdu")
+    assert (
+        fdu_spec.semantics
+        == "metabrowser.builtin_plugins.code_analysis.fdu_status:describe_fdu_command"
+    )
+
+    # 1. Multi-view metrics report omits machine/cache boilerplate in `cli` but preserves `command`.
+    report_args = [
+        "--view=summary,tree,code,documents",
+        "--analyze=metrics",
+        "--depth=3",
+        "--limit=50",
+        "--ignored=exclude",
+        "--size=allocated",
+        "--time=changed",
+        "--cache=auto",
+        "--cache-dir=/tmp/fdu cache",
+        "--allow-partial",
+        "--format=json",
+        "--quiet",
+    ]
+    report_sem = describe_fdu_command("fdu", report_args)
+    assert report_sem.summary == "Analyze code metrics"
+    assert report_sem.cli == (
+        "fdu --view=summary,tree,code,documents --analyze=metrics "
+        "--depth=3 --limit=50 --ignored=exclude --size=allocated --time=changed"
+    )
+    assert report_sem.command is not None
+    assert "--format=json" in report_sem.command
+    assert "'--cache-dir=/tmp/fdu cache'" in report_sem.command
+    assert "--allow-partial" in report_sem.command
+    assert "--quiet" in report_sem.command
+    assert report_sem.params == {
+        "views": ["summary", "tree", "code", "documents"],
+        "analyze": "metrics",
+        "ignored": "exclude",
+        "format": "json",
+        "depth": 3,
+        "limit": 50,
+        "size": "allocated",
+        "time": "changed",
+        "cache": "auto",
+        "cache_dir": "/tmp/fdu cache",
+        "flags": ["--allow-partial", "--quiet"],
+    }
+
+    # 2. Graph extraction with `--graph-lang` produces language-aware summary & drops boilerplate.
+    graph_args = [
+        "src",
+        "--extract=graph",
+        "--format=jsonl",
+        "--cache=auto",
+        "--cache-dir=/tmp/cache",
+        "--allow-partial",
+        "--quiet",
+        "--ignored=exclude",
+        "--graph-lang=python,rust",
+    ]
+    graph_sem = describe_fdu_command("fdu", graph_args)
+    assert graph_sem.summary == "Extract Python & Rust code graph"
+    assert graph_sem.cli == "fdu src --extract=graph --ignored=exclude --graph-lang=python,rust"
+    assert graph_sem.command is not None
+    assert "--format=jsonl" in graph_sem.command
+    assert "--cache-dir=/tmp/cache" in graph_sem.command
+    assert graph_sem.params == {
+        "extract": "graph",
+        "languages": ["python", "rust"],
+        "ignored": "exclude",
+        "format": "jsonl",
+        "cache": "auto",
+        "cache_dir": "/tmp/cache",
+        "operands": ["src"],
+        "flags": ["--allow-partial", "--quiet"],
+    }
+
+    # Without `--graph-lang`, keeps degraded `--cache=off` visible in `cli`.
+    plain_graph = describe_fdu_command(
+        "fdu",
+        ["--extract=graph", "--format=jsonl", "--cache=off", "--allow-partial", "--quiet"],
+    )
+    assert plain_graph.summary == "Extract code graph"
+    assert plain_graph.cli == "fdu --extract=graph --cache=off"
+
+    # Three languages join cleanly with comma and ampersand.
+    tri_graph = describe_fdu_command(
+        "fdu",
+        ["--extract", "graph", "--graph-lang", "py,ts,rs", "--format", "jsonl"],
+    )
+    assert tri_graph.summary == "Extract Python, TypeScript & Rust code graph"
+    assert tri_graph.cli == "fdu --extract graph --graph-lang py,ts,rs"
+    assert tri_graph.params is not None
+    assert tri_graph.params["languages"] == ["py", "ts", "rs"]
+
+    # 3. Files view sorted by `code_lines` & population listing.
+    files_sem = describe_fdu_command(
+        "fdu",
+        [
+            "--view=files",
+            "--kind=file",
+            "--analyze=metrics",
+            "--sort=code_lines",
+            "--limit=1500",
+            "--ignored=exclude",
+            "--format=json",
+            "--cache-dir=/tmp/cache",
+            "--quiet",
+        ],
+    )
+    assert files_sem.summary == "List files by source lines"
+    assert files_sem.cli == (
+        "fdu --view=files --kind=file --analyze=metrics "
+        "--sort=code_lines --limit=1500 --ignored=exclude"
+    )
+    assert files_sem.params is not None
+    assert files_sem.params["views"] == ["files"]
+    assert files_sem.params["limit"] == 1500
+
+    pop_sem = describe_fdu_command(
+        "fdu",
+        ["--view=files", "--full", "--analyze=code", "--ignored=exclude", "--format=json"],
+    )
+    assert pop_sem.summary == "List files with code metrics"
+    assert pop_sem.cli == "fdu --view=files --full --analyze=code --ignored=exclude"
+
+    # 4. Version & capabilities probes.
+    ver_sem = describe_fdu_command("fdu", ["--version"])
+    assert ver_sem.summary == "Check fdu version"
+    assert ver_sem.cli == "fdu --version"
+    assert ver_sem.command == "fdu --version"
+    assert ver_sem.params == {"flags": ["--version"]}
+
+    cap_sem = describe_fdu_command("fdu", ["--capabilities"])
+    assert cap_sem.summary == "Check fdu capabilities"
+    assert cap_sem.cli == "fdu --capabilities"
+
+
+def test_fdu_runner_routes_through_run_plugin_cli_with_redaction_and_error_mapping(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.builtin_plugins.code_analysis import fdu_runner as runner_mod
+    from metabrowser.plugin_api import BoundedToolResult
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "app.py").write_text("def run():\n    return 1\n")
+    fake_cache = tmp_path / "fdu-cache"
+    fake_cache.mkdir()
+    _prepend_fixture_fdu(monkeypatch, "ok-graph-ignored")
+    monkeypatch.setattr(runner_mod, "resolve_fdu_cache_dir", lambda: fake_cache)
+
+    expected_exe = fdu_executable()
+    assert expected_exe is not None
+
+    run_calls: list[dict[str, Any]] = []
+    stream_calls: list[dict[str, Any]] = []
+
+    report_payload = json.dumps(
+        {
+            "schema": "fdu.report/14",
+            "generator": "fdu 0.9.0",
+            "reports": [{"view": "summary", "summary": {"files": 1}}],
+        }
+    ).encode("utf-8")
+    files_payload = json.dumps(
+        {
+            "schema": "fdu.report/14",
+            "generator": "fdu 0.9.0",
+            "reports": [
+                {
+                    "view": "files",
+                    "bound": {"shown": 1, "total": 1},
+                    "files": [
+                        {"path": "src", "kind": "dir", "bytes": 24, "allocated": 4096},
+                        {
+                            "path": "src/app.py",
+                            "kind": "file",
+                            "bytes": 24,
+                            "allocated": 4096,
+                            "classification": {"file_type": "python", "family": "code"},
+                            "metrics": {"all": {"code_lines": 2, "physical_lines": 2}},
+                        },
+                    ],
+                }
+            ],
+        }
+    ).encode("utf-8")
+
+    async def _spy_run_plugin_cli(
+        tool_id: str,
+        args: Any,
+        **kwargs: Any,
+    ) -> BoundedToolResult:
+        run_calls.append({"tool_id": tool_id, "args": list(args), "kwargs": dict(kwargs)})
+        stdout = files_payload if "--view=files" in args else report_payload
+        return BoundedToolResult(returncode=0, stdout=stdout, stderr=b"")
+
+    async def _spy_stream_plugin_cli_lines(
+        tool_id: str,
+        args: Any,
+        *,
+        on_line: Any,
+        **kwargs: Any,
+    ) -> tuple[int, bytes]:
+        stream_calls.append({"tool_id": tool_id, "args": list(args), "kwargs": dict(kwargs)})
+        on_line(
+            json.dumps(
+                {
+                    "record": "header",
+                    "schema": "fdu.graph/1",
+                    "inventory": {"roots": [], "scope": {"languages": ["python"]}},
+                }
+            ).encode("utf-8")
+        )
+        on_line(
+            json.dumps(
+                {
+                    "record": "node",
+                    "node": {
+                        "key": "f:r0:app",
+                        "kind": "file",
+                        "root": "r0",
+                        "path": "src/app.py",
+                        "attrs": {"size": 24, "allocated": 4096},
+                    },
+                }
+            ).encode("utf-8")
+        )
+        on_line(
+            json.dumps(
+                {
+                    "record": "summary",
+                    "summary": {"complete": True, "coverage": {"admitted_files": 1}},
+                }
+            ).encode("utf-8")
+        )
+        return 0, b""
+
+    monkeypatch.setattr(runner_mod, "run_plugin_cli", _spy_run_plugin_cli)
+    monkeypatch.setattr(runner_mod, "stream_plugin_cli_lines", _spy_stream_plugin_cli_lines)
+
+    asyncio.run(run_fdu_report(tmp_path, served_base_path="", include_files=True, fresh=True))
+    asyncio.run(
+        run_fdu_graph(
+            tmp_path,
+            served_base_path="",
+            ignored="exclude",
+            requested_languages=("python",),
+            fresh=True,
+        )
+    )
+
+    assert [c["kwargs"]["span_name"] for c in run_calls] == [
+        "fdu report",
+        "fdu files",
+        "fdu graph population",
+    ]
+    assert [c["kwargs"]["span_name"] for c in stream_calls] == ["fdu graph"]
+
+    for call in (*run_calls, *stream_calls):
+        assert call["tool_id"] == "fdu"
+        assert call["kwargs"]["plugin_name"] == "code-analysis"
+        assert call["kwargs"]["executable"] == expected_exe
+        # `args` must not start with the executable path.
+        assert call["args"][0] == str(tmp_path)
+        assert expected_exe not in call["args"]
+        # Host paths must be supplied for redaction and omitted from `log_args`.
+        redact = tuple(call["kwargs"]["redact_paths"])
+        assert tmp_path in redact
+        assert fake_cache in redact
+        assert str(tmp_path) not in call["kwargs"]["log_args"]
+
+    # Verify ToolExecutionError mapping is preserved across all error codes.
+    async def _fail_with(code: Any, stderr_tail: str = "") -> BoundedToolResult:
+        raise ToolExecutionError("boom", code=code, stderr_tail=stderr_tail)
+
+    for tool_code, expected_code in (
+        ("tool_missing", "fdu_unavailable"),
+        ("tool_timeout", "fdu_timeout"),
+        ("tool_output_limit", "fdu_output_limit"),
+        ("tool_failed", "fdu_failed"),
+    ):
+        monkeypatch.setattr(
+            runner_mod,
+            "run_plugin_cli",
+            lambda _tid, _args, _c=tool_code, **_kw: _fail_with(_c, f"failed at {tmp_path}/src"),
+        )
+        with pytest.raises(CodeAnalysisError) as exc_info:
+            asyncio.run(run_fdu_report(tmp_path, served_base_path="", fresh=True))
+        assert exc_info.value.code == expected_code
+        assert str(tmp_path) not in str(exc_info.value)

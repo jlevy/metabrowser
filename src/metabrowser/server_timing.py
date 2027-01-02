@@ -110,13 +110,13 @@ class Record:
     context, record included, so a record stops taking additions when its request ends.
     """
 
-    __slots__ = ("_git_processes", "_lock", "_open", "_totals")
+    __slots__ = ("_lock", "_open", "_tool_processes", "_totals")
 
     def __init__(self) -> None:
         # Threads the request awaits add to it too.
         self._lock = threading.Lock()
         self._totals: dict[str, float] = {}
-        self._git_processes = 0
+        self._tool_processes: dict[str, int] = {}
         self._open = True
 
     def add(self, name: str, ms: float) -> None:
@@ -124,15 +124,26 @@ class Record:
             if self._open:
                 self._totals[name] = self._totals.get(name, 0.0) + ms
 
-    def add_git_process(self) -> None:
+    def add_tool_process(self, tool_id: str) -> None:
+        """Count one *tool_id* process started for this request."""
+        if not tool_id:
+            return
         with self._lock:
             if self._open:
-                self._git_processes += 1
+                self._tool_processes[tool_id] = self._tool_processes.get(tool_id, 0) + 1
+
+    def tool_processes(self) -> dict[str, int]:
+        """How many external CLI processes each tool started, in first-seen order."""
+        with self._lock:
+            return dict(self._tool_processes)
+
+    def add_git_process(self) -> None:
+        self.add_tool_process("git")
 
     def git_processes(self) -> int:
         """How many Git processes the request started."""
         with self._lock:
-            return self._git_processes
+            return self._tool_processes.get("git", 0)
 
     def close(self) -> None:
         with self._lock:
@@ -181,25 +192,34 @@ def phase(name: str) -> Generator[None]:
         _OPEN.reset(opened)
 
 
-def git_process_started() -> None:
-    """Count one Git process for the request this context serves; outside one, nothing."""
+def tool_process_started(tool_id: str) -> None:
+    """Count one *tool_id* process for the request this context serves; outside one, nothing."""
     record = _RECORD.get()
     if record is not None:
-        record.add_git_process()
+        record.add_tool_process(tool_id)
+
+
+def git_process_started() -> None:
+    """Count one Git process for the request this context serves; outside one, nothing."""
+    tool_process_started("git")
 
 
 def header_value(record: Record, srv_ms: float) -> str:
     """The ``Server-Timing`` value: ``srv``, then each phase finished so far.
 
-    The ``git`` entry carries the count of Git processes started so far as its description.
+    Each external tool that started processes carries its count as its description,
+    attached to its matching ``{tool_id};dur=...`` entry or appended as
+    ``{tool_id};desc="..."`` when it ran inside another phase.
     """
     metrics = [f"{name};dur={ms:.1f}" for name, ms in [("srv", srv_ms), *record.totals()]]
-    processes = record.git_processes()
-    if processes:
+    for tool_id, processes in record.tool_processes().items():
+        if processes <= 0:
+            continue
         described = f'desc="{processes} process{"" if processes == 1 else "es"}"'
-        timed = next((i for i, text in enumerate(metrics) if text.startswith("git;")), None)
+        prefix = f"{tool_id};"
+        timed = next((i for i, text in enumerate(metrics) if text.startswith(prefix)), None)
         if timed is None:
-            metrics.append(f"git;{described}")
+            metrics.append(f"{tool_id};{described}")
         else:
             metrics[timed] = f"{metrics[timed]};{described}"
     return ", ".join(metrics)
@@ -408,4 +428,5 @@ __all__ = [
     "header_value",
     "log_value",
     "phase",
+    "tool_process_started",
 ]

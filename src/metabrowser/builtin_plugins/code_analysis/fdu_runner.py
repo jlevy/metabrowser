@@ -41,8 +41,8 @@ from metabrowser.plugin_api import (
     ProgressSnapshot,
     Remedy,
     ToolExecutionError,
-    run_bounded_tool,
-    stream_bounded_tool_lines,
+    run_plugin_cli,
+    stream_plugin_cli_lines,
 )
 
 type IgnoredMode = Literal["exclude", "include", "only"]
@@ -436,8 +436,7 @@ def _build_report_request(
 
     async def _compute(_reporter: ProgressReporter) -> dict[str, object]:
         cache_dir = await asyncio.to_thread(resolve_fdu_cache_dir)
-        argv = [
-            fdu_path,
+        report_args = [
             str(target_dir),
             f"--view={_REPORT_VIEWS_ARG}",
             "--analyze=metrics",
@@ -454,12 +453,16 @@ def _build_report_request(
             "--quiet",
         ]
         try:
-            res = await run_bounded_tool(
-                argv,
+            res = await run_plugin_cli(
+                "fdu",
+                report_args,
+                plugin_name="code-analysis",
+                executable=fdu_path,
                 timeout_s=FDU_REPORT_TIMEOUT_S,
                 max_stdout_bytes=FDU_REPORT_MAX_BYTES,
                 span_name="fdu report",
-                log_args=argv[2:],
+                log_args=report_args[1:],
+                redact_paths=(target_dir, cache_dir, fdu_path),
             )
         except ToolExecutionError as exc:
             raise _map_tool_error(exc, target_dir=target_dir, fdu_path=fdu_path) from exc
@@ -474,8 +477,7 @@ def _build_report_request(
 
         files_slice: tuple[list[dict[str, Any]], dict[str, Any] | None] | None = None
         if include_files:
-            files_argv = [
-                fdu_path,
+            files_args = [
                 str(target_dir),
                 "--view=files",
                 "--kind=file",
@@ -492,12 +494,16 @@ def _build_report_request(
                 "--quiet",
             ]
             try:
-                files_res = await run_bounded_tool(
-                    files_argv,
+                files_res = await run_plugin_cli(
+                    "fdu",
+                    files_args,
+                    plugin_name="code-analysis",
+                    executable=fdu_path,
                     timeout_s=FDU_REPORT_TIMEOUT_S,
                     max_stdout_bytes=FDU_REPORT_MAX_BYTES,
                     span_name="fdu files",
-                    log_args=files_argv[2:],
+                    log_args=files_args[1:],
+                    redact_paths=(target_dir, cache_dir, fdu_path),
                 )
             except ToolExecutionError as exc:
                 raise _map_tool_error(exc, target_dir=target_dir, fdu_path=fdu_path) from exc
@@ -805,8 +811,7 @@ async def _stream_graph_invocation(
     fs_roots = [str(target_dir / r) if r else str(target_dir) for r in rel_roots]
     root_prefixes = {f"r{idx}": rel for idx, rel in enumerate(rel_roots)}
 
-    argv = [
-        fdu_path,
+    graph_args = [
         *fs_roots,
         "--extract=graph",
         "--format=jsonl",
@@ -815,11 +820,11 @@ async def _stream_graph_invocation(
         "--quiet",
     ]
     if ignored is not None:
-        argv.append(f"--ignored={ignored}")
+        graph_args.append(f"--ignored={ignored}")
     if requested_languages:
-        argv.append(f"--graph-lang={','.join(requested_languages)}")
+        graph_args.append(f"--graph-lang={','.join(requested_languages)}")
     if scan_depth is not None:
-        argv.append(f"--scan-depth={scan_depth}")
+        graph_args.append(f"--scan-depth={scan_depth}")
 
     consumer = acc.make_stream_consumer(
         root_prefixes=root_prefixes,
@@ -837,15 +842,19 @@ async def _stream_graph_invocation(
             reporter.advance(delta)
 
     try:
-        returncode, stderr = await stream_bounded_tool_lines(
-            argv,
+        returncode, stderr = await stream_plugin_cli_lines(
+            "fdu",
+            graph_args,
             on_line=_on_line,
+            plugin_name="code-analysis",
+            executable=fdu_path,
             timeout_s=FDU_GRAPH_TIMEOUT_S,
             max_lines=FDU_GRAPH_MAX_LINES,
             max_line_bytes=FDU_GRAPH_MAX_LINE_BYTES,
             max_total_bytes=FDU_GRAPH_MAX_TOTAL_BYTES,
             span_name="fdu graph",
-            log_args=[arg for arg in argv[1:] if arg not in fs_roots],
+            log_args=[arg for arg in graph_args if arg not in fs_roots],
+            redact_paths=(target_dir, cache_dir, fdu_path),
         )
     except UnsupportedGraphSchemaError as exc:
         raise CodeAnalysisError(str(exc), code="unsupported_schema") from exc
@@ -893,8 +902,7 @@ def _build_graph_request(
 
         # Fetch retained population membership and code-line metrics in one fast pass
         # (reusing fdu's content sidecars from `/report`).
-        pop_argv = [
-            fdu_path,
+        pop_args = [
             str(target_dir),
             "--view=files",
             "--full",
@@ -906,12 +914,16 @@ def _build_graph_request(
             "--quiet",
         ]
         try:
-            pop_res = await run_bounded_tool(
-                pop_argv,
+            pop_res = await run_plugin_cli(
+                "fdu",
+                pop_args,
+                plugin_name="code-analysis",
+                executable=fdu_path,
                 timeout_s=FDU_REPORT_TIMEOUT_S,
                 max_stdout_bytes=FDU_REPORT_MAX_BYTES,
                 span_name="fdu graph population",
-                log_args=pop_argv[2:],
+                log_args=pop_args[1:],
+                redact_paths=(target_dir, cache_dir, fdu_path),
             )
         except ToolExecutionError as exc:
             raise _map_tool_error(exc, target_dir=target_dir, fdu_path=fdu_path) from exc

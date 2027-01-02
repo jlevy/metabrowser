@@ -78,6 +78,14 @@
    stylesheet (`src/metabrowser/static/styles.css`) so the popover top chooser and the
    Full Logs overlay share identical square swatches before this plugin lazy-loads. */
 
+.event-log-active-tool {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
 .event-log-filters {
   display: flex;
   flex-wrap: wrap;
@@ -165,9 +173,23 @@
   color: var(--meter-git-sync-text);
 }
 
+.event-log-kind[data-traffic="tool"] {
+  background: var(--meter-tool-bg);
+  color: var(--meter-tool-text);
+}
+
 .event-log-kind[data-traffic="local"] {
   background: var(--meter-local-bg);
   color: var(--meter-local-text);
+}
+
+.event-log-kind[data-filterable="true"] {
+  cursor: pointer;
+}
+
+.event-log-kind[data-filterable="true"]:hover,
+.event-log-kind[data-tool-active="true"] {
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 
 .event-log-kind[data-traffic="link"] {

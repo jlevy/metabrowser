@@ -141,7 +141,8 @@ exit: 0
           "cargo": "cargo install --locked fdu",
           "uv_tool": "uv tool upgrade fdu"
         },
-        "capability_probe": "metabrowser.builtin_plugins.code_analysis.fdu_status:probe_fdu_capabilities"
+        "capability_probe": "metabrowser.builtin_plugins.code_analysis.fdu_status:probe_fdu_capabilities",
+        "semantics": "metabrowser.builtin_plugins.code_analysis.fdu_status:describe_fdu_command"
       }
     ]
   },

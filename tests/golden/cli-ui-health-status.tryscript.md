@@ -14,30 +14,34 @@ Two health planes are aggregated independently: Plane A tracks the browser’s r
 the local Metabrowser server (EventSource state and local fetch health), and Plane B
 tracks upstream connectivity (`GET /api/health`, `navigator.onLine`, and registered
 health providers). On a plain local folder with no remote providers, losing browser
-internet access keeps the status online as long as Plane A is healthy.
+internet access keeps the status online as long as Plane A is healthy, while local
+external-tool failures (`depends_on_remote: false`) degrade with local copy rather than
+remote-update wording.
 
 The calm 8-bar completed-history header thumbnail (left of the sculpted 3-puff cumulus
 status-colored Cloud icon, with no live bar or divider) and full-width 24-bar popover
 meter (configured via `ACTIVITY_BUCKET_S`: 23 gliding history bars plus 1 unboxed
 regular live bar separated by a clean gap, all at one exact integer `--meter-bar-width`)
-drive a phase-locked leftward conveyor (`createActivityConveyor`) with stacked Local,
-Git Sync, API, and Errors bars rendering additive fixed-height `2px` request bricks
-separated by `1px` surface gaps (`ACTIVITY_METER_CONFIG.barSliceMode = "fixed"`, keeping
-every saturated burst subdivided across all present categories with
-`data-overflow="true"` rather than collapsing into solid slabs), a fixed-width square
-Cloud status badge (`.network-status-badge` in `.file-header-badge-slot` with concise
-labels `Online`, `Degraded`, `Offline`, `No server`, `Reconnecting`), a 4-swatch legend
-paired with a fixed-width square active/idle status badge below the bars, rolling totals
-(`ACTIVITY_WINDOW_S`) and live transfer speeds (`ACTIVITY_RATE_WINDOW_S`) with
-color-coded received (`↓`) and sent (`↑`) bandwidth, an offline palette shift, constant
-height across tab switches, and 0% idle CPU. Hover tooltips are pointer-only and never
-update while open. Clicking the button lazily loads the `event-log` plugin’s live
-minibrowser (`GET /api/event-log/view/{timeline|errors|kinds|slowest}`) in compact
-popover mode (three color-coded multi-select traffic chips for `API`, `Git Sync`, and
-`Local`, semantic category badges without noisy `"ok"` labels, and a fixed 4-column
-summary strip), wires menu dismissal through `metabrowser.menus.dismissible`, supports
-the `GitHub API` tab and full-viewport log overlay (with full engineering filters and
-human-readable `Status` chips), and integrates offline Refresh probes in
+drive a phase-locked leftward conveyor (`createActivityConveyor`) with stacked Git Sync,
+API, Tools, Errors, and Local bars rendering additive fixed-height request bricks
+(`ACTIVITY_METER_CONFIG.barSliceMode = "fixed"`, keeping every saturated burst
+subdivided across all present categories with `data-overflow="true"` rather than
+collapsing into solid slabs), a fixed-width square Cloud status badge
+(`.network-status-badge` in `.file-header-badge-slot` with concise labels `Online`,
+`Degraded`, `Offline`, `No server`, `Reconnecting`), a 5-swatch legend (`API`,
+`Git Sync`, `Tools`, `Local`, and passive `Errors`, with `Tools` staying active offline)
+paired with a fixed-width square active/idle status badge, rolling totals
+(`ACTIVITY_WINDOW_S`, including per-tool breakdowns) and live transfer speeds
+(`ACTIVITY_RATE_WINDOW_S`) with color-coded received (`↓`) and sent (`↑`) bandwidth, an
+offline palette shift, constant height across tab switches, and 0% idle CPU. Hover
+tooltips are pointer-only and never update while open.
+Clicking the button lazily loads the `event-log` plugin’s live minibrowser
+(`GET /api/event-log/view/{timeline|errors|kinds|slowest}`) in compact popover mode
+(four color-coded multi-select traffic chips for `API`, `Git Sync`, `Tools`, and
+`Local`, semantic category and tool-tag badges without noisy `"ok"` labels, and a fixed
+4-column summary strip), wires menu dismissal through `metabrowser.menus.dismissible`,
+supports the `GitHub API` tab and full-viewport log overlay (with full engineering
+filters and human-readable `Status` chips), and integrates offline Refresh probes in
 `static/refresh-plan.js`.
 
 `tests/test_health_status_session.py` holds the transcript to its invariants.
@@ -135,6 +139,33 @@ $ node tests/dom/health-status-session.js
           "manualOffline": true,
           "summary": "The local Metabrowser server is not responding.",
           "detailLines": []
+        },
+        {
+          "name": "folder degraded local tool (depends_on_remote: false)",
+          "level": "degraded",
+          "label": "Degraded",
+          "defaultTab": "errors",
+          "manualOffline": false,
+          "summary": "fdu failed (2 consecutive failures).",
+          "detailLines": []
+        },
+        {
+          "name": "checkout degraded local tool only (depends_on_remote: false)",
+          "level": "degraded",
+          "label": "Degraded",
+          "defaultTab": "errors",
+          "manualOffline": false,
+          "summary": "fdu failed (2 consecutive failures).",
+          "detailLines": []
+        },
+        {
+          "name": "folder degraded local tool without summary falls back to local copy",
+          "level": "degraded",
+          "label": "Degraded",
+          "defaultTab": "errors",
+          "manualOffline": false,
+          "summary": "A local tool reported errors.",
+          "detailLines": []
         }
       ]
     },
@@ -144,6 +175,32 @@ $ node tests/dom/health-status-session.js
         "remoteFilteredToLocal": "idle",
         "byteOnlyFilteredToLocal": "local",
         "byteOnlyFilteredToRemote": "idle"
+      },
+      "toolTelemetry": {
+        "legacySixTupleToolOk": 0,
+        "toolOnlyKind": "tool",
+        "toolOnlyCount": 3,
+        "toolOnlyTip": "Now (live 10s): 3 tools · ↓ 8.0 KB",
+        "toolFilteredHeader": "tool",
+        "toolFilteredRemoteOnly": "idle",
+        "mixedStackOrder": [
+          "git_sync",
+          "api",
+          "tool",
+          "tool",
+          "error",
+          "local"
+        ],
+        "saturatedTieBreakCap4": {
+          "error": 1,
+          "api": 1,
+          "gitSync": 1,
+          "tool": 1,
+          "local": 0
+        },
+        "summaryWithBreakdown": "4m: 3 tools (fdu: 3) · 12 local",
+        "summaryWithoutBreakdown": "4m: 3 tools",
+        "offlineToolSummary": "Local only · 4m: 2 tools (fdu: 2)"
       },
       "barSliceMode": "fixed",
       "resolvedSliceModes": {
@@ -162,6 +219,7 @@ $ node tests/dom/health-status-session.js
           "bytesOut": 0,
           "shares": {
             "local": 0,
+            "tool": 0,
             "gitSync": 0,
             "api": 0,
             "error": 0
@@ -174,6 +232,7 @@ $ node tests/dom/health-status-session.js
           "bytesOut": 0,
           "shares": {
             "local": 1,
+            "tool": 0,
             "gitSync": 0,
             "api": 0,
             "error": 0
@@ -186,6 +245,7 @@ $ node tests/dom/health-status-session.js
           "bytesOut": 512,
           "shares": {
             "local": 0.3333,
+            "tool": 0,
             "gitSync": 0.6667,
             "api": 0,
             "error": 0
@@ -198,6 +258,7 @@ $ node tests/dom/health-status-session.js
           "bytesOut": 4096,
           "shares": {
             "local": 0.25,
+            "tool": 0,
             "gitSync": 0.25,
             "api": 0.5,
             "error": 0
@@ -210,6 +271,7 @@ $ node tests/dom/health-status-session.js
           "bytesOut": 0,
           "shares": {
             "local": 0,
+            "tool": 0,
             "gitSync": 0,
             "api": 0.3333,
             "error": 0.6667
@@ -222,6 +284,7 @@ $ node tests/dom/health-status-session.js
           "bytesOut": 0,
           "shares": {
             "local": 0,
+            "tool": 0,
             "gitSync": 0,
             "api": 1,
             "error": 0
@@ -238,6 +301,7 @@ $ node tests/dom/health-status-session.js
             "overflow": false,
             "heightPx": 0,
             "local": 0,
+            "tool": 0,
             "gitSync": 0,
             "api": 0,
             "error": 0
@@ -250,6 +314,7 @@ $ node tests/dom/health-status-session.js
             "overflow": false,
             "heightPx": 0,
             "local": 0,
+            "tool": 0,
             "gitSync": 0,
             "api": 0,
             "error": 0
@@ -264,6 +329,7 @@ $ node tests/dom/health-status-session.js
             "overflow": false,
             "heightPx": 2,
             "local": 0,
+            "tool": 0,
             "gitSync": 0,
             "api": 1,
             "error": 0
@@ -276,6 +342,7 @@ $ node tests/dom/health-status-session.js
             "overflow": false,
             "heightPx": 3,
             "local": 0,
+            "tool": 0,
             "gitSync": 0,
             "api": 1,
             "error": 0
@@ -290,6 +357,7 @@ $ node tests/dom/health-status-session.js
             "overflow": false,
             "heightPx": 6,
             "local": 1,
+            "tool": 0,
             "gitSync": 0,
             "api": 2,
             "error": 0
@@ -302,6 +370,7 @@ $ node tests/dom/health-status-session.js
             "overflow": false,
             "heightPx": 13,
             "local": 1,
+            "tool": 0,
             "gitSync": 0,
             "api": 2,
             "error": 0
@@ -316,6 +385,7 @@ $ node tests/dom/health-status-session.js
             "overflow": false,
             "heightPx": 10,
             "local": 2,
+            "tool": 0,
             "gitSync": 0,
             "api": 3,
             "error": 0
@@ -328,6 +398,7 @@ $ node tests/dom/health-status-session.js
             "overflow": false,
             "heightPx": 23,
             "local": 2,
+            "tool": 0,
             "gitSync": 0,
             "api": 3,
             "error": 0
@@ -342,6 +413,7 @@ $ node tests/dom/health-status-session.js
             "overflow": false,
             "heightPx": 10,
             "local": 2,
+            "tool": 0,
             "gitSync": 0,
             "api": 3,
             "error": 0
@@ -354,6 +426,7 @@ $ node tests/dom/health-status-session.js
             "overflow": false,
             "heightPx": 23,
             "local": 2,
+            "tool": 0,
             "gitSync": 0,
             "api": 3,
             "error": 0
@@ -368,6 +441,7 @@ $ node tests/dom/health-status-session.js
             "overflow": true,
             "heightPx": 10,
             "local": 1,
+            "tool": 0,
             "gitSync": 1,
             "api": 2,
             "error": 1
@@ -380,6 +454,7 @@ $ node tests/dom/health-status-session.js
             "overflow": false,
             "heightPx": 58,
             "local": 3,
+            "tool": 0,
             "gitSync": 3,
             "api": 4,
             "error": 2
@@ -394,6 +469,7 @@ $ node tests/dom/health-status-session.js
             "overflow": true,
             "heightPx": 10,
             "local": 1,
+            "tool": 0,
             "gitSync": 1,
             "api": 3,
             "error": 0
@@ -406,6 +482,7 @@ $ node tests/dom/health-status-session.js
             "overflow": true,
             "heightPx": 58,
             "local": 2,
+            "tool": 0,
             "gitSync": 3,
             "api": 7,
             "error": 0
@@ -420,6 +497,7 @@ $ node tests/dom/health-status-session.js
             "overflow": true,
             "heightPx": 10,
             "local": 2,
+            "tool": 0,
             "gitSync": 1,
             "api": 1,
             "error": 1
@@ -432,6 +510,7 @@ $ node tests/dom/health-status-session.js
             "overflow": true,
             "heightPx": 58,
             "local": 9,
+            "tool": 0,
             "gitSync": 1,
             "api": 1,
             "error": 1
@@ -446,6 +525,7 @@ $ node tests/dom/health-status-session.js
             "overflow": false,
             "heightPx": 2,
             "local": 1,
+            "tool": 0,
             "gitSync": 0,
             "api": 0,
             "error": 0
@@ -458,6 +538,7 @@ $ node tests/dom/health-status-session.js
             "overflow": false,
             "heightPx": 3,
             "local": 1,
+            "tool": 0,
             "gitSync": 0,
             "api": 0,
             "error": 0
@@ -546,9 +627,11 @@ $ node tests/dom/health-status-session.js
       ],
       "onlineSummary": {
         "totalLocal": 5,
+        "totalTool": 0,
         "totalGitSync": 3,
         "totalApi": 53,
         "totalErr": 2,
+        "tools": {},
         "totalBytesIn": 4083968,
         "totalBytesOut": 4608,
         "totalBytes": 4088576,
@@ -571,9 +654,11 @@ $ node tests/dom/health-status-session.js
       },
       "offlineSummary": {
         "totalLocal": 4,
+        "totalTool": 0,
         "totalGitSync": 0,
         "totalApi": 0,
         "totalErr": 0,
+        "tools": {},
         "totalBytesIn": 0,
         "totalBytesOut": 12288,
         "totalBytes": 12288,
@@ -683,6 +768,31 @@ $ node tests/dom/health-status-session.js
         "afterSseReconnecting": "degraded",
         "afterSseUnreachable": "disconnected",
         "afterSseOk": "online"
+      },
+      "toolFolderCadence": {
+        "folderIdleDelayMs": 30000,
+        "folderToolInFlightDelayMs": 250,
+        "folderToolInFlightSnap": {
+          "tool": 1,
+          "byTool": {
+            "fdu": 1
+          }
+        },
+        "folderToolGlideDelayMs": 500,
+        "requests": [
+          {
+            "method": "GET",
+            "url": "/api/health"
+          },
+          {
+            "method": "GET",
+            "url": "/api/health"
+          },
+          {
+            "method": "GET",
+            "url": "/api/health"
+          }
+        ]
       },
       "requests": [
         {
@@ -804,6 +914,11 @@ $ node tests/dom/health-status-session.js
           }
         ]
       },
+      "headerClosedToolCheck": {
+        "conveyorActiveOnTool": true,
+        "trailingBarKind": "tool",
+        "trailingToolTicks": 2
+      },
       "tooltipEvents": [
         {
           "type": "show",
@@ -901,18 +1016,21 @@ $ node tests/dom/health-status-session.js
         "legendKeys": [
           "api",
           "git_sync",
+          "tool",
           "local",
           "error"
         ],
         "legendLabels": [
           "API",
           "Git Sync",
+          "Tools",
           "Local",
           "Errors"
         ],
         "legendTips": [
           "Remote forge and service API calls",
           "Remote Git fetch, clone, ls-remote, and push",
+          "External CLI tools run by plugins",
           "Local server requests and on-machine work",
           "Failed or timed-out operations (always shown)"
         ],
@@ -923,6 +1041,10 @@ $ node tests/dom/health-status-session.js
           ],
           [
             "git_sync",
+            "true"
+          ],
+          [
+            "tool",
             "true"
           ],
           [
@@ -1008,8 +1130,10 @@ $ node tests/dom/health-status-session.js
         "legendOfflineAttr": "true",
         "apiPaused": "true",
         "gitSyncPaused": "true",
+        "toolPaused": "false",
         "apiTip": "Remote API calls (paused while offline)",
         "gitSyncTip": "Remote Git sync (paused while offline)",
+        "toolTip": "External CLI tools run by plugins (active while offline)",
         "summary": "Local only · 4m: Local hidden",
         "bwDown": "↓ 0 B/s",
         "bwUp": "↑ 410 B/s",
@@ -1033,7 +1157,8 @@ $ node tests/dom/health-status-session.js
           "compact": true,
           "categories": [
             "api",
-            "git_sync"
+            "git_sync",
+            "tool"
           ],
           "filter": "network",
           "limit": 40
@@ -1063,7 +1188,8 @@ $ node tests/dom/health-status-session.js
           "compact": false,
           "categories": [
             "api",
-            "git_sync"
+            "git_sync",
+            "tool"
           ],
           "filter": "network",
           "limit": 200
@@ -1110,11 +1236,13 @@ $ node tests/dom/health-status-session.js extras
         "chipValues": [
           "api",
           "git_sync",
+          "tool",
           "local"
         ],
         "chipLabels": [
           "API",
           "Git Sync",
+          "Tools",
           "Local"
         ],
         "summaryIsCompactGrid": true,
@@ -1174,7 +1302,7 @@ $ node tests/dom/health-status-session.js extras
         "summaryStatsZeroUnfinished": [
           {
             "label": "Records",
-            "value": "8",
+            "value": "10",
             "zero": null
           },
           {
@@ -1245,6 +1373,7 @@ $ node tests/dom/health-status-session.js extras
         "categoriesAfterFinalToggle": [
           "api",
           "git_sync",
+          "tool",
           "local"
         ],
         "compactRequests": [
@@ -1252,7 +1381,7 @@ $ node tests/dom/health-status-session.js extras
             "route": "timeline",
             "params": {
               "order": "newest",
-              "filter": "network",
+              "traffic": "api,git_sync,tool",
               "limit": "40"
             }
           },
@@ -1261,7 +1390,15 @@ $ node tests/dom/health-status-session.js extras
             "params": {
               "order": "newest",
               "limit": "40",
-              "filter": "network"
+              "traffic": "api,git_sync,tool"
+            }
+          },
+          {
+            "route": "timeline",
+            "params": {
+              "order": "newest",
+              "filter": "network",
+              "limit": "40"
             }
           },
           {
@@ -1277,6 +1414,14 @@ $ node tests/dom/health-status-session.js extras
             "params": {
               "order": "newest",
               "filter": "network",
+              "limit": "40"
+            }
+          },
+          {
+            "route": "timeline",
+            "params": {
+              "order": "newest",
+              "traffic": "api,git_sync,tool",
               "limit": "40"
             }
           },
@@ -1368,6 +1513,14 @@ $ node tests/dom/health-status-session.js extras
           "route": "slowest",
           "params": {
             "kind": "probe",
+            "traffic": "api,git_sync,tool",
+            "limit": "40"
+          }
+        },
+        {
+          "route": "slowest",
+          "params": {
+            "kind": "probe",
             "filter": "all",
             "limit": "40"
           }
@@ -1399,6 +1552,12 @@ $ node tests/dom/health-status-session.js extras
         [
           "api",
           "git_sync",
+          "tool"
+        ],
+        [
+          "api",
+          "git_sync",
+          "tool",
           "local"
         ]
       ],
@@ -1510,6 +1669,7 @@ $ node tests/dom/health-status-session.js extras
           "categories": [
             "api",
             "git_sync",
+            "tool",
             "local"
           ]
         }
@@ -1519,11 +1679,13 @@ $ node tests/dom/health-status-session.js extras
       ],
       "popoverCategoriesInitial": [
         "api",
-        "git_sync"
+        "git_sync",
+        "tool"
       ],
       "popoverCategoriesAfterOverlaySync": [
         "api",
         "git_sync",
+        "tool",
         "local"
       ]
     },

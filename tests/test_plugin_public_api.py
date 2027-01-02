@@ -131,6 +131,7 @@ PLUGIN_API_EXPORTS = {
     "ProgressSnapshot",
     "BoundedToolResult",
     "Remedy",
+    "RowSemantics",
     "ToolErrorCode",
     "ToolExecutionError",
     "extract_agent_charts_bytes",
@@ -138,12 +139,15 @@ PLUGIN_API_EXPORTS = {
     "lookup_agent_charts",
     "plugin_cache_directory",
     "progressive_response",
+    "register_tool_semantics",
     "registered_log_adapters",
     "remember_agent_charts",
     "request_wants_ndjson",
     "run_bounded_tool",
+    "run_plugin_cli",
     "stream_bounded_tool_lines",
     "stream_bounded_tool_tokens",
+    "stream_plugin_cli_lines",
 }
 
 
@@ -182,6 +186,10 @@ def test_sidekick_runtime_helpers_are_public() -> None:
     assert callable(detect_adapter)
     assert callable(extract_agent_charts_cached)
     assert callable(register_root_callback)
+    assert callable(plugin_api.register_tool_semantics)
+    assert callable(plugin_api.run_plugin_cli)
+    assert callable(plugin_api.stream_plugin_cli_lines)
+    assert plugin_api.RowSemantics.__name__ == "RowSemantics"
 
 
 def test_public_import_does_not_load_schema_dependencies() -> None:

@@ -802,6 +802,30 @@ async function main() {
       }),
       "query Real { viewer { login } }",
     );
+    // Tool tag classification, badge helper, traffic categories, and ?tool= query params.
+    assert.equal(model.rowTool({ tool: "fdu" }), "fdu");
+    assert.equal(model.rowTool({ attrs: { tool: "rg" } }), "rg");
+    assert.equal(model.rowTool({ kind: "request", name: "GET /api/tree" }), "");
+    assert.equal(
+      model.classifyRowTraffic({ kind: "subprocess", name: "fdu", tool: "fdu" }),
+      "tool",
+    );
+    assert.equal(
+      model.classifyRowTraffic({ kind: "subprocess", name: "gh api", tool: "gh" }),
+      "api",
+    );
+    assert.equal(model.trafficLabel("tool"), "tool");
+    assert.deepEqual(model.filterParams(model.toggleChoice(model.emptyFilters(), "tool", "fdu")), {
+      tool: "fdu",
+    });
+    assert.deepEqual(model.trafficQueryParams(["tool"]), { traffic: "tool" });
+    assert.deepEqual(model.trafficQueryParams(["api", "git_sync"]), { filter: "network" });
+    assert.deepEqual(model.trafficQueryParams(["api", "git_sync", "tool"]), {
+      traffic: "api,git_sync,tool",
+    });
+    assert.deepEqual(model.trafficQueryParams(["api", "git_sync", "tool", "local"]), {
+      filter: "all",
+    });
   }
 
   story["requests asked of the server"] = { unrecorded };

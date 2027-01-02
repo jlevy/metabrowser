@@ -1351,5 +1351,196 @@ def test_parse_lines_with_stats_and_read_log_report_foreign_versions(
     assert answer["foreign_versions"] == {"2": 2, "True": 1}
 
 
+def test_event_log_query_supports_tool_filtering_and_validates_tool_ids(
+    sink: event_log.EventLog,
+) -> None:
+    with event_log.span(
+        "subprocess",
+        "fdu",
+        attrs={"tool": "fdu", "traffic": "tool", "args": ["--view=summary"]},
+    ):
+        pass
+    with event_log.span("subprocess", "gh api", attrs={"args": ["api", "user"]}):
+        pass
+    with event_log.span("subprocess", "git diff", attrs={"args": ["diff", "HEAD"]}):
+        pass
+    with event_log.span("request", "GET /api/tree"):
+        pass
+
+    # Query.describe() omits "tool" when unset and echoes list when set.
+    assert "tool" not in parse_query({}).describe()
+    q_fdu = parse_query({"tool": "fdu"})
+    assert q_fdu.describe()["tool"] == ["fdu"]
+
+    status, answer = read_log(q_fdu, state=sink.directory.parent, directory=sink.directory)
+    assert status == 200
+    assert [e["name"] for e in answer["events"]] == ["fdu"]
+
+    # Legacy gh/git subprocess records without attrs.tool match by program basename.
+    status_gh, answer_gh = read_log(
+        parse_query({"tool": "gh,git"}),
+        state=sink.directory.parent,
+        directory=sink.directory,
+    )
+    assert status_gh == 200
+    assert {e["name"] for e in answer_gh["events"]} == {"gh api", "git diff"}
+
+    for bad_tool in ("BadId", "1tool", "a" * 33, "../evil", "fdu;rm"):
+        with pytest.raises(QueryError, match="tool must match"):
+            parse_query({"tool": bad_tool})
+
+
+def test_run_plugin_cli_and_stream_plugin_cli_lines_telemetry_timing_redaction_and_health(
+    sink: event_log.EventLog, tmp_path: Path
+) -> None:
+    from metabrowser import server_timing
+    from metabrowser.external_tools import external_tool_registry
+    from metabrowser.plugin_loader.manifest import ExternalToolSpec
+    from metabrowser.plugin_subprocess import (
+        ToolExecutionError,
+        run_plugin_cli,
+        stream_plugin_cli_lines,
+    )
+
+    event_log.reset_activity_meter(clock=None)
+    registry = external_tool_registry()
+    secret_root = tmp_path / "private-host-root"
+    nested_root = secret_root / "sub"
+    nested_root.mkdir(parents=True)
+
+    tool_id = "demo_cli"
+    registry.register_spec(
+        "demo-plugin",
+        ExternalToolSpec(
+            id=tool_id,
+            binary=Path(sys.executable).name,
+            display_name="Demo CLI",
+            meter_channel="tool",
+        ),
+    )
+    try:
+        # 1. Missing binary calls note_tool_failure and raises tool_missing.
+        async def missing_scenario() -> None:
+            with pytest.raises(ToolExecutionError) as exc_info:
+                await run_plugin_cli(
+                    "absent_tool_xyz",
+                    ["--version"],
+                    timeout_s=5.0,
+                    max_stdout_bytes=1024,
+                )
+            assert exc_info.value.code == "tool_missing"
+            assert "tool:absent_tool_xyz" in registry.runtime_health_subsystems()
+
+        asyncio.run(missing_scenario())
+
+        # 2. Successful run_plugin_cli: span attrs, path redaction, Server-Timing, ActivityMeter, recovery.
+        async def ok_and_stream_scenario() -> None:
+            registry.note_tool_failure(tool_id, "prior transient error")
+            assert f"tool:{tool_id}" in registry.runtime_health_subsystems()
+
+            record, token = server_timing.begin()
+            try:
+                res = await run_plugin_cli(
+                    tool_id,
+                    ["-c", "import sys; print('ok-payload')"],
+                    executable=sys.executable,
+                    timeout_s=10.0,
+                    max_stdout_bytes=4096,
+                    log_args=["--root", str(nested_root), "--base", str(secret_root)],
+                    redact_paths=(secret_root, nested_root),
+                )
+                assert res.returncode == 0
+                assert res.stdout.strip() == b"ok-payload"
+
+                lines: list[bytes] = []
+                rc, _stderr = await stream_plugin_cli_lines(
+                    tool_id,
+                    ["-c", "print('line1'); print('line2')"],
+                    on_line=lines.append,
+                    executable=sys.executable,
+                    timeout_s=10.0,
+                    max_lines=10,
+                    log_args=["--stream", str(secret_root / "file.py")],
+                    redact_paths=(secret_root,),
+                )
+                assert rc == 0
+                assert lines == [b"line1", b"line2"]
+                header = server_timing.header_value(record, 50.0)
+                assert f"{tool_id};dur=" in header
+                assert 'desc="2 processes"' in header
+            finally:
+                server_timing.end(record, token)
+
+            assert f"tool:{tool_id}" not in registry.runtime_health_subsystems()
+
+            # 3. Non-zero exit redacts stderr_tail and records runtime failure.
+            fail_res = await run_plugin_cli(
+                tool_id,
+                [
+                    "-c",
+                    f"import sys; sys.stderr.write('boom at {secret_root}/x.py\\n'); sys.exit(2)",
+                ],
+                executable=sys.executable,
+                timeout_s=10.0,
+                max_stdout_bytes=4096,
+                redact_paths=(secret_root,),
+            )
+            assert fail_res.returncode == 2
+            subsystems = registry.runtime_health_subsystems()
+            assert f"tool:{tool_id}" in subsystems
+            detail = str(subsystems[f"tool:{tool_id}"]["detail"])
+            assert str(secret_root) not in detail
+            assert "<root>/x.py" in detail
+
+            # Recover back to clean health, then cancel an in-flight call: CancelledError must NOT
+            # degrade runtime health!
+            registry.note_tool_success(tool_id)
+            assert f"tool:{tool_id}" not in registry.runtime_health_subsystems()
+
+            task = asyncio.create_task(
+                run_plugin_cli(
+                    tool_id,
+                    ["-c", "import time; time.sleep(30)"],
+                    executable=sys.executable,
+                    timeout_s=10.0,
+                    max_stdout_bytes=4096,
+                )
+            )
+            await asyncio.sleep(0.1)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert f"tool:{tool_id}" not in registry.runtime_health_subsystems()
+
+        asyncio.run(ok_and_stream_scenario())
+
+        tool_records = [r for r in _records(sink) if r.get("name") == tool_id]
+        assert len(tool_records) == 4
+        first_ok = tool_records[0]
+        assert first_ok["outcome"] == "ok"
+        assert first_ok["attrs"]["tool"] == tool_id
+        assert first_ok["attrs"]["traffic"] == "tool"
+        assert first_ok["attrs"]["provider"] == tool_id
+        assert first_ok["attrs"]["plugin"] == "demo-plugin"
+        assert first_ok["attrs"]["args"] == ["--root", "<root>", "--base", "<root>"]
+        assert str(secret_root) not in json.dumps(tool_records)
+
+        failed_rec = tool_records[2]
+        assert failed_rec["outcome"] == "failed"
+        assert "<root>/x.py" in failed_rec["attrs"]["failure_message"]
+
+        snap = event_log.activity_snapshot()
+        assert snap["tools"][tool_id]["ok"] == 2
+        assert snap["tools"][tool_id]["errors"] == 1
+        assert snap["tools"][tool_id]["bytes_in"] > 0
+        assert sum(b[6] for b in snap["buckets"]) == 2
+    finally:
+        registry.forget("absent_tool_xyz")
+        registry.forget(tool_id)
+        with registry._lock:  # pyright: ignore[reportPrivateUsage]
+            registry._bindings.pop(tool_id, None)  # pyright: ignore[reportPrivateUsage]
+        event_log.reset_activity_meter(clock=None)
+
+
 if sys.platform == "win32":  # pragma: no cover
     pytestmark = pytest.mark.skip(reason="owner-only storage is POSIX")

@@ -350,3 +350,44 @@ def test_agent_log_badges_use_the_shared_badge_primitive() -> None:
     assert rule
     for prop in ("padding", "font-size", "font-weight", "border-radius", "white-space"):
         assert prop not in rule.group(1), f".log-event-kind restates the badge primitive's {prop}"
+
+
+# -- Event-log traffic channel parity with MenuMeter ---------------------------------------
+
+EVENT_LOG_CSS = PLUGINS_DIR / "event_log" / "styles.css"
+SHELL_CSS = STATIC_DIR / "styles.css"
+TRAFFIC_TOKEN_MAP = {
+    "api": "api",
+    "git_sync": "git-sync",
+    "tool": "tool",
+    "local": "local",
+}
+
+
+def test_event_log_traffic_badges_share_menumeter_channel_tokens() -> None:
+    """Every traffic channel (`api`, `git_sync`, `tool`, `local`) binds to its shared
+    `--meter-<channel>` family in both the shell MenuMeter and Event Log row badges."""
+    shell_css = SHELL_CSS.read_text()
+    event_css = EVENT_LOG_CSS.read_text()
+    for traffic, token in TRAFFIC_TOKEN_MAP.items():
+        chip_rule = re.search(
+            rf"\.chip\.event-log-traffic-chip-{re.escape(token)}\s*\{{([^}}]*)\}}",
+            shell_css,
+        )
+        assert chip_rule is not None, f"missing shell traffic chip rule for {traffic}"
+        assert f"var(--meter-{token})" in chip_rule.group(1)
+
+        seg_rule = re.search(
+            rf"\.nav-network-seg-{re.escape(token)},\s*\.nav-network-tick-{re.escape(token)}\s*\{{([^}}]*)\}}",
+            shell_css,
+        )
+        assert seg_rule is not None, f"missing shell meter segment rule for {traffic}"
+        assert f"var(--meter-{token})" in seg_rule.group(1)
+
+        badge_rule = re.search(
+            rf'\.event-log-kind\[data-traffic="{re.escape(traffic)}"\]\s*\{{([^}}]*)\}}',
+            event_css,
+        )
+        assert badge_rule is not None, f"missing event-log badge rule for {traffic}"
+        assert f"var(--meter-{token}-bg)" in badge_rule.group(1)
+        assert f"var(--meter-{token}-text)" in badge_rule.group(1)

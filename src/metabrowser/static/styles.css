@@ -1402,17 +1402,20 @@
   --status-info: oklch(62.8% 0.167 259.5);
   --status-info-bg: oklch(93.46% 0.0305 255.11);
   --status-info-text: oklch(50% 0.163 265.7);
-  /* Cloud Status MenuMeters activity telemetry palette (three distinct cool traffic hues
-     far away from red so non-error activity never reads as an error in the compact icon,
-     plus vivid red Errors + download/upload speed inks + unmistakable offline shift).
+  /* Cloud Status MenuMeters activity telemetry palette (cool traffic channels far away
+     from red so non-error activity never reads as an error in the compact icon, plus vivid
+     red Errors + download/upload speed inks + unmistakable offline shift).
      All graphic bars clear >= 3:1 contrast on header, popover, and hover grounds and stay
      inside sRGB gamut in both themes; text inks clear >= 4.5:1 on badge tints and surfaces.
        - --meter-local (hue 205, lighter quiet cool gray — 55.8° away from the green Cloud
          icon --status-success-text at hue 149.18 and very low chroma so local bars read
-         clearly lighter on top of heavier remote/error slices while clearing >= 3:1):
+         clearly lighter on top of heavier remote/tool/error slices while clearing >= 3:1):
          loopback /api/* requests and local work.
-       - --meter-api (hue 255, vivid cobalt blue — 50° from Local and Git Sync, 132° from
-         red): remote forge/service API calls (gh, glab, service plugins).
+       - --meter-tool (hue 195, teal-cyan — 45.8° from Cloud green, 60° from API blue,
+         110° from Git Sync purple, 167.8° from error red): external plugin CLI binaries
+         (fdu, rg, linters).
+       - --meter-api (hue 255, vivid cobalt blue — 50° from Git Sync, 60° from Tools,
+         132° from red): remote forge/service API calls (gh, glab, service plugins).
        - --meter-git-sync (hue 305, rich royal purple — 50° from API blue, 82° from red):
          remote Git wire transport (fetch, clone, ls-remote, pull, push).
        - --meter-error (hue 27.2, aligned with --status-error): failed/timed-out spans, the
@@ -1423,11 +1426,14 @@
          shifts local activity at a glance when operating local-only offline. */
   --meter-idle: oklch(86% 0.008 252);
   --meter-local: oklch(63% 0.012 205);
+  --meter-tool: oklch(53% 0.082 195);
   --meter-git-sync: oklch(47% 0.205 305);
   --meter-api: oklch(53% 0.172 255);
   --meter-error: oklch(55% 0.2 27.2);
   --meter-local-bg: oklch(94.5% 0.005 205);
   --meter-local-text: oklch(44% 0.012 205);
+  --meter-tool-bg: oklch(94% 0.022 195);
+  --meter-tool-text: oklch(44% 0.07 195);
   --meter-git-sync-bg: oklch(94% 0.03 305);
   --meter-git-sync-text: oklch(45% 0.185 305);
   --meter-api-bg: oklch(93.8% 0.03 255);
@@ -1964,14 +1970,17 @@ pre.code-block > code,
   --latency-normal: oklch(78% 0.135 124);
   --latency-moderate: oklch(81% 0.14 94);
   --latency-slow: oklch(82% 0.16 80);
-  /* Cloud Status MenuMeters dark stops — lighter cool gray local, cobalt API, royal purple git sync, red errors. */
+  /* Cloud Status MenuMeters dark stops — lighter cool gray local, teal-cyan tools, cobalt API, royal purple git sync, red errors. */
   --meter-idle: oklch(40% 0.016 252);
   --meter-local: oklch(60% 0.012 205);
+  --meter-tool: oklch(73% 0.105 195);
   --meter-git-sync: oklch(74% 0.165 305);
   --meter-api: oklch(72% 0.145 255);
   --meter-error: oklch(72% 0.172 27.2);
   --meter-local-bg: oklch(31% 0.008 205);
   --meter-local-text: oklch(80% 0.012 205);
+  --meter-tool-bg: oklch(31% 0.04 195);
+  --meter-tool-text: oklch(82% 0.085 195);
   --meter-git-sync-bg: oklch(31% 0.072 305);
   --meter-git-sync-text: oklch(82% 0.11 305);
   --meter-api-bg: oklch(32% 0.068 255);
@@ -11586,6 +11595,7 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   --meter-tick-gap: 0px;
 }
 .nav-network-bar[data-kind="local"],
+.nav-network-bar[data-kind="tool"],
 .nav-network-bar[data-kind="git_sync"],
 .nav-network-bar[data-kind="api"],
 .nav-network-bar[data-kind="error"] {
@@ -11602,10 +11612,11 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
   flex: none;
 }
 
-/* Stacked telemetry segments inside each bar (bottom -> top: Git Sync -> API -> Errors -> Local,
-   anchoring heavier/darker remote & error slices at the bottom and lighter gray Local on top).
-   Each active category segment stacks uniform fixed-height request bricks (`--meter-brick-height`)
-   separated by transparent surface gaps (`--meter-tick-gap`), with no partial top sliver. */
+/* Stacked telemetry segments inside each bar (bottom -> top: Git Sync -> API -> Tools ->
+   Errors -> Local, anchoring heavier/darker remote, tool, and error slices at the bottom
+   and lighter gray Local on top). Each active category segment stacks uniform fixed-height
+   request bricks (`--meter-brick-height`) separated by transparent surface gaps
+   (`--meter-tick-gap`), with no partial top sliver. */
 .nav-network-seg {
   display: none;
   width: 100%;
@@ -11620,6 +11631,10 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 .nav-network-seg-local,
 .nav-network-tick-local {
   --meter-seg-fill: var(--meter-local);
+}
+.nav-network-seg-tool,
+.nav-network-tick-tool {
+  --meter-seg-fill: var(--meter-tool);
 }
 .nav-network-seg-git-sync,
 .nav-network-tick-git-sync {
@@ -11888,6 +11903,9 @@ pre:not(.kpress-code):not(.code-block):not(.kpress-diagram-source):not(
 }
 .chip.event-log-traffic-chip-git-sync {
   --swatch-color: var(--meter-git-sync);
+}
+.chip.event-log-traffic-chip-tool {
+  --swatch-color: var(--meter-tool);
 }
 .chip.event-log-traffic-chip-local {
   --swatch-color: var(--meter-local);
@@ -12284,16 +12302,19 @@ th.network-status-gh-cell:nth-child(5) {
     background: GrayText;
   }
   .nav-network-bar[data-kind="local"],
+  .nav-network-bar[data-kind="tool"],
   .nav-network-bar[data-kind="git_sync"],
   .nav-network-bar[data-kind="api"],
   .nav-network-bar[data-kind="error"] {
     background: transparent;
   }
   .nav-network-seg-local,
+  .nav-network-seg-tool,
   .nav-network-seg-git-sync,
   .nav-network-seg-api,
   .nav-network-seg-error,
   .nav-network-tick-local,
+  .nav-network-tick-tool,
   .nav-network-tick-git-sync,
   .nav-network-tick-api,
   .nav-network-tick-error,

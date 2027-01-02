@@ -12,11 +12,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import shutil
 import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
+
+if TYPE_CHECKING:
+    from metabrowser.external_tools import ExternalToolRegistry
 
 type ToolErrorCode = Literal[
     "tool_missing",
@@ -141,13 +145,90 @@ async def _drain_cancelled(*tasks: asyncio.Task[object]) -> None:
             await task
 
 
-def _safe_span_args(args: Sequence[str]) -> list[str]:
+def _redact_paths(text: str, paths: Sequence[Path | str | None]) -> str:
+    """Replace host paths in *text* longest-first with ``<root>``."""
+    if not text or not paths:
+        return text
+    candidates = sorted({str(p) for p in paths if p}, key=len, reverse=True)
+    redacted = text
+    for raw in candidates:
+        if raw in redacted:
+            redacted = redacted.replace(raw, "<root>")
+    return redacted
+
+
+def _redacted_stderr_tail(data: bytes, redact_paths: Sequence[Path | str | None]) -> str:
     from metabrowser import event_log
 
+    if not redact_paths:
+        return event_log.stderr_tail(data)
+    decoded = data[-4 * event_log.MAX_TEXT_CHARS :].decode("utf-8", errors="replace")
+    return event_log.redact(_redact_paths(decoded, redact_paths))
+
+
+def _safe_span_args(
+    args: Sequence[str],
+    *,
+    redact_paths: Sequence[Path | str | None] = (),
+) -> list[str]:
+    from metabrowser import event_log
+
+    if redact_paths:
+        return [event_log.redact_secrets(_redact_paths(arg, redact_paths)) for arg in args]
     return [event_log.redact_secrets(arg) for arg in args]
 
 
-async def run_bounded_tool(
+def _resolve_plugin_name(
+    registry: ExternalToolRegistry,
+    tool_id: str,
+    plugin_name: str | None,
+) -> str | None:
+    if plugin_name:
+        return plugin_name
+    try:
+        _binding, plugins = registry._get_binding_and_plugins(tool_id)  # pyright: ignore[reportPrivateUsage]
+    except KeyError:
+        return None
+    return plugins[0] if len(plugins) == 1 else None
+
+
+def _prepare_plugin_cli(
+    tool_id: str,
+    *,
+    plugin_name: str | None,
+    executable: str | None,
+    meter_channel: Literal["tool", "api", "git_sync"] | None,
+) -> tuple[ExternalToolRegistry, str, dict[str, object]]:
+    from metabrowser.external_tools import external_tool_registry
+
+    registry = external_tool_registry()
+    spec = registry.get_spec(tool_id, plugin_name=plugin_name)
+    resolved_exe = (
+        executable
+        if executable is not None
+        else shutil.which(spec.binary if spec is not None else tool_id)
+    )
+    if not resolved_exe:
+        reason = f"{tool_id} executable was not found"
+        registry.note_tool_failure(tool_id, reason)
+        raise ToolExecutionError(reason, code="tool_missing")
+    resolved_channel: Literal["tool", "api", "git_sync"] = (
+        meter_channel
+        if meter_channel is not None
+        else (spec.meter_channel if spec is not None else "tool")
+    )
+    extra_attrs: dict[str, object] = {
+        "tool": tool_id,
+        "traffic": resolved_channel,
+        "provider": tool_id,
+    }
+    resolved_plugin = _resolve_plugin_name(registry, tool_id, plugin_name)
+    if resolved_plugin is not None:
+        extra_attrs["plugin"] = resolved_plugin
+    return registry, resolved_exe, extra_attrs
+
+
+async def _run_bounded_tool_impl(
     argv: Sequence[str],
     *,
     timeout_s: float,
@@ -159,13 +240,10 @@ async def run_bounded_tool(
     span_name: str | None = None,
     log_args: Sequence[str] | None = None,
     on_stderr_line: Callable[[bytes], None] | None = None,
+    extra_attrs: Mapping[str, object] | None = None,
+    timing_tool_id: str | None = None,
+    redact_paths: Sequence[Path | str | None] = (),
 ) -> BoundedToolResult:
-    """Run *argv* with fixed arguments, process-group isolation, and hard caps.
-
-    Returns :class:`BoundedToolResult` on normal completion (including non-zero exits, so
-    callers can interpret tool-specific exit codes). Raises :class:`ToolExecutionError` on
-    missing binary, spawn failure, timeout, or stdout cap overflow.
-    """
     if not argv:
         raise ValueError("argv must not be empty")
     from metabrowser import event_log
@@ -178,10 +256,20 @@ async def run_bounded_tool(
     tool_label = span_name or Path(argv[0]).name
     env = tool_environment(extra_env=extra_env, drop_env=drop_env)
     attrs: dict[str, object] = {
-        "args": _safe_span_args(log_args if log_args is not None else argv[1:]),
+        "args": _safe_span_args(
+            log_args if log_args is not None else argv[1:],
+            redact_paths=redact_paths,
+        ),
         "timeout_s": timeout_s,
     }
-    with event_log.span("subprocess", tool_label, attrs=attrs) as span:
+    if extra_attrs:
+        attrs.update(extra_attrs)
+    with contextlib.ExitStack() as stack:
+        if timing_tool_id is not None:
+            from metabrowser import server_timing
+
+            stack.enter_context(server_timing.phase(timing_tool_id))
+        span = stack.enter_context(event_log.span("subprocess", tool_label, attrs=attrs))
         try:
             proc = await spawn_tool(
                 argv,
@@ -204,6 +292,11 @@ async def run_bounded_tool(
                 f"could not run {tool_label}",
                 code="tool_spawn_failed",
             ) from exc
+
+        if timing_tool_id is not None:
+            from metabrowser import server_timing
+
+            server_timing.tool_process_started(timing_tool_id)
 
         printed: list[bytes] = []
         complained: list[bytes] = []
@@ -228,7 +321,7 @@ async def run_bounded_tool(
             stderr_task.cancel()
             await terminate_git_process(proc, preserve_error=True)
             await _drain_cancelled(stdout_task, stderr_task)
-            tail = event_log.stderr_tail(b"".join(complained))
+            tail = _redacted_stderr_tail(b"".join(complained), redact_paths)
             span.end(
                 "timeout",
                 stdout_bytes=sum(len(chunk) for chunk in printed),
@@ -257,7 +350,7 @@ async def run_bounded_tool(
         span.stop()
         span.set(exit=returncode, stdout_bytes=len(stdout))
         if overflowed:
-            tail = event_log.stderr_tail(stderr)
+            tail = _redacted_stderr_tail(stderr, redact_paths)
             span.note_failure("output_limit", f"exceeded {max_stdout_bytes} bytes")
             raise ToolExecutionError(
                 f"{tool_label} wrote more than {max_stdout_bytes} bytes",
@@ -266,11 +359,102 @@ async def run_bounded_tool(
                 stderr_tail=tail,
             )
         if returncode != 0:
-            span.note_failure("exit", event_log.stderr_tail(stderr))
+            span.note_failure("exit", _redacted_stderr_tail(stderr, redact_paths))
         return BoundedToolResult(returncode=returncode, stdout=stdout, stderr=stderr)
 
 
-async def stream_bounded_tool_lines(
+async def run_bounded_tool(
+    argv: Sequence[str],
+    *,
+    timeout_s: float,
+    max_stdout_bytes: int,
+    max_stderr_bytes: int = DEFAULT_STDERR_MAX_BYTES,
+    cwd: Path | None = None,
+    extra_env: Mapping[str, str] | None = None,
+    drop_env: Iterable[str] = (),
+    span_name: str | None = None,
+    log_args: Sequence[str] | None = None,
+    on_stderr_line: Callable[[bytes], None] | None = None,
+) -> BoundedToolResult:
+    """Run *argv* with fixed arguments, process-group isolation, and hard caps.
+
+    Returns :class:`BoundedToolResult` on normal completion (including non-zero exits, so
+    callers can interpret tool-specific exit codes). Raises :class:`ToolExecutionError` on
+    missing binary, spawn failure, timeout, or stdout cap overflow.
+    """
+    return await _run_bounded_tool_impl(
+        argv,
+        timeout_s=timeout_s,
+        max_stdout_bytes=max_stdout_bytes,
+        max_stderr_bytes=max_stderr_bytes,
+        cwd=cwd,
+        extra_env=extra_env,
+        drop_env=drop_env,
+        span_name=span_name,
+        log_args=log_args,
+        on_stderr_line=on_stderr_line,
+    )
+
+
+async def run_plugin_cli(
+    tool_id: str,
+    args: Sequence[str],
+    *,
+    plugin_name: str | None = None,
+    executable: str | None = None,
+    timeout_s: float,
+    max_stdout_bytes: int,
+    max_stderr_bytes: int = DEFAULT_STDERR_MAX_BYTES,
+    cwd: Path | None = None,
+    extra_env: Mapping[str, str] | None = None,
+    drop_env: Iterable[str] = (),
+    span_name: str | None = None,
+    log_args: Sequence[str] | None = None,
+    redact_paths: Sequence[Path | str | None] = (),
+    on_stderr_line: Callable[[bytes], None] | None = None,
+    meter_channel: Literal["tool", "api", "git_sync"] | None = None,
+) -> BoundedToolResult:
+    """Run a declared plugin external CLI with telemetry, ``Server-Timing``, and health reporting."""
+    registry, resolved_exe, extra_attrs = _prepare_plugin_cli(
+        tool_id,
+        plugin_name=plugin_name,
+        executable=executable,
+        meter_channel=meter_channel,
+    )
+    try:
+        result = await _run_bounded_tool_impl(
+            [resolved_exe, *args],
+            timeout_s=timeout_s,
+            max_stdout_bytes=max_stdout_bytes,
+            max_stderr_bytes=max_stderr_bytes,
+            cwd=cwd,
+            extra_env=extra_env,
+            drop_env=drop_env,
+            span_name=span_name or tool_id,
+            log_args=log_args if log_args is not None else args,
+            on_stderr_line=on_stderr_line,
+            extra_attrs=extra_attrs,
+            timing_tool_id=tool_id,
+            redact_paths=redact_paths,
+        )
+    except ToolExecutionError as exc:
+        reason = _redact_paths(exc.stderr_tail or str(exc), redact_paths)
+        registry.note_tool_failure(tool_id, reason)
+        raise
+    if result.returncode == 0:
+        registry.note_tool_success(tool_id)
+    else:
+        tail = _redacted_stderr_tail(result.stderr, redact_paths)
+        reason = (
+            f"{tool_id} exited {result.returncode}: {tail}"
+            if tail
+            else f"{tool_id} exited {result.returncode}"
+        )
+        registry.note_tool_failure(tool_id, reason)
+    return result
+
+
+async def _stream_bounded_tool_lines_impl(
     argv: Sequence[str],
     *,
     on_line: Callable[[bytes], None],
@@ -285,14 +469,10 @@ async def stream_bounded_tool_lines(
     span_name: str | None = None,
     log_args: Sequence[str] | None = None,
     on_stderr_line: Callable[[bytes], None] | None = None,
+    extra_attrs: Mapping[str, object] | None = None,
+    timing_tool_id: str | None = None,
+    redact_paths: Sequence[Path | str | None] = (),
 ) -> tuple[int, bytes]:
-    """Stream stdout lines from *argv* incrementally with hard time, line, and byte bounds.
-
-    Reads chunks rather than ``StreamReader.readline()`` so long lines up to
-    *max_line_bytes* never fail on asyncio's 64 KiB internal buffer limit. Invokes
-    *on_line* with each non-empty line (without trailing ``\\r``/``\\n``). Kills and reaps
-    the entire process group on timeout, cancellation, limit overflow, or callback error.
-    """
     if not argv:
         raise ValueError("argv must not be empty")
     from metabrowser import event_log
@@ -305,11 +485,21 @@ async def stream_bounded_tool_lines(
     tool_label = span_name or Path(argv[0]).name
     env = tool_environment(extra_env=extra_env, drop_env=drop_env)
     attrs: dict[str, object] = {
-        "args": _safe_span_args(log_args if log_args is not None else argv[1:]),
+        "args": _safe_span_args(
+            log_args if log_args is not None else argv[1:],
+            redact_paths=redact_paths,
+        ),
         "timeout_s": timeout_s,
         "max_lines": max_lines,
     }
-    with event_log.span("subprocess", tool_label, attrs=attrs) as span:
+    if extra_attrs:
+        attrs.update(extra_attrs)
+    with contextlib.ExitStack() as stack:
+        if timing_tool_id is not None:
+            from metabrowser import server_timing
+
+            stack.enter_context(server_timing.phase(timing_tool_id))
+        span = stack.enter_context(event_log.span("subprocess", tool_label, attrs=attrs))
         try:
             proc = await spawn_tool(
                 argv,
@@ -332,6 +522,11 @@ async def stream_bounded_tool_lines(
                 f"could not run {tool_label}",
                 code="tool_spawn_failed",
             ) from exc
+
+        if timing_tool_id is not None:
+            from metabrowser import server_timing
+
+            server_timing.tool_process_started(timing_tool_id)
 
         complained: list[bytes] = []
         stderr_task = asyncio.ensure_future(
@@ -414,7 +609,7 @@ async def stream_bounded_tool_lines(
             stderr_task.cancel()
             await terminate_git_process(proc, preserve_error=True)
             await _drain_cancelled(stdout_task, stderr_task)
-            tail = event_log.stderr_tail(b"".join(complained))
+            tail = _redacted_stderr_tail(b"".join(complained), redact_paths)
             span.end(
                 "timeout",
                 stdout_bytes=total_bytes,
@@ -431,7 +626,7 @@ async def stream_bounded_tool_lines(
             stderr_task.cancel()
             await terminate_git_process(proc, preserve_error=True)
             await _drain_cancelled(stdout_task, stderr_task)
-            tail = event_log.stderr_tail(b"".join(complained))
+            tail = _redacted_stderr_tail(b"".join(complained), redact_paths)
             span.note_failure(exc.code, str(exc))
             raise ToolExecutionError(
                 str(exc),
@@ -457,8 +652,110 @@ async def stream_bounded_tool_lines(
         span.stop()
         span.set(exit=returncode, stdout_bytes=total_bytes, stdout_lines=line_count)
         if returncode != 0:
-            span.note_failure("exit", event_log.stderr_tail(stderr))
+            span.note_failure("exit", _redacted_stderr_tail(stderr, redact_paths))
         return returncode, stderr
+
+
+async def stream_bounded_tool_lines(
+    argv: Sequence[str],
+    *,
+    on_line: Callable[[bytes], None],
+    timeout_s: float,
+    max_lines: int,
+    max_line_bytes: int = DEFAULT_STREAM_LINE_MAX_BYTES,
+    max_total_bytes: int = DEFAULT_STREAM_TOTAL_MAX_BYTES,
+    max_stderr_bytes: int = DEFAULT_STDERR_MAX_BYTES,
+    cwd: Path | None = None,
+    extra_env: Mapping[str, str] | None = None,
+    drop_env: Iterable[str] = (),
+    span_name: str | None = None,
+    log_args: Sequence[str] | None = None,
+    on_stderr_line: Callable[[bytes], None] | None = None,
+) -> tuple[int, bytes]:
+    """Stream stdout lines from *argv* incrementally with hard time, line, and byte bounds.
+
+    Reads chunks rather than ``StreamReader.readline()`` so long lines up to
+    *max_line_bytes* never fail on asyncio's 64 KiB internal buffer limit. Invokes
+    *on_line* with each non-empty line (without trailing ``\\r``/``\\n``). Kills and reaps
+    the entire process group on timeout, cancellation, limit overflow, or callback error.
+    """
+    return await _stream_bounded_tool_lines_impl(
+        argv,
+        on_line=on_line,
+        timeout_s=timeout_s,
+        max_lines=max_lines,
+        max_line_bytes=max_line_bytes,
+        max_total_bytes=max_total_bytes,
+        max_stderr_bytes=max_stderr_bytes,
+        cwd=cwd,
+        extra_env=extra_env,
+        drop_env=drop_env,
+        span_name=span_name,
+        log_args=log_args,
+        on_stderr_line=on_stderr_line,
+    )
+
+
+async def stream_plugin_cli_lines(
+    tool_id: str,
+    args: Sequence[str],
+    *,
+    on_line: Callable[[bytes], None],
+    plugin_name: str | None = None,
+    executable: str | None = None,
+    timeout_s: float,
+    max_lines: int,
+    max_line_bytes: int = DEFAULT_STREAM_LINE_MAX_BYTES,
+    max_total_bytes: int = DEFAULT_STREAM_TOTAL_MAX_BYTES,
+    max_stderr_bytes: int = DEFAULT_STDERR_MAX_BYTES,
+    cwd: Path | None = None,
+    extra_env: Mapping[str, str] | None = None,
+    drop_env: Iterable[str] = (),
+    span_name: str | None = None,
+    log_args: Sequence[str] | None = None,
+    redact_paths: Sequence[Path | str | None] = (),
+    on_stderr_line: Callable[[bytes], None] | None = None,
+    meter_channel: Literal["tool", "api", "git_sync"] | None = None,
+) -> tuple[int, bytes]:
+    """Stream stdout lines from a declared plugin CLI with telemetry, timing, and health tracking."""
+    registry, resolved_exe, extra_attrs = _prepare_plugin_cli(
+        tool_id,
+        plugin_name=plugin_name,
+        executable=executable,
+        meter_channel=meter_channel,
+    )
+    try:
+        returncode, stderr = await _stream_bounded_tool_lines_impl(
+            [resolved_exe, *args],
+            on_line=on_line,
+            timeout_s=timeout_s,
+            max_lines=max_lines,
+            max_line_bytes=max_line_bytes,
+            max_total_bytes=max_total_bytes,
+            max_stderr_bytes=max_stderr_bytes,
+            cwd=cwd,
+            extra_env=extra_env,
+            drop_env=drop_env,
+            span_name=span_name or tool_id,
+            log_args=log_args if log_args is not None else args,
+            on_stderr_line=on_stderr_line,
+            extra_attrs=extra_attrs,
+            timing_tool_id=tool_id,
+            redact_paths=redact_paths,
+        )
+    except ToolExecutionError as exc:
+        reason = _redact_paths(exc.stderr_tail or str(exc), redact_paths)
+        registry.note_tool_failure(tool_id, reason)
+        raise
+    if returncode == 0:
+        registry.note_tool_success(tool_id)
+    else:
+        tail = _redacted_stderr_tail(stderr, redact_paths)
+        reason = (
+            f"{tool_id} exited {returncode}: {tail}" if tail else f"{tool_id} exited {returncode}"
+        )
+        registry.note_tool_failure(tool_id, reason)
+    return returncode, stderr
 
 
 async def stream_bounded_tool_tokens(
@@ -666,7 +963,9 @@ __all__ = [
     "ToolErrorCode",
     "ToolExecutionError",
     "run_bounded_tool",
+    "run_plugin_cli",
     "stream_bounded_tool_lines",
     "stream_bounded_tool_tokens",
+    "stream_plugin_cli_lines",
     "tool_environment",
 ]
