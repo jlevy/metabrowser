@@ -12,8 +12,21 @@ import { clamp, createStageTooltipAnchor, readHostVizTheme, safeCssColor } from 
 
 const DEFAULT_STAGE_WIDTH = 720;
 const DEFAULT_STAGE_HEIGHT = 276;
+const EXPANDED_STAGE_HEIGHT = 440;
 const PR_CAP_OPTIONS = Object.freeze([25, 50, 100, 250, 500, 0]);
 const PLAYBACK_DURATION_MS = 9000;
+
+/** @param {MetabrowserProgressSnapshot | null | undefined} progress */
+function hasMeasuredProgress(progress) {
+  if (!progress || typeof progress !== "object") {
+    return false;
+  }
+  const hasCount =
+    typeof progress.count === "number" && Number.isFinite(progress.count) && progress.count > 0;
+  const hasTotal =
+    typeof progress.total === "number" && Number.isFinite(progress.total) && progress.total > 0;
+  return hasCount || hasTotal || Boolean(progress.detail);
+}
 
 /** @type {ReadonlyArray<{ id: string, label: string }>} */
 const RIVER_AXES = Object.freeze([
@@ -147,6 +160,7 @@ export function mountCodeRiverPanel(host, api) {
    *   prCap: number,
    *   prCapMenuOpen: boolean,
    *   showShockwaves: boolean,
+   *   expanded: boolean,
    *   playheadT: number,
    *   playing: boolean,
    *   hoverBucket: number | null,
@@ -164,6 +178,7 @@ export function mountCodeRiverPanel(host, api) {
     prCap: 250,
     prCapMenuOpen: false,
     showShockwaves: true,
+    expanded: false,
     playheadT: 1,
     playing: false,
     hoverBucket: null,
@@ -221,6 +236,11 @@ export function mountCodeRiverPanel(host, api) {
   noteBanner.className = "ca-section-note ca-river-note";
   noteBanner.hidden = true;
 
+  const loadingSurface = doc.createElement("div");
+  loadingSurface.className = "ca-loading-surface ca-river-loading-surface";
+  loadingSurface.setAttribute("aria-hidden", "true");
+  loadingSurface.hidden = true;
+
   const frame = doc.createElement("div");
   frame.className = "ca-stage-frame ca-river-frame";
 
@@ -268,7 +288,7 @@ export function mountCodeRiverPanel(host, api) {
   readoutEl.className = "ca-river-readout";
 
   frame.append(stageEl, pinnedPrBar, playheadBar, readoutEl);
-  section.append(headingRow, noteBanner, frame);
+  section.append(headingRow, noteBanner, loadingSurface, frame);
   host.append(section);
 
   const compositor = createStageCompositor(canvas, { doc });
@@ -313,16 +333,20 @@ export function mountCodeRiverPanel(host, api) {
   function renderHistoryStatus() {
     if (payload.historyPending && !payload.history) {
       noteBanner.hidden = false;
+      frame.hidden = true;
       if (!historyTally) {
         noteBanner.replaceChildren();
-        historyTally = mountTallyProgress(noteBanner, "busy", "Scanning Git commit history");
+        historyTally = mountTallyProgress(noteBanner, "missing", "Scanning Git commit history");
       }
       if (payload.historyProgress) {
         historyTally.update(payload.historyProgress);
       }
+      loadingSurface.hidden = !hasMeasuredProgress(payload.historyProgress);
       return;
     }
     disposeHistoryTally();
+    loadingSurface.hidden = true;
+    frame.hidden = false;
     noteBanner.hidden = true;
     noteBanner.replaceChildren();
   }
@@ -680,6 +704,15 @@ export function mountCodeRiverPanel(host, api) {
       toolbar.append(swSlot);
     }
 
+    const expandSlot = doc.createElement("span");
+    expandSlot.className = "ca-toolbar-slot";
+    expandSlot.innerHTML = mb.filterControls.toggleHtml({
+      key: "ca-river-expand",
+      label: "Expanded",
+      pressed: state.expanded,
+    });
+    toolbar.append(expandSlot);
+
     unbindToolbar = mb.filterControls.bind(toolbar, {
       onChange(key, value) {
         if (disposed) {
@@ -731,6 +764,11 @@ export function mountCodeRiverPanel(host, api) {
           state.showShockwaves = pressed;
           renderToolbar();
           paint("layout");
+        } else if (key === "ca-river-expand") {
+          state.expanded = pressed;
+          stageEl.classList.toggle("is-expanded", state.expanded);
+          renderToolbar();
+          paint("none");
         }
       },
       onMenuToggle(key, open) {
@@ -924,7 +962,11 @@ export function mountCodeRiverPanel(host, api) {
       right.textContent = "Click PR marker to pin lineage";
     } else if (hit?.structuredTip) {
       const tip = hit.structuredTip;
-      left.textContent = `${tip.label} · ${mb.formatInteger(tip.total)} ${cfg.unit}${soloNote}`;
+      const prCountText =
+        typeof tip.prValue === "number" && Number.isFinite(tip.prValue)
+          ? ` · ${mb.formatInteger(tip.prValue)} ${tip.prValue === 1 ? "commit" : "commits"}`
+          : "";
+      left.textContent = `${tip.label} · ${mb.formatInteger(tip.total)} ${cfg.unit}${prCountText}${soloNote}`;
       right.textContent = tip.rows
         .slice(0, 3)
         .map((r) => `${r.label} ${r.pct.toFixed(0)}%`)
@@ -971,7 +1013,11 @@ export function mountCodeRiverPanel(host, api) {
     }
 
     renderHistoryStatus();
+    if (payload.historyPending && !payload.history) {
+      return;
+    }
 
+    const defaultStageH = state.expanded ? EXPANDED_STAGE_HEIGHT : DEFAULT_STAGE_HEIGHT;
     const stageRect = stageEl.getBoundingClientRect?.();
     const cw = Math.max(
       260,
@@ -979,7 +1025,7 @@ export function mountCodeRiverPanel(host, api) {
     );
     const ch = Math.max(
       200,
-      Math.round(stageRect?.height || stageEl.clientHeight || DEFAULT_STAGE_HEIGHT),
+      Math.round(stageRect?.height || stageEl.clientHeight || defaultStageH),
     );
     const dpr = Math.min(3, Math.max(1, doc.defaultView?.devicePixelRatio || 1));
     const tw = Math.max(1, Math.round(cw * dpr));
@@ -1268,25 +1314,44 @@ export function mountCodeRiverPanel(host, api) {
   }
 
   return Object.freeze({
+    /** @param {MetabrowserProgressSnapshot | null} snapshot */
+    setProgress(snapshot) {
+      if (disposed) {
+        return;
+      }
+      payload = { ...payload, historyProgress: snapshot };
+      if (payload.historyPending && !payload.history) {
+        renderHistoryStatus();
+      }
+    },
     /** @param {RiverPayload} next */
     update(next) {
       if (disposed) {
         return;
       }
       const scopeChanged = next.path !== lastPath;
+      const historyChanged = next.history !== payload.history;
+      const pendingChanged = next.historyPending !== payload.historyPending;
+      const graphChanged = next.graph !== payload.graph;
+      const langChanged = next.activeLanguage !== payload.activeLanguage;
+      const progressChanged = next.historyProgress !== payload.historyProgress;
+      const hasGitHistory = Boolean(next.history?.git_available);
+
+      // Ignore unrelated /graph progress or Cycle Inspector updates when Git history is active.
       if (
         !scopeChanged &&
-        !next.history &&
-        !payload.history &&
-        next.historyPending &&
-        payload.historyPending &&
-        next.graph === payload.graph &&
-        next.activeLanguage === payload.activeLanguage
+        !historyChanged &&
+        !pendingChanged &&
+        !langChanged &&
+        (!graphChanged || hasGitHistory || next.historyPending)
       ) {
         payload = next;
-        renderHistoryStatus();
+        if (progressChanged && payload.historyPending && !payload.history) {
+          renderHistoryStatus();
+        }
         return;
       }
+
       payload = next;
       lastPath = next.path;
 
@@ -1301,6 +1366,12 @@ export function mountCodeRiverPanel(host, api) {
         slider.value = "100";
         playheadDateEl.textContent = "HEAD";
         resetBtn.hidden = true;
+      }
+
+      if (payload.historyPending && !payload.history) {
+        renderHistoryStatus();
+        renderToolbar();
+        return;
       }
 
       // If Git history just arrived while sitting on depth fallback, upgrade smoothly to Languages.

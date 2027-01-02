@@ -23,6 +23,7 @@ from metabrowser.builtin_plugins.code_analysis.fdu_runner import (
     MAX_VIZ_FILES_LIMIT,
     MAX_WORDS_PER_PAGE,
     MIN_WORDS_PER_PAGE,
+    REPORT_VIEWS,
     SIZE_MODES,
     TIME_MODES,
     CodeAnalysisError,
@@ -151,6 +152,25 @@ def _parse_int(
     return value, None
 
 
+def _parse_report_views(request: Request) -> tuple[tuple[str, ...] | None, str | None]:
+    raw = request.query_params.get("views")
+    if raw is None or not raw.strip():
+        return None, None
+    allowed = set(REPORT_VIEWS)
+    seen: list[str] = []
+    for part in raw.split(","):
+        token = part.strip().lower()
+        if not token:
+            continue
+        if token not in allowed:
+            return None, f"unknown report view {part.strip()!r}"
+        if token not in seen:
+            seen.append(token)
+    if not seen:
+        return None, "views must name at least one supported report view"
+    return tuple(seen), None
+
+
 def _parse_languages(request: Request) -> tuple[tuple[GraphLanguage, ...] | None, str | None]:
     raw = request.query_params.get("lang")
     if raw is None or not raw.strip():
@@ -259,6 +279,10 @@ async def report_handler(request: Request) -> Response:
     if err is not None:
         return _error_response(400, err, code="invalid_parameter", param="viz_limit")
 
+    views, err = _parse_report_views(request)
+    if err is not None:
+        return _error_response(400, err, code="invalid_parameter", param="views")
+
     fresh, err = _parse_bool(request, "fresh", default=False)
     if err is not None:
         return _error_response(400, err, code="invalid_parameter", param="fresh")
@@ -277,6 +301,7 @@ async def report_handler(request: Request) -> Response:
             words_per_page=words_per_page,
             include_files=include_files,
             viz_limit=viz_limit,
+            views=views,
             fresh=fresh,
         ),
         error_mapper=_map_code_analysis_error,

@@ -15,6 +15,9 @@ import asyncio
 import json
 import os
 import posixpath
+import queue
+import threading
+import weakref
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -90,7 +93,6 @@ REPORT_VIEWS: Final[tuple[str, ...]] = (
     "largest",
     "recent",
 )
-_REPORT_VIEWS_ARG: Final[str] = ",".join(REPORT_VIEWS)
 
 # Measured 2026-12-30 with fdu 0.8.1 on the Metabrowser repository:
 #   - 11-view report (--analyze=metrics --type-mix=6 --depth=3 --limit=50 --ignored=exclude):
@@ -114,6 +116,42 @@ FDU_GRAPH_MAX_LINE_BYTES: Final[int] = 2 * 1024 * 1024
 FDU_GRAPH_SUBTREE_BATCH_SIZE: Final[int] = 32
 FDU_GRAPH_MAX_MIXED_DIRS: Final[int] = 200
 FDU_GRAPH_DEPTH1_CONCURRENCY: Final[int] = 4
+
+# Cap simultaneous top-level `fdu` flights across folders so rapid folder navigation never
+# spawns unbounded parallel CPU storms.
+FDU_MAX_CONCURRENT_FLIGHTS: Final[int] = 2
+_FDU_FLIGHT_SEMAPHORES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+    weakref.WeakKeyDictionary()
+)
+
+# Batch size for offloading `fdu --extract=graph` JSONL parsing onto a background worker
+# thread so 45 MiB+ streams never stall the asyncio event loop or delay NDJSON progress flushes.
+_JSONL_PARSE_BATCH_SIZE: Final[int] = 128
+
+# Ephemeral Python bytecode/test tool caches that never hold authored source trees.
+# Measured 2027-01-01 on Metabrowser: ignoring `__pycache__` in `partition_clean_subtrees()`
+# collapses 35 depth-1 fallback `fdu` spawns + 23 recursive splits down to 6 clean recursive
+# roots in ONE single `fdu` invocation, while `.venv`, `node_modules`, `target`, `dist`, and
+# `vendor` remain strictly isolated (and `allowed_files` still filters every emitted path).
+_HARMLESS_EXCLUDED_DIRS: Final[frozenset[str]] = frozenset(
+    {
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".hypothesis",
+    }
+)
+
+
+def _fdu_flight_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _FDU_FLIGHT_SEMAPHORES.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(FDU_MAX_CONCURRENT_FLIGHTS)
+        _FDU_FLIGHT_SEMAPHORES[loop] = sem
+    return sem
+
 
 REPORT_INITIAL_PROGRESS: Final[ProgressSnapshot] = ProgressSnapshot(
     label="Analyzing code metrics",
@@ -434,7 +472,10 @@ def _build_report_request(
     words_per_page: int,
     include_files: bool,
     viz_limit: int,
+    views: Sequence[str] | None = None,
 ) -> tuple[tuple[object, ...], Callable[[ProgressReporter], Awaitable[dict[str, object]]]]:
+    resolved_views = tuple(views) if views else REPORT_VIEWS
+    views_arg = ",".join(resolved_views)
     cache_key: tuple[object, ...] = (
         "report",
         str(target_dir),
@@ -448,60 +489,21 @@ def _build_report_request(
         words_per_page,
         include_files,
         viz_limit if include_files else 0,
+        resolved_views,
         status.fdu_version,
         status.graph_languages,
     )
 
     async def _compute(_reporter: ProgressReporter) -> dict[str, object]:
-        cache_dir = await asyncio.to_thread(resolve_fdu_cache_dir)
-        report_args = [
-            str(target_dir),
-            f"--view={_REPORT_VIEWS_ARG}",
-            "--analyze=metrics",
-            f"--type-mix={type_mix}",
-            f"--depth={depth}",
-            f"--limit={limit}",
-            *_selection_flags(ignored),
-            f"--size={size}",
-            f"--time={time_mode}",
-            f"--words-per-page={words_per_page}",
-            *_cache_flags(cache_dir),
-            "--allow-partial",
-            "--format=json",
-            "--quiet",
-        ]
-        try:
-            res = await run_plugin_cli(
-                "fdu",
-                report_args,
-                plugin_name="code-analysis",
-                executable=fdu_path,
-                timeout_s=FDU_REPORT_TIMEOUT_S,
-                max_stdout_bytes=FDU_REPORT_MAX_BYTES,
-                span_name="fdu report",
-                log_args=report_args[1:],
-                redact_paths=(target_dir, cache_dir, fdu_path),
-            )
-        except ToolExecutionError as exc:
-            raise _map_tool_error(exc, target_dir=target_dir, fdu_path=fdu_path) from exc
-
-        raw = _parse_fdu_report_json(
-            res.stdout,
-            res.stderr,
-            res.returncode,
-            target_dir=target_dir,
-            fdu_path=fdu_path,
-        )
-
-        files_slice: tuple[list[dict[str, Any]], dict[str, Any] | None] | None = None
-        if include_files:
-            files_args = [
+        async with _fdu_flight_semaphore():
+            cache_dir = await asyncio.to_thread(resolve_fdu_cache_dir)
+            report_args = [
                 str(target_dir),
-                "--view=files",
-                "--kind=file",
+                f"--view={views_arg}",
                 "--analyze=metrics",
-                "--sort=code_lines",
-                f"--limit={viz_limit}",
+                f"--type-mix={type_mix}",
+                f"--depth={depth}",
+                f"--limit={limit}",
                 *_selection_flags(ignored),
                 f"--size={size}",
                 f"--time={time_mode}",
@@ -512,55 +514,102 @@ def _build_report_request(
                 "--quiet",
             ]
             try:
-                files_res = await run_plugin_cli(
+                res = await run_plugin_cli(
                     "fdu",
-                    files_args,
+                    report_args,
                     plugin_name="code-analysis",
                     executable=fdu_path,
                     timeout_s=FDU_REPORT_TIMEOUT_S,
                     max_stdout_bytes=FDU_REPORT_MAX_BYTES,
-                    span_name="fdu files",
-                    log_args=files_args[1:],
+                    span_name="fdu report",
+                    log_args=report_args[1:],
                     redact_paths=(target_dir, cache_dir, fdu_path),
                 )
             except ToolExecutionError as exc:
                 raise _map_tool_error(exc, target_dir=target_dir, fdu_path=fdu_path) from exc
-            files_raw = normalize_fdu_value(
-                _parse_fdu_report_json(
-                    files_res.stdout,
-                    files_res.stderr,
-                    files_res.returncode,
-                    target_dir=target_dir,
-                    fdu_path=fdu_path,
-                )
-            )
-            compact_rows: list[dict[str, Any]] = []
-            files_bound: dict[str, Any] | None = None
-            for entry in files_raw.get("reports", ()):
-                if isinstance(entry, Mapping) and entry.get("view") == "files":
-                    bound = entry.get("bound")
-                    files_bound = dict(bound) if isinstance(bound, Mapping) else None
-                    for row in entry.get("files", ()):
-                        if isinstance(row, Mapping):
-                            compact_rows.append(
-                                _extract_compact_file_row(row, served_base_path=served_base_path)
-                            )
-            files_slice = (compact_rows, files_bound)
 
-        return _normalize_report_payload(
-            raw,
-            status=status,
-            served_base_path=served_base_path,
-            ignored=ignored,
-            size=size,
-            time_mode=time_mode,
-            depth=depth,
-            limit=limit,
-            type_mix=type_mix,
-            words_per_page=words_per_page,
-            include_files=include_files,
-            files_slice=files_slice,
-        )
+            files_res = None
+            if include_files:
+                files_args = [
+                    str(target_dir),
+                    "--view=files",
+                    "--kind=file",
+                    "--analyze=metrics",
+                    "--sort=code_lines",
+                    f"--limit={viz_limit}",
+                    *_selection_flags(ignored),
+                    f"--size={size}",
+                    f"--time={time_mode}",
+                    f"--words-per-page={words_per_page}",
+                    *_cache_flags(cache_dir),
+                    "--allow-partial",
+                    "--format=json",
+                    "--quiet",
+                ]
+                try:
+                    files_res = await run_plugin_cli(
+                        "fdu",
+                        files_args,
+                        plugin_name="code-analysis",
+                        executable=fdu_path,
+                        timeout_s=FDU_REPORT_TIMEOUT_S,
+                        max_stdout_bytes=FDU_REPORT_MAX_BYTES,
+                        span_name="fdu files",
+                        log_args=files_args[1:],
+                        redact_paths=(target_dir, cache_dir, fdu_path),
+                    )
+                except ToolExecutionError as exc:
+                    raise _map_tool_error(exc, target_dir=target_dir, fdu_path=fdu_path) from exc
+
+        def _decode_and_normalize() -> dict[str, object]:
+            raw = _parse_fdu_report_json(
+                res.stdout,
+                res.stderr,
+                res.returncode,
+                target_dir=target_dir,
+                fdu_path=fdu_path,
+            )
+            files_slice: tuple[list[dict[str, Any]], dict[str, Any] | None] | None = None
+            if files_res is not None:
+                files_raw = normalize_fdu_value(
+                    _parse_fdu_report_json(
+                        files_res.stdout,
+                        files_res.stderr,
+                        files_res.returncode,
+                        target_dir=target_dir,
+                        fdu_path=fdu_path,
+                    )
+                )
+                compact_rows: list[dict[str, Any]] = []
+                files_bound: dict[str, Any] | None = None
+                for entry in files_raw.get("reports", ()):
+                    if isinstance(entry, Mapping) and entry.get("view") == "files":
+                        bound = entry.get("bound")
+                        files_bound = dict(bound) if isinstance(bound, Mapping) else None
+                        for row in entry.get("files", ()):
+                            if isinstance(row, Mapping):
+                                compact_rows.append(
+                                    _extract_compact_file_row(
+                                        row, served_base_path=served_base_path
+                                    )
+                                )
+                files_slice = (compact_rows, files_bound)
+            return _normalize_report_payload(
+                raw,
+                status=status,
+                served_base_path=served_base_path,
+                ignored=ignored,
+                size=size,
+                time_mode=time_mode,
+                depth=depth,
+                limit=limit,
+                type_mix=type_mix,
+                words_per_page=words_per_page,
+                include_files=include_files,
+                files_slice=files_slice,
+            )
+
+        return await asyncio.to_thread(_decode_and_normalize)
 
     return cache_key, _compute
 
@@ -578,6 +627,7 @@ async def stream_fdu_report(
     words_per_page: int = DEFAULT_WORDS_PER_PAGE,
     include_files: bool = False,
     viz_limit: int = DEFAULT_VIZ_FILES_LIMIT,
+    views: Sequence[str] | None = None,
     fresh: bool = False,
 ) -> AsyncIterator[dict[str, object]]:
     """Stream progress frames and final normalized ``fdu.report/14–15`` metrics."""
@@ -596,6 +646,7 @@ async def stream_fdu_report(
         words_per_page=words_per_page,
         include_files=include_files,
         viz_limit=viz_limit,
+        views=views,
     )
     return report_cache.stream(
         cache_key,
@@ -618,9 +669,10 @@ async def run_fdu_report(
     words_per_page: int = DEFAULT_WORDS_PER_PAGE,
     include_files: bool = False,
     viz_limit: int = DEFAULT_VIZ_FILES_LIMIT,
+    views: Sequence[str] | None = None,
     fresh: bool = False,
 ) -> dict[str, object]:
-    """Run ``fdu.report/14–15`` across all 11 views with caching and single-flight dedup."""
+    """Run ``fdu.report/14–15`` across requested views with caching and single-flight dedup."""
     status, fdu_path = await _require_ready_fdu(fresh=fresh)
     cache_key, compute = _build_report_request(
         target_dir,
@@ -636,6 +688,7 @@ async def run_fdu_report(
         words_per_page=words_per_page,
         include_files=include_files,
         viz_limit=viz_limit,
+        views=views,
     )
     return await report_cache.get_or_compute(
         cache_key,
@@ -792,7 +845,7 @@ def partition_clean_subtrees(
                     child_rel = f"{d}/{entry.name}" if d else entry.name
                     if child_rel in retained_dirs:
                         children.append(child_rel)
-                    else:
+                    elif entry.name not in _HARMLESS_EXCLUDED_DIRS:
                         excluded = True
         except OSError:
             excluded = True
@@ -837,6 +890,7 @@ async def _stream_graph_invocation(
     scan_depth: int | None,
     allowed_files: frozenset[str] | None,
     reporter: ProgressReporter | None = None,
+    acc_lock: threading.Lock | None = None,
 ) -> None:
     fs_roots = [str(target_dir / r) if r else str(target_dir) for r in rel_roots]
     root_prefixes = {f"r{idx}": rel for idx, rel in enumerate(rel_roots)}
@@ -860,17 +914,43 @@ async def _stream_graph_invocation(
         root_prefixes=root_prefixes,
         allowed_files=allowed_files,
     )
+    batch_queue: queue.SimpleQueue[list[bytes] | None] = queue.SimpleQueue()
+    worker_errors: list[BaseException] = []
+    pending_batch: list[bytes] = []
+
+    def _drain_batches() -> None:
+        try:
+            while (batch := batch_queue.get()) is not None:
+                if acc_lock is not None:
+                    with acc_lock:
+                        prev_files = acc.file_count
+                        for raw_line in batch:
+                            consumer.on_line(raw_line)
+                        if reporter is not None:
+                            delta = acc.file_count - prev_files
+                            if delta > 0:
+                                reporter.advance(delta)
+                else:
+                    prev_files = acc.file_count
+                    for raw_line in batch:
+                        consumer.on_line(raw_line)
+                    if reporter is not None:
+                        delta = acc.file_count - prev_files
+                        if delta > 0:
+                            reporter.advance(delta)
+        except BaseException as exc:
+            worker_errors.append(exc)
 
     def _on_line(raw_line: bytes) -> None:
-        if reporter is None:
-            consumer.on_line(raw_line)
-            return
-        prev_files = len(acc._files)
-        consumer.on_line(raw_line)
-        delta = len(acc._files) - prev_files
-        if delta > 0:
-            reporter.advance(delta)
+        if worker_errors:
+            raise worker_errors[0]
+        pending_batch.append(raw_line)
+        if len(pending_batch) >= _JSONL_PARSE_BATCH_SIZE:
+            batch_queue.put(pending_batch.copy())
+            pending_batch.clear()
 
+    worker_task = asyncio.create_task(asyncio.to_thread(_drain_batches))
+    stream_cancelled = False
     try:
         returncode, stderr = await stream_plugin_cli_lines(
             "fdu",
@@ -890,6 +970,21 @@ async def _stream_graph_invocation(
         raise CodeAnalysisError(str(exc), code="unsupported_schema") from exc
     except ToolExecutionError as exc:
         raise _map_tool_error(exc, target_dir=target_dir, fdu_path=fdu_path) from exc
+    except BaseException:
+        stream_cancelled = True
+        raise
+    finally:
+        if pending_batch and not stream_cancelled and not worker_errors:
+            batch_queue.put(pending_batch.copy())
+            pending_batch.clear()
+        batch_queue.put(None)
+        await asyncio.shield(worker_task)
+
+    if worker_errors:
+        err = worker_errors[0]
+        if isinstance(err, UnsupportedGraphSchemaError):
+            raise CodeAnalysisError(str(err), code="unsupported_schema") from err
+        raise err
 
     if returncode not in (0, 2):
         detail = redact_host_paths(
@@ -951,17 +1046,20 @@ async def _fetch_graph_population(
     except ToolExecutionError as exc:
         raise _map_tool_error(exc, target_dir=target_dir, fdu_path=fdu_path) from exc
 
-    pop_raw = _parse_fdu_report_json(
-        pop_res.stdout,
-        pop_res.stderr,
-        pop_res.returncode,
-        target_dir=target_dir,
-        fdu_path=fdu_path,
-    )
-    return _extract_metrics_hints_and_dirs(
-        pop_raw,
-        requested_languages=requested_languages,
-    )
+    def _decode_population() -> tuple[dict[str, FileMetricsHint], set[str], set[str]]:
+        pop_raw = _parse_fdu_report_json(
+            pop_res.stdout,
+            pop_res.stderr,
+            pop_res.returncode,
+            target_dir=target_dir,
+            fdu_path=fdu_path,
+        )
+        return _extract_metrics_hints_and_dirs(
+            pop_raw,
+            requested_languages=requested_languages,
+        )
+
+    return await asyncio.to_thread(_decode_population)
 
 
 def _build_graph_request(
@@ -992,175 +1090,185 @@ def _build_graph_request(
     )
 
     async def _compute(reporter: ProgressReporter) -> dict[str, object]:
-        cache_dir = await asyncio.to_thread(resolve_fdu_cache_dir)
-        acc = GraphAccumulator(max_symbols_per_file=max_symbols_per_file)
+        async with _fdu_flight_semaphore():
+            cache_dir = await asyncio.to_thread(resolve_fdu_cache_dir)
+            acc = GraphAccumulator(max_symbols_per_file=max_symbols_per_file)
+            acc_lock = threading.Lock()
 
-        # Single-pass fdu.graph/2 optimization: skip the duplicate `--view=files` pre-pass
-        # when fdu advertises embedded file metrics and native `--ignored` support.
-        if single_pass:
-            await _stream_graph_invocation(
-                acc,
-                fdu_path=fdu_path,
-                target_dir=target_dir,
-                rel_roots=[""],
-                cache_dir=cache_dir,
-                ignored=ignored,
-                requested_languages=requested_languages,
-                scan_depth=None,
-                allowed_files=None,
-                reporter=reporter,
-            )
-            metrics_by_path: dict[str, FileMetricsHint] = {}
-            if acc.file_count > 0 and (
-                not acc.has_embedded_metrics or acc.fdu_schema == "fdu.graph/1"
-            ):
-                metrics_by_path, _, _ = await _fetch_graph_population(
-                    target_dir,
+            # Single-pass fdu.graph/2 optimization: skip the duplicate `--view=files` pre-pass
+            # when fdu advertises embedded file metrics and native `--ignored` support.
+            if single_pass:
+                await _stream_graph_invocation(
+                    acc,
                     fdu_path=fdu_path,
+                    target_dir=target_dir,
+                    rel_roots=[""],
                     cache_dir=cache_dir,
                     ignored=ignored,
                     requested_languages=requested_languages,
+                    scan_depth=None,
+                    allowed_files=None,
+                    reporter=reporter,
+                    acc_lock=acc_lock,
                 )
-            return acc.finalize(
-                served_base_path=served_base_path,
-                ignored_mode=ignored,
-                requested_languages=requested_languages,
-                metrics_by_path=metrics_by_path,
-                max_files=max_files,
-                max_symbols_per_file=max_symbols_per_file,
-                strategy="native" if acc.file_count > 0 else "empty",
-                supported_languages=status.graph_languages,
-            )
-
-        # Fetch retained population membership and code-line metrics in one fast pass
-        # (reusing fdu's content sidecars from `/report`).
-        metrics_by_path, allowed_files, retained_dirs = await _fetch_graph_population(
-            target_dir,
-            fdu_path=fdu_path,
-            cache_dir=cache_dir,
-            ignored=ignored,
-            requested_languages=requested_languages,
-        )
-
-        if not allowed_files:
-            return acc.finalize(
-                served_base_path=served_base_path,
-                ignored_mode=ignored,
-                requested_languages=requested_languages,
-                metrics_by_path=metrics_by_path,
-                max_files=max_files,
-                max_symbols_per_file=max_symbols_per_file,
-                strategy="empty",
-                supported_languages=status.graph_languages,
-            )
-
-        reporter.set_total(len(allowed_files))
-
-        if ignored == "include" or status.graph_ignored_flag_supported:
-            await _stream_graph_invocation(
-                acc,
-                fdu_path=fdu_path,
-                target_dir=target_dir,
-                rel_roots=[""],
-                cache_dir=cache_dir,
-                ignored=ignored if status.graph_ignored_flag_supported else None,
-                requested_languages=requested_languages,
-                scan_depth=None,
-                allowed_files=frozenset(allowed_files),
-                reporter=reporter,
-            )
-            return acc.finalize(
-                served_base_path=served_base_path,
-                ignored_mode=ignored,
-                requested_languages=requested_languages,
-                metrics_by_path=metrics_by_path,
-                max_files=max_files,
-                max_symbols_per_file=max_symbols_per_file,
-                strategy="native",
-                supported_languages=status.graph_languages,
-            )
-
-        # Fallback for fdu 0.8.1 when `--extract=graph` refuses `--ignored`.
-        allowed_frozen = frozenset(allowed_files)
-        if ignored == "exclude":
-            recursive_roots, depth1_roots = await asyncio.to_thread(
-                partition_clean_subtrees,
-                target_dir,
-                allowed_files=allowed_files,
-                retained_dirs=retained_dirs,
-            )
-        else:
-            recursive_roots = []
-            depth1_roots = sorted(
-                {
-                    "" if posixpath.dirname(rel) == "." else posixpath.dirname(rel)
-                    for rel in allowed_files
-                }
-            )
-
-        for start in range(0, len(recursive_roots), FDU_GRAPH_SUBTREE_BATCH_SIZE):
-            batch = recursive_roots[start : start + FDU_GRAPH_SUBTREE_BATCH_SIZE]
-            await _stream_graph_invocation(
-                acc,
-                fdu_path=fdu_path,
-                target_dir=target_dir,
-                rel_roots=batch,
-                cache_dir=cache_dir,
-                ignored=None,
-                requested_languages=requested_languages,
-                scan_depth=None,
-                allowed_files=allowed_frozen,
-                reporter=reporter,
-            )
-
-        if len(depth1_roots) > FDU_GRAPH_MAX_MIXED_DIRS:
-            acc.mark_incomplete(
-                f"mixed-directory fallback capped at {FDU_GRAPH_MAX_MIXED_DIRS} directories"
-            )
-            depth1_roots = depth1_roots[:FDU_GRAPH_MAX_MIXED_DIRS]
-
-        # Depth-1 roots can be nested (e.g. "" and "src"), and fdu rejects nested roots in
-        # one multi-root invocation, so run mixed directories with --scan-depth=1 under a
-        # bounded semaphore. All stream callbacks mutate `acc` on the single event-loop
-        # thread and `acc.finalize()` sorts paths and edges deterministically.
-        if depth1_roots:
-            sem = asyncio.Semaphore(FDU_GRAPH_DEPTH1_CONCURRENCY)
-
-            async def _run_depth1(mixed_dir: str) -> None:
-                async with sem:
-                    await _stream_graph_invocation(
-                        acc,
+                metrics_by_path: dict[str, FileMetricsHint] = {}
+                if acc.file_count > 0 and (
+                    not acc.has_embedded_metrics or acc.fdu_schema == "fdu.graph/1"
+                ):
+                    metrics_by_path, _, _ = await _fetch_graph_population(
+                        target_dir,
                         fdu_path=fdu_path,
-                        target_dir=target_dir,
-                        rel_roots=[mixed_dir],
                         cache_dir=cache_dir,
-                        ignored=None,
+                        ignored=ignored,
                         requested_languages=requested_languages,
-                        scan_depth=1,
-                        allowed_files=allowed_frozen,
-                        reporter=reporter,
                     )
+                return await asyncio.to_thread(
+                    acc.finalize,
+                    served_base_path=served_base_path,
+                    ignored_mode=ignored,
+                    requested_languages=requested_languages,
+                    metrics_by_path=metrics_by_path,
+                    max_files=max_files,
+                    max_symbols_per_file=max_symbols_per_file,
+                    strategy="native" if acc.file_count > 0 else "empty",
+                    supported_languages=status.graph_languages,
+                )
 
-            tasks = [asyncio.create_task(_run_depth1(mixed_dir)) for mixed_dir in depth1_roots]
-            try:
-                await asyncio.gather(*tasks)
-            except BaseException:
-                for task in tasks:
-                    if not task.done():
-                        task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
-                raise
+            # Fetch retained population membership and code-line metrics in one fast pass
+            # (reusing fdu's content sidecars from `/report`).
+            metrics_by_path, allowed_files, retained_dirs = await _fetch_graph_population(
+                target_dir,
+                fdu_path=fdu_path,
+                cache_dir=cache_dir,
+                ignored=ignored,
+                requested_languages=requested_languages,
+            )
 
-        return acc.finalize(
-            served_base_path=served_base_path,
-            ignored_mode=ignored,
-            requested_languages=requested_languages,
-            metrics_by_path=metrics_by_path,
-            max_files=max_files,
-            max_symbols_per_file=max_symbols_per_file,
-            strategy="subtree_fallback",
-            supported_languages=status.graph_languages,
-        )
+            if not allowed_files:
+                return await asyncio.to_thread(
+                    acc.finalize,
+                    served_base_path=served_base_path,
+                    ignored_mode=ignored,
+                    requested_languages=requested_languages,
+                    metrics_by_path=metrics_by_path,
+                    max_files=max_files,
+                    max_symbols_per_file=max_symbols_per_file,
+                    strategy="empty",
+                    supported_languages=status.graph_languages,
+                )
+
+            reporter.set_total(len(allowed_files))
+
+            if ignored == "include" or status.graph_ignored_flag_supported:
+                await _stream_graph_invocation(
+                    acc,
+                    fdu_path=fdu_path,
+                    target_dir=target_dir,
+                    rel_roots=[""],
+                    cache_dir=cache_dir,
+                    ignored=ignored if status.graph_ignored_flag_supported else None,
+                    requested_languages=requested_languages,
+                    scan_depth=None,
+                    allowed_files=frozenset(allowed_files),
+                    reporter=reporter,
+                    acc_lock=acc_lock,
+                )
+                return await asyncio.to_thread(
+                    acc.finalize,
+                    served_base_path=served_base_path,
+                    ignored_mode=ignored,
+                    requested_languages=requested_languages,
+                    metrics_by_path=metrics_by_path,
+                    max_files=max_files,
+                    max_symbols_per_file=max_symbols_per_file,
+                    strategy="native",
+                    supported_languages=status.graph_languages,
+                )
+
+            # Fallback for fdu 0.8.1 when `--extract=graph` refuses `--ignored`.
+            allowed_frozen = frozenset(allowed_files)
+            if ignored == "exclude":
+                recursive_roots, depth1_roots = await asyncio.to_thread(
+                    partition_clean_subtrees,
+                    target_dir,
+                    allowed_files=allowed_files,
+                    retained_dirs=retained_dirs,
+                )
+            else:
+                recursive_roots = []
+                depth1_roots = sorted(
+                    {
+                        "" if posixpath.dirname(rel) == "." else posixpath.dirname(rel)
+                        for rel in allowed_files
+                    }
+                )
+
+            for start in range(0, len(recursive_roots), FDU_GRAPH_SUBTREE_BATCH_SIZE):
+                batch = recursive_roots[start : start + FDU_GRAPH_SUBTREE_BATCH_SIZE]
+                await _stream_graph_invocation(
+                    acc,
+                    fdu_path=fdu_path,
+                    target_dir=target_dir,
+                    rel_roots=batch,
+                    cache_dir=cache_dir,
+                    ignored=None,
+                    requested_languages=requested_languages,
+                    scan_depth=None,
+                    allowed_files=allowed_frozen,
+                    reporter=reporter,
+                    acc_lock=acc_lock,
+                )
+
+            if len(depth1_roots) > FDU_GRAPH_MAX_MIXED_DIRS:
+                acc.mark_incomplete(
+                    f"mixed-directory fallback capped at {FDU_GRAPH_MAX_MIXED_DIRS} directories"
+                )
+                depth1_roots = depth1_roots[:FDU_GRAPH_MAX_MIXED_DIRS]
+
+            # Depth-1 roots can be nested (e.g. "" and "src"), and fdu rejects nested roots in
+            # one multi-root invocation, so run mixed directories with --scan-depth=1 under a
+            # bounded semaphore. Worker threads serialize mutations to `acc` and `reporter`
+            # under `acc_lock` and `acc.finalize()` sorts paths and edges deterministically.
+            if depth1_roots:
+                sem = asyncio.Semaphore(FDU_GRAPH_DEPTH1_CONCURRENCY)
+
+                async def _run_depth1(mixed_dir: str) -> None:
+                    async with sem:
+                        await _stream_graph_invocation(
+                            acc,
+                            fdu_path=fdu_path,
+                            target_dir=target_dir,
+                            rel_roots=[mixed_dir],
+                            cache_dir=cache_dir,
+                            ignored=None,
+                            requested_languages=requested_languages,
+                            scan_depth=1,
+                            allowed_files=allowed_frozen,
+                            reporter=reporter,
+                            acc_lock=acc_lock,
+                        )
+
+                tasks = [asyncio.create_task(_run_depth1(mixed_dir)) for mixed_dir in depth1_roots]
+                try:
+                    await asyncio.gather(*tasks)
+                except BaseException:
+                    for task in tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                    raise
+
+            return await asyncio.to_thread(
+                acc.finalize,
+                served_base_path=served_base_path,
+                ignored_mode=ignored,
+                requested_languages=requested_languages,
+                metrics_by_path=metrics_by_path,
+                max_files=max_files,
+                max_symbols_per_file=max_symbols_per_file,
+                strategy="subtree_fallback",
+                supported_languages=status.graph_languages,
+            )
 
     return cache_key, _compute
 
@@ -1241,6 +1349,7 @@ __all__ = [
     "FDU_GRAPH_MAX_TOTAL_BYTES",
     "FDU_GRAPH_SUBTREE_BATCH_SIZE",
     "FDU_GRAPH_TIMEOUT_S",
+    "FDU_MAX_CONCURRENT_FLIGHTS",
     "FDU_REPORT_MAX_BYTES",
     "FDU_REPORT_TIMEOUT_S",
     "GRAPH_INITIAL_PROGRESS",

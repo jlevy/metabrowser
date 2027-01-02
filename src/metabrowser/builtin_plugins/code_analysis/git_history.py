@@ -16,9 +16,17 @@ distribution keys used by Folder Overview, Treemap, and ``/api/plugin/code-analy
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import gzip
+import hashlib
+import json
+import os
 import posixpath
 import re
 import sys
+import threading
+import time
 from collections import Counter, defaultdict, deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -26,7 +34,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, cast
 
-from metabrowser.builtin_plugins.code_analysis.cache import history_cache, raw_history_cache
+from metabrowser.builtin_plugins.code_analysis.cache import (
+    history_cache,
+    raw_history_cache,
+    resolve_history_cache_dir,
+)
 from metabrowser.builtin_plugins.code_analysis.graph_model import (
     classify_file_role,
     classify_module_group,
@@ -80,6 +92,10 @@ MAX_PR_WALK_COMMITS: Final[int] = 64
 MAX_PR_COMMIT_POINTS: Final[int] = 24
 MAX_FILE_MOD_POINTS: Final[int] = 48
 MAX_FILE_CHURN_ENTRIES: Final[int] = 5000
+
+RAW_HISTORY_DISK_CACHE_SCHEMA: Final[str] = "metabrowser.code_analysis.raw_history_disk/1"
+RAW_HISTORY_DISK_CACHE_MAX_FILES: Final[int] = 8
+_SAFE_SHA_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-fA-F]{7,64}$")
 
 _PR_MERGE_RE: Final[re.Pattern[str]] = re.compile(r"^Merge pull request #(\d+)\b", re.IGNORECASE)
 _PR_MERGE_FROM_RE: Final[re.Pattern[str]] = re.compile(
@@ -647,6 +663,112 @@ def _choose_time_buckets(
     return _fallback_fine()
 
 
+def _history_disk_cache_path(repo_root: Path, head_sha: str) -> Path | None:
+    if not _SAFE_SHA_RE.match(head_sha):
+        return None
+    cache_dir = resolve_history_cache_dir()
+    if cache_dir is None:
+        return None
+    repo_hash = hashlib.sha256(str(repo_root).encode("utf-8")).hexdigest()[:16]
+    return cache_dir / f"v1-{repo_hash}-{head_sha.lower()}.json.gz"
+
+
+def _load_raw_history_from_disk(repo_root: Path, head_sha: str) -> RawRepoHistory | None:
+    """Load an immutable ``(repo_root, head_sha)`` commit stream from compressed disk cache."""
+    path = _history_disk_cache_path(repo_root, head_sha)
+    if path is None or not path.is_file():
+        return None
+    try:
+        with gzip.open(path, "rb") as fh:
+            raw_obj = json.loads(fh.read())
+        if not isinstance(raw_obj, dict) or raw_obj.get("schema") != RAW_HISTORY_DISK_CACHE_SCHEMA:
+            return None
+        commits_out: list[RawCommit] = []
+        for entry in raw_obj.get("commits", ()):
+            if not isinstance(entry, list) or len(entry) != 7:
+                return None
+            full_sha, short_sha, ts, author, parents, subject, files = entry
+            parsed_files = tuple(
+                (sys.intern(str(fp)), int(add_n), int(del_n)) for fp, add_n, del_n in files
+            )
+            commits_out.append(
+                RawCommit(
+                    full_sha=str(full_sha),
+                    short_sha=str(short_sha),
+                    ts=int(ts),
+                    author=str(author),
+                    parents=tuple(str(p) for p in parents),
+                    subject=str(subject),
+                    files=parsed_files,
+                )
+            )
+        parent_map: dict[str, tuple[tuple[str, ...], int]] = {}
+        for item in raw_obj.get("parent_map", ()):
+            if isinstance(item, list) and len(item) == 3:
+                sha, parents, ct = item
+                parent_map[str(sha)] = (tuple(str(p) for p in parents), int(ct))
+        mainline = frozenset(str(s) for s in raw_obj.get("mainline_shas", ()))
+        return RawRepoHistory(
+            commits=tuple(commits_out),
+            used_first_parent=bool(raw_obj.get("used_first_parent")),
+            truncated=bool(raw_obj.get("truncated")),
+            parent_map=parent_map,
+            mainline_shas=mainline,
+        )
+    except (OSError, ValueError, TypeError, KeyError):
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
+        return None
+
+
+def _save_raw_history_to_disk(repo_root: Path, head_sha: str, raw: RawRepoHistory) -> None:
+    """Atomically persist a complete ``RawRepoHistory`` and prune old entries."""
+    if raw.truncated or not raw.commits:
+        return
+    path = _history_disk_cache_path(repo_root, head_sha)
+    if path is None:
+        return
+    payload = {
+        "schema": RAW_HISTORY_DISK_CACHE_SCHEMA,
+        "used_first_parent": raw.used_first_parent,
+        "truncated": raw.truncated,
+        "commits": [
+            [
+                c.full_sha,
+                c.short_sha,
+                c.ts,
+                c.author,
+                list(c.parents),
+                c.subject,
+                [[fp, add_n, del_n] for fp, add_n, del_n in c.files],
+            ]
+            for c in raw.commits
+        ],
+        "parent_map": [[sha, list(parents), ct] for sha, (parents, ct) in raw.parent_map.items()],
+        "mainline_shas": sorted(raw.mainline_shas),
+    }
+    tmp_name = f".tmp-{os.getpid()}-{threading.get_ident()}-{time.monotonic_ns()}.json.gz"
+    tmp_path = path.parent / tmp_name
+    try:
+        encoded = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        with gzip.open(tmp_path, "wb", compresslevel=4) as fh:
+            fh.write(encoded)
+        os.replace(tmp_path, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+        return
+
+    with contextlib.suppress(OSError):
+        entries = sorted(
+            (p for p in path.parent.glob("v1-*.json.gz") if p.is_file()),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for stale in entries[RAW_HISTORY_DISK_CACHE_MAX_FILES:]:
+            stale.unlink(missing_ok=True)
+
+
 async def _stream_commit_log(
     location: GitLocation,
     *,
@@ -654,13 +776,16 @@ async def _stream_commit_log(
     timeout_s: float,
     reporter: ProgressReporter | None,
 ) -> tuple[list[RawCommit], bool, int]:
-    """Stream repo-wide ``git log -z --numstat`` tokens into compact :class:`RawCommit`s."""
+    """Stream repo-wide ``git log -z --numstat`` tokens into compact :class:`RawCommit`s.
+
+    Streams from ``HEAD`` backward (avoiding ``git log --reverse``'s full-history buffering
+    stall before byte 1) and reverses into chronological order after streaming completes.
+    """
     args = ["log"]
     if first_parent:
         args.append("--first-parent")
     args.extend(
         [
-            "--reverse",
             "-z",
             "--no-renames",
             "--no-textconv",
@@ -758,6 +883,7 @@ async def _stream_commit_log(
         returncode = 1
 
     _flush_current()
+    commits.reverse()
     if returncode != 0 and commits:
         truncated = True
     return commits, truncated, returncode
@@ -766,20 +892,39 @@ async def _stream_commit_log(
 async def _collect_raw_repo_history(
     repo_location: GitLocation,
     *,
+    repo_root: Path | None = None,
+    head_sha: str | None = None,
+    fresh: bool = False,
     reporter: ProgressReporter | None = None,
 ) -> RawRepoHistory:
     """Stream and parse repo-wide commit history once for ``(repo_root, head_sha)``."""
-    count_str = (
-        await _run_git_text(
+    if not fresh and head_sha and repo_root is not None:
+        cached_disk = await asyncio.to_thread(_load_raw_history_from_disk, repo_root, head_sha)
+        if cached_disk is not None:
+            return cached_disk
+
+    # Probe `--first-parent` count (~69 ms) and a bounded `--max-count` DAG probe in parallel
+    # instead of walking the entire commit graph with `git rev-list --count HEAD` (554-3,475 ms).
+    max_probe = FIRST_PARENT_COMMIT_THRESHOLD + 1
+    fp_raw, bounded_raw = await asyncio.gather(
+        _run_git_text(
             repo_location,
-            ["rev-list", "--count", "HEAD"],
+            ["rev-list", "--count", "--first-parent", "HEAD"],
             timeout_s=HISTORY_PROBE_TIMEOUT_S,
             max_bytes=64 * 1024,
-        )
-        or ""
-    ).strip()
-    total_head_commits = int(count_str) if count_str.isdigit() else 0
-    if total_head_commits <= 0:
+        ),
+        _run_git_text(
+            repo_location,
+            ["rev-list", "--count", f"--max-count={max_probe}", "HEAD"],
+            timeout_s=HISTORY_PROBE_TIMEOUT_S,
+            max_bytes=64 * 1024,
+        ),
+    )
+    fp_str = (fp_raw or "").strip()
+    bounded_str = (bounded_raw or "").strip()
+    fp_commits = int(fp_str) if fp_str.isdigit() else 0
+    bounded_head_commits = int(bounded_str) if bounded_str.isdigit() else fp_commits
+    if bounded_head_commits <= 0 and fp_commits <= 0:
         return RawRepoHistory(
             commits=(),
             used_first_parent=False,
@@ -788,50 +933,48 @@ async def _collect_raw_repo_history(
             mainline_shas=frozenset(),
         )
 
-    async def _first_parent_count() -> int:
-        fp_str = (
-            await _run_git_text(
-                repo_location,
-                ["rev-list", "--count", "--first-parent", "HEAD"],
-                timeout_s=HISTORY_PROBE_TIMEOUT_S,
-                max_bytes=64 * 1024,
-            )
-            or ""
-        ).strip()
-        return int(fp_str) if fp_str.isdigit() and int(fp_str) > 0 else total_head_commits
+    used_first_parent = bounded_head_commits > FIRST_PARENT_COMMIT_THRESHOLD
+    expected_commits = (
+        fp_commits
+        if used_first_parent and fp_commits > 0
+        else max(bounded_head_commits, fp_commits)
+    )
+    if reporter is not None and expected_commits > 0:
+        reporter.set_total(expected_commits)
 
-    used_first_parent = False
-    if total_head_commits > FIRST_PARENT_COMMIT_THRESHOLD:
-        used_first_parent = True
-        expected_commits = await _first_parent_count()
-        if reporter is not None:
-            reporter.set_total(expected_commits)
-        commits, truncated, _rc = await _stream_commit_log(
-            repo_location,
-            first_parent=True,
-            timeout_s=HISTORY_LOG_FIRST_PARENT_TIMEOUT_S,
-            reporter=reporter,
-        )
-    else:
-        if reporter is not None:
-            reporter.set_total(total_head_commits)
-        commits, truncated, rc = await _stream_commit_log(
-            repo_location,
-            first_parent=False,
-            timeout_s=HISTORY_LOG_FULL_TIMEOUT_S,
-            reporter=reporter,
-        )
-        if not commits and not truncated and rc != 0:
-            used_first_parent = True
-            expected_commits = await _first_parent_count()
-            if reporter is not None:
-                reporter.report(0, total=expected_commits)
+    # Stream commit numstats and full parent topology concurrently.
+    topo_task = asyncio.create_task(_collect_git_topology(repo_location))
+    try:
+        if used_first_parent:
             commits, truncated, _rc = await _stream_commit_log(
                 repo_location,
                 first_parent=True,
                 timeout_s=HISTORY_LOG_FIRST_PARENT_TIMEOUT_S,
                 reporter=reporter,
             )
+        else:
+            commits, truncated, rc = await _stream_commit_log(
+                repo_location,
+                first_parent=False,
+                timeout_s=HISTORY_LOG_FULL_TIMEOUT_S,
+                reporter=reporter,
+            )
+            if not commits and not truncated and rc != 0:
+                used_first_parent = True
+                if reporter is not None and fp_commits > 0:
+                    reporter.report(0, total=fp_commits)
+                commits, truncated, _rc = await _stream_commit_log(
+                    repo_location,
+                    first_parent=True,
+                    timeout_s=HISTORY_LOG_FIRST_PARENT_TIMEOUT_S,
+                    reporter=reporter,
+                )
+        parent_map, mainline_shas = await topo_task
+    except BaseException:
+        if not topo_task.done():
+            topo_task.cancel()
+        await asyncio.gather(topo_task, return_exceptions=True)
+        raise
 
     if not commits:
         return RawRepoHistory(
@@ -842,14 +985,16 @@ async def _collect_raw_repo_history(
             mainline_shas=frozenset(),
         )
 
-    parent_map, mainline_shas = await _collect_git_topology(repo_location)
-    return RawRepoHistory(
+    raw_history = RawRepoHistory(
         commits=tuple(commits),
         used_first_parent=used_first_parent,
         truncated=truncated,
         parent_map=parent_map,
         mainline_shas=mainline_shas,
     )
+    if head_sha and repo_root is not None:
+        await asyncio.to_thread(_save_raw_history_to_disk, repo_root, head_sha, raw_history)
+    return raw_history
 
 
 def _select_subfolder_commits(
@@ -1224,6 +1369,9 @@ def _make_history_compute(
             raw_key,
             lambda raw_reporter: _collect_raw_repo_history(
                 repo_location,
+                repo_root=probe.repo_root,
+                head_sha=probe.head_sha,
+                fresh=fresh,
                 reporter=raw_reporter,
             ),
             fresh=fresh,
@@ -1254,7 +1402,8 @@ def _make_history_compute(
 
         if raw_history is None:
             return _empty_history(served_base_path, git_available=True, truncated=True)
-        return _slice_history(
+        return await asyncio.to_thread(
+            _slice_history,
             raw_history,
             prefix=probe.prefix,
             served_base_path=served_base_path,

@@ -103,8 +103,8 @@ def test_recorded_answers_match_code_analysis_routes(
 def test_code_analysis_view_session_invariants() -> None:
     out = run_session("code-analysis-view-session.js")
     assert out["default_ignored"] == "exclude"
-    assert "134" in out["excluded"]["summary"]
-    assert "145" in out["included"]["summary"]
+    assert out["excluded"]["totals"] == {"label": "Total", "cells": ["134", "13", "21", "100.0%"]}
+    assert out["included"]["totals"] == {"label": "Total", "cells": ["145", "13", "21", "100.0%"]}
     assert out["edge_cases"]["unknown_code_lines"] is None
     assert out["edge_cases"]["empty_code_lines"] == 0
     assert out["edge_cases"]["unsupported_code_lines"] is None

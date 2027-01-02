@@ -512,7 +512,9 @@ def test_partition_clean_subtrees_isolates_ignored_dirs(tmp_path: Path) -> None:
     (tmp_path / "src" / "pkg").mkdir(parents=True)
     (tmp_path / "tests").mkdir()
     (tmp_path / ".venv" / "lib").mkdir(parents=True)
-    (tmp_path / "src" / "__pycache__").mkdir()
+    (tmp_path / "src" / "vendor").mkdir()
+    (tmp_path / "src" / "pkg" / "__pycache__").mkdir()
+    (tmp_path / "tests" / ".pytest_cache").mkdir()
     (tmp_path / "main.py").write_text("pass\n")
     (tmp_path / "src" / "root_mod.py").write_text("pass\n")
     (tmp_path / "src" / "pkg" / "leaf.py").write_text("pass\n")
@@ -523,10 +525,83 @@ def test_partition_clean_subtrees_isolates_ignored_dirs(tmp_path: Path) -> None:
         allowed_files={"main.py", "src/root_mod.py", "src/pkg/leaf.py", "tests/test_one.py"},
         retained_dirs={"", "src", "src/pkg", "tests"},
     )
-    # `src/pkg` and `tests` have no excluded child dirs -> recursive roots.
-    # `""` (has `.venv`) and `src` (has `__pycache__`) have direct allowed files -> depth-1.
+    # `src/pkg` (only `__pycache__`) and `tests` (only `.pytest_cache`) stay clean recursive roots.
+    # `""` (has `.venv`) and `src` (has `vendor`) have direct allowed files -> depth-1.
     assert sorted(recursive_roots) == ["src/pkg", "tests"]
     assert sorted(depth1_roots) == ["", "src"]
+
+
+def test_code_analysis_caches_cancel_orphaned_flights_and_narrow_views(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for cache in (report_cache, graph_cache, history_cache, raw_history_cache):
+        assert cache._default_cancel_when_orphaned is True
+
+    _prepend_fixture_fdu(monkeypatch, "ok")
+    client = _build_client(tmp_path)
+    bad = client.get("/api/plugin/code-analysis/report?views=summary,not_a_view")
+    assert bad.status_code == 400
+    assert bad.json()["param"] == "views"
+
+    narrow = client.get(
+        "/api/plugin/code-analysis/report?depth=1&type_mix=0&views=summary,tree,code"
+    )
+    assert narrow.status_code == 200
+    assert narrow.json()["request"]["depth"] == 1
+    assert narrow.json()["request"]["type_mix"] == 0
+
+
+def test_raw_history_disk_cache_roundtrips_across_memory_clears(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from metabrowser.builtin_plugins.code_analysis import cache as cache_mod
+    from metabrowser.builtin_plugins.code_analysis.git_history import (
+        RawCommit,
+        RawRepoHistory,
+        _load_raw_history_from_disk,
+        _save_raw_history_to_disk,
+    )
+
+    hist_dir = tmp_path / "hist-cache"
+    hist_dir.mkdir(mode=0o700)
+    monkeypatch.setattr(cache_mod, "_history_cache_dir", hist_dir)
+
+    repo_root = tmp_path / "repo"
+    head_sha = "0123456789abcdef0123456789abcdef01234567"
+    sample = RawRepoHistory(
+        commits=(
+            RawCommit(
+                full_sha=head_sha,
+                short_sha="0123456",
+                ts=1700000000,
+                author="Ada",
+                parents=(),
+                subject="feat: init",
+                files=(("src/app.py", 42, 0),),
+            ),
+        ),
+        used_first_parent=True,
+        truncated=False,
+        parent_map={head_sha: ((), 1700000000)},
+        mainline_shas=frozenset({head_sha}),
+    )
+    _save_raw_history_to_disk(repo_root, head_sha, sample)
+    loaded = _load_raw_history_from_disk(repo_root, head_sha)
+    assert loaded == sample
+    # Truncated histories are never persisted.
+    bad_sha = "abcdef0123456789abcdef0123456789abcdef01"
+    _save_raw_history_to_disk(
+        repo_root,
+        bad_sha,
+        RawRepoHistory(
+            commits=sample.commits,
+            used_first_parent=True,
+            truncated=True,
+            parent_map={},
+            mainline_shas=frozenset(),
+        ),
+    )
+    assert _load_raw_history_from_disk(repo_root, bad_sha) is None
 
 
 # ---------------------------------------------------------------------------

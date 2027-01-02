@@ -110,6 +110,9 @@ export function reportParams(path, state, options = {}) {
     ignored: state.ignored,
     size: UI_SIZE_MODE,
     time: UI_TIME_MODE,
+    depth: "1",
+    type_mix: "0",
+    views: "summary,tree,code",
     include_files: "0",
   };
   return options.fresh ? { ...params, fresh: "1" } : params;
@@ -127,6 +130,7 @@ export function graphParams(path, state, options = {}) {
   const params = {
     path: normalizeFolderPath(path),
     ignored: state.ignored,
+    max_symbols_per_file: "0",
   };
   if (options.lang) {
     params.lang = options.lang;

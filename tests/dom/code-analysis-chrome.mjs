@@ -59,7 +59,7 @@ async function serve() {
 const ACTIVE = '#preview-pane > .preview-surface-host[data-surface-state="active"]';
 const CODE_TAB = `document.querySelector('${ACTIVE} > .tab-bar > .tab-btn[data-tab="code"]')`;
 const OVERVIEW_TAB = `document.querySelector('${ACTIVE} > .tab-bar > .tab-btn[data-tab="overview"]')`;
-const SUMMARY = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-summary-totals')`;
+const SUMMARY = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-language-table tfoot .ca-total-row')`;
 const IGNORED = `document.querySelector('${ACTIVE} [data-active-view="true"] input[data-chip-check="ca-include-ignored"]')`;
 const DIAGNOSTICS = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-diagnostics .section-disclosure-trigger')`;
 const RETRY = `document.querySelector('${ACTIVE} [data-active-view="true"] .ca-retry-btn')`;
@@ -114,7 +114,7 @@ const inspectLayout = `(() => {
     languageRows: [...root.querySelectorAll('.ca-language-table tbody tr')].map((row) => row.textContent.trim()),
     folders: [...root.querySelectorAll('.ca-folder-row')].map((row) => row.textContent.trim()),
     coverage: root.querySelector('.ca-coverage')?.textContent.trim(),
-    summary: root.querySelector('.ca-summary-totals')?.textContent.trim(),
+    summary: [...root.querySelectorAll('.ca-language-table tfoot .ca-total-row th, .ca-language-table tfoot .ca-total-row td')].map((cell) => cell.textContent.trim()).join(' '),
     hotspotRows: root.querySelectorAll('.ca-hotspot-table tbody tr').length,
     reviewNotes: root.querySelectorAll('.ca-margin-note').length,
     playheadVisible: Boolean(root.querySelector('.ca-river-playhead') && !root.querySelector('.ca-river-playhead').hidden),
@@ -122,14 +122,14 @@ const inspectLayout = `(() => {
     contoursCanvas: sample(contours),
     diagnosticsExpanded: root.querySelector('.ca-diagnostics .section-disclosure-trigger')?.getAttribute('aria-expanded'),
     diagnosticsHidden: root.querySelector('.ca-diagnostics-body')?.hidden,
-    fontSize: getComputedStyle(root.querySelector('.ca-summary-totals')).fontSize,
+    fontSize: getComputedStyle(root.querySelector('.ca-language-table tfoot .ca-total-row')).fontSize,
     bodyFontSize: getComputedStyle(root).fontSize,
   };
 })()`;
 
 const inspectTheme = `(() => {
   const root = document.querySelector('${ACTIVE} [data-active-view="true"] .ca-root');
-  const summary = root.querySelector('.ca-summary-totals');
+  const summary = root.querySelector('.ca-language-table tfoot .ca-total-row');
   const swatch = root.querySelector('[data-distribution-key="family:python"]');
   const palette = window.metabrowser.fileTypes.distributionColor('family:python');
   const theme = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';

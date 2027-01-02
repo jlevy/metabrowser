@@ -228,9 +228,11 @@ async function main() {
   );
   assert.equal(renderedBig.visiblePrCount, 1200);
   assert.ok(bigMock.calls.bezierCurveTo > 10, "smooth curves & lineage arcs painted");
-  // Verify XSS safety inside tooltip HTML when hitting ribbon slice
+  // Verify XSS safety inside tooltip HTML and per-bucket commit count (`prValue`) when hitting ribbon slice
   const sliceHit = renderedBig.hitTest(360, 140);
   assert.ok(sliceHit && !sliceHit.tipHtml.includes("javascript:"), "unsafe CSS color rejected");
+  assert.equal(typeof sliceHit.structuredTip.prValue, "number", "prValue restored on slice hit");
+  assert.match(sliceHit.tipHtml, /Commits:/, "per-bucket commit count included in tooltip");
 
   // Direct drawMiniRiver coverage
   const miniMock = makeMockCtx();
@@ -269,6 +271,34 @@ async function main() {
     },
   });
 
+  // 3.5 Loading invariant: while historyPending && !history, hide blank frame and mount breathing box
+  panel.update({
+    path: "",
+    graph: recordedGraph.graph_exclude,
+    history: null,
+    graphPending: false,
+    historyPending: true,
+    historyProgress: null,
+    activeLanguage: null,
+  });
+  const riverFrame = host.querySelector(".ca-river-frame");
+  const riverLoadingSurface = host.querySelector(".ca-river-loading-surface");
+  const riverNoteEl = host.querySelector(".ca-river-note");
+  const riverWrap = riverNoteEl?.querySelector(".mb-delayed-loading");
+  assert.equal(riverFrame.hidden, true, "river frame hidden while historyPending && !history");
+  assert.ok(riverWrap?.classes.has("mb-loading-block"), "river Tier 1 mounts breathing box");
+  assert.equal(riverLoadingSurface.hidden, true);
+  panel.setProgress({
+    count: 100,
+    total: 500,
+    unit: "commit",
+    verb: "scanned",
+    showUnit: true,
+  });
+  assert.equal(riverWrap.textContent, "100 of 500 commits scanned");
+  assert.equal(riverLoadingSurface.hidden, false);
+
+  // 4. Mount panel on non-Git folder -> auto-selects Import Depth and hides playhead
   panel.update({
     path: "",
     graph: recordedGraph.graph_exclude,
@@ -277,6 +307,8 @@ async function main() {
     historyPending: false,
     activeLanguage: null,
   });
+  assert.equal(riverFrame.hidden, false, "river frame revealed once history settles");
+  assert.equal(riverLoadingSurface.hidden, true);
   const playheadEl = host.querySelector(".ca-river-playhead");
   const nonGitPlayheadHidden = Boolean(playheadEl?.hidden);
   assert.equal(nonGitPlayheadHidden, true, "non-Git folder hides playhead bar");

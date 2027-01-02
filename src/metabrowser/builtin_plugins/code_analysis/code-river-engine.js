@@ -1455,6 +1455,7 @@ export function renderRiver(ctx, rect, config) {
         label: mergeDate,
         total: totals[approxT] ?? 0,
         rows: [],
+        prValue: null,
         pullRequest: {
           id: ph.id,
           num: pr.num ?? null,
@@ -1510,6 +1511,7 @@ export function renderRiver(ctx, rect, config) {
         label: mergeDate,
         total: totals[approxT] ?? 0,
         rows: [],
+        prValue: null,
         pullRequest: {
           id: fh.prId,
           num: pr.num ?? null,
@@ -1609,6 +1611,14 @@ export function renderRiver(ctx, rect, config) {
               label: swMonth,
               total: totals[sh.sw.idx] ?? 0,
               rows: [],
+              prValue:
+                hasPrBars &&
+                ov.prBars &&
+                ov.prBars.values[sh.sw.idx] !== undefined &&
+                ov.prBars.values[sh.sw.idx] !== null &&
+                Number.isFinite(Number(ov.prBars.values[sh.sw.idx]))
+                  ? Number(ov.prBars.values[sh.sw.idx])
+                  : null,
               pullRequest: null,
               shockwave: {
                 idx: sh.sw.idx,
@@ -1679,6 +1689,16 @@ export function renderRiver(ctx, rect, config) {
         };
       });
 
+      const prValNum =
+        hasPrBars && ov.prBars && ov.prBars.values[t] !== undefined && ov.prBars.values[t] !== null
+          ? Number.isFinite(Number(ov.prBars.values[t]))
+            ? Number(ov.prBars.values[t])
+            : 0
+          : null;
+      const prBarLabel =
+        hasPrBars && ov.prBars?.label && ov.prBars.label.trim() !== ""
+          ? ov.prBars.label.trim()
+          : "Commits";
       const bucketLabel = String(labels[t] || `Slice ${t + 1}`);
       const rowsHtml = structuredRows
         .map((r) => {
@@ -1686,11 +1706,16 @@ export function renderRiver(ctx, rect, config) {
           return `<div class="${cls}"><span class="ca-tip-swatch-label"><span class="ca-tip-swatch" style="background:${r.color}"></span>${escHtml(r.label)}</span><strong>${fmtInt(r.value)} (${r.pct.toFixed(1)}%)</strong></div>`;
         })
         .join("");
+      const prLineHtml =
+        prValNum !== null
+          ? `<div class="ca-tip-meta">${escHtml(prBarLabel)}: <strong>${fmtInt(prValNum)}</strong></div>`
+          : "";
       const html = [
         `<div class="ca-tip-card">`,
         `<div class="ca-tip-title">${escHtml(bucketLabel)}${hitS !== null ? ` · ${escHtml(series[hitS].label)}` : ""}</div>`,
         `<div class="ca-tip-meta">Total: ${fmtInt(tot)}${unit ? ` ${escHtml(unit)}` : ""}</div>`,
         rowsHtml ? `<div class="ca-tip-rows">${rowsHtml}</div>` : "",
+        prLineHtml,
         `<div class="ca-tip-hint">Click stream to solo · Drag to scrub timeline</div>`,
         `</div>`,
       ].join("");
@@ -1712,6 +1737,7 @@ export function renderRiver(ctx, rect, config) {
           label: bucketLabel,
           total: tot,
           rows: structuredRows,
+          prValue: prValNum,
           pullRequest: null,
           shockwave: null,
         },

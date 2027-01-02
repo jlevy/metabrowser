@@ -913,6 +913,13 @@ export function drawCrispRect(ctx, x, y, w, h, opts = {}) {
 }
 
 /**
+ * Per-document theme palette cache keyed by active `data-theme` and SDK reference so
+ * 60fps pointer hovers and playhead scrubs skip redundant `getComputedStyle` + OKLCH math.
+ * @type {WeakMap<Document, { themeKey: string, mbRef: unknown, palette: VizThemePalette }>}
+ */
+const hostVizThemeCache = new WeakMap();
+
+/**
  * Read live Metabrowser host OKLCH design tokens without mutating `doc`.
  * Converts every color token into Canvas2D-safe `#rrggbb` hex and exposes
  * `resolveFamilyHex` backed by `mb.fileTypes.distributionColor("family:<id>")`.
@@ -923,9 +930,18 @@ export function drawCrispRect(ctx, x, y, w, h, opts = {}) {
  */
 export function readHostVizTheme(doc, mb) {
   const rootEl = doc?.documentElement ?? null;
-  const isDark =
-    rootEl?.dataset?.theme === "dark" ||
-    (typeof rootEl?.getAttribute === "function" && rootEl.getAttribute("data-theme") === "dark");
+  const rawThemeAttr =
+    rootEl?.dataset?.theme ??
+    (typeof rootEl?.getAttribute === "function" ? rootEl.getAttribute("data-theme") : null) ??
+    "";
+  const themeKey = rawThemeAttr === "dark" ? "dark" : "light";
+  if (doc && typeof doc === "object") {
+    const cached = hostVizThemeCache.get(doc);
+    if (cached && cached.themeKey === themeKey && cached.mbRef === mb) {
+      return cached.palette;
+    }
+  }
+  const isDark = themeKey === "dark";
 
   const getCs =
     doc?.defaultView && typeof doc.defaultView.getComputedStyle === "function"
@@ -994,7 +1010,7 @@ export function readHostVizTheme(doc, mb) {
     return resolved;
   }
 
-  return Object.freeze({
+  const palette = Object.freeze({
     isDark,
     fontSans: readVar(
       "--font-sans",
@@ -1039,6 +1055,10 @@ export function readHostVizTheme(doc, mb) {
     }),
     resolveFamilyHex,
   });
+  if (doc && typeof doc === "object") {
+    hostVizThemeCache.set(doc, { themeKey, mbRef: mb, palette });
+  }
+  return palette;
 }
 
 /**

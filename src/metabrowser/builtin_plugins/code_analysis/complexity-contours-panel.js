@@ -30,8 +30,45 @@ import {
 
 const DEFAULT_STAGE_WIDTH = 680;
 const DEFAULT_STAGE_HEIGHT = 480;
+const EXPANDED_STAGE_HEIGHT = 640;
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 4;
+
+/** @param {MetabrowserProgressSnapshot | null | undefined} progress */
+function hasMeasuredProgress(progress) {
+  if (!progress || typeof progress !== "object") {
+    return false;
+  }
+  const hasCount =
+    typeof progress.count === "number" && Number.isFinite(progress.count) && progress.count > 0;
+  const hasTotal =
+    typeof progress.total === "number" && Number.isFinite(progress.total) && progress.total > 0;
+  return hasCount || hasTotal || Boolean(progress.detail);
+}
+
+/**
+ * @param {ReadonlyArray<string> | null | undefined} a
+ * @param {ReadonlyArray<string> | null | undefined} b
+ */
+function samePathList(a, b) {
+  if (a === b) {
+    return true;
+  }
+  const lenA = Array.isArray(a) ? a.length : 0;
+  const lenB = Array.isArray(b) ? b.length : 0;
+  if (lenA !== lenB) {
+    return false;
+  }
+  if (!a || !b) {
+    return true;
+  }
+  for (let i = 0; i < lenA; i += 1) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /** @type {ReadonlyArray<{ shape: ContourGlyphShape, label: string }>} */
 const LEGEND_GLYPHS = Object.freeze([
@@ -145,13 +182,14 @@ export function mountComplexityContoursPanel(host, api) {
   const { doc, mb } = api;
   const colorMenuId = `ca-contours-color-menu-${++panelSeq}`;
 
-  /** @type {{ yAxis: "mass" | "churn" | "depth", roleScope: "authored" | "all", colorAxis: string, colorMenuOpen: boolean, showReviewLens: boolean, postureFilter: string, selectedAnnotationId: string | null }} */
+  /** @type {{ yAxis: "mass" | "churn" | "depth", roleScope: "authored" | "all", colorAxis: string, colorMenuOpen: boolean, showReviewLens: boolean, expanded: boolean, postureFilter: string, selectedAnnotationId: string | null }} */
   const state = {
     yAxis: "mass",
     roleScope: "all",
     colorAxis: "filetype",
     colorMenuOpen: false,
     showReviewLens: true,
+    expanded: false,
     postureFilter: "all",
     selectedAnnotationId: null,
   };
@@ -218,6 +256,11 @@ export function mountComplexityContoursPanel(host, api) {
   noteBanner.className = "ca-section-note ca-contours-note";
   noteBanner.hidden = true;
 
+  const loadingSurface = doc.createElement("div");
+  loadingSurface.className = "ca-loading-surface ca-contours-loading-surface";
+  loadingSurface.setAttribute("aria-hidden", "true");
+  loadingSurface.hidden = true;
+
   const split = doc.createElement("div");
   split.className = "ca-contours-split";
 
@@ -260,7 +303,7 @@ export function mountComplexityContoursPanel(host, api) {
   notesCol.append(notesHead, notesList);
 
   split.append(stageCol, notesCol);
-  section.append(headingRow, noteBanner, split);
+  section.append(headingRow, noteBanner, loadingSurface, split);
   host.append(section);
 
   const compositor = createStageCompositor(canvas, { doc });
@@ -335,7 +378,15 @@ export function mountComplexityContoursPanel(host, api) {
         pressed: state.showReviewLens,
       });
 
-      toolbar.append(ySlot, roleSlot, colorSlot, lensSlot);
+      const expandSlot = doc.createElement("span");
+      expandSlot.className = "ca-toolbar-slot";
+      expandSlot.innerHTML = mb.filterControls.toggleHtml({
+        key: "ca-contours-expand",
+        label: "Expanded",
+        pressed: state.expanded,
+      });
+
+      toolbar.append(ySlot, roleSlot, colorSlot, lensSlot, expandSlot);
       unbindToolbar = mb.filterControls.bind(toolbar, {
         onChange(key, value) {
           if (disposed) {
@@ -385,6 +436,12 @@ export function mountComplexityContoursPanel(host, api) {
             renderToolbar();
             paint("layout");
             renderMarginalia();
+          } else if (key === "ca-contours-expand") {
+            state.expanded = pressed;
+            stageEl.classList.toggle("is-expanded", state.expanded);
+            split.classList.toggle("is-expanded", state.expanded);
+            renderToolbar();
+            paint("none");
           }
         },
       });
@@ -540,11 +597,32 @@ export function mountComplexityContoursPanel(host, api) {
 
     const row2 = doc.createElement("div");
     row2.className = "ca-legend-row";
+
+    const outlineGroup = doc.createElement("span");
+    outlineGroup.className = "ca-legend-group";
+    const outlineKicker = doc.createElement("span");
+    outlineKicker.className = "ca-legend-kicker";
+    outlineKicker.textContent = "Outlines";
+    outlineGroup.append(outlineKicker);
+    for (const [cls, label] of [
+      ["ca-legend-outline-solid", "Anchor"],
+      ["ca-legend-outline-dashed", "Multi-file cluster"],
+      ["ca-legend-outline-dotted", "After playhead"],
+    ]) {
+      const item = doc.createElement("span");
+      item.className = "ca-legend-item";
+      const sw = doc.createElement("span");
+      sw.className = `ca-legend-outline ${cls}`;
+      sw.setAttribute("aria-hidden", "true");
+      item.append(sw, label);
+      outlineGroup.append(item);
+    }
+
     const guide = doc.createElement("span");
     guide.className = "ca-legend-hint";
     guide.textContent =
-      "Size encodes symbols · Dashed outlines mark tight multi-file clusters · Click a file to open, a cycle node to inspect links, or a numbered badge to focus its note";
-    row2.append(guide);
+      "Size encodes symbols · Click a file to open, a cycle node to inspect links, or a numbered badge to focus its note";
+    row2.append(outlineGroup, guide);
 
     legendBar.append(row1, row2);
   }
@@ -585,21 +663,26 @@ export function mountComplexityContoursPanel(host, api) {
   function renderBanner() {
     if (payload.graphPending && !payload.graph) {
       noteBanner.hidden = false;
+      split.hidden = true;
       if (!graphTally) {
         noteBanner.replaceChildren();
-        graphTally = mountTallyProgress(noteBanner, "busy", "Graphing code structure");
+        graphTally = mountTallyProgress(noteBanner, "missing", "Graphing code structure");
       }
       if (payload.graphProgress) {
         graphTally.update(payload.graphProgress);
       }
+      loadingSurface.hidden = !hasMeasuredProgress(payload.graphProgress);
       return;
     }
     disposeGraphTally();
+    loadingSurface.hidden = true;
     if (payload.graphError && !payload.graph) {
+      split.hidden = true;
       noteBanner.hidden = false;
       noteBanner.textContent = payload.graphError;
       return;
     }
+    split.hidden = false;
     const omitted = cachedLayout?.omittedUnmeasuredCount ?? 0;
     const totals = /** @type {Record<string, unknown> | null} */ (payload.graph?.totals ?? null);
     const truncated = Boolean(totals?.files_truncated);
@@ -626,12 +709,96 @@ export function mountComplexityContoursPanel(host, api) {
     }
   }
 
-  /** @param {string | null} annId */
-  function highlightMarginNote(annId) {
+  /**
+   * Scroll only the `.ca-marginalia` column to reveal *noteEl*, clearing the sticky header
+   * without hijacking the outer page scroll position (ported from vizz 0b6a9c4).
+   *
+   * @param {HTMLElement | null} noteEl
+   * @param {{ smooth?: boolean, alignTop?: boolean }} [opts]
+   */
+  function scrollMarginaliaToNote(noteEl, opts = {}) {
+    if (!noteEl || !notesCol) {
+      return;
+    }
+    const smooth = Boolean(opts.smooth);
+    const alignTop = Boolean(opts.alignTop);
+    const reduced =
+      typeof doc.defaultView?.matchMedia === "function" &&
+      doc.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const headH = Number(notesHead.offsetHeight) || 56;
+    const cur = Number(notesCol.scrollTop) || 0;
+    const vh = Number(notesCol.clientHeight) || 480;
+    /** @type {number | null} */
+    let relTop = null;
+    let elH = Number(noteEl.offsetHeight) || 96;
+    if (
+      typeof noteEl.getBoundingClientRect === "function" &&
+      typeof notesCol.getBoundingClientRect === "function"
+    ) {
+      const er = noteEl.getBoundingClientRect();
+      const cr = notesCol.getBoundingClientRect();
+      if ((cr && cr.height > 0) || (er && er.height > 0)) {
+        relTop = cur + (er.top - cr.top);
+        if (er && er.height > 0) {
+          elH = er.height;
+        }
+      }
+    }
+    if (relTop === null && typeof noteEl.offsetTop === "number") {
+      const colOff = typeof notesCol.offsetTop === "number" ? notesCol.offsetTop : 0;
+      relTop =
+        noteEl.offsetParent === notesCol
+          ? noteEl.offsetTop
+          : Math.max(0, noteEl.offsetTop - colOff);
+    }
+    if (relTop === null || !Number.isFinite(relTop)) {
+      return;
+    }
+    /** @type {number | null} */
+    let nextScroll = null;
+    if (alignTop) {
+      nextScroll = Math.max(0, Math.round(relTop - headH - 8));
+    } else {
+      const topEdge = relTop - headH - 6;
+      const botEdge = relTop + elH;
+      if (topEdge < cur) {
+        nextScroll = Math.max(0, Math.round(topEdge));
+      } else if (botEdge > cur + vh) {
+        nextScroll = Math.max(0, Math.round(botEdge - vh + 8));
+      }
+    }
+    if (nextScroll === null) {
+      return;
+    }
+    const scrollH = Number(notesCol.scrollHeight) || 0;
+    if (scrollH > vh) {
+      nextScroll = Math.min(nextScroll, Math.max(0, scrollH - vh));
+    }
+    if (typeof notesCol.scrollTo === "function") {
+      try {
+        notesCol.scrollTo({ top: nextScroll, behavior: smooth && !reduced ? "smooth" : "auto" });
+        return;
+      } catch {
+        // Fall back to direct scrollTop assignment in minimal DOM environments.
+      }
+    }
+    notesCol.scrollTop = nextScroll;
+  }
+
+  /** @param {string | null} annId @param {boolean} [shouldScroll] */
+  function highlightMarginNote(annId, shouldScroll = false) {
+    /** @type {HTMLElement | null} */
+    let linked = null;
     const cards = notesList.querySelectorAll(".ca-margin-note");
     for (const card of cards) {
       const matched = Boolean(annId && card.getAttribute("data-ann-id") === annId);
       card.classList.toggle("is-linked", matched);
+      if (matched) {
+        linked = /** @type {HTMLElement} */ (card);
+      }
+    }
+    if (shouldScroll && linked) {
+      scrollMarginaliaToNote(linked, { smooth: false, alignTop: false });
     }
   }
 
@@ -646,6 +813,8 @@ export function mountComplexityContoursPanel(host, api) {
       state.postureFilter = "all";
       renderMarginalia();
     }
+    tipAnchor.hide();
+    /** @type {HTMLElement | null} */
     let matchedEl = null;
     for (const card of notesList.querySelectorAll(".ca-margin-note")) {
       const isMatch = card.getAttribute("data-ann-id") === annId;
@@ -655,13 +824,7 @@ export function mountComplexityContoursPanel(host, api) {
       }
     }
     if (matchedEl) {
-      if (typeof matchedEl.scrollIntoView === "function") {
-        try {
-          matchedEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
-        } catch {
-          // Ignore environments without smooth scrollIntoView.
-        }
-      }
+      scrollMarginaliaToNote(matchedEl, { smooth: true, alignTop: true });
       if (typeof matchedEl.focus === "function") {
         try {
           matchedEl.focus({ preventScroll: true });
@@ -673,6 +836,9 @@ export function mountComplexityContoursPanel(host, api) {
   }
 
   function renderMarginalia() {
+    if (payload.graphPending && !payload.graph) {
+      return;
+    }
     unbindPosture?.();
     unbindPosture = null;
     postureFilterSlot.textContent = "";
@@ -908,6 +1074,11 @@ export function mountComplexityContoursPanel(host, api) {
     if (disposed || suspended) {
       return;
     }
+    if ((payload.graphPending || payload.graphError) && !payload.graph) {
+      renderBanner();
+      return;
+    }
+    const defaultStageH = state.expanded ? EXPANDED_STAGE_HEIGHT : DEFAULT_STAGE_HEIGHT;
     const stageRect = stageEl.getBoundingClientRect?.();
     const cw = Math.max(
       240,
@@ -915,7 +1086,7 @@ export function mountComplexityContoursPanel(host, api) {
     );
     const ch = Math.max(
       200,
-      Math.round(stageRect?.height || stageEl.clientHeight || DEFAULT_STAGE_HEIGHT),
+      Math.round(stageRect?.height || stageEl.clientHeight || defaultStageH),
     );
     const dpr = Math.min(3, Math.max(1, doc.defaultView?.devicePixelRatio || 1));
     const tw = Math.max(1, Math.round(cw * dpr));
@@ -1025,7 +1196,7 @@ export function mountComplexityContoursPanel(host, api) {
     canvas.style.cursor = hit ? "pointer" : cam.zoom > 1.01 ? "grab" : "default";
     if (changed) {
       const linkedAnnId = hit?.annotation && state.showReviewLens ? hit.annotation.id : null;
-      highlightMarginNote(linkedAnnId);
+      highlightMarginNote(linkedAnnId, Boolean(linkedAnnId));
       paint("hover");
     }
     if (hit) {
@@ -1167,30 +1338,103 @@ export function mountComplexityContoursPanel(host, api) {
   renderLegend();
 
   return Object.freeze({
+    /** @param {MetabrowserProgressSnapshot | null} snapshot */
+    setProgress(snapshot) {
+      if (disposed) {
+        return;
+      }
+      payload = { ...payload, graphProgress: snapshot };
+      if (payload.graphPending && !payload.graph) {
+        renderBanner();
+      }
+    },
     /** @param {ContoursPayload} next */
     update(next) {
       if (disposed) {
         return;
       }
       const scopeChanged = next.path !== lastPath;
+      const graphChanged = next.graph !== payload.graph;
+      const historyChanged = next.history !== payload.history;
       const gitChanged =
         Boolean(next.history?.git_available) !== Boolean(payload.history?.git_available);
+      const langChanged = next.activeLanguage !== payload.activeLanguage;
+      const playheadChanged = next.playheadCutoffTs !== payload.playheadCutoffTs;
+      const cyclePathsChanged = !samePathList(next.activeCyclePaths, payload.activeCyclePaths);
+      const pendingChanged = next.graphPending !== payload.graphPending;
+      const errorChanged = next.graphError !== payload.graphError;
+      const progressChanged = next.graphProgress !== payload.graphProgress;
+
       if (
         !scopeChanged &&
-        !gitChanged &&
-        !next.graph &&
-        !payload.graph &&
-        next.graphPending &&
-        payload.graphPending &&
-        next.activeLanguage === payload.activeLanguage &&
-        next.playheadCutoffTs === payload.playheadCutoffTs
+        !graphChanged &&
+        !historyChanged &&
+        !langChanged &&
+        !playheadChanged &&
+        !cyclePathsChanged &&
+        !pendingChanged &&
+        !errorChanged
       ) {
         payload = next;
+        if (progressChanged && payload.graphPending && !payload.graph) {
+          renderBanner();
+        }
+        return;
+      }
+
+      payload = next;
+      lastPath = next.path;
+
+      // Loading with no graph yet: show calm breathing box / live tally and never paint empty prose.
+      if (payload.graphPending && !payload.graph) {
+        if (scopeChanged) {
+          disposeGraphTally();
+          state.selectedAnnotationId = null;
+          state.postureFilter = "all";
+          pointerHit = null;
+          hoveredNoteId = null;
+          hoveredNoteY = null;
+          cam.zoom = 1;
+          cam.panX = 0;
+          cam.panY = 0;
+          syncZoomUi();
+          cachedLayout = null;
+          cachedLayoutKey = "";
+          baseCacheKey = "";
+          renderToolbar();
+        }
         renderBanner();
         return;
       }
-      payload = next;
-      lastPath = next.path;
+
+      // Fast path 1: Cycle Inspector selection toggle -> overlay repaint only.
+      if (
+        !scopeChanged &&
+        !graphChanged &&
+        !historyChanged &&
+        !langChanged &&
+        !playheadChanged &&
+        !pendingChanged &&
+        !errorChanged &&
+        cyclePathsChanged
+      ) {
+        paint("hover");
+        return;
+      }
+
+      // Fast path 2: 60fps Code River playhead scrub -> reuse marginalia, legend, and toolbar.
+      if (
+        !scopeChanged &&
+        !graphChanged &&
+        !historyChanged &&
+        !langChanged &&
+        !pendingChanged &&
+        !errorChanged &&
+        playheadChanged
+      ) {
+        paint("none");
+        return;
+      }
 
       if (scopeChanged) {
         disposeGraphTally();
