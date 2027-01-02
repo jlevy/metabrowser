@@ -724,7 +724,7 @@ body.mb-home-body .kpress-site-footer {
   padding-left: 1.25em;
 }
 
-.mb-start-reqs-list li + li {
+.mb-start-reqs .mb-start-reqs-list li + li {
   margin-top: 2px;
 }
 
