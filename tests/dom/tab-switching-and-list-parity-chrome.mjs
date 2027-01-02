@@ -1033,6 +1033,93 @@ try {
       `textDecorationLine=${eyebrowTextDeco}`,
     );
   }
+
+  // PR-number redirect through `/issue/<pr>`: redirecting `/issue/<pr>` -> `/pull/<pr>` must
+  // replace history and never poison the Issues tab's remembered destination so clicking
+  // Issues from `/pull/<pr>` stays on Issues instead of flickering and reverting to Pulls.
+  await browser.evaluate(
+    `document.querySelector('.nav-tab-bar .tab-btn[data-tab="pulls"]').click()`,
+  );
+  await browser.waitFor(
+    `document.querySelector('#preview-pane .mb-object-item a[href^="/pull/"]') !== null`,
+    10000,
+  );
+  const firstPrNumber = await browser.evaluate(
+    `(() => {
+      const href = document.querySelector('#preview-pane .mb-object-item a[href^="/pull/"]')?.getAttribute('href') ?? '';
+      const m = /^\\/pull\\/([1-9][0-9]*)/.exec(href);
+      return m ? Number(m[1]) : null;
+    })()`,
+  );
+  check("discovered a PR number for /issue/<pr> redirect check", Boolean(firstPrNumber));
+  if (firstPrNumber) {
+    // (a) Direct load of `/issue/<pr>` -> redirects to `/pull/<pr>` -> clicking Issues opens `/issues`.
+    await browser.send("Page.navigate", { url: `${POPULATED_BASE}/issue/${firstPrNumber}` });
+    await browser.waitFor(
+      `location.pathname === '/pull/${firstPrNumber}' && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'pulls' && document.documentElement.dataset.shellToolsReady === 'true'`,
+      15000,
+    );
+    await browser.evaluate(
+      `document.querySelector('.nav-tab-bar .tab-btn[data-tab="issues"]').click()`,
+    );
+    await browser.waitFor(
+      `location.pathname === '/issues' && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'issues'`,
+      10000,
+    );
+    await new Promise((r) => setTimeout(r, 400));
+    const afterDirectRedirect = await browser.evaluate(`({
+      pathname: location.pathname,
+      tab: document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab ?? '',
+    })`);
+    check(
+      "clicking Issues after direct /issue/<pr> redirect lands and stays on /issues",
+      afterDirectRedirect.pathname === "/issues" && afterDirectRedirect.tab === "issues",
+      JSON.stringify(afterDirectRedirect),
+    );
+
+    // (b) SPA navigation from an open issue to `/issue/<pr>` -> redirects to `/pull/<pr>`
+    //     without pushing a Back trap -> clicking Issues returns to the prior issue cleanly.
+    if (firstIssueHref) {
+      await browser.evaluate(
+        `window.MetabrowserMainTabs.openRoute(${JSON.stringify(firstIssueHref)})`,
+      );
+      await browser.waitFor(
+        `location.pathname === ${JSON.stringify(firstIssueHref)} && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'issues'`,
+        10000,
+      );
+      const histBefore = await browser.evaluate(`history.length`);
+      await browser.evaluate(
+        `window.MetabrowserMainTabs.openRoute(${JSON.stringify(`/issue/${firstPrNumber}`)})`,
+      );
+      await browser.waitFor(
+        `location.pathname === '/pull/${firstPrNumber}' && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'pulls'`,
+        10000,
+      );
+      const histAfter = await browser.evaluate(`history.length`);
+      check(
+        "SPA /issue/<pr> redirect replaces its own entry instead of pushing an extra history entry",
+        histAfter === histBefore + 1,
+        `before=${histBefore}, after=${histAfter}`,
+      );
+      await browser.evaluate(
+        `document.querySelector('.nav-tab-bar .tab-btn[data-tab="issues"]').click()`,
+      );
+      await browser.waitFor(
+        `location.pathname === ${JSON.stringify(firstIssueHref)} && document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab === 'issues'`,
+        10000,
+      );
+      await new Promise((r) => setTimeout(r, 400));
+      const afterSpaRedirect = await browser.evaluate(`({
+        pathname: location.pathname,
+        tab: document.querySelector('.nav-tab-bar .tab-btn.active')?.dataset.tab ?? '',
+      })`);
+      check(
+        "clicking Issues after SPA /issue/<pr> redirect restores prior issue and never reverts to Pulls",
+        afterSpaRedirect.pathname === firstIssueHref && afterSpaRedirect.tab === "issues",
+        JSON.stringify(afterSpaRedirect),
+      );
+    }
+  }
 } finally {
   await browser.close();
 }

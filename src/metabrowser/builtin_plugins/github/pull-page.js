@@ -8150,11 +8150,10 @@ export function mountPullPage(container, ctx, mb) {
       scrollToCommentFragment(body, mb, sessionAbort.signal);
       return;
     }
-    if (typeof mb.navigation?.openRoute === "function") {
-      void mb.navigation.openRoute(safe);
-    } else {
-      window.location.assign(safe);
+    if (typeof mb.navigation?.openRoute === "function" && mb.navigation.openRoute(safe) === true) {
+      return;
     }
+    window.location.assign(safe);
   }
 
   /**
