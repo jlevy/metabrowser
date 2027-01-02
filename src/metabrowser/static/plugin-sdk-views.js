@@ -6775,6 +6775,11 @@
     const { mountStructuredExcerpt: mount } = await import("./structured-excerpt.js");
     return mount(host, mb, options);
   };
+  /** @type {Window["metabrowser"]["createCopyButton"]} */
+  const createCopyButton = async (doc, label, readText, signal) => {
+    const { createCopyButton: create } = await import("./copy-button.js");
+    return create(doc, label, readText, signal);
+  };
 
   // ── Object store, collections, projections, and views (mb.objects) ────────────
   //
@@ -14691,6 +14696,7 @@
     mountStructuredNodeTable,
     createStructuredPageReader,
     mountStructuredExcerpt,
+    createCopyButton,
     preserveScrollAnchor,
     resolveLiveComparison,
     transitionLiveComparison,

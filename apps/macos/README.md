@@ -367,10 +367,13 @@ KEYCHAIN=~/Library/Keychains/metabrowser-release.keychain-db
 The owner approves the commit, the deployment and publication separately (O7). Run these
 commands from the approved checkout at `RELEASE_COMMIT`.
 
-1. Prepare, qualify and rehearse the app using the
+1. Prepare and qualify the app using the
    [app release checklist](../../docs/dev-publishing.md#app-release-checklist).
-   Check the published CLI minimum and the strict readiness result with
-   `--require-rehearsal`. Obtain owner approval of the exact commit and notes.
+   Confirm the published CLI minimum (`MetabRequirement.isReleased = true`) and green PR
+   CI, and obtain owner approval of the exact commit and notes.
+   Skip `macos-release-rehearsal.yml` and `--require-rehearsal` for routine releases;
+   run a rehearsal only when changing `.github/workflows/macos-release*`, packaging,
+   signing, or notarization scripts.
 
 2. Set `V="$(cat apps/macos/VERSION)"` and create `macos-v$V` through the GitHub API as
    described in the checklist.
@@ -378,8 +381,9 @@ commands from the approved checkout at `RELEASE_COMMIT`.
    [Failure Handling](../../docs/dev-publishing.md#failure-handling) distinguishes a
    retry from a new version.
 
-3. After `check` and `test` pass, the owner verifies the run SHA against
-   `RELEASE_COMMIT` and approves the `macos-release` deployment in GitHub’s web UI.
+3. Monitor `macos-release.yml` (`check` → cache-free `test` → `sign` → `draft`). If the
+   `macos-release` environment requires a reviewer, the owner verifies the run SHA
+   against `RELEASE_COMMIT` and approves the deployment in GitHub’s web UI.
 
 4. CI signs, notarizes and staples both the app and the image.
    Review both notary logs and the image and checksum digests from the signing job.
@@ -388,10 +392,12 @@ commands from the approved checkout at `RELEASE_COMMIT`.
    the approved notes. Check the attached image and checksum.
    Set `EXPECTED_TEAM_ID` to the publisher’s known Apple Team ID.
 
-6. **The download check.** From the checkout of `RELEASE_COMMIT`, whose icons
-   `check-dmg.sh` compares the image’s with, the agent runs the check, and the owner
-   then runs it with `LAUNCH=1` at the Mac, on a VM or a second account if one is at
-   hand:
+6. **The download check (mandatory on a physical Mac, ~30 s).** GitHub’s hosted
+   `macos-26` VMs hit `Internal Xprotect Error` on `syspolicy_check distribution` and
+   cannot run real Apple XProtect, so this local check stays mandatory before
+   publishing. From the checkout of `RELEASE_COMMIT`, whose icons `check-dmg.sh` compares
+   the image’s with, the agent runs the check, and the owner then runs it with
+   `LAUNCH=1` at the Mac, on a VM or a second account if one is at hand:
 
    ```shell
    make macos-check-release TAG="macos-v$V" BUILT=ci EXPECTED_TEAM_ID="$EXPECTED_TEAM_ID"
@@ -478,10 +484,13 @@ publication.
 
 ### CI Releases (`.github/workflows/macos-release.yml`)
 
-Before creating a tag, confirm owner setup O4 and O5 and
-[rehearse the approved commit](../../docs/dev-publishing.md#testing-and-rehearsing-the-release-process-safely).
-The rehearsal uses an ad hoc signature and uploads the image and checksum digests
-without uploading the image.
+Before creating a tag, confirm owner setup O4 and O5. Routine releases tag
+`RELEASE_COMMIT` directly once PR CI is green because `check` and `test` gate signing on
+the exact tagged commit;
+[rehearse the approved commit](../../docs/dev-publishing.md#testing-and-rehearsing-the-release-process-safely)
+only when modifying `.github/workflows/macos-release*`, packaging, signing, or
+notarization scripts (the rehearsal uses an ad hoc signature and uploads only the image
+and checksum digests, never the image).
 
 A `macos-v*` tag starts four jobs.
 Each checks out the push commit by SHA.
