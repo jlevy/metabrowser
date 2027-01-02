@@ -35,9 +35,9 @@ destabilizing core browsing, pinned Git revision tabs, or any other window.
 ## Goals
 
 - **Protocol boundary, not a software dependency:** Plugin backends speak a small,
-  language-agnostic HTTP/1.1 contract (`mb-backend/v1`) over a private Unix domain
-  socket (or authenticated loopback HTTP with mandatory bearer credentials for attached
-  dev servers). A backend never needs to install or pin `metabrowser` or share its
+  language-agnostic HTTP/1.1 contract (`mb-backend/v1`) over authenticated loopback HTTP
+  (`127.0.0.1:0` with mandatory 256-bit `Authorization: Bearer <token>` on every
+  endpoint). A backend never needs to install or pin `metabrowser` or share its
   dependency lock.
 - **Instant per-repo activation without restart:** Enabling or attaching a backend on a
   running `metab` server hot-mounts its manifests, static assets, data hooks, and log
@@ -97,12 +97,16 @@ destabilizing core browsing, pinned Git revision tabs, or any other window.
   built-in only and cause zero backend calls).
   A read-only host content callback for Git pins is deferred until a real backend needs
   it.
-- **Windows supervised sidecars in v1:** Python’s `asyncio` excludes Unix-domain
-  connection and server APIs on Windows, and `src/metabrowser/home.py` currently fails
-  closed on Windows for private storage.
-  Windows v1 supports explicit, bearer-authenticated loopback attachment
+- **Windows supervised sidecars in v1:** Although loopback HTTP works uniformly on
+  Windows, `src/metabrowser/home.py` currently fails closed on Windows for private
+  storage. Windows v1 supports explicit, bearer-authenticated loopback attachment
   (`metab serve --backend`); supervised Windows sidecars are gated on verified Windows
   private storage and process-tree cleanup.
+- **Unix domain socket (`AF_UNIX`) transport in v1:** v1 standardizes on one universal
+  authenticated loopback HTTP transport to avoid maintaining two transports, stale
+  socket files after `SIGKILL`, and macOS’s 104-byte `sun_path` limit.
+  `AF_UNIX` remains a clean future enhancement for multi-user shared Linux hosts or
+  endpoint firewalls without changing any HTTP endpoint or payload.
 - **Replacing `[[external_tool]]`, installed entry points, or `--plugins-dir`:** Pure
   JS-only plugins stay on `--plugins-dir`, installed plugins keep working, and stateless
   CLI binaries (`fdu`, linters) stay on `[[external_tool]]` and `plugin_subprocess.py`.
@@ -171,7 +175,7 @@ reaches it**:
 Browser / macOS WKWebView                     Operator CLI / macOS Native Sheet
   │ Single origin: http://127.0.0.1:<port>      │ Out-of-DOM authority:
   │ (read, toggle already-approved only)        │ - State-home DirLock backends.toml
-  ▼                                             │ - Private 0700 per-server control socket
+  ▼                                             │ - Separate loopback control listener (0600 token)
 Core `metab` server (one process per opened folder)
   ├── base_snapshot (built-ins, installed entry points, --plugins-dir; immutable)
   │     └── ALWAYS used for pinned Git revisions, --untrusted roots, and Git mirrors
@@ -180,21 +184,26 @@ Core `metab` server (one process per opened folder)
   │     ├── Overlay fingerprint in /api/file ETags and projection/sniff caches
   │     └── Dynamic reverse proxy (buffered hooks, verified static assets, concurrency cap)
   └── Trusted Plugin Backends (separate processes, own runtime/env, language-agnostic)
-        ├── Supervised local sidecar (0700 Unix socket, Darwin guardian / Linux PDEATHSIG)
-        └── Attached external or dev server (Unix socket, or loopback HTTP with mandatory bearer)
+        ├── Supervised local sidecar (127.0.0.1:0, --ready-file, mandatory bearer, Darwin guardian / Linux PDEATHSIG)
+        └── Attached external or dev server (127.0.0.1:<port> with mandatory bearer)
 ```
 
 ### The `mb-backend/v1` Wire Protocol
 
-A backend is any HTTP/1.1 server speaking `mb-backend/v1` over either:
+A backend is any HTTP/1.1 server speaking `mb-backend/v1` over **loopback HTTP
+(`127.0.0.1:<port>`) with mandatory `Authorization: Bearer <token>`** on **every
+endpoint** (`/_mb/health`, `/_mb/manifest`, `/_mb/static/*`, `/_mb/hook/*`, and all
+optional extension endpoints).
+Unauthenticated backends are refused: before mounting any supervised or attached
+backend, core probes `GET /_mb/health` without credentials and refuses to mount any
+listener that does not answer `401 Unauthorized`.
 
-- **Unix domain socket** (default for supervised local sidecars on macOS and Linux,
-  placed inside a per-server `0700` runtime directory—eliminating port collisions, macOS
-  Local Network prompts, and stray browser-tab access), or
-- **Loopback HTTP (`127.0.0.1:<port>`) with mandatory `Authorization: Bearer <token>`**
-  on **every endpoint** (`/_mb/health`, `/_mb/manifest`, `/_mb/static/*`, `/_mb/hook/*`,
-  and all optional extension endpoints).
-  Unauthenticated TCP backends are refused.
+Supervised sidecars bind `127.0.0.1:0` (ephemeral OS-assigned port, freed immediately by
+the kernel on process exit) with a random 256-bit bearer token passed strictly via
+environment variable and atomically write `{"port": <int>, "instance_id": "<str>"}` to a
+private `0600` `--ready-file <path>` (keeping stdout free for library output).
+Optional Unix domain socket transport (`AF_UNIX`) may be added later without changing
+the HTTP contract.
 
 One backend process may expose **one or more plugins**, and one `metab` server may mount
 **multiple backend processes** simultaneously.
@@ -500,7 +509,7 @@ sources under strict byte and file bounds without spawning any repository interp
    id = "domain-service"
    display_name = "Domain Service"
    description = "Visualizations and analysis for this repository's artifacts"
-   command = ["uv", "run", "--project", "{exec_cwd}", "--no-sync", "domain-metab-backend", "--root", "{root}", "--socket", "{socket}"]
+   command = ["uv", "run", "--project", "{exec_cwd}", "--no-sync", "domain-metab-backend", "--root", "{root}", "--host", "127.0.0.1", "--port", "0", "--ready-file", "{ready_file}", "--token-env", "METABROWSER_BACKEND_TOKEN"]
    env_passthrough = ["DOMAIN_HOME"]
    ```
 
@@ -512,7 +521,7 @@ sources under strict byte and file bounds without spawning any repository interp
    - **Exact callable invocation:** Because custom entry-point groups do not generate
      `bin/` console wrappers and `python -m <module>` exits without calling `:main` when
      a module lacks a `__main__` block, approved launch invokes:
-     `<approved_venv>/bin/python -P -c <fixed importlib bootstrap> <module> <attr> --root <served_root> --socket <socket> --exit-on-eof`
+     `<approved_venv>/bin/python -P -c <fixed importlib bootstrap> <module> <attr> --root <served_root> --host 127.0.0.1 --port 0 --ready-file <ready_file> --token-env METABROWSER_BACKEND_TOKEN --exit-on-eof`
      passing `<module>` and `<attr>` as positional `sys.argv` parameters (never
      interpolated into the `-c` source string).
    - If declared in `pyproject.toml` without a built `.venv`, `metab` reports
@@ -544,7 +553,7 @@ to an unreviewed branch’s `.venv` or working-directory imports:
   explicit approval bound to that worktree rather than silently inheriting the primary
   checkout’s approval.
 
-#### 3. Out-of-DOM Trust Authority, Per-Server Control Socket, and Cross-Process Registry
+#### 3. Out-of-DOM Trust Authority, Per-Server Control Channel, and Cross-Process Registry
 
 Three distinct states are kept separate:
 
@@ -562,21 +571,24 @@ Three distinct states are kept separate:
      canonical `launch_digest`, and desired startup policy (`auto_start: bool`).
    - **Operator registration (`kind = "registered"`):** Added via `metab backends add`
      (`scope = "everywhere"` or `folders = [...]`).
-2. **Per-server live runtime state and private control socket:** Each trusted local
-   `metab serve` instance creates an owner-only Unix control socket under
-   `state_directory()/run/server-<instance_id>.sock` with a companion JSON descriptor
-   (`{instance_id, pid, root, url, socket}`), cleaned up on exit and pruned when its PID
-   is dead.
+2. **Per-server live runtime state and private admin control channel:** Each trusted
+   local `metab serve` instance binds a separate loopback-only admin control listener
+   (`127.0.0.1:0`, never exposed on non-loopback `--host` binds and separate from the
+   browser origin) authenticated by a random 256-bit `control_token` stored strictly in
+   an owner-only `0600` JSON descriptor under
+   `state_directory()/run/server-<instance_id>.json`
+   (`{instance_id, pid, root, url, control_url, control_token}`), cleaned up on exit and
+   pruned when its PID is dead.
    - `metab backends ps [--root PATH] [--json]` lists running server instances.
    - `metab backends attach <id>=<target> [--instance ID | --root PATH]` and
      `metab backends detach <id> [--instance ID | --root PATH]` address a specific
-     running server over its private `0700` control socket (refusing with a listing when
-     multiple servers share `--root` without `--instance`).
+     running server over its authenticated loopback control listener (refusing with a
+     listing when multiple servers share `--root` without `--instance`).
    - **Stop/detach versus revoke:** `disable` or `detach` affects only the targeted
      running server (and **never kills** an externally attached service).
      `metab backends revoke <id>` removes persistent approval under `DirLock` and
-     signals matching running servers over their control sockets to stop and unmount it;
-     supervised auto-restarts also re-read `backends.toml` before respawning so a
+     signals matching running servers over their control listeners to stop and unmount
+     it; supervised auto-restarts also re-read `backends.toml` before respawning so a
      revoked backend never restarts.
 3. **One-shot CLI inspection parity:** `metab show`, `metab api`, and `metab check`
    accept `--backend <id>=<target>` (Phase 1) and opt-in `--with-approved-backends`
@@ -585,7 +597,7 @@ Three distinct states are kept separate:
 
 #### Authorization Matrix
 
-| Operation | CLI / Control Socket | macOS Native Sheet | Browser HTTP (loopback) | Browser HTTP (non-loopback) | `metab open` / Untrusted / Revision |
+| Operation | CLI / Control Listener | macOS Native Sheet | Browser HTTP (loopback) | Browser HTTP (non-loopback) | `metab open` / Untrusted / Revision |
 | --- | --- | --- | --- | --- | --- |
 | Discover / list backends (`GET /api/backends`) | Allowed | Allowed | Allowed (read-only) | Allowed (read-only) | Refused / base-only |
 | First-time repo approval or changed `launch_digest` | Allowed (`--expect <digest>`) | Allowed (native confirmation outside `WKWebView`) | **Refused (`403`)** | **Refused (`403`)** | **Refused** |
@@ -611,9 +623,9 @@ The supervised-launch contract is separate from the four HTTP endpoints:
   `cwd = exec_cwd`), combine `PR_SET_PDEATHSIG` with cooperative `--exit-on-eof` and
   graceful `SIGTERM` → grace period → `SIGKILL` process-group teardown, and document the
   exact kernel boundary for non-cooperating grandchildren after parent `SIGKILL`.
-- **Stale-socket recovery:** Every `metab serve` startup sweeps dead-PID socket and
-  descriptor entries under `state_directory()/run/` before creating its own runtime
-  directory.
+- **Stale descriptor recovery:** Every `metab serve` startup sweeps dead-PID descriptor
+  and ready-file entries under `state_directory()/run/` before creating its own runtime
+  files (TCP ports themselves are freed immediately by the kernel when a process exits).
 - **Attached services untouched:** Guardian ownership and termination sequences apply
   strictly to supervised sidecars; detaching or stopping `metab` never signals an
   externally attached server.
@@ -638,8 +650,8 @@ To reduce boilerplate for Python plugin authors without creating a dependency on
   conformance.
 - Provides:
   1. `BackendApp` (minimal ASGI app—runs on `uvicorn` if the plugin already uses
-     Starlette or Uvicorn, or via a built-in stdlib Unix-socket/HTTP server for
-     zero-dependency backends).
+     Starlette or Uvicorn, or via a built-in stdlib loopback HTTP server for
+     zero-dependency backends, enforcing `Authorization: Bearer` on every route).
   2. Automatic `GET /_mb/health` (with minted `instance_id` and advertised
      `capabilities`), `GET /_mb/manifest` (reading `manifest.toml` and computing asset
      SHA-256 digests and byte lengths), and traversal-guarded `GET /_mb/static/*`.
@@ -649,8 +661,9 @@ To reduce boilerplate for Python plugin authors without creating a dependency on
   4. Safe root-contained helpers bound to the backend’s active `--root` or
      `X-Metabrowser-Root`: `resolve_path`, `resolve_directory`, `relativize_path`, and a
      gzip-transparent `ArtifactPath` reader.
-  5. Built-in CLI runner (`run_backend_cli(app)`) handling `--root`, `--socket`,
-     `--host`, `--port`, `--token-env`, `--token-file`, and `--exit-on-eof`.
+  5. Built-in CLI runner (`run_backend_cli(app)`) handling `--root`, `--host`, `--port`
+     (including `--port 0` with atomic `--ready-file`), `--token-env`, `--token-file`,
+     and `--exit-on-eof`.
 - Non-Python authors ignore this package completely and validate directly against
   `metab backends check`.
 
@@ -658,12 +671,12 @@ To reduce boilerplate for Python plugin authors without creating a dependency on
 
 | Component | Path (New or Modified) | Responsibility |
 | --- | --- | --- |
-| Protocol, fixtures, and client | `src/metabrowser/backends/protocol.py`, `src/metabrowser/backends/client.py`, `tests/fixtures/backend_protocol/` | `mb-backend/v1` types, versioned language-neutral conformance fixtures, async Unix-socket and authenticated loopback HTTP/1.1 client, allowlist headers, peer identity check, buffered caps, and concurrency limiter |
+| Protocol, fixtures, and client | `src/metabrowser/backends/protocol.py`, `src/metabrowser/backends/client.py`, `tests/fixtures/backend_protocol/` | `mb-backend/v1` types, versioned language-neutral conformance fixtures, stdlib `asyncio` authenticated loopback HTTP/1.1 client, pre-mount `401` auth check, allowlist headers, peer identity check, buffered caps, and concurrency limiter |
 | Discovery and trust | `src/metabrowser/backends/discovery.py`, `src/metabrowser/backends/registry.py` | Passive `.metabrowser/backends.toml` and `.venv` `entry_points.txt` scanner; canonical launch-description digest; fail-closed `DirLock` state-home `backends.toml` and clone-token binding |
-| Supervision and control | `src/metabrowser/backends/supervisor.py`, `src/metabrowser/backends/control.py`, `src/metabrowser/git/darwin_group.py` | Generalized Darwin session guardian, Linux `PDEATHSIG` and process-group lifecycle, private `0700` runtime dir, per-server admin control socket, stale-socket sweep, and redacted stderr ring buffer |
+| Supervision and control | `src/metabrowser/backends/supervisor.py`, `src/metabrowser/backends/control.py`, `src/metabrowser/git/darwin_group.py` | Generalized Darwin session guardian, Linux `PDEATHSIG` and process-group lifecycle, private `0700` runtime dir, `--ready-file` handshake, separate loopback admin control listener with `0600` token descriptor, stale-descriptor sweep, and redacted stderr ring buffer |
 | Live overlay and caches | `src/metabrowser/plugin_loader/runtime.py`, `src/metabrowser/server.py`, `src/metabrowser/git/content_routes.py`, `src/metabrowser/projections.py`, `src/metabrowser/events_route.py` | Single-owner `BackendManager`, `base_snapshot` vs `worktree_snapshot` per-request resolution, attempt IDs, `overlay_digest`-scoped ETags and projection caches, `/api/plugins/assets`, `/api/backends*`, and SSE generation reconciliation |
 | Manifest and JSONL | `src/metabrowser/plugin_loader/manifest.py`, `src/metabrowser/plugin_loader/classify.py`, `src/metabrowser/jsonl_view.py`, `src/metabrowser/sse.py` | Strict declarative remote manifest validator, non-overridable built-in view slots, deterministic ownership, declarative `[[log_adapter]]`, wire-backed `[[table_source]]`, and stateful abandon-and-re-prime `/api/stream` sessions |
-| Health and CLI | `src/metabrowser/health_routes.py`, `src/metabrowser/cli/commands/backends_cmd.py`, `src/metabrowser/cli/backends_cli.py`, `src/metabrowser/cli/present.py`, `src/metabrowser/cli/doctor.py` | In-memory backend health rows, `metab backends ps |
+| Health and CLI | `src/metabrowser/health_routes.py`, `src/metabrowser/cli/commands/backends_cmd.py`, `src/metabrowser/cli/backends_cli.py`, `src/metabrowser/cli/present.py`, `src/metabrowser/cli/doctor.py` | In-memory backend health rows, `metab backends` subcommands (`ps`, `list`, `attach`, `detach`, `enable`, `disable`, `revoke`, `add`, `remove`, `check`), `--backend` on `serve`, `show`, `api`, and `check`, `metab open` handoff refusal, and `mb-eazg` state-home check |
 | Browser shell | `src/metabrowser/static/plugin-sdk.js`, `src/metabrowser/static/app.js`, `src/metabrowser/static/view-composition.js`, `src/metabrowser/static/surface-store.js` | Explicit `activate(mb)` generation-scoped registrar and revocation, SSE `(server_instance_id, generation)` reconciliation, worktree-only overlay guard, view error boundaries, `mb.federate`, and backend status controls |
 | Native macOS app | `apps/macos/metab-contract.toml`, `apps/macos/Sources/ShellCore/Setup/`, `apps/macos/Sources/Metabrowser/` | Thin Settings > Plugins and Backends panel reading `metab backends list --json`, native Swift approval sheet outside `WKWebView`, and contract goldens |
 | Optional Python helper | `packages/metabrowser-backend/` | Zero-Metabrowser-dependency mini library and CLI runner for Python backends |
@@ -694,23 +707,24 @@ To reduce boilerplate for Python plugin authors without creating a dependency on
 
 #### CLI Commands
 
-- `metab serve|show|api|check <target> --backend <id>=<url_or_unix_socket>` — attach one
-  or more external backends for this invocation (with `--token-env` / `--token-file` for
-  mandatory TCP bearer credentials; explicitly refused by `metab open` and its detached
+- `metab serve|show|api|check <target> --backend <id>=<loopback_url>` — attach one or
+  more external backends for this invocation (with `--token-env` / `--token-file` for
+  mandatory bearer credentials; explicitly refused by `metab open` and its detached
   `serve` handoff).
 - `metab backends ps [--root PATH] [--json]` — list live trusted local server instances
   and their `instance_id`, PID, root, and URL.
-- `metab backends attach <id>=<target> [--instance ID | --root PATH] [--token-env VAR | --token-file PATH]`
+- `metab backends attach <id>=<loopback_url> [--instance ID | --root PATH] [--token-env VAR | --token-file PATH]`
   and `metab backends detach <id> [--instance ID | --root PATH]` — live attach or detach
-  against a specific running server via its private `0700` control socket (never killing
-  an attached external service).
+  against a specific running server over its authenticated loopback control listener
+  (never killing an attached external service).
 - `metab backends list [--root PATH] [--json]` — inspect discovered, registered, and
   approved backends with resolved launch descriptions and digests.
 - `metab backends enable <id> [--root PATH] [--expect SHA256]`, `disable <id>`,
   `revoke <id>`, `add`, and `remove` — out-of-DOM approval, startup policy, revocation,
   and operator registration under `DirLock`.
-- `metab backends check <url_or_socket> [--token-env VAR | --token-file PATH]` — run the
-  versioned language-neutral protocol and advertised-capability conformance suite.
+- `metab backends check <loopback_url> [--token-env VAR | --token-file PATH]` — run the
+  versioned language-neutral protocol, authentication (`401` probe), and
+  advertised-capability conformance suite.
 - `metab doctor` — validates state-home readability, flags Terminal-versus-app
   `XDG_STATE_HOME` and `METABROWSER_STATE_DIR` divergence (`mb-eazg`), and reports
   backend manifest, ownership, or SDK problems.
@@ -720,11 +734,12 @@ To reduce boilerplate for Python plugin authors without creating a dependency on
 Per [arch-threat-model.md](../../architecture/arch-threat-model.md):
 
 - Initial approval, changed-digest re-approval, registration, revocation, and live
-  endpoint attachment are strictly out-of-DOM (CLI, `0700` control socket, or macOS
-  native sheet); the served browser HTTP origin can never mint execution trust or mount
-  an unapproved endpoint.
+  endpoint attachment are strictly out-of-DOM (CLI, separate loopback control listener
+  authenticated by a `0600` token file, or macOS native sheet); the served browser HTTP
+  origin can never mint execution trust or mount an unapproved endpoint.
 - Remote manifests cannot specify any in-process Python callable or override built-in
-  view slots; TCP endpoints require bearer auth off argv/URL and verify peer identity
+  view slots; every backend endpoint enforces bearer auth (verified with a pre-mount
+  unauthenticated `401` probe, credentials off argv/URL) and verifies peer identity
   `(backend_id, instance_id)` on reconnect; revisions and untrusted sources never enter
   `worktree_snapshot`.
 - Update `arch-threat-model.md`, `arch-views-models-routes.md`,
@@ -740,7 +755,7 @@ Per [arch-threat-model.md](../../architecture/arch-threat-model.md):
 Keep delivery to **three cohesive, independently verifiable phases**, each producing
 immediate end-to-end value:
 
-### Phase 1: `mb-backend/v1` Protocol, Per-Source Live Overlay, Control Socket, Reversible SDK, and Mini Helper
+### Phase 1: `mb-backend/v1` Protocol, Per-Source Live Overlay, Control Listener, Reversible SDK, and Mini Helper
 
 Deliver a race-free, cache-coherent, end-to-end multi-backend slice with live CLI
 attachment and language-neutral conformance:
@@ -755,17 +770,18 @@ attachment and language-neutral conformance:
   `(server_instance_id, generation)` reconciliation on `/api/events` and
   `GET /api/plugins/assets`.
 - [ ] Implement `backends/protocol.py`, `backends/client.py`, and versioned JSON
-  conformance fixtures (`tests/fixtures/backend_protocol/`): Unix-socket and mandatory
-  bearer-authenticated loopback HTTP client, peer `(backend_id, instance_id)` binding,
-  outbound header allowlist, buffered v1 hooks up to a measured cap, verified static
-  assets with HTTP errors, per-backend concurrency bounds, `plugin_error` degradation,
-  and `/api/health` subsystem rows.
+  conformance fixtures (`tests/fixtures/backend_protocol/`): stdlib `asyncio`
+  authenticated loopback HTTP/1.1 client, pre-mount unauthenticated `401` verification,
+  peer `(backend_id, instance_id)` binding, outbound header allowlist, buffered v1 hooks
+  up to a measured cap, verified static assets with HTTP errors, per-backend concurrency
+  bounds, `plugin_error` degradation, and `/api/health` subsystem rows.
 - [ ] Implement strict declarative remote-manifest validation in `manifest.py` (banning
   all Python callables, protecting built-in `(kind, view_id)` slots, deterministic
   ownership and classifier tie-breaking, live `resolve_requirements`).
-- [ ] Implement the private `0700` per-server control socket (`backends/control.py`),
-  `metab backends ps|attach|detach|check`, `--backend` on `serve`/`show`/`api`/`check`,
-  and `metab open` refusal (CLI flags and detached `serve` handoff).
+- [ ] Implement the separate loopback admin control listener with `0600` token
+  descriptor (`backends/control.py`), `metab backends ps`, `attach`, `detach`, and
+  `check`, `--backend` on `serve`, `show`, `api`, and `check`, and `metab open` refusal
+  (CLI flags and detached `serve` handoff).
 - [ ] Update `static/plugin-sdk.js`, `static/app.js`, `static/surface-store.js`, and
   `static/view-composition.js` for explicit `activate(mb)` generation-scoped
   registration and revocation, worktree-only overlay scoping, SSE reconnect
@@ -787,12 +803,13 @@ Deliver one-click per-repo enablement inside the native macOS app and CLI:
   required when a linked worktree needs its own environment or modified backend.
 - [ ] Implement `backends/registry.py` in the private state home using `DirLock`
   (`recent_targets.py` writer pattern, fail-closed on damage/newer schema, clone token
-  under `.git/`, live revocation broadcast over control sockets, pre-restart re-check)
+  under `.git/`, live revocation broadcast over control listeners, pre-restart re-check)
   and close `mb-eazg` in `cli/doctor.py`.
 - [ ] Generalize `src/metabrowser/git/darwin_group.py` and implement
   `backends/supervisor.py` (Darwin session guardian on macOS, `PR_SET_PDEATHSIG` and
-  process-group teardown on Linux, private `0700` Unix socket dir, startup stale-socket
-  sweep, redacted stderr ring buffer, non-blocking startup).
+  process-group teardown on Linux, `127.0.0.1:0` with `0600` `--ready-file` handshake
+  and per-launch bearer env token, startup stale-descriptor sweep, redacted stderr ring
+  buffer, non-blocking startup).
 - [ ] Add `metab backends list|enable|disable|revoke|add|remove`, loopback-only toggle
   routes `POST /api/backends/{id}/{enable,disable,restart}` (exact approved
   `launch_digest` required; `403` on unapproved/changed/non-loopback), and
@@ -820,7 +837,7 @@ Complete full feature parity for rich domain library plugins and multi-backend m
   `contribution-registry.js` and `mb.objects`.
 - [ ] Validate end to end against a real multi-kind workflow-engine backend (both its
   own checkout and a downstream repository depending on it in `.venv`), measuring
-  startup latency, Unix-socket proxy overhead, concurrent load responsiveness, JSONL
+  startup latency, loopback HTTP proxy overhead, concurrent load responsiveness, JSONL
   batched throughput, and memory footprint, and record measured bounds beside every
   constant.
 
@@ -865,7 +882,7 @@ Complete full feature parity for rich domain library plugins and multi-backend m
   `DirLock`) and verify damaged registries fail closed.
   Test supervised cleanup on normal disable, server exit, parent `SIGKILL` before
   readiness, a non-reading child with a grandchild, leader exiting first, and
-  stale-socket recovery.
+  stale-descriptor recovery.
 - **Stateful log-adapter equivalence tests:** Compare `/api/file` preview plus streamed
   `/api/stream` appends (with two concurrent readers and a dropped batch reply forcing
   abandon-and-re-prime) against one continuous parse on a stateful fixture.
@@ -894,11 +911,19 @@ Complete full feature parity for rich domain library plugins and multi-backend m
 
 ### Resolved for v1
 
-- **First-time trust and live attachment authority:** Strictly out-of-DOM (CLI or macOS
-  native Swift confirmation sheet); the served browser UI only toggles already-approved
-  backends matching their stored `launch_digest`.
-- **Windows v1 transport scope:** Explicit bearer-authenticated loopback attachment
-  only; Windows supervision waits for verified private storage in `home.py` and
+- **Universal authenticated loopback HTTP transport (`127.0.0.1:0`):** v1 uses one
+  transport across supervised sidecars (`--ready-file` + per-launch env bearer token),
+  attached dev servers, and the separate loopback admin control listener (`0600` token
+  descriptor), with pre-mount `401` verification.
+  Unix domain sockets (`AF_UNIX`) are deferred as a possible future enhancement (for
+  multi-user shared Linux hosts or endpoint firewalls) without changing the HTTP
+  contract.
+- **First-time trust and live attachment authority:** Strictly out-of-DOM (CLI,
+  authenticated loopback control listener, or macOS native Swift confirmation sheet);
+  the served browser UI only toggles already-approved backends matching their stored
+  `launch_digest`.
+- **Windows v1 scope:** Explicit bearer-authenticated loopback attachment works
+  immediately; Windows supervision waits for verified private storage in `home.py` and
   process-tree cleanup.
 - **Backend-to-core callbacks:** Unidirectional Core → Backend in v1; views compose
   same-origin built-in routes (such as `/api/plugin/agents/charts`) via `mb.federate`.
