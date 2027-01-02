@@ -571,6 +571,46 @@ Antigravity home:
   `static/meter-primitives.js` reused by both the Cloud Status API Speedometer
   (`health-status.js`) and the Agents Token Speedometer (`usage-meter.js`).
 
+#### Phase 5D: Live-Load Session-Open Latency and Steady-State Monitor Elimination (`mb-uoc9`, `mb-3xld`)
+
+Live profiling on a 207k-file / 2,450-session `~/.gemini/antigravity` home showed that
+intrinsic session opens take ~94 ms on a quiet server (`file?projection=metadata` +
+`agents/session` + `agents/conversation` + `kpress/render`), while live multi-second
+stalls came from three stacked bottlenecks: core server event-loop gzip and
+`/api/catalog` storms (fixed independently on `main` in
+[#1462](https://github.com/jlevy/metabrowser/pull/1462), `mb-wxrb`), background monitor
+rescan/cold-scan storms (`mb-uoc9`), and serial KPress IPC / session-open waterfall
+(`mb-3xld`):
+
+- [x] **Phase 5D-1 — O(1) hot monitor updates, Antigravity delta discovery, and
+  zero-work cold backfill (`mb-uoc9`):**
+  - Replace full-home `cat.refresh(0.0, force=True)` calls in `monitor.py` with
+    single-session `HomeCatalog.update_session_from_file(path)` updates (with bounded
+    re-summary cooldown for multi-MiB active transcripts and O(1) `entry_for` /
+    `status_tuple` lookups so steady-state ticks never copy all entries or run
+    `merge_drift`).
+  - Add indexed `since` delta discovery to `antigravity.discover()` /
+    `antigravity.discover_since()` over `conversation_summaries.last_modified_time` (and
+    mtime-filtered `brain/` fallback) and preserve parent `child_ids` across incremental
+    `_publish_delta` merges in `catalog.py`.
+  - Replace `_cold_backfill_home()`’s per-second full-home `lstat` + per-file SQLite
+    scan with a `discovery_revision`-keyed `_ColdHomeQueue` built once from
+    `ledger.all_source_checkpoints()` (re-queueing partial `more=True` multi-slice files
+    and performing zero `lstat` / zero SQLite queries once caught up).
+- [ ] **Phase 5D-2 — Single-IPC cached KPress fragment batching and parallel session
+  open (`mb-3xld`):**
+  - Add a bounded content-hashed server-side KPress fragment LRU cache in `server.py`
+    and a single-IPC `render_inert_batch` operation in `markdown_projection_worker.py`
+    (with per-fragment refusal isolation and non-blocking worker pre-warm on Agents
+    routes).
+  - Mount `conversation.js` in parallel with `GET /api/plugin/agents/session` in
+    `session.js`, revalidate header updates conditionally (`If-None-Match` / throttled),
+    and prerender the newest visible prose tail before first paint in `conversation.js`
+    while backfilling older off-screen turns immediately after paint.
+  - Note: omitting `raw` blobs on `/api/plugin/agents/conversation` and adding an
+    on-demand `GET /api/plugin/agents/record` endpoint remains explicitly deferred to
+    Phase 6 because `FOLLOW_PAGE_BYTES` already caps loopback page transfer to ~10 ms.
+
 ### Phase 6: Desktop Chat UX Parity, Timeline, Events/Latency Rollups, and Health
 
 - [ ] Add turn-level file diffs (through the `diff` plugin), server-side full-transcript

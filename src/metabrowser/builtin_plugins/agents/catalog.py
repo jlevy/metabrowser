@@ -8,8 +8,9 @@ holds now and may start a pass, which runs on a worker thread and has three stag
    it readable immediately (setting ``_fast_ready`` in milliseconds on warm multi-thousand
    session homes) while discovery reconciles on disk in the background.
 2. **The fast pass** is the provider's ``discover`` (or incremental ``discover_since`` on
-   warm Codex refreshes, with periodic full reconciliation): a ``stat`` walk of Claude
-   Code and Gemini CLI sessions, or indexed reads of Codex and Antigravity SQLite stores.
+   warm Codex and Antigravity refreshes, with periodic full reconciliation): a ``stat``
+   walk of Claude Code and Gemini CLI sessions, or indexed reads of Codex and Antigravity
+   SQLite stores.
 3. **The summary pass** runs the provider's ``summarize`` on each session whose cache key
    changed, newest first, and persists newly summarized rows in batches to the WAL ledger.
    A session whose key is unchanged keeps its summary, and one already loaded from the
@@ -35,16 +36,21 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import secrets
 import sqlite3
+import stat
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Final, Literal
 
 from metabrowser.plugin_api import bound_cache_worker, register_root_callback
 
+from .homes import is_within
 from .ledger import AgentLedger
 from .model import (
     DriftCollector,
@@ -58,7 +64,7 @@ from .model import (
 )
 from .providers import PROVIDERS
 from .readers import clip
-from .store import session_key
+from .store import _home_relative, session_key
 
 _LOG = logging.getLogger(__name__)
 
@@ -162,8 +168,8 @@ def cooperative_pause(*, skip: bool = False) -> None:
 # removed spawn edges converge cleanly even when incremental queries run in between.
 FULL_RECONCILE_EVERY_PASSES: Final = 10
 
-# Overlap window subtracted from the watermark on incremental Codex delta queries so
-# rows written within the same second as the prior watermark are never skipped.
+# Overlap window subtracted from the watermark on incremental Codex and Antigravity delta
+# queries so rows written within the same second as the prior watermark are never skipped.
 DELTA_WATERMARK_OVERLAP_SECONDS: Final = 2.0
 
 # One synchronous request waits at a time: a request holds this for its whole wait, and
@@ -181,6 +187,17 @@ SUMMARY_PASS_BUDGET_BYTES: Final = 2 * 1024 * 1024 * 1024
 # The most characters of a session title the catalog keeps. A title is the first line of
 # a name or prompt, redacted; the display is one line.
 TITLE_MAX_CHARS: Final = 200
+
+# Cooldown for hot single-session re-summarization of multi-MiB active transcripts.
+# Measured on a real 27 MiB Antigravity `transcript_full.jsonl`: a full Python JSONL
+# summary pass takes ~150 ms while `os.lstat` takes < 0.05 ms. Active sessions below
+# `HOT_LARGE_SUMMARY_BYTES` re-summarize immediately on growth; larger sessions update
+# `size_bytes` and `last_activity` in O(1) immediately and coalesce full re-summarization
+# to at most once per `HOT_LARGE_SUMMARY_COOLDOWN_SECONDS` so steady-state live monitoring
+# stays near 0% CPU while Conversation live-tail and WAL metering still run every tick.
+HOT_LARGE_SUMMARY_BYTES: Final = 2 * 1024 * 1024
+HOT_LARGE_SUMMARY_COOLDOWN_SECONDS: Final = 5.0
+_MAX_HOT_SUMMARY_TRACKED: Final = 512
 
 # How long one liveness check is reused. `live` runs an in-process kernel check per Claude
 # Code pid file, presence lock probe, or active-turn lookup, so a burst of requests within
@@ -210,6 +227,7 @@ class CatalogEntry:
     failed: bool = False
     failed_pass: int = 0
     drift: DriftSummary = field(default_factory=DriftSummary)
+    fast_summary: SessionSummary | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,6 +250,7 @@ class Snapshot:
     cache_write_errors: int
     passes: int
     revision: int = 0
+    discovery_revision: int = 0
     nonce: str = ""
 
 
@@ -245,6 +264,11 @@ class HomeCatalog:
         self._cond = threading.Condition(self._lock)
         self._fast_ready = threading.Event()
         self._by_id: dict[str, CatalogEntry] = {}
+        self._path_to_id: dict[str, str] = {}
+        self._hot_summary_at: OrderedDict[str, float] = OrderedDict()
+        self._deferred_hot: OrderedDict[str, tuple[Path, float]] = OrderedDict()
+        self._hot_inflight = 0
+        self._publish_seq = 0
         self._warm_ids: set[str] = set()
         self._warm_loaded = False
         self._fast_drift = DriftSummary()
@@ -273,10 +297,73 @@ class HomeCatalog:
         self._fast_at: float | None = None
         self._summary_at: float | None = None
         self._revision = 0
+        self._discovery_revision = 0
         self._live: tuple[float, list[LiveSession]] | None = None
         self._live_lock = threading.Lock()
 
     # -- requests ---------------------------------------------------------------------
+
+    def entry_for(self, session_id: str) -> CatalogEntry | None:
+        """Return the cached entry for *session_id* in O(1) without copying the catalog."""
+
+        with self._lock:
+            return self._by_id.get(session_id)
+
+    def status_tuple(self) -> tuple[int, int, CatalogState]:
+        """Return ``(revision, discovery_revision, state)`` in O(1) without copying entries."""
+
+        with self._lock:
+            return self._revision, self._discovery_revision, self._state
+
+    def _rebuild_path_index_locked(self) -> None:
+        index: dict[str, str] = {}
+        for sid, entry in self._by_id.items():
+            for raw_path in entry.summary.source_paths:
+                index[_home_relative(Path(raw_path), self.home.path)] = sid
+        self._path_to_id = index
+
+    def _sort_entries_locked(self) -> None:
+        self._by_id = dict(
+            sorted(
+                self._by_id.items(),
+                key=lambda kv: (-(kv[1].summary.last_activity or 0.0), kv[0]),
+            )
+        )
+
+    def _ensure_entry_order_locked(self, target_id: str) -> None:
+        """Keep ``self._by_id`` newest-first in O(1) when *target_id* is already ordered."""
+
+        if len(self._by_id) <= 1:
+            return
+        it = iter(self._by_id.items())
+        first_id, first_entry = next(it)
+        if first_id == target_id:
+            second_id, second_entry = next(it)
+            first_key = (-(first_entry.summary.last_activity or 0.0), first_id)
+            second_key = (-(second_entry.summary.last_activity or 0.0), second_id)
+            if first_key <= second_key:
+                return
+        self._sort_entries_locked()
+
+    def _set_entry_locked(self, sid: str, entry: CatalogEntry) -> bool:
+        """Insert or replace *sid* in ``self._by_id`` while maintaining counts in O(1).
+
+        Returns True when *sid* was newly inserted (not previously in ``self._by_id``).
+        """
+
+        prev = self._by_id.get(sid)
+        self._by_id[sid] = entry
+        if prev is None:
+            if entry.summarized:
+                self._summarized += 1
+            if entry.failed:
+                self._failed += 1
+            return True
+        if prev.summarized != entry.summarized:
+            self._summarized += 1 if entry.summarized else -1
+        if prev.failed != entry.failed:
+            self._failed += 1 if entry.failed else -1
+        return False
 
     def snapshot(self) -> Snapshot:
         """The catalog as it is now; never waits for a pass."""
@@ -301,8 +388,338 @@ class HomeCatalog:
                 cache_write_errors=self._ledger.write_errors if self._ledger else 0,
                 passes=self._completed,
                 revision=self._revision,
+                discovery_revision=self._discovery_revision,
                 nonce=self._nonce,
             )
+
+    def flush_due_hot_summaries(self, max_items: int = 2) -> int:
+        """Re-summarize large active sessions whose cooldown expired after writes stopped."""
+
+        now_mono = time.monotonic()
+        due: list[Path] = []
+        with self._lock:
+            if self._cancelled or not self._deferred_hot:
+                return 0
+            for sid, (path, due_at) in list(self._deferred_hot.items()):
+                if len(due) >= max_items:
+                    break
+                if now_mono >= due_at:
+                    self._deferred_hot.pop(sid, None)
+                    due.append(path)
+        ran = 0
+        for path in due:
+            if self.update_session_from_file(path):
+                ran += 1
+        return ran
+
+    def update_session_from_file(self, path: Path) -> bool:
+        """Refresh a single session from an observed transcript *path* in O(1) without home rescan.
+
+        Updates an already-known session in place (re-summarizing into the WAL ledger,
+        or applying a fast ``size_bytes``/``last_activity`` update during the large-file
+        re-summary cooldown and deferring full re-summary to :meth:`flush_due_hot_summaries`)
+        without bumping ``discovery_revision`` or poisoning ``_last_watermark``. When *path*
+        belongs to a newly created session not yet in the catalog, loads it via the
+        provider's ``direct_file_summary`` hook and bumps ``discovery_revision``. Returns
+        ``False`` only when *path* is invalid, outside the home, or cannot be mapped to a
+        session.
+        """
+
+        if not is_within(path, self.home.path):
+            return False
+        provider = PROVIDERS[self.home.agent]
+        if provider.is_transcript_path is not None and not provider.is_transcript_path(
+            self.home, path
+        ):
+            return False
+        try:
+            info = os.lstat(path)
+        except OSError:
+            return False
+        if not stat.S_ISREG(info.st_mode):
+            return False
+
+        rel_key = _home_relative(path, self.home.path)
+        with self._cond:
+            if self._cancelled:
+                return False
+            self._hot_inflight += 1
+            sid = self._path_to_id.get(rel_key)
+            old = self._by_id.get(sid) if sid is not None else None
+            last_hot_at = self._hot_summary_at.get(sid) if sid is not None else None
+            start_pub = self._publish_seq
+
+        ledger_to_close: AgentLedger | None = None
+        try:
+            fast_basis: SessionSummary
+            if old is not None:
+                if (
+                    old.summarized
+                    and old.fast_summary is not None
+                    and session_key(old.fast_summary, self.home.path) == old.key
+                ):
+                    return True
+                total_size = 0
+                newest_mtime: float | None = None
+                for src in old.summary.source_paths:
+                    sp = Path(src)
+                    if not is_within(sp, self.home.path):
+                        continue
+                    try:
+                        st = os.lstat(sp)
+                    except OSError:
+                        continue
+                    if stat.S_ISREG(st.st_mode):
+                        total_size += st.st_size
+                        newest_mtime = (
+                            st.st_mtime if newest_mtime is None else max(newest_mtime, st.st_mtime)
+                        )
+                if newest_mtime is None:
+                    total_size = info.st_size
+                    newest_mtime = info.st_mtime
+                base_fast = old.fast_summary or old.summary
+                last_activity = (
+                    newest_mtime
+                    if base_fast.last_activity is None
+                    else max(base_fast.last_activity, newest_mtime)
+                )
+                # Preserve the fast-pass metadata (models, placeholder titles, lineage) so
+                # `session_key(fast_basis)` matches what `_pass()` computes on disk.
+                fast_basis = replace(
+                    base_fast,
+                    size_bytes=total_size,
+                    last_activity=last_activity,
+                )
+                candidate = replace(
+                    old.summary,
+                    size_bytes=total_size,
+                    last_activity=last_activity,
+                )
+                new_key = session_key(fast_basis, self.home.path)
+                if old.summarized and old.key == new_key:
+                    return True
+                now_mono = time.monotonic()
+                if (
+                    old.summarized
+                    and total_size >= HOT_LARGE_SUMMARY_BYTES
+                    and last_hot_at is not None
+                    and now_mono - last_hot_at < HOT_LARGE_SUMMARY_COOLDOWN_SECONDS
+                ):
+                    # Keep `old.key` intact and queue a deferred flush so the session is
+                    # fully re-summarized once the cooldown expires even if writes stop.
+                    due_at = last_hot_at + HOT_LARGE_SUMMARY_COOLDOWN_SECONDS
+                    with self._lock:
+                        if self._cancelled:
+                            return False
+                        cur = self._by_id.get(old.summary.session_id)
+                        if cur is not None and cur.key == old.key:
+                            self._deferred_hot[cur.summary.session_id] = (path, due_at)
+                            self._deferred_hot.move_to_end(cur.summary.session_id)
+                            while len(self._deferred_hot) > _MAX_HOT_SUMMARY_TRACKED:
+                                self._deferred_hot.popitem(last=False)
+                            if (
+                                cur.summary.size_bytes != total_size
+                                or cur.summary.last_activity != last_activity
+                            ):
+                                self._by_id[cur.summary.session_id] = replace(
+                                    cur,
+                                    summary=replace(
+                                        cur.summary,
+                                        size_bytes=total_size,
+                                        last_activity=last_activity,
+                                    ),
+                                )
+                                self._ensure_entry_order_locked(cur.summary.session_id)
+                                self._revision += 1
+                    return True
+                # Align all fast-pass metadata (last_activity, title, cwd, git_branch,
+                # origin) via `direct_file_summary` so `commit_key` matches the next full
+                # discovery pass cleanly even after warm-overlay startup.
+                if provider.direct_file_summary is not None:
+                    refreshed = provider.direct_file_summary(self.home, path)
+                    if refreshed is not None and refreshed.session_id == fast_basis.session_id:
+                        refreshed_bounded = _bounded(refreshed)
+                        fast_basis = replace(
+                            refreshed_bounded,
+                            source_paths=base_fast.source_paths,
+                            parent_id=refreshed_bounded.parent_id or base_fast.parent_id,
+                            child_ids=base_fast.child_ids,
+                            models=old.fast_summary.models
+                            if old.fast_summary is not None
+                            else refreshed_bounded.models,
+                        )
+            else:
+                if provider.direct_file_summary is None:
+                    return False
+                direct = provider.direct_file_summary(self.home, path)
+                if direct is None:
+                    return False
+                fast_basis = _bounded(direct)
+                candidate = fast_basis
+                new_key = session_key(fast_basis, self.home.path)
+
+            try:
+                summarized, drift = provider.summarize(self.home, candidate)
+            except (OSError, sqlite3.Error):
+                _LOG.exception("agents hot single-session summary failed for %s", path.name)
+                return True
+
+            bounded = _bounded(summarized)
+            target_id = bounded.session_id
+
+            # Inspect current lineage and check for stale concurrent pass commits before
+            # recomputing keys (outside lock) and persisting to SQLite.
+            with self._lock:
+                if self._cancelled:
+                    return False
+                cur = self._by_id.get(target_id)
+                if (
+                    cur is not None
+                    and self._publish_seq != start_pub
+                    and (old is None or cur.key != old.key)
+                    and (
+                        (cur.summary.size_bytes > bounded.size_bytes)
+                        or ((cur.summary.last_activity or 0.0) > (bounded.last_activity or 0.0))
+                    )
+                ):
+                    return True
+                cur_children = cur.summary.child_ids if cur is not None else ()
+                cur_parent_id = cur.summary.parent_id if cur is not None else None
+                cur_sources = cur.summary.source_paths if (old is None and cur is not None) else ()
+                cur_fast = cur.fast_summary if cur is not None else None
+                parent_snapshot = (
+                    self._by_id.get(bounded.parent_id or cur_parent_id or "")
+                    if (bounded.parent_id or cur_parent_id)
+                    else None
+                )
+
+            if cur_sources:
+                # Preserve existing multi-segment source paths (e.g., Codex rollouts or
+                # Antigravity `transcript_full.jsonl`) if an alternate path missed `_path_to_id`.
+                merged_sources = tuple(dict.fromkeys((*cur_sources, *bounded.source_paths)))
+                bounded = replace(bounded, source_paths=merged_sources)
+                fast_basis = replace(cur_fast or fast_basis, source_paths=merged_sources)
+
+            merged_children = tuple(sorted(set(cur_children) | set(bounded.child_ids)))
+            if merged_children != bounded.child_ids:
+                bounded = replace(bounded, child_ids=merged_children)
+            if bounded.parent_id is None and cur_parent_id is not None:
+                bounded = replace(bounded, parent_id=cur_parent_id)
+
+            fast_basis = replace(
+                fast_basis,
+                child_ids=bounded.child_ids,
+                parent_id=bounded.parent_id,
+            )
+            commit_key = session_key(fast_basis, self.home.path)
+
+            # Prepare parent lineage update and key outside locks if this session is a new child.
+            parent_update: (
+                tuple[str, str, str, SessionSummary, SessionSummary, DriftSummary] | None
+            ) = None
+            if (
+                parent_snapshot is not None
+                and bounded.parent_id
+                and target_id not in parent_snapshot.summary.child_ids
+            ):
+                p_children = tuple(sorted((*parent_snapshot.summary.child_ids, target_id)))
+                p_summary = replace(parent_snapshot.summary, child_ids=p_children)
+                p_fast = replace(
+                    parent_snapshot.fast_summary or parent_snapshot.summary,
+                    child_ids=p_children,
+                )
+                p_key = session_key(p_fast, self.home.path)
+                parent_update = (
+                    bounded.parent_id,
+                    parent_snapshot.key,
+                    p_key,
+                    p_summary,
+                    p_fast,
+                    parent_snapshot.drift,
+                )
+
+            ledger = self.open_ledger()
+            if ledger is not None:
+                batch_rows: list[tuple[str, SessionSummary, DriftSummary]] = [
+                    (commit_key, bounded, drift)
+                ]
+                if parent_update is not None:
+                    batch_rows.append((parent_update[2], parent_update[3], parent_update[5]))
+                ledger.save_batch(batch_rows)
+
+            now_mono = time.monotonic()
+            stamp = CLOCK()
+            with self._cond:
+                if self._cancelled:
+                    return False
+                cur = self._by_id.get(target_id)
+                if (
+                    cur is not None
+                    and self._publish_seq != start_pub
+                    and (old is None or cur.key != old.key)
+                    and (
+                        (cur.summary.size_bytes > bounded.size_bytes)
+                        or ((cur.summary.last_activity or 0.0) > (bounded.last_activity or 0.0))
+                    )
+                ):
+                    return True
+                is_new = self._set_entry_locked(
+                    target_id,
+                    CatalogEntry(
+                        summary=bounded,
+                        key=commit_key,
+                        summarized=True,
+                        drift=drift,
+                        fast_summary=fast_basis,
+                    ),
+                )
+                for raw_path in bounded.source_paths:
+                    self._path_to_id[_home_relative(Path(raw_path), self.home.path)] = target_id
+                self._path_to_id[rel_key] = target_id
+                if parent_update is not None:
+                    pid, orig_p_key, p_key, p_summary, p_fast, _p_drift = parent_update
+                    cur_parent = self._by_id.get(pid)
+                    if (
+                        cur_parent is not None
+                        and cur_parent.key == orig_p_key
+                        and target_id not in cur_parent.summary.child_ids
+                    ):
+                        self._set_entry_locked(
+                            pid,
+                            replace(
+                                cur_parent,
+                                summary=p_summary,
+                                key=p_key,
+                                fast_summary=p_fast,
+                            ),
+                        )
+                self._ensure_entry_order_locked(target_id)
+                self._summary_at = stamp
+                self._revision += 1
+                if is_new:
+                    self._discovery_revision += 1
+                self._deferred_hot.pop(target_id, None)
+                self._hot_summary_at[target_id] = now_mono
+                self._hot_summary_at.move_to_end(target_id)
+                while len(self._hot_summary_at) > _MAX_HOT_SUMMARY_TRACKED:
+                    self._hot_summary_at.popitem(last=False)
+            if is_new:
+                self._fast_ready.set()
+            return True
+        finally:
+            with self._cond:
+                self._hot_inflight = max(0, self._hot_inflight - 1)
+                if (
+                    self._cancelled
+                    and self._thread is None
+                    and self._hot_inflight == 0
+                    and self._ledger is not None
+                ):
+                    ledger_to_close = self._ledger
+                    self._ledger = None
+                self._cond.notify_all()
+            if ledger_to_close is not None:
+                ledger_to_close.close()
 
     def refresh(
         self, first_pass_wait: float = FIRST_PASS_WAIT_SECONDS, *, force: bool = False
@@ -423,7 +840,8 @@ class HomeCatalog:
         ledger_to_close: AgentLedger | None = None
         with self._cond:
             self._cancelled = True
-            if self._thread is None and self._ledger is not None:
+            self._deferred_hot.clear()
+            if self._thread is None and self._hot_inflight == 0 and self._ledger is not None:
                 ledger_to_close = self._ledger
                 self._ledger = None
             self._cond.notify_all()
@@ -476,10 +894,12 @@ class HomeCatalog:
         with self._cond:
             if not self._by_id and not self._cancelled:
                 self._by_id = fresh
+                self._rebuild_path_index_locked()
                 self._warm_ids = set(fresh)
                 self._summarized = len(fresh)
                 self._from_cache = len(fresh)
                 self._revision += 1
+                self._discovery_revision += 1
         self._fast_ready.set()
 
     def _run(self) -> None:
@@ -516,7 +936,7 @@ class HomeCatalog:
                     if self._state != "error":
                         self._state = "idle"
                     self._thread = None
-                    if self._cancelled and self._ledger is not None:
+                    if self._cancelled and self._hot_inflight == 0 and self._ledger is not None:
                         ledger_to_close = self._ledger
                         self._ledger = None
                     return
@@ -532,7 +952,7 @@ class HomeCatalog:
                     self._completed_budget_hit = False
                     self._revision += 1
                     self._cond.notify_all()
-                if self._cancelled and self._ledger is not None:
+                if self._cancelled and self._hot_inflight == 0 and self._ledger is not None:
                     ledger_to_close = self._ledger
                     self._ledger = None
             if ledger_to_close is not None:
@@ -600,19 +1020,33 @@ class HomeCatalog:
                     # A read that failed waits FAILED_RETRY_PASSES passes before a retry;
                     # a changed key is a new entry and is tried at once.
                     retry = old.failed and self._started - old.failed_pass >= FAILED_RETRY_PASSES
-                    fresh[session.session_id] = replace(old, failed=False) if retry else old
+                    fresh[session.session_id] = (
+                        replace(old, failed=False, fast_summary=session)
+                        if retry
+                        else replace(old, fast_summary=session)
+                    )
                     if old.summarized and session.session_id in warm_ids:
                         warm_hits += 1
                 else:
-                    fresh[session.session_id] = CatalogEntry(session, key)
+                    fresh[session.session_id] = CatalogEntry(session, key, fast_summary=session)
             # A scan that found nothing where there was something, or that reported read
             # errors, may be transient, so it must not delete what the cache holds.
             self._prune_ok = not (previous and not fresh) and not drift.read_errors
+            discovery_changed = (
+                self._discovery_revision == 0
+                or len(fresh) != len(previous)
+                or any(
+                    (prev_e := previous.get(sid)) is None or prev_e.key != entry.key
+                    for sid, entry in fresh.items()
+                )
+            )
             self._by_id = fresh
+            self._rebuild_path_index_locked()
             self._fast_drift = drift
             self._fast_at = stamp
             self._last_watermark = max_activity
             self._delta_passes = 0
+            self._publish_seq += 1
             self._summarized = sum(1 for e in fresh.values() if e.summarized)
             self._failed = sum(1 for e in fresh.values() if e.failed)
             self._from_cache = warm_hits
@@ -620,6 +1054,8 @@ class HomeCatalog:
             self._budget_hit = False
             self._state = "summarizing"
             self._revision += 1
+            if discovery_changed:
+                self._discovery_revision += 1
         self._fast_ready.set()
 
     def _publish_delta(
@@ -627,10 +1063,76 @@ class HomeCatalog:
     ) -> None:
         """Merge incremental delta sessions into the existing catalog without pruning."""
 
+        # Deduplicate `keyed` newest-first (matching `_publish`) and precompute any
+        # lineage-adjusted `session_key` values outside `self._cond` so `os.lstat` never
+        # runs while holding the catalog lock.
+        deduped: list[tuple[SessionSummary, str]] = []
+        seen_ids: set[str] = set()
+        for session, key in keyed:
+            if session.session_id in seen_ids:
+                continue
+            seen_ids.add(session.session_id)
+            deduped.append((session, key))
+
+        with self._lock:
+            existing_children: dict[str, tuple[str, ...]] = {
+                session.session_id: e.summary.child_ids
+                for session, _ in deduped
+                if (e := self._by_id.get(session.session_id)) is not None and e.summary.child_ids
+            }
+            existing_parents: dict[str, CatalogEntry] = {}
+            for session, _ in deduped:
+                if session.parent_id and session.parent_id not in existing_parents:
+                    pe = self._by_id.get(session.parent_id)
+                    if pe is not None:
+                        existing_parents[session.parent_id] = pe
+
+        parent_additions: dict[str, set[str]] = {}
+        for session, _ in deduped:
+            if session.parent_id and (
+                session.parent_id in existing_parents or session.parent_id in seen_ids
+            ):
+                parent_additions.setdefault(session.parent_id, set()).add(session.session_id)
+
+        resolved: list[tuple[SessionSummary, str]] = []
+        for session, key in deduped:
+            extra_kids: set[str] = set()
+            old_kids = existing_children.get(session.session_id)
+            if old_kids:
+                extra_kids.update(old_kids)
+            delta_kids = parent_additions.get(session.session_id)
+            if delta_kids:
+                extra_kids.update(delta_kids)
+            if extra_kids:
+                preserved_children = tuple(sorted(extra_kids | set(session.child_ids)))
+                if preserved_children != session.child_ids:
+                    session = replace(session, child_ids=preserved_children)
+                    key = session_key(session, self.home.path)
+            resolved.append((session, key))
+
+        parent_updates: dict[str, tuple[str, SessionSummary, SessionSummary, str]] = {}
+        for pid, added_kids in parent_additions.items():
+            # Parents present in `resolved` already folded `added_kids` above without
+            # risking overwriting their fresh delta summary with a stale snapshot.
+            if pid in seen_ids or pid not in existing_parents:
+                continue
+            pe = existing_parents[pid]
+            if not added_kids.issubset(pe.summary.child_ids):
+                updated_children = tuple(sorted(set(pe.summary.child_ids) | added_kids))
+                updated_parent = replace(pe.summary, child_ids=updated_children)
+                updated_fast = replace(pe.fast_summary or pe.summary, child_ids=updated_children)
+                parent_updates[pid] = (
+                    pe.key,
+                    updated_parent,
+                    updated_fast,
+                    session_key(updated_fast, self.home.path),
+                )
+
         with self._cond:
             merged = dict(self._by_id)
             max_activity = self._last_watermark
-            for session, key in keyed:
+            discovery_changed = False
+            for session, key in resolved:
                 if session.last_activity is not None:
                     max_activity = (
                         session.last_activity
@@ -640,22 +1142,33 @@ class HomeCatalog:
                 old = merged.get(session.session_id)
                 if old is not None and old.key == key:
                     retry = old.failed and self._started - old.failed_pass >= FAILED_RETRY_PASSES
-                    merged[session.session_id] = replace(old, failed=False) if retry else old
+                    merged[session.session_id] = (
+                        replace(old, failed=False, fast_summary=session)
+                        if retry
+                        else replace(old, fast_summary=session)
+                    )
                 else:
-                    merged[session.session_id] = CatalogEntry(session, key)
-                # Keep an unmodified parent's child_ids current when a new child arrives in delta.
-                if session.parent_id and session.parent_id in merged:
-                    parent_entry = merged[session.parent_id]
-                    if session.session_id not in parent_entry.summary.child_ids:
-                        updated_children = tuple(
-                            sorted((*parent_entry.summary.child_ids, session.session_id))
-                        )
-                        updated_parent = replace(parent_entry.summary, child_ids=updated_children)
-                        merged[session.parent_id] = replace(
-                            parent_entry,
-                            summary=updated_parent,
-                            key=session_key(updated_parent, self.home.path),
-                        )
+                    merged[session.session_id] = CatalogEntry(session, key, fast_summary=session)
+                    discovery_changed = True
+            for pid, (
+                orig_key,
+                updated_parent,
+                updated_fast,
+                updated_key,
+            ) in parent_updates.items():
+                cur_parent = merged.get(pid)
+                if (
+                    cur_parent is not None
+                    and cur_parent.key == orig_key
+                    and cur_parent.summary.child_ids != updated_parent.child_ids
+                ):
+                    merged[pid] = replace(
+                        cur_parent,
+                        summary=updated_parent,
+                        fast_summary=updated_fast,
+                        key=updated_key,
+                    )
+                    discovery_changed = True
             ordered = dict(
                 sorted(
                     merged.items(),
@@ -664,6 +1177,7 @@ class HomeCatalog:
             )
             self._prune_ok = False  # incremental delta never sees the full home
             self._by_id = ordered
+            self._rebuild_path_index_locked()
             # Never sum schema-column drift across delta passes; keep latest schema counts
             # while preserving any read_errors / unknown_types / truncation flags.
             self._fast_drift = DriftSummary(
@@ -676,6 +1190,7 @@ class HomeCatalog:
             self._fast_at = stamp
             self._last_watermark = max_activity
             self._delta_passes += 1
+            self._publish_seq += 1
             self._summarized = sum(1 for e in ordered.values() if e.summarized)
             self._failed = sum(1 for e in ordered.values() if e.failed)
             self._from_cache = 0
@@ -683,10 +1198,13 @@ class HomeCatalog:
             self._budget_hit = False
             self._state = "summarizing"
             self._revision += 1
+            if discovery_changed:
+                self._discovery_revision += 1
         self._fast_ready.set()
 
     def _summarize(self, stamp: float) -> None:
         with self._lock:
+            pass_discovery_rev = self._discovery_revision
             todo = [
                 (sid, e.key, e.summary)
                 for sid, e in self._by_id.items()
@@ -744,7 +1262,11 @@ class HomeCatalog:
         if ledger is not None:
             with self._lock:
                 keep = list(self._by_id)
-                prune = self._prune_ok and not self._cancelled
+                prune = (
+                    self._prune_ok
+                    and not self._cancelled
+                    and self._discovery_revision == pass_discovery_rev
+                )
             if prune:
                 ledger.prune_sessions(keep)
 
@@ -758,7 +1280,7 @@ class HomeCatalog:
     ) -> None:
         with self._lock:
             entry = self._by_id.get(session_id)
-            if entry is None or entry.key != key:
+            if entry is None or entry.key != key or entry.summarized:
                 return
             if summary is None:
                 self._by_id[session_id] = replace(entry, failed=True, failed_pass=self._started)

@@ -159,6 +159,9 @@ PROVIDERS: Final[dict[Agent, Provider]] = {
         live=lambda home, now, _probe: antigravity.live(home, now),
         locate_by_path=antigravity.locate_by_path,
         discover_limit=lambda: antigravity.DISCOVER_LIMIT,
+        discover_since=lambda home, since, drift: antigravity.discover_since(
+            home, since, antigravity.DISCOVER_LIMIT, drift
+        ),
         extract_usage_line=antigravity.extract_usage_line,
         is_transcript_path=antigravity.is_transcript_path,
         direct_file_summary=antigravity.file_summary,

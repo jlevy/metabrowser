@@ -20,13 +20,18 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+import math
 import os
+import re
 import sqlite3
 import stat
 from collections.abc import Iterable, Iterator, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 from urllib.parse import unquote, urlparse
+
+from metabrowser.plugin_api import GuestSqliteStatement
 
 from .homes import is_within
 from .kinds import ANTIGRAVITY_RULES, classify, tool_family
@@ -239,12 +244,96 @@ def _summaries_db(home: Home) -> Path | None:
     return db
 
 
+# Matches UTC ISO-8601 timestamps that sort lexicographically with SQLite's index on
+# `conversation_summaries.last_modified_time` (space or `T` separator, UTC `Z`/`+00:00`
+# or naive UTC). Non-UTC offsets (e.g. `-08:00`) fall back to full discovery so rows are
+# never missed.
+_ISO_UTC_RE: Final = re.compile(r"^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|\+00:00)?$")
+# Maximum Unix timestamp representable by `datetime.fromtimestamp(..., tz=UTC)` (9999-12-31T23:59:59Z).
+_MAX_UTC_EPOCH_S: Final = 253402300799.0
+# Bound on the column value peeked during index type classification (timestamps are <= 40 B).
+_TIME_PEEK_MAX_BYTES: Final = 64
+
+
+def _sqlite_since_cutoff(conn: GuestSqliteConnection, drift: DriftCollector | None) -> str | None:
+    """Classify ``last_modified_time`` storage in one bounded two-row indexed transaction.
+
+    Peeks both the maximum and minimum non-NULL indexed rows (with ``octet_length`` bound
+    so an adversarial BLOB/TEXT can never trigger ``value_too_large``). Returns
+    ``"iso_utc"``, ``"epoch_s"``, or ``"epoch_ms"`` only when BOTH extremes agree on the
+    exact same storage type and scale; returns ``None`` on empty, all-NULL, error, mixed
+    storage types, mixed epoch scales, or non-UTC offsets so the caller safely runs full
+    discovery.
+    """
+
+    bounded_expr = (
+        f"CASE WHEN octet_length(last_modified_time) <= {_TIME_PEEK_MAX_BYTES} "
+        "THEN last_modified_time ELSE NULL END"
+    )
+    try:
+        results = conn.batch(
+            (
+                GuestSqliteStatement(
+                    f"SELECT typeof(last_modified_time), {bounded_expr} "
+                    "FROM conversation_summaries WHERE last_modified_time IS NOT NULL "
+                    "ORDER BY last_modified_time DESC LIMIT 1"
+                ),
+                GuestSqliteStatement(
+                    f"SELECT typeof(last_modified_time), {bounded_expr} "
+                    "FROM conversation_summaries WHERE last_modified_time IS NOT NULL "
+                    "ORDER BY last_modified_time ASC LIMIT 1"
+                ),
+            )
+        )
+    except sqlite3.Error:
+        if drift is not None:
+            drift.read_error("summaries.conversation_summaries")
+        return None
+    if len(results) != 2 or not results[0].rows or not results[1].rows:
+        return None
+    max_type, max_val = results[0].rows[0]
+    min_type, min_val = results[1].rows[0]
+    if (
+        max_type == "text"
+        and min_type == "text"
+        and isinstance(max_val, str)
+        and isinstance(min_val, str)
+        and _ISO_UTC_RE.match(max_val)
+        and _ISO_UTC_RE.match(min_val)
+    ):
+        return "iso_utc"
+    if (
+        max_type in ("integer", "real")
+        and min_type in ("integer", "real")
+        and isinstance(max_val, (int, float))
+        and isinstance(min_val, (int, float))
+        and math.isfinite(float(max_val))
+        and math.isfinite(float(min_val))
+    ):
+        max_ms = float(max_val) > 1e11
+        min_ms = float(min_val) > 1e11
+        if max_ms == min_ms:
+            return "epoch_ms" if max_ms else "epoch_s"
+    return None
+
+
 def discover(
-    home: Home, limit: int = DISCOVER_LIMIT, drift: DriftCollector | None = None
+    home: Home,
+    limit: int = DISCOVER_LIMIT,
+    drift: DriftCollector | None = None,
+    *,
+    since: float | None = None,
 ) -> list[SessionSummary]:
-    """Fast pass: read ``conversation_summaries.db`` or fall back to walking ``brain/``."""
+    """Fast pass: read ``conversation_summaries.db`` or fall back to walking ``brain/``.
+
+    When *since* (Unix seconds) is supplied, executes an indexed range query over
+    ``last_modified_time`` (plus NULL-timestamp rows whose transcript mtime may be fresh,
+    or filters ``brain/`` transcripts by mtime before reading edge records) so warm
+    incremental passes inspect only recently modified sessions.
+    """
 
     drift = drift if drift is not None else DriftCollector()
+    since_finite = since is not None and math.isfinite(since)
     db_path = _summaries_db(home)
     if db_path is not None:
         conn = open_readonly(db_path, drift)
@@ -263,18 +352,86 @@ def discover(
                 return []
             wanted = [c for c in _SUMMARY_COLUMNS if c in actual]
             order = "last_modified_time" if "last_modified_time" in actual else "rowid"
-            rows = _query(
-                conn,
-                f"SELECT {_select_list(wanted)} FROM conversation_summaries "
-                f"ORDER BY {order} DESC LIMIT ?",
-                (limit,),
-                drift,
-                "summaries.conversation_summaries",
-            )
+            select_cols = _select_list(wanted)
+            sql_mode: str | None = None
+            sql_cutoff: object | None = None
+            if (
+                since_finite
+                and since is not None
+                and 0.0 <= since <= _MAX_UTC_EPOCH_S
+                and "last_modified_time" in actual
+            ):
+                sql_mode = _sqlite_since_cutoff(conn, drift)
+                if sql_mode == "epoch_ms":
+                    sql_cutoff = float(since) * 1000.0
+                elif sql_mode == "epoch_s":
+                    sql_cutoff = float(since)
+            if sql_mode == "iso_utc" and since is not None:
+                # Sound 3-branch indexed UNION ALL for pure space, pure 'T', or mixed
+                # UTC ISO-8601 rows:
+                # 1. Same-day space-separated rows >= since (`YYYY-MM-DD HH:MM:SS` .. `< YYYY-MM-DDT`)
+                # 2. Same-day 'T'-separated rows >= since AND all later-day rows of either separator
+                # 3. NULL last_modified_time rows (falling back to transcript mtime)
+                dt = datetime.fromtimestamp(float(since), tz=UTC)
+                cutoff_space = dt.strftime("%Y-%m-%d %H:%M:%S")
+                day_t_bound = dt.strftime("%Y-%m-%dT")
+                cutoff_t = dt.strftime("%Y-%m-%dT%H:%M:%S")
+                rows = _query(
+                    conn,
+                    f"SELECT * FROM (SELECT {select_cols} FROM conversation_summaries "
+                    f"WHERE last_modified_time >= ? AND last_modified_time < ? "
+                    f"ORDER BY {order} DESC LIMIT ?) "
+                    f"UNION ALL "
+                    f"SELECT * FROM (SELECT {select_cols} FROM conversation_summaries "
+                    f"WHERE last_modified_time >= ? ORDER BY {order} DESC LIMIT ?) "
+                    f"UNION ALL "
+                    f"SELECT * FROM (SELECT {select_cols} FROM conversation_summaries "
+                    f"WHERE last_modified_time IS NULL LIMIT ?)",
+                    (cutoff_space, day_t_bound, limit, cutoff_t, limit, limit),
+                    drift,
+                    "summaries.conversation_summaries",
+                )
+            elif sql_cutoff is not None:
+                # Two-branch indexed UNION ALL preserves NULL last_modified_time rows so
+                # `_sessions_from_rows` can fall back to their transcript mtime.
+                rows = _query(
+                    conn,
+                    f"SELECT * FROM (SELECT {select_cols} FROM conversation_summaries "
+                    f"WHERE last_modified_time >= ? ORDER BY {order} DESC LIMIT ?) "
+                    f"UNION ALL "
+                    f"SELECT * FROM (SELECT {select_cols} FROM conversation_summaries "
+                    f"WHERE last_modified_time IS NULL LIMIT ?)",
+                    (sql_cutoff, limit, limit),
+                    drift,
+                    "summaries.conversation_summaries",
+                )
+            else:
+                rows = _query(
+                    conn,
+                    f"SELECT {select_cols} FROM conversation_summaries "
+                    f"ORDER BY {order} DESC LIMIT ?",
+                    (limit,),
+                    drift,
+                    "summaries.conversation_summaries",
+                )
         finally:
             conn.close()
-        return _sessions_from_rows(home, wanted, rows)
-    return _discover_brain(home, limit)
+        sessions = _sessions_from_rows(home, wanted, rows)[:limit]
+        if since_finite and since is not None:
+            return [s for s in sessions if s.last_activity is None or s.last_activity >= since]
+        return sessions
+    return _discover_brain(home, limit, since=since if since_finite else None)
+
+
+def discover_since(
+    home: Home,
+    since: float,
+    limit: int = DISCOVER_LIMIT,
+    drift: DriftCollector | None = None,
+) -> list[SessionSummary]:
+    """Incremental delta discovery of Antigravity conversations modified at or after *since*."""
+
+    return discover(home, limit=limit, drift=drift, since=since)
 
 
 def _sessions_from_rows(
@@ -326,7 +483,7 @@ def _sessions_from_rows(
     return sessions
 
 
-def _discover_brain(home: Home, limit: int) -> list[SessionSummary]:
+def _discover_brain(home: Home, limit: int, *, since: float | None = None) -> list[SessionSummary]:
     """Fallback discovery when ``conversation_summaries.db`` is absent."""
 
     brain = home.path / "brain"
@@ -347,6 +504,8 @@ def _discover_brain(home: Home, limit: int) -> list[SessionSummary]:
         cid = entry.name
         transcript, size_bytes, mtime = _transcript_path(home, cid)
         if transcript is None:
+            continue
+        if since is not None and mtime is not None and mtime < since:
             continue
         found.append((mtime or 0.0, cid, transcript, size_bytes))
     found.sort(key=lambda item: (-item[0], item[1]))
