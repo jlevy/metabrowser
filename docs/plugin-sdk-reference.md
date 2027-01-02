@@ -788,6 +788,8 @@ Useful helpers include:
   and `tree.indentChars` sets the indentation per Tree level in character widths.
   With `scrollPanels`, the mounted Tree and Source scrollports take their panels’
   keyboard tab stops. The host styles the scrollports and sets their height limits.
+  Pass `openRecordTable` (and optional `recordTableHref`) when embedded record-table
+  arrays should expose an `Open as table` action in Values.
   Dispose the handle when the host unmounts.
 - `render(template, data)` for auto-escaped Mustache templates, and `escapeHtml(value)`
   for carefully constructed HTML strings;

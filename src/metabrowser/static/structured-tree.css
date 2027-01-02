@@ -284,8 +284,8 @@
   gap: var(--section-disclosure-chevron-gap);
 }
 
-.structured-node-grid .structured-subtable-toggle,
-.structured-node-grid .structured-open-table-btn {
+:is(.structured-node-grid, .structured-subtable-wrap)
+  :is(.structured-subtable-toggle, .structured-open-table-btn) {
   flex-shrink: 0;
   min-block-size: 0;
   block-size: 1lh;
