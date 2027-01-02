@@ -14,10 +14,10 @@ enum GitHubFailureSamples {
         "Error: https://github.com/octo/absent was not found, or it is private and could not be read (not_found_or_private); if it is private, install GitHub CLI (gh) and sign in with gh auth login; nothing was published"
     /// `gh` was found (Homebrew), but older than `GH_MINIMUM`.
     static let notFoundOldGh =
-        "Error: https://github.com/octo/absent was not found, or it is private and could not be read (not_found_or_private); if it is private, update GitHub CLI (gh): brew upgrade gh; nothing was published"
+        "Error: https://github.com/octo/absent was not found, or it is private and could not be read (not_found_or_private); if it is private, update GitHub CLI (gh): brew upgrade gh; run metab doctor for full setup guidance; nothing was published"
     /// `gh` was found (non-Homebrew), but older than `GH_MINIMUM`.
     static let notFoundOldGhOther =
-        "Error: https://github.com/octo/absent was not found, or it is private and could not be read (not_found_or_private); if it is private, update GitHub CLI (gh): https://cli.github.com/; nothing was published"
+        "Error: https://github.com/octo/absent was not found, or it is private and could not be read (not_found_or_private); if it is private, update GitHub CLI (gh): https://cli.github.com/; run metab doctor for full setup guidance; nothing was published"
     static let unreachable =
         "Error: https://github.com/octo/demo could not be reached; check the network connection (network_unreachable); nothing was published"
     static let rateLimited =
@@ -29,13 +29,13 @@ enum GitHubFailureSamples {
         "Error: https://github.com/octo/demo stopped answering in time (timed_out); nothing was published"
     /// Blocking pull-request sign-in failures printed by `GithubSignInRequiredError`.
     static let notSignedIn =
-        "Error: pull request 42 of https://github.com/octo/absent cannot be read: GitHub CLI is not signed in to github.com. Run gh auth login --hostname github.com, then retry. (not_logged_in); nothing was cloned"
+        "Error: pull request 42 of https://github.com/octo/absent cannot be read: GitHub CLI is not signed in to github.com. Run gh auth login --hostname github.com, then retry. Run metab doctor for full setup guidance. (not_logged_in); nothing was cloned"
     static let ghMissing =
-        "Error: pull request 42 of https://github.com/octo/absent cannot be read: Metabrowser could not find GitHub CLI (gh). Install it from https://cli.github.com/, then run gh auth login --hostname github.com. (gh_missing); nothing was cloned"
+        "Error: pull request 42 of https://github.com/octo/absent cannot be read: Metabrowser could not find GitHub CLI (gh). Install it from https://cli.github.com/, then run gh auth login --hostname github.com. Run metab doctor for full setup guidance. (gh_missing); nothing was cloned"
     static let ghTooOld =
-        "Error: pull request 42 of https://github.com/octo/absent cannot be read: GitHub CLI 2.80.0 cannot report the signed-in account, so Metabrowser opens no pull request it has not cached; that needs gh 2.81.0 or later. To update it: brew upgrade gh. (gh_too_old); nothing was cloned"
+        "Error: pull request 42 of https://github.com/octo/absent cannot be read: GitHub CLI 2.80.0 cannot report the signed-in account, so Metabrowser opens no pull request it has not cached; that needs gh 2.81.0 or later. To update it: brew upgrade gh. Run metab doctor for full setup guidance. (gh_too_old); nothing was cloned"
     static let ghTooOldOther =
-        "Error: pull request 42 of https://github.com/octo/absent cannot be read: GitHub CLI 2.80.0 cannot report the signed-in account, so Metabrowser opens no pull request it has not cached; that needs gh 2.81.0 or later. To update it: https://cli.github.com/. (gh_too_old); nothing was cloned"
+        "Error: pull request 42 of https://github.com/octo/absent cannot be read: GitHub CLI 2.80.0 cannot report the signed-in account, so Metabrowser opens no pull request it has not cached; that needs gh 2.81.0 or later. To update it: https://cli.github.com/. Run metab doctor for full setup guidance. (gh_too_old); nothing was cloned"
 }
 
 private let repository = URL(string: "https://github.com/octo/absent")!
@@ -155,7 +155,7 @@ private let repository = URL(string: "https://github.com/octo/absent")!
         let failure = try #require(diagnosed(GitHubFailureSamples.notSignedIn))
         #expect(failure.copiedText(location: "github.com/octo/absent") == """
             Metabrowser could not open github.com/octo/absent: GitHub CLI is not signed in.
-            pull request 42 of https://github.com/octo/absent cannot be read: GitHub CLI is not signed in to github.com. Run gh auth login --hostname github.com, then retry. (not_logged_in); nothing was cloned
+            pull request 42 of https://github.com/octo/absent cannot be read: GitHub CLI is not signed in to github.com. Run gh auth login --hostname github.com, then retry. Run metab doctor for full setup guidance. (not_logged_in); nothing was cloned
 
             Sign in to GitHub:
             gh auth login --hostname github.com
