@@ -454,7 +454,8 @@ Chrome across `3.12`/`3.14`/`3.14t`, all three pinned `admitted-git` releases (`
 `2.50.1`, `2.56.1`), `make test-macos` on `macos-26`, read-only
 `make test-live-github-installation`, `make ci-report --check --weights-report`
 ([Measuring CI](#measuring-ci)), and an automated `[Nightly] CI failure` GitHub issue
-alert (`devtools/nightly_alert.py`) if any Nightly job fails.
+alert (`devtools/nightly_alert.py`) that opens or updates the issue when any Nightly job
+fails and closes it when Nightly recovers.
 
 ### Skips
 

@@ -589,8 +589,14 @@ def check_nightly(nightly: Json, ci: Json, expected: list[str] | None = None) ->
         elif target not in _targets_of(runs(job)):
             errors.append(f"nightly.yml job {job_name} runs no `make {target}`")
 
-    if "alert" not in found:
+    alert = found.get("alert")
+    if alert is None:
         errors.append("nightly.yml has no alert job")
+    else:
+        if missing := sorted(set(found) - {"alert"} - _needs(alert)):
+            errors.append(f"nightly.yml alert must need every other job; it leaves out {missing}")
+        if alert.get("if") not in VERDICT_IF:
+            errors.append("nightly.yml alert must run if: ${{ !cancelled() }}")
     return errors
 
 

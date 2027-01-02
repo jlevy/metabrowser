@@ -778,6 +778,24 @@ def test_the_nightly_deep_matrix_requires_all_interpreters_and_outer_tiers(tmp_p
     )
 
 
+def test_the_nightly_alert_job_watches_every_job_including_recovery(tmp_path: Path) -> None:
+    alert_start = NIGHTLY_TEXT.index("\n  alert:\n")
+    failure_only = NIGHTLY_TEXT[:alert_start] + NIGHTLY_TEXT[alert_start:].replace(
+        "if: ${{ !cancelled() }}", "if: ${{ !cancelled() && failure() }}", 1
+    )
+    assert "nightly.yml alert must run if: ${{ !cancelled() }}" in "\n".join(
+        verify(_repository(tmp_path / "if", nightly=failure_only))
+    )
+
+    missing_need = NIGHTLY_TEXT[:alert_start] + NIGHTLY_TEXT[alert_start:].replace(
+        ", time-limits]", "]", 1
+    )
+    assert (
+        "nightly.yml alert must need every other job; it leaves out ['time-limits']"
+        in "\n".join(verify(_repository(tmp_path / "needs", nightly=missing_need)))
+    )
+
+
 def test_the_nightly_report_alone_may_read_runs(tmp_path: Path) -> None:
     widened = NIGHTLY_TEXT.replace(
         "  serial:\n", "  serial:\n    permissions:\n      actions: read\n"
