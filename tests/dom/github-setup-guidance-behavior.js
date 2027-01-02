@@ -438,7 +438,7 @@ globalThis.window = {
     assert(!String(contribStale.githubNotice.message).includes(RAW_SECRET));
   }
 
-  // ── Phase 1 setup state fixes & enriched POST /api/plugin/github/status guidance ──
+  // ── GitHub CLI setup states & enriched POST /api/plugin/github/status guidance ──
   // 1. activity-model.js: calm local-Git-only copy for all 3 gh setup outcomes.
   for (const [outcome, expected] of [
     ["gh_missing", "Local Git only — install gh for PR and GitHub activity"],

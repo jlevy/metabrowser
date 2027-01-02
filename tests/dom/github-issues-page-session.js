@@ -1039,6 +1039,9 @@ async function main() {
         const healthMb = {
           ...panelMb,
           sourceKind: () => "filesystem",
+          shortcuts: {
+            attach: () => ({ detach() {}, retarget() {} }),
+          },
           objects: {
             ...panelMb.objects,
             registerHealthProvider(partId, fn) {
