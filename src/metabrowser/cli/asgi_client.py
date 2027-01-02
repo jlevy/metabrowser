@@ -204,10 +204,18 @@ class InProcessClient:
         path: str,
         *,
         params: Mapping[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
+        timeout_s: float = REQUEST_TIMEOUT_S,
     ) -> ApiResponse:
         """Issue one complete GET request through the ASGI middleware stack."""
 
-        return await self.request("GET", path, params=params)
+        return await self.request(
+            "GET",
+            path,
+            params=params,
+            headers=headers,
+            timeout_s=timeout_s,
+        )
 
     async def post(
         self,
@@ -216,6 +224,8 @@ class InProcessClient:
         body: bytes = b"",
         params: Mapping[str, str] | None = None,
         content_type: str = "application/json",
+        headers: Mapping[str, str] | None = None,
+        timeout_s: float = REQUEST_TIMEOUT_S,
     ) -> ApiResponse:
         """Issue one complete POST request through the ASGI middleware stack."""
 
@@ -225,6 +235,8 @@ class InProcessClient:
             params=params,
             body=body,
             content_type=content_type,
+            headers=headers,
+            timeout_s=timeout_s,
         )
 
     async def request(
@@ -235,6 +247,7 @@ class InProcessClient:
         params: Mapping[str, str] | None = None,
         body: bytes = b"",
         content_type: str = "application/json",
+        headers: Mapping[str, str] | None = None,
         timeout_s: float = REQUEST_TIMEOUT_S,
     ) -> ApiResponse:
         """Issue one complete request, splitting any query already in ``path``.
@@ -254,7 +267,7 @@ class InProcessClient:
         response_finished = asyncio.Event()
         status_code: int | None = None
         body_parts: list[bytes] = []
-        headers: dict[str, str] = {}
+        response_headers: dict[str, str] = {}
         incomplete = False
 
         async def receive() -> Message:
@@ -270,18 +283,27 @@ class InProcessClient:
             if message["type"] == "http.response.start":
                 status_code = message["status"]
                 for raw_name, raw_value in message.get("headers", []):
-                    headers[raw_name.decode("latin-1").lower()] = raw_value.decode("latin-1")
-                if headers.get("content-type", "").startswith("text/event-stream"):
+                    response_headers[raw_name.decode("latin-1").lower()] = raw_value.decode(
+                        "latin-1"
+                    )
+                if response_headers.get("content-type", "").startswith("text/event-stream"):
                     response_finished.set()
             elif message["type"] == "http.response.body":
                 body_parts.append(message.get("body", b""))
                 if not message.get("more_body", False):
                     response_finished.set()
 
-        request_headers: list[tuple[bytes, bytes]] = [(b"host", b"testserver")]
+        provided_headers = {name.lower(): value for name, value in (headers or {}).items()}
+        request_headers: list[tuple[bytes, bytes]] = []
+        if "host" not in provided_headers:
+            request_headers.append((b"host", b"testserver"))
         if body:
-            request_headers.append((b"content-type", content_type.encode("ascii")))
-            request_headers.append((b"content-length", str(len(body)).encode("ascii")))
+            if "content-type" not in provided_headers:
+                request_headers.append((b"content-type", content_type.encode("ascii")))
+            if "content-length" not in provided_headers:
+                request_headers.append((b"content-length", str(len(body)).encode("ascii")))
+        for name, value in provided_headers.items():
+            request_headers.append((name.encode("latin-1"), value.encode("latin-1")))
 
         raw_path = quote(route, safe=_PATH_SAFE).encode("ascii")
         scope: Scope = {
@@ -330,7 +352,7 @@ class InProcessClient:
             raise CLIError(f"{self._label} returned no response for {route}")
         # An event stream is disconnected as soon as its headers arrive.
         # The CLI has no complete response to print.
-        if headers.get("content-type", "").startswith("text/event-stream"):
+        if response_headers.get("content-type", "").startswith("text/event-stream"):
             raise CLIError(
                 f"{self._label} route {route} is a server-sent-event stream; "
                 "it has no terminating response to print"
@@ -338,7 +360,7 @@ class InProcessClient:
         return ApiResponse(
             status_code=status_code,
             body=b"".join(body_parts),
-            headers=headers,
+            headers=response_headers,
             incomplete=incomplete,
         )
 

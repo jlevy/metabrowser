@@ -761,12 +761,26 @@ Useful helpers include:
   [Loading States Are Shapes, Not Sentences](design-system.md#loading-states-are-shapes-not-sentences).
 - `renderIndexProgress(element, progress, options?)` paints a measured index count in
   the Files status style from a typed `MetabrowserIndexProgress` descriptor
-  (`{ label, count?, total?, unit, plural?, verb?, approximate? }`). When neither
-  `count` nor `total` is known yet, it paints only the neutral spinner with `aria-label`
-  set to `progress.label` and zero visible status text.
-  Use `{ delayed: true }` on a dedicated status slot to give a newly started count the
-  same quiet period. Keep the slot mounted as the count changes and hide it when the
-  operation settles.
+  (`{ label, count?, total?, unit, pluralUnit?, verb?, approximate?, showUnit?, detail? }`).
+  When neither `count` nor `total` is known yet, it paints only the neutral spinner with
+  `aria-label` set to `progress.label` and zero visible status text.
+  Pass `verb: ""` to omit the trailing verb without a trailing space (such as
+  `"18 of 50 records"`), and optional `detail: { count, unit, pluralUnit? }` to append a
+  secondary measured count with `·` (such as `"1,420 files searched · 38 matches"`). Use
+  `{ delayed: true }` on a dedicated status slot to give a newly started count the same
+  quiet period. Keep the slot mounted as the count changes and hide it when the operation
+  settles.
+- `createTallyProgress(host, options)` mounts one persistent `.mb-delayed-loading` outer
+  wrapper (`role="status"`, `aria-live="polite"`) into `host` once at start and returns
+  `{ element, update(progress), clear(), dispose() }`. Pass
+  `{ kind?: "missing" | "busy", label, delayed?, doc? }` (default `kind: "missing"`,
+  `delayed: true`). Before a measured count arrives, it paints Tier 1 (a breathing
+  placeholder or neutral spinner with `aria-label` and zero visible prose); once
+  `update(progress)` receives a measured count or denominator, it upgrades only the
+  inner child in place to `.index-progress-spinner` + `.index-progress-text` without
+  detaching the wrapper or resetting `--loading-state-delay`, supporting multi-phase
+  unit/verb/total changes, empty `verb: ""`, and optional `detail`. Call `clear()` when
+  work finishes and `dispose()` on unmount; later `update()` calls are safe no-ops.
 - `mountStructuredNodeTable(element, readPage, options)` for the core structured-data
   table. Provide a reader that accepts a document index, typed path, page offset,
   requested depth and abort signal.
@@ -1125,6 +1139,17 @@ This is trusted host chrome, so never pass user-provided markup through it.
   route takes `cols`; a `null` or `undefined` value is left out.
   A non-ok response rejects with an `Error` carrying `status` and the parsed `payload`.
   Call a `POST` hook with `fetch`.
+- `fetchPluginDataStream(plugin, route, params?, options?)` calls a progressive data
+  hook with `GET` and `Accept: application/x-ndjson, application/json`, encoding query
+  parameters and rejecting non-ok HTTP errors identically to `fetchPluginData`. When the
+  hook responds with `application/json` (such as a warm cache hit), it parses and
+  returns the JSON payload directly; when it responds with `application/x-ndjson`, it
+  reads incremental UTF-8 frames (`progress`, `batch`, `result`, `error`), coalesces
+  `options.onProgress` on `requestAnimationFrame` (canceling any pending frame on
+  completion, error, or abort), delivers `options.onBatch(data, progress)` immediately
+  without coalescing, respects `options.signal`, rejects with
+  `Error & { status?: number, payload?: unknown }` on a mid-stream `error` frame, and
+  rejects cleanly if the stream ends without a terminal frame.
 - `fetchJsonl(path, options)` requests a normalized JSONL envelope.
 - `fetchCompleteText(ctx, options)` retrieves a bounded complete source after an initial
   text envelope reports truncation, and `fetchText(target, options)` does the same for a

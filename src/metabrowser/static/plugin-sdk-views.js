@@ -5603,13 +5603,14 @@
    * Format a factual measured-progress count from a typed descriptor, or `""` when no
    * measured count exists yet (so the caller paints only the neutral spinner + `aria-label`).
    *
-   * @param {MetabrowserIndexProgress} progress
+   * @param {MetabrowserProgressSnapshot} progress
    * @returns {string}
    */
   function formatIndexProgressText(progress) {
     const fmt = (/** @type {number} */ n) =>
       typeof mb.formatInteger === "function" ? mb.formatInteger(n) : n.toLocaleString("en-US");
     const plural = progress.pluralUnit ?? `${progress.unit}s`;
+    let base = "";
     if (
       typeof progress.total === "number" &&
       Number.isFinite(progress.total) &&
@@ -5621,9 +5622,10 @@
       const done = Math.trunc(progress.count);
       const total = Math.trunc(progress.total);
       const noun = progress.showUnit === true ? ` ${total === 1 ? progress.unit : plural}` : "";
-      return `${fmt(done)} of ${fmt(total)}${noun} ${progress.verb ?? "checked"}`;
-    }
-    if (
+      const verb = progress.verb ?? "checked";
+      const verbSuffix = verb === "" ? "" : ` ${verb}`;
+      base = `${fmt(done)} of ${fmt(total)}${noun}${verbSuffix}`;
+    } else if (
       typeof progress.count === "number" &&
       Number.isFinite(progress.count) &&
       progress.count > 0
@@ -5631,9 +5633,27 @@
       const count = Math.trunc(progress.count);
       const prefix = progress.approximate ? "~" : "";
       const noun = count === 1 ? progress.unit : plural;
-      return `${prefix}${fmt(count)} ${noun} ${progress.verb ?? "scanned"}`;
+      const verb = progress.verb ?? "scanned";
+      const verbSuffix = verb === "" ? "" : ` ${verb}`;
+      base = `${prefix}${fmt(count)} ${noun}${verbSuffix}`;
+    } else {
+      return "";
     }
-    return "";
+    const detail = progress.detail;
+    if (
+      detail &&
+      typeof detail.count === "number" &&
+      Number.isFinite(detail.count) &&
+      detail.count >= 0 &&
+      typeof detail.unit === "string" &&
+      detail.unit.trim() !== ""
+    ) {
+      const detailCount = Math.trunc(detail.count);
+      const detailPlural = detail.pluralUnit ?? `${detail.unit}s`;
+      const detailNoun = detailCount === 1 ? detail.unit : detailPlural;
+      return `${base} · ${fmt(detailCount)} ${detailNoun}`;
+    }
+    return base;
   }
 
   /**
@@ -5685,6 +5705,473 @@
       text.textContent = message;
     }
     container.replaceChildren(spinner, text);
+  }
+
+  /**
+   * Mount one persistent `.mb-delayed-loading` outer wrapper into *host* so upgrading
+   * from Tier 1 (neutral missing shape or spinner + `aria-label`, zero visible prose)
+   * to Tier 2 (`.index-progress-spinner` + `.index-progress-text`) never detaches the
+   * wrapper or resets `--loading-state-delay`.
+   *
+   * @type {MetabrowserPublicSdk["createTallyProgress"]}
+   */
+  function createTallyProgress(host, options) {
+    const doc = options.doc ?? host.ownerDocument ?? global.document;
+    const kind = options.kind === "busy" ? "busy" : "missing";
+    const delayed = options.delayed !== false;
+    let currentLabel = options.label;
+
+    const element = doc.createElement("span");
+    if (delayed) {
+      element.classList.add("mb-delayed-loading");
+    }
+    element.classList.add(kind === "missing" ? "mb-loading-block" : "mb-loading-mark");
+    element.setAttribute("role", "status");
+    element.setAttribute("aria-live", "polite");
+    element.setAttribute("aria-label", currentLabel);
+
+    /** @type {HTMLSpanElement | null} */
+    let spinnerNode = null;
+    /** @type {HTMLSpanElement | null} */
+    let textNode = null;
+    let inTier2 = false;
+    let mounted = true;
+    let disposed = false;
+
+    if (kind === "missing") {
+      const shape = doc.createElement("span");
+      shape.className = "recent-loading";
+      shape.setAttribute("aria-hidden", "true");
+      element.append(shape);
+    } else {
+      spinnerNode = indexProgressGlyph(doc);
+      element.append(spinnerNode);
+    }
+    host.append(element);
+
+    /** @param {MetabrowserProgressSnapshot} progress */
+    function update(progress) {
+      if (disposed || !mounted || !progress) {
+        return;
+      }
+      const nextLabel =
+        typeof progress.label === "string" && progress.label !== "" ? progress.label : currentLabel;
+      const message = formatIndexProgressText(progress);
+      if (message === "") {
+        currentLabel = nextLabel;
+        if (element.getAttribute("aria-label") !== currentLabel) {
+          element.setAttribute("aria-label", currentLabel);
+        }
+        if (inTier2 && textNode) {
+          if (textNode.textContent !== "") {
+            textNode.textContent = "";
+          }
+          textNode.hidden = true;
+        }
+        return;
+      }
+      if (!inTier2) {
+        inTier2 = true;
+        element.classList.remove("mb-loading-block", "mb-loading-mark");
+        element.classList.add("index-progress");
+        if (!spinnerNode) {
+          spinnerNode = indexProgressGlyph(doc);
+        }
+        textNode = doc.createElement("span");
+        textNode.className = "index-progress-text";
+        textNode.textContent = message;
+        if (kind === "busy" && spinnerNode.parentNode === element) {
+          element.append(textNode);
+        } else {
+          element.replaceChildren(spinnerNode, textNode);
+        }
+      } else if (textNode) {
+        textNode.hidden = false;
+        if (textNode.textContent !== message) {
+          textNode.textContent = message;
+        }
+      }
+      if (element.getAttribute("aria-label") !== null) {
+        element.removeAttribute("aria-label");
+      }
+    }
+
+    function clear() {
+      if (!mounted) {
+        return;
+      }
+      mounted = false;
+      element.remove();
+    }
+
+    function dispose() {
+      disposed = true;
+      clear();
+    }
+
+    return {
+      element,
+      update,
+      clear,
+      dispose,
+    };
+  }
+
+  /**
+   * Build the HTTP error rejected by `fetchPluginDataStream` matching `fetchPluginData`.
+   *
+   * @param {string} message
+   * @param {number} status
+   * @param {unknown} payload
+   * @returns {Error & { status?: number, payload?: unknown }}
+   */
+  function pluginDataStreamError(message, status, payload) {
+    /** @type {Error & { status?: number, payload?: unknown }} */
+    const err = new Error(message);
+    err.status = status;
+    err.payload = payload;
+    return err;
+  }
+
+  /**
+   * GET a progressive plugin data hook with `Accept: application/x-ndjson, application/json`.
+   * Negotiates either an incremental NDJSON stream (`progress`, `batch`, `result`, `error`
+   * frames) or a synchronous `application/json` response with `fetchPluginData` error parity.
+   *
+   * @type {MetabrowserPublicSdk["fetchPluginDataStream"]}
+   */
+  async function fetchPluginDataStream(plugin, route, params, options) {
+    if (!plugin || !route) {
+      throw new Error("fetchPluginDataStream: plugin + route are required");
+    }
+    const url = new URL(
+      `/api/plugin/${encodeURIComponent(plugin)}/${encodeURIComponent(route)}`,
+      global.location.origin,
+    );
+    if (params && typeof params === "object") {
+      for (const [k, v] of Object.entries(params)) {
+        for (const item of Array.isArray(v) ? v : [v]) {
+          if (item !== undefined && item !== null) {
+            url.searchParams.append(k, String(item));
+          }
+        }
+      }
+    }
+    const signal = options?.signal;
+    const makeAbortError = () => {
+      if (signal?.reason !== undefined) {
+        return signal.reason;
+      }
+      if (typeof global.DOMException === "function") {
+        return new global.DOMException("The operation was aborted.", "AbortError");
+      }
+      const abortErr = new Error("The operation was aborted.");
+      abortErr.name = "AbortError";
+      return abortErr;
+    };
+
+    const resp = await fetch(url.toString(), {
+      method: "GET",
+      headers: { Accept: "application/x-ndjson, application/json" },
+      signal,
+    });
+    if (!resp.ok) {
+      /** @type {unknown} */
+      let payload = null;
+      if (typeof resp.text === "function") {
+        try {
+          const rawText = await resp.text();
+          if (rawText) {
+            try {
+              payload = JSON.parse(rawText);
+            } catch (_parseErr) {
+              payload = rawText;
+            }
+          }
+        } catch (_readErr) {
+          payload = null;
+        }
+      } else if (typeof resp.json === "function") {
+        try {
+          payload = await resp.json();
+        } catch (_jsonErr) {
+          payload = null;
+        }
+      }
+      throw pluginDataStreamError(
+        `fetchPluginDataStream ${plugin}/${route}: ${resp.status}`,
+        resp.status,
+        payload,
+      );
+    }
+
+    const contentType = String(resp.headers?.get?.("content-type") ?? "").toLowerCase();
+    if (!contentType.includes("application/x-ndjson")) {
+      const responseBytes = Number(resp.headers?.get?.("content-length"));
+      const decode = () => resp.json();
+      const recorder = global.metabrowser?.perf;
+      const data =
+        typeof recorder?.measureAsync === "function"
+          ? await recorder.measureAsync("pluginData:decode", decode, {
+              plugin,
+              response_bytes: Number.isFinite(responseBytes) ? responseBytes : null,
+              route,
+            })
+          : await decode();
+      if (data && typeof data === "object" && data.type === "plugin_error") {
+        throw pluginDataStreamError(
+          typeof data.error === "string" && data.error
+            ? data.error
+            : "Could not load this view's data.",
+          resp.status,
+          data,
+        );
+      }
+      return data;
+    }
+
+    /** @type {MetabrowserProgressSnapshot | null} */
+    let pendingProgress = null;
+    /** @type {number | null} */
+    let rafId = null;
+    let settled = false;
+
+    const cancelPendingProgress = () => {
+      pendingProgress = null;
+      if (rafId !== null) {
+        if (typeof global.cancelAnimationFrame === "function") {
+          global.cancelAnimationFrame(rafId);
+        }
+        rafId = null;
+      }
+    };
+
+    /** @param {MetabrowserProgressSnapshot} progress */
+    const scheduleProgress = (progress) => {
+      if (settled || typeof options?.onProgress !== "function") {
+        return;
+      }
+      if (typeof global.requestAnimationFrame === "function") {
+        pendingProgress = progress;
+        if (rafId === null) {
+          rafId = global.requestAnimationFrame(() => {
+            rafId = null;
+            if (settled || pendingProgress === null) {
+              pendingProgress = null;
+              return;
+            }
+            const next = pendingProgress;
+            pendingProgress = null;
+            options.onProgress?.(next);
+          });
+        }
+      } else {
+        options.onProgress(progress);
+      }
+    };
+
+    /**
+     * @param {string} rawLine
+     * @returns {{ done: false } | { done: true, value: any }}
+     */
+    const handleFrameLine = (rawLine) => {
+      if (signal?.aborted) {
+        throw makeAbortError();
+      }
+      const parsed = /** @type {unknown} */ (JSON.parse(rawLine));
+      if (!parsed || typeof parsed !== "object") {
+        throw new Error(`fetchPluginDataStream ${plugin}/${route}: malformed NDJSON frame`);
+      }
+      const frame = /** @type {Record<string, unknown>} */ (parsed);
+      if (frame.type === "progress") {
+        if (frame.progress && typeof frame.progress === "object") {
+          scheduleProgress(/** @type {MetabrowserProgressSnapshot} */ (frame.progress));
+        }
+        return { done: false };
+      }
+      if (frame.type === "batch") {
+        const batchProgress =
+          frame.progress && typeof frame.progress === "object"
+            ? /** @type {MetabrowserProgressSnapshot} */ (frame.progress)
+            : undefined;
+        options?.onBatch?.(/** @type {any} */ (frame.data), batchProgress);
+        if (batchProgress !== undefined) {
+          scheduleProgress(batchProgress);
+        }
+        return { done: false };
+      }
+      if (frame.type === "result") {
+        const resultData = frame.data;
+        if (
+          resultData &&
+          typeof resultData === "object" &&
+          /** @type {Record<string, unknown>} */ (resultData).type === "plugin_error"
+        ) {
+          const pluginErr = /** @type {Record<string, unknown>} */ (resultData);
+          throw pluginDataStreamError(
+            typeof pluginErr.error === "string" && pluginErr.error
+              ? pluginErr.error
+              : "Could not load this view's data.",
+            resp.status,
+            resultData,
+          );
+        }
+        return { done: true, value: resultData };
+      }
+      if (frame.type === "error") {
+        const status =
+          typeof frame.status === "number" && Number.isFinite(frame.status) ? frame.status : 500;
+        const payload = frame.error ?? null;
+        const detail =
+          payload &&
+          typeof payload === "object" &&
+          typeof (/** @type {Record<string, unknown>} */ (payload).error) === "string" &&
+          /** @type {Record<string, unknown>} */ (payload).error !== ""
+            ? String(/** @type {Record<string, unknown>} */ (payload).error)
+            : typeof payload === "string" && payload !== ""
+              ? payload
+              : `fetchPluginDataStream ${plugin}/${route}: ${status}`;
+        throw pluginDataStreamError(detail, status, payload);
+      }
+      return { done: false };
+    };
+
+    if (!resp.body || typeof resp.body.getReader !== "function") {
+      try {
+        if (signal?.aborted) {
+          throw makeAbortError();
+        }
+        const text = await resp.text();
+        if (signal?.aborted) {
+          throw makeAbortError();
+        }
+        for (const part of text.split("\n")) {
+          const rawLine = part.trim();
+          if (rawLine === "") {
+            continue;
+          }
+          const outcome = handleFrameLine(rawLine);
+          if (outcome.done) {
+            settled = true;
+            cancelPendingProgress();
+            return outcome.value;
+          }
+        }
+        throw new Error(
+          `fetchPluginDataStream ${plugin}/${route}: stream ended without a terminal frame`,
+        );
+      } finally {
+        settled = true;
+        cancelPendingProgress();
+      }
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new global.TextDecoder("utf-8");
+    let readerClosed = false;
+    const cancelReaderQuietly = async () => {
+      if (readerClosed) {
+        return;
+      }
+      readerClosed = true;
+      try {
+        await reader.cancel();
+      } catch (_cancelErr) {
+        // Ignore cancellation failures while unwinding an ended or aborted stream.
+      }
+    };
+
+    let cleanupAbort = () => {};
+    /** @type {Promise<never> | null} */
+    let abortPromise = null;
+    if (signal) {
+      if (signal.aborted) {
+        settled = true;
+        cancelPendingProgress();
+        await cancelReaderQuietly();
+        throw makeAbortError();
+      }
+      /** @type {Array<() => void>} */
+      const abortCleanups = [];
+      abortPromise = new Promise((_, reject) => {
+        const onAbort = () => {
+          settled = true;
+          cancelPendingProgress();
+          void cancelReaderQuietly();
+          reject(makeAbortError());
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        abortCleanups.push(() => signal.removeEventListener("abort", onAbort));
+      });
+      abortPromise.catch(() => {});
+      cleanupAbort = () => {
+        for (const fn of abortCleanups) {
+          fn();
+        }
+      };
+    }
+
+    let buffer = "";
+    try {
+      while (true) {
+        const nextChunk = abortPromise
+          ? await Promise.race([reader.read(), abortPromise])
+          : await reader.read();
+        if (nextChunk.done) {
+          readerClosed = true;
+          buffer += decoder.decode();
+          break;
+        }
+        if (nextChunk.value !== undefined) {
+          buffer +=
+            typeof nextChunk.value === "string"
+              ? nextChunk.value
+              : decoder.decode(nextChunk.value, { stream: true });
+        }
+        let newlineIndex = buffer.indexOf("\n");
+        while (newlineIndex !== -1) {
+          const rawLine = buffer.slice(0, newlineIndex).trim();
+          buffer = buffer.slice(newlineIndex + 1);
+          if (rawLine !== "") {
+            const outcome = handleFrameLine(rawLine);
+            if (outcome.done) {
+              settled = true;
+              cancelPendingProgress();
+              await cancelReaderQuietly();
+              return outcome.value;
+            }
+          }
+          newlineIndex = buffer.indexOf("\n");
+        }
+      }
+      for (const part of buffer.split("\n")) {
+        const rawLine = part.trim();
+        if (rawLine === "") {
+          continue;
+        }
+        const outcome = handleFrameLine(rawLine);
+        if (outcome.done) {
+          settled = true;
+          cancelPendingProgress();
+          return outcome.value;
+        }
+      }
+      throw new Error(
+        `fetchPluginDataStream ${plugin}/${route}: stream ended without a terminal frame`,
+      );
+    } finally {
+      settled = true;
+      cancelPendingProgress();
+      cleanupAbort();
+      if (!readerClosed) {
+        await cancelReaderQuietly();
+      }
+      try {
+        reader.releaseLock?.();
+      } catch (_releaseErr) {
+        // Ignore if reader lock was already released.
+      }
+    }
   }
 
   /** @type {WeakMap<HTMLElement, Map<string, HTMLElement>>} */
@@ -14535,6 +15022,8 @@
     failureDetailsQuery,
     anchoredScrollTop,
     createLoadingProgress,
+    createTallyProgress,
+    fetchPluginDataStream,
     createMountClaim,
     mountInfiniteScrollSentinel,
     mountOperationalStatus,

@@ -272,6 +272,8 @@ def test_accessible_names_and_factual_counts_pass_ast_gate(tmp_path: Path) -> No
         'mb.createLoadingProgress("missing", "Fetching issues");',
         'mb.createLoadingProgress("updating", `Updating to ${ref}`);',
         'mb.renderIndexProgress(el, { label: "Scanning files", count: null, unit: "file" });',
+        'mb.createTallyProgress(el, { kind: "missing", label: "Scanning commits" });',
+        'mb.createTallyProgress(el, { kind: "busy", label: "Graphing files", delayed: true });',
         'mb.mountInfiniteScrollSentinel(el, { label: "Loading more rows" });',
         'const op = { state: "working", text: "Fetching origin refs…" };',
         'chip.dataset.tipText = "Refreshing view";',
@@ -280,6 +282,8 @@ def test_accessible_names_and_factual_counts_pass_ast_gate(tmp_path: Path) -> No
         'const countA = "~1,200 files scanned";',
         "const countB = `${done} of ${total} checked`;",
         "const countC = `~${n} pull requests fetched`;",
+        'const countD = "18 of 50 records";',
+        'const countE = "1,420 files searched · 38 matches";',
         'const helper = (label) => { el.setAttribute("aria-label", label); }; helper(`Loading ${name}`);',
     ]
     for code in allowed_snippets:
@@ -307,6 +311,7 @@ def test_accessible_names_and_factual_counts_pass_ast_gate(tmp_path: Path) -> No
         'const el = document.createElement("span"); el.className = "sr-only"; el.classList.remove("sr-only"); el.textContent = "Refreshing…";',
         'const el = document.createElement("span"); if (hidden) el.className = "sr-only"; else el.className = "visible"; el.textContent = "Refreshing…";',
         'const opts = { placeholder: "Loading items…" }; container.textContent = opts.placeholder;',
+        'mb.createTallyProgress(el, { label: "Scanning commits", text: "Loading commits…" });',
     ],
 )
 def test_visible_loading_text_fails_ast_gate(tmp_path: Path, code: str) -> None:
@@ -369,3 +374,81 @@ def test_the_git_panel_is_free_of_visible_loading_text() -> None:
     """The panel this rule was written for stays converted."""
     panel = STATIC_DIR / "git-panel.js"
     assert not _visible_js_loading_hits([panel])
+
+
+def test_create_tally_progress_and_format_index_progress_invariants() -> None:
+    """`createTallyProgress` preserves its delayed wrapper and formats empty-verb and detail tallies."""
+    require_node()
+    script = """
+const { FakeElement } = require("./tests/dom/pulls-test-dom.js");
+const { createSdkSandbox } = require("./tests/dom/sdk-sandbox.js");
+const doc = {
+  documentElement: new FakeElement("html"),
+  head: new FakeElement("head"),
+  body: new FakeElement("body"),
+  createElement: (tag) => new FakeElement(tag),
+};
+globalThis.document = doc;
+const { metabrowser: mb } = createSdkSandbox({ document: doc });
+const host = doc.createElement("div");
+doc.body.append(host);
+const tally = mb.createTallyProgress(host, { kind: "missing", label: "Scanning commits", doc });
+const wrapper = tally.element;
+const tier1 = {
+  text: wrapper.textContent,
+  ariaLabel: wrapper.getAttribute("aria-label"),
+  delayed: wrapper.classList.contains("mb-delayed-loading"),
+};
+tally.update({ count: 0, total: 861, unit: "commit", showUnit: true, verb: "scanned" });
+const zeroOfTotal = wrapper.textContent;
+const sameWrapper = tally.element === wrapper && wrapper.parentNode === host && wrapper.classList.contains("mb-delayed-loading");
+tally.update({ count: 18, total: 50, unit: "record", showUnit: true, verb: "" });
+const emptyVerbTotal = wrapper.textContent;
+tally.update({ count: 18, unit: "record", verb: "" });
+const emptyVerbCount = wrapper.textContent;
+tally.update({
+  count: 1420,
+  unit: "file",
+  verb: "searched",
+  detail: { count: 38, unit: "match", pluralUnit: "matches" },
+});
+const detailPlural = wrapper.textContent;
+tally.update({
+  count: 1420,
+  unit: "file",
+  verb: "searched",
+  detail: { count: 1, unit: "match", pluralUnit: "matches" },
+});
+const detailSingular = wrapper.textContent;
+tally.dispose();
+process.stdout.write(JSON.stringify({
+  tier1,
+  sameWrapper,
+  zeroOfTotal,
+  emptyVerbTotal,
+  emptyVerbCount,
+  detailPlural,
+  detailSingular,
+  detachedAfterDispose: wrapper.parentNode === null,
+}));
+"""
+    result = subprocess.run(
+        ["node", "-e", script],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=EXTRACT_TIMEOUT_S,
+        check=False,
+    )
+    assert result.returncode == 0, f"node failed:\n{result.stderr}"
+    payload = json.loads(result.stdout)
+    assert payload == {
+        "tier1": {"text": "", "ariaLabel": "Scanning commits", "delayed": True},
+        "sameWrapper": True,
+        "zeroOfTotal": "0 of 861 commits scanned",
+        "emptyVerbTotal": "18 of 50 records",
+        "emptyVerbCount": "18 records",
+        "detailPlural": "1,420 files searched · 38 matches",
+        "detailSingular": "1,420 files searched · 1 match",
+        "detachedAfterDispose": True,
+    }

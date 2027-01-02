@@ -43,12 +43,20 @@ from metabrowser.paths_safe import (
     register_root_callback,
 )
 from metabrowser.plugin_loader.availability import PluginAvailability
+from metabrowser.plugin_progress import (
+    ProgressiveCache,
+    ProgressReporter,
+    ProgressSnapshot,
+    progressive_response,
+    request_wants_ndjson,
+)
 from metabrowser.plugin_subprocess import (
     BoundedToolResult,
     ToolErrorCode,
     ToolExecutionError,
     run_bounded_tool,
     stream_bounded_tool_lines,
+    stream_bounded_tool_tokens,
 )
 from metabrowser.projections import extract_agent_charts_cached
 from metabrowser.source import (
@@ -291,6 +299,9 @@ __all__ = [
     "MAX_SAFE_INTEGER",
     "Order",
     "PageReason",
+    "ProgressReporter",
+    "ProgressSnapshot",
+    "ProgressiveCache",
     "RecordNotFoundError",
     "RefFilter",
     "Remedy",
@@ -342,6 +353,7 @@ __all__ = [
     "parse_positional_cursor",
     "position_key",
     "positional_cursor",
+    "progressive_response",
     "extract_agent_charts_bytes",
     "jsonl_parse_max_bytes",
     "lookup_agent_charts",
@@ -351,6 +363,7 @@ __all__ = [
     "register_log_adapter",
     "registered_log_adapters",
     "remember_agent_charts",
+    "request_wants_ndjson",
     "require_source_capability",
     "register_root_callback",
     "relativize_path",
@@ -366,5 +379,6 @@ __all__ = [
     "stat_generation",
     "stored_cell",
     "stream_bounded_tool_lines",
+    "stream_bounded_tool_tokens",
     "text_cell",
 ]

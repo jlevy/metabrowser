@@ -2746,6 +2746,17 @@ type MetabrowserSdk = {
     params: Record<string, unknown>,
     options?: { signal?: AbortSignal },
   ): Promise<MetabrowserPluginData>;
+  /**
+   * GET a progressive data hook with `Accept: application/x-ndjson, application/json`.
+   * Streams NDJSON `progress`, `batch`, `result`, and `error` frames when negotiated,
+   * or parses plain `application/json` directly when the hook answers synchronously.
+   */
+  fetchPluginDataStream<TResult = MetabrowserPluginData, TBatch = unknown>(
+    plugin: string,
+    endpoint: string,
+    params?: Record<string, unknown> | null,
+    options?: MetabrowserPluginDataStreamOptions<TBatch>,
+  ): Promise<TResult>;
   filterControls?: MetabrowserFilterControls;
   /** How every menu closes (docs/plugin-sdk-reference.md, "Menus"); feature-detect `menus?.dismissible`.
    *  static/filter-controls.js sets it, so a load where that script failed has none, and
@@ -2870,6 +2881,16 @@ type MetabrowserSdk = {
     progress: MetabrowserIndexProgress,
     options?: { delayed?: boolean },
   ): void;
+  /**
+   * Mount one persistent `.mb-delayed-loading` outer wrapper in `host` that upgrades in
+   * place from Tier 1 (neutral missing shape or spinner + `aria-label`, zero visible prose)
+   * to Tier 2 (`.index-progress-spinner` + `.index-progress-text`) without detaching the
+   * wrapper or resetting `--loading-state-delay`.
+   */
+  createTallyProgress(
+    host: HTMLElement,
+    options: MetabrowserTallyProgressOptions,
+  ): MetabrowserTallyProgressHandle;
   renderTextLoadMoreFooter(data: Record<string, unknown>): string;
   loadStructuredTree(): Promise<StructuredPreviewGlobal & StructuredTreeGlobal>;
   mountStructuredNodeTable(
@@ -5587,6 +5608,15 @@ declare global {
     ): Node[];
   }>;
 
+  type MetabrowserIndexProgressDetail = {
+    /** Measured secondary count (e.g. matches found while searching files). */
+    count: number;
+    /** Singular unit noun for the secondary count, e.g. "match". */
+    unit: string;
+    /** Optional irregular plural unit noun (defaults to `${unit}s`). */
+    pluralUnit?: string;
+  };
+
   type MetabrowserIndexProgress = {
     /** Accessible name for the neutral spinner when no factual count is known yet. */
     label: string;
@@ -5598,12 +5628,47 @@ declare global {
     unit: string;
     /** Optional irregular plural unit noun (defaults to `${unit}s`). */
     pluralUnit?: string;
-    /** Past-participle verb describing the measured count (defaults to "scanned" or "checked"). */
+    /** Past-participle verb describing the measured count (defaults to "scanned" or "checked"; pass "" to omit). */
     verb?: string;
     /** Prefix single-value counts with `~` (e.g. "~1,200 files scanned"). */
     approximate?: boolean;
     /** Include the unit noun when `total` is set (defaults to false: "34 of 120 checked"). */
     showUnit?: boolean;
+    /** Optional secondary measured count appended with ` · ` (e.g. "1,420 files searched · 38 matches"). */
+    detail?: MetabrowserIndexProgressDetail | null;
+  };
+
+  type MetabrowserProgressSnapshot = Omit<MetabrowserIndexProgress, "label"> & {
+    /** Optional accessible name update while still in Tier 1 (or when no count is formatted). */
+    label?: string;
+  };
+
+  type MetabrowserTallyProgressOptions = {
+    /** Initial Tier 1 visual shape before any measured count arrives (defaults to "missing"). */
+    kind?: "missing" | "busy";
+    /** Accessible name while in Tier 1 (never rendered visibly). */
+    label: string;
+    /** Apply `.mb-delayed-loading` so fast completions paint nothing (defaults to true). */
+    delayed?: boolean;
+    /** Optional owner document (defaults to `host.ownerDocument ?? document`). */
+    doc?: Document;
+  };
+
+  type MetabrowserTallyProgressHandle = {
+    /** Persistent outer wrapper mounted in `host` once at creation. */
+    readonly element: HTMLElement;
+    /** Transition in place from Tier 1 to Tier 2 when a factual count arrives, or update text. */
+    update(progress: MetabrowserProgressSnapshot): void;
+    /** Remove the wrapper cleanly when work finishes; later updates become no-ops. */
+    clear(): void;
+    /** Dispose the handle idempotently, removing the wrapper and ignoring later updates. */
+    dispose(): void;
+  };
+
+  type MetabrowserPluginDataStreamOptions<TBatch = unknown> = {
+    signal?: AbortSignal;
+    onProgress?: (progress: MetabrowserProgressSnapshot) => void;
+    onBatch?: (data: TBatch, progress?: MetabrowserProgressSnapshot) => void;
   };
 
   type MetabrowserSourceFreshnessModel = {
