@@ -670,40 +670,24 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
     }
     const languages = buildCodeLanguageRows(report, mb.formatInteger);
     const summary = languages.total;
-    const summaryRegion = el(doc, "section", {
-      class: "ca-summary",
-      "aria-label": "Measured source lines",
-    });
-    const totals = el(doc, "p", { class: "ca-summary-totals" });
-    /** @type {Array<[string, number | null]>} */
-    const metrics = [
-      ["code", summary.codeLines],
-      ["comment", summary.commentLines],
-      ["blank", summary.blankLines],
-    ];
-    for (const [label, value] of metrics) {
-      totals.append(
-        el(
-          doc,
-          "span",
-          { class: "ca-summary-metric" },
-          el(doc, "strong", { text: formatCount(value) }),
-          ` ${label} ${value === 1 ? "line" : "lines"}`,
-        ),
-      );
-    }
-    summaryRegion.append(
-      totals,
-      el(doc, "p", { class: "ca-coverage", text: summary.coverageText }),
-    );
-    for (const note of summary.notes) {
-      summaryRegion.append(el(doc, "p", { class: "ca-partial-note", text: note }));
-    }
-    content.append(summaryRegion);
 
     const overviewGrid = el(doc, "div", { class: "ca-overview-grid" });
 
-    const languageSection = section("Code by Language", "code");
+    const languageSection = el(doc, "section", {
+      class: "ca-section ca-language-section",
+      "data-section": "code",
+    });
+    const languageHead = el(
+      doc,
+      "div",
+      { class: "ca-heading-row ca-heading-row-text" },
+      el(doc, "h2", { class: "section-heading", text: "Code by Language" }),
+      el(doc, "span", { class: "ca-coverage", text: summary.coverageText }),
+    );
+    languageSection.append(languageHead);
+    for (const note of summary.notes) {
+      languageSection.append(el(doc, "p", { class: "ca-partial-note", text: note }));
+    }
     if (languages.note) {
       languageSection.append(el(doc, "p", { class: "ca-partial-note", text: languages.note }));
     }
@@ -823,6 +807,20 @@ export function mountCodeAnalysisView(container, ctx, mb, options = {}) {
         body.append(tr);
       }
       table.append(body);
+
+      const totalShare =
+        summary.codeLines !== null && summary.codeLines > 0 ? formatPercent(1) : "—";
+      const totalRow = el(
+        doc,
+        "tr",
+        { class: "ca-total-row" },
+        el(doc, "th", { scope: "row", class: "ca-total-label", text: "Total" }),
+        el(doc, "td", { class: "data-num", text: formatCount(summary.codeLines) }),
+        el(doc, "td", { class: "data-num", text: formatCount(summary.commentLines) }),
+        el(doc, "td", { class: "data-num", text: formatCount(summary.blankLines) }),
+        el(doc, "td", { class: "data-num", text: totalShare }),
+      );
+      table.append(el(doc, "tfoot", {}, totalRow));
       languageSection.append(el(doc, "div", { class: "ca-table-wrap" }, table));
     }
     overviewGrid.append(languageSection);

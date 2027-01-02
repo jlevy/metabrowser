@@ -19,7 +19,15 @@ $ node tests/dom/code-analysis-view-session.js
 {
   "default_ignored": "exclude",
   "excluded": {
-    "summary": "134 code lines13 comment lines21 blank lines",
+    "totals": {
+      "label": "Total",
+      "cells": [
+        "134",
+        "13",
+        "21",
+        "100.0%"
+      ]
+    },
     "coverage": "6 of 6 source files measured",
     "notes": [],
     "language_rows": [
@@ -53,7 +61,15 @@ $ node tests/dom/code-analysis-view-session.js
     ]
   },
   "included": {
-    "summary": "145 code lines13 comment lines21 blank lines",
+    "totals": {
+      "label": "Total",
+      "cells": [
+        "145",
+        "13",
+        "21",
+        "100.0%"
+      ]
+    },
     "coverage": "7 of 7 source files measured",
     "notes": [],
     "language_rows": [
@@ -92,7 +108,15 @@ $ node tests/dom/code-analysis-view-session.js
     ]
   },
   "partial": {
-    "summary": "4 code lines6 comment lines1 blank line",
+    "totals": {
+      "label": "Total",
+      "cells": [
+        "4",
+        "6",
+        "1",
+        "100.0%"
+      ]
+    },
     "coverage": "2 of 3 source files measured · 1 unsupported · 1 missing record",
     "notes": [
       "Partial report: totals cover only the files FDU could inspect.",

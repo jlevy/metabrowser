@@ -302,8 +302,17 @@ function makeHarness(
 }
 
 function snapshot(container) {
+  const totalRow = all(container, "ca-total-row")[0] ?? null;
+  const totals = totalRow
+    ? {
+        label: totalRow.childNodes.find((cell) => cell.localName === "th")?.textContent ?? "",
+        cells: totalRow.childNodes
+          .filter((cell) => cell.localName === "td")
+          .map((cell) => cell.textContent),
+      }
+    : null;
   return {
-    summary: one(container, "ca-summary-totals").textContent,
+    totals,
     coverage: one(container, "ca-coverage").textContent,
     notes: all(container, "ca-partial-note").map((node) => node.textContent),
     language_rows: [...walk(one(container, "ca-language-table"))]
@@ -323,7 +332,7 @@ function snapshot(container) {
   };
 }
 function assertUnavailable(container) {
-  for (const className of ["ca-summary", "ca-language-table", "ca-folder-list"]) {
+  for (const className of ["ca-language-table", "ca-total-row", "ca-folder-list"]) {
     assert.equal(all(container, className).length, 0, `pending/error clears .${className}`);
   }
 }
@@ -878,7 +887,7 @@ async function exerciseNavigationAndTallies(view, riverMod, contoursMod) {
   assert.equal(secGraphSig.aborted, true, "suspend aborts in-flight /graph");
   assert.equal(secHistorySig.aborted, true, "suspend aborts in-flight /history");
   assert.ok(
-    one(hMidSec.container, "ca-summary").textContent.includes("134"),
+    one(hMidSec.container, "ca-total-row").textContent.includes("134"),
     "suspend keeps already-painted /report mounted",
   );
   hMidSec.respondGraph((params) => recording[`graph_${params.ignored ?? "exclude"}`]);
@@ -1055,7 +1064,8 @@ async function main() {
   await h.handle.ready;
   await flush();
   const excluded = snapshot(h.container);
-  assert.match(excluded.summary, /134/, "report painted before graph settled");
+  assert.equal(excluded.totals?.label, "Total");
+  assert.equal(excluded.totals?.cells[0], "134", "report painted before graph settled");
   pendingGraph.resolve(recording.graph_exclude);
   h.respondGraph((params) => recording[`graph_${params.ignored ?? "exclude"}`]);
   await flush();
@@ -1102,8 +1112,8 @@ async function main() {
   h.respond(() => inFlightRefresh.promise);
   const smoothRefresh = h.handle.refresh({ path: "" });
   assert.ok(
-    one(h.container, "ca-summary").textContent.includes("134"),
-    "same-scope refresh keeps rendered summary mounted in place",
+    one(h.container, "ca-total-row").textContent.includes("134"),
+    "same-scope refresh keeps rendered totals row mounted in place",
   );
   const reqCountDuringRefresh = h.requests.length;
   h.inventory(["src/a.py"]);
@@ -1141,7 +1151,8 @@ async function main() {
   assert.equal(h.ignored(), ignored, "scope control stays mounted while loading");
   await flush();
   const included = snapshot(h.container);
-  assert.match(included.summary, /145/);
+  assert.equal(included.totals?.label, "Total");
+  assert.equal(included.totals?.cells[0], "145");
   assert.equal(globalThis.document.activeElement, ignored, "report redraw retains scope focus");
 
   const currentDiagnostics = () =>
