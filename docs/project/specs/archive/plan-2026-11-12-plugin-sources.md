@@ -1,18 +1,19 @@
 # Plan: Plugin Sources, Process Isolation, and Out-of-Process Plugin Environments
 
-**Date:** 2026-11-12 (last updated 2026-11-26)
+**Date:** 2026-11-12 (last updated 2027-01-01)
 
 **Author:** Joshua Levy (github.com/jlevy) with LLM assistance
 
-**Status:** The plugin loader and source trust work are in progress under `mb-xbw3`. The
-remaining design decisions and the SDK, registry, and execution work stay open.
-Epic `mb-xbw3` tracks every item as a bead.
-No product code is changed.
-The worker spike ran under kernel confinement on Linux and macOS. The Linux spike also
-ran the PDF render child behind the same prefix.
-The macOS spike loaded all three downstream plugins and exercised the workflow plugin’s
-process and log hooks.
-See the [spike results](../../../../explorations/plugin-worker-spike/README.md#results).
+**Status:** Archived (2027-01-01). Superseded pending a new end-to-end plan for separate
+trusted HTTP plugin backends instead of OS-confined stdio Python workers injecting a
+host-shipped `metabrowser_sdk` package.
+
+The standalone data-hook `nosniff` protection shipped in #1037 (`mb-38qb`). The Phase-0
+prep stack (#944–#949) and epic `mb-xbw3` were closed; independent follow-up beads
+(`mb-jn5e`, `mb-eazg`, `mb-x1j5`, `mb-hi06`) remain open.
+The empirical spikes and confinement probes stay in
+[explorations/plugin-worker-spike](../../../../explorations/plugin-worker-spike/README.md#results)
+as historical evidence.
 
 ## Overview
 
@@ -741,10 +742,10 @@ What `main` has gained since the first revision, and this plan now builds on:
 | Changelog fragments | `changelog.d/` | Every “recorded in `CHANGELOG.md`” below means a fragment |
 | The threat model | `arch-threat-model.md` | Repository plugins add threats there, in the same pull request |
 
-The [native macOS app plan](plan-2026-11-10-native-macos-app.md) runs one `metab` server
-per folder as a child, from a CLI install, with an allowlisted environment.
-Its Phase 5 deferred project-provided plugins to a trust spec; Repository Plugins below
-is that spec.
+The [native macOS app plan](../active/plan-2026-11-10-native-macos-app.md) runs one
+`metab` server per folder as a child, from a CLI install, with an allowlisted
+environment. Its Phase 5 deferred project-provided plugins to a trust spec; Repository
+Plugins below is that spec.
 
 ## Design
 
@@ -2072,7 +2073,7 @@ installer inside Metabrowser.
 - Research:
   [Loading Plugins from Any Source](../../research/research-2026-11-12-plugin-sources.md),
   [Native macOS App for Metabrowser](../../research/research-2026-11-08-macos-app-packaging.md)
-- Plans: [Native macOS app](plan-2026-11-10-native-macos-app.md)
+- Plans: [Native macOS app](../active/plan-2026-11-10-native-macos-app.md)
 - Architecture: [Threat Model](../../architecture/arch-threat-model.md),
   [Plugin System](../../architecture/arch-plugin-system.md),
   [The macOS App’s Contract with metab](../../architecture/arch-app-contract.md)

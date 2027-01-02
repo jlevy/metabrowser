@@ -946,7 +946,8 @@ kinds = { opened = "standalone", closed = "standalone", merged = "standalone", c
   `[[object_view]]` has a matching JS registration.
   Adding these manifest blocks and `mb.objects` methods is additive and does not bump
   `PLUGIN_SDK_VERSION` under current exact-match rules (or takes a patch entry if caret
-  versioning from [Plugin Sources](plan-2026-11-12-plugin-sources.md) lands first).
+  versioning from [Plugin Sources](../archive/plan-2026-11-12-plugin-sources.md) lands
+  first).
 
 ### View State and Agent Control
 
@@ -1555,9 +1556,9 @@ approved redesign simplifies and updates it as follows:
 - Related active plans:
   [Pull Request Merge Readiness](plan-2026-11-26-pull-request-merge-readiness.md),
   [Git Status and Working-Tree Diffs](plan-2026-08-26-git-status-and-working-tree-diffs.md),
-  [Plugin Sources and Isolation](plan-2026-11-12-plugin-sources.md),
   [Operational Views of Claude Code and Codex](plan-2026-11-19-agent-operations-views.md),
-  and [Native macOS App](plan-2026-11-10-native-macos-app.md)
+  and [Native macOS App](plan-2026-11-10-native-macos-app.md) (archived:
+  [Plugin Sources and Isolation](../archive/plan-2026-11-12-plugin-sources.md))
 - Completed companion plans:
   [Repository Pulse, Contributors, Activity Feed, and Comprehensive Overviews](../done/plan-2026-12-14-repository-pulse-and-overview.md),
   [GitHub Issues Browsing and Pull Request Parity](../done/plan-2026-12-24-github-issues-and-pr-parity.md),
