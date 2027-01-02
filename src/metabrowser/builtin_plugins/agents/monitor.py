@@ -12,14 +12,16 @@ and guarded by a monotonic worker epoch) runs two priority-tiered lanes:
 - **Hot lane** (:data:`HOT_TICK_SECONDS` cadence): checks watched session files and live
   sessions inside watched homes, advancing their WAL ledger checkpoints by ``O(delta)``
   bytes (:meth:`.ledger.AgentLedger.ingest_jsonl_append` for JSONL providers, or adaptive
-  single-document replacement for Gemini CLI chats) and triggering catalog refreshes only
-  when observed files actually grow on disk.
+  single-document replacement for Gemini CLI chats) and updating each grown session in
+  O(1) via :meth:`.catalog.HomeCatalog.update_session_from_file` (falling back to a normal
+  duty-cycled refresh only for unmapped files, never forcing full-home rescans).
 - **Cold lane** (interleaved after hot work, yielding the GIL via
   :func:`.catalog.cooperative_pause`):
-  incrementally backfills unindexed historical transcript slices into the WAL ledger
-  within :data:`COLD_FILES_PER_TICK` and :data:`COLD_SLICE_BYTES`, skipping unchanged
-  unparseable or trailing-partial files so backfill never livelocks and interactive routes
-  stay responsive.
+  maintains a per-home ``discovery_revision``-keyed queue built once from
+  :meth:`.ledger.AgentLedger.all_source_checkpoints`, incrementally backfilling unindexed
+  historical transcript slices within :data:`COLD_FILES_PER_TICK` and
+  :data:`COLD_SLICE_BYTES`, re-queueing multi-slice files until complete, and performing
+  zero ``lstat`` or SQLite queries once a home is caught up.
 
 Only when a scope's observed catalog revision, live set, watched file stat, or usage
 facts actually move does the monitor publish a coalesced ``plugin.event``
@@ -35,7 +37,7 @@ import os
 import stat
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -131,6 +133,12 @@ class _WatchSnapshot:
     target_path: Path | None
 
 
+@dataclass(slots=True)
+class _ColdHomeQueue:
+    discovery_revision: int
+    pending: deque[Path]
+
+
 def _lru_put[V](
     table: OrderedDict[str, V], key: str, value: V, limit: int = MAX_TRACKED_FILES
 ) -> None:
@@ -151,6 +159,8 @@ class SessionMonitor:
         self._gemini_last_read: OrderedDict[str, float] = OrderedDict()
         self._file_sigs: OrderedDict[str, _StatSig] = OrderedDict()
         self._cold_skipped: OrderedDict[str, _StatSig] = OrderedDict()
+        self._cold_queues: OrderedDict[tuple[str, str], _ColdHomeQueue] = OrderedDict()
+        self._caches_epoch = -1
         self._thread: threading.Thread | None = None
         self._epoch = 0
         self._idle_since: float | None = None
@@ -237,11 +247,25 @@ class SessionMonitor:
             self._epoch += 1
             self._thread = None
             self._watches.clear()
+            self._idle_since = None
+            self._cond.notify_all()
+
+    def _clear_tick_caches(self, epoch: int) -> None:
+        """Clear tick-owned caches strictly under ``self._tick_lock`` when the epoch changes."""
+
+        if self._caches_epoch != epoch:
             self._gemini_last_read.clear()
             self._file_sigs.clear()
             self._cold_skipped.clear()
-            self._idle_since = None
-            self._cond.notify_all()
+            self._cold_queues.clear()
+            self._caches_epoch = epoch
+
+    def _enqueue_cold_path(self, hkey: tuple[str, str], path: Path) -> None:
+        """Hand a partially ingested hot-lane file off to the home's cold queue if present."""
+
+        queue = self._cold_queues.get(hkey)
+        if queue is not None and path not in queue.pending:
+            queue.pending.append(path)
 
     def run_once(self) -> int:
         """Execute one hot + cold pass synchronously (used by the worker and tests).
@@ -260,6 +284,7 @@ class SessionMonitor:
                 ]
             if not snapshots:
                 return 0
+            self._clear_tick_caches(epoch)
 
             generation = catalogs.generation()
             clock_now = catalogs.CLOCK()
@@ -282,6 +307,7 @@ class SessionMonitor:
                     if hkey not in seen_homes:
                         seen_homes[hkey] = home
                         cat = catalogs.catalog_for(home, generation)
+                        cat.flush_due_hot_summaries()
                         live_items = cat.live(clock_now)
                         live_by_home[hkey] = tuple(
                             (item.session_id, item.source, item.status, item.updated_at)
@@ -302,28 +328,33 @@ class SessionMonitor:
                 ):
                     home = snap_item.homes[0]
                     cat = catalogs.catalog_for(home, generation)
-                    for entry in cat.snapshot().entries:
-                        if entry.summary.session_id == snap_item.key.session_id:
-                            targets.extend(Path(p) for p in entry.summary.source_paths)
-                            break
+                    entry = cat.entry_for(snap_item.key.session_id)
+                    if entry is not None:
+                        targets.extend(Path(p) for p in entry.summary.source_paths)
                 resolved_targets[snap_item.key] = tuple(targets)
 
                 if targets and snap_item.homes:
                     home = snap_item.homes[0]
                     hkey = (home.agent, str(home.path))
                     cat = catalogs.catalog_for(home, generation)
-                    any_grew = False
+                    needs_duty_refresh = False
                     for tpath in targets:
-                        grew, facts = self._ingest_one_file(cat, home, tpath)
-                        any_grew = any_grew or grew
+                        grew, facts, more = self._ingest_one_file_detail(cat, home, tpath)
                         if facts:
                             tkey = str(tpath)
                             file_facts_delta[tkey] = file_facts_delta.get(tkey, 0) + facts
                             home_facts_delta[hkey] = home_facts_delta.get(hkey, 0) + facts
-                    if any_grew:
-                        cat.refresh(0.0, force=True)
+                        if more:
+                            self._enqueue_cold_path(hkey, tpath)
+                        if (grew or facts > 0) and not cat.update_session_from_file(tpath):
+                            needs_duty_refresh = True
+                    if needs_duty_refresh:
+                        cat.refresh(0.0)
 
             # -- Cold lane: bounded historical backfill with cooperative GIL yields ----
+            # Evict cold queues for homes that are no longer watched so memory stays bounded.
+            for stale_hkey in [k for k in self._cold_queues if k not in seen_homes]:
+                self._cold_queues.pop(stale_hkey, None)
             cold_budget = COLD_FILES_PER_TICK
             for hkey, home in seen_homes.items():
                 if self._epoch_changed(epoch) or cold_budget <= 0:
@@ -347,8 +378,8 @@ class SessionMonitor:
                 for home in snap_item.homes:
                     hkey = (home.agent, str(home.path))
                     cat = catalogs.catalog_for(home, generation)
-                    csnap = cat.snapshot()
-                    revs.append((home.agent, csnap.revision, csnap.state))
+                    rev, _disc_rev, state = cat.status_tuple()
+                    revs.append((home.agent, rev, state))
                     lsig = live_by_home.get(hkey, ())
                     live_sigs.append((home.agent, lsig))
                     live_count += len(lsig)
@@ -471,6 +502,7 @@ class SessionMonitor:
     def _loop(self, my_epoch: int) -> None:
         try:
             while True:
+                idle_exit_epoch: int | None = None
                 with self._cond:
                     if my_epoch != self._epoch:
                         return
@@ -483,10 +515,12 @@ class SessionMonitor:
                         if now - self._idle_since >= IDLE_EXIT_SECONDS:
                             if self._thread is threading.current_thread():
                                 self._thread = None
-                            self._file_sigs.clear()
-                            self._gemini_last_read.clear()
-                            self._cold_skipped.clear()
-                            return
+                            self._epoch += 1
+                            idle_exit_epoch = self._epoch
+                if idle_exit_epoch is not None:
+                    with self._tick_lock:
+                        self._clear_tick_caches(idle_exit_epoch)
+                    return
                 if not empty:
                     try:
                         self.run_once()
@@ -522,22 +556,26 @@ class SessionMonitor:
 
         if not live_items:
             return 0
-        snap = cat.snapshot()
-        by_id = {e.summary.session_id: e.summary for e in snap.entries}
+        hkey = (home.agent, str(home.path))
         total_facts = 0
-        any_grew = False
+        needs_duty_refresh = False
         for item in live_items:
-            summary = by_id.get(item.session_id)
-            if summary is None:
+            entry = cat.entry_for(item.session_id)
+            if entry is None or not entry.summary.source_paths:
+                needs_duty_refresh = True
                 continue
-            for raw_path in summary.source_paths:
-                grew, facts = self._ingest_one_file(cat, home, Path(raw_path))
-                any_grew = any_grew or grew
+            for raw_path in entry.summary.source_paths:
+                path = Path(raw_path)
+                grew, facts, more = self._ingest_one_file_detail(cat, home, path)
                 if facts:
                     file_facts_delta[raw_path] = file_facts_delta.get(raw_path, 0) + facts
                 total_facts += facts
-        if any_grew:
-            cat.refresh(0.0, force=True)
+                if more:
+                    self._enqueue_cold_path(hkey, path)
+                if (grew or facts > 0) and not cat.update_session_from_file(path):
+                    needs_duty_refresh = True
+        if needs_duty_refresh:
+            cat.refresh(0.0)
         return total_facts
 
     def _ingest_one_file(
@@ -548,20 +586,31 @@ class SessionMonitor:
         *,
         max_bytes: int | None = None,
     ) -> tuple[bool, int]:
+        grew, facts, _more = self._ingest_one_file_detail(cat, home, path, max_bytes=max_bytes)
+        return grew, facts
+
+    def _ingest_one_file_detail(
+        self,
+        cat: catalogs.HomeCatalog,
+        home: Home,
+        path: Path,
+        *,
+        max_bytes: int | None = None,
+    ) -> tuple[bool, int, bool]:
         """Ingest newly appended bytes (or updated Gemini chat) into *home*'s WAL ledger.
 
         Only permits provider-verified regular transcript files inside *home*. Returns
-        ``(disk_file_changed, facts_written)``.
+        ``(disk_file_changed, facts_written, more_slices_remaining)``.
         """
 
         provider = PROVIDERS[home.agent]
         if not is_within(path, home.path):
-            return False, 0
+            return False, 0, False
         if provider.is_transcript_path is not None and not provider.is_transcript_path(home, path):
-            return False, 0
+            return False, 0, False
         sig = self._stat_signature(path)
         if sig is None:
-            return False, 0
+            return False, 0, False
         key = str(path)
         prev_sig = self._file_sigs.get(key)
         disk_grew = prev_sig is not None and prev_sig != sig
@@ -569,7 +618,7 @@ class SessionMonitor:
 
         ledger = cat.open_ledger()
         if ledger is None:
-            return disk_grew, 0
+            return disk_grew, 0, False
 
         if provider.extract_usage_line is not None:
             if path.name.endswith((".jsonl.zst", ".jsonl.gz")):
@@ -586,7 +635,7 @@ class SessionMonitor:
                 _lru_put(self._cold_skipped, key, sig)
             else:
                 self._cold_skipped.pop(key, None)
-            return disk_grew, res.facts_written
+            return disk_grew, res.facts_written, res.more
 
         if provider.extract_usage_document is not None:
             rel_path = _home_relative(path, home.path)
@@ -599,12 +648,12 @@ class SessionMonitor:
                 and existing.size == size
                 and existing.mtime_ns == mtime_ns
             ):
-                return disk_grew, 0
+                return disk_grew, 0, False
             now_mono = time.monotonic()
             if size >= GEMINI_LARGE_BYTES:
                 last_read = self._gemini_last_read.get(key, 0.0)
                 if now_mono - last_read < GEMINI_LARGE_CADENCE_SECONDS:
-                    return disk_grew, 0
+                    return disk_grew, 0, True
             _lru_put(self._gemini_last_read, key, now_mono)
             delta = provider.extract_usage_document(path)
             if delta is None:
@@ -613,7 +662,7 @@ class SessionMonitor:
                 ledger.replace_source_facts(
                     path, dev=dev, ino=ino, size=size, mtime_ns=mtime_ns, facts=(), invalid=1
                 )
-                return disk_grew, 0
+                return disk_grew, 0, False
             ok = ledger.replace_source_facts(
                 path,
                 dev=dev,
@@ -624,52 +673,89 @@ class SessionMonitor:
                 turn_models=delta.turn_models,
                 rate_limits=delta.rate_limits,
             )
-            return disk_grew, len(delta.facts) if ok else 0
-        return disk_grew, 0
+            return disk_grew, len(delta.facts) if ok else 0, False
+        return disk_grew, 0, False
 
     def _cold_backfill_home(
         self, cat: catalogs.HomeCatalog, home: Home, max_files: int, epoch: int
     ) -> tuple[int, int]:
-        """Advance up to *max_files* historical source files by one bounded slice each."""
+        """Advance up to *max_files* historical source files using a revision-keyed queue.
+
+        Builds the pending queue once per ``discovery_revision`` using one bulk SQLite
+        checkpoint read (:meth:`.ledger.AgentLedger.all_source_checkpoints`). Once every
+        historical file in a home is checkpointed, subsequent ticks return ``(0, 0)``
+        immediately with zero ``os.lstat`` calls and zero SQLite queries.
+        """
+
+        hkey = (home.agent, str(home.path))
+        _rev, discovery_rev, _state = cat.status_tuple()
+        queue = self._cold_queues.get(hkey)
+        if queue is not None and queue.discovery_revision == discovery_rev and not queue.pending:
+            return 0, 0
 
         ledger = cat.open_ledger()
         if ledger is None:
             return 0, 0
-        snap = cat.snapshot()
+
+        if queue is None or queue.discovery_revision != discovery_rev:
+            snap = cat.snapshot()
+            checkpoints = ledger.all_source_checkpoints()
+            pending: deque[Path] = deque()
+            seen_paths: set[str] = set()
+            for entry in snap.entries:
+                if self._epoch_changed(epoch):
+                    return 0, 0
+                for raw_path in entry.summary.source_paths:
+                    if raw_path in seen_paths:
+                        continue
+                    seen_paths.add(raw_path)
+                    path = Path(raw_path)
+                    if not is_within(path, home.path):
+                        continue
+                    sig = self._stat_signature(path)
+                    if sig is None:
+                        continue
+                    if self._cold_skipped.get(raw_path) == sig:
+                        continue
+                    rel = _home_relative(path, home.path)
+                    cp = checkpoints.get(rel)
+                    dev, ino, size, mtime_ns = sig
+                    if (
+                        cp is not None
+                        and cp[0] == dev
+                        and cp[1] == ino
+                        and cp[2] == size
+                        and cp[3] == mtime_ns
+                        and cp[4] >= size
+                    ):
+                        continue
+                    pending.append(path)
+            if self._epoch_changed(epoch):
+                return 0, 0
+            queue = _ColdHomeQueue(discovery_revision=snap.discovery_revision, pending=pending)
+            self._cold_queues[hkey] = queue
+            self._cold_queues.move_to_end(hkey)
+            while len(self._cold_queues) > MAX_ACTIVE_WATCHES:
+                self._cold_queues.popitem(last=False)
+
         processed = 0
         total_facts = 0
-        for entry in snap.entries:
-            if processed >= max_files or self._epoch_changed(epoch):
-                break
-            for raw_path in entry.summary.source_paths:
-                if processed >= max_files or self._epoch_changed(epoch):
-                    break
-                path = Path(raw_path)
-                if not is_within(path, home.path):
-                    continue
-                sig = self._stat_signature(path)
-                if sig is None:
-                    continue
-                key = str(path)
-                if self._cold_skipped.get(key) == sig:
-                    continue
-                rel = _home_relative(path, home.path)
-                checkpoint = ledger.get_source(rel)
-                dev, ino, size, mtime_ns = sig
-                if (
-                    checkpoint is not None
-                    and checkpoint.dev == dev
-                    and checkpoint.ino == ino
-                    and checkpoint.size == size
-                    and checkpoint.mtime_ns == mtime_ns
-                    and checkpoint.byte_offset >= size
-                ):
-                    continue
-                _, facts = self._ingest_one_file(cat, home, path, max_bytes=COLD_SLICE_BYTES)
-                processed += 1
-                total_facts += facts
-                # Cooperatively yield the GIL so interactive HTTP routes stay snappy.
-                catalogs.cooperative_pause(skip=catalogs.SYNC_SLOT.locked())
+        requeue: list[Path] = []
+        while processed < max_files and queue.pending and not self._epoch_changed(epoch):
+            path = queue.pending.popleft()
+            _grew, facts, more = self._ingest_one_file_detail(
+                cat, home, path, max_bytes=COLD_SLICE_BYTES
+            )
+            if more:
+                # Defer multi-slice files (or cadence-deferred large Gemini chats) to the
+                # next tick so one large file never burns multiple slots in the same tick.
+                requeue.append(path)
+            processed += 1
+            total_facts += facts
+            # Cooperatively yield the GIL so interactive HTTP routes stay snappy.
+            catalogs.cooperative_pause(skip=catalogs.SYNC_SLOT.locked())
+        if requeue:
+            queue.pending.extend(requeue)
         return processed, total_facts
 
 
