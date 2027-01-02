@@ -384,6 +384,87 @@ def test_discover_repo_mirrors_enforces_checked_in_boundary(tmp_path: Path) -> N
         )
 
 
+def test_discover_repo_mirrors_bounds_unsafe_raw_oversized_md_and_route_collisions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "assets_src").mkdir()
+    (tmp_path / "docs/big.md").write_text(
+        "# Huge\n\n[ShouldNotCrawl](never.md)\n" + ("x" * 2048), encoding="utf-8"
+    )
+    (tmp_path / "docs/never.md").write_text("# Never\n", encoding="utf-8")
+    (tmp_path / "assets_src/page.html").write_text("<script>alert(1)</script>", encoding="utf-8")
+    (tmp_path / "assets_src/icon.svg").write_text("<svg></svg>", encoding="utf-8")
+    (tmp_path / "assets_src/sample.env").write_text("KEY=1\n", encoding="utf-8")
+    (tmp_path / "assets_src/data.jsonl").write_text('{"a":1}\n', encoding="utf-8")
+    (tmp_path / "assets_src/bin.dat").write_bytes(b"\xff\xfe\x00\x01")
+    (tmp_path / "assets_src/huge.txt").write_text("y" * 2048, encoding="utf-8")
+    (tmp_path / "assets_src/ok.py").write_text("x = 1\n", encoding="utf-8")
+
+    monkeypatch.setattr(manuals, "MAX_MIRROR_MARKDOWN_BYTES", 512)
+    monkeypatch.setattr(manuals, "MAX_MIRROR_RAW_BYTES", 512)
+    tracked = frozenset(
+        {
+            "docs/big.md",
+            "docs/never.md",
+            "assets_src/page.html",
+            "assets_src/icon.svg",
+            "assets_src/sample.env",
+            "assets_src/data.jsonl",
+            "assets_src/bin.dat",
+            "assets_src/huge.txt",
+            "assets_src/ok.py",
+        }
+    )
+    seed = (
+        "[Big](../docs/big.md#sec) "
+        "[Html](../assets_src/page.html) "
+        "[Svg](../assets_src/icon.svg) "
+        "[Env](../assets_src/sample.env) "
+        "[Jsonl](../assets_src/data.jsonl) "
+        "[Bin](../assets_src/bin.dat) "
+        "[Huge](../assets_src/huge.txt) "
+        "[Ok](../assets_src/ok.py)"
+    )
+    plan = manuals.discover_repo_mirrors({"website/index.md": seed}, root=tmp_path, tracked=tracked)
+    assert plan.raw_files == {"assets_src/ok.py": "raw/assets_src/ok.py"}
+    assert "docs/never.md" not in plan.markdown_files
+    assert set(plan.stub_files) == {
+        "docs/big.md",
+        "assets_src/page.html",
+        "assets_src/icon.svg",
+        "assets_src/sample.env",
+        "assets_src/data.jsonl",
+        "assets_src/bin.dat",
+        "assets_src/huge.txt",
+    }
+    assert plan.stub_files["docs/big.md"].html_route == "repo/docs/big.html"
+    assert plan.stub_files["assets_src/page.html"].html_route == "repo/assets_src/page.html.html"
+    stub_md = manuals.render_stub_markdown("docs/big.md", plan.stub_files["docs/big.md"])
+    assert "uvx metabrowser@latest open https://github.com/jlevy/metabrowser" in stub_md
+    assert "/blob/main/" not in stub_md
+
+    # Links to stubbed pages drop #fragments cleanly so stubs never emit dangling anchors.
+    rewritten = manuals.rewrite_markdown(
+        "[Big](../docs/big.md#sec)",
+        "website/index.md",
+        lambda *_: pytest.fail("unexpected image"),
+        target_route="index.html",
+        mirror_plan=plan,
+    )
+    assert rewritten == "[Big](repo/docs/big.md)"
+
+    # Directory + foo/index.md route collision must fail closed.
+    (tmp_path / "collide").mkdir()
+    (tmp_path / "collide/index.md").write_text("# Collide\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Published route collision"):
+        manuals.discover_repo_mirrors(
+            {"website/index.md": "[Dir](../collide/) [Idx](../collide/index.md)"},
+            root=tmp_path,
+            tracked=frozenset({"collide/index.md"}),
+        )
+
+
 def test_readme_intro_markdown_shares_single_source_with_html() -> None:
     markdown = (
         "# Metabrowser\n\n"

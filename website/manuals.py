@@ -35,12 +35,29 @@ _GIT_LOCAL_ENV_VARS = (
     "GIT_PREFIX",
     "GIT_WORK_TREE",
 )
-_EXCLUDED_MIRROR_ROOTS = frozenset({".git", ".tbd", ".venv", "vendor"})
+_EXCLUDED_MIRROR_ROOTS = frozenset(
+    {".agents", ".claude", ".codex", ".git", ".tbd", ".venv", "vendor"}
+)
+# Measured mirror bounds (2027-01-02):
+# - 700 KiB Markdown cap keeps CHANGELOG.md (623 KiB), docs/design-system.md (487 KiB,
+#   100+ incoming #fragment anchors from curated manuals), and arch-parity-registry.md
+#   (279 KiB) rendered in full while stubbing generated reports like
+#   explorations/performance-loop/report.md (829 KiB -> 7.33 MiB HTML, 22,971 warnings).
+# - 256 KiB raw cap keeps LICENSE, CLI/plugin modules, and schemas verbatim while
+#   stubbing large bundles and logs; active web formats, .env files, .jsonl/.ndjson data
+#   logs, and non-UTF-8 binaries are never served verbatim from /raw/.
+MAX_MIRROR_MARKDOWN_BYTES = 700 * 1024
+MAX_MIRROR_RAW_BYTES = 256 * 1024
+_ACTIVE_RAW_EXTENSIONS = frozenset({".html", ".htm", ".svg", ".xhtml"})
+_DATA_LOG_RAW_EXTENSIONS = frozenset({".jsonl", ".ndjson"})
 MANUALS = {
     "README.md": "docs/quick-start.html",
     "docs/README.md": "docs/index.html",
     SKILL_SOURCE: "docs/skill.html",
     **{f"docs/{topic.filename}": f"docs/{topic.name}.html" for topic in TOPICS},
+}
+MANUAL_TITLE_OVERRIDES: dict[str, str] = {
+    "docs/skill.html": "Agent Skill",
 }
 # Grouped left-rail navigation for the static /docs/ document browser.
 # Every published manual route must appear here exactly once.
@@ -334,6 +351,8 @@ def readme_intro_paragraphs(markdown: str) -> tuple[str, ...]:
 def readme_intro_html(
     markdown: str,
     save_image: Callable[[str, bytes], str] | None = None,
+    *,
+    mirror_plan: "RepoMirrorPlan | None" = None,
 ) -> str:
     """Parse the opening orientation paragraphs before ``## Quick Start`` for index.html."""
     paragraphs = readme_intro_paragraphs(markdown)
@@ -343,6 +362,7 @@ def readme_intro_html(
         "README.md",
         _reject_image if save_image is None else save_image,
         target_route="index.html",
+        mirror_plan=mirror_plan,
     )
     return rewritten.html.strip()
 
@@ -350,6 +370,8 @@ def readme_intro_html(
 def readme_intro_markdown(
     markdown: str,
     save_image: Callable[[str, bytes], str] | None = None,
+    *,
+    mirror_plan: "RepoMirrorPlan | None" = None,
 ) -> str:
     """Return the README opening orientation paragraphs with links rewritten for index.md."""
     paragraphs = readme_intro_paragraphs(markdown)
@@ -358,6 +380,7 @@ def readme_intro_markdown(
         "README.md",
         _reject_image if save_image is None else save_image,
         target_route="index.html",
+        mirror_plan=mirror_plan,
     ).strip()
 
 
@@ -418,13 +441,21 @@ def readme_feature_bullets(markdown: str) -> tuple[tuple[str, str], ...]:
 def readme_feature_cards(
     markdown: str,
     save_image: Callable[[str, bytes], str] | None = None,
+    *,
+    mirror_plan: "RepoMirrorPlan | None" = None,
 ) -> tuple[FeatureCard, ...]:
     """Parse ``## What It’s Built For`` bullets into homepage cards with rewritten links."""
     image_handler = _reject_image if save_image is None else save_image
     cards: list[FeatureCard] = []
     for title, body_md in readme_feature_bullets(markdown):
         tree = parse_markdown(body_md, title="", trust_mode="sanitized")
-        rewritten = rewrite(tree, "README.md", image_handler, target_route="index.html")
+        rewritten = rewrite(
+            tree,
+            "README.md",
+            image_handler,
+            target_route="index.html",
+            mirror_plan=mirror_plan,
+        )
         cards.append(FeatureCard(title=title, body_html=_unwrap_single_paragraph(rewritten.html)))
     return tuple(cards)
 
@@ -455,6 +486,8 @@ def readme_built_for_note_markdown(markdown: str) -> str:
 def readme_built_for_note_html(
     markdown: str,
     save_image: Callable[[str, bytes], str] | None = None,
+    *,
+    mirror_plan: "RepoMirrorPlan | None" = None,
 ) -> str:
     """Return the trailing note paragraph under ``## What It’s Built For`` if present."""
     note = readme_built_for_note_markdown(markdown)
@@ -466,6 +499,7 @@ def readme_built_for_note_html(
         "README.md",
         _reject_image if save_image is None else save_image,
         target_route="index.html",
+        mirror_plan=mirror_plan,
     )
     return _unwrap_single_paragraph(rewritten.html)
 
@@ -591,6 +625,52 @@ def mirror_dir_md_route(rel: str) -> str:
     return f"repo/{rel.rstrip('/')}/index.md"
 
 
+def mirror_stub_html_route(rel: str) -> str:
+    """Published HTML route for a stubbed (oversized/non-raw) repository target."""
+    if rel.endswith(".md"):
+        return mirror_markdown_html_route(rel)
+    return f"repo/{rel}.html"
+
+
+def mirror_stub_md_route(rel: str) -> str:
+    """Published Markdown twin route for a stubbed repository target."""
+    if rel.endswith(".md"):
+        return mirror_markdown_md_route(rel)
+    return f"repo/{rel}.md"
+
+
+@dataclass(frozen=True)
+class StubMirror:
+    """Metadata for a repository target published as a compact stub page instead of verbatim."""
+
+    html_route: str
+    md_route: str
+    size_bytes: int
+    reason: str
+
+
+def _raw_mirror_block_reason(root: Path, rel: str, size_bytes: int) -> str | None:
+    """Return a concise stub reason when ``rel`` must not be served verbatim under ``/raw/``."""
+    name = Path(rel).name.lower()
+    suffix = Path(rel).suffix.lower()
+    if suffix in _ACTIVE_RAW_EXTENSIONS:
+        return "Active web formats (.html, .htm, .svg, .xhtml) are not served verbatim from /raw/."
+    if suffix == ".env" or name == ".env" or name.startswith(".env.") or name.endswith(".env"):
+        return "Environment files (.env) are not served verbatim from /raw/."
+    if suffix in _DATA_LOG_RAW_EXTENSIONS:
+        return "Line-delimited data logs (.jsonl, .ndjson) are not mirrored verbatim."
+    if size_bytes > MAX_MIRROR_RAW_BYTES:
+        return (
+            f"File exceeds the {MAX_MIRROR_RAW_BYTES // 1024} KiB static raw mirror limit "
+            f"({size_bytes:,} bytes)."
+        )
+    try:
+        (root / rel).read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        return "Binary or non-UTF-8 files are not served verbatim from /raw/."
+    return None
+
+
 @lru_cache(maxsize=4)
 def tracked_repo_files(root: Path = ROOT) -> frozenset[str]:
     """Return regular checked-in repository paths via ``git ls-files`` (fail-closed)."""
@@ -629,6 +709,7 @@ class RepoMirrorPlan:
 
     markdown_files: dict[str, str]
     raw_files: dict[str, str]
+    stub_files: dict[str, StubMirror]
     directories: dict[str, str]
     tracked: frozenset[str]
     tracked_dirs: frozenset[str]
@@ -642,6 +723,8 @@ class RepoMirrorPlan:
             return self.markdown_files[rel]
         if rel in self.raw_files:
             return self.raw_files[rel]
+        if rel in self.stub_files:
+            return self.stub_files[rel].html_route
         if rel in self.directories:
             return self.directories[rel]
         return None
@@ -655,9 +738,14 @@ class RepoMirrorPlan:
             return mirror_markdown_md_route(rel)
         if rel in self.raw_files:
             return self.raw_files[rel]
+        if rel in self.stub_files:
+            return self.stub_files[rel].md_route
         if rel in self.directories:
             return mirror_dir_md_route(rel)
         return None
+
+    def is_stub(self, rel: str) -> bool:
+        return rel in self.stub_files
 
 
 def _resolve_repo_target(url: SplitResult, authored: str, source: str) -> tuple[str, bool] | None:
@@ -735,7 +823,7 @@ def discover_repo_mirrors(
     root: Path = ROOT,
     tracked: frozenset[str] | None = None,
 ) -> RepoMirrorPlan:
-    """Collect the transitive closure of checked-in repo files linked from published pages."""
+    """Collect the bounded transitive closure of checked-in repo targets linked from the site."""
     checked_in = tracked_repo_files(root) if tracked is None else tracked
     tracked_dirs_set: set[str] = set()
     for rel in checked_in:
@@ -747,10 +835,27 @@ def discover_repo_mirrors(
 
     markdown_files: dict[str, str] = {}
     raw_files: dict[str, str] = {}
+    stub_files: dict[str, StubMirror] = {}
     directories: dict[str, str] = {}
+
+    def _classify_non_md(rel: str) -> None:
+        if rel in raw_files or rel in stub_files:
+            return
+        size_bytes = (root / rel).stat().st_size
+        reason = _raw_mirror_block_reason(root, rel, size_bytes)
+        if reason is None:
+            raw_files[rel] = mirror_raw_route(rel)
+        else:
+            stub_files[rel] = StubMirror(
+                html_route=mirror_stub_html_route(rel),
+                md_route=mirror_stub_md_route(rel),
+                size_bytes=size_bytes,
+                reason=reason,
+            )
+
     for support_file in _SKILL_SUPPORT_FILES:
         if support_file in checked_in:
-            raw_files[support_file] = mirror_raw_route(support_file)
+            _classify_non_md(support_file)
             parent_dir = posixpath.dirname(support_file)
             if parent_dir in tracked_dirs and parent_dir != SKILL_DIRECTORY:
                 directories[parent_dir] = mirror_dir_html_route(parent_dir)
@@ -771,13 +876,37 @@ def discover_repo_mirrors(
                 continue
             if rel in checked_in:
                 if rel.endswith(".md"):
-                    if rel not in markdown_files:
-                        markdown_files[rel] = mirror_markdown_html_route(rel)
+                    if rel in markdown_files or rel in stub_files:
+                        continue
+                    size_bytes = (root / rel).stat().st_size
+                    if size_bytes > MAX_MIRROR_MARKDOWN_BYTES:
+                        stub_files[rel] = StubMirror(
+                            html_route=mirror_stub_html_route(rel),
+                            md_route=mirror_stub_md_route(rel),
+                            size_bytes=size_bytes,
+                            reason=(
+                                f"Markdown document exceeds the "
+                                f"{MAX_MIRROR_MARKDOWN_BYTES // 1024} KiB static mirror limit "
+                                f"({size_bytes:,} bytes)."
+                            ),
+                        )
+                        continue
+                    try:
+                        md_text = (root / rel).read_bytes().decode("utf-8")
+                    except UnicodeDecodeError:
+                        stub_files[rel] = StubMirror(
+                            html_route=mirror_stub_html_route(rel),
+                            md_route=mirror_stub_md_route(rel),
+                            size_bytes=size_bytes,
+                            reason="File is not valid UTF-8 and cannot be rendered as Markdown.",
+                        )
+                        continue
+                    markdown_files[rel] = mirror_markdown_html_route(rel)
                     if rel not in seen_md:
                         seen_md.add(rel)
-                        queue.append((rel, (root / rel).read_text(encoding="utf-8")))
+                        queue.append((rel, md_text))
                 else:
-                    raw_files.setdefault(rel, mirror_raw_route(rel))
+                    _classify_non_md(rel)
             elif rel in tracked_dirs:
                 directories.setdefault(rel, mirror_dir_html_route(rel))
             else:
@@ -785,12 +914,67 @@ def discover_repo_mirrors(
                     f"Broken or untracked repository link in {src}: {authored} -> {rel}"
                 )
 
+    # Assert strict route uniqueness so a directory `foo/` and `foo/index.md` can never collide.
+    published_routes: dict[str, str] = {
+        "index.html": "website/index.md",
+        "index.md": "website/index.md",
+    }
+
+    def _claim(route: str, owner: str) -> None:
+        if route in published_routes:
+            raise ValueError(
+                f"Published route collision on {route!r}: {published_routes[route]!r} vs {owner!r}"
+            )
+        published_routes[route] = owner
+
+    for src, route in MANUALS.items():
+        _claim(route, src)
+        _claim(Path(route).with_suffix(".md").as_posix(), src)
+    for rel, route in markdown_files.items():
+        _claim(route, rel)
+        _claim(mirror_markdown_md_route(rel), rel)
+    for rel, route in raw_files.items():
+        _claim(route, rel)
+    for rel, stub in stub_files.items():
+        _claim(stub.html_route, rel)
+        _claim(stub.md_route, rel)
+    for dir_rel, route in directories.items():
+        _claim(route, f"{dir_rel}/")
+        _claim(mirror_dir_md_route(dir_rel), f"{dir_rel}/")
+
     return RepoMirrorPlan(
         markdown_files=dict(sorted(markdown_files.items())),
         raw_files=dict(sorted(raw_files.items())),
+        stub_files=dict(sorted(stub_files.items())),
         directories=dict(sorted(directories.items())),
         tracked=checked_in,
         tracked_dirs=tracked_dirs,
+    )
+
+
+def _format_byte_size(size_bytes: int) -> str:
+    if size_bytes >= 1024 * 1024:
+        return f"{size_bytes / (1024 * 1024):.2f} MiB ({size_bytes:,} bytes)"
+    if size_bytes >= 1024:
+        return f"{size_bytes / 1024:.1f} KiB ({size_bytes:,} bytes)"
+    return f"{size_bytes:,} bytes"
+
+
+def render_stub_markdown(rel: str, stub: StubMirror) -> str:
+    """Build a compact self-hosted stub page for an oversized or non-raw repository file."""
+    return (
+        f"# `{rel}`\n\n"
+        "This checked-in repository file is not mirrored verbatim on `metabrowser.dev`.\n\n"
+        f"- **Repository path:** `{rel}`\n"
+        f"- **Size:** {_format_byte_size(stub.size_bytes)}\n"
+        f"- **Reason:** {stub.reason}\n\n"
+        "## Read Locally in Metabrowser\n\n"
+        "Open the repository directly with `metab` (or `uvx`) and press `T` to jump to "
+        f"`{rel}`:\n\n"
+        "```shell\n"
+        f"uvx metabrowser@latest open {REPO}\n"
+        "```\n\n"
+        f"You can also browse the repository at [GitHub]({REPO}).\n"
     )
 
 
@@ -871,8 +1055,10 @@ def rewrite(
             authored=authored,
         )
         output = quote(relative_href(target, directory), safe="/%")
-        if path == "README.md" and url.fragment == "quick-start":
-            # Quick Start is the page title. Keep the site navigation in view.
+        if (path == "README.md" and url.fragment == "quick-start") or (
+            mirror_plan is not None and mirror_plan.is_stub(path)
+        ):
+            # Quick Start is the page title; stubbed pages omit source heading anchors.
             url = url._replace(fragment="")
         rewritten = url._replace(scheme="", netloc="", path=output).geturl()
         return f'{prefix}{escape(rewritten)}"'
@@ -961,7 +1147,9 @@ def rewrite_markdown(
             authored=authored,
         )
         output = quote(posixpath.relpath(md_target, directory), safe="/%")
-        if path == "README.md" and url.fragment == "quick-start":
+        if (path == "README.md" and url.fragment == "quick-start") or (
+            mirror_plan is not None and mirror_plan.is_stub(path)
+        ):
             url = url._replace(fragment="")
         rewritten = url._replace(scheme="", netloc="", path=output).geturl()
         return match.group("prefix") + (f"<{rewritten}>" if angle else rewritten)

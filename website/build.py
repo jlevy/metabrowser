@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import multiprocessing
 import os
 import posixpath
 import re
@@ -42,6 +43,7 @@ from metabrowser.table_breaks import insert_table_cell_breaks
 from website import visuals
 from website.manuals import (
     MANUAL_DESCRIPTIONS,
+    MANUAL_TITLE_OVERRIDES,
     MANUALS,
     NAV_GROUPS,
     REPO,
@@ -58,10 +60,12 @@ from website.manuals import (
     readme_feature_cards,
     readme_intro_html,
     readme_intro_markdown,
+    readme_intro_paragraphs,
     readme_sections,
     relative_href,
     render_directory_index_markdown,
     render_sidebar,
+    render_stub_markdown,
     rewrite,
     rewrite_markdown,
     strip_yaml_frontmatter,
@@ -207,13 +211,19 @@ def fonts(output: Path) -> str:
     return css_text
 
 
-def build(output: Path, media: Path | None = None, *, retain_previous: bool = False) -> None:
+def build(
+    output: Path,
+    media: Path | None = None,
+    *,
+    retain_previous: bool = False,
+    include_mirrors: bool = True,
+) -> None:
     """Publish only complete builds. Never delete a directory supplied on the CLI."""
     output.mkdir(parents=True, exist_ok=True)
     assets = output / "assets"
     with TemporaryDirectory(dir=output.parent) as work:
         staged = Path(work)
-        render(staged, media)
+        render(staged, media, include_mirrors=include_mirrors)
         files = [path.relative_to(staged) for path in staged.rglob("*") if path.is_file()]
         for path in files:
             if any((output / p).is_symlink() for p in path.parents):
@@ -295,6 +305,7 @@ class _FaviconBundle:
 class _DocPageContext:
     """Immutable inputs shared by every non-homepage document render (serial or worker)."""
 
+    root: Path
     header_template: str
     glyphs: dict[str, str]
     icon: str
@@ -307,7 +318,7 @@ class _DocPageContext:
     kpress_dir: str
     analytics_snippet: str
     uvx_cli: str
-    mirror_plan: RepoMirrorPlan
+    mirror_plan: RepoMirrorPlan | None
 
 
 @dataclass(frozen=True)
@@ -319,6 +330,14 @@ class _RenderedDocPage:
     markdown: str
     images: tuple[tuple[str, bytes], ...]
     asset_manifest: AssetManifest
+
+
+_worker_doc_ctx: _DocPageContext | None = None
+
+
+def _init_doc_worker(ctx: _DocPageContext) -> None:
+    global _worker_doc_ctx
+    _worker_doc_ctx = ctx
 
 
 def _hashed_asset_path(name: str, data: bytes) -> str:
@@ -359,7 +378,7 @@ def _render_doc_page(
         docs_current=' aria-current="page"',
     )
     html_markdown = strip_yaml_frontmatter(markdown)
-    title = extract_markdown_title(markdown, fallback=source)
+    title = MANUAL_TITLE_OVERRIDES.get(route) or extract_markdown_title(markdown, fallback=source)
     page_title = f"{title} | Metabrowser"
     if route in MANUAL_DESCRIPTIONS:
         description = MANUAL_DESCRIPTIONS[route]
@@ -504,9 +523,11 @@ def _render_doc_page(
 
 
 def _render_doc_page_worker(
-    args: tuple[_DocPageContext, str, str, str, bool],
+    args: tuple[str, str, str, bool],
 ) -> _RenderedDocPage:
-    return _render_doc_page(*args)
+    if _worker_doc_ctx is None:
+        raise RuntimeError("Document worker context was not initialized")
+    return _render_doc_page(_worker_doc_ctx, *args)
 
 
 def _verify_png(data: bytes, expected_size: tuple[int, int], label: str) -> None:
@@ -786,7 +807,7 @@ def _render_home_markdown(
     rewritten_subtitle = rewrite_markdown(
         subtitle, HOME, _no_images, target_route="index.html", mirror_plan=mirror_plan
     ).strip()
-    intro_md = readme_intro_markdown(raw_readme, _no_images)
+    intro_md = readme_intro_markdown(raw_readme, _no_images, mirror_plan=mirror_plan)
     rewritten_story = [
         rewrite_markdown(
             paragraph, HOME, _no_images, target_route="index.html", mirror_plan=mirror_plan
@@ -1249,7 +1270,7 @@ def _wrap_doc_shell(html: str, nav: str, sidebar: str) -> str:
     return html.replace(close_body, "  </div>\n</body>", 1)
 
 
-def render(output: Path, media: Path | None) -> None:
+def render(output: Path, media: Path | None, *, include_mirrors: bool = True) -> None:
     """A checkout has a still gallery. A filmed build requires the complete local set."""
     source = (SITE / "index.md").read_text(encoding="utf-8")
     _, front, body = source.split("---\n", 2)
@@ -1261,24 +1282,7 @@ def render(output: Path, media: Path | None) -> None:
     launch = quick_start(sections["Quick Start"], manuals["docs/guide-installation.md"])
     uvx_cli = launch.command.removesuffix(" open")
 
-    home_seed_parts: list[str] = [body]
-    home_seed_parts.extend(settings["story"]["paragraphs"])
-    colophon_items: list[str | list[str]] = settings["colophon"]
-    for item in colophon_items:
-        if isinstance(item, list):
-            home_seed_parts.extend(item)
-        else:
-            home_seed_parts.append(item)
-    for title, href, _summary in settings["manuals_highlights"]:
-        home_seed_parts.append(f"[{title}]({href})")
-    mirror_plan = discover_repo_mirrors(
-        {
-            HOME: "\n\n".join(home_seed_parts),
-            **manuals,
-        },
-        root=ROOT,
-    )
-
+    # Validate demo posters and filmed clips up front so missing/corrupt media fails fast.
     if next(iter(settings["demos"])) != "overview":
         raise ValueError("The no-script default demo must be the repository overview")
     tabs: list[str] = []
@@ -1308,11 +1312,37 @@ def render(output: Path, media: Path | None) -> None:
         )
         tour = release["base_url"] + release["assets"]["video"]["name"]
 
+    mirror_plan: RepoMirrorPlan | None = None
+    if include_mirrors:
+        home_seed_parts: list[str] = [body]
+        home_seed_parts.extend(settings["story"]["paragraphs"])
+        colophon_items: list[str | list[str]] = settings["colophon"]
+        for item in colophon_items:
+            if isinstance(item, list):
+                home_seed_parts.extend(item)
+            else:
+                home_seed_parts.append(item)
+        for title, href, _summary in settings["manuals_highlights"]:
+            home_seed_parts.append(f"[{title}]({href})")
+        readme_seed = (
+            "\n\n".join(readme_intro_paragraphs(raw_readme)) + "\n\n" + manuals["README.md"]
+        )
+        mirror_plan = discover_repo_mirrors(
+            {
+                HOME: "\n\n".join(home_seed_parts),
+                **manuals,
+                "README.md": readme_seed,
+            },
+            root=ROOT,
+        )
+
     def _no_images(_name: str, _data: bytes) -> str:
         raise ValueError("Unexpected image in homepage card")
 
     glyphs = visuals.icons(APP)
-    intro_section = _render_intro_section(readme_intro_html(raw_readme))
+    intro_section = _render_intro_section(
+        readme_intro_html(raw_readme, _no_images, mirror_plan=mirror_plan)
+    )
     story_section = rewrite(
         DocumentTree(
             title="",
@@ -1344,8 +1374,8 @@ def render(output: Path, media: Path | None) -> None:
     )
 
     features_section = _render_features_section(
-        readme_feature_cards(raw_readme, _no_images),
-        readme_built_for_note_html(raw_readme, _no_images),
+        readme_feature_cards(raw_readme, _no_images, mirror_plan=mirror_plan),
+        readme_built_for_note_html(raw_readme, _no_images, mirror_plan=mirror_plan),
     )
     home_sections = (
         features_section
@@ -1425,6 +1455,7 @@ def render(output: Path, media: Path | None) -> None:
 
     analytics_snippet = analytics_head_html()
     doc_ctx = _DocPageContext(
+        root=ROOT,
         header_template=header_text,
         glyphs=glyphs,
         icon=icon,
@@ -1609,22 +1640,33 @@ def render(output: Path, media: Path | None) -> None:
     doc_jobs: list[tuple[str, str, str, bool]] = [
         (path, route, manuals[path], False) for path, route in MANUALS.items()
     ]
-    for rel, route in mirror_plan.markdown_files.items():
-        doc_jobs.append((rel, route, (ROOT / rel).read_text(encoding="utf-8"), True))
-    for dir_rel, route in mirror_plan.directories.items():
-        dir_md = render_directory_index_markdown(dir_rel, mirror_plan)
-        doc_jobs.append((f"{dir_rel}/index.md", route, dir_md, True))
+    if mirror_plan is not None:
+        for rel, route in mirror_plan.markdown_files.items():
+            doc_jobs.append((rel, route, (ROOT / rel).read_text(encoding="utf-8"), True))
+        for rel, stub in mirror_plan.stub_files.items():
+            doc_jobs.append((rel, stub.html_route, render_stub_markdown(rel, stub), True))
+        for dir_rel, route in mirror_plan.directories.items():
+            dir_md = render_directory_index_markdown(dir_rel, mirror_plan)
+            doc_jobs.append((f"{dir_rel}/index.md", route, dir_md, True))
 
     # Schedule largest documents first so worker tails overlap, then merge in route order.
-    # macOS spawn re-imports __main__.__file__, so only spawn workers when __main__ is file-backed.
+    # Never fork() (unsafe under multi-threaded pytest-timeout); pass doc_ctx once per worker.
     main_file = getattr(sys.modules.get("__main__"), "__file__", None)
     can_spawn = isinstance(main_file, str) and Path(main_file).is_file()
     max_workers = min(os.cpu_count() or 1, 4 if os.environ.get("PYTEST_XDIST_WORKER") else 8)
-    if can_spawn and max_workers > 1 and len(doc_jobs) > 4:
+    if can_spawn and max_workers > 1 and len(doc_jobs) >= 32:
         scheduled = sorted(doc_jobs, key=lambda job: (-len(job[2]), job[1]))
-        payloads = [(doc_ctx, src, route, md, mirrored) for src, route, md, mirrored in scheduled]
-        with ProcessPoolExecutor(max_workers=max_workers) as pool:
-            rendered_pages = list(pool.map(_render_doc_page_worker, payloads, chunksize=1))
+        mp_method = (
+            "forkserver" if "forkserver" in multiprocessing.get_all_start_methods() else "spawn"
+        )
+        mp_ctx = multiprocessing.get_context(mp_method)
+        with ProcessPoolExecutor(
+            max_workers=max_workers,
+            mp_context=mp_ctx,
+            initializer=_init_doc_worker,
+            initargs=(doc_ctx,),
+        ) as pool:
+            rendered_pages = list(pool.map(_render_doc_page_worker, scheduled, chunksize=1))
     else:
         rendered_pages = [
             _render_doc_page(doc_ctx, src, route, md, mirrored)
@@ -1633,11 +1675,12 @@ def render(output: Path, media: Path | None) -> None:
     for rendered in sorted(rendered_pages, key=lambda item: item.route):
         _write_rendered_doc(rendered)
 
-    for rel, route in mirror_plan.raw_files.items():
-        raw_text = (ROOT / rel).read_bytes().decode("utf-8")
-        target = output / route
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(raw_text, encoding="utf-8")
+    if mirror_plan is not None:
+        for rel, route in mirror_plan.raw_files.items():
+            raw_text = (ROOT / rel).read_bytes().decode("utf-8")
+            target = output / route
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(raw_text, encoding="utf-8")
     kpress_dir = output / directory
     materialize_package_assets(manifest, kpress_dir)
     # Normalize KPress materialized permissions (tracked upstream in jlevy/kpress#112).

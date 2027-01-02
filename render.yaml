@@ -23,7 +23,6 @@ services:
       paths:
         - render.yaml
         - website/**
-        - apps/macos/PUBLISHED_RELEASE.json
         - apps/macos/**
         - README.md
         - LICENSE
@@ -36,6 +35,9 @@ services:
         - docs/**
         - skills/**
         - explorations/**
+        - devtools/**
+        - tests/**
+        - .github/**
         - images/**
         - src/metabrowser/**
         - pyproject.toml
