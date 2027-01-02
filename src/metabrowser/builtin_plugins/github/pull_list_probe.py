@@ -84,7 +84,11 @@ from metabrowser.builtin_plugins.github.served_pull import (
     may_probe,
     track_probe,
 )
-from metabrowser.connectivity import current_connectivity, is_manual_offline
+from metabrowser.connectivity import (
+    current_connectivity,
+    is_connectivity_recorded,
+    is_manual_offline,
+)
 from metabrowser.mirror_refresh import FRESHNESS_WINDOW_S, RefreshCoordinator
 from metabrowser.network_cause import NetworkCause
 
@@ -456,7 +460,7 @@ class ListProbe:
             self.last_probe_cause = cause
             self.last_probe_at = utc_stamp(now)
             self.last_probe_epoch = coord.recovery_epoch if coord is not None else 0
-            if coord is not None and cause is not None:
+            if coord is not None and cause is not None and not is_connectivity_recorded(exc):
                 coord.record_failure(network_cause.GITHUB_API_HOST, cause)
             if isinstance(exc, PullDataError):
                 log.debug("probing the pull requests of %s failed: %s", repository.source, exc)

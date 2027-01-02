@@ -171,6 +171,7 @@ def test_an_outage_holds_automatic_asks_and_not_the_readers(stand: Stand) -> Non
     coordinator = connectivity_coordinator(app)
     assert coordinator is not None
     coordinator.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
+    coordinator.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
     assert stand.ask("issues-refresh") == "not_due"
     assert stand.ask("issue-refresh", number=_ISSUE, retry=False) == "not_due"
     stand.github.assert_zero_spawns("gh")
@@ -226,6 +227,7 @@ def test_outage_defers_issue_timeline_without_spawning_gh(stand: Stand) -> None:
 
     coordinator = connectivity_coordinator(app)
     assert coordinator is not None
+    coordinator.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
     coordinator.record_failure(network_cause.GITHUB_API_HOST, "dns_failed")
     outage_body = ask_timeline()
     assert outage_body["state"] == "unavailable"

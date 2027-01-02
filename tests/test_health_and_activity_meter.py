@@ -300,6 +300,7 @@ def test_connectivity_transition_emits_event_log_mark_and_sse_health_update(
         with event_log.installed(sink):
             coord = ConnectivityCoordinator(manual_offline=False)
             coord.record_failure("api.github.com", "dns_failed")
+            coord.record_failure("api.github.com", "dns_failed")
             coord.record_success("api.github.com")
         assert sink.path is not None
         marks = [
@@ -312,12 +313,15 @@ def test_connectivity_transition_emits_event_log_mark_and_sse_health_update(
             for r in marks
             if r["kind"] == "connectivity" and r["name"] == "connectivity.transition"
         ]
-        assert len(transitions) == 2
-        assert transitions[0]["attrs"]["state"] == "offline"
+        assert len(transitions) == 3
+        assert transitions[0]["attrs"]["state"] == "degraded"
         assert transitions[0]["attrs"]["host"] == "api.github.com"
         assert transitions[0]["attrs"]["cause"] == "dns_failed"
-        assert transitions[1]["attrs"]["event"] == "recovered"
-        assert transitions[1]["attrs"]["state"] == "online"
+        assert transitions[1]["attrs"]["state"] == "offline"
+        assert transitions[1]["attrs"]["host"] == "api.github.com"
+        assert transitions[1]["attrs"]["cause"] == "dns_failed"
+        assert transitions[2]["attrs"]["event"] == "recovered"
+        assert transitions[2]["attrs"]["state"] == "online"
     finally:
         sink.close()
 
@@ -335,6 +339,14 @@ def test_events_bus_emits_health_update_frame_on_connectivity_transition(tmp_pat
             assert bus is not None
             queue = bus.attach_connection()
             try:
+                coord.record_failure("api.github.com", "connect_timeout")
+                envelope_deg = await asyncio.wait_for(queue.get(), timeout=2.0)
+                assert isinstance(envelope_deg.event, HealthUpdate)
+                assert envelope_deg.event.type == "health.update"
+                assert envelope_deg.event.level == "degraded"
+                assert envelope_deg.event.host == "api.github.com"
+                assert envelope_deg.event.cause == "connect_timeout"
+
                 coord.record_failure("api.github.com", "connect_timeout")
                 envelope = await asyncio.wait_for(queue.get(), timeout=2.0)
                 assert isinstance(envelope.event, HealthUpdate)
@@ -857,9 +869,9 @@ def test_r9_store_session_probe_telemetry_flips_health_immediately() -> None:
                 assert session.last_probe_outcome == "failed"
                 assert session.last_probe_cause == "dns_failed"
                 assert session.last_probe_at is not None
-                assert coord.host_state("github.com").state == "offline"
+                # Single unprobed transport failure enters degraded in both coordinator and mirror health.
+                assert coord.host_state("github.com").state == "degraded"
                 assert coord.host_state("github.com").cause == "dns_failed"
-
                 fake_app = SimpleNamespace(
                     state=SimpleNamespace(
                         connectivity=coord,
@@ -869,6 +881,19 @@ def test_r9_store_session_probe_telemetry_flips_health_immediately() -> None:
                         inventory_runtime=None,
                     )
                 )
+                health_degraded = await health_payload(fake_app)
+                assert health_degraded["level"] == "degraded"
+                mirror_degraded = next(
+                    s for s in health_degraded["subsystems"] if s["id"] == "mirror"
+                )
+                assert mirror_degraded["level"] == "degraded"
+
+                # Second consecutive transport failure confirms offline in both coordinator and mirror.
+                end_confirm = await session._probe("refs/remotes/origin/trunk", 15.0)  # pyright: ignore[reportPrivateUsage]
+                assert end_confirm == "failed"
+                assert coord.host_state("github.com").state == "offline"
+                assert coord.host_state("github.com").cause == "dns_failed"
+
                 health = await health_payload(fake_app)
                 assert health["level"] == "offline"
                 assert health["mode"] == "mirror"
@@ -975,17 +1000,21 @@ def test_r9_github_probes_and_provider_health_summary(
             assert pull.last_probe_outcome == "failed"
             assert pull.last_probe_cause == "dns_failed"
             assert pull.last_probe_at is not None
+            # Single unprobed transport failure enters degraded; a second confirms offline.
+            assert coord.host_state(network_cause.GITHUB_API_HOST).state == "degraded"
+            await pull._probe(_sample_pull_record(), None, None)  # pyright: ignore[reportPrivateUsage]
             assert coord.host_state(network_cause.GITHUB_API_HOST).state == "offline"
 
             summary_offline = provider.health_summary(ctx)
             assert summary_offline is not None
             assert summary_offline["id"] == "github"
             assert summary_offline["level"] == "offline"
-            assert summary_offline["consecutive_failures"] >= 1
+            assert summary_offline["consecutive_failures"] >= 2
 
-            # Advance past the initial offline backoff so ListProbe gets the half-open canary,
-            # fails with rate_limited, records telemetry, and updates ConnectivityCoordinator.
-            clock_s[0] += 10.0
+            # Advance past the offline backoff (10s for 2nd failure) so ListProbe gets the
+            # half-open canary, fails with rate_limited, records telemetry, and updates
+            # ConnectivityCoordinator.
+            clock_s[0] += 15.0
             lp = pull_list_probe.list_probe(refresh_coord, repo.source)
 
             async def fail_list_ask(*_args: Any, **_kwargs: Any) -> Any:
@@ -1369,3 +1398,80 @@ def test_ssr_header_nav_network_button_and_shell_tools_bundle(tmp_path: Path) ->
     idx_health_js = shell_srcs.index("/static/health-status.js")
     idx_refresh_js = shell_srcs.index("/static/refresh-plan.js")
     assert idx_health_js + 1 == idx_refresh_js
+
+
+def test_api_health_exposes_per_host_probe_summary_and_recent_transitions() -> None:
+    """mb-w67y + mb-r99f: GET /api/health exposes connectivity.recent_transitions and
+    connectivity.hosts[host].probe alongside probe-aware degraded/online transitions."""
+
+    wall = [datetime(2026, 12, 25, 12, 0, 0, tzinfo=UTC).timestamp()]
+    mono = [100.0]
+    coord = ConnectivityCoordinator(
+        manual_offline=False,
+        wall_time=lambda: wall[0],
+        monotonic=lambda: mono[0],
+        jitter_rng=lambda: 0.5,
+    )
+    reachable_probe = network_cause.ProbeResult(
+        host="api.github.com",
+        port=443,
+        via_proxy=False,
+        verdict="reachable",
+        dns_ms=4.5,
+        attempts=(network_cause.Attempt("140.82.112.6", "connected", 55.0),),
+        timeout_s=3.0,
+        control=None,
+        at=100.0,
+        at_wall="2026-12-25T12:00:00Z",
+    )
+    fake_app = SimpleNamespace(
+        state=SimpleNamespace(
+            connectivity=coord,
+            source_mirror=None,
+            refresh_jobs=None,
+            checkout_store=None,
+            inventory_runtime=None,
+        )
+    )
+
+    async def scenario() -> None:
+        coord.record_failure(
+            "api.github.com",
+            "connect_timeout",
+            probe=reachable_probe,
+            detail="TLS handshake timeout",
+        )
+        degraded_payload = await health_payload(fake_app)
+        assert degraded_payload["level"] == "degraded"
+        conn = degraded_payload["connectivity"]
+        assert conn["state"] == "degraded"
+        host_entry = conn["hosts"]["api.github.com"]
+        assert host_entry["state"] == "degraded"
+        assert host_entry["cause"] == "connect_timeout"
+        assert host_entry["consecutive_failures"] == 1
+        assert host_entry["next_probe_at"] is not None
+        assert host_entry["probe"] == {
+            "target": "api.github.com:443",
+            "verdict": "reachable",
+            "reachable": True,
+            "latency_ms": 55.0,
+            "probed_at": "2026-12-25T12:00:00Z",
+        }
+        assert len(conn["recent_transitions"]) == 1
+        assert conn["recent_transitions"][0]["from_state"] == "online"
+        assert conn["recent_transitions"][0]["to_state"] == "degraded"
+        assert conn["recent_transitions"][0]["detail"] == "TLS handshake timeout"
+        assert conn["recent_transitions"][0]["probe"]["reachable"] is True
+
+        wall[0] += 6.0
+        mono[0] += 6.0
+        coord.record_success("api.github.com", probe=reachable_probe)
+        recovered_payload = await health_payload(fake_app)
+        assert recovered_payload["level"] == "online"
+        rec_transitions = recovered_payload["connectivity"]["recent_transitions"]
+        assert len(rec_transitions) == 2
+        assert rec_transitions[-1]["from_state"] == "degraded"
+        assert rec_transitions[-1]["to_state"] == "online"
+        assert rec_transitions[-1]["duration_s"] == pytest.approx(6.0)
+
+    asyncio.run(scenario())
