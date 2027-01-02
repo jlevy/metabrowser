@@ -605,10 +605,10 @@ def test_performance_seo_and_metadata_invariants(built_site: Path) -> None:
     assert len(descriptions) == len(set(descriptions))
 
     # Docs screenshots declare explicit width/height and decoding="async".
-    interface_html = (output / "docs/interface.html").read_text(encoding="utf-8")
+    history_html = (output / "docs/history.html").read_text(encoding="utf-8")
     assert re.search(
-        r'<img[^>]+screenshot-files[^>]+width="\d+" height="\d+" decoding="async"',
-        interface_html,
+        r'<img[^>]+screenshot-commits[^>]+width="\d+" height="\d+" decoding="async"',
+        history_html,
     )
 
 
@@ -1249,7 +1249,7 @@ def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(
         assert "License" not in footer_html, rel
         assert "Credits" not in footer_html, rel
         assert f'href="{expected_md_href}"' not in footer_html, rel
-        assert "UI Walkthrough" not in footer_html, rel
+        assert "Quick Start" not in footer_html, rel
         assert f'href="{expected_llms_href}"' in footer_html, rel
         assert 'class="mb-footer-agent"' in footer_html, rel
         assert "uvx metabrowser@latest docs" in footer_html, rel

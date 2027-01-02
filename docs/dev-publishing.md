@@ -260,8 +260,8 @@ Confirm the repository’s public-hygiene gate is green before changing visibili
 6. Run targeted spot checks when the corresponding areas changed since the last release:
    - If CLI manuals or UI changed: compare `metab docs installation`, `metab docs cli`,
      and `metab docs plugins` against the manuals, check `metab open`, `metab doctor`,
-     and `metab docs`, review the [walkthrough screenshots](guide-ui-walkthrough.md),
-     and run the [macOS hand checks](project/qa/qa-macos-app-hand-checks.md).
+     and `metab docs`, and run the
+     [macOS hand checks](project/qa/qa-macos-app-hand-checks.md).
    - If cache format, offline storage, or the plugin SDK changed: test an upgrade from
      the previous published version with a disposable cache (offline pull requests,
      issues, and activity before upgrade, after upgrade, after restart, and with the

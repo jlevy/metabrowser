@@ -65,9 +65,8 @@ adds:
 | `walkthrough-chrome` | [walkthrough.vidtk.md](scenarios/walkthrough.vidtk.md) as written | The longer walk through |
 
 Before publishing a walkthrough capture, compare the tab names, controls, and visible
-states with the [UI Walkthrough](../../docs/guide-ui-walkthrough.md).
-When a UI change affects a step, update the prose and the scenario together.
-Replace a walkthrough still when its view no longer matches the capture.
+states with the feature references and the running browser UI. When a UI change affects
+a step, update the scenario and any affected stills together.
 
 ## Scenarios
 
