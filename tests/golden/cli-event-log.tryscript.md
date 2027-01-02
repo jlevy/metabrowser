@@ -117,6 +117,7 @@ status: 200
     "traffic": [
       "api",
       "git_sync",
+      "tool",
       "local",
       "link"
     ],

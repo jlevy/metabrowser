@@ -5844,6 +5844,31 @@
     if (!plugin || !route) {
       throw new Error("fetchPluginDataStream: plugin + route are required");
     }
+    // On a plain local folder (`FOLDER_POLL_MS` idle sleep), nudge MenuMeter once if a
+    // progressive plugin stream stays open past 250 ms so live `Tools` bricks animate
+    // without adding any overhead to fast (<250 ms) or idle calls.
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    const wakeTimer =
+      typeof global.setTimeout === "function"
+        ? global.setTimeout(() => {
+            const host =
+              /** @type {{ MetabrowserNetworkStatus?: { checkNow?: () => unknown } }} */ (
+                /** @type {unknown} */ (global)
+              );
+            host.MetabrowserNetworkStatus?.checkNow?.();
+          }, 250)
+        : null;
+    try {
+      return await fetchPluginDataStreamCore(plugin, route, params, options);
+    } finally {
+      if (wakeTimer !== null && typeof global.clearTimeout === "function") {
+        global.clearTimeout(wakeTimer);
+      }
+    }
+  }
+
+  /** @type {MetabrowserPublicSdk["fetchPluginDataStream"]} */
+  async function fetchPluginDataStreamCore(plugin, route, params, options) {
     const url = new URL(
       `/api/plugin/${encodeURIComponent(plugin)}/${encodeURIComponent(route)}`,
       global.location.origin,

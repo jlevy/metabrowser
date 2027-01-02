@@ -1409,3 +1409,78 @@ def test_graphql_batch_rows_avoid_triple_payload_amplification() -> None:
     assert "command" not in first_row
     assert "query" not in (first_row.get("params") or {})
     assert first_row["attrs"]["args"] == batch_args
+
+
+def test_tool_tag_serialization_traffic_tool_and_filter_tool_promotion() -> None:
+    table = _table(
+        _line(1, "start", "job", "code_analysis.report", span=1),
+        _line(
+            2,
+            "end",
+            "subprocess",
+            "fdu",
+            span=2,
+            parent=1,
+            dur_ms=42.0,
+            outcome="ok",
+            attrs={"tool": "fdu", "traffic": "tool", "args": ["--view=summary", "<root>"]},
+        ),
+        _line(3, "end", "job", "code_analysis.report", span=1, dur_ms=50.0, outcome="ok"),
+        # Job that ran fdu successfully then crashed in Python -> must NOT be elided.
+        _line(4, "start", "job", "code_analysis.post_fail", span=3),
+        _line(
+            5,
+            "end",
+            "subprocess",
+            "fdu",
+            span=4,
+            parent=3,
+            dur_ms=30.0,
+            outcome="ok",
+            attrs={"tool": "fdu", "traffic": "tool", "args": ["--extract=graph"]},
+        ),
+        _line(
+            6,
+            "end",
+            "job",
+            "code_analysis.post_fail",
+            span=3,
+            dur_ms=40.0,
+            outcome="failed",
+            attrs={"error": "ValueError: bad schema"},
+        ),
+        # Legacy gh subprocess without attrs.tool + connectivity probe.
+        _line(
+            7,
+            "end",
+            "subprocess",
+            "gh api",
+            span=5,
+            dur_ms=25.0,
+            outcome="ok",
+            attrs={"args": ["api", "user"]},
+        ),
+        _line(8, "end", "probe", "probe api.github.com:443", span=6, dur_ms=10.0, outcome="ok"),
+    )
+
+    # traffic=tool promotes completed fdu, keeps post-tool failed wrapper job, and excludes link/gh.
+    tool_table = event_log_views.filter_traffic(table, ("tool",))
+    tool_roots = _roots(tool_table)["rows"]
+    assert [(r["key"], r["name"], r.get("tool")) for r in tool_roots] == [
+        ("1:2", "fdu", "fdu"),
+        ("1:3", "code_analysis.post_fail", None),
+    ]
+    assert tool_roots[0]["caller"]["job"] == "code_analysis.report"
+
+    # filter_tool promotes matching tool spans without auto-including link probes.
+    fdu_only = event_log_views.filter_tool(table, ("fdu",))
+    fdu_roots = _roots(fdu_only, tool="fdu")["rows"]
+    assert [(r["key"], r["matched"]) for r in fdu_roots] == [("1:2", True), ("1:3", False)]
+    fdu_answer = _roots(fdu_only, tool="fdu")
+    assert fdu_answer["query"]["tool"] == ["fdu"]
+    assert "tool" not in _roots(table)["query"]
+
+    # Legacy gh row carries "tool": "gh" and matches ?tool=gh.
+    gh_only = event_log_views.filter_tool(table, ("gh",))
+    gh_rows = _roots(gh_only, tool="gh")["rows"]
+    assert [(r["name"], r["tool"]) for r in gh_rows] == [("gh api", "gh")]

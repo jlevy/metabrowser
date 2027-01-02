@@ -23,7 +23,7 @@ from typing import Any, Final
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from metabrowser import event_log
+from metabrowser import event_log, event_log_route
 from metabrowser import event_log_views as views
 from metabrowser.plugin_api import (
     ContentReadError,
@@ -164,12 +164,22 @@ def _check(params: dict[str, str], allowed: set[str]) -> None:
         raise views.ViewError(f"unknown parameter {', '.join(unknown)}", "invalid_query")
 
 
-_FILTERS = {"kind", "outcome", "name", "client", "cause", "min_ms", "traffic"}
+_FILTERS = {"kind", "outcome", "name", "client", "cause", "min_ms", "traffic", "tool"}
 
 
 def _scoped(table: views.Table, params: dict[str, str]) -> views.Table:
     traffic = views.parse_traffic(params.get("traffic"))
-    return views.filter_traffic(table, traffic) if traffic else table
+    if traffic:
+        table = views.filter_traffic(table, traffic)
+    raw_tool = params.get("tool")
+    if raw_tool:
+        try:
+            tools = event_log_route.parse_tools(raw_tool)
+        except event_log_route.QueryError as exc:
+            raise views.ViewError(str(exc), "invalid_query") from exc
+        if tools:
+            table = views.filter_tool(table, tools)
+    return table
 
 
 def _timeline(table: views.Table, params: dict[str, str]) -> dict[str, Any]:
@@ -198,7 +208,7 @@ def _kinds(table: views.Table, params: dict[str, str]) -> dict[str, Any]:
 
 
 def _errors(table: views.Table, params: dict[str, str]) -> dict[str, Any]:
-    _check(params, {"kind", "traffic"})
+    _check(params, {"kind", "traffic", "tool"})
     return views.errors(_scoped(table, params), views.parse_kinds(params.get("kind")))
 
 

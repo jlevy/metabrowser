@@ -7110,11 +7110,13 @@ def test_cloud_status_static_displays_are_square_and_badge_uses_fixed_slot() -> 
 def test_meter_palette_latency_scale_running_hue_and_header_alignment() -> None:
     """Activity meter colors, latency scale, running status, and header icon alignment (`mb-d924`).
 
-    - Local cool gray stays >= 50 deg away from the green Cloud glyph (`--status-success-text`),
-      all three cool non-error meter categories (Local cool gray, API cobalt blue, Git Sync
-      royal purple) stay >= 75 deg away from Error red and pairwise >= 45 deg separated, every
-      meter/latency/running token stays strictly inside linear sRGB gamut in both themes, meter
-      bars clear >= 3.0:1 graphic contrast on every host surface, and meter chips clear >= 4.5:1.
+    - Local stays neutral (`C <= 0.02`) and >= 50 deg away from the green Cloud glyph
+      (`--status-success-text`); chromatic meter bars (`C >= 0.04`: Tools teal-cyan, API
+      cobalt blue, Git Sync royal purple, Error red) stay pairwise >= 45 deg separated,
+      non-error chromatic bars stay >= 45 deg from Cloud green and >= 75 deg from Error red,
+      every meter/latency/running token stays strictly inside linear sRGB gamut in both themes,
+      meter bars clear >= 3.0:1 graphic contrast on every host surface, and meter chips clear
+      >= 4.5:1.
     - Every `--latency-*` token clears >= 4.5:1 on `--bg`, `--sidebar-bg`, `--hover-bg`, and
       `--viz-surface-raised` in both themes; `.latency-slow` takes bold weight while faster
       tiers stay normal weight (including on `.network-status-gh-value` summary stats).
@@ -7134,9 +7136,11 @@ def test_meter_palette_latency_scale_running_hue_and_header_alignment() -> None:
     event_log_root = _root_rule(event_log_css_path)
 
     surfaces = ("--bg", "--sidebar-bg", "--hover-bg", "--viz-surface-raised")
-    meter_bars = ("--meter-local", "--meter-git-sync", "--meter-api", "--meter-error")
+    chromatic_meter_bars = ("--meter-tool", "--meter-git-sync", "--meter-api", "--meter-error")
+    meter_bars = ("--meter-local", *chromatic_meter_bars)
     meter_chips = (
         ("--meter-local-text", "--meter-local-bg"),
+        ("--meter-tool-text", "--meter-tool-bg"),
         ("--meter-git-sync-text", "--meter-git-sync-bg"),
         ("--meter-api-text", "--meter-api-bg"),
     )
@@ -7150,6 +7154,8 @@ def test_meter_palette_latency_scale_running_hue_and_header_alignment() -> None:
         *meter_bars,
         "--meter-local-bg",
         "--meter-local-text",
+        "--meter-tool-bg",
+        "--meter-tool-text",
         "--meter-git-sync-bg",
         "--meter-git-sync-text",
         "--meter-api-bg",
@@ -7184,33 +7190,42 @@ def test_meter_palette_latency_scale_running_hue_and_header_alignment() -> None:
                 f"{name} ({theme}) falls outside linear sRGB gamut: {rgb}"
             )
 
-        # Meter bar graphic contrast and pairwise hue separation (incl. Local vs Cloud green).
+        # Neutral Local stays near-achromatic (C <= 0.02) and >= 50 deg away from Cloud green.
         cloud_hue = _oklch_channels(_resolved(tokens, "--status-success-text"))[2]
-        local_hue = _oklch_channels(_resolved(tokens, "--meter-local"))[2]
+        _, local_chroma, local_hue = _oklch_channels(_resolved(tokens, "--meter-local"))
+        assert local_chroma <= _NEUTRAL_CHROMA, (theme, local_chroma)
         assert _hue_gap(local_hue, cloud_hue) >= 50.0, (theme, local_hue, cloud_hue)
 
-        hues = {name: _oklch_channels(_resolved(tokens, name))[2] for name in meter_bars}
-        for i, first in enumerate(meter_bars):
-            for second in meter_bars[i + 1 :]:
-                assert _hue_gap(hues[first], hues[second]) >= 45.0, (
+        # Chromatic meter bars (C >= 0.04) stay pairwise >= 45 deg separated and clear Cloud
+        # green by >= 45 deg (for non-error channels) and Error red by >= 75 deg.
+        channels = {name: _oklch_channels(_resolved(tokens, name)) for name in meter_bars}
+        for name in chromatic_meter_bars:
+            chroma, hue = channels[name][1], channels[name][2]
+            assert chroma >= 0.04, f"{name} ({theme}) must be chromatic (C >= 0.04), got {chroma}"
+            if name != "--meter-error":
+                assert _hue_gap(hue, cloud_hue) >= 45.0, (theme, name, hue, cloud_hue)
+        for i, first in enumerate(chromatic_meter_bars):
+            for second in chromatic_meter_bars[i + 1 :]:
+                assert _hue_gap(channels[first][2], channels[second][2]) >= 45.0, (
                     theme,
                     first,
                     second,
-                    hues[first],
-                    hues[second],
+                    channels[first][2],
+                    channels[second][2],
                 )
-            if first != "--meter-error":
+        for name in meter_bars:
+            if name != "--meter-error":
                 # Every non-error meter color stays cool and far from error red (>= 75 deg).
-                assert _hue_gap(hues[first], hues["--meter-error"]) >= 75.0, (
+                assert _hue_gap(channels[name][2], channels["--meter-error"][2]) >= 75.0, (
                     theme,
-                    first,
-                    hues[first],
-                    hues["--meter-error"],
+                    name,
+                    channels[name][2],
+                    channels["--meter-error"][2],
                 )
-            bar_color = _resolved(tokens, first)
+            bar_color = _resolved(tokens, name)
             for surface in surfaces:
                 ratio = _contrast(bar_color, _resolved(tokens, surface))
-                assert ratio >= _AA_GRAPHIC, f"{first} on {surface} ({theme}): {ratio:.2f}:1"
+                assert ratio >= _AA_GRAPHIC, f"{name} on {surface} ({theme}): {ratio:.2f}:1"
 
         for fg_tok, bg_tok in meter_chips:
             ratio = _contrast(_resolved(tokens, fg_tok), _resolved(tokens, bg_tok))

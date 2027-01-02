@@ -179,6 +179,8 @@ class Item:
     # Nearest enclosing job/request context captured from the full segment before filtering
     # so promoted CLI rows retain internal caller provenance after wrapper jobs are elided.
     caller: dict[str, Any] | None = None
+    # CLI tool tag (from ``attrs["tool"]`` or legacy ``gh``/``git`` subprocess basename).
+    tool: str | None = None
 
     def begin(self, moment: float, rank: int) -> None:
         """Take *moment* as the span's start unless a better record gave one."""
@@ -338,6 +340,7 @@ def build_table(data: bytes) -> Table:
                 moment - duration / 1000 if duration is not None and kind == "browser" else moment
             )
             first = min(first, began)
+            point_attrs = _attrs(record.get("attrs"))
             point = Item(
                 "mark" if event == "mark" else "report",
                 f"{pid}@{number}",
@@ -350,7 +353,8 @@ def build_table(data: bytes) -> Table:
                 client=_text(record.get("client")),
                 dur_ms=duration,
                 outcome=_text(record.get("outcome")),
-                attrs=_attrs(record.get("attrs")),
+                attrs=point_attrs,
+                tool=event_log.classify_tool(kind, name, point_attrs),
             )
             point.record = record if kind == "browser" and event == "end" else None
             point.ended = True
@@ -365,6 +369,7 @@ def build_table(data: bytes) -> Table:
         item.parent = item.parent if item.parent is not None else _whole(record.get("parent"))
         item.client = item.client or _text(record.get("client"))
         item.attrs.update(_attrs(record.get("attrs")))
+        item.tool = event_log.classify_tool(item.kind, item.name, item.attrs)
         if event == "start":
             item.begin(moment, _FROM_START)
         elif event == "open":
@@ -418,15 +423,17 @@ def _compute_traffic(
         service = span.attrs.get("service")
         if isinstance(service, str) and service:
             continue
-        child_remote = {
+        child_categories = {
             traffic[child.key]
             for child in children.get(span.key, ())
-            if traffic.get(child.key) in ("api", "git_sync")
+            if traffic.get(child.key) in ("api", "git_sync", "tool")
         }
-        if "api" in child_remote:
+        if "api" in child_categories:
             traffic[span.key] = "api"
-        elif "git_sync" in child_remote:
+        elif "git_sync" in child_categories:
             traffic[span.key] = "git_sync"
+        elif "tool" in child_categories:
+            traffic[span.key] = "tool"
     return traffic
 
 
@@ -524,6 +531,7 @@ def _clone_item(item: Item) -> Item:
         record=item.record,
         start_rank=item.start_rank,
         caller=dict(item.caller) if item.caller is not None else None,
+        tool=item.tool,
     )
 
 
@@ -586,21 +594,22 @@ def _elidable_wrapper_jobs(
     table: Table,
     *,
     categories: frozenset[str] = _REMOTE_TRAFFIC_CATEGORIES,
+    tools: frozenset[str] | None = None,
 ) -> set[str]:
-    """Internal Python ``job`` spans whose remote work is represented by kept CLI/link children.
+    """Internal Python ``job`` spans whose CLI/link work is represented by kept children.
 
-    In remote-focused views (``filter=network`` and remote-only ``traffic=`` queries),
-    showing internal job names like ``pull_cores._prepare`` or
-    ``mirror_refresh.StoreSession._refresh_job`` at the top level hides the actual
-    ``gh ...`` and ``git ...`` commands underneath collapsed rows. Elide a ``job`` span
-    only when descendants *surviving the active category filter* (*categories*) fully
-    represent it:
+    In focused views (``filter=network``, non-local ``traffic=`` queries such as
+    ``traffic=api`` or ``traffic=tool``, and ``?tool=`` queries), showing internal job
+    names like ``pull_cores._prepare`` or ``mirror_refresh.StoreSession._refresh_job`` at
+    the top level hides the actual ``gh ...``, ``git ...``, or plugin CLI commands
+    underneath collapsed rows. Elide a ``job`` span only when descendants *surviving the
+    active filter* (*categories* and optional *tools*) fully represent it:
 
-    1. It has at least one non-``job`` descendant in *categories*; and
+    1. It has at least one non-``job`` descendant matching *categories* (and *tools* if set);
     2. If the job is still ``unfinished``, at least one of those surviving descendants is
        also ``unfinished`` (so the active CLI command itself surfaces as running); and
     3. If the job failed, at least one of those surviving descendants also failed (so a
-       Python failure after a successful ``gh`` call, or a cross-category failure under a
+       Python failure after a successful CLI call, or a cross-category failure under a
        single-category filter such as ``traffic=api``, is never hidden).
 
     Every promoted child keeps its parent job/request metadata in ``item.caller``.
@@ -615,6 +624,10 @@ def _elidable_wrapper_jobs(
         )
         if traffic not in categories:
             continue
+        if tools is not None:
+            item_tool = item.tool or event_log.classify_tool(item.kind, item.name, item.attrs)
+            if item_tool not in tools:
+                continue
         above = item.parent_key
         while above is not None:
             parent = table.spans.get(above)
@@ -748,6 +761,42 @@ def filter_traffic(table: Table, categories: tuple[str, ...]) -> Table:
     return _derive_table(table, kept)
 
 
+def filter_tool(table: Table, tools: tuple[str, ...]) -> Table:
+    """Return a derived table restricted to items tagged with one of *tools*.
+
+    Elides delegating wrapper ``job`` spans so matching CLI subprocesses appear directly at
+    top level with caller provenance preserved, without auto-including ``"link"`` probes.
+    Retains wrapper jobs that failed independently or remain unfinished between tool runs.
+    """
+
+    if not tools:
+        return table
+    selected = frozenset(tools)
+    all_categories = frozenset(event_log.TRAFFIC_CATEGORIES)
+    elidable_jobs = _elidable_wrapper_jobs(table, categories=all_categories, tools=selected)
+    kept_jobs: set[str] = set()
+    matching_keys: set[str] = set()
+    for item in table.items:
+        item_tool = item.tool or event_log.classify_tool(item.kind, item.name, item.attrs)
+        if item_tool not in selected:
+            continue
+        matching_keys.add(item.key)
+        above = item.parent_key
+        while above is not None:
+            parent = table.spans.get(above)
+            if parent is None:
+                break
+            if parent.kind == "job" and above not in elidable_jobs:
+                kept_jobs.add(above)
+            above = parent.parent_key
+    kept = [
+        item
+        for item in table.items
+        if item.key in matching_keys or (item.kind == "job" and item.key in kept_jobs)
+    ]
+    return _derive_table(table, kept)
+
+
 def _break_circles(span_items: list[Item], spans: dict[str, Item]) -> None:
     """Make every span reach a root, in one walk of the links.
 
@@ -819,7 +868,9 @@ def parse_filter(params: dict[str, str]) -> Query:
     for unfinished spans and open browser reports), or a ``ViewError``."""
 
     filters = {
-        key: params[key] for key in ("kind", "name", "client", "cause", "min_ms") if key in params
+        key: params[key]
+        for key in ("kind", "tool", "name", "client", "cause", "min_ms")
+        if key in params
     }
     try:
         query = parse_query(filters)
@@ -835,6 +886,7 @@ def describe_filter(query: Query) -> dict[str, Any]:
     return {
         "kind": list(query.kinds),
         "outcome": list(query.outcomes),
+        **({"tool": list(query.tools)} if query.tools else {}),
         "name": query.name,
         "client": query.client,
         "cause": query.cause,
@@ -846,6 +898,7 @@ def _filtering(query: Query) -> bool:
     return bool(
         query.kinds
         or query.outcomes
+        or query.tools
         or query.name is not None
         or query.client is not None
         or query.cause is not None
@@ -898,6 +951,7 @@ def _row(table: Table, item: Item) -> dict[str, Any]:
         item.kind, item.name, item.attrs
     )
     provider = event_log.classify_provider(item.kind, item.name, item.attrs)
+    tool = item.tool or event_log.classify_tool(item.kind, item.name, item.attrs)
     semantics = event_log_semantics.describe_item(
         item.kind, item.name, item.attrs, caller=item.caller
     )
@@ -916,6 +970,7 @@ def _row(table: Table, item: Item) -> dict[str, Any]:
         "kind": item.kind,
         "traffic": traffic,
         **({"provider": provider} if provider is not None else {}),
+        **({"tool": tool} if tool is not None else {}),
         "name": item.name,
         **({"cli": semantics.cli} if semantics.cli is not None else {}),
         **({"summary": semantics.summary} if semantics.summary is not None else {}),
@@ -1516,6 +1571,7 @@ __all__ = [
     "describe_filter",
     "errors",
     "filter_network",
+    "filter_tool",
     "filter_traffic",
     "log_summary",
     "parse_filter",

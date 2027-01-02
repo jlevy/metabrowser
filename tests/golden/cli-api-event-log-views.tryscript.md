@@ -214,6 +214,7 @@ status: 200
     "traffic": [
       "api",
       "git_sync",
+      "tool",
       "local",
       "link"
     ],
@@ -343,6 +344,7 @@ status: 200
     "traffic": [
       "api",
       "git_sync",
+      "tool",
       "local",
       "link"
     ],
@@ -389,6 +391,7 @@ status: 200
       "kind": "subprocess",
       "traffic": "api",
       "provider": "github",
+      "tool": "gh",
       "name": "gh api",
       "cli": "gh api graphql",
       "summary": "Refresh pull request #615 (GraphQL)",
@@ -519,6 +522,7 @@ status: 200
     "traffic": [
       "api",
       "git_sync",
+      "tool",
       "local",
       "link"
     ],
@@ -653,6 +657,7 @@ status: 200
     "traffic": [
       "api",
       "git_sync",
+      "tool",
       "local",
       "link"
     ],
@@ -773,6 +778,7 @@ status: 200
       "kind": "subprocess",
       "traffic": "api",
       "provider": "github",
+      "tool": "gh",
       "name": "gh api",
       "cli": "gh api graphql",
       "summary": "Refresh pull request #615 (GraphQL)",
@@ -859,6 +865,7 @@ status: 200
     "traffic": [
       "api",
       "git_sync",
+      "tool",
       "local",
       "link"
     ],
@@ -920,6 +927,7 @@ status: 200
       "kind": "subprocess",
       "traffic": "api",
       "provider": "github",
+      "tool": "gh",
       "name": "gh api",
       "cli": "gh api graphql",
       "summary": "Refresh pull request #615 (GraphQL)",
@@ -977,6 +985,7 @@ status: 200
       "kind": "subprocess",
       "traffic": "local",
       "provider": "git",
+      "tool": "git",
       "name": "git diff-tree",
       "cli": "git diff-tree --raw -z 4922384 519dabc",
       "summary": "Compare Git trees",
@@ -1068,6 +1077,7 @@ status: 200
     "traffic": [
       "api",
       "git_sync",
+      "tool",
       "local",
       "link"
     ],
@@ -1276,6 +1286,7 @@ status: 200
     "traffic": [
       "api",
       "git_sync",
+      "tool",
       "local",
       "link"
     ],
@@ -1598,6 +1609,7 @@ status: 200
         "kind": "subprocess",
         "traffic": "local",
         "provider": "git",
+        "tool": "git",
         "name": "git diff-tree",
         "cli": "git diff-tree --raw -z 4922384 519dabc",
         "summary": "Compare Git trees",
@@ -1695,6 +1707,7 @@ status: 200
     "traffic": [
       "api",
       "git_sync",
+      "tool",
       "local",
       "link"
     ],
@@ -1756,52 +1769,7 @@ status: 200
 {
   "view": "timeline",
   "log": {
-    "schema_version": 1,
-    "kinds": [
-      "request",
-      "job",
-      "subprocess",
-      "browser",
-      "lifecycle",
-      "loop",
-      "probe",
-      "connectivity"
-    ],
-    "outcomes": [
-      "ok",
-      "failed",
-      "timeout",
-      "cancelled",
-      "abandoned",
-      "never_completed",
-      "in_progress"
-    ],
-    "traffic": [
-      "api",
-      "git_sync",
-      "local",
-      "link"
-    ],
-    "edges_ms": [
-      1.0,
-      10.0,
-      100.0,
-      500.0,
-      2000.0,
-      10000.0
-    ],
-    "bytes": 14917,
-    "records": 58,
-    "skipped": 2,
-    "spans": 46,
-    "unfinished": 2,
-    "started": "2026-11-19T22:00:00.100Z",
-    "ended": "2026-11-19T22:03:50.003Z",
-    "extent_ms": 229903.0,
-    "pids": [
-      7007
-    ],
-    "continues": false
+...
   },
   "query": {
     "kind": [],

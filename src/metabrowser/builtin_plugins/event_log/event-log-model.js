@@ -7,8 +7,8 @@
 // interaction runs in a browserless session (tests/dom/event-log-view-session.js).
 
 /**
- * @typedef {"api" | "git_sync" | "local" | "link"} TrafficCategory
- * @typedef {"api" | "git_sync" | "local"} TrafficFilterCategory
+ * @typedef {"api" | "git_sync" | "tool" | "local" | "link"} TrafficCategory
+ * @typedef {"api" | "git_sync" | "tool" | "local"} TrafficFilterCategory
  */
 
 /**
@@ -45,8 +45,9 @@
  * @property {"span" | "mark" | "report"} type
  * @property {string} key `<pid>:<span>` for a span, else `<pid>@<record>`.
  * @property {string} kind
- * @property {TrafficCategory} [traffic] Provider-agnostic traffic category (`api`, `git_sync`, `local`, `link`).
+ * @property {TrafficCategory} [traffic] Provider-agnostic traffic category (`api`, `git_sync`, `tool`, `local`, `link`).
  * @property {string} [provider] Optional service/tool provider (`github`, `gitlab`, `git`).
+ * @property {string} [tool] Optional external CLI tool identifier (`fdu`, `rg`, `gh`, `git`).
  * @property {string} name
  * @property {string} [cli] Concise single-line CLI command for subprocess rows (`gh ...`, `git ...`).
  * @property {string} [summary] Plain domain-language semantics for the row.
@@ -76,14 +77,15 @@
  * @typedef {Object} Filters What the three analysis views ask the server to count.
  * @property {string[]} kind
  * @property {string[]} outcome
+ * @property {string[]} tool
  * @property {number | null} minMs
  */
 
-/** @typedef {"kind" | "outcome"} ChoiceField */
+/** @typedef {"kind" | "outcome" | "tool"} ChoiceField */
 
 /** @returns {Filters} */
 export function emptyFilters() {
-  return { kind: [], outcome: [], minMs: null };
+  return { kind: [], outcome: [], tool: [], minMs: null };
 }
 
 /**
@@ -116,7 +118,12 @@ export function minimumChoices(edges) {
 
 /** @param {Filters} filters */
 export function filtersActive(filters) {
-  return filters.kind.length > 0 || filters.outcome.length > 0 || filters.minMs !== null;
+  return (
+    filters.kind.length > 0 ||
+    filters.outcome.length > 0 ||
+    (Array.isArray(filters.tool) && filters.tool.length > 0) ||
+    filters.minMs !== null
+  );
 }
 
 /**
@@ -128,7 +135,7 @@ export function filtersActive(filters) {
  * @returns {Filters}
  */
 export function toggleChoice(filters, field, value) {
-  const chosen = filters[field];
+  const chosen = Array.isArray(filters[field]) ? filters[field] : [];
   const next = chosen.includes(value) ? chosen.filter((v) => v !== value) : [...chosen, value];
   return { ...filters, [field]: next };
 }
@@ -157,6 +164,9 @@ export function filterParams(filters) {
   }
   if (filters.outcome.length > 0) {
     params.outcome = filters.outcome.join(",");
+  }
+  if (Array.isArray(filters.tool) && filters.tool.length > 0) {
+    params.tool = filters.tool.join(",");
   }
   if (filters.minMs !== null) {
     params.min_ms = String(filters.minMs);
@@ -503,10 +513,10 @@ export function outcomeLabel(row) {
 }
 
 /** @type {ReadonlyArray<TrafficFilterCategory>} */
-export const TRAFFIC_FILTER_CATEGORIES = Object.freeze(["api", "git_sync", "local"]);
+export const TRAFFIC_FILTER_CATEGORIES = Object.freeze(["api", "git_sync", "tool", "local"]);
 
 /** @type {ReadonlyArray<TrafficFilterCategory>} */
-export const DEFAULT_TRAFFIC_CATEGORIES = Object.freeze(["api", "git_sync"]);
+export const DEFAULT_TRAFFIC_CATEGORIES = Object.freeze(["api", "git_sync", "tool"]);
 
 /**
  * Normalize a list of traffic filter categories into canonical order, never empty.
@@ -545,9 +555,9 @@ export function toggleTrafficCategory(current, category) {
 
 /**
  * Map active traffic category chips to `/api/event-log/view/*` query parameters:
- * - `["api", "git_sync"]` -> `{ filter: "network" }` (default: remote API + Git Sync + Link + failures/unfinished)
- * - `["api", "git_sync", "local"]` -> `{ filter: "all" }`
- * - any other subset -> `{ traffic: "<csv>" }`
+ * - `["api", "git_sync"]` -> `{ filter: "network" }` (remote API + Git Sync + Link + failures/unfinished)
+ * - `["api", "git_sync", "tool", "local"]` -> `{ filter: "all" }`
+ * - any other subset (including the default `["api", "git_sync", "tool"]` or `["tool"]`) -> `{ traffic: "<csv>" }`
  *
  * @param {ReadonlyArray<TrafficFilterCategory>} categories
  * @returns {Record<string, string>}
@@ -564,6 +574,24 @@ export function trafficQueryParams(categories) {
 }
 
 /**
+ * The external CLI tool identifier tagged on *row* (e.g. `"fdu"`, `"rg"`, `"gh"`, `"git"`),
+ * or `""` when the row is not tagged with a tool.
+ *
+ * @param {EventRow} row
+ * @returns {string}
+ */
+export function rowTool(row) {
+  if (typeof row.tool === "string" && row.tool.trim()) {
+    return row.tool.trim();
+  }
+  const attrs = row.attrs && typeof row.attrs === "object" ? row.attrs : null;
+  if (attrs && typeof attrs.tool === "string" && attrs.tool.trim()) {
+    return attrs.tool.trim();
+  }
+  return "";
+}
+
+/**
  * Derive a row's provider-agnostic traffic category from its server-emitted `traffic` field,
  * with a lightweight fallback for synthetic test rows that omit `traffic`.
  *
@@ -574,6 +602,7 @@ export function classifyRowTraffic(row) {
   if (
     row.traffic === "api" ||
     row.traffic === "git_sync" ||
+    row.traffic === "tool" ||
     row.traffic === "local" ||
     row.traffic === "link"
   ) {
@@ -587,6 +616,7 @@ export function classifyRowTraffic(row) {
   if (
     explicit === "api" ||
     explicit === "git_sync" ||
+    explicit === "tool" ||
     explicit === "local" ||
     explicit === "link"
   ) {
@@ -595,6 +625,7 @@ export function classifyRowTraffic(row) {
   if (typeof attrs.service === "string" && attrs.service) {
     return "api";
   }
+  const taggedTool = rowTool(row);
   if (row.kind === "subprocess") {
     if (
       row.name === "git fetch" ||
@@ -612,6 +643,9 @@ export function classifyRowTraffic(row) {
       row.name.startsWith("glab ")
     ) {
       return "api";
+    }
+    if (taggedTool) {
+      return "tool";
     }
   }
   if (row.kind === "job") {
@@ -632,6 +666,9 @@ export function classifyRowTraffic(row) {
       return "api";
     }
   }
+  if (taggedTool) {
+    return "tool";
+  }
   return "local";
 }
 
@@ -647,6 +684,8 @@ export function trafficLabel(traffic) {
       return "api";
     case "git_sync":
       return "git sync";
+    case "tool":
+      return "tool";
     case "link":
       return "link";
     default:

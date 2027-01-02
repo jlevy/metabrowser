@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+import sys
+from collections.abc import Sequence
+from types import ModuleType
+from typing import Any, cast
+
 import pytest
 
+from metabrowser import event_log_semantics as sem_mod
 from metabrowser.event_log_semantics import (
+    RowSemantics,
     build_caller,
     describe_item,
     describe_job,
     format_full_command,
+    register_tool_semantics,
 )
 
 
@@ -309,3 +317,132 @@ def test_gh_api_short_preview_flag_pairs_its_value() -> None:
         "endpoint": "repos/octo/demo/pulls/7",
         "flags": ["-p", "scarlet-witch"],
     }
+
+
+def test_register_tool_semantics_dispatches_and_falls_back_gracefully() -> None:
+    tool_id = "test_sem_tool"
+
+    def _parser(_name: str, args: Sequence[str]) -> RowSemantics | None:
+        if "--extract=graph" in args:
+            return RowSemantics(
+                cli="test_sem_tool --extract=graph",
+                summary="Extract symbol graph",
+                params={"mode": "graph"},
+            )
+        if "--boom" in args:
+            raise RuntimeError("broken parser")
+        return None
+
+    register_tool_semantics(tool_id, _parser)
+    try:
+        hit = describe_item(
+            "subprocess",
+            tool_id,
+            {"tool": tool_id, "args": ["--extract=graph", "<root>"]},
+        )
+        assert hit.cli == "test_sem_tool --extract=graph"
+        assert hit.summary == "Extract symbol graph"
+        assert hit.params == {"mode": "graph"}
+        assert hit.command == "test_sem_tool --extract=graph '<root>'"
+
+        # Returning None falls back to the generic POSIX parser.
+        fallback = describe_item(
+            "subprocess",
+            tool_id,
+            {"tool": tool_id, "args": ["--json", "-n", "query", "src/"]},
+        )
+        assert fallback.summary == "Run test_sem_tool (query)"
+        assert fallback.params == {"flags": ["--json", "-n"], "operands": ["query", "src/"]}
+
+        # Raising inside a custom parser never crashes log viewing.
+        boom = describe_item(
+            "subprocess",
+            tool_id,
+            {"tool": tool_id, "args": ["--boom", "target"]},
+        )
+        assert boom.summary == "Run test_sem_tool (target)"
+        assert boom.params == {"flags": ["--boom"], "operands": ["target"]}
+    finally:
+        with sem_mod._TOOL_SEMANTICS_LOCK:  # pyright: ignore[reportPrivateUsage]
+            sem_mod._TOOL_SEMANTICS.pop(tool_id, None)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_lazy_external_tool_registry_semantics_loads_once_and_tolerates_broken_specs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from metabrowser.external_tools import external_tool_registry
+    from metabrowser.plugin_loader.manifest import ExternalToolSpec
+
+    mod_name = "metabrowser_test_lazy_sem_mod"
+    mod = ModuleType(mod_name)
+    calls: list[list[str]] = []
+
+    def _parse(_name: str, args: Sequence[str]) -> RowSemantics:
+        calls.append(list(args))
+        return RowSemantics(summary=f"Lazy summary ({len(args)} args)", params={"count": len(args)})
+
+    cast(Any, mod).parse_lazy = _parse
+    monkeypatch.setitem(sys.modules, mod_name, mod)
+
+    reg = external_tool_registry()
+    reg.register_spec(
+        "lazy-plugin",
+        ExternalToolSpec(
+            id="lazy_cli",
+            binary="lazy_cli",
+            display_name="Lazy CLI",
+            semantics=f"{mod_name}:parse_lazy",
+        ),
+    )
+    reg.register_spec(
+        "broken-plugin",
+        ExternalToolSpec(
+            id="broken_cli",
+            binary="broken_cli",
+            display_name="Broken CLI",
+            semantics="nonexistent_metabrowser_module_xyz:missing_fn",
+        ),
+    )
+    try:
+        res1 = describe_item(
+            "subprocess", "lazy_cli", {"tool": "lazy_cli", "args": ["--fast", "a"]}
+        )
+        res2 = describe_item("subprocess", "lazy_cli", {"tool": "lazy_cli", "args": ["b"]})
+        assert res1.summary == "Lazy summary (2 args)"
+        assert res2.summary == "Lazy summary (1 args)"
+        assert len(calls) == 2
+
+        # Broken semantics spec degrades cleanly to generic POSIX fallback.
+        broken = describe_item(
+            "subprocess",
+            "broken_cli",
+            {"tool": "broken_cli", "args": ["--flag", "--", "-literal"]},
+        )
+        assert broken.summary == "Run broken_cli (-literal)"
+        assert broken.params == {"flags": ["--flag"], "operands": ["-literal"]}
+    finally:
+        with sem_mod._TOOL_SEMANTICS_LOCK:  # pyright: ignore[reportPrivateUsage]
+            sem_mod._TOOL_SEMANTICS.pop("lazy_cli", None)  # pyright: ignore[reportPrivateUsage]
+            sem_mod._FAILED_SEMANTICS_SPECS.clear()  # pyright: ignore[reportPrivateUsage]
+        with reg._lock:  # pyright: ignore[reportPrivateUsage]
+            reg._bindings.pop("lazy_cli", None)  # pyright: ignore[reportPrivateUsage]
+            reg._bindings.pop("broken_cli", None)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_generic_posix_fallback_parses_flags_operands_dashdash_and_version() -> None:
+    search = describe_item(
+        "subprocess",
+        "rg",
+        {"args": ["--json", "-i", "--max-count=10", "TODO", "src/"]},
+    )
+    assert search.cli == "rg --json -i --max-count=10 TODO src/"
+    assert search.command == "rg --json -i --max-count=10 TODO src/"
+    assert search.summary == "Run rg (TODO)"
+    assert search.params == {
+        "flags": ["--json", "-i", "--max-count=10"],
+        "operands": ["TODO", "src/"],
+    }
+
+    version = describe_item("subprocess", "rg", {"args": ["--version"]})
+    assert version.summary == "Check rg version"
+    assert version.params == {"flags": ["--version"]}

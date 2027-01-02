@@ -402,7 +402,7 @@ try {
         (bar) =>
           bar.box.width > 0 &&
           bar.box.height >= 1 - TOLERANCE_PX &&
-          bar.segCount === 4 &&
+          bar.segCount === 5 &&
           bar.box.top >= headerLayout.meter.top - TOLERANCE_PX &&
           bar.box.bottom <= headerLayout.meter.bottom + TOLERANCE_PX,
       ),
@@ -1221,7 +1221,7 @@ try {
       !popoverHeaderVisuals.footerClean.hasCliPill &&
       popoverHeaderVisuals.footerClean.hasOpenFullBtn &&
       popoverHeaderVisuals.legendVisible &&
-      popoverHeaderVisuals.legendSwatchCount === 4 &&
+      popoverHeaderVisuals.legendSwatchCount === 5 &&
       popoverHeaderVisuals.legendSummary.startsWith("4m:") &&
       popoverHeaderVisuals.bwDown.startsWith("↓ ") &&
       popoverHeaderVisuals.bwDown.endsWith("/s") &&
@@ -1308,7 +1308,7 @@ try {
     };
   })()`);
   check(
-    "compact popover header has unified top traffic choosers (API+Git Sync active, Local off), no duplicate live bar or raw filter bar, 4-col summary strip, and excludes local git CLI rows",
+    "compact popover header has unified top traffic choosers (API+Git Sync+Tools active, Local off), no duplicate live bar or raw filter bar, 4-col summary strip, and excludes local git CLI rows",
     networkOnlyTimeline.leakedGitNames.length === 0 &&
       networkOnlyTimeline.hasRawFilterBar === false &&
       networkOnlyTimeline.hasDuplicateLiveBar === false &&
@@ -1316,6 +1316,7 @@ try {
         JSON.stringify([
           ["api", "true"],
           ["git_sync", "true"],
+          ["tool", "true"],
           ["local", "false"],
         ]) &&
       JSON.stringify(networkOnlyTimeline.summaryLabels) ===

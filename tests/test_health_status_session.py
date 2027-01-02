@@ -86,6 +86,25 @@ def test_describe_health_preserves_two_plane_precedence_and_plain_folder_invaria
         by_name["Plane A unreachable overrides online and manual offline"]["defaultTab"] == "errors"
     )
 
+    # Local external-tool degradation (`depends_on_remote: false`) surfaces local copy instead
+    # of misleading remote-update copy on both plain folders and online checkouts.
+    folder_tool = by_name["folder degraded local tool (depends_on_remote: false)"]
+    assert folder_tool["level"] == "degraded"
+    assert folder_tool["label"] == "Degraded"
+    assert folder_tool["defaultTab"] == "errors"
+    assert folder_tool["summary"] == "fdu failed (2 consecutive failures)."
+    assert "remote" not in folder_tool["summary"].lower()
+    assert folder_tool["detailLines"] == []
+
+    checkout_tool = by_name["checkout degraded local tool only (depends_on_remote: false)"]
+    assert checkout_tool["level"] == "degraded"
+    assert checkout_tool["summary"] == "fdu failed (2 consecutive failures)."
+    assert "remote" not in checkout_tool["summary"].lower()
+
+    fallback_tool = by_name["folder degraded local tool without summary falls back to local copy"]
+    assert fallback_tool["level"] == "degraded"
+    assert fallback_tool["summary"] == "A local tool reported errors."
+
 
 def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
     steps: dict[str, dict[str, Any]],
@@ -117,7 +136,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "api",
     ]
     assert trailing[0]["height"] == 0
-    assert trailing[0]["shares"] == {"local": 0, "gitSync": 0, "api": 0, "error": 0}
+    assert trailing[0]["shares"] == {"local": 0, "tool": 0, "gitSync": 0, "api": 0, "error": 0}
     for bar in trailing[1:]:
         assert 0.08 <= bar["height"] <= 1.0
         assert abs(sum(bar["shares"].values()) - 1.0) <= 0.002
@@ -149,12 +168,35 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
     assert "↑ " in step["liveTip"] and "↓ " in step["liveTip"]
     assert step["liveTip"].index("↑ ") < step["liveTip"].index("↓ ")
 
+    # 7-tuple tool_ok scaling, bottom-to-top stacking (git_sync -> api -> tool -> error -> local),
+    # tie-break priority (error -> api -> gitSync -> tool -> local), 6-tuple backward compat,
+    # and per-tool 4m summary formatting.
+    assert step["toolTelemetry"] == {
+        "legacySixTupleToolOk": 0,
+        "toolOnlyKind": "tool",
+        "toolOnlyCount": 3,
+        "toolOnlyTip": "Now (live 10s): 3 tools · ↓ 8.0 KB",
+        "toolFilteredHeader": "tool",
+        "toolFilteredRemoteOnly": "idle",
+        "mixedStackOrder": ["git_sync", "api", "tool", "tool", "error", "local"],
+        "saturatedTieBreakCap4": {
+            "error": 1,
+            "api": 1,
+            "gitSync": 1,
+            "tool": 1,
+            "local": 0,
+        },
+        "summaryWithBreakdown": "4m: 3 tools (fdu: 3) · 12 local",
+        "summaryWithoutBreakdown": "4m: 3 tools",
+        "offlineToolSummary": "Local only · 4m: 2 tools (fdu: 2)",
+    }
+
     # Additive fixed-height request brick planning: 2 px contiguous slices (0 px gap, cap 7)
-    # in the compact header thumbnail; 3 px bricks + 2 px gaps (cap 9, 43 px in 46 px track)
+    # in the compact header thumbnail; 3 px bricks + 2 px gaps (cap 12, 58 px in 62 px track)
     # in the full-size popover chart so bricks and white-space gaps never alias on scaled
     # displays. Saturated bursts NEVER collapse into an unsubdivided solid slab — they fill
     # all `cap` bricks via largest-remainder with >= 1 brick per present category
-    # (tie-break: error -> api -> gitSync -> local) and mark `overflow: True`.
+    # (tie-break: error -> api -> gitSync -> tool -> local) and mark `overflow: True`.
     plans = step["tickPlans"]
     assert plans["idle"]["header"]["mode"] == "idle"
     assert plans["idle"]["popover"]["mode"] == "idle"
@@ -166,6 +208,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "overflow": False,
         "heightPx": 2,
         "local": 0,
+        "tool": 0,
         "gitSync": 0,
         "api": 1,
         "error": 0,
@@ -178,6 +221,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "overflow": False,
         "heightPx": 3,
         "local": 0,
+        "tool": 0,
         "gitSync": 0,
         "api": 1,
         "error": 0,
@@ -190,6 +234,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "overflow": False,
         "heightPx": 6,
         "local": 1,
+        "tool": 0,
         "gitSync": 0,
         "api": 2,
         "error": 0,
@@ -202,6 +247,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "overflow": False,
         "heightPx": 13,
         "local": 1,
+        "tool": 0,
         "gitSync": 0,
         "api": 2,
         "error": 0,
@@ -216,6 +262,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "overflow": False,
         "heightPx": 10,
         "local": 2,
+        "tool": 0,
         "gitSync": 0,
         "api": 3,
         "error": 0,
@@ -228,6 +275,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "overflow": False,
         "heightPx": 23,
         "local": 2,
+        "tool": 0,
         "gitSync": 0,
         "api": 3,
         "error": 0,
@@ -243,6 +291,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "overflow": True,
         "heightPx": 10,
         "local": 1,
+        "tool": 0,
         "gitSync": 1,
         "api": 2,
         "error": 1,
@@ -255,6 +304,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "overflow": False,
         "heightPx": 58,
         "local": 3,
+        "tool": 0,
         "gitSync": 3,
         "api": 4,
         "error": 2,
@@ -269,6 +319,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "overflow": True,
         "heightPx": 10,
         "local": 1,
+        "tool": 0,
         "gitSync": 1,
         "api": 3,
         "error": 0,
@@ -281,6 +332,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "overflow": True,
         "heightPx": 58,
         "local": 2,
+        "tool": 0,
         "gitSync": 3,
         "api": 7,
         "error": 0,
@@ -295,6 +347,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "overflow": True,
         "heightPx": 10,
         "local": 2,
+        "tool": 0,
         "gitSync": 1,
         "api": 1,
         "error": 1,
@@ -307,6 +360,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "overflow": True,
         "heightPx": 58,
         "local": 9,
+        "tool": 0,
         "gitSync": 1,
         "api": 1,
         "error": 1,
@@ -320,6 +374,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "overflow": False,
         "heightPx": 2,
         "local": 1,
+        "tool": 0,
         "gitSync": 0,
         "api": 0,
         "error": 0,
@@ -332,6 +387,7 @@ def test_scale_activity_bars_bounds_heights_and_prioritizes_errors(
         "overflow": False,
         "heightPx": 3,
         "local": 1,
+        "tool": 0,
         "gitSync": 0,
         "api": 0,
         "error": 0,
@@ -444,6 +500,17 @@ def test_health_monitor_etag_cadence_visibility_pause_and_plane_a_hooks(
         {"manual_offline": False, "reason": "user_manual_online"},
         {"hint": "online", "reason": "user_check"},
     ]
+    assert step["toolFolderCadence"] == {
+        "folderIdleDelayMs": 30000,
+        "folderToolInFlightDelayMs": 250,
+        "folderToolInFlightSnap": {"tool": 1, "byTool": {"fdu": 1}},
+        "folderToolGlideDelayMs": 500,
+        "requests": [
+            {"method": "GET", "url": "/api/health"},
+            {"method": "GET", "url": "/api/health"},
+            {"method": "GET", "url": "/api/health"},
+        ],
+    }
 
 
 def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
@@ -470,6 +537,12 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
         {"mode": "idle", "count": 0},
         {"mode": "idle", "count": 0},
     ]
+    # Closed header conveyor wakes and paints discrete tool bricks for 7-tuple tool_ok > 0.
+    assert step["headerClosedToolCheck"] == {
+        "conveyorActiveOnTool": True,
+        "trailingBarKind": "tool",
+        "trailingToolTicks": 2,
+    }
 
     # Popover header pairs fixed-width status badge + Work offline + Refresh on left and
     # active/idle badge on upper right, with the unified interactive category chooser
@@ -490,11 +563,12 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
         "github",
     ]
     assert step["legendOnline"]["offlineAttr"] == "false"
-    assert step["legendOnline"]["legendKeys"] == ["api", "git_sync", "local", "error"]
-    assert step["legendOnline"]["legendLabels"] == ["API", "Git Sync", "Local", "Errors"]
+    assert step["legendOnline"]["legendKeys"] == ["api", "git_sync", "tool", "local", "error"]
+    assert step["legendOnline"]["legendLabels"] == ["API", "Git Sync", "Tools", "Local", "Errors"]
     assert step["legendOnline"]["legendToggleStates"] == [
         ["api", "true"],
         ["git_sync", "true"],
+        ["tool", "true"],
         ["local", "false"],
     ]
     assert step["legendOnline"]["legendAboveMeter"] is True
@@ -580,8 +654,10 @@ def test_mounted_control_lazy_loads_event_log_and_keeps_tooltip_pointer_only(
     assert step["legendOffline"]["legendOfflineAttr"] == "true"
     assert step["legendOffline"]["apiPaused"] == "true"
     assert step["legendOffline"]["gitSyncPaused"] == "true"
+    assert step["legendOffline"]["toolPaused"] == "false"
     assert "paused" in step["legendOffline"]["apiTip"]
     assert "paused" in step["legendOffline"]["gitSyncTip"]
+    assert "active while offline" in step["legendOffline"]["toolTip"]
     assert step["legendOffline"]["summary"] == "Local only · 4m: Local hidden"
     assert step["liveStreaming"] == {
         "refreshedOnActivityChange": True,
@@ -622,13 +698,13 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
         "rereadFiles",
         "notifyRefresh:false",
     ]
-    # Compact popover removes cluttered raw Kind/Status/At least/Order bar, renders 3 color-coded
+    # Compact popover removes cluttered raw Kind/Status/At least/Order bar, renders 4 color-coded
     # category chips (never allowing 0), shows semantic traffic badges without noisy "ok", and
     # locks a 4-column summary strip (Records | Spans | Unfinished | Covers, no From column).
     compact = step["compactPopoverCheck"]
     assert compact["hasRawFilterBar"] is False
-    assert compact["chipValues"] == ["api", "git_sync", "local"]
-    assert compact["chipLabels"] == ["API", "Git Sync", "Local"]
+    assert compact["chipValues"] == ["api", "git_sync", "tool", "local"]
+    assert compact["chipLabels"] == ["API", "Git Sync", "Tools", "Local"]
     assert compact["summaryIsCompactGrid"] is True
     assert compact["summaryCoversNodeReused"] is True
     assert [s["label"] for s in compact["summaryStats"]] == [
@@ -695,12 +771,23 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
     ]
     assert cli_detail["hasCallerJob"] is True
     assert cli_detail["hasEllipsisValue"] is False
-    assert compact["categoriesAfterFinalToggle"] == ["api", "git_sync", "local"]
+    assert compact["categoriesAfterFinalToggle"] == ["api", "git_sync", "tool", "local"]
     assert compact["compactRequests"] == [
-        {"route": "timeline", "params": {"order": "newest", "filter": "network", "limit": "40"}},
+        {
+            "route": "timeline",
+            "params": {"order": "newest", "traffic": "api,git_sync,tool", "limit": "40"},
+        },
+        {
+            "route": "timeline",
+            "params": {"order": "newest", "traffic": "api,git_sync,tool", "limit": "40"},
+        },
         {"route": "timeline", "params": {"order": "newest", "filter": "network", "limit": "40"}},
         {"route": "timeline", "params": {"order": "newest", "traffic": "api", "limit": "40"}},
         {"route": "timeline", "params": {"order": "newest", "filter": "network", "limit": "40"}},
+        {
+            "route": "timeline",
+            "params": {"order": "newest", "traffic": "api,git_sync,tool", "limit": "40"},
+        },
         {"route": "timeline", "params": {"order": "newest", "filter": "all", "limit": "40"}},
     ]
 
@@ -741,6 +828,10 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
         },
         {"route": "slowest", "params": {"filter": "network", "limit": "40"}},
         {"route": "slowest", "params": {"kind": "probe", "filter": "network", "limit": "40"}},
+        {
+            "route": "slowest",
+            "params": {"kind": "probe", "traffic": "api,git_sync,tool", "limit": "40"},
+        },
         {"route": "slowest", "params": {"kind": "probe", "filter": "all", "limit": "40"}},
         {
             "route": "timeline",
@@ -752,7 +843,10 @@ def test_refresh_probes_when_offline_and_live_minibrowser_switches_routes_and_fi
         },
     ]
     assert step["liveViewChanges"] == ["latency", "timeline"]
-    assert step["liveCategoriesChanges"] == [["api", "git_sync", "local"]]
+    assert step["liveCategoriesChanges"] == [
+        ["api", "git_sync", "tool"],
+        ["api", "git_sync", "tool", "local"],
+    ]
     assert step["liveFilterChanges"] == ["all"]
     assert step["silentRefreshCheck"] == {
         "rowKeysAfter": ["1:11", "1:10", "1:9"],
@@ -817,11 +911,98 @@ def test_full_logs_overlay_tracks_lazy_tab_click_and_keyboard_navigation(
         {"action": "setView", "view": "latency"},
         {"action": "setView", "view": "kinds"},
         {"action": "mount", "view": "timeline"},
-        {"action": "popoverSetCategories", "categories": ["api", "git_sync", "local"]},
+        {"action": "popoverSetCategories", "categories": ["api", "git_sync", "tool", "local"]},
     ]
     assert step["selectedAfterKeys"] == ["By kind"]
-    assert step["popoverCategoriesInitial"] == ["api", "git_sync"]
-    assert step["popoverCategoriesAfterOverlaySync"] == ["api", "git_sync", "local"]
+    assert step["popoverCategoriesInitial"] == ["api", "git_sync", "tool"]
+    assert step["popoverCategoriesAfterOverlaySync"] == ["api", "git_sync", "tool", "local"]
+
+
+def test_fetch_plugin_data_stream_wakes_menumeter_after_250ms_and_clears_when_fast() -> None:
+    """Slow progressive plugin streams nudge MenuMeter at 250 ms; fast streams clear the timer."""
+    node = require_node()
+    script = r"""
+const assert = require("node:assert/strict");
+const { createSdkSandbox } = require("./tests/dom/sdk-sandbox.js");
+
+(async () => {
+  const timers = [];
+  let nextId = 1;
+  let wakeCalls = 0;
+  let releaseSlow = null;
+
+  const sandbox = createSdkSandbox({
+    setTimeout(cb, ms) {
+      const entry = { id: nextId++, cb, ms, cleared: false };
+      timers.push(entry);
+      return entry.id;
+    },
+    clearTimeout(id) {
+      const entry = timers.find((t) => t.id === id);
+      if (entry) entry.cleared = true;
+    },
+    MetabrowserNetworkStatus: {
+      checkNow() {
+        wakeCalls += 1;
+      },
+    },
+    fetch: async (url) => {
+      if (url.includes("/fast")) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: (k) => (k.toLowerCase() === "content-type" ? "application/json" : null) },
+          json: async () => ({ ok: true }),
+        };
+      }
+      await new Promise((resolve) => {
+        releaseSlow = resolve;
+      });
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (k) => (k.toLowerCase() === "content-type" ? "application/json" : null) },
+        json: async () => ({ slow: true }),
+      };
+    },
+  });
+
+  // 1. Fast call (<250 ms) arms the 250 ms timer and clears it in finally -> 0 wake calls.
+  const fastResult = await sandbox.metabrowser.fetchPluginDataStream("code-analysis", "fast", {});
+  assert.deepEqual(fastResult, { ok: true });
+  assert.equal(timers.length, 1);
+  assert.equal(timers[0].ms, 250);
+  assert.equal(timers[0].cleared, true);
+  assert.equal(wakeCalls, 0);
+
+  // 2. Slow call (>250 ms) fires checkNow() once when the 250 ms timer triggers, then clears cleanly.
+  const slowPromise = sandbox.metabrowser.fetchPluginDataStream("code-analysis", "slow", {});
+  assert.equal(timers.length, 2);
+  assert.equal(timers[1].ms, 250);
+  assert.equal(timers[1].cleared, false);
+  timers[1].cb();
+  assert.equal(wakeCalls, 1);
+  releaseSlow();
+  const slowResult = await slowPromise;
+  assert.deepEqual(slowResult, { slow: true });
+  assert.equal(timers[1].cleared, true);
+
+  process.stdout.write(JSON.stringify({ ok: true }));
+})().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});
+"""
+    result = subprocess.run(
+        [node, "-e", script],
+        capture_output=True,
+        text=True,
+        timeout=SESSION_TIMEOUT_S,
+        check=False,
+        cwd=ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {"ok": True}
 
 
 def test_diagnostics_strip_distinguishes_local_vs_remote_runs_check_now_and_shows_recent_recovery(

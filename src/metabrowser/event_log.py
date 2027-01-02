@@ -100,8 +100,8 @@ ProcessRole = Literal["served", "one_shot"]
 Policy = Literal["enabled", "disabled", "suppressed", "startup_failed"]
 PolicySource = Literal["default", "environment", "served_directory", "startup"]
 WriterState = Literal["recording", "paused", "unavailable", "not_started"]
-TrafficCategory = Literal["api", "git_sync", "local", "link"]
-TRAFFIC_CATEGORIES: Final[tuple[str, ...]] = ("api", "git_sync", "local", "link")
+TrafficCategory = Literal["api", "git_sync", "tool", "local", "link"]
+TRAFFIC_CATEGORIES: Final[tuple[str, ...]] = ("api", "git_sync", "tool", "local", "link")
 KINDS: Final[tuple[str, ...]] = (
     "request",
     "job",
@@ -368,6 +368,8 @@ def classify_traffic(
         return "api"
     if explicit == "git_sync":
         return "git_sync"
+    if explicit == "tool":
+        return "tool"
     if explicit == "local":
         return "local"
     if explicit == "link":
@@ -381,7 +383,10 @@ def classify_traffic(
         if name in _UPSTREAM_GIT_NAMES or (name == "git remote" and _is_upstream_git_remote(meta)):
             return "git_sync"
         if name == "git" or name.startswith("git "):
-            return "git_sync" if meta.get("network") is True else "local"
+            if meta.get("network") is True:
+                return "git_sync"
+            tool = meta.get("tool")
+            return "tool" if isinstance(tool, str) and tool else "local"
         if (
             name == "gh"
             or name.startswith("gh ")
@@ -391,6 +396,9 @@ def classify_traffic(
             or (isinstance(meta.get("host"), str) and bool(meta["host"]))
         ):
             return "api"
+        tool = meta.get("tool")
+        if isinstance(tool, str) and tool:
+            return "tool"
         return "local"
     if kind == "job":
         if (
@@ -435,6 +443,30 @@ def classify_provider(
             return "github"
         if lowered == "gitlab.com" or lowered.endswith(".gitlab.com"):
             return "gitlab"
+    return None
+
+
+def classify_tool(
+    kind: str,
+    name: str,
+    attrs: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Identify the CLI tool tag for a span or record (e.g. ``"fdu"``, ``"rg"``, ``"gh"``, ``"git"``).
+
+    Honors explicit ``attrs["tool"]`` first; for legacy ``gh``/``git`` subprocess records
+    recorded without ``attrs["tool"]``, falls back to the subprocess program basename so
+    ``?tool=gh`` and ``?tool=git`` work seamlessly across older and newer segments.
+    """
+
+    meta = attrs if attrs is not None else {}
+    explicit = meta.get("tool")
+    if isinstance(explicit, str) and explicit:
+        return explicit
+    if kind == "subprocess":
+        program = name.split(" ", 1)[0].strip()
+        base = os.path.basename(program) if program else ""
+        if base in ("gh", "git"):
+            return base
     return None
 
 
@@ -484,7 +516,7 @@ def _span_category(kind: str, name: str, attrs: Mapping[str, Any]) -> TrafficCat
     if kind == "probe":
         return traffic
     if kind == "subprocess":
-        return traffic if traffic in ("api", "git_sync") else None
+        return traffic if traffic in ("api", "git_sync", "tool") else None
     return None
 
 
@@ -511,11 +543,13 @@ def _span_bytes(category: TrafficCategory, attrs: Mapping[str, Any]) -> tuple[in
 
 class ActivityMeter:
     """In-memory rolling bucket counter (:data:`ACTIVITY_WINDOW_S` / :data:`ACTIVITY_BUCKET_S`)
-    for remote API, Git Sync, Error, and Local server activity.
+    for remote API, Git Sync, external CLI Tools, Error, and Local server activity.
 
     Uses a Tier 5 leaf :class:`threading.Lock` (never held across ``await`` or I/O),
     performs zero disk writes, and stays active even when ``METABROWSER_EVENT_LOG=0``.
-    Each bucket holds ``[api_ok, git_sync_ok, error_count, local_count, bytes_in, bytes_out]``.
+    Each bucket holds
+    ``[api_ok, git_sync_ok, error_count, local_count, bytes_in, bytes_out, tool_ok]``
+    (``tool_ok`` appended at index 6 so 6-tuple readers degrade cleanly).
     """
 
     def __init__(
@@ -536,10 +570,11 @@ class ActivityMeter:
         self._window_s = window_s
         self._count = window_s // bucket_s
         self._clock = clock
-        self._buckets: list[list[int]] = [[0, 0, 0, 0, 0, 0] for _ in range(self._count)]
+        self._buckets: list[list[int]] = [[0, 0, 0, 0, 0, 0, 0] for _ in range(self._count)]
+        self._tool_buckets: list[dict[str, list[int]]] = [{} for _ in range(self._count)]
         self._head_slot: int | None = None
         self._next_token = 1
-        self._in_flight: dict[int, tuple[TrafficCategory, str]] = {}
+        self._in_flight: dict[int, tuple[TrafficCategory, str, str | None]] = {}
 
     def _advance_locked(self, slot: int) -> None:
         if self._head_slot is None:
@@ -549,10 +584,13 @@ class ActivityMeter:
         if delta <= 0:
             return
         if delta >= self._count:
-            self._buckets = [[0, 0, 0, 0, 0, 0] for _ in range(self._count)]
+            self._buckets = [[0, 0, 0, 0, 0, 0, 0] for _ in range(self._count)]
+            self._tool_buckets = [{} for _ in range(self._count)]
         else:
             del self._buckets[:delta]
-            self._buckets.extend([0, 0, 0, 0, 0, 0] for _ in range(delta))
+            self._buckets.extend([0, 0, 0, 0, 0, 0, 0] for _ in range(delta))
+            del self._tool_buckets[:delta]
+            self._tool_buckets.extend({} for _ in range(delta))
         self._head_slot = slot
 
     def _record_locked(
@@ -562,6 +600,7 @@ class ActivityMeter:
         outcome: str,
         bytes_in: int,
         bytes_out: int,
+        tool: str | None = None,
     ) -> None:
         slot = int(self._clock() // self._bucket_s)
         self._advance_locked(slot)
@@ -575,6 +614,11 @@ class ActivityMeter:
         elif category == "git_sync":
             if outcome == "ok":
                 bucket[1] += 1
+            elif is_failure:
+                bucket[2] += 1
+        elif category == "tool":
+            if outcome == "ok":
+                bucket[6] += 1
             elif is_failure:
                 bucket[2] += 1
         elif category == "link":
@@ -592,14 +636,27 @@ class ActivityMeter:
             bucket[4] += bytes_in
         if bytes_out > 0:
             bucket[5] += bytes_out
+        if tool and (outcome == "ok" or is_failure or bytes_in > 0):
+            tool_map = self._tool_buckets[-1]
+            counts = tool_map.get(tool)
+            if counts is None:
+                counts = [0, 0, 0]
+                tool_map[tool] = counts
+            if outcome == "ok":
+                counts[0] += 1
+            elif is_failure:
+                counts[1] += 1
+            if bytes_in > 0:
+                counts[2] += bytes_in
 
-    def enter(self, category: TrafficCategory, name: str) -> int:
+    def enter(self, category: TrafficCategory, name: str, *, tool: str | None = None) -> int:
         """Mark one *category* operation named *name* as in flight; returns its token."""
 
+        clean_tool = tool if tool else None
         with self._lock:
             token = self._next_token
             self._next_token += 1
-            self._in_flight[token] = (category, name)
+            self._in_flight[token] = (category, name, clean_tool)
             return token
 
     def leave(
@@ -609,6 +666,7 @@ class ActivityMeter:
         outcome: str = "ok",
         bytes_in: int = 0,
         bytes_out: int = 0,
+        tool: str | None = None,
     ) -> None:
         """Complete an in-flight operation and increment the current :data:`ACTIVITY_BUCKET_S` bucket."""
 
@@ -616,11 +674,13 @@ class ActivityMeter:
             entry = self._in_flight.pop(token, None)
             if entry is None:
                 return
+            resolved_tool = tool if tool else entry[2]
             self._record_locked(
                 entry[0],
                 outcome=outcome,
                 bytes_in=max(0, bytes_in),
                 bytes_out=max(0, bytes_out),
+                tool=resolved_tool,
             )
 
     def record(
@@ -630,15 +690,18 @@ class ActivityMeter:
         outcome: str = "ok",
         bytes_in: int = 0,
         bytes_out: int = 0,
+        tool: str | None = None,
     ) -> None:
         """Record a completed operation that was not entered as in flight."""
 
+        clean_tool = tool if tool else None
         with self._lock:
             self._record_locked(
                 category,
                 outcome=outcome,
                 bytes_in=max(0, bytes_in),
                 bytes_out=max(0, bytes_out),
+                tool=clean_tool,
             )
 
     def snapshot_with_clock(self) -> tuple[dict[str, Any], int, int]:
@@ -651,10 +714,39 @@ class ActivityMeter:
             offset_ms = max(0, min(self._bucket_s * 1000 - 1, offset_ms))
             self._advance_locked(slot)
             buckets = [list(bucket) for bucket in self._buckets]
-            api_names = [name for cat, name in self._in_flight.values() if cat == "api"]
-            git_sync_names = [name for cat, name in self._in_flight.values() if cat == "git_sync"]
-            local_names = [name for cat, name in self._in_flight.values() if cat == "local"]
-            names = [*api_names, *git_sync_names, *local_names][:ACTIVITY_IN_FLIGHT_NAMES_LIMIT]
+            api_names: list[str] = []
+            git_sync_names: list[str] = []
+            tool_names: list[str] = []
+            local_names: list[str] = []
+            by_tool: dict[str, int] = {}
+            for cat, name, tool in self._in_flight.values():
+                if cat == "api":
+                    api_names.append(name)
+                elif cat == "git_sync":
+                    git_sync_names.append(name)
+                elif cat == "tool":
+                    tool_names.append(name)
+                elif cat == "local":
+                    local_names.append(name)
+                if tool:
+                    by_tool[tool] = by_tool.get(tool, 0) + 1
+            names = [*api_names, *git_sync_names, *tool_names, *local_names][
+                :ACTIVITY_IN_FLIGHT_NAMES_LIMIT
+            ]
+            tool_totals: dict[str, list[int]] = {}
+            for tool_map in self._tool_buckets:
+                for tid, counts in tool_map.items():
+                    agg = tool_totals.get(tid)
+                    if agg is None:
+                        tool_totals[tid] = [counts[0], counts[1], counts[2]]
+                    else:
+                        agg[0] += counts[0]
+                        agg[1] += counts[1]
+                        agg[2] += counts[2]
+            tools = {
+                tid: {"ok": counts[0], "errors": counts[1], "bytes_in": counts[2]}
+                for tid, counts in sorted(tool_totals.items())
+            }
             snap = {
                 "bucket_s": self._bucket_s,
                 "rate_window_s": self._rate_window_s,
@@ -662,9 +754,12 @@ class ActivityMeter:
                 "in_flight": {
                     "api": len(api_names),
                     "git_sync": len(git_sync_names),
+                    "tool": len(tool_names),
                     "local": len(local_names),
+                    "by_tool": dict(sorted(by_tool.items())[:ACTIVITY_IN_FLIGHT_NAMES_LIMIT]),
                     "names": names,
                 },
+                "tools": tools,
                 "buckets": buckets,
             }
             return snap, slot, offset_ms
@@ -680,7 +775,8 @@ class ActivityMeter:
         with self._lock:
             if clock is not None:
                 self._clock = clock
-            self._buckets = [[0, 0, 0, 0, 0, 0] for _ in range(self._count)]
+            self._buckets = [[0, 0, 0, 0, 0, 0, 0] for _ in range(self._count)]
+            self._tool_buckets = [{} for _ in range(self._count)]
             self._head_slot = None
             self._in_flight.clear()
 
@@ -700,10 +796,10 @@ def activity_snapshot_with_clock() -> tuple[dict[str, Any], int, int]:
     return _activity_meter.snapshot_with_clock()
 
 
-def enter_activity(category: TrafficCategory, name: str) -> int:
+def enter_activity(category: TrafficCategory, name: str, *, tool: str | None = None) -> int:
     """Register an in-flight activity directly on the process-wide :class:`ActivityMeter`."""
 
-    return _activity_meter.enter(category, name)
+    return _activity_meter.enter(category, name, tool=tool)
 
 
 def leave_activity(
@@ -712,10 +808,11 @@ def leave_activity(
     outcome: str = "ok",
     bytes_in: int = 0,
     bytes_out: int = 0,
+    tool: str | None = None,
 ) -> None:
     """Complete a direct :func:`enter_activity` token on the process-wide meter."""
 
-    _activity_meter.leave(token, outcome=outcome, bytes_in=bytes_in, bytes_out=bytes_out)
+    _activity_meter.leave(token, outcome=outcome, bytes_in=bytes_in, bytes_out=bytes_out, tool=tool)
 
 
 def reset_activity_meter(*, clock: Callable[[], float] | None = None) -> ActivityMeter:
@@ -725,11 +822,18 @@ def reset_activity_meter(*, clock: Callable[[], float] | None = None) -> Activit
     return _activity_meter
 
 
+def _span_tool(attrs: Mapping[str, Any]) -> str | None:
+    tool = attrs.get("tool")
+    return tool if isinstance(tool, str) and tool else None
+
+
 def _start_meter_span(target: Span) -> None:
     category = _span_category(target.kind, target.name, target.attrs)
     if category is not None:
         target._meter_category = category
-        target._meter_token = _activity_meter.enter(category, target.name)
+        target._meter_token = _activity_meter.enter(
+            category, target.name, tool=_span_tool(target.attrs)
+        )
 
 
 def _finish_meter_span(target: Span, outcome: Outcome) -> None:
@@ -737,15 +841,20 @@ def _finish_meter_span(target: Span, outcome: Outcome) -> None:
     category = target._meter_category or _span_category(target.kind, target.name, target.attrs)
     target._meter_token = None
     target._meter_category = None
+    tool = _span_tool(target.attrs)
     if category is None:
         if token is not None:
-            _activity_meter.leave(token, outcome=outcome)
+            _activity_meter.leave(token, outcome=outcome, tool=tool)
         return
     bytes_in, bytes_out = _span_bytes(category, target.attrs)
     if token is not None:
-        _activity_meter.leave(token, outcome=outcome, bytes_in=bytes_in, bytes_out=bytes_out)
+        _activity_meter.leave(
+            token, outcome=outcome, bytes_in=bytes_in, bytes_out=bytes_out, tool=tool
+        )
     else:
-        _activity_meter.record(category, outcome=outcome, bytes_in=bytes_in, bytes_out=bytes_out)
+        _activity_meter.record(
+            category, outcome=outcome, bytes_in=bytes_in, bytes_out=bytes_out, tool=tool
+        )
 
 
 class Span:
@@ -2099,6 +2208,7 @@ __all__ = [
     "activity_snapshot_with_clock",
     "begin",
     "classify_provider",
+    "classify_tool",
     "classify_traffic",
     "client_id",
     "close_log",

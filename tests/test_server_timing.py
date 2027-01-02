@@ -33,7 +33,7 @@ from metabrowser import server, server_timing
 from tests.loop_gate import held_until
 from tests.required_tools import require_git
 
-METRIC = re.compile(r"([a-z]+);dur=([0-9.]+)")
+METRIC = re.compile(r"([a-z0-9_-]+);dur=([0-9.]+)")
 
 
 def _metrics(header: str) -> dict[str, float]:
@@ -437,6 +437,32 @@ def test_processes_whose_time_another_phase_took_are_still_counted() -> None:
         )
     finally:
         server_timing.end(record, token)
+
+
+def test_multi_tool_process_counts_and_git_alias_share_server_timing_header() -> None:
+    record, token = server_timing.begin()
+    try:
+        record.add("fdu", 14.2)
+        server_timing.tool_process_started("fdu")
+        server_timing.tool_process_started("fdu")
+        record.add("git", 2.5)
+        server_timing.git_process_started()
+        record.add("read", 1.0)
+        server_timing.tool_process_started("tool_v2-cli")
+
+        header = server_timing.header_value(record, 20.0)
+        assert header == (
+            'srv;dur=20.0, fdu;dur=14.2;desc="2 processes", '
+            'git;dur=2.5;desc="1 process", read;dur=1.0, '
+            'tool_v2-cli;desc="1 process"'
+        )
+        assert _metrics(header) == {"srv": 20.0, "fdu": 14.2, "git": 2.5, "read": 1.0}
+        assert record.tool_processes() == {"fdu": 2, "git": 1, "tool_v2-cli": 1}
+        assert record.git_processes() == 1
+    finally:
+        server_timing.end(record, token)
+    server_timing.tool_process_started("fdu")
+    assert record.tool_processes() == {"fdu": 2, "git": 1, "tool_v2-cli": 1}
 
 
 def test_a_git_route_counts_the_processes_it_started(tmp_path: Path) -> None:

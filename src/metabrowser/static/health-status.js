@@ -100,28 +100,32 @@
   const CONVEYOR_MAX_SLOTS = 64;
   const PENDING_PROVIDERS_KEY = Symbol.for("metabrowser.pendingHealthProviders");
   /** @type {ReadonlyArray<TrafficFilterCategory>} */
-  const ALL_TRAFFIC_CATEGORIES = Object.freeze(["api", "git_sync", "local"]);
+  const ALL_TRAFFIC_CATEGORIES = Object.freeze(["api", "git_sync", "tool", "local"]);
   /** @type {ReadonlyArray<TrafficFilterCategory>} */
   const REMOTE_TRAFFIC_CATEGORIES = Object.freeze(["api", "git_sync"]);
+  /** @type {ReadonlyArray<TrafficFilterCategory>} */
+  const HEADER_TRAFFIC_CATEGORIES = Object.freeze(["api", "git_sync", "tool"]);
 
   /**
    * @typedef {"online" | "degraded" | "offline" | "disconnected"} HealthLevel
    * @typedef {"ok" | "reconnecting" | "unreachable"} SseState
    * @typedef {"folder" | "checkout" | "mirror"} SourceMode
    * @typedef {"errors" | "timeline" | "kinds" | "latency" | "github"} PopoverTab
-   * @typedef {"idle" | "local" | "git_sync" | "api" | "error"} ActivityBarKind
-   * @typedef {"local" | "git_sync" | "api" | "error"} ActivityBrickCategory
+   * @typedef {"idle" | "local" | "tool" | "git_sync" | "api" | "error"} ActivityBarKind
+   * @typedef {"local" | "tool" | "git_sync" | "api" | "error"} ActivityBrickCategory
    * @typedef {"fixed" | "bytes" | "latency"} ActivityBarSliceMode
-   * @typedef {"api" | "git_sync" | "local"} TrafficFilterCategory
+   * @typedef {"api" | "git_sync" | "tool" | "local"} TrafficFilterCategory
    * @typedef {{
    *   id: string,
    *   level: HealthLevel | "unknown",
    *   summary?: string,
+   *   detail?: string,
    *   last_ok_at?: string | null,
    *   refreshing?: boolean,
    *   reset_at?: string | null,
    *   consecutive_failures?: number,
    *   dependsOnRemote?: boolean,
+   *   depends_on_remote?: boolean,
    * }} HealthSubsystem
    * @typedef {{
    *   target: string | null,
@@ -181,10 +185,23 @@
    *   recent_transitions?: ReadonlyArray<unknown>,
    * }} ConnectivitySnapshot
    * @typedef {{
+   *   ok?: number,
+   *   errors?: number,
+   *   bytes_in?: number,
+   * }} ActivityToolStats
+   * @typedef {{
    *   bucket_s?: number,
    *   rate_window_s?: number,
    *   window_s?: number,
-   *   in_flight?: { api?: number, git_sync?: number, local?: number, names?: ReadonlyArray<string> },
+   *   in_flight?: {
+   *     api?: number,
+   *     git_sync?: number,
+   *     tool?: number,
+   *     local?: number,
+   *     by_tool?: Record<string, number>,
+   *     names?: ReadonlyArray<string>,
+   *   },
+   *   tools?: Record<string, ActivityToolStats>,
    *   buckets?: ReadonlyArray<ReadonlyArray<number>>,
    * }} ActivitySnapshot
    * @typedef {{
@@ -223,7 +240,9 @@
    *   inFlight: Readonly<{
    *     api: number,
    *     gitSync: number,
+   *     tool: number,
    *     local: number,
+   *     byTool: Readonly<Record<string, number>>,
    *     names: ReadonlyArray<string>,
    *   }>,
    *   subsystems: ReadonlyArray<HealthSubsystem>,
@@ -240,6 +259,7 @@
    * }} DescribedHealth
    * @typedef {{
    *   local: number,
+   *   tool: number,
    *   gitSync: number,
    *   api: number,
    *   error: number,
@@ -249,6 +269,7 @@
    *   kind: ActivityBarKind,
    *   apiOk: number,
    *   gitSyncOk: number,
+   *   toolOk: number,
    *   errorCount: number,
    *   localCount: number,
    *   bytes: number,
@@ -267,7 +288,7 @@
    *   headSlot?: number | null,
    *   slotOffsetMs?: number | null,
    *   receivedAtMs?: number,
-   *   inFlight?: { api?: number, gitSync?: number, git_sync?: number, local?: number },
+   *   inFlight?: { api?: number, gitSync?: number, git_sync?: number, tool?: number, local?: number },
    *   refreshing?: boolean,
    * }} ActivityConveyorIngest
    * @typedef {{
@@ -308,9 +329,11 @@
    * }} ActivityIntervalSettings
    * @typedef {{
    *   totalLocal: number,
+   *   totalTool: number,
    *   totalGitSync: number,
    *   totalApi: number,
    *   totalErr: number,
+   *   tools: Readonly<Record<string, Readonly<{ ok: number, errors: number, bytesIn: number }>>>,
    *   totalBytesIn: number,
    *   totalBytesOut: number,
    *   totalBytes: number,
@@ -478,7 +501,7 @@
       if (!Array.isArray(bucket)) {
         continue;
       }
-      for (let index = 0; index < 6; index += 1) {
+      for (let index = 0; index < bucket.length; index += 1) {
         if (nonNegative(bucket[index]) > 0) {
           return true;
         }
@@ -497,6 +520,7 @@
    *   overflow: boolean,
    *   heightPx: number,
    *   local: number,
+   *   tool: number,
    *   gitSync: number,
    *   api: number,
    *   error: number,
@@ -511,7 +535,7 @@
    */
 
   /** @type {Readonly<ActivityBarShares>} */
-  const IDLE_SHARES = Object.freeze({ local: 0, gitSync: 0, api: 0, error: 0 });
+  const IDLE_SHARES = Object.freeze({ local: 0, tool: 0, gitSync: 0, api: 0, error: 0 });
   /** @type {Readonly<ActivityBarTickPlan>} */
   const IDLE_TICK_PLAN = Object.freeze({
     mode: /** @type {ActivityBarTickMode} */ ("idle"),
@@ -521,6 +545,7 @@
     overflow: false,
     heightPx: 0,
     local: 0,
+    tool: 0,
     gitSync: 0,
     api: 0,
     error: 0,
@@ -531,6 +556,7 @@
     kind: /** @type {ActivityBarKind} */ ("idle"),
     apiOk: 0,
     gitSyncOk: 0,
+    toolOk: 0,
     errorCount: 0,
     localCount: 0,
     bytes: 0,
@@ -550,6 +576,7 @@
       left.height === right.height &&
       left.apiOk === right.apiOk &&
       left.gitSyncOk === right.gitSyncOk &&
+      left.toolOk === right.toolOk &&
       left.errorCount === right.errorCount &&
       left.localCount === right.localCount &&
       left.bytesIn === right.bytesIn &&
@@ -647,16 +674,19 @@
     if (!id) {
       return null;
     }
+    const rawDepends =
+      rec.dependsOnRemote !== undefined ? rec.dependsOnRemote : rec.depends_on_remote;
     /** @type {HealthSubsystem} */
     const item = {
       id,
       level: normalizeSubsystemLevel(rec.level),
       summary: typeof rec.summary === "string" ? rec.summary : "",
+      detail: typeof rec.detail === "string" ? rec.detail : "",
       last_ok_at: typeof rec.last_ok_at === "string" ? rec.last_ok_at : null,
       refreshing: rec.refreshing === true,
       reset_at: typeof rec.reset_at === "string" ? rec.reset_at : null,
       consecutive_failures: nonNegative(rec.consecutive_failures),
-      dependsOnRemote: rec.dependsOnRemote === true,
+      dependsOnRemote: rawDepends === true ? true : rawDepends === false ? false : undefined,
     };
     return Object.freeze(item);
   }
@@ -1090,11 +1120,14 @@
     const offlineHosts = connectivityHosts.filter((entry) => entry.state === "offline");
     const degradedHosts = connectivityHosts.filter((entry) => entry.state === "degraded");
     const anyRemoteSubsystemOffline = allSubsystems.some(
-      (entry) => entry.level === "offline" && (mode !== "folder" || entry.dependsOnRemote === true),
+      (entry) =>
+        entry.level === "offline" &&
+        (entry.dependsOnRemote === true || (mode !== "folder" && entry.dependsOnRemote !== false)),
     );
-    const anySubsystemDegraded = allSubsystems.some(
+    const degradedSubsystems = allSubsystems.filter(
       (entry) => entry.level === "degraded" || entry.level === "disconnected",
     );
+    const anySubsystemDegraded = degradedSubsystems.length > 0;
 
     /** @type {HealthLevel} */
     let level = "online";
@@ -1112,7 +1145,17 @@
     const rawInFlight = serverHealth?.activity?.in_flight;
     const inFlightApi = nonNegative(rawInFlight?.api);
     const inFlightGitSync = nonNegative(rawInFlight?.git_sync);
+    const inFlightTool = nonNegative(rawInFlight?.tool);
     const inFlightLocal = nonNegative(rawInFlight?.local);
+    /** @type {Record<string, number>} */
+    const inFlightByTool = {};
+    const rawByTool = asRecord(rawInFlight?.by_tool);
+    for (const [toolId, countVal] of Object.entries(rawByTool)) {
+      const n = nonNegative(countVal);
+      if (toolId && n > 0) {
+        inFlightByTool[toolId] = Math.round(n);
+      }
+    }
     const inFlightNames = Array.isArray(rawInFlight?.names)
       ? rawInFlight.names.filter((name) => typeof name === "string" && name.length > 0).slice(0, 6)
       : [];
@@ -1190,7 +1233,21 @@
       } else {
         label = "Degraded";
         ariaLabel = "Network and logs (degraded)";
-        summary = "Some remote updates are slow or unavailable.";
+        const hasRemoteDegraded =
+          (usesRemote && serverDegraded) ||
+          degradedSubsystems.some(
+            (entry) =>
+              entry.dependsOnRemote === true ||
+              (mode !== "folder" && entry.dependsOnRemote !== false),
+          );
+        if (hasRemoteDegraded) {
+          summary = "Some remote updates are slow or unavailable.";
+        } else {
+          const localDegraded = degradedSubsystems.find(
+            (entry) => typeof entry.summary === "string" && entry.summary.length > 0,
+          );
+          summary = localDegraded?.summary || "A local tool reported errors.";
+        }
       }
     }
 
@@ -1198,6 +1255,13 @@
     const detailLines = [];
     if (inFlightApi > 0 || inFlightGitSync > 0 || opts.refreshing === true) {
       detailLines.push("Remote updates in progress.");
+    } else if (inFlightTool > 0) {
+      const toolNames = Object.keys(inFlightByTool);
+      detailLines.push(
+        toolNames.length > 0
+          ? `Running ${toolNames.join(", ")}.`
+          : "External tool activity in progress.",
+      );
     } else if (inFlightLocal > 0) {
       detailLines.push("Local project updates in progress.");
     }
@@ -1205,7 +1269,7 @@
       if (detailLines.length >= 2) {
         break;
       }
-      if (subsystem.level !== "online" && subsystem.summary) {
+      if (subsystem.level !== "online" && subsystem.summary && subsystem.summary !== summary) {
         detailLines.push(subsystem.summary);
       }
     }
@@ -1222,7 +1286,9 @@
       inFlight: Object.freeze({
         api: inFlightApi,
         gitSync: inFlightGitSync,
+        tool: inFlightTool,
         local: inFlightLocal,
+        byTool: Object.freeze(inFlightByTool),
         names: Object.freeze(inFlightNames),
       }),
       subsystems: Object.freeze(allSubsystems),
@@ -1267,7 +1333,8 @@
   /**
    * Scale recent activity buckets into normalized MenuMeters stacked bars.
    *
-   * Each bucket is `[api_ok, git_sync_ok, error_count, local_count, bytes_in, bytes_out]`.
+   * Each bucket is `[api_ok, git_sync_ok, error_count, local_count, bytes_in, bytes_out, tool_ok]`
+   * (legacy 6-element tuples degrade cleanly with `tool_ok = 0`).
    * Returns exactly `barCount` entries, left-padded with idle zeros when fewer buckets are
    * present. Completely idle buckets produce height `0` (rendered as a 1 px hairline).
    * Height grows linearly in fixed request bricks up to `POPOVER_MAX_DISCRETE_TICKS`
@@ -1297,7 +1364,8 @@
       const localCount = nonNegative(tuple[3]);
       const bytesIn = nonNegative(tuple[4]);
       const bytesOut = nonNegative(tuple[5]);
-      const totalOps = apiOk + gitSyncOk + errorCount + localCount;
+      const toolOk = nonNegative(Number(tuple[6] || 0));
+      const totalOps = apiOk + gitSyncOk + toolOk + errorCount + localCount;
       const totalBytes = bytesIn + bytesOut;
       if (totalOps === 0 && totalBytes === 0) {
         result.push(IDLE_BAR);
@@ -1305,7 +1373,15 @@
       }
       /** @type {ActivityBarKind} */
       const kind =
-        errorCount > 0 ? "error" : apiOk > 0 ? "api" : gitSyncOk > 0 ? "git_sync" : "local";
+        errorCount > 0
+          ? "error"
+          : apiOk > 0
+            ? "api"
+            : gitSyncOk > 0
+              ? "git_sync"
+              : toolOk > 0
+                ? "tool"
+                : "local";
       const units = totalOps > 0 ? totalOps : 1;
       const height = Math.min(1, Number((units / POPOVER_MAX_DISCRETE_TICKS).toFixed(3)));
       /** @type {Readonly<ActivityBarShares>} */
@@ -1313,17 +1389,19 @@
         totalOps > 0
           ? Object.freeze({
               local: Number((localCount / totalOps).toFixed(4)),
+              tool: Number((toolOk / totalOps).toFixed(4)),
               gitSync: Number((gitSyncOk / totalOps).toFixed(4)),
               api: Number((apiOk / totalOps).toFixed(4)),
               error: Number((errorCount / totalOps).toFixed(4)),
             })
-          : Object.freeze({ local: 1, gitSync: 0, api: 0, error: 0 });
+          : Object.freeze({ local: 1, tool: 0, gitSync: 0, api: 0, error: 0 });
       result.push(
         Object.freeze({
           height,
           kind,
           apiOk,
           gitSyncOk,
+          toolOk,
           errorCount,
           localCount,
           bytes: totalBytes,
@@ -1343,7 +1421,7 @@
    * @param {ReadonlyArray<TrafficFilterCategory>} [fallback]
    * @returns {ReadonlyArray<TrafficFilterCategory>}
    */
-  function normalizeMeterCategories(categories, fallback = REMOTE_TRAFFIC_CATEGORIES) {
+  function normalizeMeterCategories(categories, fallback = HEADER_TRAFFIC_CATEGORIES) {
     if (!Array.isArray(categories)) {
       return [...fallback];
     }
@@ -1385,27 +1463,40 @@
     }
     const allowApi = categories.includes("api");
     const allowGitSync = categories.includes("git_sync");
+    const allowTool = categories.includes("tool");
     const allowLocal = categories.includes("local");
-    if (allowApi && allowGitSync && allowLocal) {
+    if (allowApi && allowGitSync && allowTool && allowLocal) {
       return entry;
     }
-    const originalOps = entry.apiOk + entry.gitSyncOk + entry.localCount + entry.errorCount;
+    const entryTool = nonNegative(entry.toolOk);
+    const originalOps =
+      entry.apiOk + entry.gitSyncOk + entryTool + entry.localCount + entry.errorCount;
     const apiOk = allowApi ? entry.apiOk : 0;
     const gitSyncOk = allowGitSync ? entry.gitSyncOk : 0;
+    const toolOk = allowTool ? entryTool : 0;
     const localCount = allowLocal ? entry.localCount : 0;
     const errorCount = entry.errorCount;
-    const totalOps = apiOk + gitSyncOk + localCount + errorCount;
+    const totalOps = apiOk + gitSyncOk + toolOk + localCount + errorCount;
     // Only synthesize a byte-only local brick when the raw bucket itself had zero ops
-    // (never turn a filtered-out remote bucket carrying bytes into a phantom local bar).
+    // (never turn a filtered-out remote or tool bucket carrying bytes into a phantom local bar).
     const hasVisibleBytes = allowLocal && originalOps === 0 && entry.bytes > 0;
     if (totalOps === 0 && !hasVisibleBytes) {
       return IDLE_BAR;
     }
     /** @type {ActivityBarKind} */
     const kind =
-      errorCount > 0 ? "error" : apiOk > 0 ? "api" : gitSyncOk > 0 ? "git_sync" : "local";
+      errorCount > 0
+        ? "error"
+        : apiOk > 0
+          ? "api"
+          : gitSyncOk > 0
+            ? "git_sync"
+            : toolOk > 0
+              ? "tool"
+              : "local";
     const shares = Object.freeze({
       local: totalOps > 0 ? Number((localCount / totalOps).toFixed(4)) : hasVisibleBytes ? 1 : 0,
+      tool: totalOps > 0 ? Number((toolOk / totalOps).toFixed(4)) : 0,
       gitSync: totalOps > 0 ? Number((gitSyncOk / totalOps).toFixed(4)) : 0,
       api: totalOps > 0 ? Number((apiOk / totalOps).toFixed(4)) : 0,
       error: totalOps > 0 ? Number((errorCount / totalOps).toFixed(4)) : 0,
@@ -1416,6 +1507,7 @@
       kind,
       height: Math.min(1, Number((units / POPOVER_MAX_DISCRETE_TICKS).toFixed(3))),
       localCount,
+      toolOk,
       gitSyncOk,
       apiOk,
       errorCount,
@@ -1434,7 +1526,7 @@
    * - Saturated (`totalOps > cap`): NEVER collapses into an unsubdivided solid slab — fills
    *   all `cap` fixed bricks (`overflow: true`), allocating across every present category via
    *   largest-remainder with a >= 1-brick guarantee per present category and tie-break
-   *   priority `error -> api -> gitSync -> local`.
+   *   priority `error -> api -> gitSync -> tool -> local`.
    *
    * @param {ScaledActivityBar | null | undefined} entry
    * @param {ActivityBarTickConfig | null | undefined} options
@@ -1474,10 +1566,11 @@
     );
 
     const local = Math.round(nonNegative(entry.localCount));
+    const tool = Math.round(nonNegative(entry.toolOk));
     const gitSync = Math.round(nonNegative(entry.gitSyncOk));
     const api = Math.round(nonNegative(entry.apiOk));
     const error = Math.round(nonNegative(entry.errorCount));
-    const totalOps = local + gitSync + api + error;
+    const totalOps = local + tool + gitSync + api + error;
 
     // Byte-only bucket renders 1 fixed local brick rather than stretching across the track.
     if (totalOps === 0) {
@@ -1494,6 +1587,7 @@
         overflow: false,
         heightPx: brickPx,
         local: 1,
+        tool: 0,
         gitSync: 0,
         api: 0,
         error: 0,
@@ -1510,6 +1604,7 @@
         overflow: false,
         heightPx,
         local,
+        tool,
         gitSync,
         api,
         error,
@@ -1518,22 +1613,22 @@
 
     // Saturated burst (`totalOps > cap`): allocate all `cap` fixed bricks across every present
     // category via largest-remainder with a >= 1-brick guarantee and tie-break priority
-    // `error -> api -> gitSync -> local`.
-    /** @type {ReadonlyArray<"error" | "api" | "gitSync" | "local">} */
-    const priority = ["error", "api", "gitSync", "local"];
-    /** @type {Record<"error" | "api" | "gitSync" | "local", number>} */
-    const counts = { error, api, gitSync, local };
+    // `error -> api -> gitSync -> tool -> local`.
+    /** @type {ReadonlyArray<"error" | "api" | "gitSync" | "tool" | "local">} */
+    const priority = ["error", "api", "gitSync", "tool", "local"];
+    /** @type {Record<"error" | "api" | "gitSync" | "tool" | "local", number>} */
+    const counts = { error, api, gitSync, tool, local };
     const present = priority.filter((key) => counts[key] > 0);
-    /** @type {Record<"error" | "api" | "gitSync" | "local", number>} */
-    const alloc = { error: 0, api: 0, gitSync: 0, local: 0 };
+    /** @type {Record<"error" | "api" | "gitSync" | "tool" | "local", number>} */
+    const alloc = { error: 0, api: 0, gitSync: 0, tool: 0, local: 0 };
 
     if (present.length >= cap) {
       for (let i = 0; i < cap; i += 1) {
         alloc[present[i]] = 1;
       }
     } else {
-      /** @type {Record<"error" | "api" | "gitSync" | "local", number>} */
-      const quotas = { error: 0, api: 0, gitSync: 0, local: 0 };
+      /** @type {Record<"error" | "api" | "gitSync" | "tool" | "local", number>} */
+      const quotas = { error: 0, api: 0, gitSync: 0, tool: 0, local: 0 };
       let sum = 0;
       for (const key of present) {
         quotas[key] = (counts[key] / totalOps) * cap;
@@ -1582,6 +1677,7 @@
       overflow: true,
       heightPx,
       local: alloc.local,
+      tool: alloc.tool,
       gitSync: alloc.gitSync,
       api: alloc.api,
       error: alloc.error,
@@ -1626,19 +1722,24 @@
     /** @type {Record<ActivityBrickCategory, number>} */
     const target = {
       local: Math.max(0, Math.floor(plan.local)),
+      tool: Math.max(0, Math.floor(plan.tool)),
       git_sync: Math.max(0, Math.floor(plan.gitSync)),
       api: Math.max(0, Math.floor(plan.api)),
       error: Math.max(0, Math.floor(plan.error)),
     };
     /** @type {Record<ActivityBrickCategory, number>} */
-    const kept = { local: 0, git_sync: 0, api: 0, error: 0 };
+    const kept = { local: 0, tool: 0, git_sync: 0, api: 0, error: 0 };
     /** @type {ActivityBrickCategory[]} */
     const next = [];
     if (Array.isArray(previousOrder)) {
       for (const raw of previousOrder) {
         const cat = /** @type {unknown} */ (raw);
         if (
-          (cat === "local" || cat === "git_sync" || cat === "api" || cat === "error") &&
+          (cat === "local" ||
+            cat === "tool" ||
+            cat === "git_sync" ||
+            cat === "api" ||
+            cat === "error") &&
           kept[cat] < target[cat]
         ) {
           next.push(cat);
@@ -1647,7 +1748,7 @@
       }
     }
     /** @type {ReadonlyArray<ActivityBrickCategory>} */
-    const appendOrder = ["git_sync", "api", "error", "local"];
+    const appendOrder = ["git_sync", "api", "tool", "error", "local"];
     for (const cat of appendOrder) {
       while (kept[cat] < target[cat]) {
         next.push(cat);
@@ -1733,13 +1834,33 @@
       isActiveBucket(last) || isActiveBucket(prev)
         ? `${snap.activityClock?.headSlot ?? "n"}:${Array.isArray(last) ? last.join(",") : ""}|${Array.isArray(prev) ? prev.join(",") : ""}`
         : "idle";
-    const inflight = `${snap.inFlight.api},${snap.inFlight.gitSync},${snap.inFlight.local},${snap.inFlight.names.join(",")}`;
+    const inflight = `${snap.inFlight.api},${snap.inFlight.gitSync},${snap.inFlight.tool},${snap.inFlight.local},${snap.inFlight.names.join(",")}`;
     const lastTransitionAt =
       snap.connectivity.recentTransitions.length > 0
         ? (snap.connectivity.recentTransitions[snap.connectivity.recentTransitions.length - 1]
             ?.at ?? "")
         : "";
     return `${snap.level}|${snap.manualOffline ? 1 : 0}|${snap.connectivity.recovery_epoch}|${snap.connectivity.recentTransitions.length}:${lastTransitionAt}|${snap.eventLog.state}|${inflight}|${tail}`;
+  }
+
+  /**
+   * Format the rolling Tools count, appending per-tool breakdown when available
+   * (e.g. `"3 tools (fdu: 3)"` or `"3 tools"`).
+   *
+   * @param {number} totalTool
+   * @param {Readonly<Record<string, Readonly<{ ok: number, errors: number, bytesIn: number }>>> | null | undefined} tools
+   * @returns {string}
+   */
+  function formatToolSummaryPart(totalTool, tools) {
+    const base = `${totalTool} ${totalTool === 1 ? "tool" : "tools"}`;
+    if (!tools || typeof tools !== "object") {
+      return base;
+    }
+    const entries = Object.entries(tools)
+      .filter(([, stats]) => nonNegative(stats?.ok) > 0)
+      .sort(([idA, a], [idB, b]) => b.ok - a.ok || (idA < idB ? -1 : idA > idB ? 1 : 0))
+      .map(([toolId, stats]) => `${toolId}: ${stats.ok}`);
+    return entries.length > 0 ? `${base} (${entries.join(", ")})` : base;
   }
 
   /**
@@ -1756,6 +1877,7 @@
    *   windowSeconds?: number,
    *   formatSize?: (bytes: number) => string,
    *   categories?: ReadonlyArray<TrafficFilterCategory> | null,
+   *   tools?: Record<string, ActivityToolStats> | null,
    * }} [options]
    * @returns {ActivitySummaryModel}
    */
@@ -1765,6 +1887,7 @@
     const categories = Array.isArray(options.categories) ? options.categories : null;
     const allowApi = categories === null || categories.includes("api");
     const allowGitSync = categories === null || categories.includes("git_sync");
+    const allowTool = categories === null || categories.includes("tool");
     const allowLocal = categories === null || categories.includes("local");
     const intervals = resolveActivityIntervals({
       bucket_s: options.bucketSeconds,
@@ -1775,6 +1898,7 @@
     const windowLabel = formatWindowLabel(windowSeconds);
     let totalApi = 0;
     let totalGitSync = 0;
+    let totalTool = 0;
     let totalErr = 0;
     let totalLocal = 0;
     let rawLocal = 0;
@@ -1799,7 +1923,27 @@
       }
       totalBytesIn += nonNegative(bucket[4]);
       totalBytesOut += nonNegative(bucket[5]);
+      if (allowTool) {
+        totalTool += nonNegative(Number(bucket[6] || 0));
+      }
     }
+    /** @type {Record<string, Readonly<{ ok: number, errors: number, bytesIn: number }>>} */
+    const normalizedTools = {};
+    if (allowTool && options.tools && typeof options.tools === "object") {
+      for (const [toolId, rawStats] of Object.entries(options.tools)) {
+        if (!toolId) {
+          continue;
+        }
+        const stats = asRecord(rawStats);
+        const ok = Math.round(nonNegative(stats.ok));
+        const errors = Math.round(nonNegative(stats.errors));
+        const bytesIn = nonNegative(stats.bytes_in);
+        if (ok > 0 || errors > 0 || bytesIn > 0) {
+          normalizedTools[toolId] = Object.freeze({ ok, errors, bytesIn });
+        }
+      }
+    }
+    const frozenTools = Object.freeze(normalizedTools);
     const rateBucketCount = Math.max(1, Math.round(rateWindowSeconds / bucketSeconds));
     const effectiveRateSeconds = rateBucketCount * bucketSeconds;
     const recentBuckets = list.slice(-rateBucketCount);
@@ -1817,6 +1961,7 @@
     const totalBytes = totalBytesIn + totalBytesOut;
     const idle =
       totalLocal === 0 &&
+      totalTool === 0 &&
       totalGitSync === 0 &&
       totalApi === 0 &&
       totalErr === 0 &&
@@ -1837,6 +1982,9 @@
     if (totalGitSync > 0) {
       parts.push(`${totalGitSync} git sync`);
     }
+    if (totalTool > 0) {
+      parts.push(formatToolSummaryPart(totalTool, frozenTools));
+    }
     if (totalLocal > 0) {
       parts.push(`${totalLocal} local`);
     }
@@ -1853,9 +2001,11 @@
     const text = offline ? `Local only · ${body}` : body;
     return Object.freeze({
       totalLocal,
+      totalTool,
       totalGitSync,
       totalApi,
       totalErr,
+      tools: frozenTools,
       totalBytesIn,
       totalBytesOut,
       totalBytes,
@@ -1912,6 +2062,9 @@
     }
     if (entry.gitSyncOk > 0) {
       parts.push(`${entry.gitSyncOk} git sync`);
+    }
+    if (nonNegative(entry.toolOk) > 0) {
+      parts.push(`${entry.toolOk} ${entry.toolOk === 1 ? "tool" : "tools"}`);
     }
     if (entry.localCount > 0) {
       parts.push(`${entry.localCount} local`);
@@ -2186,6 +2339,7 @@
       inFlightActive =
         nonNegative(rawInFlight?.api) +
           nonNegative(rawInFlight?.gitSync ?? rawInFlight?.git_sync) +
+          nonNegative(rawInFlight?.tool) +
           nonNegative(rawInFlight?.local) >
         0;
       refreshingActive = input.refreshing === true;
@@ -2549,6 +2703,7 @@
       const activeInFlight =
         nonNegative(inFlight?.api) +
           nonNegative(inFlight?.git_sync) +
+          nonNegative(inFlight?.tool) +
           nonNegative(inFlight?.local) >
         0;
       if (popoverOpen || activeInFlight || refreshing) {
@@ -2959,7 +3114,7 @@
         });
       },
       checkNow() {
-        if (current.manualOffline) {
+        if (current.manualOffline || (current.mode === "folder" && current.level === "online")) {
           lastEtag = null;
           return pollNow();
         }
@@ -3134,8 +3289,9 @@
   }
 
   /**
-   * Build one stacked `.nav-network-bar` with Git Sync (bottom) -> API -> Errors -> Local (top),
-   * anchoring heavier/darker remote & error slices at the bottom and lighter gray Local on top.
+   * Build one stacked `.nav-network-bar` with Git Sync (bottom) -> API -> Tools -> Errors ->
+   * Local (top), anchoring heavier/darker remote, tool, and error slices at the bottom and
+   * lighter gray Local on top.
    *
    * @param {Document} doc
    * @param {string} [extraClass]
@@ -3143,20 +3299,21 @@
   function makeStackedBar(doc, extraClass = "") {
     const segGitSync = makeEl(doc, "span", "nav-network-seg nav-network-seg-git-sync");
     const segApi = makeEl(doc, "span", "nav-network-seg nav-network-seg-api");
+    const segTool = makeEl(doc, "span", "nav-network-seg nav-network-seg-tool");
     const segError = makeEl(doc, "span", "nav-network-seg nav-network-seg-error");
     const segLocal = makeEl(doc, "span", "nav-network-seg nav-network-seg-local");
     const bar = makeEl(
       doc,
       "span",
       extraClass ? `nav-network-bar ${extraClass}` : "nav-network-bar",
-      [segGitSync, segApi, segError, segLocal],
+      [segGitSync, segApi, segTool, segError, segLocal],
     );
     bar.dataset.kind = "idle";
     bar.dataset.ticks = "idle";
     bar.dataset.overflow = "false";
     bar.style.setProperty("--nav-network-bar-level", "0");
     bar.style.setProperty("--nav-network-bar-height", "0px");
-    return { bar, segLocal, segGitSync, segApi, segError };
+    return { bar, segLocal, segTool, segGitSync, segApi, segError };
   }
 
   /**
@@ -3212,6 +3369,8 @@
         return "nav-network-tick nav-network-tick-git-sync";
       case "api":
         return "nav-network-tick nav-network-tick-api";
+      case "tool":
+        return "nav-network-tick nav-network-tick-tool";
       case "error":
         return "nav-network-tick nav-network-tick-error";
       default:
@@ -3282,6 +3441,7 @@
    * @typedef {{
    *   bar: HTMLElement,
    *   segLocal: HTMLElement,
+   *   segTool: HTMLElement,
    *   segGitSync: HTMLElement,
    *   segApi: HTMLElement,
    *   segError: HTMLElement,
@@ -3470,6 +3630,9 @@
     view.segLocal.dataset.active = plan.local > 0 ? "true" : "false";
     syncSegmentTicks(doc, view.segLocal, plan.local);
 
+    view.segTool.dataset.active = plan.tool > 0 ? "true" : "false";
+    syncSegmentTicks(doc, view.segTool, plan.tool);
+
     view.segGitSync.dataset.active = plan.gitSync > 0 ? "true" : "false";
     syncSegmentTicks(doc, view.segGitSync, plan.gitSync);
 
@@ -3616,7 +3779,7 @@
       fallbackPitchPx: 3,
       withTips: false,
       showLiveSlot: false,
-      categories: REMOTE_TRAFFIC_CATEGORIES,
+      categories: HEADER_TRAFFIC_CATEGORIES,
       maxDiscreteTicks: HEADER_MAX_DISCRETE_TICKS,
       trackHeightPx: HEADER_TRACK_HEIGHT_PX,
     });
@@ -3704,7 +3867,7 @@
       withTips: true,
       showLiveSlot: true,
       adaptiveMaxTicks: true,
-      categories: REMOTE_TRAFFIC_CATEGORIES,
+      categories: HEADER_TRAFFIC_CATEGORIES,
       maxDiscreteTicks: POPOVER_MAX_DISCRETE_TICKS,
       trackHeightPx: POPOVER_TRACK_HEIGHT_PX,
     });
@@ -3854,7 +4017,7 @@
     /** @type {PopoverTab} */
     let activeTab = "timeline";
     /** @type {ReadonlyArray<TrafficFilterCategory>} */
-    let liveCategories = [...REMOTE_TRAFFIC_CATEGORIES];
+    let liveCategories = [...HEADER_TRAFFIC_CATEGORIES];
     /** @type {"network" | "all"} */
     let liveFilter = "network";
     let lastLegendOffline = false;
@@ -3892,6 +4055,14 @@
             : "Remote Git fetch, clone, ls-remote, and push",
         },
         {
+          value: "tool",
+          label: "Tools",
+          className: "event-log-traffic-chip event-log-traffic-chip-tool",
+          tip: offline
+            ? "External CLI tools run by plugins (active while offline)"
+            : "External CLI tools run by plugins",
+        },
+        {
           value: "local",
           label: "Local",
           className: "event-log-traffic-chip event-log-traffic-chip-local",
@@ -3919,7 +4090,7 @@
           if (val) {
             chipEl.dataset.legend = val;
             chipEl.dataset.traffic = val;
-            if (val === "api" || val === "git_sync") {
+            if (REMOTE_TRAFFIC_CATEGORIES.includes(/** @type {TrafficFilterCategory} */ (val))) {
               chipEl.dataset.paused = offline ? "true" : "false";
             }
           }
@@ -3943,7 +4114,9 @@
           )
             ? "true"
             : "false";
-          if (opt.value === "api" || opt.value === "git_sync") {
+          if (
+            REMOTE_TRAFFIC_CATEGORIES.includes(/** @type {TrafficFilterCategory} */ (opt.value))
+          ) {
             btn.dataset.paused = offline ? "true" : "false";
           }
           btn.addEventListener("click", () => {
@@ -3959,14 +4132,15 @@
 
     /**
      * Keep conveyor rAF gating aligned with what is actually visible on screen:
-     * remote-only while the popover is closed (so local-only browsing incurs zero idle
-     * header-glide frames) and including Local whenever the popover is open with Local on.
+     * remote + external CLI tools while the popover is closed (so local-only loopback
+     * browsing incurs zero idle header-glide frames) and including Local whenever the
+     * popover is open with Local on.
      */
     function syncConveyorCategories() {
       conveyor.setActiveCategories(
         !panel.hidden && liveCategories.includes("local")
           ? ALL_TRAFFIC_CATEGORIES
-          : REMOTE_TRAFFIC_CATEGORIES,
+          : HEADER_TRAFFIC_CATEGORIES,
       );
     }
 
@@ -3985,12 +4159,7 @@
         return;
       }
       liveCategories = normalized;
-      liveFilter =
-        liveCategories.includes("api") &&
-        liveCategories.includes("git_sync") &&
-        liveCategories.includes("local")
-          ? "all"
-          : "network";
+      liveFilter = liveCategories.length === ALL_TRAFFIC_CATEGORIES.length ? "all" : "network";
       wideMeterView.categories = liveCategories;
       paintLegendChips(lastLegendOffline, true);
       syncConveyorCategories();
@@ -4011,6 +4180,7 @@
           windowSeconds: intervals.totalWindowSeconds,
           formatSize,
           categories: liveCategories,
+          tools: snap.serverHealth?.activity?.tools,
         }),
       );
       if (!panel.hidden) {
@@ -4026,7 +4196,7 @@
           onChange(key, value) {
             if (
               key === "meter-traffic" &&
-              (value === "api" || value === "git_sync" || value === "local")
+              (value === "api" || value === "git_sync" || value === "tool" || value === "local")
             ) {
               applyLiveCategories(toggleMeterCategory(liveCategories, value));
             }
@@ -4720,6 +4890,7 @@
           }
           const ops =
             Math.round(nonNegative(item.localCount)) +
+            Math.round(nonNegative(item.toolOk)) +
             Math.round(nonNegative(item.gitSyncOk)) +
             Math.round(nonNegative(item.apiOk)) +
             Math.round(nonNegative(item.errorCount));
@@ -4864,7 +5035,7 @@
       isHidden: () => doc.hidden === true,
       initialWindowCount: HEADER_BAR_COUNT,
       includeLive: false,
-      activeCategories: REMOTE_TRAFFIC_CATEGORIES,
+      activeCategories: HEADER_TRAFFIC_CATEGORIES,
       onFrame(frame) {
         renderConveyorMeter(headerMeterView, frame, false);
         if (!panel.hidden) {
@@ -4882,6 +5053,8 @@
      * @param {ActivitySummaryModel} model
      */
     function paintLegendSummary(model) {
+      const toolText =
+        model.totalTool > 0 ? formatToolSummaryPart(model.totalTool, model.tools) : "";
       const summaryKey = [
         model.offline ? "1" : "0",
         model.idle ? "1" : "0",
@@ -4889,6 +5062,8 @@
         model.windowLabel,
         model.totalApi,
         model.totalGitSync,
+        model.totalTool,
+        toolText,
         model.totalLocal,
         model.totalErr,
         model.rateInLabel,
@@ -4908,7 +5083,11 @@
         nodes.push(makeEl(doc, "span", "network-status-summary-offline", ["Local only"]), " · ");
       }
       const hasCounts =
-        model.totalApi > 0 || model.totalGitSync > 0 || model.totalLocal > 0 || model.totalErr > 0;
+        model.totalApi > 0 ||
+        model.totalGitSync > 0 ||
+        model.totalTool > 0 ||
+        model.totalLocal > 0 ||
+        model.totalErr > 0;
       if (model.hiddenLocal) {
         nodes.push(`${model.windowLabel}: Local hidden`);
       } else if (model.idle || !hasCounts) {
@@ -4928,6 +5107,9 @@
         }
         if (model.totalGitSync > 0) {
           appendPart(`${model.totalGitSync} git sync`);
+        }
+        if (model.totalTool > 0) {
+          appendPart(toolText);
         }
         if (model.totalLocal > 0) {
           appendPart(`${model.totalLocal} local`);
@@ -5000,6 +5182,7 @@
           windowSeconds: intervals.totalWindowSeconds,
           formatSize,
           categories: liveCategories,
+          tools: snap.serverHealth?.activity?.tools,
         }),
       );
 
@@ -5011,7 +5194,8 @@
       paintDiagnostics(snap);
       paintOfflineToggle(snap.manualOffline);
 
-      const totalActive = snap.inFlight.api + snap.inFlight.gitSync + snap.inFlight.local;
+      const totalActive =
+        snap.inFlight.api + snap.inFlight.gitSync + snap.inFlight.tool + snap.inFlight.local;
       if (totalActive > 0) {
         const parts = [];
         if (snap.inFlight.api > 0) {
@@ -5019,6 +5203,16 @@
         }
         if (snap.inFlight.gitSync > 0) {
           parts.push(`${snap.inFlight.gitSync} git sync`);
+        }
+        if (snap.inFlight.tool > 0) {
+          const byToolEntries = Object.entries(snap.inFlight.byTool ?? {});
+          const toolBreakdown =
+            byToolEntries.length > 0
+              ? ` (${byToolEntries.map(([id, n]) => `${id}: ${n}`).join(", ")})`
+              : "";
+          parts.push(
+            `${snap.inFlight.tool} ${snap.inFlight.tool === 1 ? "tool" : "tools"}${toolBreakdown}`,
+          );
         }
         if (snap.inFlight.local > 0) {
           parts.push(`${snap.inFlight.local} local`);

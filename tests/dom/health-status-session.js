@@ -509,6 +509,63 @@ function stepDescribeHealth(api) {
         navigatorOnline: true,
       },
     ],
+    [
+      "folder degraded local tool (depends_on_remote: false)",
+      { mode: "folder", localToolDegraded: true },
+      {
+        serverHealth: {
+          mode: "folder",
+          level: "online",
+          subsystems: [
+            {
+              id: "tool:fdu",
+              level: "degraded",
+              summary: "fdu failed (2 consecutive failures).",
+              detail: "exit code 1",
+              consecutive_failures: 2,
+              depends_on_remote: false,
+            },
+          ],
+        },
+        sseState: "ok",
+        navigatorOnline: true,
+      },
+    ],
+    [
+      "checkout degraded local tool only (depends_on_remote: false)",
+      { mode: "checkout", localToolDegraded: true },
+      {
+        serverHealth: {
+          mode: "checkout",
+          level: "online",
+          connectivity: { state: "online" },
+          subsystems: [
+            {
+              id: "tool:fdu",
+              level: "degraded",
+              summary: "fdu failed (2 consecutive failures).",
+              consecutive_failures: 2,
+              depends_on_remote: false,
+            },
+          ],
+        },
+        sseState: "ok",
+        navigatorOnline: true,
+      },
+    ],
+    [
+      "folder degraded local tool without summary falls back to local copy",
+      { mode: "folder", localToolFallback: true },
+      {
+        serverHealth: {
+          mode: "folder",
+          level: "online",
+          subsystems: [{ id: "tool:rg", level: "degraded", depends_on_remote: false }],
+        },
+        sseState: "ok",
+        navigatorOnline: true,
+      },
+    ],
   ];
   return {
     step: "describeHealth aggregates Plane A and Plane B with plain-folder invariant",
@@ -622,9 +679,49 @@ function stepScaleActivityBars(api) {
     byteOnlyFilteredToLocal: api.filterActivityBar(byteOnlyLocal, ["local"]).kind,
     byteOnlyFilteredToRemote: api.filterActivityBar(byteOnlyLocal, ["api", "git_sync"]).kind,
   };
+
+  // 7-tuple tool_ok scaling, bottom-to-top stacking (git_sync -> api -> tool -> error -> local),
+  // tie-break priority (error -> api -> gitSync -> tool -> local), category filtering, and
+  // per-tool 4m summary formatting (while 6-tuple fixtures above degrade with toolOk = 0).
+  const toolOnlyBar = api.scaleActivityBars([[0, 0, 0, 0, 8192, 0, 3]], 1)[0];
+  const mixedSevenBar = api.scaleActivityBars([[1, 1, 1, 1, 4096, 512, 2]], 1)[0];
+  const tieBreakSevenBar = api.scaleActivityBars([[1, 1, 1, 1, 0, 0, 1]], 1)[0];
+  const mixedSevenPlan = api.planActivityBarTicks(mixedSevenBar, popoverTickCfg);
+  const tieBreakPlan = api.planActivityBarTicks(tieBreakSevenBar, {
+    maxDiscreteTicks: 4,
+    trackHeightPx: 18,
+    brickHeightPx: 3,
+    gapPx: 2,
+  });
+  const toolTelemetry = {
+    legacySixTupleToolOk: headerBars.at(-3).toolOk,
+    toolOnlyKind: toolOnlyBar.kind,
+    toolOnlyCount: toolOnlyBar.toolOk,
+    toolOnlyTip: api.formatActivityBarTooltip(toolOnlyBar, { isLive: true }),
+    toolFilteredHeader: api.filterActivityBar(toolOnlyBar, ["api", "git_sync", "tool"]).kind,
+    toolFilteredRemoteOnly: api.filterActivityBar(toolOnlyBar, ["api", "git_sync"]).kind,
+    mixedStackOrder: api.reconcileLiveBrickOrder([], mixedSevenPlan),
+    saturatedTieBreakCap4: {
+      error: tieBreakPlan.error,
+      api: tieBreakPlan.api,
+      gitSync: tieBreakPlan.gitSync,
+      tool: tieBreakPlan.tool,
+      local: tieBreakPlan.local,
+    },
+    summaryWithBreakdown: api.formatActivitySummary([[0, 0, 0, 12, 4096, 0, 3]], {
+      tools: { fdu: { ok: 3, errors: 0, bytes_in: 4096 } },
+    }).text,
+    summaryWithoutBreakdown: api.formatActivitySummary([[0, 0, 0, 0, 0, 0, 3]]).text,
+    offlineToolSummary: api.formatActivitySummary([[0, 0, 0, 0, 4096, 0, 2]], {
+      offline: true,
+      categories: ["api", "git_sync", "tool"],
+      tools: { fdu: { ok: 2, errors: 0, bytes_in: 4096 } },
+    }).text,
+  };
   return {
     step: "scaleActivityBars pads to barCount and computes stacked shares and byte breakdown",
     filterRegression,
+    toolTelemetry,
     barSliceMode: api.ACTIVITY_METER_CONFIG.barSliceMode,
     resolvedSliceModes: {
       defaultMode: api.resolveActivityBarSliceMode(null),
@@ -1082,6 +1179,95 @@ async function stepHealthMonitor(ctx) {
   const afterSseOk = monitor.snapshot().level;
 
   monitor.dispose();
+
+  // Verify local-folder in_flight.tool triggers livePollMs (250ms) and 7-tuple tool_ok
+  // bucket triggers glidePollMs (500ms) while checkNow() on an online local folder polls
+  // /api/health directly without posting /api/source/connectivity.
+  const toolFolderTimers = [];
+  let toolFolderTimerId = 1;
+  const toolFolderRequests = [];
+  const toolFolderResponses = [
+    makeFakeResponse(200, {
+      level: "online",
+      mode: "folder",
+      connectivity: { state: "online", manual_offline: false, recovery_epoch: 0 },
+      subsystems: [],
+      activity: {
+        bucket_s: 10,
+        rate_window_s: 10,
+        window_s: 240,
+        in_flight: { api: 0, git_sync: 0, tool: 0, local: 0, by_tool: {}, names: [] },
+        tools: {},
+        buckets: [[0, 0, 0, 0, 0, 0, 0]],
+      },
+      event_log: { state: "ready", summary: "Recording." },
+    }),
+    makeFakeResponse(200, {
+      level: "online",
+      mode: "folder",
+      connectivity: { state: "online", manual_offline: false, recovery_epoch: 0 },
+      subsystems: [],
+      activity: {
+        bucket_s: 10,
+        rate_window_s: 10,
+        window_s: 240,
+        in_flight: { api: 0, git_sync: 0, tool: 1, local: 0, by_tool: { fdu: 1 }, names: ["fdu"] },
+        tools: {},
+        buckets: [[0, 0, 0, 0, 0, 0, 0]],
+      },
+      event_log: { state: "ready", summary: "Recording." },
+    }),
+    makeFakeResponse(200, {
+      level: "online",
+      mode: "folder",
+      connectivity: { state: "online", manual_offline: false, recovery_epoch: 0 },
+      subsystems: [],
+      activity: {
+        bucket_s: 10,
+        rate_window_s: 10,
+        window_s: 240,
+        in_flight: { api: 0, git_sync: 0, tool: 0, local: 0, by_tool: {}, names: [] },
+        tools: { fdu: { ok: 1, errors: 0, bytes_in: 4096 } },
+        buckets: [[0, 0, 0, 0, 4096, 0, 1]],
+      },
+      event_log: { state: "ready", summary: "Recording." },
+    }),
+  ];
+  const toolFolderMonitor = api.createHealthMonitor({
+    fetch: async (url, init = {}) => {
+      toolFolderRequests.push({ method: init.method ?? "GET", url });
+      return toolFolderResponses.shift() ?? makeFakeResponse(304, null);
+    },
+    setTimeout: (fn, delay) => {
+      const id = toolFolderTimerId++;
+      toolFolderTimers.push({ id, fn, delay, cancelled: false });
+      return id;
+    },
+    clearTimeout: (id) => {
+      const entry = toolFolderTimers.find((item) => item.id === id);
+      if (entry) {
+        entry.cancelled = true;
+      }
+    },
+    isHidden: () => false,
+    isNavigatorOnline: () => true,
+    subscribeSseState: null,
+    subscribeWindowEvents: () => () => {},
+  });
+  const activeToolTimers = () => toolFolderTimers.filter((item) => !item.cancelled);
+  toolFolderMonitor.start();
+  await settle();
+  const folderIdleDelayMs = activeToolTimers().at(-1)?.delay ?? null;
+  await toolFolderMonitor.checkNow();
+  const folderToolInFlightDelayMs = activeToolTimers().at(-1)?.delay ?? null;
+  const folderToolInFlightSnap = {
+    tool: toolFolderMonitor.snapshot().inFlight.tool,
+    byTool: { ...toolFolderMonitor.snapshot().inFlight.byTool },
+  };
+  await toolFolderMonitor.pollNow();
+  const folderToolGlideDelayMs = activeToolTimers().at(-1)?.delay ?? null;
+  toolFolderMonitor.dispose();
+
   return {
     step: "createHealthMonitor polls with ETag 304, parses activity clock headers, switches 10s/500ms/250ms cadence, pauses when hidden, and tracks Plane A/B actions",
     afterInitial,
@@ -1097,6 +1283,13 @@ async function stepHealthMonitor(ctx) {
       afterSseReconnecting,
       afterSseUnreachable,
       afterSseOk,
+    },
+    toolFolderCadence: {
+      folderIdleDelayMs,
+      folderToolInFlightDelayMs,
+      folderToolInFlightSnap,
+      folderToolGlideDelayMs,
+      requests: toolFolderRequests,
     },
     requests,
   };
@@ -1414,6 +1607,31 @@ async function stepMountedControl() {
       })),
   };
 
+  // Closed header conveyor MUST animate when a completed 7-tuple bucket carries `tool_ok > 0`
+  // (e.g. a local `fdu` scan) without waking for local loopback requests.
+  controller.conveyor.ingest({
+    buckets: [
+      [0, 0, 0, 0, 4096, 0, 2],
+      [1, 1, 2, 1, 4096, 1024],
+    ],
+    bucketS: 10,
+    headSlot: 200,
+    slotOffsetMs: 100,
+  });
+  const headerClosedToolCheck = {
+    conveyorActiveOnTool: controller.conveyor.sample().active,
+    trailingBarKind:
+      button.querySelectorAll(".nav-network-tape .nav-network-bar").at(-1)?.dataset.kind ?? null,
+    trailingToolTicks:
+      button
+        .querySelectorAll(".nav-network-tape .nav-network-bar")
+        .at(-1)
+        ?.querySelectorAll(".nav-network-seg-tool .nav-network-tick").length ?? 0,
+  };
+  // Re-poll original fixture so subsequent popover assertions see the exact online degraded state.
+  await monitor.pollNow();
+  await settle();
+
   // Pointer-only tooltip: mouseenter shows, update does NOT re-show, focus does NOT show, mouseleave hides.
   button.dispatchEvent({ type: "mouseenter" });
   monitor.notifyRefresh(true);
@@ -1609,6 +1827,7 @@ async function stepMountedControl() {
   const gitSyncOptOffline = (meterTrafficSpecOffline?.options ?? []).find(
     (o) => o.value === "git_sync",
   );
+  const toolOptOffline = (meterTrafficSpecOffline?.options ?? []).find((o) => o.value === "tool");
   const legendOffline = {
     headerMeterOffline: button.querySelector(".nav-network-meter")?.dataset.offline,
     buttonManualOffline: button.dataset.manualOffline,
@@ -1617,8 +1836,10 @@ async function stepMountedControl() {
     legendOfflineAttr: panel.querySelector(".network-status-meter-legend")?.dataset.offline,
     apiPaused: String(Boolean(apiOptOffline?.tip?.includes("paused while offline"))),
     gitSyncPaused: String(Boolean(gitSyncOptOffline?.tip?.includes("paused while offline"))),
+    toolPaused: String(Boolean(toolOptOffline?.tip?.includes("paused while offline"))),
     apiTip: apiOptOffline?.tip,
     gitSyncTip: gitSyncOptOffline?.tip,
+    toolTip: toolOptOffline?.tip,
     summary: panel.querySelector(".network-status-legend-summary")?.textContent,
     bwDown: panel.querySelector(".network-status-bw-down")?.textContent,
     bwUp: panel.querySelector(".network-status-bw-up")?.textContent,
@@ -1642,6 +1863,7 @@ async function stepMountedControl() {
   return {
     step: "mountNetworkStatusControl wires button, pointer-only tooltip, dismissible popover, lazy event-log minibrowser, GitHub API tab, and full-logs overlay",
     beforeOpen,
+    headerClosedToolCheck,
     tooltipEvents,
     menuEvents,
     pluginLoadsAfterOpen: pluginLoads,
@@ -2078,14 +2300,18 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
         zero: cell.querySelector(".event-log-stat-value")?.dataset.zero ?? null,
         tip: cell.dataset.tipText ?? null,
       }));
-    // Toggle Git Sync off -> isolates API (`traffic=api`).
+    // Toggle Tools and Git Sync off -> isolates API (`traffic=api`).
+    boundHandlers.get(compactBar).onChange("event-log-traffic", "tool", "many");
+    await settle();
     boundHandlers.get(compactBar).onChange("event-log-traffic", "git_sync", "many");
     await settle();
     // Clicking the sole remaining active chip (API) keeps API selected (never 0 categories).
     boundHandlers.get(compactBar).onChange("event-log-traffic", "api", "many");
     await settle();
-    // Toggle Git Sync and Local on -> all 3 active (`filter=all`).
+    // Toggle Git Sync, Tools, and Local on -> all 4 active (`filter=all`).
     boundHandlers.get(compactBar).onChange("event-log-traffic", "git_sync", "many");
+    await settle();
+    boundHandlers.get(compactBar).onChange("event-log-traffic", "tool", "many");
     await settle();
     boundHandlers.get(compactBar).onChange("event-log-traffic", "local", "many");
     await settle();
@@ -2218,11 +2444,13 @@ async function stepRefreshOfflineAndLiveMinibrowser() {
     await settle();
     boundHandlers.get(filtersHost).onChange("event-log-outcome", "never_completed", "many");
     await settle();
-    // Pick a Kind filter on Latency, enable Local chip (API + Git Sync + Local = all), and
+    // Pick a Kind filter on Latency, enable Tools + Local chips (API + Git Sync + Tools + Local = all), and
     // switch to Timeline: shared filters must survive re-mounts (regression guard for acquireShared).
     boundHandlers.get(filtersHost).onChange("event-log-kind", "probe", "many");
     await settle();
     const fullBar = host.querySelector(".event-log-live-bar");
+    boundHandlers.get(fullBar).onChange("event-log-traffic", "tool", "many");
+    await settle();
     boundHandlers.get(fullBar).onChange("event-log-traffic", "local", "many");
     await settle();
     handle.setView("timeline");
@@ -2741,13 +2969,13 @@ async function stepFullOverlayTabRaceAndKeys() {
 
   // A3: Mount popover minibrowser, open full logs, change categories in full logs
   // (including filter mode -> "all"), close full logs, and reopen popover: mounted
-  // popover minibrowser MUST sync its categories back to ["api", "git_sync", "local"].
+  // popover minibrowser MUST sync its categories back to ["api", "git_sync", "tool", "local"].
   controller.open("timeline");
   await settle();
   const popoverCategoriesInitial = [...popoverMiniCategories];
   controller.panel.querySelector(".network-status-full-btn").click();
   await settle();
-  fullMiniCallbacks?.onCategoriesChange?.(["api", "git_sync", "local"]);
+  fullMiniCallbacks?.onCategoriesChange?.(["api", "git_sync", "tool", "local"]);
   fullMiniCallbacks?.onFilterChange?.("all");
   doc.dispatchEvent({ type: "keydown", key: "Escape" });
   controller.open("timeline");

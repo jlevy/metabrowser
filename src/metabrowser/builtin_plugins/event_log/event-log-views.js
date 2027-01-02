@@ -35,7 +35,9 @@ import {
   rowGraphqlQuery,
   rowHeadline,
   rowSubtitle,
+  rowTool,
   statusFilterLabel,
+  TRAFFIC_FILTER_CATEGORIES,
   takePage,
   toggleChoice,
   toggleRow,
@@ -60,11 +62,13 @@ import {
  *   liveEventLog?: boolean,
  *   liveFilter?: LiveEventLogFilter,
  *   liveCategories?: ReadonlyArray<TrafficFilterCategory>,
+ *   liveTool?: string | null,
  *   liveLimit?: number,
  *   liveKey?: string,
  *   liveOrder?: Order,
  *   compact?: boolean,
  *   onOrderChange?: (order: Order) => void,
+ *   onToolFilter?: (tool: string) => void,
  *   onShowInTimeline?: (key: string) => void,
  *   readLiveView?: (
  *     route: string,
@@ -78,6 +82,7 @@ import {
  *   view?: ViewName | "slowest",
  *   categories?: ReadonlyArray<TrafficFilterCategory>,
  *   filter?: LiveEventLogFilter,
+ *   tool?: string | null,
  *   limit?: number,
  *   compact?: boolean,
  *   showFilterToggle?: boolean,
@@ -89,6 +94,7 @@ import {
  *   onViewChange?: (view: ViewName) => void,
  *   onCategoriesChange?: (categories: ReadonlyArray<TrafficFilterCategory>) => void,
  *   onFilterChange?: (filter: LiveEventLogFilter) => void,
+ *   onToolChange?: (tool: string | null) => void,
  * }} LiveMinibrowserOptions
  */
 
@@ -106,6 +112,12 @@ const TRAFFIC_CHIP_SPECS = Object.freeze([
     label: "Git Sync",
     className: "event-log-traffic-chip event-log-traffic-chip-git-sync",
     tip: "Remote Git fetch, clone, ls-remote, and push",
+  },
+  {
+    value: "tool",
+    label: "Tools",
+    className: "event-log-traffic-chip event-log-traffic-chip-tool",
+    tip: "External CLI tools run by plugins",
   },
   {
     value: "local",
@@ -159,6 +171,7 @@ async function fetchLiveEventLogView(route, params, signal) {
 const MIN_BAR = 0.003;
 const FILTER_KIND = "event-log-kind";
 const FILTER_OUTCOME = "event-log-outcome";
+const FILTER_TOOL = "event-log-tool";
 const FILTER_MINIMUM = "event-log-minimum";
 const FILTER_ORDER = "event-log-order";
 /**
@@ -431,7 +444,7 @@ function skippedNotice(log, mb) {
  * @param {HTMLElement} host
  * @param {MetabrowserPublicSdk} mb
  * @param {Filters} filters
- * @param {{kinds: string[], outcomes: string[], edges: number[]}} vocabulary
+ * @param {{kinds: string[], outcomes: string[], tools?: string[], edges: number[]}} vocabulary
  * @param {Order | null} order The roots' order, for the Timeline's bar; null for the others.
  * @returns {void}
  */
@@ -440,6 +453,9 @@ function drawFilters(host, mb, filters, vocabulary, order) {
   if (!controls) {
     return;
   }
+  const toolChoices = [
+    ...new Set([...(vocabulary.tools ?? []), ...(Array.isArray(filters.tool) ? filters.tool : [])]),
+  ].sort();
   const restore = controls.keepFocus(host);
   host.innerHTML =
     controls.groupHtml({
@@ -458,6 +474,16 @@ function drawFilters(host, mb, filters, vocabulary, order) {
       options: vocabulary.outcomes.map((value) => ({ value, label: statusFilterLabel(value) })),
       value: filters.outcome,
     }) +
+    (toolChoices.length === 0
+      ? ""
+      : controls.groupHtml({
+          key: FILTER_TOOL,
+          select: "many",
+          layout: "wrap",
+          label: "Tool",
+          options: toolChoices.map((value) => ({ value, label: value })),
+          value: Array.isArray(filters.tool) ? filters.tool : [],
+        })) +
     controls.groupHtml({
       key: FILTER_MINIMUM,
       select: "one",
@@ -499,6 +525,9 @@ export function chosen(filters, key, value) {
   }
   if (key === FILTER_OUTCOME) {
     return toggleChoice(filters, "outcome", value);
+  }
+  if (key === FILTER_TOOL) {
+    return toggleChoice(filters, "tool", value);
   }
   if (key === FILTER_MINIMUM) {
     return chooseMinimum(filters, value === "" ? null : Number(value));
@@ -682,6 +711,10 @@ function detail(row, compact = false, mb = null) {
     appendCallerFacts(facts, row.caller);
   }
 
+  const taggedTool = rowTool(row);
+  if (taggedTool) {
+    appendFact(facts, "Tool", taggedTool);
+  }
   if (compact) {
     appendFact(facts, "Category", trafficLabel(classifyRowTraffic(row)));
     appendFact(facts, "Kind", row.kind);
@@ -880,9 +913,11 @@ function hasFocus(node) {
 /**
  * One row: a button that opens its detail, with the span's badge, name, bar, and ending.
  *
- * In compact popover mode (`options.compact === true`), shows the semantic traffic badge
- * (`api`, `git sync`, `link`, `local`) instead of raw `subprocess`/`job` and omits noisy
- * `"ok"` labels on healthy rows.
+ * Rows carrying an external CLI `tool` tag (`fdu`, `rg`, `gh`, `git`) render that tool
+ * tag as the badge tinted by `data-traffic` and clickable to filter by `?tool=<id>`.
+ * In compact popover mode (`options.compact === true`), untagged rows show the semantic
+ * traffic badge (`api`, `git sync`, `tool`, `link`, `local`) instead of raw
+ * `subprocess`/`job` and omit noisy `"ok"` labels on healthy rows.
  *
  * @param {MetabrowserPublicSdk} mb
  * @param {EventRow} row
@@ -892,6 +927,8 @@ function hasFocus(node) {
  *   bar: {left: number, width: number},
  *   showPath: boolean,
  *   compact?: boolean,
+ *   activeTools?: ReadonlyArray<string>,
+ *   onToolFilter?: (tool: string) => void,
  *   onToggle: (row: EventRow) => void,
  *   onShow?: (key: string) => void,
  * }} options
@@ -900,7 +937,8 @@ function rowElement(mb, row, options) {
   const compact = options.compact === true;
   const tone = outcomeTone(row);
   const traffic = classifyRowTraffic(row);
-  const badgeText = compact ? trafficLabel(traffic) : row.kind;
+  const tool = rowTool(row);
+  const badgeText = tool || (compact ? trafficLabel(traffic) : row.kind);
   const outcomeText = compact ? compactOutcomeLabel(row) : outcomeLabel(row);
   const head = make("button", "disclosure-toggle event-log-row-head");
   head.setAttribute("type", "button");
@@ -909,8 +947,19 @@ function rowElement(mb, row, options) {
   chevron.innerHTML = mb.icons.toggle;
   chevron.setAttribute("aria-hidden", "true");
   const kind = make("span", "file-header-badge event-log-kind", [badgeText]);
-  if (compact) {
+  if (compact || tool) {
     kind.dataset.traffic = traffic;
+  }
+  if (tool) {
+    kind.dataset.tool = tool;
+    const isToolActive = Boolean(options.activeTools?.includes(tool));
+    if (isToolActive) {
+      kind.dataset.toolActive = "true";
+    }
+    if (typeof options.onToolFilter === "function") {
+      kind.dataset.filterable = "true";
+      kind.dataset.tipText = isToolActive ? `Clear ${tool} filter` : `Filter by ${tool}`;
+    }
   }
   const headline = rowHeadline(row, compact);
   const subtitle = rowSubtitle(row, compact);
@@ -960,12 +1009,28 @@ function rowElement(mb, row, options) {
       .filter(Boolean)
       .join(", "),
   );
-  head.addEventListener("click", () => options.onToggle(row));
+  head.addEventListener("click", (event) => {
+    const target = /** @type {Node | null} */ (event?.target ?? null);
+    if (
+      tool &&
+      typeof options.onToolFilter === "function" &&
+      target !== null &&
+      (target === kind || kind.contains(target))
+    ) {
+      event?.stopPropagation?.();
+      options.onToolFilter(tool);
+      return;
+    }
+    options.onToggle(row);
+  });
   const shown = make("div", "event-log-row");
   shown.setAttribute("data-tone", tone);
   shown.setAttribute("data-type", row.type);
   shown.setAttribute("data-key", row.key);
   shown.setAttribute("data-traffic", traffic);
+  if (tool) {
+    shown.setAttribute("data-tool", tool);
+  }
   shown.style.setProperty("--event-log-depth", String(options.depth));
   if (row.matched === false) {
     shown.setAttribute("data-context", "");
@@ -1047,8 +1112,8 @@ export function mountEventLogView(container, ctx, mb, view) {
   // changed it knows it is stale.
   const filters = shared.filters;
   let applied = shared.version;
-  /** @type {{kinds: string[], outcomes: string[], edges: number[]}} */
-  let vocabulary = { kinds: [], outcomes: [], edges: [] };
+  /** @type {{kinds: string[], outcomes: string[], tools: string[], edges: number[]}} */
+  let vocabulary = { kinds: [], outcomes: [], tools: [], edges: [] };
   /** @type {Order} */
   let order = ctx.liveOrder ?? (live ? "newest" : "oldest");
   /** @type {TimelineState} */
@@ -1117,6 +1182,13 @@ export function mountEventLogView(container, ctx, mb, view) {
       liveParams.filter = ctx.liveFilter;
     }
     if (
+      typeof ctx.liveTool === "string" &&
+      ctx.liveTool.trim() &&
+      !Object.hasOwn(liveParams, "tool")
+    ) {
+      liveParams.tool = ctx.liveTool.trim();
+    }
+    if (
       typeof ctx.liveLimit === "number" &&
       Number.isFinite(ctx.liveLimit) &&
       ctx.liveLimit > 0 &&
@@ -1147,6 +1219,7 @@ export function mountEventLogView(container, ctx, mb, view) {
     vocabulary = {
       kinds: list(log.kinds).map(text),
       outcomes: list(log.outcomes).map(text),
+      tools: list(log.tools).map(text).filter(Boolean),
       edges: list(log.edges_ms).map(count),
     };
     const existingStrip = /** @type {HTMLElement | null} */ (parts.summary.firstElementChild);
@@ -1272,6 +1345,31 @@ export function mountEventLogView(container, ctx, mb, view) {
     return host;
   };
 
+  /** @returns {ReadonlyArray<string>} */
+  const activeTools = () => {
+    const chosenTools = Array.isArray(filters.tool) ? filters.tool : [];
+    if (typeof ctx.liveTool === "string" && ctx.liveTool.trim()) {
+      return [...new Set([...chosenTools, ctx.liveTool.trim()])];
+    }
+    return chosenTools;
+  };
+
+  /** @param {string} toolId */
+  const handleToolFilter = (toolId) => {
+    if (!toolId) {
+      return;
+    }
+    if (typeof ctx.onToolFilter === "function") {
+      ctx.onToolFilter(toolId);
+      return;
+    }
+    const next = toggleChoice(filters, "tool", toolId);
+    Object.assign(filters, next);
+    shared.version += 1;
+    applied = shared.version;
+    filtersChanged();
+  };
+
   /**
    * @param {TimelineLine} line
    * @returns {[string, string]} The line's identity and what it looks like.
@@ -1281,9 +1379,11 @@ export function mountEventLogView(container, ctx, mb, view) {
       const row = line.row;
       const liveElapsed = row.state === "unfinished" ? Math.round(row.elapsed_ms ?? 0) : "";
       const httpStatus = record(row.attrs).http_status ?? "";
+      const tool = rowTool(row);
+      const toolActive = tool && activeTools().includes(tool) ? "1" : "0";
       return [
         `row:${row.key}`,
-        `${line.depth}|${row.matched}|${row.children}|${row.below}|${row.traffic ?? ""}|${row.state ?? ""}|${row.outcome ?? ""}|${row.dur_ms ?? ""}|${row.opens ?? 0}|${liveElapsed}|${row.cli ?? row.name}|${row.summary ?? ""}|${httpStatus}`,
+        `${line.depth}|${row.matched}|${row.children}|${row.below}|${row.traffic ?? ""}|${tool}:${toolActive}|${row.state ?? ""}|${row.outcome ?? ""}|${row.dur_ms ?? ""}|${row.opens ?? 0}|${liveElapsed}|${row.cli ?? row.name}|${row.summary ?? ""}|${httpStatus}`,
       ];
     }
     return [`tail:${line.parent ?? ""}`, `tail:${line.depth}`];
@@ -1301,6 +1401,8 @@ export function mountEventLogView(container, ctx, mb, view) {
         bar: axisBar(line.row, extent, MIN_BAR),
         showPath: false,
         compact,
+        activeTools: activeTools(),
+        onToolFilter: handleToolFilter,
         onToggle: toggleTimelineRow,
       });
     }
@@ -1374,6 +1476,22 @@ export function mountEventLogView(container, ctx, mb, view) {
     }
   };
 
+  /** @param {ReadonlyArray<EventRow>} rows */
+  const mergeRowTools = (rows) => {
+    let added = false;
+    for (const row of rows) {
+      const tool = rowTool(row);
+      if (tool && !vocabulary.tools.includes(tool)) {
+        vocabulary.tools.push(tool);
+        added = true;
+      }
+    }
+    if (added) {
+      vocabulary.tools.sort();
+    }
+    return added;
+  };
+
   /**
    * Read the next page of a level, and draw it.
    *
@@ -1397,14 +1515,18 @@ export function mountEventLogView(container, ctx, mb, view) {
       if (!current() || generation !== mount.generation) {
         return;
       }
+      const pageRows = /** @type {EventRow[]} */ (list(answer.rows));
       if (head.records === undefined) {
         settled();
         takeHead(record(answer.log));
+        mergeRowTools(pageRows);
+        paintFilters();
+      } else if (mergeRowTools(pageRows)) {
         paintFilters();
       }
       maxLimit = count(answer.max_limit) || maxLimit;
       takePage(state, parent, {
-        rows: /** @type {EventRow[]} */ (list(answer.rows)),
+        rows: pageRows,
         total: count(answer.total),
         offset: count(answer.offset),
         limit: count(answer.limit),
@@ -1640,6 +1762,8 @@ export function mountEventLogView(container, ctx, mb, view) {
         bar: { left: 0, width: Math.max(MIN_BAR, lengthShare(row.elapsed_ms, longest)) },
         showPath: true,
         compact,
+        activeTools: activeTools(),
+        onToolFilter: handleToolFilter,
         onToggle: toggleListed,
         onShow: showInTimeline,
       });
@@ -2019,6 +2143,8 @@ export function mountEventLogView(container, ctx, mb, view) {
         bar: { left: 0, width: 1 },
         showPath: true,
         compact,
+        activeTools: activeTools(),
+        onToolFilter: handleToolFilter,
         onToggle: toggleListed,
         onShow: showInTimeline,
       });
@@ -2079,6 +2205,9 @@ export function mountEventLogView(container, ctx, mb, view) {
       }
       settled();
       takeHead(record(answer.log));
+      if (view === "latency") {
+        mergeRowTools(/** @type {EventRow[]} */ (list(answer.items)));
+      }
       paintFilters();
       if (view === "latency") {
         paintLatency(answer);
@@ -2317,8 +2446,12 @@ export function createLiveMinibrowser(container, options, mb) {
   let currentCategories = opts.categories
     ? normalizeTrafficCategories(opts.categories)
     : opts.filter === "all"
-      ? ["api", "git_sync", "local"]
-      : [...DEFAULT_TRAFFIC_CATEGORIES];
+      ? [...TRAFFIC_FILTER_CATEGORIES]
+      : opts.filter === "network"
+        ? ["api", "git_sync"]
+        : [...DEFAULT_TRAFFIC_CATEGORIES];
+  /** @type {string | null} */
+  let currentTool = typeof opts.tool === "string" && opts.tool.trim() ? opts.tool.trim() : null;
   /** @type {Order} */
   let currentOrder = "newest";
   let disposed = false;
@@ -2329,16 +2462,33 @@ export function createLiveMinibrowser(container, options, mb) {
 
   /** @returns {LiveEventLogFilter} */
   const currentFilterMode = () =>
-    currentCategories.includes("local") &&
-    currentCategories.includes("api") &&
-    currentCategories.includes("git_sync")
-      ? "all"
-      : "network";
+    currentCategories.length === TRAFFIC_FILTER_CATEGORIES.length ? "all" : "network";
 
   const showFilterToggle = opts.showFilterToggle !== false;
   const bar = showFilterToggle ? make("div", "event-log-live-bar") : null;
+  const activeToolHost = make("div", "event-log-active-tool");
+  activeToolHost.hidden = true;
   const host = make("div", "event-log-live-host");
-  container.replaceChildren(...(bar ? [bar] : []), host);
+  container.replaceChildren(...(bar ? [bar] : []), activeToolHost, host);
+
+  const syncActiveToolBar = () => {
+    if (!currentTool) {
+      activeToolHost.hidden = true;
+      activeToolHost.replaceChildren();
+      return;
+    }
+    const clearBtn = make("button", "chip chip-clear event-log-tool-clear", [
+      `Clear tool: ${currentTool}`,
+    ]);
+    clearBtn.setAttribute("type", "button");
+    clearBtn.dataset.toolFilter = currentTool;
+    clearBtn.setAttribute("aria-label", `Clear ${currentTool} tool filter`);
+    clearBtn.addEventListener("click", () => {
+      setTool(null);
+    });
+    activeToolHost.hidden = false;
+    activeToolHost.replaceChildren(clearBtn);
+  };
 
   const syncCategoryButtons = () => {
     const controls = mb.filterControls;
@@ -2371,7 +2521,7 @@ export function createLiveMinibrowser(container, options, mb) {
         if (key !== LIVE_TRAFFIC_KEY) {
           return;
         }
-        if (value === "api" || value === "git_sync" || value === "local") {
+        if (value === "api" || value === "git_sync" || value === "tool" || value === "local") {
           setCategories(toggleTrafficCategory(currentCategories, value));
         }
       },
@@ -2387,12 +2537,16 @@ export function createLiveMinibrowser(container, options, mb) {
       liveEventLog: true,
       liveCategories: [...currentCategories],
       liveFilter: currentFilterMode(),
+      liveTool: currentTool,
       liveLimit: limit,
       liveKey,
       liveOrder: currentOrder,
       compact,
       onOrderChange: (nextOrder) => {
         currentOrder = nextOrder;
+      },
+      onToolFilter: (toolId) => {
+        setTool(currentTool === toolId ? null : toolId);
       },
       readLiveView: opts.readLiveView,
       onShowInTimeline: () => {
@@ -2404,6 +2558,21 @@ export function createLiveMinibrowser(container, options, mb) {
       },
     };
     mountEventLogView(host, liveCtx, mb, currentView);
+  };
+
+  /** @param {string | null} nextTool */
+  const setTool = (nextTool) => {
+    if (disposed) {
+      return;
+    }
+    const normalized = typeof nextTool === "string" && nextTool.trim() ? nextTool.trim() : null;
+    if (normalized === currentTool) {
+      return;
+    }
+    currentTool = normalized;
+    syncActiveToolBar();
+    opts.onToolChange?.(currentTool);
+    renderCurrent();
   };
 
   /** @param {ReadonlyArray<TrafficFilterCategory>} nextCategories */
@@ -2431,9 +2600,7 @@ export function createLiveMinibrowser(container, options, mb) {
 
   /** @param {LiveEventLogFilter} nextFilter */
   const setFilter = (nextFilter) => {
-    setCategories(
-      nextFilter === "all" ? ["api", "git_sync", "local"] : [...DEFAULT_TRAFFIC_CATEGORIES],
-    );
+    setCategories(nextFilter === "all" ? [...TRAFFIC_FILTER_CATEGORIES] : ["api", "git_sync"]);
   };
 
   /** @param {ViewName | "slowest"} nextView */
@@ -2451,6 +2618,7 @@ export function createLiveMinibrowser(container, options, mb) {
   };
 
   syncCategoryButtons();
+  syncActiveToolBar();
   renderCurrent();
 
   return Object.freeze({
@@ -2469,6 +2637,10 @@ export function createLiveMinibrowser(container, options, mb) {
     setCategories,
     getCategories() {
       return [...currentCategories];
+    },
+    setTool,
+    getTool() {
+      return currentTool;
     },
     setFilter,
     getView() {

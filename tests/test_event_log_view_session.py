@@ -191,3 +191,127 @@ def test_open_browser_report_uses_unfinished_running_tone() -> None:
         "closedReport": [False, "ok", "ok", ""],
         "unfinished": [True, "unfinished", "unfinished", "running"],
     }
+
+
+def test_tool_badges_and_tool_filter_in_event_log_views() -> None:
+    """External CLI tool rows render tool-tag badges tinted by traffic and filter via `?tool=`."""
+    import json
+    import subprocess
+
+    from tests.required_tools import require_node
+
+    views_path = (
+        Path(__file__).resolve().parent.parent
+        / "src"
+        / "metabrowser"
+        / "builtin_plugins"
+        / "event_log"
+        / "event-log-views.js"
+    )
+    dom_path = Path(__file__).resolve().parent / "dom" / "pulls-test-dom.js"
+    ref_path = Path(__file__).resolve().parent / "dom" / "sdk-ref-fixture.js"
+    script = (
+        f"import {{ createRequire }} from 'node:module';"
+        f"import {{ pathToFileURL }} from 'node:url';"
+        f"const require = createRequire(import.meta.url);"
+        f"const {{ FakeElement }} = require({json.dumps(str(dom_path))});"
+        f"const {{ refHelpers }} = require({json.dumps(str(ref_path))});"
+        "globalThis.document = {"
+        "  defaultView: globalThis,"
+        "  createElement: (tag) => new FakeElement(tag),"
+        "  createTextNode: (text) => String(text),"
+        "  body: new FakeElement('body'),"
+        "};"
+        f"const views = await import({json.dumps(views_path.as_uri())});"
+        "const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };"
+        "const bound = new Map();"
+        "const specs = new Map();"
+        "const helpers = refHelpers(document);"
+        "const sdk = {"
+        "  formatInteger: (v) => String(v),"
+        "  latencyClass: helpers.latencyClass,"
+        "  createLoadingProgress: helpers.createLoadingProgress,"
+        "  icons: { toggle: '<svg></svg>' },"
+        "  filterControls: {"
+        "    keepFocus: () => () => {},"
+        "    groupHtml: (spec) => { specs.set(spec.key, spec); return `<g ${spec.key}>`; },"
+        "    bind: (host, handlers) => { bound.set(host, handlers); return () => bound.delete(host); },"
+        "  },"
+        "  navigation: { open: async () => {} },"
+        "};"
+        "const rows = ["
+        "  { type: 'span', key: '1:1', kind: 'subprocess', traffic: 'tool', tool: 'fdu', name: 'fdu', cli: 'fdu --extract=graph .', summary: 'Graph workspace with fdu', start_ms: 10, dur_ms: 420, elapsed_ms: 420, outcome: 'ok', state: 'ended', client: null, pid: 1, span: 1, parent: null, attrs: { tool: 'fdu' }, children: 0, below: 0, matched: true },"
+        "  { type: 'span', key: '1:2', kind: 'subprocess', traffic: 'api', tool: 'gh', name: 'gh api', cli: 'gh api user', summary: 'Fetch viewer', start_ms: 50, dur_ms: 80, elapsed_ms: 80, outcome: 'ok', state: 'ended', client: null, pid: 1, span: 2, parent: null, attrs: { tool: 'gh' }, children: 0, below: 0, matched: true },"
+        "];"
+        "const requests = [];"
+        "const host = new FakeElement('div');"
+        "const handle = views.createLiveMinibrowser(host, {"
+        "  view: 'timeline',"
+        "  compact: false,"
+        "  readLiveView: async (route, params) => {"
+        "    requests.push({ route, params });"
+        "    return {"
+        "      log: { records: 2, spans: 2, unfinished: 0, extent_ms: 500, kinds: ['subprocess'], outcomes: ['ok'], tools: ['fdu', 'gh'], edges_ms: [10, 100] },"
+        "      rows,"
+        "      total: 2, offset: 0, limit: 40, has_more: false, max_limit: 200,"
+        "    };"
+        "  },"
+        "}, sdk);"
+        "await settle();"
+        "const findAll = (root, pred) => { const out = []; const walk = (n) => { for (const c of n.childNodes ?? []) { if (c instanceof FakeElement) { if (pred(c)) out.push(c); walk(c); } } }; walk(root); return out; };"
+        "const badges = findAll(host, (el) => el.classes.has('event-log-kind')).map((el) => ({ text: el.textContent, traffic: el.dataset.traffic, tool: el.dataset.tool, filterable: el.dataset.filterable }));"
+        "const fduBadge = findAll(host, (el) => el.classes.has('event-log-kind') && el.dataset.tool === 'fdu')[0];"
+        "fduBadge.parentNode.listeners.get('click')({ target: fduBadge, stopPropagation() {} });"
+        "await settle();"
+        "const clearBtn = findAll(host, (el) => el.classes.has('event-log-tool-clear'))[0];"
+        "const clearText = clearBtn?.textContent ?? null;"
+        "clearBtn.listeners.get('click')();"
+        "await settle();"
+        "const bar = findAll(host, (el) => el.classes.has('event-log-live-bar'))[0];"
+        "bound.get(bar).onChange('event-log-traffic', 'api', 'many');"
+        "await settle();"
+        "bound.get(bar).onChange('event-log-traffic', 'git_sync', 'many');"
+        "await settle();"
+        "const toolChipSpec = specs.get('event-log-tool');"
+        "handle.dispose();"
+        "console.log(JSON.stringify({ badges, clearText, toolFilterOptions: toolChipSpec?.options?.map((o) => o.value) ?? [], requests }));"
+    )
+    result = subprocess.run(
+        [require_node(), "--input-type=module", "-e", script],
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["badges"] == [
+        {"text": "fdu", "traffic": "tool", "tool": "fdu", "filterable": "true"},
+        {"text": "gh", "traffic": "api", "tool": "gh", "filterable": "true"},
+    ]
+    assert payload["clearText"] == "Clear tool: fdu"
+    assert payload["toolFilterOptions"] == ["fdu", "gh"]
+    assert payload["requests"] == [
+        {
+            "route": "timeline",
+            "params": {"order": "newest", "traffic": "api,git_sync,tool", "limit": "40"},
+        },
+        {
+            "route": "timeline",
+            "params": {
+                "order": "newest",
+                "traffic": "api,git_sync,tool",
+                "tool": "fdu",
+                "limit": "40",
+            },
+        },
+        {
+            "route": "timeline",
+            "params": {"order": "newest", "traffic": "api,git_sync,tool", "limit": "40"},
+        },
+        {
+            "route": "timeline",
+            "params": {"order": "newest", "traffic": "git_sync,tool", "limit": "40"},
+        },
+        {"route": "timeline", "params": {"order": "newest", "traffic": "tool", "limit": "40"}},
+    ]

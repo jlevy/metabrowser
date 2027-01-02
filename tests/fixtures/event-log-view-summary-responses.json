@@ -28,6 +28,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],
@@ -472,6 +473,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],
@@ -663,6 +665,7 @@
           "traffic": [
             "api",
             "git_sync",
+            "tool",
             "local",
             "link"
           ],
@@ -985,6 +988,7 @@
               "kind": "subprocess",
               "traffic": "local",
               "provider": "git",
+              "tool": "git",
               "name": "git diff-tree",
               "cli": "git diff-tree --raw -z 4922384 519dabc",
               "summary": "Compare Git trees",
