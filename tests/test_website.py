@@ -868,7 +868,7 @@ def test_homepage_single_source_dialogs_showcase_and_lucide_icons(tmp_path: Path
         r'<a class="mb-card mb-link-card" href="docs/quick-start\.html"><span class="mb-card-title">Quick <span class="mb-link-tail">Start<span class="mb-dir-arrow" data-dir="right"><svg aria-hidden="true" [^>]+>.*?</svg></span></span></span><span class="mb-card-body">',
         home_html,
     )
-    # 3. External links (top-nav GitHub, colophon, footer GitHub/License) use arrow-up-right.
+    # 3. External links (top-nav GitHub, colophon) use arrow-up-right.
     assert re.search(
         rf'<a class="tab-btn" href="{re.escape(build.REPO)}"><svg aria-hidden="true" [^>]+>.*?</svg> <span class="mb-link-tail">GitHub<span class="mb-dir-arrow" data-dir="external"><svg aria-hidden="true" ',
         home_html,
@@ -1095,6 +1095,13 @@ def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(tmp_path: Path) -> 
         page = pages[html_path]
         expected_md_href = md_path.name
         expected_llms_href = "llms.txt" if rel == "index.html" else "../llms.txt"
+        expected_md_footer = (
+            "\n\n---\n\n"
+            "© 2027 Joshua Levy\n\n"
+            f"Agents: run `uvx metabrowser@latest docs` or read [llms.txt]({expected_llms_href}) "
+            "(every page also serves `.md`).\n"
+        )
+        assert md_text.endswith(expected_md_footer), rel
         alt_links = [
             link
             for link in page.links
@@ -1117,15 +1124,14 @@ def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(tmp_path: Path) -> 
         )
         assert footer_match is not None, rel
         footer_html = footer_match.group(1)
-        assert "© 2027 Joshua Levy" in footer_html, rel
+        assert '<p class="mb-footer-meta">© 2027 Joshua Levy</p>' in footer_html, rel
+        assert "License" not in footer_html, rel
+        assert "Credits" not in footer_html, rel
+        assert f'href="{expected_md_href}"' not in footer_html, rel
         assert "UI Walkthrough" not in footer_html, rel
         assert f'href="{expected_llms_href}"' in footer_html, rel
         assert 'class="mb-footer-agent"' in footer_html, rel
         assert "uvx metabrowser@latest docs" in footer_html, rel
-        if rel == "index.html":
-            assert 'href="index.md"' in footer_html
-        else:
-            assert f'href="{expected_md_href}"' not in footer_html
 
     # Parse every built .md file and /llms.txt with MarkdownIt and assert zero broken links
     # and valid #fragment targets on every .md cross-link.
