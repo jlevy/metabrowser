@@ -229,6 +229,7 @@ def run_serve(
     no_open: bool = False,
     local_client: bool = False,
     plugins_dir: list[Path] | None = None,
+    startup_backends: Sequence[object] = (),
     log_level: str = "",
     untrusted: bool = False,
     no_active_content: bool = False,
@@ -316,6 +317,7 @@ def run_serve(
         attach=attach_root,
         mode="folder",
         place=selected_path,
+        startup_backends=startup_backends,
     )
 
 
@@ -350,6 +352,7 @@ def serve_until_interrupted(
     place: Path | None = None,
     banner: Sequence[str] = (),
     local_client: bool = False,
+    startup_backends: Sequence[object] = (),
 ) -> None:
     """Print the banner and serve until the process is stopped.
 
@@ -409,6 +412,7 @@ def serve_until_interrupted(
             place=place,
             banner=banner,
             local_delivery=local_delivery,
+            startup_backends=startup_backends,
         )
 
 
@@ -424,6 +428,7 @@ def _serve_on(
     place: Path | None,
     banner: Sequence[str],
     local_delivery: bool,
+    startup_backends: Sequence[object] = (),
 ) -> None:
     """Attach the root, print the banner, and serve on *listener* until stopped.
 
@@ -525,6 +530,9 @@ def _serve_on(
             )
         )
         server.app.state.prepare_initial_history = True
+        server.app.state.enable_control_listener = mode == "folder"
+        server.app.state.server_url = url
+        server._BACKEND_MANAGER.set_startup_specs(startup_backends)  # type: ignore[arg-type]
         if _run_until_interrupted(uvicorn_server, listener):
             raise typer.Exit(code=INTERRUPTED_EXIT_CODE)
         # Uvicorn returns normally when the application's startup fails, so an
@@ -538,6 +546,9 @@ def _serve_on(
             )
     finally:
         server.app.state.prepare_initial_history = False
+        server.app.state.enable_control_listener = False
+        server.app.state.server_url = ""
+        server._BACKEND_MANAGER.set_startup_specs(())
         uvicorn_logger.removeFilter(_shutdown_noise_filter)
         uvicorn_logger.removeFilter(_subject_open_failure_filter)
         uvicorn_logger.setLevel(original_uvicorn_log_level)

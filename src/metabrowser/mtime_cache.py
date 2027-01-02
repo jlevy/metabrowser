@@ -73,10 +73,11 @@ class MtimeCache[T]:
         self.name = name
         self.log_freq = log_freq
 
-    def _cache_key(self, path: Path) -> str:
-        return str(path.resolve())
+    def _cache_key(self, path: Path, *, variant: str = "") -> str:
+        base = str(path.resolve())
+        return f"{base}\x00{variant}" if variant else base
 
-    def read(self, path: Path) -> CacheRead[T]:
+    def read(self, path: Path, *, variant: str = "") -> CacheRead[T]:
         """Look up ``path``. Returns a hit, miss, or absent CacheRead.
 
         The stat runs *outside* :attr:`lock`: on a slow filesystem it can
@@ -89,7 +90,7 @@ class MtimeCache[T]:
         already tolerates.
         """
 
-        key = self._cache_key(path)
+        key = self._cache_key(path, variant=variant)
         try:
             mtime_hash = file_mtime_hash(path)
         except FileNotFoundError:
@@ -111,8 +112,8 @@ class MtimeCache[T]:
             self.stats.misses += 1
         return _MISS
 
-    def update(self, path: Path, value: T) -> None:
-        key = self._cache_key(path)
+    def update(self, path: Path, value: T, *, variant: str = "") -> None:
+        key = self._cache_key(path, variant=variant)
         value = copy.deepcopy(value)
         with self.lock:
             self.log_stats()
@@ -140,10 +141,12 @@ class MtimeCache[T]:
         if not self.cache:
             return
         key = self._cache_key(path)
+        prefix = f"{key}\x00"
         with self.lock:
             self.log_stats()
-            if key in self.cache:
-                del self.cache[key]
+            matching = [k for k in self.cache if k == key or k.startswith(prefix)]
+            for match_key in matching:
+                del self.cache[match_key]
                 self.stats.deletes += 1
 
     def log_stats(self) -> None:

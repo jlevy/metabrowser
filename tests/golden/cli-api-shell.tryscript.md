@@ -424,6 +424,22 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/backends",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/backends/{backend_id}/log",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/cache/layout",
       "methods": [
         "GET",
@@ -1309,6 +1325,23 @@ status: 200
       "kind": "api"
     },
     {
+      "path": "/api/plugin/{plugin}/{route}",
+      "methods": [
+        "GET",
+        "HEAD",
+        "POST"
+      ],
+      "kind": "api"
+    },
+    {
+      "path": "/api/plugins/assets",
+      "methods": [
+        "GET",
+        "HEAD"
+      ],
+      "kind": "api"
+    },
+    {
       "path": "/api/recent",
       "methods": [
         "GET",
@@ -1542,7 +1575,7 @@ status: 200
       "kind": "debug"
     }
   ],
-  "count": 144
+  "count": 148
 }
 ? 0
 ```

@@ -64,6 +64,27 @@ def _check_action(
         help="Extra plugin directory to load (repeatable).",
         show_default=False,
     ),
+    backend: list[str] | None = typer.Option(
+        None,
+        "--backend",
+        metavar="<id>=<url>",
+        help="Attach an external mb-backend/v1 server on loopback (repeatable).",
+        show_default=False,
+    ),
+    backend_token_env: list[str] | None = typer.Option(
+        None,
+        "--backend-token-env",
+        metavar="[<id>=]<var>",
+        help="Environment variable holding a --backend bearer token (repeatable).",
+        show_default=False,
+    ),
+    backend_token_file: list[str] | None = typer.Option(
+        None,
+        "--backend-token-file",
+        metavar="[<id>=]<path>",
+        help="Owner-only (0600) file holding a --backend bearer token (repeatable).",
+        show_default=False,
+    ),
     untrusted: bool = typer.Option(
         False,
         "--untrusted",
@@ -90,6 +111,22 @@ def _check_action(
     )
     classified = classify_target(ctx, resolved_target)
     if isinstance(classified, Path):
+        if (backend or backend_token_env or backend_token_file) and (
+            ref is not None or untrusted or no_active_content
+        ):
+            from metabrowser.errors import CLIError
+
+            raise CLIError(
+                "--backend is only supported for trusted local folder worktrees "
+                "(not --ref, --untrusted, or --no-active-content)"
+            )
+        from metabrowser.backends.cli_specs import resolve_startup_backends
+
+        startup_backends = resolve_startup_backends(
+            backend,
+            token_envs=backend_token_env,
+            token_files=backend_token_file,
+        )
         refuse_checkout_on_folder(checkout)
         open_folder_on(ref)
         from metabrowser.cli.check_api import run_api_check
@@ -97,6 +134,7 @@ def _check_action(
         run_api_check(
             classified,
             plugins_dir=plugins_dir,
+            startup_backends=startup_backends,
             log_level=context.log_level,
             index_timeout_s=index_timeout,
             untrusted=untrusted,
@@ -106,6 +144,10 @@ def _check_action(
         )
         return
 
+    if backend or backend_token_env or backend_token_file:
+        from metabrowser.errors import CLIError
+
+        raise CLIError("--backend is only supported for trusted local folder worktrees")
     refuse_ref_on_source(ref)
     from metabrowser.cli.git_pin_cli import run_pin_api_check
 

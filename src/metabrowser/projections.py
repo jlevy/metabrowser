@@ -49,20 +49,27 @@ _AGENT_CHARTS_CACHE: MtimeCache[dict[str, Any]] = MtimeCache(
 )
 
 
-def parse_jsonl_file_cached(filepath: Path) -> dict[str, Any]:
+def parse_jsonl_file_cached(
+    filepath: Path,
+    *,
+    overlay_digest: str = "base",
+    cacheable: bool = True,
+) -> dict[str, Any]:
     """Cached front-end for :func:`metabrowser.jsonl_view._parse_jsonl_file`.
 
     The underlying parse is single-pass over the file; on a 50 MB
     ``.jsonl`` it dominates the request budget for ``/api/file``
     and ``/api/charts`` calls. Caching the structured result by
-    mtime collapses repeat fetches (page refresh, sibling chart
-    request, tab switch) to a memcpy.
+    mtime and ``overlay_digest`` collapses repeat fetches (page refresh,
+    sibling chart request, tab switch) to a memcpy while immediately
+    invalidating across live backend overlay transitions.
 
     File-vanished case: returns the empty parse shape so the
     caller can treat it as "no events" without re-raising.
     """
 
-    cached = _PARSE_CACHE.read(filepath)
+    variant = "" if overlay_digest == "base" else overlay_digest
+    cached = _PARSE_CACHE.read(filepath, variant=variant)
     if cached.hit and cached.value is not None:
         return cached.value
     if cached.absent:
@@ -74,7 +81,8 @@ def parse_jsonl_file_cached(filepath: Path) -> dict[str, Any]:
     )
 
     fresh = _parse_jsonl_file(filepath)
-    _PARSE_CACHE.update(filepath, fresh)
+    if cacheable and not fresh.get("degraded"):
+        _PARSE_CACHE.update(filepath, fresh, variant=variant)
     return fresh
 
 

@@ -165,6 +165,7 @@ def run_api_check(
     root: Path,
     *,
     plugins_dir: list[Path] | None = None,
+    startup_backends: list[Any] | None = None,
     log_level: str = "",
     index_timeout_s: float = INDEX_READY_TIMEOUT_S,
     untrusted: bool = False,
@@ -195,15 +196,19 @@ def run_api_check(
     from metabrowser import server
 
     server._set_root_dir(resolved)
-    asyncio.run(
-        arun_api_check_active(
-            label=str(root),
-            index_timeout_s=index_timeout_s,
-            # A folder opened on a ref is a revision by the time the scenario asks: the
-            # application's startup makes the switch, after this line.
-            recency=False if revision else None,
+    server._BACKEND_MANAGER.set_startup_specs(startup_backends or ())
+    try:
+        asyncio.run(
+            arun_api_check_active(
+                label=str(root),
+                index_timeout_s=index_timeout_s,
+                # A folder opened on a ref is a revision by the time the scenario asks: the
+                # application's startup makes the switch, after this line.
+                recency=False if revision else None,
+            )
         )
-    )
+    finally:
+        server._BACKEND_MANAGER.set_startup_specs(())
 
 
 async def arun_api_check_active(
