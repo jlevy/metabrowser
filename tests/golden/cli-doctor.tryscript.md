@@ -139,6 +139,8 @@ event_log: ok: this environment allows event logging; no saved event-log directo
   policy: enabled (default)
   not recorded: a server whose folder is the events directory or inside it suppresses event logging so browsing the log does not change it; an ancestor folder suppresses only requests for the log's own files
   scope: this process's environment and saved storage; does not observe a running server
+skill: info: No managed agent skill installed.
+  fix: Install the bundled agent skill globally: metab skill install --global
 fdu: info: Disabled while in progress
 ? 0
 ```
@@ -464,6 +466,18 @@ $ metab doctor --json
       "remedy": null
     },
     {
+      "id": "skill",
+      "title": "Agent skill",
+      "state": "info",
+      "summary": "No managed agent skill installed.",
+      "details": [],
+      "remedy": {
+        "text": "Install the bundled agent skill globally:",
+        "command": "metab skill install --global",
+        "url": null
+      }
+    },
+    {
       "id": "fdu",
       "title": "fdu (Code Analysis)",
       "state": "info",
@@ -581,10 +595,11 @@ The stand-in signs in as a current gh does, so only its version, 2.80.0, says it
 old.
 
 ```console
-$ FAKE_GH_STATUS=old-version METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab doctor > doctor.txt 2>/dev/null ; echo "exit: $?" ; grep -A2 '^github:' doctor.txt
+$ FAKE_GH_STATUS=old-version METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=$PWD/cache metab doctor > doctor.txt 2>/dev/null ; echo "exit: $?" ; grep -A3 '^github:' doctor.txt
 exit: 0
 github: gh_too_old: GitHub CLI 2.80.0 cannot report the signed-in account, so Metabrowser opens no pull request it has not cached; that needs gh 2.81.0 or later. To update it: https://cli.github.com/.
   gh: [FAKE_GH] (version 2.80.0; needs 2.81.0 or later)
+  unaffected: local folder and Git browsing work fine without gh; only GitHub features need it
   fix: https://cli.github.com/
 ? 0
 ```
@@ -886,6 +901,18 @@ $ METABROWSER_CONFIG_DIR=$PWD/config METABROWSER_CACHE_DIR=relative metab doctor
         }
       ],
       "remedy": null
+    },
+    {
+      "id": "skill",
+      "title": "Agent skill",
+      "state": "info",
+      "summary": "No managed agent skill installed.",
+      "details": [],
+      "remedy": {
+        "text": "Install the bundled agent skill globally:",
+        "command": "metab skill install --global",
+        "url": null
+      }
     },
     {
       "id": "fdu",

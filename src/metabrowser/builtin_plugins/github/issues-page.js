@@ -709,6 +709,11 @@ export function mountIssuesPage(container, _ctx, mb) {
   );
   root.dataset.density = pageQuery.density;
 
+  const isCheckout =
+    _ctx?.checkout === true ||
+    (typeof mb.sourceKind === "function" && mb.sourceKind() === "filesystem") ||
+    Boolean(typeof window !== "undefined" && window.METABROWSER_SOURCE_CHECKOUT);
+
   /**
    * Build a page-owned controller (used either as standalone fallback when the Issues sidebar
    * panel has not mounted, or for custom search/facet/sort queries beside the sidebar panel).
@@ -737,7 +742,7 @@ export function mountIssuesPage(container, _ctx, mb) {
           listHandle?.sync();
         },
       },
-      { query },
+      { query, checkout: isCheckout },
     );
     ctrl.start({ shown: true });
     return ctrl;
@@ -780,6 +785,7 @@ export function mountIssuesPage(container, _ctx, mb) {
   // `activeSession.controller`, the sidebar panel's `"issues"` part already refreshes it,
   // so `"page"` only refreshes page-owned (`standalone` or `filteredController`) instances.
   let releaseRefresh = () => {};
+  let releaseHealth = () => {};
   function registerPageRefresh() {
     releaseRefresh();
     releaseRefresh = mb.objects
@@ -794,6 +800,18 @@ export function mountIssuesPage(container, _ctx, mb) {
           return ctrl.refresh();
         })
       : () => {};
+    releaseHealth();
+    // Register under `"github-issues-page"` (never `"github-issues"`, which belongs to the
+    // sidebar panel) so leaving `/issues` never deletes the sidebar tab's health provider.
+    releaseHealth =
+      mb.objects?.registerHealthProvider?.("github-issues-page", () => {
+        const ctrl = currentController();
+        if (!ctrl || ctrl === activeSession?.controller) {
+          return null;
+        }
+        const snapshot = ctrl.health();
+        return snapshot ? { ...snapshot, id: "github-issues-page" } : null;
+      }) ?? (() => {});
   }
   registerPageRefresh();
 
@@ -1526,6 +1544,8 @@ export function mountIssuesPage(container, _ctx, mb) {
     toolbar.suspend();
     releaseRefresh();
     releaseRefresh = () => {};
+    releaseHealth();
+    releaseHealth = () => {};
     unsubPendingPanel?.();
     unsubPendingPanel = null;
     unsubController?.();
@@ -1606,6 +1626,8 @@ export function mountIssuesPage(container, _ctx, mb) {
     toolbar.cancelPending();
     releaseRefresh();
     releaseRefresh = () => {};
+    releaseHealth();
+    releaseHealth = () => {};
     unsubActivePanel();
     unsubPendingPanel?.();
     unsubPendingPanel = null;

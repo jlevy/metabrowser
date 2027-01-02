@@ -793,9 +793,12 @@ def test_setup_guidance_retains_cached_content_and_failure_distinctions() -> Non
             "authUsesNormalizedGuidance",
             "backendTextWithheld",
             "cachedRecordPreserved",
+            "checkoutHealthCalmForOptionalGh",
+            "issuesPanelAndGhTooOldCovered",
             "nullMessageFallbacks",
             "otherFailureKindsPreserved",
             "policyParityHeld",
+            "setupBannerEnrichedFromStatus",
         },
     )
     assert result["setupStates"] == 3

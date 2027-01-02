@@ -44,6 +44,9 @@ MONO_ALLOWED_SELECTORS = frozenset(
         # Universal inline monospace across documents, tooltips, notices, Event Log
         # Details, and dialogs (Role 1).
         "code:not(pre *):not(.git-commit-sha)",
+        # Copyable CLI remedy commands rendered in GitHub setup banners (e.g.
+        # `brew install gh`, `gh auth login`, `metab doctor`).
+        ".operational-status-setup-command",
         # Prose-embedded monospace blocks in KPress documents/messages, fallback
         # .md-body, and KPress tooltips (Role 2).
         ":is(.kpress-prose, .md-body:not(.metabrowser-kpress-host)) pre:not(.code-block)",

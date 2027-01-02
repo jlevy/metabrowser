@@ -11,6 +11,7 @@ env:
   METABROWSER_OPEN_IN: "browser"
 patterns:
   FAKE_GH: '[^\s"]+/fixtures/github-status/gh'
+  GH_MISSING_FIX: '(?:brew install gh \(or https://cli\.github\.com/\)|https://cli\.github\.com/)'
 before: >-
   mkdir statusroot &&
   printf '{}\n' > empty.json &&
@@ -350,6 +351,7 @@ plugin requirements:
   unknown-jsonl: requires agents, table
 github: not_logged_in: GitHub CLI is not signed in to github.com. Run gh auth login --hostname github.com, then retry.
   gh: [FAKE_GH] (version 2.98.0; needs 2.81.0 or later)
+  unaffected: local folder and Git browsing work fine without gh; only GitHub features need it
   fix: gh auth login --hostname github.com
 ...
 ? 0
@@ -373,6 +375,7 @@ plugin requirements:
   unknown-jsonl: requires agents, table
 github: gh_too_old: GitHub CLI 2.20.2 cannot report the signed-in account, so Metabrowser opens no pull request it has not cached; that needs gh 2.81.0 or later. To update it: https://cli.github.com/.
   gh: [FAKE_GH] (version 2.20.2; needs 2.81.0 or later)
+  unaffected: local folder and Git browsing work fine without gh; only GitHub features need it
   fix: https://cli.github.com/
 ...
 ? 0
@@ -446,7 +449,8 @@ plugin requirements:
   unknown-jsonl: requires agents, table
 github: gh_missing: Metabrowser could not find GitHub CLI (gh). Install it from https://cli.github.com/, then run gh auth login --hostname github.com.
   gh: not found on PATH
-  fix: https://cli.github.com/
+  unaffected: local folder and Git browsing work fine without gh; only GitHub features need it
+  fix: [GH_MISSING_FIX]
 ...
 ? 0
 ```

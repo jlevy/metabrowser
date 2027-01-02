@@ -629,21 +629,49 @@ def test_a_missing_cache_directory_metab_cannot_create_is_a_problem(
 
 
 @pytest.mark.parametrize(
-    ("state", "fix", "remedy"),
+    ("platform_name", "state", "fix", "remedy"),
     [
-        ("gh_missing", INSTALL_PAGE, Remedy("Install GitHub CLI.", url=INSTALL_PAGE)),
         (
+            "linux",
+            "gh_missing",
+            INSTALL_PAGE,
+            Remedy("Install GitHub CLI.", url=INSTALL_PAGE),
+        ),
+        (
+            "darwin",
+            "gh_missing",
+            gh_status.GH_INSTALL_COMMAND_MACOS,
+            Remedy(
+                "Install GitHub CLI.",
+                command=gh_status.GH_INSTALL_COMMAND_MACOS,
+                url=INSTALL_PAGE,
+            ),
+        ),
+        (
+            "darwin",
+            "gh_missing",
+            INSTALL_PAGE,
+            Remedy(
+                "Install GitHub CLI.",
+                command=gh_status.GH_INSTALL_COMMAND_MACOS,
+                url=INSTALL_PAGE,
+            ),
+        ),
+        (
+            "darwin",
             "gh_too_old",
             "brew upgrade gh",
             Remedy("Update GitHub CLI.", command="brew upgrade gh"),
         ),
         (
+            "darwin",
             "not_logged_in",
             "gh auth login --hostname github.com",
             Remedy("Sign in to GitHub CLI.", command="gh auth login --hostname github.com"),
         ),
         # A sentence is never a command to copy.
         (
+            "darwin",
             "not_logged_in",
             "replace the token in GH_TOKEN, or unset it and run gh auth login --hostname "
             "github.com",
@@ -652,12 +680,17 @@ def test_a_missing_cache_directory_metab_cannot_create_is_a_problem(
                 "github.com."
             ),
         ),
-        ("network_error", None, None),
+        ("darwin", "network_error", None, None),
     ],
 )
 def test_githubs_remedy_names_a_command_only_for_one_it_runs(
-    state: str, fix: str | None, remedy: Remedy | None
+    monkeypatch: pytest.MonkeyPatch,
+    platform_name: str,
+    state: str,
+    fix: str | None,
+    remedy: Remedy | None,
 ) -> None:
+    monkeypatch.setattr(sys, "platform", platform_name)
     status = gh_status.GithubStatus(state, "message", fix)  # pyright: ignore[reportArgumentType]
     assert status.remedy == remedy
     assert status.to_json()["remedy"] == (remedy.to_json() if remedy is not None else None)
@@ -1226,3 +1259,95 @@ def test_doctor_checks_warn_when_running_app_or_open_in_app_is_too_old(
         f"Metabrowser.app 0.1.0 is older than {MINIMUM_MACOS_APP_VERSION}" in terminal_metab.summary
     )
     assert terminal_metab.remedy is not None and terminal_metab.remedy.url == MACOS_RELEASES_URL
+
+
+def test_doctor_cli_end_to_end_across_gh_and_skill_states(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """End-to-end ``metab doctor`` (text and ``--json``) across all GitHub CLI and Agent
+    Skill setup states: always exits 0 when only optional setup is incomplete."""
+
+    import json
+    import os
+
+    from metabrowser.cli.skill import install_skill
+    from tests.golden_harness import run_metab
+
+    fixture_gh = Path(__file__).parent / "fixtures" / "github-status"
+    home = tmp_path / "home"
+    cwd = tmp_path / "repo"
+    home.mkdir()
+    cwd.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.chdir(cwd)
+    monkeypatch.setenv("METABROWSER_OPEN_IN", "browser")
+    monkeypatch.setenv("METABROWSER_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("METABROWSER_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("METABROWSER_CACHE_RESERVE_MB", "0")
+
+    # 1. gh_missing + uninstalled skill -> calm info skill check & local-only note, exit 0.
+    empty_path = tmp_path / "empty-bin"
+    empty_path.mkdir()
+    monkeypatch.setenv("PATH", str(empty_path))
+    gh_status.forget_github_status()
+    text_missing = run_metab(["doctor"])
+    assert text_missing.exit_code == 0, text_missing.stderr
+    assert "github: gh_missing:" in text_missing.stdout
+    assert gh_status.LOCAL_ONLY_NOTE in text_missing.stdout
+    assert "skill: info: No managed agent skill installed." in text_missing.stdout
+    assert "metab skill install --global" in text_missing.stdout
+    if sys.platform == "darwin":
+        assert "brew install gh" in text_missing.stdout
+
+    json_missing = run_metab(["doctor", "--json"])
+    assert json_missing.exit_code == 0, json_missing.stderr
+    payload = json.loads(json_missing.stdout)
+    assert payload["ok"] is True
+    assert payload["github"]["state"] == "gh_missing"
+    assert payload["github"]["remedy"]["url"] == INSTALL_PAGE
+    if sys.platform == "darwin":
+        assert payload["github"]["remedy"]["command"] == "brew install gh"
+    else:
+        assert payload["github"]["remedy"]["command"] is None
+    skill_row = next(c for c in payload["checks"] if c["id"] == "skill")
+    assert skill_row["state"] == "info"
+    assert skill_row["remedy"]["command"] == "metab skill install --global"
+
+    # 2. All fixture gh states (gh_too_old, not_logged_in, env-token-refused, missing_scope).
+    monkeypatch.setenv("PATH", f"{fixture_gh}{os.pathsep}{os.environ.get('PATH', '')}")
+    for variant, expected_state, expect_local_note, expected_remedy_cmd in (
+        ("too-old", "gh_too_old", True, None),
+        ("old-version", "gh_too_old", True, None),
+        ("signed-out", "not_logged_in", True, "gh auth login --hostname github.com"),
+        ("env-token-refused", "not_logged_in", True, None),
+        (
+            "no-repo-scope",
+            "missing_scope",
+            False,
+            "gh auth refresh --hostname github.com --scopes repo",
+        ),
+    ):
+        monkeypatch.setenv("FAKE_GH_STATUS", variant)
+        gh_status.forget_github_status()
+        res_text = run_metab(["doctor"])
+        assert res_text.exit_code == 0, (variant, res_text.stderr)
+        assert f"github: {expected_state}:" in res_text.stdout
+        assert (gh_status.LOCAL_ONLY_NOTE in res_text.stdout) is expect_local_note
+        res_json = run_metab(["doctor", "--json"])
+        assert res_json.exit_code == 0, (variant, res_json.stderr)
+        doc = json.loads(res_json.stdout)
+        assert doc["github"]["state"] == expected_state
+        assert doc["github"]["remedy"]["command"] == expected_remedy_cmd
+        if variant == "env-token-refused":
+            assert "GH_TOKEN" in doc["github"]["remedy"]["text"]
+
+    # 3. Installed skill transitions Doctor's `skill` check from `info` -> `ok`.
+    install_skill(is_global=True, home=home, cwd=cwd)
+    res_installed = run_metab(["doctor", "--json"])
+    assert res_installed.exit_code == 0, res_installed.stderr
+    installed_skill = next(
+        c for c in json.loads(res_installed.stdout)["checks"] if c["id"] == "skill"
+    )
+    assert installed_skill["state"] == "ok"
+    assert installed_skill["remedy"] is None

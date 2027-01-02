@@ -35,6 +35,9 @@ changes nothing.
 ``event_log``  This environment's event-log policy, saved storage, and what a    warning
                server leaves out; an environment that turns it off, or a state
                directory that cannot hold it, is a warning
+``skill``      Managed Agent Skill installation (global or project); emits a     warning
+               calm ``info`` row with install guidance when absent, ``ok`` when
+               current, and ``warning`` when outdated or locally modified
 =============  ==================================================================  =========
 
 A ``problem`` makes the doctor exit 1, and the report's ``problems`` lists it, the
@@ -1463,14 +1466,15 @@ def running_app() -> tuple[str, str | None] | None:
     return named, declared if isinstance(declared, str) and declared else None
 
 
-def skill_check() -> Check | None:
-    """Advisory staleness check for installed `metabrowser` agent skill directories.
+def skill_check() -> Check:
+    """Advisory check for installed `metabrowser` agent skill directories.
 
     Inspects `~/.agents/skills/metabrowser`, `./.agents/skills/metabrowser`, and any
     independent copy-fallback installations at `~/.claude/skills/metabrowser` or
     `./.claude/skills/metabrowser` (deduplicating symlinks that resolve to a primary
-    installation). Returns ``None`` when no managed skill is installed so setups without
-    agent skills stay quiet. Never modifies files or opens a network connection.
+    installation). Emits a calm ``info`` check with install guidance when no managed
+    skill is installed (without changing exit status or raising attention warnings).
+    Never modifies files or opens a network connection.
     """
 
     from metabrowser.cli.skill import skill_status
@@ -1478,12 +1482,23 @@ def skill_check() -> Check | None:
 
     try:
         report = skill_status()
-    except CLIError:
-        return None
+    except CLIError as exc:
+        return Check(
+            "skill",
+            "Agent skill",
+            "info",
+            f"Could not inspect agent skill status ({exc}).",
+            (),
+            Remedy("Check installed agent skill status:", command="metab skill status"),
+        )
 
     seen_paths: set[Path] = set()
     installed = []
+    unmanaged = []
     for loc in report.locations:
+        if loc.status == "unmanaged":
+            unmanaged.append(loc)
+            continue
         if loc.status not in {"current", "outdated", "modified"}:
             continue
         try:
@@ -1495,7 +1510,35 @@ def skill_check() -> Check | None:
         seen_paths.add(resolved_loc)
         installed.append(loc)
     if not installed:
-        return None
+        if unmanaged:
+            unmanaged_details = tuple(
+                (
+                    loc.scope,
+                    f"unmanaged: {_shown(loc.path)}" + (f" [{loc.detail}]" if loc.detail else ""),
+                )
+                for loc in unmanaged
+            )
+            return Check(
+                "skill",
+                "Agent skill",
+                "info",
+                "No managed agent skill installed (unmanaged skill directory present).",
+                unmanaged_details,
+                Remedy(
+                    "Inspect existing skill paths before installing:", command="metab skill status"
+                ),
+            )
+        return Check(
+            "skill",
+            "Agent skill",
+            "info",
+            "No managed agent skill installed.",
+            (),
+            Remedy(
+                "Install the bundled agent skill globally:",
+                command="metab skill install --global",
+            ),
+        )
 
     details: list[tuple[str, str]] = [
         ("bundled", f"{report.version} ({report.bundled_digest[:12]})"),
@@ -1608,7 +1651,7 @@ def doctor_checks(
         cache_filesystem_check(),
         fonts_check(),
         event_log_check(),
-        *((skill,) if skill is not None else ()),
+        skill,
         *extra_checks,
     )
 

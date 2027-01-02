@@ -1440,3 +1440,64 @@ def test_future_layout_format_routes_and_ref_pulls_degrade_cleanly(
         str(p.relative_to(home)): p.read_bytes() for p in sorted(home.rglob("*")) if p.is_file()
     }
     assert after == before
+
+
+@pytest.mark.parametrize(
+    ("variant", "expected_state"),
+    [
+        ("missing", "gh_missing"),
+        ("too-old", "gh_too_old"),
+        ("signed-out", "not_logged_in"),
+    ],
+)
+def test_local_checkout_browsing_stays_calm_across_all_gh_setup_states(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pull_origin: Origin,
+    variant: str,
+    expected_state: str,
+) -> None:
+    """Full local-checkout browsing across ``gh_missing``, ``gh_too_old``, and
+    ``not_logged_in``: files, Overview/Git, and identity routes load cleanly without
+    blocking, ``POST /api/plugin/github/status`` reports the exact setup state, and
+    ``GET /api/health`` stays calm (``online``) rather than flipping ``degraded``."""
+
+    from starlette.testclient import TestClient
+
+    from metabrowser import server
+    from metabrowser.builtin_plugins.github import gh_status
+
+    checkout = clone_checkout(pull_origin, tmp_path / "checkout")
+    monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "home"))
+    fixture_gh = Path(__file__).parent / "fixtures" / "github-status"
+    if variant == "missing":
+        empty_bin = tmp_path / "empty-bin"
+        empty_bin.mkdir()
+        monkeypatch.setenv("PATH", str(empty_bin))
+    else:
+        monkeypatch.setenv("PATH", f"{fixture_gh}{os.pathsep}{os.environ.get('PATH', '')}")
+        monkeypatch.setenv("FAKE_GH_STATUS", variant)
+    gh_status.forget_github_status()
+    server._set_root_dir(checkout)  # pyright: ignore[reportPrivateUsage]
+
+    try:
+        with TestClient(server.app) as client:
+            assert client.get("/view/").status_code == 200
+            assert client.get("/api/identity").json()["kind"] == "git"
+            assert client.get("/api/tree?depth=1").status_code == 200
+            assert client.get("/api/git/pulse?window=all&scope=default").status_code == 200
+            assert client.get("/api/updates?window=all&scope=default").status_code == 200
+
+            status_resp = client.post("/api/plugin/github/status", json={})
+            assert status_resp.status_code == 200
+            assert status_resp.json()["state"] == expected_state
+
+            # Even after `gh_status` cached the optional setup state, `/api/health` stays
+            # calm (`online`) on a local checkout rather than raising an outage alarm.
+            health = client.get("/api/health").json()
+            assert health["level"] == "online"
+            github_row = next((row for row in health["subsystems"] if row["id"] == "github"), None)
+            if github_row is not None:
+                assert github_row["level"] == "online"
+    finally:
+        gh_status.forget_github_status()

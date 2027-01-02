@@ -34,6 +34,7 @@ import { browserRequests, nextReadMs } from "./operational-requests.js";
 import { avatarUrl, isPlainClick } from "./pull-page.js";
 import {
   describeOperationalStatus,
+  OPTIONAL_GH_SETUP_OUTCOMES,
   pullsRequest,
   refreshFailure,
   repositoryName,
@@ -200,6 +201,78 @@ export function issuesRequest(mb, owner) {
 }
 
 /**
+ * Project an Issues list model into a Cloud Status subsystem snapshot for
+ * `mb.objects.registerHealthProvider("github-issues", ...)`. Pure.
+ *
+ * @param {ReturnType<ReturnType<typeof createIssuesController>["model"]> | null} model
+ * @param {{ checkout?: boolean }} [options]
+ */
+export function describeIssuesHealth(model, options = {}) {
+  if (model === null) {
+    return Object.freeze({
+      id: "github-issues",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: null,
+      refreshing: false,
+      reset_at: null,
+      dependsOnRemote: true,
+    });
+  }
+  if (model.reason === "not_github" || !model.hasIssuesEnabled) {
+    return Object.freeze({
+      id: "github-issues",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: null,
+      refreshing: false,
+      reset_at: null,
+      dependsOnRemote: false,
+    });
+  }
+  const conn = model.connection;
+  const lastOkAt = model.refreshTiming?.finished_at ?? null;
+  const refreshing = model.refreshing || conn?.refreshing === true || conn?.retrying === true;
+  if (conn === null) {
+    return Object.freeze({
+      id: "github-issues",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: lastOkAt,
+      refreshing,
+      reset_at: null,
+      dependsOnRemote: true,
+    });
+  }
+  const checkout = options.checkout ?? model.checkout === true;
+  const outcome = conn.outcome ?? null;
+  if (checkout && outcome !== null && OPTIONAL_GH_SETUP_OUTCOMES.has(outcome)) {
+    return Object.freeze({
+      id: "github-issues",
+      level: /** @type {"online" | "degraded" | "offline"} */ ("online"),
+      summary: "",
+      last_ok_at: lastOkAt,
+      refreshing,
+      reset_at: null,
+      dependsOnRemote: false,
+    });
+  }
+  const level =
+    outcome === "offline" || outcome === "network_error" || outcome === "timeout"
+      ? "offline"
+      : "degraded";
+  return Object.freeze({
+    id: "github-issues",
+    level: /** @type {"online" | "degraded" | "offline"} */ (level),
+    summary: conn.summary ?? conn.text,
+    last_ok_at: lastOkAt,
+    refreshing,
+    reset_at: null,
+    dependsOnRemote: true,
+  });
+}
+
+/**
  * Stateful, DOM-free Issues list controller shared by `issues-panel.js` and `issues-page.js`.
  *
  * @param {{
@@ -216,9 +289,10 @@ export function issuesRequest(mb, owner) {
  *   onFilterSelected?: (state: import("./github-list-chrome.js").ListStateFilter) => void,
  *   onIssuesDisabled?: () => void,
  * }} deps
- * @param {{query?: Partial<import("./github-list-chrome.js").ListQueryState>}} [initial]
+ * @param {{query?: Partial<import("./github-list-chrome.js").ListQueryState>, checkout?: boolean}} [initial]
  */
 export function createIssuesController(deps, initial = {}) {
+  const checkout = initial.checkout === true;
   const baseQuery = defaultListQuery("issue");
   /** @type {import("./github-list-chrome.js").ListQueryState} */
   let query = {
@@ -1094,6 +1168,8 @@ export function createIssuesController(deps, initial = {}) {
       ? {
           state: /** @type {"paused" | "unavailable"} */ ("unavailable"),
           text: error.text + (held.length > 0 ? " Showing the issues last loaded." : ""),
+          summary: error.text,
+          outcome: /** @type {string | null} */ (null),
           help: /** @type {"install" | "update" | null} */ (null),
           action: /** @type {RefreshOutcomePolicy["action"]} */ ("retry"),
           canRefresh: !working && (error.read || isOnline()),
@@ -1108,11 +1184,15 @@ export function createIssuesController(deps, initial = {}) {
               failed.outcome === "rate_limited" ? "paused" : "unavailable"
             ),
             text: resetError ?? failed.text,
+            summary: resetError ?? failed.text,
+            outcome: failed.outcome,
             help: failed.help,
             action: failed.action,
             canRefresh:
               !working &&
-              (failed.action === "reset_data" || (failed.action === "retry" && isOnline())),
+              (failed.action === "reset_data" ||
+                ((failed.action === "retry" || OPTIONAL_GH_SETUP_OUTCOMES.has(failed.outcome)) &&
+                  isOnline())),
             ...(working
               ? { refreshing: /** @type {const} */ (true), retrying: /** @type {const} */ (true) }
               : {}),
@@ -1122,6 +1202,7 @@ export function createIssuesController(deps, initial = {}) {
     const operation = describeOperationalStatus(connection, held.length > 0);
     return {
       query: { ...query, labels: [...query.labels] },
+      checkout,
       state,
       reason,
       source,
@@ -1163,6 +1244,8 @@ export function createIssuesController(deps, initial = {}) {
     prefetchVisible,
     reachedEnd,
     model,
+    /** Cloud Status subsystem snapshot for `registerHealthProvider("github-issues", ...)`. */
+    health: () => describeIssuesHealth(disposed ? null : model(), { checkout }),
     rows: shownRows,
     object: (/** @type {number} */ number) => objectsByNumber.get(number) ?? null,
     source: () => source,
@@ -1286,6 +1369,7 @@ export function mountIssuesPanel(container, ctx, mb) {
       query: {
         state: host.filter === "closed" || host.filter === "all" ? host.filter : "open",
       },
+      checkout: host.checkout === true,
     },
   );
 
@@ -1378,6 +1462,8 @@ export function mountIssuesPanel(container, ctx, mb) {
   const releaseRefresh = host.refreshParts?.provide("issues", () => controller.refresh()) ?? null;
   const releaseTip =
     host.refreshParts?.provideTooltip?.("issues", () => controller.model().refreshTiming) ?? null;
+  const releaseHealth =
+    mb.objects?.registerHealthProvider?.("github-issues", () => controller.health()) ?? null;
 
   /**
    * @typedef {{
@@ -2342,6 +2428,7 @@ export function mountIssuesPanel(container, ctx, mb) {
       unsub();
       releaseRefresh?.();
       releaseTip?.();
+      releaseHealth?.();
       operationalStatus?.dispose();
       painted.clear();
       paintedOrder = [];

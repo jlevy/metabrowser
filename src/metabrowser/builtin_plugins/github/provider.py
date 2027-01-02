@@ -152,6 +152,9 @@ def _is_github_remote(url: str) -> bool:
 _NO_SIZE_READ_STATES: Final = frozenset({"gh_missing", "not_logged_in", "network_error"})
 
 
+_DOCTOR_HINT: Final = "Run metab doctor for full setup guidance."
+
+
 class GithubSignInRequiredError(AcquisitionError):
     """A pull-request URL whose first clone would be wasted: gh cannot read the pull
     request until it is installed, updated, or signed in, which the message names."""
@@ -159,7 +162,7 @@ class GithubSignInRequiredError(AcquisitionError):
     def __init__(self, source_url: str, number: int, status: GithubStatus) -> None:
         super().__init__(
             f"pull request {number} of {source_url} cannot be read: {status.message} "
-            f"({status.state}); nothing was cloned"
+            f"{_DOCTOR_HINT} ({status.state}); nothing was cloned"
         )
         self.state = status.state
 
@@ -172,21 +175,28 @@ def _status_hint(status: GithubStatus | None) -> str | None:
 
     if status is None:
         return None
+    doctor_clause = "run metab doctor for full setup guidance"
+    if status.state == "gh_missing":
+        install_step = f": {status.fix}" if status.fix else ""
+        return (
+            f"if it is private, install GitHub CLI (gh){install_step} and sign in with "
+            f"{SIGN_IN_COMMAND}; {doctor_clause}"
+        )
     if status.state == "missing_scope":
         return (
             f"if it is private, gh's token for {status.account} lacks the "
-            f"{REQUIRED_SCOPE} scope: {status.fix}"
+            f"{REQUIRED_SCOPE} scope: {status.fix}; {doctor_clause}"
         )
     if status.state == "not_logged_in":
-        return f"if it is private, gh is not signed in: {status.fix}"
+        return f"if it is private, gh is not signed in: {status.fix}; {doctor_clause}"
     if status.state == "gh_too_old":
-        return f"if it is private, update GitHub CLI (gh): {status.fix}"
+        return f"if it is private, update GitHub CLI (gh): {status.fix}; {doctor_clause}"
     if status.state == "ok":
         source = status.token_source
         step = replace_token_step(source) if source in ENVIRONMENT_TOKENS else SIGN_IN_COMMAND
         return (
             f"if it is private, gh is signed in as {status.account}, which cannot read it; "
-            f"to use an account that can: {step}"
+            f"to use an account that can: {step}; {doctor_clause}"
         )
     return None
 
@@ -564,11 +574,22 @@ class GithubProvider:
                 level = "degraded"
                 summary = "GitHub updates are having trouble. Showing saved data while retrying."
         elif status is not None and status.state in SIGN_IN_STATES:
-            level = "degraded"
-            summary = "GitHub CLI needs setup before pull requests can update."
+            if not is_github_mirror and context.mode != "mirror":
+                level = "online"
+                summary = "GitHub CLI is not set up; local folder and Git browsing work without it."
+            else:
+                level = "degraded"
+                summary = "GitHub CLI needs setup before pull requests can update."
         elif status is not None and status.state == "missing_scope":
-            level = "degraded"
-            summary = "GitHub CLI can read public repositories only."
+            if not is_github_mirror and context.mode != "mirror":
+                level = "online"
+                summary = (
+                    "GitHub CLI can read public repositories only; local folder and Git "
+                    "browsing work without it."
+                )
+            else:
+                level = "degraded"
+                summary = "GitHub CLI can read public repositories only."
         elif status is not None and status.state == "network_error":
             level = "offline"
             summary = (

@@ -1030,6 +1030,101 @@ async function main() {
       pageHandle.dispose();
       panelHandle.dispose();
 
+      // Regression: `issues-page.js` registers `"github-issues-page"` (never clobbering the
+      // sidebar panel's `"github-issues"` health provider when `/issues` is left), and passes
+      // `checkout: true` to its page-owned controller so local checkouts stay calm on optional
+      // `gh` setup outcomes.
+      {
+        const healthProviders = new Map();
+        const healthMb = {
+          ...panelMb,
+          sourceKind: () => "filesystem",
+          shortcuts: {
+            attach: () => ({ detach() {}, retarget() {} }),
+          },
+          objects: {
+            ...panelMb.objects,
+            registerHealthProvider(partId, fn) {
+              healthProviders.set(partId, fn);
+              return () => {
+                if (healthProviders.get(partId) === fn) {
+                  healthProviders.delete(partId);
+                }
+              };
+            },
+          },
+        };
+        const savedFetch = globalThis.fetch;
+        const missingGhEnv = {
+          state: "absent",
+          reason: "not_cached",
+          source: "https://github.com/octo/demo",
+          has_issues_enabled: true,
+          refreshing: false,
+          fresh_for_s: 60,
+          last_refresh: { outcome: "gh_missing", at: "2026-12-20T12:00:00Z" },
+          rows: [],
+        };
+        globalThis.fetch = async (url, init) => {
+          if (String(url).includes("/api/plugin/github/status")) {
+            return { ok: false, status: 500, headers: { get: () => null }, json: async () => ({}) };
+          }
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            json: async () =>
+              init?.method === "POST" ? { refresh: "not_due", issues: missingGhEnv } : missingGhEnv,
+          };
+        };
+        const sideHost = doc.createElement("div");
+        const sidePanel = panelMod.mountIssuesPanel(
+          sideHost,
+          {
+            issuesNav: {
+              filter: "open",
+              current: null,
+              shown: true,
+              checkout: true,
+              toolbar: doc.createElement("div"),
+              metadata: doc.createElement("div"),
+              operationalStatus: null,
+              refreshParts: null,
+              scrollRoot: sideHost,
+              open() {},
+              pageFor: () => null,
+              onPageChange: () => () => {},
+              filterChanged() {},
+              onIssuesDisabled() {},
+            },
+          },
+          healthMb,
+        );
+        sandbox.location.pathname = "/issues";
+        sandbox.location.search = "?q=crash";
+        sandbox.location.href = "http://localhost/issues?q=crash";
+        const filteredPage = pageMod.mountIssuesPage(doc.createElement("div"), {}, healthMb);
+        try {
+          await settle();
+          assert.equal(healthProviders.has("github-issues"), true);
+          assert.equal(healthProviders.has("github-issues-page"), true);
+          assert.equal(healthProviders.get("github-issues")()?.level, "online");
+          assert.equal(healthProviders.get("github-issues-page")()?.level, "online");
+          assert.equal(healthProviders.get("github-issues-page")()?.id, "github-issues-page");
+          filteredPage.dispose();
+          assert.equal(
+            healthProviders.has("github-issues"),
+            true,
+            "disposing /issues must not delete sidebar github-issues health provider",
+          );
+          assert.equal(healthProviders.has("github-issues-page"), false);
+        } finally {
+          filteredPage.dispose();
+          sidePanel.dispose();
+          globalThis.fetch = savedFetch;
+        }
+      }
+
       // Direct URL loads / lazy mounts with `host.current` pre-populated must still reveal,
       // focus, scroll, and switch filters on initial mount (including deferred scroll when
       // mounted while hidden and later shown via `setShown(true)`).

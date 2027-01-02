@@ -183,15 +183,49 @@ def test_an_environment_token_that_is_refused_names_the_variable(
     assert "gh auth login" not in status.message.replace(fix, "")
 
 
-def test_no_gh_on_path_is_gh_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("platform_name", "expected_fix", "expected_command", "expected_fix_line"),
+    [
+        (
+            "darwin",
+            "brew install gh",
+            "brew install gh",
+            "  fix: brew install gh (or https://cli.github.com/)",
+        ),
+        (
+            "linux",
+            "https://cli.github.com/",
+            None,
+            "  fix: https://cli.github.com/",
+        ),
+    ],
+)
+def test_no_gh_on_path_is_gh_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    platform_name: str,
+    expected_fix: str,
+    expected_command: str | None,
+    expected_fix_line: str,
+) -> None:
+    import sys
+
+    monkeypatch.setattr(sys, "platform", platform_name)
     monkeypatch.setenv("PATH", str(tmp_path))
+    gh_status.forget_github_status()
     status = asyncio.run(github_status())
     assert (status.state, status.gh_path, status.fix) == (
         "gh_missing",
         None,
-        "https://cli.github.com/",
+        expected_fix,
     )
-    assert status.lines()[1] == "  gh: not found on PATH"
+    assert status.remedy is not None
+    assert status.remedy.command == expected_command
+    assert status.remedy.url == gh_status.INSTALL_PAGE
+    lines = status.lines()
+    assert lines[1] == "  gh: not found on PATH"
+    assert f"  unaffected: {gh_status.LOCAL_ONLY_NOTE}" in lines
+    assert lines[-1] == expected_fix_line
 
 
 def test_the_token_is_never_read(logging_gh: Path) -> None:

@@ -319,8 +319,10 @@ class _Sandbox:
             f"{GH_STAND_IN}{os.pathsep}{FDU_STAND_IN}{os.pathsep}{os.environ.get('PATH', '')}",
         )
         # Outside the sandbox, so a folder's full name is its path until a block says
-        # otherwise.
+        # otherwise, and a developer's local ./.agents/skills/metabrowser cannot perturb
+        # the doctor's "skill" check.
         monkeypatch.setenv("HOME", str(tmp_path / "elsewhere"))
+        monkeypatch.chdir(tmp_path)
         monkeypatch.delenv("METABROWSER_LOG_LEVEL", raising=False)
         monkeypatch.delenv(recent_targets.RECORD_ENV, raising=False)
         monkeypatch.setattr("metabrowser.cli.git_pin_cli.stop_on_interrupt", lambda: None)

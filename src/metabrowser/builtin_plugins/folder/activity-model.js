@@ -140,7 +140,7 @@ export const ACTIVITY_KIND_GROUPS = Object.freeze([
   }),
 ]);
 
-const SIGNED_OUT_OUTCOMES = new Set(["not_logged_in", "gh_missing"]);
+const SIGNED_OUT_OUTCOMES = new Set(["not_logged_in", "gh_missing", "gh_too_old"]);
 const ZERO_OID_RE = /^0{40}(?:0{24})?$/;
 const FULL_HEX_OID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i;
 
@@ -1471,16 +1471,21 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
       ? /** @type {Record<string, unknown>} */ (ghAct.last_refresh)
       : null;
   const ghOutcome = typeof ghLast?.outcome === "string" ? ghLast.outcome : "";
-  const ghSignedOut =
-    isGithub &&
-    (SIGNED_OUT_OUTCOMES.has(ghReason) ||
-      SIGNED_OUT_OUTCOMES.has(ghOutcome) ||
-      coverage.some(
-        (s) =>
-          (s.id === "github-activity" || s.id === "pull-requests" || s.id === "issues") &&
-          s.reason !== null &&
-          SIGNED_OUT_OUTCOMES.has(s.reason),
-      ));
+  const coverageSetupReason =
+    coverage.find(
+      (s) =>
+        (s.id === "github-activity" || s.id === "pull-requests" || s.id === "issues") &&
+        s.reason !== null &&
+        SIGNED_OUT_OUTCOMES.has(s.reason),
+    )?.reason ?? null;
+  const ghSetupOutcome = isGithub
+    ? SIGNED_OUT_OUTCOMES.has(ghReason)
+      ? ghReason
+      : SIGNED_OUT_OUTCOMES.has(ghOutcome)
+        ? ghOutcome
+        : coverageSetupReason
+    : null;
+  const ghSignedOut = ghSetupOutcome !== null;
 
   /** @param {(source: ActivitySourceItem) => boolean} chosen */
   const labelsOf = (chosen) =>
@@ -1494,7 +1499,11 @@ export function describeActivityView(updatesSnapshot, ghActivitySnapshot, uiStat
   const said = [];
   if (!isGithub) {
     said.push("Local Git only");
-  } else if (ghSignedOut) {
+  } else if (ghSetupOutcome === "gh_missing") {
+    said.push("Local Git only — install gh for PR and GitHub activity");
+  } else if (ghSetupOutcome === "gh_too_old") {
+    said.push("Local Git only — update gh for PR and GitHub activity");
+  } else if (ghSetupOutcome === "not_logged_in") {
     said.push("Local Git only — sign in with gh for PR and GitHub activity");
   } else {
     for (const s of coverage) {

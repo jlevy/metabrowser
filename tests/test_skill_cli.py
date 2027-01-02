@@ -479,18 +479,23 @@ def test_doctor_skill_check_omits_when_absent_and_warns_when_outdated(
     monkeypatch.setenv("METABROWSER_CACHE_DIR", str(tmp_path / "cache"))
     monkeypatch.setenv("METABROWSER_STATE_DIR", str(tmp_path / "state"))
 
-    # Absent: omitted so doctor stays quiet when no skill is installed.
-    assert skill_check() is None
+    # Absent: calm `info` check with global install remedy (no warning or exit-code failure).
+    absent_check = skill_check()
+    assert absent_check.id == "skill"
+    assert absent_check.state == "info"
+    assert absent_check.problem is None
+    assert absent_check.remedy is not None
+    assert absent_check.remedy.command == "metab skill install --global"
     open_in = DoctorOpenIn(
         {"value": "browser", "source": "environment", "present_browser": True, "app": None},
         "open_in browser (environment)",
         (),
         (),
     )
-    absent_ids = [
-        check.id for check in doctor_checks(plugin_count=1, plugin_problems=(), open_in=open_in)
-    ]
-    assert "skill" not in absent_ids
+    absent_checks = doctor_checks(plugin_count=1, plugin_problems=(), open_in=open_in)
+    doc_absent_skill = next(check for check in absent_checks if check.id == "skill")
+    assert doc_absent_skill.state == "info"
+    assert doc_absent_skill.problem is None
 
     # Current global skill -> ok.
     install_skill(is_global=True, home=home, cwd=cwd)
@@ -571,7 +576,11 @@ def test_primary_scope_symlink_is_unmanaged_and_not_recommended_by_doctor(
     # Doctor must not recommend `metab skill install` for a symlink `install` refuses.
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.chdir(cwd)
-    assert skill_check() is None
+    unmanaged_check = skill_check()
+    assert unmanaged_check.state == "info"
+    assert unmanaged_check.problem is None
+    assert unmanaged_check.remedy is not None
+    assert unmanaged_check.remedy.command == "metab skill status"
 
 
 def test_status_and_doctor_deduplicate_when_cwd_equals_home(

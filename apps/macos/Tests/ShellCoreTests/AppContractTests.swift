@@ -567,7 +567,7 @@ nonisolated enum ContractGolden {
             inherited: [:], appBundle: bundle)
         let ids = [
             "plugins", "open_in", "metab", "git", "config", "cache", "cache_filesystem",
-            "fonts", "event_log", "fdu", "github",
+            "fonts", "event_log", "skill", "fdu", "github",
         ]
 
         let clean = try block("doctor/clean")
@@ -578,7 +578,10 @@ nonisolated enum ContractGolden {
         }
         #expect(report.ok && report.hasChecks)
         #expect(report.rows.map(\.id) == ids)
-        #expect(report.rows.allSatisfy { $0.state == .ok && $0.remedy == nil })
+        let cleanSkill = try #require(report.rows.first { $0.id == "skill" })
+        #expect(cleanSkill.state == .info)
+        #expect(cleanSkill.remedy == DoctorReport.Remedy(text: ContractGolden.text, command: ContractGolden.text))
+        #expect(report.rows.filter { $0.id != "skill" }.allSatisfy { $0.state == .ok && $0.remedy == nil })
 
         let offline = try block("doctor/offline")
         #expect(offline.words == spec.arguments)
@@ -605,7 +608,7 @@ nonisolated enum ContractGolden {
         #expect(found.rows.map(\.id) == ids)
         #expect(
             found.rows.map(\.state)
-                == [.ok, .ok, .warning, .ok, .ok, .problem, .warning, .warning, .ok, .ok, .warning])
+                == [.ok, .ok, .warning, .ok, .ok, .problem, .warning, .warning, .ok, .info, .ok, .warning])
         let fixes = Dictionary(uniqueKeysWithValues: found.rows.map { ($0.id, $0.remedy) })
         let step = DoctorReport.Remedy(text: ContractGolden.text, command: ContractGolden.text)
         #expect(fixes["metab"] == step, "preserving doctor's structured metab remedy")

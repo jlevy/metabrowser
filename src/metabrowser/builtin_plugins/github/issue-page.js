@@ -109,6 +109,7 @@ const AUTO_FETCH_ABSENT_REASONS = new Set([
 const TERMINAL_ABSENT_OUTCOMES = new Set([
   "not_found_or_private",
   "gh_missing",
+  "gh_too_old",
   "not_logged_in",
   "rate_limited",
 ]);

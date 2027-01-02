@@ -393,7 +393,7 @@ def test_a_pull_request_gh_cannot_read_stops_before_its_first_clone(
     assert str(refused.value) == (
         "pull request 7 of https://github.com/octo/demo cannot be read: GitHub CLI is not "
         "signed in to github.com. Run gh auth login --hostname github.com, then retry. "
-        "(not_logged_in); nothing was cloned"
+        "Run metab doctor for full setup guidance. (not_logged_in); nothing was cloned"
     )
     # Signed out, the size read would fail as well, so it is not asked.
     asyncio.run(GithubProvider().check_first_clone(SOURCE, free_bytes=PLENTY_FREE))
@@ -425,7 +425,8 @@ def test_a_token_without_the_repo_scope_is_named_when_a_repository_is_not_found(
     assert message == (
         "https://github.com/octo/demo was not found, or it is private and could not be read "
         "(not_found_or_private); if it is private, gh's token for octo-reader lacks the repo "
-        "scope: gh auth refresh --hostname github.com --scopes repo; nothing was published"
+        "scope: gh auth refresh --hostname github.com --scopes repo; "
+        "run metab doctor for full setup guidance; nothing was published"
     )
 
 
@@ -448,7 +449,8 @@ def test_a_pull_request_on_a_cached_mirror_names_a_missing_scope(
     assert str(unavailable.value) == (
         "pull request 9 of https://github.com/octo/demo: pull request 9 was not found "
         "(not_found_or_private); if it is private, gh's token for octo-reader lacks the "
-        "repo scope: gh auth refresh --hostname github.com --scopes repo"
+        "repo scope: gh auth refresh --hostname github.com --scopes repo; "
+        "run metab doctor for full setup guidance"
     )
 
 
@@ -469,3 +471,75 @@ def test_repository_context_for_a_github_mirror() -> None:
 
 def test_github_is_the_one_built_in_provider() -> None:
     assert [type(provider).__name__ for provider in installed_providers()] == ["GithubProvider"]
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        b"unknown flag: --hostname\n",
+        b"Unknown flag: --include\n",
+        b"unknown shorthand flag: 'H' in -H\n",
+    ],
+)
+def test_gh_failure_without_response_classifies_unknown_flag_as_gh_too_old(stderr: bytes) -> None:
+    """Ancient ``gh`` binaries rejecting ``gh api`` flags surface ``gh_too_old`` upgrade
+    guidance rather than generic ``gh_failed``."""
+
+    completed = gh_module._Completed(  # pyright: ignore[reportPrivateUsage]
+        returncode=1,
+        stdout=b"",
+        stderr=stderr,
+    )
+    exc = gh_module._failure_without_response(completed)  # pyright: ignore[reportPrivateUsage]
+    assert exc.state == "gh_too_old"
+    assert "update gh" in str(exc).lower()
+    assert "cannot report the active account" not in str(exc)
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_state", "expected_hint_fragment"),
+    [
+        ("missing", "gh_missing", "install GitHub CLI (gh)"),
+        ("too-old", "gh_too_old", "update GitHub CLI (gh)"),
+        ("signed-out", "not_logged_in", "gh is not signed in"),
+    ],
+)
+def test_remote_urls_across_all_gh_setup_states_include_doctor_hint(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fake_gh: Path,
+    case: str,
+    expected_state: str,
+    expected_hint_fragment: str,
+) -> None:
+    """Across all 3 ``gh`` setup states: public repo URLs proceed without blocking, PR URLs
+    block before cloning with ``metab doctor`` guidance and ``(<state>)``, and private
+    not-found clone hints name both the exact ``gh`` remedy and ``metab doctor``."""
+
+    from metabrowser.builtin_plugins.github import gh_status
+
+    if case == "missing":
+        monkeypatch.setenv("PATH", str(tmp_path))
+    elif case == "too-old":
+        monkeypatch.setenv("FAKE_GH_AUTH", "too-old")
+        monkeypatch.setenv("FAKE_GH_MODE", "size")
+        monkeypatch.setenv("FAKE_GH_SIZE", "12")
+    else:
+        monkeypatch.setenv("FAKE_GH_AUTH", '{"hosts":{}}')
+    gh_status.forget_github_status()
+
+    # Public repo URL does not block on missing/old/signed-out gh.
+    asyncio.run(GithubProvider().check_first_clone(SOURCE, free_bytes=PLENTY_FREE))
+
+    # Private/not-found hint carries both state-specific guidance and `metab doctor`.
+    not_found = describe_remote_failure("not_found_or_private", SOURCE.normalized)
+    assert "(not_found_or_private)" in not_found
+    assert expected_hint_fragment in not_found
+    assert "metab doctor" in not_found
+
+    # PR URL blocks before cloning with `metab doctor` hint and `(<state>)` suffix intact.
+    with pytest.raises(GithubSignInRequiredError) as refused:
+        asyncio.run(GithubProvider().check_first_clone(PULL, free_bytes=PLENTY_FREE))
+    assert refused.value.state == expected_state
+    assert "metab doctor" in str(refused.value)
+    assert str(refused.value).endswith(f"({expected_state}); nothing was cloned")

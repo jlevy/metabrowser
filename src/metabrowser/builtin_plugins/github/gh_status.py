@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import time
 from dataclasses import dataclass, replace
 from functools import partial
@@ -98,13 +99,24 @@ GH_MINIMUM: Final[tuple[int, int, int]] = (2, 81, 0)
 GH_MINIMUM_LABEL: Final = ".".join(str(part) for part in GH_MINIMUM)
 # The upgrade of a gh that Homebrew or MacPorts installed. Any other is updated from
 # INSTALL_PAGE, which names every installer.
+GH_INSTALL_COMMAND_MACOS: Final = "brew install gh"
 GH_UPGRADE_COMMANDS: Final = {"homebrew": "brew upgrade gh", "macports": "sudo port upgrade gh"}
 SCOPE_COMMAND: Final = f"gh auth refresh --hostname {GH_HOSTNAME} --scopes {REQUIRED_SCOPE}"
 REPORT_COMMAND: Final = f"gh auth status --hostname {GH_HOSTNAME}"
+# Calm reassurance printed by `metab doctor` whenever optional `gh` setup is incomplete.
+LOCAL_ONLY_NOTE: Final = (
+    "local folder and Git browsing work fine without gh; only GitHub features need it"
+)
 # Every `fix` that is a command to run as it is; any other `fix` but INSTALL_PAGE is a
 # sentence (`GithubStatus.remedy`).
 _COMMANDS: Final = frozenset(
-    {SIGN_IN_COMMAND, SCOPE_COMMAND, REPORT_COMMAND, *GH_UPGRADE_COMMANDS.values()}
+    {
+        GH_INSTALL_COMMAND_MACOS,
+        SIGN_IN_COMMAND,
+        SCOPE_COMMAND,
+        REPORT_COMMAND,
+        *GH_UPGRADE_COMMANDS.values(),
+    }
 )
 # What each state's remedy says before its command or page.
 _REMEDY_TEXT: Final[dict[str, str]] = {
@@ -168,7 +180,11 @@ class GithubStatus:
         if self.fix is None:
             return None
         text = _REMEDY_TEXT.get(self.state, "To fix it:")
+        if self.state == "gh_missing" and self.fix == GH_INSTALL_COMMAND_MACOS:
+            return Remedy(text, command=GH_INSTALL_COMMAND_MACOS, url=INSTALL_PAGE)
         if self.fix == INSTALL_PAGE:
+            if self.state == "gh_missing" and sys.platform == "darwin":
+                return Remedy(text, command=GH_INSTALL_COMMAND_MACOS, url=INSTALL_PAGE)
             return Remedy(text, url=INSTALL_PAGE)
         if self.fix in _COMMANDS:
             return Remedy(text, command=self.fix)
@@ -201,8 +217,14 @@ class GithubStatus:
         if self.state in _CONFIRMED_STATES:
             scopes = ", ".join(self.scopes) if self.scopes is not None else "not reported"
             lines.append(f"  scopes: {scopes}")
+        if self.state in SIGN_IN_STATES:
+            lines.append(f"  unaffected: {LOCAL_ONLY_NOTE}")
         if self.fix is not None:
-            lines.append(f"  fix: {self.fix}")
+            remedy = self.remedy
+            if remedy is not None and remedy.command is not None and remedy.url is not None:
+                lines.append(f"  fix: {remedy.command} (or {remedy.url})")
+            else:
+                lines.append(f"  fix: {self.fix}")
         return tuple(lines)
 
 
@@ -291,7 +313,8 @@ def _refused(path: str | None, exc: GhError) -> GithubStatus:
 
     message = _sentence(exc)
     if isinstance(exc, GhUnavailableError) or path is None:
-        return GithubStatus("gh_missing", message, INSTALL_PAGE)
+        fix = GH_INSTALL_COMMAND_MACOS if sys.platform == "darwin" else INSTALL_PAGE
+        return GithubStatus("gh_missing", message, fix)
     if exc.state == "gh_too_old":
         return _too_old(path, None)
     if isinstance(exc, GhTokenRefusedError):
@@ -542,12 +565,14 @@ async def doctor_status() -> ProviderStatus:
 
 
 __all__ = [
+    "GH_INSTALL_COMMAND_MACOS",
     "GH_MINIMUM",
     "GH_MINIMUM_LABEL",
     "GH_STATUS_TIMEOUT_S",
     "GH_STATUS_TTL_S",
     "GH_VERSION_TIMEOUT_S",
     "INSTALL_PAGE",
+    "LOCAL_ONLY_NOTE",
     "REQUIRED_SCOPE",
     "SCOPE_COMMAND",
     "SIGN_IN_COMMAND",

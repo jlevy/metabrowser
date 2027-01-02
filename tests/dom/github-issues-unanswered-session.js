@@ -177,6 +177,13 @@ function createServer({ clock, bounded }) {
     if (route === "issues-prefetch") {
       return response(202, {});
     }
+    if (route === "status") {
+      return response(200, {
+        state: server.github === "answers" ? "ok" : server.github,
+        gh_minimum: "2.81.0",
+        remedy: null,
+      });
+    }
     if (route === "cache-clear") {
       server.saved = false;
       running = 0;
@@ -297,6 +304,8 @@ async function createTeller() {
       /** @type {MetabrowserCollectionHandle | null} */
       let list = null;
       const { objects } = sandbox.metabrowser;
+      /** @type {(() => any) | null} */
+      let readHealth = null;
       const view = pageMod.mountIssuesPage(
         host,
         {},
@@ -308,6 +317,14 @@ async function createTeller() {
               refresh = handler;
               return () => {};
             },
+            registerHealthProvider(_name, fn) {
+              readHealth = fn;
+              return () => {
+                if (readHealth === fn) {
+                  readHealth = null;
+                }
+              };
+            },
             mountList(listHost, options) {
               list = options.collection;
               return objects.mountList(listHost, options);
@@ -318,6 +335,7 @@ async function createTeller() {
       return {
         host,
         refresh: () => refresh(),
+        health: () => readHealth?.() ?? null,
         dispose: () => view.dispose(),
         choose: (state) =>
           press(collectByClass(host, "tab-btn").find((tab) => tab.dataset.issuesFilter === state)),
@@ -344,6 +362,8 @@ async function createTeller() {
       const metadata = doc.createElement("div");
       const operationalStatus = doc.createElement("div");
       let refresh = () => {};
+      /** @type {(() => any) | null} */
+      let readHealth = null;
       const view = panelMod.mountIssuesPanel(
         host,
         {
@@ -369,12 +389,26 @@ async function createTeller() {
             onIssuesDisabled() {},
           },
         },
-        sandbox.metabrowser,
+        {
+          ...sandbox.metabrowser,
+          objects: {
+            ...sandbox.metabrowser.objects,
+            registerHealthProvider(_name, fn) {
+              readHealth = fn;
+              return () => {
+                if (readHealth === fn) {
+                  readHealth = null;
+                }
+              };
+            },
+          },
+        },
       );
       return {
         host,
         status: operationalStatus,
         refresh: () => refresh(),
+        health: () => readHealth?.() ?? null,
         show: (on) => view.setShown(on),
         dispose: () => view.dispose(),
         choose: (state) => view.setFilter(state),
@@ -391,6 +425,7 @@ async function createTeller() {
   async function open(name, prepare = () => {}) {
     sandbox.__mbManualOffline = false;
     sandbox.navigator = { onLine: true };
+    sandbox.metabrowser.forgetGithubSetupStatus?.();
     const server = createServer({ clock, bounded: deadlines.bounds });
     prepare(server);
     page.serve(server.fetch);
@@ -410,11 +445,17 @@ async function createTeller() {
       const told = notice();
       const button = retryButton();
       const rows = view.rows();
+      const healthSnap = view.health?.() ?? null;
+      const healthLevel =
+        healthSnap?.level && healthSnap.level !== "online"
+          ? `${healthSnap.level}: ${healthSnap.summary}`
+          : undefined;
       return {
         asked: server.log.splice(0).map(({ line }) => line),
         counts: view.counts() || undefined,
         tabs: view.tabs?.() || undefined,
         notice: told ? text(collectByClass(told, "mb-refreshing-muted")[0]) : undefined,
+        health: !told && healthLevel ? healthLevel : undefined,
         retry: button && (button.getAttribute("aria-disabled") === "true" ? "waiting" : "ready"),
         rows:
           rows.length > 3
