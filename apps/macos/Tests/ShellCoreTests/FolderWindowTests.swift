@@ -860,6 +860,99 @@ import WebKit
         await harness.closeAll()
     }
 
+    /// Rapid Back -> Back and interior Back -> Forward reversals must keep the title-bar
+    /// URL settled cleanly and never leave a stale `pendingHistory` target that could leak
+    /// into a subsequent provisional `view.load(...)`.
+    @Test func rapidBackBackAndInteriorBackForwardReversalKeepPendingHistoryClean() async throws {
+        await runAppKitEventLoop()
+        ignoreSIGPIPELikeTheApp()
+        let html = Data("<!doctype html><body><div id='preview-pane'>SPA</div></body>".utf8)
+        let server = try LocalHTTPServer(body: html, contentType: "text/html; charset=utf-8")
+        let origin = server.start()
+        defer { server.stop() }
+
+        let harness = try Harness()
+        let session = harness.session(try harness.folder("spa-rapid-reversal"))
+        let controller = session.makeWindow()
+        let window = try #require(controller.window)
+        defer { window.close(); try? FileManager.default.removeItem(at: harness.directory) }
+        var frame = window.frame
+        frame.size.width = 1_000
+        window.setFrame(frame, display: false)
+        window.contentView?.superview?.layoutSubtreeIfNeeded()
+        window.orderFront(nil)
+
+        let navigation = try #require(
+            window.titlebarAccessoryViewControllers.compactMap { $0 as? TitleAccessoryController }.first
+        ).navigation
+        navigation.refit()
+        navigation.layoutSubtreeIfNeeded()
+
+        let page = controller.page
+        let view = page.webView
+        let urlA = try #require(URL(string: "/view/a.md", relativeTo: origin)?.absoluteURL)
+        let urlB = try #require(URL(string: "/view/b.md", relativeTo: origin)?.absoluteURL)
+        let urlC = try #require(URL(string: "/view/c.md", relativeTo: origin)?.absoluteURL)
+        let urlD = try #require(URL(string: "/view/d.md", relativeTo: origin)?.absoluteURL)
+
+        page.attach(ServerEndpoint(origin: origin, entryURL: urlA), authorization: .none)
+        try #require(await eventually(within: .seconds(5)) {
+            view.backForwardList.currentItem != nil && !view.isLoading
+        })
+        _ = try await view.evaluateJavaScript("dispatchEvent(new Event('metabrowser:first-view-settled'))")
+        try #require(await eventually(within: .seconds(5)) { page.navigationState.url == urlA })
+
+        _ = try await view.evaluateJavaScript("""
+            history.pushState({ step: 'b' }, '', '/view/b.md');
+            history.pushState({ step: 'c' }, '', '/view/c.md');
+            history.pushState({ step: 'd' }, '', '/view/d.md');
+            true;
+            """)
+        try #require(await eventually(within: .seconds(5)) {
+            page.navigationState.url == urlD && page.navigationState.back && !page.navigationState.forward
+        })
+
+        // Rapid Back -> Back without waiting for intermediate settlement.
+        page.performHistoryStep(.back)
+        page.performHistoryStep(.back)
+        #expect(await eventually(within: .seconds(5)) {
+            let currentURL = view.backForwardList.currentItem?.url
+            return (currentURL == urlB || currentURL == urlC)
+                && page.navigationState.url == currentURL
+                && navigation.openInBrowser.displayText == currentURL?.absoluteString
+        })
+
+        // Position cleanly at interior entry C (canGoBack == true && canGoForward == true).
+        if view.backForwardList.currentItem?.url == urlB {
+            page.performHistoryStep(.forward)
+            try #require(await eventually(within: .seconds(5)) {
+                view.backForwardList.currentItem?.url == urlC && page.navigationState.url == urlC
+            })
+        }
+        #expect(page.navigationState.back && page.navigationState.forward)
+
+        // Rapid interior Back -> Forward reversal (may settle on C or D depending on WebKit coalescing).
+        page.performHistoryStep(.back)
+        page.performHistoryStep(.forward)
+        #expect(await eventually(within: .seconds(5)) {
+            let currentURL = view.backForwardList.currentItem?.url
+            return (currentURL == urlC || currentURL == urlD)
+                && page.navigationState.url == currentURL
+                && navigation.openInBrowser.displayText == currentURL?.absoluteString
+        })
+
+        // Synthetic untrusted PopStateEvent from page JS must be ignored cleanly.
+        _ = try await view.evaluateJavaScript("window.dispatchEvent(new PopStateEvent('popstate')); true;")
+
+        // Subsequent provisional `view.load(...)` (including toward a previously targeted URL)
+        // must still report `navigationState.url == nil` (no stale `pendingHistory` leak).
+        let pending = try #require(URL(string: "/view/pending-after-reversal.md", relativeTo: origin)?.absoluteURL)
+        view.load(URLRequest(url: pending))
+        #expect(view.url == pending)
+        #expect(page.navigationState.url == nil)
+        await harness.closeAll()
+    }
+
     /// mb-zz85: Rapid window resizing/snapping, end-live-resize, screen changes, and
     /// fullscreen companion window resizes must keep `NavigationTitleBar` refitted so
     /// `openInBrowser` never clips off the trailing edge or overlaps the trailing mark.

@@ -64,7 +64,8 @@ public final class NavigationHistoryRequests: NSObject, WKScriptMessageHandler {
                     direction: event.key === "ArrowLeft" ? "back" : "forward",
                 });
             }, false);
-            const notifyHistorySettled = () => {
+            const notifyHistorySettled = (event) => {
+                if (!event.isTrusted) return;
                 const post = () => {
                     window.webkit.messageHandlers.\(commandArrowHandlerName).postMessage({
                         kind: "history-settled",

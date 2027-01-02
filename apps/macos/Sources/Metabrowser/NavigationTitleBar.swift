@@ -95,20 +95,29 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
 
     func arrow(_ direction: HistoryDirection) -> NavigationArrow { direction == .back ? back : forward }
 
+    nonisolated private static let windowGeometryNotifications: [Notification.Name] = [
+        NSWindow.didResizeNotification,
+        NSWindow.didEndLiveResizeNotification,
+        NSWindow.didChangeScreenNotification,
+    ]
+
+    private func removeWindowGeometryObservers() {
+        let center = NotificationCenter.default
+        for name in Self.windowGeometryNotifications {
+            center.removeObserver(self, name: name, object: nil)
+        }
+    }
+
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        NotificationCenter.default.removeObserver(self)
+        removeWindowGeometryObservers()
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let window {
             let center = NotificationCenter.default
-            for name in [
-                NSWindow.didResizeNotification,
-                NSWindow.didEndLiveResizeNotification,
-                NSWindow.didChangeScreenNotification,
-            ] {
+            for name in Self.windowGeometryNotifications {
                 center.addObserver(
                     self, selector: #selector(hostWindowGeometryChanged(_:)), name: name, object: window)
             }
@@ -117,7 +126,10 @@ final class NavigationTitleBar: NSView, NSViewToolTipOwner {
     }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        let center = NotificationCenter.default
+        for name in Self.windowGeometryNotifications {
+            center.removeObserver(self, name: name, object: nil)
+        }
     }
 
     @objc private func hostWindowGeometryChanged(_ notification: Notification) {

@@ -30,6 +30,7 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     private struct PendingHistoryNavigation {
         let origin: WKBackForwardListItem?
         let target: WKBackForwardListItem
+        var navigation: WKNavigation?
     }
 
     private var policy = NavigationPolicy()
@@ -498,7 +499,9 @@ final class FolderPage: NSViewController, NSMenuItemValidation {
     @objc func reloadPage(_ sender: Any?) {
         cancelPageSheets()
         switch PageReload.route(in: pageState) {
-        case .reloadPage: webView.reload()
+        case .reloadPage:
+            pendingHistory = nil
+            webView.reload()
         case .loadPage: if let endpoint { loadPageAgain(from: endpoint) }
         case .startServer: Task { await session?.startForReload() }
         case .restartServer: session?.retry(from: self)
@@ -904,11 +907,17 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
         _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
     ) {
+        let isMainFrame = action.targetFrame?.isMainFrame ?? true
         let linkClick = action.navigationType == .linkActivated
         let decision = policy.decide(
-            action.request.url, isMainFrame: action.targetFrame?.isMainFrame ?? true, isLinkClick: linkClick,
+            action.request.url, isMainFrame: isMainFrame, isLinkClick: linkClick,
             shouldDownload: action.shouldPerformDownload,
             wantsNewWindow: linkClick && action.modifierFlags.contains(.command))
+        let allowsNavigation: Bool
+        if case .allow = decision { allowsNavigation = true } else { allowsNavigation = false }
+        if self.webView === webView, isMainFrame, !allowsNavigation || action.navigationType != .backForward {
+            pendingHistory = nil
+        }
         switch decision {
         case .allow: decisionHandler(.allow)
         case .download: decisionHandler(.download)
@@ -963,7 +972,10 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-        if self.webView === webView {
+        if self.webView === webView,
+           let pending = pendingHistory,
+           pending.navigation == nil || pending.navigation === navigation
+        {
             pendingHistory = nil
         }
         let cancelled = (error as NSError).code == NSURLErrorCancelled
@@ -980,7 +992,9 @@ extension FolderPage: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
         guard self.webView === webView else { return }
-        pendingHistory = nil
+        if let pending = pendingHistory, pending.navigation == nil || pending.navigation === navigation {
+            pendingHistory = nil
+        }
         navigationChanged(in: webView)
     }
 
@@ -1219,20 +1233,34 @@ extension FolderPage {
         switch direction {
         case .back:
             guard state.back else { return }
-            if let target = historyItems(.back).first {
+            pendingHistory = nil
+            let target = historyItems(.back).first
+            if let target {
                 pendingHistory = PendingHistoryNavigation(
-                    origin: webView.backForwardList.currentItem, target: target)
+                    origin: webView.backForwardList.currentItem, target: target, navigation: nil)
             }
             prepareHistoryTransition(.back, in: webView)
-            webView.goBack()
+            if let navigation = webView.goBack() {
+                if pendingHistory?.target === target { pendingHistory?.navigation = navigation }
+            } else if pendingHistory != nil {
+                pendingHistory = nil
+                navigationChanged(in: webView)
+            }
         case .forward:
             guard state.forward else { return }
-            if let target = historyItems(.forward).first {
+            pendingHistory = nil
+            let target = historyItems(.forward).first
+            if let target {
                 pendingHistory = PendingHistoryNavigation(
-                    origin: webView.backForwardList.currentItem, target: target)
+                    origin: webView.backForwardList.currentItem, target: target, navigation: nil)
             }
             prepareHistoryTransition(.forward, in: webView)
-            webView.goForward()
+            if let navigation = webView.goForward() {
+                if pendingHistory?.target === target { pendingHistory?.navigation = navigation }
+            } else if pendingHistory != nil {
+                pendingHistory = nil
+                navigationChanged(in: webView)
+            }
         }
     }
 
@@ -1242,9 +1270,15 @@ extension FolderPage {
     ) {
         guard historyAvailable, let item = historyTarget(target, direction: direction, from: current, in: view)
         else { return }
-        pendingHistory = PendingHistoryNavigation(origin: current, target: item)
+        pendingHistory = nil
+        pendingHistory = PendingHistoryNavigation(origin: current, target: item, navigation: nil)
         prepareHistoryTransition(direction, in: view)
-        view.go(to: item)
+        if let navigation = view.go(to: item) {
+            if pendingHistory?.target === item { pendingHistory?.navigation = navigation }
+        } else if pendingHistory != nil {
+            pendingHistory = nil
+            navigationChanged(in: webView)
+        }
     }
 
     private func prepareHistoryTransition(_ direction: HistoryDirection, in view: WKWebView) {
@@ -1322,8 +1356,18 @@ extension FolderPage {
             moveInHistory(direction)
             return
         }
-        if case .historySettled = request {
+        if case .historySettled(let settledURL) = request {
             guard NavigationHistoryRequests.allows(frame, under: policy) else { return }
+            reconcilePendingHistory(in: webView)
+            if let pending = pendingHistory,
+               let current = webView.backForwardList.currentItem,
+               current === pending.origin,
+               webView.url?.absoluteString == current.url.absoluteString,
+               settledURL == current.url.absoluteString,
+               pending.target.url.absoluteString != settledURL
+            {
+                pendingHistory = nil
+            }
             navigationChanged(in: webView)
             return
         }
