@@ -1,0 +1,67 @@
+---
+type: is
+id: is-01mbaptm0184tz1dtmnqs13fe7
+title: "Address PR #1463 reviews A, B, C, D, E: five-codec transparent compressed file streaming"
+kind: task
+status: in_progress
+priority: 1
+version: 48
+spec_path: docs/project/specs/active/plan-2027-01-01-transparent-compressed-file-streaming.md
+delegate: antigravity-41b3e362@spud10.local
+labels: []
+dependencies: []
+parent_id: is-01mbahvtwfdte8nyf4szbtwqns
+child_order_hints:
+  - is-01mbaptn5v36p829bw8w5q3dst
+  - is-01mbaptnvwc0wa4my0aqb9y93b
+  - is-01mbaptph9775q333z0p1pkvap
+  - is-01mbaptq6rt3bfhtbqyy1dk3a1
+  - is-01mbaptqvfdsahcvh3m463wtv4
+  - is-01mbaptrgt3tz66n2ymqw4k93p
+  - is-01mbaptsag41d8dha9mekz1kwq
+  - is-01mbaptt6zh7qef511k9eba7qj
+  - is-01mbapttxx2jbqweyw1wjm7aqp
+  - is-01mbaptvw937pe3fe6q5nx8kc0
+  - is-01mbaptx4e5tx76719egp1e8td
+  - is-01mbapty9se18ya0q6176mh8pe
+  - is-01mbaptzh9b1bpdv66ng31p0vc
+  - is-01mbapv0mqdmc8sz7bpmzk7xb4
+  - is-01mbapv1vsnjmeym00ywhe98ze
+  - is-01mbapv35bzjcfa7mw0yzrf7jw
+  - is-01mbapv4b4nb4p6t85cq6yne18
+  - is-01mbapv5d524pked3s34en4ve9
+  - is-01mbapv6wjnr0rg23kpnxxwamb
+  - is-01mbapv7yx56mh4bvd1nrb02jw
+  - is-01mbapv9939pbcpeb43h88fyw0
+  - is-01mbapvaae3fbraarnwk9jj1m4
+  - is-01mbapvbbw8an8zrqzxjkq72dr
+  - is-01mbapvcqa9xttv43sg7x8xqjv
+  - is-01mbapvdw8mr9v5p1vksnb6n10
+  - is-01mbapvewye47tk4t5n2cex0c8
+  - is-01mbapvg6c71bedkj7sq409ejc
+  - is-01mbapvh9wbqpqsm1vj7a62sr8
+  - is-01mbapvjr9he6cg12dpb6d0s4d
+  - is-01mbapvkramttg0psk1p67w3wm
+  - is-01mbapvmr75qd28xjpjmyke4qx
+  - is-01mbapvp0v8rtpn3y5zr0d3a7p
+  - is-01mbapvqb0ns30dh89z94jf482
+  - is-01mbapvrdgzafzcapyw5yxg0dk
+  - is-01mbapvs9v88c6pm3zfgygtjk6
+  - is-01mbapvt7sraver3fj97j6feyv
+  - is-01mbapvv65cpe6qsyzjegh5c9m
+  - is-01mbapvw20zw0wzqgfk4nzcbgg
+  - is-01mbapvwy4j4t7y9yz16pw40ev
+  - is-01mbapvxq9q9m9dzr4fth3bxw1
+  - is-01mbapvyjqv6se657tqsnf0zk4
+  - is-01mbapw23jg26pp2t3y6sd6fz7
+  - is-01mbapw3qgh8m6bssf2vw1zcew
+  - is-01mbapw59p7t3sba6d3am8fsex
+  - is-01mbapw6mkpp00wjf32dgssw6g
+  - is-01mbapw7prn3q86tkyxzjr6zhr
+hold: null
+hold_until: null
+created_at: 2027-01-02T08:04:00.639Z
+updated_at: 2027-01-02T08:04:53.591Z
+started_at: 2027-01-02T08:04:01.733Z
+---
+Addressing Round 1 reviews A, B, C, D, E on PR #1463 (https://github.com/jlevy/metabrowser/pull/1463) at pinned head 907ad7a3c7a39679ec29986e585ef897ffc9d768.

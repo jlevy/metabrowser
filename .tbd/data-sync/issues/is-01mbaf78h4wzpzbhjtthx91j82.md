@@ -5,7 +5,7 @@ title: Protocol-first trusted plugin backends and live per-repo activation
 kind: epic
 status: in_progress
 priority: 1
-version: 13
+version: 17
 spec_path: docs/project/specs/active/plan-2027-01-01-plugin-backend-protocol.md
 refs:
   - kind: pr
@@ -24,8 +24,12 @@ child_order_hints:
   - is-01mbanxj89j82avwbqp3r1n1hn
   - is-01mbapddwq5384qpsny1410qjq
   - is-01mbapdkjdphffgd0cc7b3pj5d
+  - is-01mbaph051qt0bd3g2d4y05yf4
+  - is-01mbaph2erag6r5ykq9w7r2kh9
+  - is-01mbaph4d483btt2m2t966vgc6
+  - is-01mbaph6b267808xg6b24t6e37
 created_at: 2027-01-02T05:51:06.274Z
-updated_at: 2027-01-02T07:56:54.214Z
+updated_at: 2027-01-02T07:58:51.743Z
 extensions:
   linear:
     id: 9be5da7e-7139-4185-be80-bdcc2aba4bdd
