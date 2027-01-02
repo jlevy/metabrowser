@@ -1,0 +1,25 @@
+---
+type: is
+id: is-01mbaf78h4wzpzbhjtthx91j82
+title: Protocol-first trusted plugin backends and live per-repo activation
+kind: epic
+status: in_progress
+priority: 1
+version: 7
+spec_path: docs/project/specs/active/plan-2027-01-01-plugin-backend-protocol.md
+refs:
+  - kind: pr
+    url: https://github.com/jlevy/metabrowser/pull/1464
+    at: 2027-01-02T05:58:04.430Z
+labels:
+  - linear
+  - Feature
+dependencies: []
+child_order_hints:
+  - is-01mbaf7t3bp11bhmptync6d9mx
+  - is-01mbaf85dfpvyevd21dbf0tvxt
+  - is-01m78fw1hhp9r4ft3hze7a8x8j
+  - is-01mbaf8tazkq9ty59m9fy7kg4p
+created_at: 2027-01-02T05:51:06.274Z
+updated_at: 2027-01-02T05:58:04.445Z
+---
