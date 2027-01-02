@@ -491,6 +491,7 @@ final class NavigationArrow: ChromeButton {
             }
             guard let next else {
                 clearHover()
+                highlight(false)
                 openHistory?()
                 return
             }

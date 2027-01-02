@@ -197,7 +197,10 @@ final class TitleBarMarkButton: NSView {
         pressEvent = nil
         let menu = makeMenu()
         isMenuOpen = true
-        defer { isMenuOpen = false }
+        defer {
+            isMenuOpen = false
+            refreshHoverFromPointer()
+        }
         let highlight = placement.highlight
         let isRTL = userInterfaceLayoutDirection == .rightToLeft
         let menuWidth = menu.size.width
@@ -211,6 +214,16 @@ final class TitleBarMarkButton: NSView {
             }
         let anchor = NSPoint(x: x, y: highlight.minY - 2)
         presentMenu(menu, anchor, self)
+    }
+
+    private func refreshHoverFromPointer() {
+        guard let window, window.isKeyWindow else { return }
+        let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        if placement.highlight.contains(local) {
+            interaction.pointerEntered()
+        } else {
+            interaction.pointerExited()
+        }
     }
 
     // MARK: - Accessibility

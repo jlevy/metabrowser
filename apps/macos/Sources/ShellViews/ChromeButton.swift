@@ -3,26 +3,29 @@ import QuartzCore
 import ShellCore
 
 /// Drives a rounded, smoothly animated hover/press background plate on a `CALayer`,
-/// resolving semantic Light/Dark system fills in a plain appearance so vibrant title bars
-/// never distort dark-mode fills.
+/// resolving semantic Light/Dark/High-Contrast system fills in a plain appearance so
+/// vibrant title bars never distort dark-mode fills.
 public final class ChromeHoverPlate {
     /// Fill mode for the hover plate.
     public enum FillStyle: Equatable, Sendable {
         /// Standard title-bar / chrome-bar hover fill (`.secondarySystemFill` hovered,
-        /// `.systemFill` pressed) resolved in plain `.aqua` / `.darkAqua`.
+        /// `.systemFill` pressed) resolved in plain Light/Dark/High-Contrast appearance.
         case standard
         /// Subtle translucent light lift overlay for accent-colored prominent push buttons.
         case prominentOverlay
     }
 
     public weak var layer: CALayer?
-    public let fillStyle: FillStyle
+    public var fillStyle: FillStyle
     public var cornerRadius: CGFloat {
         didSet {
             guard cornerRadius != oldValue else { return }
             configureLayerGeometry()
         }
     }
+    /// Optional test override for Reduce Motion so animation tests stay deterministic
+    /// regardless of host macOS accessibility settings.
+    public var reduceMotionOverride: Bool?
     public private(set) var state: NativeChromeStyle.ControlState = .idle
     public private(set) var lastAnimationDuration: Double = 0
     public private(set) var targetColor: CGColor = NSColor.clear.cgColor
@@ -38,20 +41,28 @@ public final class ChromeHoverPlate {
         configureLayerGeometry()
     }
 
+    /// Attaches to `layer`. Re-attaching the already-attached layer is a no-op so in-flight
+    /// Core Animations and `layer.presentation()` stay intact for mid-flight reversals.
     public func attach(to layer: CALayer?) {
+        guard self.layer !== layer else { return }
         self.layer = layer
         configureLayerGeometry()
         applyCurrentColor(animated: false, duration: 0)
     }
 
-    /// Resolves the system hover/press fill in the plain light or dark appearance: the
-    /// title bar's own vibrant appearance gives opaque grays meant for a visual effect view
-    /// to blend (its dark secondary fill measured gray 0.08 on macOS 26.5, darker than the
-    /// title bar it would lighten).
+    /// Resolves the system hover/press fill in the plain light, dark, or high-contrast
+    /// appearance: the title bar's own vibrant appearance gives opaque grays meant for a
+    /// visual effect view to blend (its dark secondary fill measured gray 0.08 on macOS
+    /// 26.5, darker than the title bar it would lighten).
     public static func fillColor(for appearance: NSAppearance, pressed: Bool) -> NSColor {
-        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let matched = appearance.bestMatch(from: [
+            .aqua,
+            .darkAqua,
+            .accessibilityHighContrastAqua,
+            .accessibilityHighContrastDarkAqua,
+        ]) ?? .aqua
         var resolved: NSColor = pressed ? .systemFill : .secondarySystemFill
-        NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+        NSAppearance(named: matched)?.performAsCurrentDrawingAppearance {
             let system: NSColor = pressed ? .systemFill : .secondarySystemFill
             resolved = NSColor(cgColor: system.cgColor) ?? system
         }
@@ -60,7 +71,13 @@ public final class ChromeHoverPlate {
 
     /// Subtle translucent white lift overlay for accent-colored prominent push buttons.
     public static func prominentOverlayColor(for appearance: NSAppearance, pressed: Bool) -> NSColor {
-        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let matched = appearance.bestMatch(from: [
+            .aqua,
+            .darkAqua,
+            .accessibilityHighContrastAqua,
+            .accessibilityHighContrastDarkAqua,
+        ]) ?? .aqua
+        let dark = matched == .darkAqua || matched == .accessibilityHighContrastDarkAqua
         let alpha: CGFloat = switch (dark, pressed) {
         case (false, false): 0.10
         case (false, true): 0.16
@@ -87,15 +104,22 @@ public final class ChromeHoverPlate {
         state newState: NativeChromeStyle.ControlState,
         appearance: NSAppearance,
         animated: Bool = true,
-        reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        reduceMotion: Bool? = nil
     ) {
+        let newColor = resolvedColor(for: newState, appearance: appearance)
+        if animated, state == newState, targetColor == newColor {
+            return
+        }
         let previous = state
         state = newState
+        let effectiveReduceMotion = reduceMotion
+            ?? reduceMotionOverride
+            ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let duration = animated
-            ? NativeChromeStyle.transitionDuration(from: previous, to: newState, reduceMotion: reduceMotion)
+            ? NativeChromeStyle.transitionDuration(from: previous, to: newState, reduceMotion: effectiveReduceMotion)
             : 0
         lastAnimationDuration = duration
-        targetColor = resolvedColor(for: newState, appearance: appearance)
+        targetColor = newColor
         configureLayerGeometry()
         applyCurrentColor(animated: duration > 0, duration: duration)
     }
@@ -138,8 +162,8 @@ public final class ChromeHoverPlate {
 }
 
 /// Non-hit-testing layer-backed view hosting a `ChromeHoverPlate` for controls whose hover
-/// surface is a sub-rect of their bounds (`TitleBarMarkButton`, `TitleBarTitleView`) or
-/// an overlay over a prominent button bezel.
+/// surface is a sub-rect of their bounds (`TitleBarMarkButton`, `TitleBarTitleView`,
+/// `ChromePushButton`).
 public final class ChromeHoverPlateView: NSView {
     public let plate: ChromeHoverPlate
 
@@ -171,7 +195,8 @@ public final class ChromeHoverPlateView: NSView {
 /// Shared controller for `NSView`-based title-bar controls (`TitleBarMarkButton` and
 /// `TitleBarTitleView`) whose interactive hover/cursor region is a sub-rect of the view's
 /// bounds. Provides the exact same rounded corner radius, smooth ease-out transitions,
-/// dynamic Light/Dark fill, and leak-free pointing-hand cursor contract as `ChromeButton`.
+/// dynamic Light/Dark/High-Contrast fill, and leak-free pointing-hand cursor contract as
+/// `ChromeButton`.
 public final class ChromeHoverPlateController {
     public let plateView: ChromeHoverPlateView
     public var plate: ChromeHoverPlate { plateView.plate }
@@ -198,7 +223,7 @@ public final class ChromeHoverPlateController {
         state: NativeChromeStyle.ControlState,
         appearance: NSAppearance,
         animated: Bool = true,
-        reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        reduceMotion: Bool? = nil
     ) {
         plate.apply(state: state, appearance: appearance, animated: animated, reduceMotion: reduceMotion)
     }
@@ -243,14 +268,14 @@ public final class ChromeHoverPlateController {
 /// Guarantees by construction:
 /// - Unified rounded hover/press plate (`NativeChromeStyle.cornerRadius`, continuous curve)
 /// - Smooth ease-out hover & press transitions respecting `accessibilityDisplayShouldReduceMotion`
-/// - Dynamic Light & Dark fill adaptation in plain appearance
+/// - Dynamic Light, Dark, and High-Contrast fill adaptation in plain appearance
 /// - `NSCursor.pointingHand` on hover when enabled, standard arrow cursor when disabled
 ///   (`resetCursorRects()` + `.cursorUpdate` + cursor-rect invalidation on `isEnabled`)
-/// - Zero hover plate when disabled, and automatic hover cleanup on window/app deactivation
+/// - Zero hover plate when disabled, and automatic hover cleanup on hide / window / app deactivation
 open class ChromeButton: NSButton {
     public let hoverPlate: ChromeHoverPlate
     private var trackingArea: NSTrackingArea?
-    private var deactivationObservers: [NSObjectProtocol] = []
+    private var isUpdatingChromeAppearance = false
 
     /// Extra padding applied to `intrinsicContentSize` for auto-sized bar buttons (such as
     /// `WebPane`'s text header buttons).
@@ -261,6 +286,20 @@ open class ChromeButton: NSButton {
     /// Optional minimum intrinsic size for icon-only bar buttons laid out by stack views.
     public var minimumIntrinsicSize = NSSize.zero {
         didSet { invalidateIntrinsicContentSize() }
+    }
+
+    override open var title: String {
+        didSet {
+            guard title != oldValue, !isUpdatingChromeAppearance else { return }
+            updateChromeAppearance(state: chromeControlState)
+        }
+    }
+
+    override open var font: NSFont? {
+        didSet {
+            guard font != oldValue, !isUpdatingChromeAppearance else { return }
+            updateChromeAppearance(state: chromeControlState)
+        }
     }
 
     public private(set) var isHovered = false {
@@ -289,6 +328,8 @@ open class ChromeButton: NSButton {
             if !isEnabled {
                 isHovered = false
                 isMenuOpen = false
+            } else if !oldValue {
+                refreshHoverFromPointer()
             }
             if isEnabled != oldValue {
                 window?.invalidateCursorRects(for: self)
@@ -389,19 +430,25 @@ open class ChromeButton: NSButton {
         syncChromeState(animated: true)
     }
 
+    override open func viewDidHide() {
+        super.viewDidHide()
+        isHovered = false
+        window?.invalidateCursorRects(for: self)
+    }
+
     override open func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         hoverPlate.refreshAppearance(effectiveAppearance)
         updateChromeAppearance(state: chromeControlState)
     }
 
+    @objc private func handleDeactivation(_ notification: Notification) {
+        isHovered = false
+    }
+
     override open func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        let center = NotificationCenter.default
-        for token in deactivationObservers {
-            center.removeObserver(token)
-        }
-        deactivationObservers.removeAll(keepingCapacity: true)
+        NotificationCenter.default.removeObserver(self)
         isHovered = false
     }
 
@@ -409,15 +456,11 @@ open class ChromeButton: NSButton {
         super.viewDidMoveToWindow()
         guard let window else { return }
         let center = NotificationCenter.default
-        let clearHover: @Sendable (Notification) -> Void = { [weak self] _ in
-            MainActor.assumeIsolated { self?.isHovered = false }
-        }
-        deactivationObservers = [
-            center.addObserver(
-                forName: NSWindow.didResignKeyNotification, object: window, queue: .main, using: clearHover),
-            center.addObserver(
-                forName: NSApplication.didResignActiveNotification, object: NSApp, queue: .main, using: clearHover),
-        ]
+        center.addObserver(
+            self, selector: #selector(handleDeactivation(_:)), name: NSWindow.didResignKeyNotification, object: window)
+        center.addObserver(
+            self, selector: #selector(handleDeactivation(_:)),
+            name: NSApplication.didResignActiveNotification, object: NSApp)
         window.invalidateCursorRects(for: self)
     }
 
@@ -436,6 +479,8 @@ open class ChromeButton: NSButton {
 
     /// Subclasses override to apply ink colors to child views or custom tint states.
     open func updateChromeAppearance(state: NativeChromeStyle.ControlState) {
+        isUpdatingChromeAppearance = true
+        defer { isUpdatingChromeAppearance = false }
         let ink = Self.inkColor(for: state)
         contentTintColor = ink
         if !title.isEmpty, imagePosition != .imageOnly {
@@ -459,14 +504,19 @@ open class ChromeButton: NSButton {
 /// Shared base class for native macOS push buttons (`.push` / `.rounded`) across Settings,
 /// Setup, Updates, Doctor, Welcome, Status, FindBar, Open URL, and WebPane overlays.
 ///
-/// Preserves the authentic macOS bezel while guaranteeing uniform pointing-hand cursor
-/// behavior (gated on `isEnabled` with automatic cursor-rect invalidation) and smooth,
-/// reduced-motion-aware hover/press transitions across Light and Dark modes.
+/// Preserves the authentic macOS bezel while hosting its hover plate strictly within
+/// `alignmentRect(forFrame: bounds)` (never painting onto `NSButton.layer` shadow margins),
+/// guaranteeing uniform pointing-hand cursor behavior (gated on `isEnabled` with automatic
+/// cursor-rect invalidation) and smooth, reduced-motion-aware hover/press transitions
+/// across Light, Dark, and High-Contrast modes.
 open class ChromePushButton: NSButton {
-    public let hoverPlate: ChromeHoverPlate
-    private let prominentOverlayView: ChromeHoverPlateView
+    public let hoverPlateView: ChromeHoverPlateView
+    public var hoverPlate: ChromeHoverPlate { hoverPlateView.plate }
     private var trackingArea: NSTrackingArea?
-    private var deactivationObservers: [NSObjectProtocol] = []
+
+    /// Prominent buttons (explicit `bezelColor` or default `\r` key equivalent) receive a
+    /// subtle white lift overlay instead of a dark-ink fill over their accent bezel.
+    public var isProminent: Bool { bezelColor != nil || keyEquivalent == "\r" }
 
     public private(set) var isHovered = false {
         didSet {
@@ -477,7 +527,11 @@ open class ChromePushButton: NSButton {
 
     override open var isEnabled: Bool {
         didSet {
-            if !isEnabled { isHovered = false }
+            if !isEnabled {
+                isHovered = false
+            } else if !oldValue {
+                refreshHoverFromPointer()
+            }
             if isEnabled != oldValue {
                 window?.invalidateCursorRects(for: self)
             }
@@ -493,6 +547,10 @@ open class ChromePushButton: NSButton {
         didSet { syncHoverAppearance(animated: false) }
     }
 
+    override open var keyEquivalent: String {
+        didSet { syncHoverAppearance(animated: false) }
+    }
+
     public var chromeControlState: NativeChromeStyle.ControlState {
         NativeChromeStyle.controlState(enabled: isEnabled, hovered: isHovered, pressed: isHighlighted)
     }
@@ -502,13 +560,10 @@ open class ChromePushButton: NSButton {
     }
 
     public override init(frame frameRect: NSRect) {
-        hoverPlate = ChromeHoverPlate(cornerRadius: NativeChromeStyle.cornerRadius, fillStyle: .standard)
-        prominentOverlayView = ChromeHoverPlateView(
-            cornerRadius: NativeChromeStyle.cornerRadius, fillStyle: .prominentOverlay)
+        hoverPlateView = ChromeHoverPlateView(
+            cornerRadius: NativeChromeStyle.cornerRadius, fillStyle: .standard)
         super.init(frame: frameRect)
-        wantsLayer = true
-        hoverPlate.attach(to: layer)
-        addSubview(prominentOverlayView)
+        addSubview(hoverPlateView)
         updatePlateCornerRadius()
         syncHoverAppearance(animated: false)
     }
@@ -526,7 +581,7 @@ open class ChromePushButton: NSButton {
 
     override open func layout() {
         super.layout()
-        prominentOverlayView.setPlateFrame(alignmentRect(forFrame: bounds))
+        hoverPlateView.setPlateFrame(alignmentRect(forFrame: bounds))
     }
 
     override open func resetCursorRects() {
@@ -568,29 +623,29 @@ open class ChromePushButton: NSButton {
     override open func highlight(_ flag: Bool) {
         super.highlight(flag)
         if !flag {
-            if let window, window.isKeyWindow, isEnabled {
-                let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-                isHovered = bounds.contains(local)
-            } else {
-                isHovered = false
-            }
+            refreshHoverFromPointer()
         }
         syncHoverAppearance(animated: true)
+    }
+
+    override open func viewDidHide() {
+        super.viewDidHide()
+        isHovered = false
+        window?.invalidateCursorRects(for: self)
     }
 
     override open func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         hoverPlate.refreshAppearance(effectiveAppearance)
-        prominentOverlayView.plate.refreshAppearance(effectiveAppearance)
+    }
+
+    @objc private func handleDeactivation(_ notification: Notification) {
+        isHovered = false
     }
 
     override open func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        let center = NotificationCenter.default
-        for token in deactivationObservers {
-            center.removeObserver(token)
-        }
-        deactivationObservers.removeAll(keepingCapacity: true)
+        NotificationCenter.default.removeObserver(self)
         isHovered = false
     }
 
@@ -598,37 +653,34 @@ open class ChromePushButton: NSButton {
         super.viewDidMoveToWindow()
         guard let window else { return }
         let center = NotificationCenter.default
-        let clearHover: @Sendable (Notification) -> Void = { [weak self] _ in
-            MainActor.assumeIsolated { self?.isHovered = false }
-        }
-        deactivationObservers = [
-            center.addObserver(
-                forName: NSWindow.didResignKeyNotification, object: window, queue: .main, using: clearHover),
-            center.addObserver(
-                forName: NSApplication.didResignActiveNotification, object: NSApp, queue: .main, using: clearHover),
-        ]
+        center.addObserver(
+            self, selector: #selector(handleDeactivation(_:)), name: NSWindow.didResignKeyNotification, object: window)
+        center.addObserver(
+            self, selector: #selector(handleDeactivation(_:)),
+            name: NSApplication.didResignActiveNotification, object: NSApp)
         window.invalidateCursorRects(for: self)
     }
 
     private func updatePlateCornerRadius() {
-        let radius = controlSize == .small
+        hoverPlate.cornerRadius = controlSize == .small
             ? NativeChromeStyle.smallControlCornerRadius
             : NativeChromeStyle.cornerRadius
-        hoverPlate.cornerRadius = radius
-        prominentOverlayView.plate.cornerRadius = radius
     }
 
     private func syncHoverAppearance(animated: Bool) {
-        let state = chromeControlState
-        let isProminent = bezelColor != nil
-        hoverPlate.attach(to: layer)
+        hoverPlate.fillStyle = isProminent ? .prominentOverlay : .standard
         hoverPlate.apply(
-            state: isProminent ? .idle : state,
+            state: chromeControlState,
             appearance: effectiveAppearance,
             animated: animated)
-        prominentOverlayView.plate.apply(
-            state: isProminent ? state : .idle,
-            appearance: effectiveAppearance,
-            animated: animated)
+    }
+
+    private func refreshHoverFromPointer() {
+        if let window, window.isKeyWindow, isEnabled {
+            let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            isHovered = bounds.contains(local)
+        } else {
+            isHovered = false
+        }
     }
 }

@@ -488,7 +488,10 @@ final class TitleBarTitleView: NSView {
         interaction.deactivated()
         pressEvent = nil
         chooserIsOpen = true
-        defer { chooserIsOpen = false }
+        defer {
+            chooserIsOpen = false
+            refreshHoverFromPointer()
+        }
         let hover = hoverRect
         let anchor = NSPoint(x: isRightToLeft ? hover.maxX : hover.minX, y: hover.minY - 2)
         presentChooser(menu, anchor, self)
@@ -505,6 +508,7 @@ final class TitleBarTitleView: NSView {
         guard let url else { return }
         interaction.deactivated()
         pressEvent = nil
+        defer { refreshHoverFromPointer() }
         let folders = WindowTitle.pathMenuFolders(for: url.path(percentEncoded: false))
         // The first row is the root, so it carries its kind's mark; each row above it is an
         // ordinary folder, which is no root's mark.
@@ -523,6 +527,16 @@ final class TitleBarTitleView: NSView {
         }
         let anchor = NSPoint(x: label.frame.minX - 10, y: label.frame.maxY + 4)
         presentPathMenu(menu, anchor, self)
+    }
+
+    private func refreshHoverFromPointer() {
+        guard chooser != nil, let window, window.isKeyWindow else { return }
+        let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        if hoverRect.contains(local) {
+            interaction.pointerEntered()
+        } else {
+            interaction.pointerExited()
+        }
     }
 
     @objc private func openPathMenuItem(_ item: NSMenuItem) {

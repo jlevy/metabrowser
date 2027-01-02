@@ -46,8 +46,9 @@ final class ExternalLinkButton: NSButton {
     private(set) var destination: URL
     private var linkFont: NSFont
     private var trackingArea: NSTrackingArea?
-    private var deactivationObservers: [NSObjectProtocol] = []
     private var lastState: NativeChromeStyle.ControlState = .idle
+    /// Optional test override for Reduce Motion so animation tests stay deterministic.
+    var reduceMotionOverride: Bool?
     /// Destination opener; tests override this to verify clicks without launching a browser.
     var openURL: (URL) -> Void = { NSWorkspace.shared.open($0) }
 
@@ -60,7 +61,11 @@ final class ExternalLinkButton: NSButton {
 
     override var isEnabled: Bool {
         didSet {
-            if !isEnabled { isHovered = false }
+            if !isEnabled {
+                isHovered = false
+            } else if !oldValue {
+                refreshHoverFromPointer()
+            }
             if isEnabled != oldValue {
                 window?.invalidateCursorRects(for: self)
             }
@@ -136,11 +141,12 @@ final class ExternalLinkButton: NSButton {
 
         let targetOpacity: Float = state == .pressed ? 0.76 : 1.0
         guard let layer else { return }
+        if animated, previous == state, targetOpacity == layer.opacity {
+            return
+        }
+        let reduceMotion = reduceMotionOverride ?? NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let duration = animated
-            ? NativeChromeStyle.transitionDuration(
-                from: previous,
-                to: state,
-                reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+            ? NativeChromeStyle.transitionDuration(from: previous, to: state, reduceMotion: reduceMotion)
             : 0
         let startOpacity = layer.presentation()?.opacity ?? layer.opacity
         CATransaction.begin()
@@ -197,14 +203,15 @@ final class ExternalLinkButton: NSButton {
     override func highlight(_ flag: Bool) {
         super.highlight(flag)
         if !flag {
-            if let window, window.isKeyWindow, isEnabled {
-                let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-                isHovered = bounds.contains(local)
-            } else {
-                isHovered = false
-            }
+            refreshHoverFromPointer()
         }
         renderAppearance(animated: true)
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        isHovered = false
+        window?.invalidateCursorRects(for: self)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -212,13 +219,13 @@ final class ExternalLinkButton: NSButton {
         renderAppearance(animated: false)
     }
 
+    @objc private func handleDeactivation(_ notification: Notification) {
+        isHovered = false
+    }
+
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
-        let center = NotificationCenter.default
-        for token in deactivationObservers {
-            center.removeObserver(token)
-        }
-        deactivationObservers.removeAll(keepingCapacity: true)
+        NotificationCenter.default.removeObserver(self)
         isHovered = false
     }
 
@@ -226,15 +233,20 @@ final class ExternalLinkButton: NSButton {
         super.viewDidMoveToWindow()
         guard let window else { return }
         let center = NotificationCenter.default
-        let clearHover: @Sendable (Notification) -> Void = { [weak self] _ in
-            MainActor.assumeIsolated { self?.isHovered = false }
-        }
-        deactivationObservers = [
-            center.addObserver(
-                forName: NSWindow.didResignKeyNotification, object: window, queue: .main, using: clearHover),
-            center.addObserver(
-                forName: NSApplication.didResignActiveNotification, object: NSApp, queue: .main, using: clearHover),
-        ]
+        center.addObserver(
+            self, selector: #selector(handleDeactivation(_:)), name: NSWindow.didResignKeyNotification, object: window)
+        center.addObserver(
+            self, selector: #selector(handleDeactivation(_:)),
+            name: NSApplication.didResignActiveNotification, object: NSApp)
         window.invalidateCursorRects(for: self)
+    }
+
+    private func refreshHoverFromPointer() {
+        if let window, window.isKeyWindow, isEnabled {
+            let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            isHovered = bounds.contains(local)
+        } else {
+            isHovered = false
+        }
     }
 }
