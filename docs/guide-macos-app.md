@@ -300,9 +300,8 @@ Two-finger trackpad swipes left and right also step Back and Forward when macOS�
 Trackpad “Swipe between pages” setting is on and the content under the pointer cannot
 scroll further horizontally (so wide diffs, code blocks, and tables still scroll
 normally). Instead of sliding the whole window frame and sidebar, a translucent
-rounded-square edge chevron matching the title-bar buttons tracks your fingers, the
-matching title-bar arrow pulses on commit, and only the preview pane updates with a
-subtle directional transition.
+rounded-square edge chevron matching the title-bar buttons tracks your fingers, and only
+the preview pane updates with a subtle directional transition.
 Use **Command-[** / **Command-]** or **Command-Left Arrow** / **Command-Right Arrow**
 outside text editing to step Back and Forward; inside the Find bar and page text inputs,
 Command-Left and Command-Right keep standard macOS beginning- and end-of-line cursor

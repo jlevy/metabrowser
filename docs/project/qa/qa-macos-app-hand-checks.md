@@ -696,15 +696,14 @@ check 1, so that `a`’s window shows `deep.md`, opened after `notes.md`:
    local URL button (with its trailing outward arrow) beside the link icon and verify
    that the default browser opens that same URL. Press Command-Left Arrow and
    Command-Right Arrow on the page and confirm they step Back and Forward identically to
-   Command-[ and Command-] (with a subtle `#preview-pane` directional transition and a
-   brief highlight pulse on the matching title-bar arrow, while the sidebar stays
-   stationary). Focus the Find bar or Quick Search (`/`), type text, and confirm
-   Command-Left Arrow and Command-Right Arrow move the caret to the start and end of the
-   line without navigating history.
-   Swipe two fingers right and left on the trackpad: confirm a translucent
-   rounded-square edge chevron tracks your fingers without shifting the sidebar or
-   window frame, pulling back cancels cleanly, and releasing past the threshold
-   navigates immediately.
+   Command-[ and Command-] (with a subtle `#preview-pane` directional transition while
+   the sidebar stays stationary).
+   Focus the Find bar or Quick Search (`/`), type text, and confirm Command-Left Arrow
+   and Command-Right Arrow move the caret to the start and end of the line without
+   navigating history. Swipe two fingers right and left on the trackpad: confirm a
+   translucent rounded-square edge chevron tracks your fingers without shifting the
+   sidebar or window frame, pulling back cancels cleanly, and releasing past the
+   threshold navigates immediately.
    Hover the Back/Forward arrows (both enabled and disabled), the link copy icon, and
    the unified clickable URL + trailing outward-arrow button on the right of the title
    bar to confirm consistent hover highlights, pointing-hand cursors, and native

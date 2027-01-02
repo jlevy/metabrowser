@@ -284,6 +284,44 @@ import Testing
         #expect(!back.isHovered)
     }
 
+    @Test func disablingHighlightedChromeButtonsClearsHighlightAndSuppressesSecondaryCellHighlight() throws {
+        let chrome = ChromeButton(frame: NSRect(x: 0, y: 0, width: 28, height: 22))
+        let chromeCell = try #require(chrome.cell as? NSButtonCell)
+        #expect(chromeCell.highlightsBy.isEmpty)
+
+        chrome.highlight(true)
+        #expect(chrome.isHighlighted)
+        #expect(chrome.chromeControlState == .pressed)
+        chrome.isEnabled = false
+        #expect(!chrome.isHighlighted, "disabling a highlighted ChromeButton must clear isHighlighted immediately")
+        #expect(!chrome.isHovered)
+        #expect(chrome.chromeControlState == .disabled)
+        #expect(chrome.hoverPlate.targetColor.alpha == 0)
+
+        let arrow = NavigationArrow(.back)
+        let arrowCell = try #require(arrow.cell as? NSButtonCell)
+        #expect(arrowCell.highlightsBy.isEmpty)
+        arrow.isEnabled = true
+        arrow.highlight(true)
+        #expect(arrow.isHighlighted)
+        #expect(arrow.contentTintColor == .labelColor)
+        #expect(arrow.contentTintColor != .controlAccentColor)
+        arrow.isEnabled = false
+        #expect(!arrow.isHighlighted)
+        #expect(arrow.contentTintColor == .tertiaryLabelColor)
+        #expect(arrow.hoverPlate.targetColor.alpha == 0)
+
+        let push = ChromePushButton(title: "Apply", target: nil, action: nil)
+        push.highlight(true)
+        #expect(push.isHighlighted)
+        #expect(push.chromeControlState == .pressed)
+        push.isEnabled = false
+        #expect(!push.isHighlighted, "disabling a highlighted ChromePushButton must clear isHighlighted immediately")
+        #expect(!push.isHovered)
+        #expect(push.chromeControlState == .disabled)
+        #expect(push.hoverPlate.targetColor.alpha == 0)
+    }
+
     @Test func titleBarChooserGatesPointerCursorAndHoverOnChooserAvailability() {
         let mark = TitleBarMarkController().button
         let title = TitleBarTitleView(trailingView: mark)

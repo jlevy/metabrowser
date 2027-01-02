@@ -24,6 +24,7 @@ public final class NavigationHistoryRequests: NSObject, WKScriptMessageHandler {
         case state(String)
         case history(Direction, url: String)
         case commandArrow(Direction)
+        case historySettled(url: String)
         case reveal(Bool, url: String)
         case label(Label)
         case interfaceFont(Bool, url: String)
@@ -63,6 +64,22 @@ public final class NavigationHistoryRequests: NSObject, WKScriptMessageHandler {
                     direction: event.key === "ArrowLeft" ? "back" : "forward",
                 });
             }, false);
+            const notifyHistorySettled = (event) => {
+                if (!event.isTrusted) return;
+                const post = () => {
+                    window.webkit.messageHandlers.\(commandArrowHandlerName).postMessage({
+                        kind: "history-settled",
+                        url: location.href,
+                    });
+                };
+                if (typeof queueMicrotask === "function") {
+                    queueMicrotask(post);
+                } else {
+                    Promise.resolve().then(post);
+                }
+            };
+            window.addEventListener("popstate", notifyHistorySettled, { passive: true });
+            window.addEventListener("hashchange", notifyHistorySettled, { passive: true });
         })();
         """
 
@@ -86,8 +103,13 @@ public final class NavigationHistoryRequests: NSObject, WKScriptMessageHandler {
     public func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let view = message.webView else { return }
         if message.name == Self.commandArrowHandlerName {
-            guard let fields = message.body as? [String: Any],
-                  let direction = (fields["direction"] as? String).flatMap(Direction.init(rawValue:))
+            guard let fields = message.body as? [String: Any] else { return }
+            if let kind = fields["kind"] as? String, kind == "history-settled" {
+                guard let url = fields["url"] as? String, !url.isEmpty, url.utf8.count <= 65_536 else { return }
+                onRequest(view, message.frameInfo, .historySettled(url: url))
+                return
+            }
+            guard let direction = (fields["direction"] as? String).flatMap(Direction.init(rawValue:))
             else { return }
             onRequest(view, message.frameInfo, .commandArrow(direction))
             return
