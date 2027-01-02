@@ -5,7 +5,7 @@ title: "CI speed: finish the Fast CI plan and verify its phases"
 kind: epic
 status: in_progress
 priority: 2
-version: 41
+version: 42
 spec_path: null
 refs:
   - kind: pr
@@ -84,8 +84,9 @@ child_order_hints:
   - is-01maj1m76gtqthq6thsmnn7qrr
   - is-01maj1m80w0q2festd3h120q80
   - is-01m82pjfezpdfpc8a6cknpnz2m
+  - is-01mba6r2ss352cd4cbjef69512
 created_at: 2026-11-20T17:06:45.512Z
-updated_at: 2026-12-27T15:41:38.810Z
+updated_at: 2027-01-02T03:23:00.279Z
 extensions:
   linear:
     id: 1ece55fe-0ac1-49d4-bf60-5ea298d7306c
