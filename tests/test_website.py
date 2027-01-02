@@ -1305,7 +1305,7 @@ def test_agent_friendly_markdown_mirrors_llms_txt_and_footer(
     assert hero_match is not None
     hero_html = hero_match.group(1)
     assert re.search(
-        rf'<img class="mb-hero-logo"[^>]+><span class="mb-hero-wordmark">METABROWSER</span><h1\b[^>]*>{re.escape(expected_headline)}\.</h1>',
+        rf'<span class="mb-hero-logo-wrap"><img class="mb-hero-logo"[^>]+></span><span class="mb-hero-wordmark">METABROWSER</span><h1\b[^>]*>{re.escape(expected_headline)}\.</h1>',
         hero_html,
     )
     assert hero_html.count("<p>") == 2
