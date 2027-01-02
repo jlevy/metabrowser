@@ -2692,6 +2692,16 @@ async def index(
         # with no layout shift in the pane, in this tier as in the eager one. See
         # explorations/performance-loop/experiments/exp-037.
         "sdk-views": [{"src": plugin_sdk_views_url, "provides": "MetabrowserSourceLineAnchors"}],
+        # Hot-loadable backend plugin activation, SSE reconciliation, and mb.federate
+        # (static/backend-overlay.js). Loaded strictly on demand when a worktree has an
+        # active remote backend overlay or a plugin calls mb.federate(); adds 0 eager
+        # startup bytes.
+        "backend-overlay": [
+            {
+                "src": _static_asset_url("backend-overlay.js"),
+                "provides": "MetabrowserBackendOverlay",
+            }
+        ],
         # Off-main-thread Highlight.js classic Web Worker. Constructed lazily via
         # `new Worker(url)` by plugin-sdk-views.js when highlighting large blocks;
         # never evaluated as a main-thread <script>. Adds 0 eager startup bytes.

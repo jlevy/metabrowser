@@ -2142,6 +2142,110 @@ type PluginAssets = Readonly<{
   module: string;
   scripts: string[];
   styles: string[];
+  hotLoadable?: boolean;
+  backendId?: string;
+  requires?: string[];
+  assetsDigest?: string;
+}>;
+
+type MetabrowserPluginAssetsConfig = Readonly<{
+  server_instance_id?: string;
+  generation?: number;
+  overlay_digest?: string;
+  plugins: Record<string, PluginAssets>;
+  kinds: Record<string, string[]>;
+  offeredViews?: Record<string, Record<string, string>>;
+}>;
+
+type MetabrowserOverlayChangeDetail = Readonly<{
+  serverInstanceId: string | null;
+  generation: number;
+  overlayDigest: string;
+  removedPlugins: string[];
+  changedPlugins: string[];
+}>;
+
+type MetabrowserFederateCall = Readonly<{
+  key?: string;
+  plugin: string;
+  route: string;
+  params?: Record<string, unknown>;
+}>;
+
+type MetabrowserFederateItem = Readonly<{
+  key: string;
+  plugin: string;
+  route: string;
+  ok: boolean;
+  data?: unknown;
+  error?: string;
+}>;
+
+type MetabrowserFederateOptions = Readonly<{
+  signal?: AbortSignal;
+  navigationSignal?: AbortSignal;
+  timeoutMs?: number;
+  fetchPluginData?: (
+    plugin: string,
+    route: string,
+    params?: Record<string, unknown>,
+    options?: { signal?: AbortSignal },
+  ) => Promise<unknown>;
+}>;
+
+type MetabrowserFederateResult = Readonly<{
+  degraded: boolean;
+  aborted: boolean;
+  results: readonly MetabrowserFederateItem[];
+}>;
+
+type MetabrowserOverlayController = Readonly<{
+  applyAssetsConfig(
+    config: MetabrowserPluginAssetsConfig,
+    options?: { initial?: boolean },
+  ): { applied: boolean; changed: boolean; removedPlugins: string[]; changedPlugins: string[] };
+  beginHotImport(
+    descriptor: PluginAssets,
+  ): { token: number; moduleUrl: string; generation: number } | null;
+  completeHotActivation(
+    descriptor: PluginAssets,
+    moduleExports: Record<string, unknown>,
+    claim: { token: number; moduleUrl: string; generation: number },
+  ): Promise<{ activated: boolean; stale?: boolean; error?: unknown }>;
+  reconcileFromServer(
+    signalMeta: {
+      server_instance_id?: string | null;
+      generation?: number | null;
+      plugin_generation?: number | null;
+      overlay_digest?: string | null;
+    },
+    fetchAssets: () => Promise<MetabrowserPluginAssetsConfig>,
+  ): Promise<{ fetched: boolean; applied: boolean; changed: boolean }>;
+  revokePlugin(pluginName: string): boolean;
+  snapshotState(): Readonly<{
+    serverInstanceId: string | null;
+    generation: number;
+    overlayDigest: string;
+    activeHotPlugins: readonly string[];
+    activatedPlugins: readonly string[];
+  }>;
+}>;
+
+type MetabrowserBackendOverlayRuntime = Readonly<{
+  isWorktreeOverlayAllowed(win?: Window): boolean;
+  federate(
+    calls: readonly MetabrowserFederateCall[],
+    options?: MetabrowserFederateOptions,
+  ): Promise<MetabrowserFederateResult>;
+  createScopedRegistrar(
+    baseMb: MetabrowserSdk,
+    hostHooks: Record<string, unknown>,
+    record: Record<string, unknown>,
+  ): MetabrowserSdk & { readonly signal: AbortSignal; onDispose(fn: () => void): void };
+  createOverlayController(
+    hostHooks: Record<string, unknown>,
+    env?: { window?: Window },
+  ): MetabrowserOverlayController;
 }>;
 
 /** `metabrowser.plugins`: a plugin's declared providers ("Declared Dependencies"). */
@@ -3611,11 +3715,17 @@ type MetabrowserPluginHostRuntime = Readonly<{
   /** Keys still held from before static/plugin-shortcuts.js loaded; it empties this. */
   shortcutQueue: Set<MetabrowserQueuedShortcut>;
   /** Each plugin's assets by name, and the plugins each kind's views come from. */
-  configureAssets(config: {
-    plugins: Record<string, PluginAssets>;
-    kinds: Record<string, string[]>;
-  }): void;
+  configureAssets(config: MetabrowserPluginAssetsConfig): void;
   loadPluginsForKind(kind: string): Promise<void>;
+  reconcilePlugins?(signalMeta: {
+    server_instance_id?: string | null;
+    generation?: number | null;
+    plugin_generation?: number | null;
+    overlay_digest?: string | null;
+  }): Promise<unknown>;
+  setOnOverlayChanged?(listener: ((detail: MetabrowserOverlayChangeDetail) => void) | null): void;
+  unregisterView?(kindId: string, viewId: string, expectedSpec: MetabrowserViewSpec): boolean;
+  clearPluginCaches?(name: string): void;
 }>;
 
 type MetabrowserCatalogFeedApi = Readonly<{
@@ -6859,6 +6969,12 @@ declare global {
   }>;
   type DiffFileDisclosure = DiffFileDisclosureShape;
   type MetabrowserPluginAssets = PluginAssets;
+  type MetabrowserPublicPluginAssetsConfig = MetabrowserPluginAssetsConfig;
+  type MetabrowserPublicOverlayChangeDetail = MetabrowserOverlayChangeDetail;
+  type MetabrowserPublicFederateCall = MetabrowserFederateCall;
+  type MetabrowserPublicFederateItem = MetabrowserFederateItem;
+  type MetabrowserPublicFederateOptions = MetabrowserFederateOptions;
+  type MetabrowserPublicFederateResult = MetabrowserFederateResult;
   type MetabrowserAgentLogRenderers = AgentLogRenderers;
   type MetabrowserGithubPullStateIcon = GithubExports["pullStateIcon"];
   type MetabrowserGithubIssueStateIcon = NonNullable<GithubExports["issueStateIcon"]>;
@@ -7338,6 +7454,7 @@ declare global {
     MetabrowserOverlay: MetabrowserOverlayRuntime;
     MetabrowserNavigationRoute: MetabrowserNavigationRouteRuntime;
     METABROWSER_PATH_ENCODING?: "utf16" | "bytes";
+    MetabrowserBackendOverlay?: MetabrowserBackendOverlayRuntime;
     MetabrowserPluginHost: MetabrowserPluginHostRuntime;
     MetabrowserContributionRegistry: MetabrowserContributionRegistryRuntime;
     MetabrowserFormatters: MetabrowserFormatterRuntime;
