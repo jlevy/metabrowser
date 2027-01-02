@@ -3014,18 +3014,22 @@ retires. Content advisories keep the bordered notice beside the affected text or
 **Cloud Status control and popover.** The shell header places Info (`#root-details`)
 immediately to the right of the root Home link so it clearly refers to the served
 checkout or folder, and right-aligns `#nav-network-btn` (`static/health-status.js`,
-loaded on demand in `shell-tools`) immediately to the left of the Metabrowser menu gear
-(`#settings-control`) at the right edge of the navigation column.
-Inside `#nav-network-btn`, a calm MenuMeters-style completed-history thumbnail
-(`HEADER_BAR_COUNT` stacked micro-bars with no live slot or pulsing chrome, fading each
-newly completed bar in whole at rollover, `static/health-status.js`) sits immediately to
-the left of a sculpted 3-puff status-colored cumulus Cloud glyph (`CLOUD_SVG` in
-`shell_glyphs.py`). The Cloud glyph encodes connectivity by both color and shape/fill
-using the WCAG-verified OKLCH status inks: solid green (`--status-success-text`) when
-online, solid amber (`--status-warning-text`) when degraded, hollow red
-(`--status-error-text`) when passively offline, hollow red with a diagonal slash when
-**Work offline** is active, and dashed hollow red when the local server is disconnected,
-with `forced-colors: active` rules.
+loaded on demand in `shell-tools` right after the shared MenuMeters primitives in
+`static/meter-primitives.js`, which plugin speedometers such as the Agents Token
+Speedometer reuse via `ensureAsset("meter-primitives")` for conveyor-clock phase,
+visibility/reduced-motion pause, `1 px` `--meter-idle` baseline hairlines, and
+`--meter-bw-up-text` / `--meter-bw-down-text` directional readouts) immediately to the
+left of the Metabrowser menu gear (`#settings-control`) at the right edge of the
+navigation column. Inside `#nav-network-btn`, a calm MenuMeters-style completed-history
+thumbnail (`HEADER_BAR_COUNT` stacked micro-bars with no live slot or pulsing chrome,
+fading each newly completed bar in whole at rollover, `static/health-status.js`) sits
+immediately to the left of a sculpted 3-puff status-colored cumulus Cloud glyph
+(`CLOUD_SVG` in `shell_glyphs.py`). The Cloud glyph encodes connectivity by both color
+and shape/fill using the WCAG-verified OKLCH status inks: solid green
+(`--status-success-text`) when online, solid amber (`--status-warning-text`) when
+degraded, hollow red (`--status-error-text`) when passively offline, hollow red with a
+diagonal slash when **Work offline** is active, and dashed hollow red when the local
+server is disconnected, with `forced-colors: active` rules.
 Activity bars stack bottom-to-top in canonical `Git Sync -> API -> Errors -> Local`
 order across three distinct cool traffic channels plus vivid red errors, anchoring
 heavier remote and error slices at the bottom with lighter gray Local slices on top so

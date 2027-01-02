@@ -69,12 +69,109 @@ const laptop =
  */
 export function mountMeter(root, mb, folder, clock) {
   const doc = root.ownerDocument;
+  const view = doc.defaultView;
   const fc = mb.filterControls;
   if (!fc?.liveToggle) {
     root.hidden = true;
     return;
   }
   const { formatInteger: count, formatNumber } = mb;
+  let disposed = false;
+  let hasActiveBins = false;
+  /** @type {HTMLElement[]} */
+  let currentBins = [];
+  let lastPhaseStr = "";
+  let latestLiveAtMs = 0;
+  /** @type {MetabrowserConveyorClock | null} */
+  let conveyorClock = null;
+  /** @type {(() => void) | null} */
+  let stopClockVisibility = null;
+
+  /**
+   * Paint the active slot's horizontal phase sweep directly on the two `[data-current]`
+   * bin elements (avoiding full-subtree style invalidation on `.agents-meter-lanes`) and
+   * skip redundant writes when the formatted phase is unchanged.
+   *
+   * @param {string} phaseStr
+   * @param {boolean} [force]
+   */
+  function paintSlotPhase(phaseStr, force = false) {
+    if (!force && phaseStr === lastPhaseStr) {
+      return;
+    }
+    lastPhaseStr = phaseStr;
+    for (const bin of currentBins) {
+      bin.style.setProperty("--agents-meter-slot-phase", phaseStr);
+    }
+  }
+
+  /** @returns {MetabrowserMeterPrimitivesRuntime | null} */
+  function meterPrimitives() {
+    return view?.MetabrowserMeterPrimitives ?? null;
+  }
+
+  /** @returns {boolean} */
+  function isReducedMotion() {
+    const primitives = meterPrimitives();
+    if (primitives) {
+      return primitives.prefersReducedMotion(view);
+    }
+    try {
+      return Boolean(view?.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Apply directional rate attributes and zero-muting through the shared MenuMeters
+   * primitive once loaded, with matching attribute state on immediate cache hydration.
+   *
+   * @param {HTMLElement} target
+   * @param {{ text?: string, zero: boolean, direction?: "up" | "down" | null }} options
+   */
+  function applyRate(target, options) {
+    const primitives = meterPrimitives();
+    if (primitives) {
+      primitives.applyDirectionalRate(target, options);
+      return;
+    }
+    if (typeof options.text === "string") {
+      target.textContent = options.text;
+    }
+    target.dataset.zero = options.zero ? "true" : "false";
+    if (options.direction === "up" || options.direction === "down") {
+      target.dataset.direction = options.direction;
+    } else if (options.direction === null) {
+      delete target.dataset.direction;
+    }
+  }
+
+  /**
+   * @param {HTMLElement} target
+   * @param {string} fromTransform
+   * @param {boolean} allowMotion
+   */
+  function slideSlot(target, fromTransform, allowMotion) {
+    if (!allowMotion) {
+      return;
+    }
+    const primitives = meterPrimitives();
+    if (primitives) {
+      primitives.slideTrackElement(target, fromTransform, {
+        durationMs: SLOT_SLIDE_MS,
+        easing: "ease-out",
+        reducedMotion: false,
+      });
+      return;
+    }
+    if (typeof target.animate === "function") {
+      target.animate([{ transform: fromTransform }, { transform: "none" }], {
+        duration: SLOT_SLIDE_MS,
+        easing: "ease-out",
+      });
+    }
+  }
   root.setAttribute("aria-label", "Token speedometer");
   root.innerHTML =
     '<div class="agents-heading-row agents-meter-head"><h3 class="section-heading agents-heading">Token speedometer</h3>' +
@@ -163,10 +260,10 @@ export function mountMeter(root, mb, folder, clock) {
     '<section class="agents-meter-lane" data-metric="tokens">' +
     '<h4 class="section-heading agents-heading">Tokens</h4>' +
     '<div class="agents-meter-ruler" aria-hidden="true">' +
-    `<span data-metric="input" data-axis="limit">↑ ${mb.escapeHtml(count(ceilings.input))}</span>` +
+    `<span data-metric="input" data-axis="limit" data-direction="up">↑ ${mb.escapeHtml(count(ceilings.input))}</span>` +
     '<span class="agents-meter-ruler-zero" data-metric="input" data-axis="zero">0</span>' +
     '<span class="agents-meter-ruler-zero" data-metric="output" data-axis="zero">0</span>' +
-    `<span data-metric="output" data-axis="limit">↓ ${mb.escapeHtml(count(ceilings.output))}</span></div>` +
+    `<span data-metric="output" data-axis="limit" data-direction="down">↓ ${mb.escapeHtml(count(ceilings.output))}</span></div>` +
     `<div class="agents-meter-plot agents-meter-token-plot" data-input-ceiling="${ceilings.input}" data-output-ceiling="${ceilings.output}" role="list">` +
     '<span class="agents-meter-zero" data-metric="input" aria-hidden="true"></span>' +
     '<span class="agents-meter-zero" data-metric="output" aria-hidden="true"></span></div>' +
@@ -195,8 +292,97 @@ export function mountMeter(root, mb, folder, clock) {
   });
   const readings = /** @type {const} */ (["responses", "input", "output"]).map((key) => ({
     key,
+    direction: /** @type {"up" | "down" | null} */ (
+      key === "input" ? "up" : key === "output" ? "down" : null
+    ),
     value: el(`.agents-meter-reading[data-metric="${key}"] strong`),
   }));
+  for (const { value, direction } of readings) {
+    applyRate(value, { zero: true, direction });
+  }
+
+  /**
+   * Bind the shared MenuMeters monotonic conveyor clock once `meter-primitives` is present.
+   * Drives `--agents-meter-slot-phase` inside the live bin when active and pauses rAF
+   * automatically (0% idle CPU) when all bins are idle, the tab/view is hidden or suspended,
+   * or `prefers-reduced-motion: reduce` is active.
+   */
+  function ensureConveyorClock() {
+    if (disposed || conveyorClock) {
+      return conveyorClock;
+    }
+    const primitives = meterPrimitives();
+    if (!primitives) {
+      return null;
+    }
+    conveyorClock = primitives.createConveyorClock({
+      now: () => clock.now(),
+      requestAnimationFrame:
+        typeof view?.requestAnimationFrame === "function"
+          ? view.requestAnimationFrame.bind(view)
+          : undefined,
+      cancelAnimationFrame:
+        typeof view?.cancelAnimationFrame === "function"
+          ? view.cancelAnimationFrame.bind(view)
+          : undefined,
+      prefersReducedMotion: () => primitives.prefersReducedMotion(view),
+      isHidden: () => !clock.isVisible(),
+      bucketMs: plottedSeconds > 0 ? plottedSeconds * 1000 : 5000,
+      isActive: () => hasActiveBins,
+      onTick(tick) {
+        paintSlotPhase(tick.phase.toFixed(3));
+      },
+    });
+    stopClockVisibility = clock.subscribeVisibility(() => {
+      conveyorClock?.setHidden(!clock.isVisible());
+    });
+    return conveyorClock;
+  }
+
+  /** @param {Usage} answer @param {number} [receivedAtMs] */
+  function syncConveyorFromUsage(answer, receivedAtMs) {
+    const conv = ensureConveyorClock();
+    if (
+      !conv ||
+      !Number.isFinite(answer.bucket_seconds) ||
+      answer.bucket_seconds <= 0 ||
+      !Number.isFinite(answer.now)
+    ) {
+      return;
+    }
+    const bucketMs = answer.bucket_seconds * 1000;
+    const headSlot = Math.floor(answer.now / answer.bucket_seconds);
+    const slotOffsetMs = Math.max(
+      0,
+      Math.min(bucketMs - 1, Math.round((answer.now - headSlot * answer.bucket_seconds) * 1000)),
+    );
+    const anchorAtMs =
+      typeof receivedAtMs === "number" && Number.isFinite(receivedAtMs)
+        ? receivedAtMs
+        : clock.now();
+    conv.syncAnchor({
+      headSlot,
+      slotOffsetMs,
+      receivedAtMs: anchorAtMs,
+      bucketMs,
+    });
+    conv.step(clock.now());
+  }
+
+  if (!ensureConveyorClock() && typeof mb.ensureAsset === "function") {
+    void mb
+      .ensureAsset("meter-primitives")
+      .then(() => {
+        if (disposed) {
+          return;
+        }
+        ensureConveyorClock();
+        if (latestLive) {
+          syncConveyorFromUsage(latestLive, latestLiveAtMs || clock.now());
+        }
+      })
+      .catch(() => {});
+  }
 
   let feedSignature = "";
   /** @type {Map<string, number>} */
@@ -232,8 +418,25 @@ export function mountMeter(root, mb, folder, clock) {
       row.setAttribute("aria-label", `${label}, ${input}, ${output}`);
       row.innerHTML =
         `<span class="agents-meter-feed-model"><i class="agents-model-mark" aria-hidden="true"></i>${mb.escapeHtml(label)}</span>` +
-        `<span aria-hidden="true">↑ ${mb.escapeHtml(count(packet.input))}</span>` +
-        `<span aria-hidden="true">↓ ${mb.escapeHtml(count(packet.output))}</span>`;
+        `<span class="agents-meter-feed-rate" aria-hidden="true"></span>` +
+        `<span class="agents-meter-feed-rate" aria-hidden="true"></span>`;
+      const [inputCell, outputCell] = /** @type {NodeListOf<HTMLElement>} */ (
+        row.querySelectorAll(".agents-meter-feed-rate")
+      );
+      if (inputCell) {
+        applyRate(inputCell, {
+          text: `↑ ${count(packet.input)}`,
+          zero: !(packet.input > 0),
+          direction: "up",
+        });
+      }
+      if (outputCell) {
+        applyRate(outputCell, {
+          text: `↓ ${count(packet.output)}`,
+          zero: !(packet.output > 0),
+          direction: "down",
+        });
+      }
       paintUsageTone(row, tones.get(groupKey(packet)) ?? null);
       nextSlots.set(packet.id, index - packets.length);
       return row;
@@ -249,10 +452,7 @@ export function mountMeter(root, mb, folder, clock) {
         const id = packets[index].id;
         const offset = (feedSlots.get(id) ?? 0) - (index - packets.length);
         if (offset !== 0) {
-          row.animate([{ transform: `translateY(${offset * 100}%)` }, { transform: "none" }], {
-            duration: SLOT_SLIDE_MS,
-            easing: "ease-out",
-          });
+          slideSlot(row, `translateY(${offset * 100}%)`, motion);
         }
       }
     }
@@ -356,14 +556,18 @@ export function mountMeter(root, mb, folder, clock) {
   /** @param {Usage} answer */
   function paintLive(answer) {
     latestLive = answer;
+    latestLiveAtMs = clock.now();
     const pending = discovering(answer);
-    const motion =
-      hadLiveData && !pending && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const motion = hadLiveData && !pending && !isReducedMotion();
     hadLiveData = !pending;
     const bins = clockBins(answer);
+    hasActiveBins =
+      !pending && bins.some((bin) => bin.responses > 0 || bin.input > 0 || bin.output > 0);
     if (plottedSeconds !== answer.bucket_seconds) {
       plottedSeconds = answer.bucket_seconds;
       ceilings = meterStartCeilings(plottedSeconds);
+      currentBins = [];
+      lastPhaseStr = "";
       for (const view of plotViews) {
         for (const bar of view.bins.values()) {
           mb.tooltip.hide(bar);
@@ -394,19 +598,26 @@ export function mountMeter(root, mb, folder, clock) {
         feedStatus.textContent = "No recent requests";
       }
     }
-    for (const { key, value } of readings) {
+    for (const { key, direction, value } of readings) {
       const rate = perMinute(answer.totals[key], answer);
       const average =
         key === "responses" ? formatNumber(rate, "one-decimal") : count(Math.round(rate));
-      value.textContent = pending ? "—" : average;
+      applyRate(value, {
+        text: pending ? "—" : average,
+        zero: pending || !(rate > 0),
+        direction,
+      });
       const label = key === "responses" ? "completed requests" : `${key} tokens`;
       value.dataset.tipText = pending
         ? "Session discovery in progress."
         : `${average} ${label} per minute. ${count(answer.totals[key])} in the last ${duration} min.`;
     }
     const intervalText = `${intervalLabel(answer.bucket_seconds)} per bar`;
-    scaleText = `${intervalText} · Separate token scales`;
+    const scaleTextNext = `${intervalText} · Separate token scales`;
+    scaleText = scaleTextNext;
     scale.textContent = scaleText;
+    /** @type {HTMLElement[]} */
+    const nextCurrentBins = [];
     for (const view of plotViews) {
       const { metric, plot, ruler, bins: nodes } = view;
       const tokens = metric === "tokens";
@@ -470,15 +681,16 @@ export function mountMeter(root, mb, folder, clock) {
           nodes.set(bin.start, bar);
         }
         if (shift) {
-          bar.animate(
-            [
-              { transform: "translateX(calc(100% + var(--agents-meter-bin-gap)))" },
-              { transform: "translateX(0)" },
-            ],
-            { duration: SLOT_SLIDE_MS, easing: "ease-out" },
-          );
+          slideSlot(bar, "translateX(calc(100% + var(--agents-meter-bin-gap)))", motion);
         }
-        bar.toggleAttribute("data-current", bin === bins[bins.length - 1]);
+        const isCurrent = bin === bins[bins.length - 1];
+        bar.toggleAttribute("data-current", isCurrent);
+        if (isCurrent) {
+          nextCurrentBins.push(bar);
+        }
+        if (!tokens) {
+          bar.dataset.idle = bin.responses <= 0 ? "true" : "false";
+        }
         const interval = timeInterval(
           Math.max(bin.start, answer.start),
           Math.min(bin.start + answer.bucket_seconds, answer.now),
@@ -510,6 +722,7 @@ export function mountMeter(root, mb, folder, clock) {
               halfPixels > 0 && bin[key] > 0 && (bin[key] / ceilings[key]) * halfPixels < 1;
             if (half instanceof HTMLElement) {
               half.dataset.ceiling = String(ceilings[key]);
+              half.dataset.idle = bin[key] <= 0 ? "true" : "false";
             }
             half?.toggleAttribute("data-subpixel", tiny);
             subpixel ||= tiny;
@@ -536,6 +749,18 @@ export function mountMeter(root, mb, folder, clock) {
           );
         }
       }
+    }
+    for (const oldBin of currentBins) {
+      if (!nextCurrentBins.includes(oldBin)) {
+        oldBin.style.removeProperty("--agents-meter-slot-phase");
+      }
+    }
+    currentBins = nextCurrentBins;
+    syncConveyorFromUsage(answer, latestLiveAtMs);
+    if (!conveyorClock) {
+      paintSlotPhase("0.000", true);
+    } else if (lastPhaseStr) {
+      paintSlotPhase(lastPhaseStr, true);
     }
     const packet = recent.at(-1);
     for (const arrow of flowArrows) {
@@ -677,7 +902,6 @@ export function mountMeter(root, mb, folder, clock) {
   };
   /** @type {number | null} */
   let fitFrame = null;
-  const view = doc.defaultView;
   const chooserResize =
     view && typeof view.ResizeObserver === "function"
       ? new view.ResizeObserver(() => {
@@ -740,6 +964,13 @@ export function mountMeter(root, mb, folder, clock) {
       state.refreshIfIdle();
     },
     dispose() {
+      disposed = true;
+      currentBins = [];
+      lastPhaseStr = "";
+      stopClockVisibility?.();
+      stopClockVisibility = null;
+      conveyorClock?.dispose();
+      conveyorClock = null;
       chooserResize?.disconnect();
       if (fitFrame !== null) {
         view?.cancelAnimationFrame(fitFrame);

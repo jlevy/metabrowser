@@ -18,6 +18,8 @@ const vm = require("node:vm");
 const { refHelpers } = require("./sdk-ref-fixture.js");
 
 const repoRoot = path.resolve(__dirname, "../..");
+const meterPrimitivesFile = path.join(repoRoot, "src/metabrowser/static/meter-primitives.js");
+const meterPrimitivesSource = fs.readFileSync(meterPrimitivesFile, "utf8");
 const healthStatusFile = path.join(repoRoot, "src/metabrowser/static/health-status.js");
 const healthStatusSource = fs.readFileSync(healthStatusFile, "utf8");
 const refreshPlanFile = path.join(repoRoot, "src/metabrowser/static/refresh-plan.js");
@@ -396,6 +398,7 @@ function loadHealthStatus(globals = {}) {
     ...globals,
   });
   context.window = context;
+  vm.runInContext(meterPrimitivesSource, context, { filename: meterPrimitivesFile });
   vm.runInContext(healthStatusSource, context, { filename: healthStatusFile });
   return context;
 }

@@ -2801,8 +2801,8 @@ icon_catalog:
       lane scale, and latest completion readout
     defined_in:
     - builtin_plugins/agents/usage-meter.js
-    ink: '`--mb-distribution-color` in `.agents-flow-arrows`; `--muted` in lane scales
-      and completion readouts'
+    ink: '`--mb-distribution-color` in `.agents-flow-arrows`; `--meter-bw-up-text`
+      in lane scales and nonzero completion readouts, `--muted` when zero'
     size: '`--body-font-size` in `.agents-flow-arrows`; `--label-font-size` in lane
       scales'
     usages:
@@ -2816,8 +2816,8 @@ icon_catalog:
       flow indicator, lane scale, and latest completion readout
     defined_in:
     - builtin_plugins/agents/usage-meter.js
-    ink: '`--mb-distribution-color` in `.agents-flow-arrows`; `--muted` in lane scales
-      and completion readouts'
+    ink: '`--mb-distribution-color` in `.agents-flow-arrows`; `--meter-bw-down-text`
+      in lane scales and nonzero completion readouts, `--muted` when zero'
     size: '`--body-font-size` in `.agents-flow-arrows`; `--label-font-size` in lane
       scales'
     usages:

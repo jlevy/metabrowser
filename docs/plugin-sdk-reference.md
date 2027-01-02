@@ -1085,7 +1085,9 @@ Await it before touching the library: a loaded bundle resolves immediately, simu
 callers share one load, and it rejects for an unknown name or a failed script, so a view
 can say so.
 The bundles are named in `on_demand_script_bundles` in `server.py`; `"chart"`
-is Chart.js with its annotation plugin and date adapter.
+is Chart.js with its annotation plugin and date adapter, and `"meter-primitives"` loads
+`static/meter-primitives.js` (`window.MetabrowserMeterPrimitives`) for MenuMeters
+conveyor timing, reduced-motion guards, and directional rate zero-muting.
 `ensureModule(name)` is its counterpart for a bundle that is one ES module, declared
 there as `{"module": url}`, such as `"mermaid"`: it imports the module once and resolves
 to its namespace, so read the library from what it returns rather than from a global.
