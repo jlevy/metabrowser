@@ -1,14 +1,13 @@
 # Feature: FDU-Backed Code Analysis Plugin and Folder Tab Seams
 
-**Date:** 2026-12-29 (last updated 2026-12-30)
+**Date:** 2026-12-29 (last updated 2027-01-01)
 
 **Author:** Drafted with LLM assistance for the maintainer’s review
 
-**Status:** In progress (epic `mb-szim`; initial release scope settled: a report-only
-**Code** tab, automated plugin self-disable when `fdu` is absent, shared CLI-tool and
-`metab doctor` infrastructure, and thin native macOS Settings and Check Setup UI). The
-2026-12-30 scope update below supersedes the original expanded browser tables and
-three-visualization design; those remain follow-up work.
+**Status:** In progress (report-only MVP shipped under `mb-szim`; Code River, Complexity
+Contours, dedicated Code Cycles section, Structural Hotspots, and `/history` implemented
+under `mb-e87t` in draft Stack #1375 awaiting UX review; follow-up platform specs
+tracked under `mb-w511` and `mb-vlmh`).
 
 ## Overview
 
@@ -601,11 +600,17 @@ in scope.
 - Because Stage 1.1 and Stage 1.2 extend `apps/macos/metab-contract.toml` additively,
   coordinate the CLI minor version bump and macOS release per
   [Choosing a Version](../../../dev-publishing.md#choosing-a-version).
-- Once [jlevy/fdu#516](https://github.com/jlevy/fdu/issues/516) Track B.1
-  (`--extract=graph --ignored=exclude`) and Track B.2 (`ContentUnit::Structure`
-  sidecars) land in an upstream `fdu` release, the capability probe automatically
-  activates the single-call graph fast path and warm structure caching with zero user
-  migration.
+- **Upstream `fdu` schema evolution and C/C++ support (`jlevy/fdu#516`, `#519–#530`):**
+  Today `fdu_runner.py` and `graph_model.py` assert exact `fdu.report/14` and
+  `fdu.graph/1` schemas and hardcode `GRAPH_LANGUAGES` / `GRAPH_EXTENSIONS` to Python,
+  JS/TS, Rust, and Lean 4. Before adopting an upstream `fdu` release that ships
+  `fdu.report/15`, `fdu.graph/2` (native `--ignored=exclude`, `ContentUnit::Structure`
+  sidecars, and `--capabilities`), or C/C++ graph extraction, add versioned schema
+  adapters (`fdu.report/14–15`, `fdu.graph/1–2`), drop the duplicate `--view=files`
+  pre-pass in native `fdu.graph/2` mode, probe `fdu --capabilities` for supported graph
+  languages, and wire C/C++ (`c`, `cpp`, content-disambiguated `.h` override, angled and
+  quoted `#include` / C++20 `import` resolution, `family:c-cpp` mapping, and C/C++ test
+  roles) into `graph_model.py` and `recommended-file-types.toml`.
 
 ## Post-MVP Follow-Ups
 
@@ -622,6 +627,23 @@ in scope.
 - **Additional report tables:** Document metrics, classification, file rankings, and age
   distributions remain available through the report API and CLI. Add browser
   presentations only for a concrete use case beyond the source-line summary.
+- **Incremental tally progress, non-blocking navigation, and cold/warm speed
+  (`mb-w511`):** Stream measured file and commit tallies (`N of M files graphed`,
+  `N of M commits scanned`) over opt-in terminating NDJSON, abort in-flight streams in
+  `suspend()` to protect the browser’s 6-connection HTTP/1.1 budget, cache Git history
+  by `(repo_root, head_sha)` with in-memory subfolder slicing, bound depth-1 fallback
+  concurrency, and preserve `#code` on folder drill-down as planned in
+  [Incremental Tally Progress for CLI-Backed Plugins](plan-2026-12-31-progressive-plugin-tallies.md).
+- **MenuMeter tool telemetry, declarative `[[external_tool]]`, and generic macOS
+  discovery (`mb-vlmh`):** Migrate `code-analysis` off imperative `fdu_status.py`,
+  surface `fdu` calls under the dedicated `Tools` MenuMeter channel (8-bar / 10 s / 4 m
+  meter) and `fdu` Event Log tag, and replace hardcoded macOS `fdu` paths with generic
+  trusted tool-directory forwarding as planned in
+  [External-CLI Plugin Telemetry, Health, and Diagnostics](plan-2026-12-31-external-cli-plugin-platform.md).
+- **Upstream `fdu` `report/15`, `graph/2`, and C/C++ support:** Track versioned schema
+  adapters, `--capabilities` probing, `ContentUnit::Structure` single-pass `/graph`
+  speedup, and C/C++ `#include` / `.h` disambiguation wiring when upstream `fdu`
+  releases `#519–#530`.
 - **Folder Overview mini-section (`mb-1szj`, deferred):** Add a compact
   `code-analysis.summary` panel to Folder Overview once the **Code** tab MVP is
   validated, accompanied by hoisting `mb.folderOverview` into
