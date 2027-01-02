@@ -1,0 +1,16 @@
+created_at: 2027-01-02T03:23:18.673Z
+ops:
+  - bead_id: is-01m7wysgm9rg3fdch55nst1wrn
+    block: |-
+      ⟦tbd⟧
+      `mb-3mqe` · epic · in_progress · P2
+      Children: 24 (6 ready)
+      Bead: `tbd show mb-3mqe`
+
+      Mirrored by tbd. Edits inside this block are overwritten.
+      ⟦/tbd⟧
+    external_id: 1ece55fe-0ac1-49d4-bf60-5ea298d7306c
+    kind: splice_description
+provider: linear
+run_id: 01mba6rmrhsj6p1x4gjq8nqw3a
+type: in
