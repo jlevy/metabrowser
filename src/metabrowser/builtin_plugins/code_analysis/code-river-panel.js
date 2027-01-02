@@ -704,19 +704,14 @@ export function mountCodeRiverPanel(host, api) {
       toolbar.append(swSlot);
     }
 
-    const expandBtn = doc.createElement("button");
-    expandBtn.type = "button";
-    expandBtn.className = "chip ca-expand-btn";
-    expandBtn.textContent = state.expanded ? "Compact" : "Expand";
-    expandBtn.setAttribute("aria-pressed", String(state.expanded));
-    expandBtn.setAttribute("aria-label", "Toggle Code River height");
-    expandBtn.addEventListener("click", () => {
-      state.expanded = !state.expanded;
-      stageEl.classList.toggle("is-expanded", state.expanded);
-      renderToolbar();
-      paint("none");
+    const expandSlot = doc.createElement("span");
+    expandSlot.className = "ca-toolbar-slot";
+    expandSlot.innerHTML = mb.filterControls.toggleHtml({
+      key: "ca-river-expand",
+      label: "Expanded",
+      pressed: state.expanded,
     });
-    toolbar.append(expandBtn);
+    toolbar.append(expandSlot);
 
     unbindToolbar = mb.filterControls.bind(toolbar, {
       onChange(key, value) {
@@ -769,6 +764,11 @@ export function mountCodeRiverPanel(host, api) {
           state.showShockwaves = pressed;
           renderToolbar();
           paint("layout");
+        } else if (key === "ca-river-expand") {
+          state.expanded = pressed;
+          stageEl.classList.toggle("is-expanded", state.expanded);
+          renderToolbar();
+          paint("none");
         }
       },
       onMenuToggle(key, open) {

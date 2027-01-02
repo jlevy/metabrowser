@@ -588,7 +588,7 @@
   flex: none;
   width: 14px;
   height: 10px;
-  border-radius: 999px;
+  border-radius: var(--swatch-radius);
   border: 1.5px solid var(--muted);
 }
 

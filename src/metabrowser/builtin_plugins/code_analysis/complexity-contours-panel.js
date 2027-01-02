@@ -378,7 +378,15 @@ export function mountComplexityContoursPanel(host, api) {
         pressed: state.showReviewLens,
       });
 
-      toolbar.append(ySlot, roleSlot, colorSlot, lensSlot);
+      const expandSlot = doc.createElement("span");
+      expandSlot.className = "ca-toolbar-slot";
+      expandSlot.innerHTML = mb.filterControls.toggleHtml({
+        key: "ca-contours-expand",
+        label: "Expanded",
+        pressed: state.expanded,
+      });
+
+      toolbar.append(ySlot, roleSlot, colorSlot, lensSlot, expandSlot);
       unbindToolbar = mb.filterControls.bind(toolbar, {
         onChange(key, value) {
           if (disposed) {
@@ -428,6 +436,12 @@ export function mountComplexityContoursPanel(host, api) {
             renderToolbar();
             paint("layout");
             renderMarginalia();
+          } else if (key === "ca-contours-expand") {
+            state.expanded = pressed;
+            stageEl.classList.toggle("is-expanded", state.expanded);
+            split.classList.toggle("is-expanded", state.expanded);
+            renderToolbar();
+            paint("none");
           }
         },
       });
@@ -459,21 +473,6 @@ export function mountComplexityContoursPanel(host, api) {
 
     zoomGroup.append(zoomOut, zoomResetBtn, zoomIn);
     toolbar.append(zoomGroup);
-
-    const expandBtn = doc.createElement("button");
-    expandBtn.type = "button";
-    expandBtn.className = "chip ca-expand-btn";
-    expandBtn.textContent = state.expanded ? "Compact" : "Expand";
-    expandBtn.setAttribute("aria-pressed", String(state.expanded));
-    expandBtn.setAttribute("aria-label", "Toggle Complexity Contours height");
-    expandBtn.addEventListener("click", () => {
-      state.expanded = !state.expanded;
-      stageEl.classList.toggle("is-expanded", state.expanded);
-      split.classList.toggle("is-expanded", state.expanded);
-      renderToolbar();
-      paint("none");
-    });
-    toolbar.append(expandBtn);
   }
 
   function syncZoomUi() {
