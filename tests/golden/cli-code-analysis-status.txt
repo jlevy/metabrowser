@@ -85,6 +85,13 @@ exit: 0
         "methods": [
           "GET"
         ]
+      },
+      {
+        "route": "history",
+        "sidekick": "metabrowser.builtin_plugins.code_analysis.routes:history_handler",
+        "methods": [
+          "GET"
+        ]
       }
     ],
     "disabled_data_hooks": [],
@@ -97,6 +104,7 @@ exit: 0
       "code-analysis.css",
       "fdu_runner.py",
       "fdu_status.py",
+      "git_history.py",
       "graph_model.py",
       "index.js",
       "manifest.toml",

@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import json
 import posixpath
-from collections import Counter, defaultdict, deque
+import re
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
@@ -27,6 +28,25 @@ type GraphLanguage = Literal[
     "lean",
 ]
 type GraphRegion = Literal["entry", "nucleus", "cycle", "bedrock", "halo"]
+type BowtieShell = Literal["nucleus", "west", "east", "tendril", "satellite"]
+type FileRole = Literal[
+    "authored-source",
+    "test",
+    "doc",
+    "config-ci",
+    "fixture",
+    "generated-harness",
+]
+type AnnotationPosture = Literal[
+    "boundary-friction",
+    "possible-accidental",
+    "essential-core",
+    "clean-piercing",
+    "transitional-overlap",
+    "verification-gap",
+    "structural-note",
+]
+type AnnotationScope = Literal["file", "cluster", "seam"]
 
 GRAPH_LANGUAGES: Final[tuple[GraphLanguage, ...]] = (
     "python",
@@ -79,6 +99,68 @@ MAX_EXTERNAL_DEPS: Final[int] = 40
 MAX_CYCLES: Final[int] = 40
 BARCODE_BUCKETS: Final[int] = 32
 BLAST_RADIUS_MAX_HOPS: Final[int] = 12
+MAX_DEPTH_BINS: Final[int] = 24
+MAX_DEPTH_SERIES: Final[int] = 8
+MAX_AUDIT_ITEMS: Final[int] = 12
+MAX_ANNOTATIONS: Final[int] = 16
+MONOLITH_MIN_PHYSICAL_LINES: Final[int] = 1000
+TANGLE_HOTSPOT_MIN_LINES: Final[int] = 300
+ISOLATED_HEAVYWEIGHT_MIN_LINES: Final[int] = 400
+
+_LANGUAGE_TO_FAMILY: Final[dict[str, str]] = {
+    "python": "python",
+    "javascript": "javascript",
+    "jsx": "javascript",
+    "typescript": "typescript",
+    "tsx": "typescript",
+    "rust": "rust",
+    "lean": "lean",
+}
+
+_POSTURE_RANK: Final[dict[str, int]] = {
+    "boundary-friction": 0,
+    "possible-accidental": 1,
+    "essential-core": 2,
+    "clean-piercing": 3,
+    "transitional-overlap": 4,
+    "verification-gap": 5,
+    "structural-note": 6,
+}
+
+_CONTAINING_ROOT_DIRS: Final[frozenset[str]] = frozenset(
+    {"src", "packages", "apps", "crates", "libs", "plugins", "services", "modules", "python"}
+)
+_TEST_DIR_SEGMENTS: Final[frozenset[str]] = frozenset(
+    {"tests", "test", "__tests__", "spec", "specs", "e2e"}
+)
+_FIXTURE_DIR_SEGMENTS: Final[frozenset[str]] = frozenset(
+    {"fixtures", "testdata", "test_data", "golden", "snapshots", "__snapshots__"}
+)
+_HARNESS_DIR_SEGMENTS: Final[frozenset[str]] = frozenset(
+    {".agents", ".claude", ".codex", ".cursor", ".gemini", "dist", "build", "vendor"}
+)
+_CONFIG_DIR_SEGMENTS: Final[frozenset[str]] = frozenset({".github", ".gitlab", ".circleci"})
+_CONFIG_FILENAMES: Final[frozenset[str]] = frozenset(
+    {
+        "makefile",
+        "dockerfile",
+        "justfile",
+        "pyproject.toml",
+        "package.json",
+        "package-lock.json",
+        "tsconfig.json",
+        "biome.json",
+        "cargo.toml",
+        "cargo.lock",
+        "uv.lock",
+        "manifest.toml",
+        "lefthook.yml",
+        "license",
+    }
+)
+_DOC_EXTENSIONS: Final[frozenset[str]] = frozenset({".md", ".mdx", ".rst", ".txt", ".adoc"})
+_CONFIG_EXTENSIONS: Final[frozenset[str]] = frozenset({".toml", ".yaml", ".yml", ".ini", ".cfg"})
+_WRAPPER_RE: Final[re.Pattern[str]] = re.compile(r"\.d\.(?:ts|mts|cts)$", re.IGNORECASE)
 
 # Symbol-DNA barcode bucket codes (priority order when multiple symbols share a bucket):
 #   0 = empty, 1 = class/struct/interface/trait/enum, 2 = function,
@@ -134,7 +216,7 @@ class UnsupportedGraphSchemaError(ValueError):
 
 @dataclass(slots=True)
 class FileMetricsHint:
-    """Optional SLOC/size hints supplied from ``fdu.report/14`` for one file."""
+    """Optional SLOC/size/age hints supplied from ``fdu.report/14`` for one file."""
 
     code_lines: int | None = None
     comment_lines: int | None = None
@@ -143,6 +225,8 @@ class FileMetricsHint:
     bytes: int = 0
     allocated: int = 0
     file_type: str | None = None
+    time_s: float | None = None
+    age_s: float | None = None
 
 
 @dataclass(slots=True)
@@ -175,6 +259,77 @@ def language_for_path(path: str) -> GraphLanguage | None:
     if dot < slash:
         return None
     return GRAPH_EXTENSIONS.get(path[dot:].lower())
+
+
+def family_for_graph_language(language: str | None) -> str:
+    """Return the canonical Metabrowser file-type family ID for a graph dialect."""
+    if not language:
+        return "other"
+    return _LANGUAGE_TO_FAMILY.get(language.lower(), language.lower())
+
+
+def classify_file_role(rel_path: str) -> FileRole:
+    """Classify a repo-relative path into a coarse structural role."""
+    clean = rel_path.replace("\\", "/").lstrip("/")
+    parts = [p for p in clean.split("/") if p]
+    if not parts:
+        return "authored-source"
+    low_parts = [p.lower() for p in parts]
+    base = low_parts[-1]
+    dir_parts = low_parts[:-1]
+
+    if any(seg in _HARNESS_DIR_SEGMENTS for seg in dir_parts) or base.endswith(
+        (".min.js", ".min.css")
+    ):
+        return "generated-harness"
+    if any(seg in _FIXTURE_DIR_SEGMENTS for seg in dir_parts):
+        return "fixture"
+    if (
+        any(seg in _TEST_DIR_SEGMENTS for seg in dir_parts)
+        or base.startswith("test_")
+        or ".test." in base
+        or ".spec." in base
+        or base.endswith("_test.py")
+        or base.endswith("_test.rs")
+    ):
+        return "test"
+    if (
+        any(seg in _CONFIG_DIR_SEGMENTS for seg in dir_parts)
+        or base in _CONFIG_FILENAMES
+        or base.startswith(".")
+        or any(base.endswith(ext) for ext in _CONFIG_EXTENSIONS)
+    ):
+        return "config-ci"
+    if any(base.endswith(ext) for ext in _DOC_EXTENSIONS) or (
+        len(dir_parts) >= 1 and dir_parts[0] == "docs"
+    ):
+        return "doc"
+    return "authored-source"
+
+
+def classify_module_group(rel_path: str) -> str:
+    """Assign a stable top-level module/folder group label for rivers and coloring."""
+    clean = rel_path.replace("\\", "/").lstrip("/")
+    parts = [p for p in clean.split("/") if p]
+    if len(parts) <= 1:
+        return "root"
+    first = parts[0]
+    if first in _CONTAINING_ROOT_DIRS and len(parts) >= 3:
+        return f"{first}/{parts[1]}"
+    return first
+
+
+def is_wrapper_file(rel_path: str, physical_lines: int | None) -> bool:
+    """Identify thin declaration/shim/barrel wrapper modules."""
+    base = posixpath.basename(rel_path).lower()
+    if _WRAPPER_RE.search(base):
+        return True
+    lines = physical_lines or 0
+    if base == "__init__.py" and lines <= 5:
+        return True
+    if base.startswith("index.") and lines <= 35:
+        return True
+    return base.endswith((".mjs", ".cjs")) and lines <= 50
 
 
 def parse_graph_languages(raw: str | None) -> tuple[GraphLanguage, ...] | None:
@@ -425,6 +580,7 @@ class GraphAccumulator:
                     external_counts[(language, pkg)] += 1
 
         all_paths = sorted(source_files)
+        path_to_idx = {p: idx for idx, p in enumerate(all_paths)}
         out_adj: dict[str, list[str]] = {p: [] for p in all_paths}
         in_adj: dict[str, list[str]] = {p: [] for p in all_paths}
         for src, dst in sorted(edge_weights):
@@ -447,6 +603,17 @@ class GraphAccumulator:
             hint = metrics.get(path)
             return hint.code_lines if hint and hint.code_lines is not None else 0
 
+        # Full-population condensation DAG layers, exact transitive watersheds, and bow-tie shells.
+        measured_locs = [measured_sloc(p) for p in all_paths]
+        topo = _compute_topology(
+            all_paths,
+            path_to_idx,
+            out_adj,
+            in_adj,
+            sccs,
+            measured_locs,
+        )
+
         ranked_paths = sorted(
             all_paths,
             key=lambda p: (
@@ -460,14 +627,7 @@ class GraphAccumulator:
         kept_paths = ranked_paths[:max_files]
         kept_set = set(kept_paths)
 
-        # Bounded BFS for upstream blast radius and downstream reachability on full graph.
-        blast_by_file: dict[str, int] = {}
-        reach_by_file: dict[str, int] = {}
-        for path in kept_paths:
-            blast_by_file[path] = _bounded_bfs_count(path, in_adj, BLAST_RADIUS_MAX_HOPS)
-            reach_by_file[path] = _bounded_bfs_count(path, out_adj, BLAST_RADIUS_MAX_HOPS)
-
-        # Build bounded file records and subdirectory roll-ups.
+        # Build full-population metadata (for pre-truncation aggregates) and bounded file records.
         subdir_stats: dict[str, dict[str, int]] = defaultdict(
             lambda: {
                 "file_count": 0,
@@ -478,21 +638,22 @@ class GraphAccumulator:
             }
         )
         files_out: list[dict[str, object]] = []
+        full_file_summaries: list[dict[str, Any]] = []
         region_counts: Counter[str] = Counter()
         total_symbols = 0
 
-        # Graph totals describe the selection. Only the detailed records and their
-        # directory roll-ups are limited to the displayed files.
+        # Graph totals, depth_profile, audit, and annotations describe the full selected
+        # population before max_files truncation; only `files` and `edges` are bounded.
         for path in ranked_paths:
             rec = source_files[path]
+            node_i = path_to_idx[path]
             in_deg = len(in_adj[path])
             out_deg = len(out_adj[path])
+            tangle_index = in_deg * out_deg
             scc_id = scc_by_file.get(path)
             region = _classify_region(in_deg, out_deg, scc_id)
             region_counts[region] += 1
             total_symbols += rec.symbol_count
-            if path not in kept_set:
-                continue
 
             hint = metrics.get(path)
             code_lines = hint.code_lines if hint and hint.code_lines is not None else None
@@ -503,6 +664,49 @@ class GraphAccumulator:
                 if hint and hint.physical_lines is not None
                 else (rec.max_line if rec.max_line > 0 else None)
             )
+            family = family_for_graph_language(rec.language)
+            dist_key = f"family:{family}" if family != "other" else "other"
+            role = classify_file_role(path)
+            group = classify_module_group(path)
+            wrapper = is_wrapper_file(path, physical_lines)
+            monolith = (
+                role == "authored-source"
+                and physical_lines is not None
+                and physical_lines >= MONOLITH_MIN_PHYSICAL_LINES
+            )
+            layer = topo["layers"][node_i]
+            shell = topo["shells"][node_i]
+            blast_cnt = topo["blast_radius"][node_i]
+            blast_loc = topo["blast_radius_loc"][node_i]
+            downstream_cnt = topo["downstream_reach"][node_i]
+
+            full_file_summaries.append(
+                {
+                    "path": path,
+                    "served_path": _join_served_path(served_base_path, path),
+                    "family": family,
+                    "distribution_key": dist_key,
+                    "group": group,
+                    "role": role,
+                    "is_wrapper": wrapper,
+                    "is_monolith": monolith,
+                    "code_lines": code_lines,
+                    "physical_lines": physical_lines,
+                    "symbol_count": rec.symbol_count,
+                    "in_degree": in_deg,
+                    "out_degree": out_deg,
+                    "tangle_index": tangle_index,
+                    "blast_radius": blast_cnt,
+                    "blast_radius_loc": blast_loc,
+                    "downstream_reach": downstream_cnt,
+                    "layer": layer,
+                    "scc_id": scc_id,
+                }
+            )
+
+            if path not in kept_set:
+                continue
+
             size_bytes = hint.bytes if hint and hint.bytes > 0 else rec.bytes
             allocated = hint.allocated if hint and hint.allocated > 0 else rec.allocated
             denom_lines = physical_lines or rec.max_line or 1
@@ -538,18 +742,30 @@ class GraphAccumulator:
                     "path": path,
                     "served_path": _join_served_path(served_base_path, path),
                     "dir": parent_dir,
+                    "group": group,
                     "language": rec.language,
+                    "family": family,
+                    "distribution_key": dist_key,
+                    "role": role,
+                    "is_wrapper": wrapper,
+                    "is_monolith": monolith,
                     "bytes": size_bytes,
                     "allocated": allocated,
                     "code_lines": code_lines,
                     "comment_lines": comment_lines,
                     "blank_lines": blank_lines,
                     "physical_lines": physical_lines,
+                    "time_s": hint.time_s if hint else None,
+                    "age_s": hint.age_s if hint else None,
                     "in_degree": in_deg,
                     "out_degree": out_deg,
                     "coupling": in_deg + out_deg,
-                    "blast_radius": blast_by_file[path],
-                    "downstream_reach": reach_by_file[path],
+                    "tangle_index": tangle_index,
+                    "blast_radius": blast_cnt,
+                    "blast_radius_loc": blast_loc,
+                    "downstream_reach": downstream_cnt,
+                    "layer": layer,
+                    "shell": shell,
                     "scc_id": scc_id,
                     "region": region,
                     "symbol_count": rec.symbol_count,
@@ -557,6 +773,10 @@ class GraphAccumulator:
                     "barcode": barcode,
                 }
             )
+
+        depth_profile = _build_depth_profile(full_file_summaries)
+        audit = _build_audit(full_file_summaries)
+        annotations = _build_annotations(full_file_summaries, audit, cycles)
 
         edges_out: list[dict[str, object]] = []
         for (src, dst), weight in sorted(edge_weights.items()):
@@ -647,6 +867,9 @@ class GraphAccumulator:
             "cycles": cycles_out,
             "external_deps": external_deps_out,
             "subdirectories": subdirectories_out,
+            "depth_profile": depth_profile,
+            "audit": audit,
+            "annotations": annotations,
             "coverage": {
                 **self._coverage,
                 "notes": list(self._fallback_notes),
@@ -1110,22 +1333,569 @@ def _tarjan_scc(nodes: Sequence[str], adj: Mapping[str, Sequence[str]]) -> list[
     return components
 
 
-def _bounded_bfs_count(
-    start: str,
-    adj: Mapping[str, Sequence[str]],
-    max_hops: int,
-) -> int:
-    visited: set[str] = {start}
-    queue: deque[tuple[str, int]] = deque([(start, 0)])
-    while queue:
-        node, depth = queue.popleft()
-        if depth >= max_hops:
+def _compute_topology(
+    all_paths: Sequence[str],
+    path_to_idx: Mapping[str, int],
+    out_adj: Mapping[str, Sequence[str]],
+    in_adj: Mapping[str, Sequence[str]],
+    sccs: Sequence[Sequence[str]],
+    measured_locs: Sequence[int],
+) -> dict[str, Any]:
+    """Compute condensation DAG layers, exact transitive watersheds, and bow-tie shells."""
+    n = len(all_paths)
+    if n == 0:
+        return {
+            "layers": [],
+            "shells": [],
+            "blast_radius": [],
+            "blast_radius_loc": [],
+            "downstream_reach": [],
+        }
+
+    n_scc = len(sccs)
+    scc_of = [0] * n
+    scc_members: list[list[int]] = []
+    for cid, comp in enumerate(sccs):
+        idxs = [path_to_idx[p] for p in comp]
+        scc_members.append(idxs)
+        for u in idxs:
+            scc_of[u] = cid
+
+    comp_out: list[set[int]] = [set() for _ in range(n_scc)]
+    comp_in: list[set[int]] = [set() for _ in range(n_scc)]
+    for u, path in enumerate(all_paths):
+        cu = scc_of[u]
+        for dst in out_adj.get(path, ()):
+            cv = scc_of[path_to_idx[dst]]
+            if cu != cv:
+                comp_out[cu].add(cv)
+                comp_in[cv].add(cu)
+
+    # Bottom-up Kahn topological order on the condensation DAG (sinks = layer 0 bedrock).
+    comp_layer = [0] * n_scc
+    indeg_out = [len(comp_out[c]) for c in range(n_scc)]
+    ready = [c for c in range(n_scc) if indeg_out[c] == 0]
+    topo_order: list[int] = []
+    head = 0
+    while head < len(ready):
+        c = ready[head]
+        head += 1
+        topo_order.append(c)
+        for parent in comp_in[c]:
+            cand = comp_layer[c] + 1
+            if cand > comp_layer[parent]:
+                comp_layer[parent] = cand
+            indeg_out[parent] -= 1
+            if indeg_out[parent] == 0:
+                ready.append(parent)
+
+    comp_cnt = [len(m) for m in scc_members]
+    comp_loc = [sum(measured_locs[u] for u in m) for m in scc_members]
+
+    drain_sets: list[set[int]] = [{c} for c in range(n_scc)]
+    for c in reversed(topo_order):
+        for dep in comp_out[c]:
+            drain_sets[dep].update(drain_sets[c])
+
+    prereq_sets: list[set[int]] = [{c} for c in range(n_scc)]
+    for c in topo_order:
+        for parent in comp_in[c]:
+            prereq_sets[parent].update(prereq_sets[c])
+
+    blast_radius = [sum(comp_cnt[x] for x in drain_sets[scc_of[u]]) - 1 for u in range(n)]
+    blast_radius_loc = [sum(comp_loc[x] for x in drain_sets[scc_of[u]]) for u in range(n)]
+    downstream_reach = [sum(comp_cnt[x] for x in prereq_sets[scc_of[u]]) - 1 for u in range(n)]
+    layers = [comp_layer[scc_of[u]] for u in range(n)]
+
+    # Bow-tie nucleus & shell classification (vizz graph_analysis.py).
+    biggest_cid = max(range(n_scc), key=lambda c: comp_cnt[c])
+    nucleus: set[int] = set()
+    if comp_cnt[biggest_cid] >= 4:
+        nucleus.update(scc_members[biggest_cid])
+    else:
+        scored = sorted(
+            range(n),
+            key=lambda u: (
+                -(blast_radius[u] + len(in_adj[all_paths[u]]) * 3),
+                -(downstream_reach[u] + len(out_adj[all_paths[u]])),
+                all_paths[u],
+            ),
+        )
+        cap = min(16, max(1, n // 10))
+        nucleus.update(
+            u
+            for u in scored[:cap]
+            if len(in_adj[all_paths[u]]) > 0 or len(out_adj[all_paths[u]]) > 0
+        )
+
+    def _bfs_hops(adj_map: Mapping[str, Sequence[str]]) -> dict[int, int]:
+        dist: dict[int, int] = {}
+        frontier: list[int] = []
+        for u in sorted(nucleus):
+            for nb_path in adj_map.get(all_paths[u], ()):
+                nb = path_to_idx[nb_path]
+                if nb not in nucleus and nb not in dist:
+                    dist[nb] = 1
+                    frontier.append(nb)
+        idx_f = 0
+        while idx_f < len(frontier):
+            u = frontier[idx_f]
+            idx_f += 1
+            for nb_path in adj_map.get(all_paths[u], ()):
+                nb = path_to_idx[nb_path]
+                if nb not in nucleus and nb not in dist:
+                    dist[nb] = dist[u] + 1
+                    frontier.append(nb)
+        return dist
+
+    west_hop = _bfs_hops(in_adj)
+    east_hop = _bfs_hops(out_adj)
+    shells: list[BowtieShell] = []
+    for u, path in enumerate(all_paths):
+        if u in nucleus:
+            shells.append("nucleus")
+        elif u in west_hop and u not in east_hop:
+            shells.append("west")
+        elif u in east_hop and u not in west_hop:
+            shells.append("east")
+        elif u in west_hop and u in east_hop:
+            shells.append("west" if west_hop[u] <= east_hop[u] else "east")
+        elif in_adj[path] or out_adj[path]:
+            shells.append("tendril")
+        else:
+            shells.append("satellite")
+
+    return {
+        "layers": layers,
+        "shells": shells,
+        "blast_radius": blast_radius,
+        "blast_radius_loc": blast_radius_loc,
+        "downstream_reach": downstream_reach,
+    }
+
+
+def _build_depth_profile(files: Sequence[Mapping[str, Any]]) -> dict[str, object]:
+    """Build topological import-depth strata (``L0..Lmax``) over measured SLOC by family."""
+    if not files:
+        return {
+            "labels": [],
+            "total_files": [],
+            "total_code_lines": [],
+            "unmeasured_files": [],
+            "series": [],
+        }
+
+    max_layer = max(int(f["layer"]) for f in files)
+    if max_layer < MAX_DEPTH_BINS:
+        n_bins = max_layer + 1
+        labels = [f"L{b}" for b in range(n_bins)]
+    else:
+        n_bins = MAX_DEPTH_BINS
+        labels = [*(f"L{b}" for b in range(MAX_DEPTH_BINS - 1)), f"L{MAX_DEPTH_BINS - 1}+"]
+
+    total_files = [0] * n_bins
+    total_code_lines = [0] * n_bins
+    unmeasured_files = [0] * n_bins
+    fam_bins: dict[str, list[int]] = {}
+    fam_totals: Counter[str] = Counter()
+
+    for f in files:
+        b = min(n_bins - 1, max(0, int(f["layer"])))
+        total_files[b] += 1
+        cl = f["code_lines"]
+        if cl is None:
+            unmeasured_files[b] += 1
             continue
-        for nxt in adj.get(node, ()):
-            if nxt not in visited:
-                visited.add(nxt)
-                queue.append((nxt, depth + 1))
-    return len(visited) - 1
+        cl_int = int(cl)
+        total_code_lines[b] += cl_int
+        fam = str(f["family"])
+        arr = fam_bins.setdefault(fam, [0] * n_bins)
+        arr[b] += cl_int
+        fam_totals[fam] += cl_int
+
+    ranked_fams = [
+        fam
+        for fam, tot in sorted(fam_totals.items(), key=lambda kv: (-kv[1], kv[0]))
+        if fam != "other" and tot > 0
+    ]
+    top_fams = ranked_fams[:MAX_DEPTH_SERIES]
+    top_set = set(top_fams)
+    tail_fams = [fam for fam in sorted(fam_totals) if fam not in top_set and fam_totals[fam] > 0]
+
+    series: list[dict[str, object]] = [
+        {
+            "id": fam,
+            "distribution_key": f"family:{fam}",
+            "values": fam_bins[fam],
+        }
+        for fam in top_fams
+    ]
+    if tail_fams:
+        other_vals = [sum(fam_bins[fam][b] for fam in tail_fams) for b in range(n_bins)]
+        if any(v > 0 for v in other_vals):
+            series.append(
+                {
+                    "id": "other",
+                    "distribution_key": "other",
+                    "values": other_vals,
+                }
+            )
+
+    return {
+        "labels": labels,
+        "total_files": total_files,
+        "total_code_lines": total_code_lines,
+        "unmeasured_files": unmeasured_files,
+        "series": series,
+    }
+
+
+def _build_audit(files: Sequence[Mapping[str, Any]]) -> dict[str, object]:
+    """Compute structural hotspots over the full selected graph population."""
+
+    def _effective_lines(f: Mapping[str, Any]) -> int:
+        if f["code_lines"] is not None:
+            return int(f["code_lines"])
+        if f["physical_lines"] is not None:
+            return int(f["physical_lines"])
+        return 0
+
+    tangle_hotspots = sorted(
+        (
+            {
+                "path": f["path"],
+                "served_path": f["served_path"],
+                "group": f["group"],
+                "family": f["family"],
+                "in_degree": f["in_degree"],
+                "out_degree": f["out_degree"],
+                "tangle_index": f["tangle_index"],
+                "blast_radius": f["blast_radius"],
+                "code_lines": f["code_lines"],
+                "physical_lines": f["physical_lines"],
+                "symbol_count": f["symbol_count"],
+                "layer": f["layer"],
+            }
+            for f in files
+            if f["role"] == "authored-source"
+            and int(f["in_degree"]) >= 3
+            and int(f["out_degree"]) >= 3
+            and _effective_lines(f) >= TANGLE_HOTSPOT_MIN_LINES
+        ),
+        key=lambda x: (-int(x["tangle_index"]), -int(x["code_lines"] or 0), str(x["path"])),
+    )[:MAX_AUDIT_ITEMS]
+
+    monoliths = sorted(
+        (
+            {
+                "path": f["path"],
+                "served_path": f["served_path"],
+                "group": f["group"],
+                "family": f["family"],
+                "code_lines": f["code_lines"],
+                "physical_lines": f["physical_lines"],
+                "symbol_count": f["symbol_count"],
+                "in_degree": f["in_degree"],
+                "out_degree": f["out_degree"],
+                "layer": f["layer"],
+            }
+            for f in files
+            if bool(f["is_monolith"])
+        ),
+        key=lambda x: (-int(x["physical_lines"] or 0), -int(x["code_lines"] or 0), str(x["path"])),
+    )[:MAX_AUDIT_ITEMS]
+
+    high_blast_radius = sorted(
+        (
+            {
+                "path": f["path"],
+                "served_path": f["served_path"],
+                "group": f["group"],
+                "family": f["family"],
+                "blast_radius": f["blast_radius"],
+                "blast_radius_loc": f["blast_radius_loc"],
+                "in_degree": f["in_degree"],
+                "out_degree": f["out_degree"],
+                "code_lines": f["code_lines"],
+                "physical_lines": f["physical_lines"],
+                "layer": f["layer"],
+            }
+            for f in files
+            if f["role"] == "authored-source" and int(f["blast_radius"]) >= 5
+        ),
+        key=lambda x: (-int(x["blast_radius"]), -int(x["in_degree"]), str(x["path"])),
+    )[:MAX_AUDIT_ITEMS]
+
+    isolated_heavyweights = sorted(
+        (
+            {
+                "path": f["path"],
+                "served_path": f["served_path"],
+                "group": f["group"],
+                "family": f["family"],
+                "code_lines": f["code_lines"],
+                "physical_lines": f["physical_lines"],
+                "symbol_count": f["symbol_count"],
+            }
+            for f in files
+            if f["role"] == "authored-source"
+            and int(f["in_degree"]) == 0
+            and int(f["out_degree"]) == 0
+            and not bool(f["is_wrapper"])
+            and _effective_lines(f) >= ISOLATED_HEAVYWEIGHT_MIN_LINES
+        ),
+        key=lambda x: (-int(x["code_lines"] or x["physical_lines"] or 0), str(x["path"])),
+    )[:MAX_AUDIT_ITEMS]
+
+    by_group: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for f in files:
+        if f["role"] == "authored-source":
+            by_group[str(f["group"])].append(f)
+    wrapper_ceremony: list[dict[str, Any]] = []
+    for grp, gfiles in sorted(by_group.items()):
+        wrappers = [f for f in gfiles if bool(f["is_wrapper"])]
+        runtime = [f for f in gfiles if not bool(f["is_wrapper"])]
+        if len(wrappers) >= 4 and len(wrappers) / max(1, len(runtime)) >= 0.75:
+            wrapper_ceremony.append(
+                {
+                    "group": grp,
+                    "wrapper_files": len(wrappers),
+                    "runtime_files": len(runtime),
+                    "ratio": round(len(wrappers) / max(1, len(runtime)), 2),
+                    "targets": [str(f["path"]) for f in wrappers[:15]],
+                }
+            )
+    wrapper_ceremony.sort(
+        key=lambda x: (-float(x["ratio"]), -int(x["wrapper_files"]), str(x["group"]))
+    )
+
+    return {
+        "tangle_hotspots": tangle_hotspots,
+        "monoliths": monoliths,
+        "high_blast_radius": high_blast_radius,
+        "isolated_heavyweights": isolated_heavyweights,
+        "wrapper_ceremony": wrapper_ceremony[:6],
+    }
+
+
+def _disambig_annotation_id(prefix: str, rel_path: str, base_counts: Counter[str]) -> str:
+    base = posixpath.basename(rel_path)
+    if base_counts[base] <= 1:
+        return f"{prefix}-{base}"
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", rel_path).strip("-")
+    return f"{prefix}-{slug}"
+
+
+def _build_annotations(
+    files: Sequence[Mapping[str, Any]],
+    audit: Mapping[str, Any],
+    cycles: Sequence[Sequence[str]],
+) -> list[dict[str, object]]:
+    """Generate zero-overlay Tier-2 Spatial Review Lens annotations from measured graph facts."""
+    annotations: list[dict[str, object]] = []
+    annotated_single_paths: set[str] = set()
+
+    # 1. Circular code dependency SCCs
+    if cycles:
+        cyc_paths = [p for comp in cycles for p in comp]
+        annotations.append(
+            {
+                "id": "h-code-cycles",
+                "scope": "cluster",
+                "targets": cyc_paths[:15],
+                "posture": "boundary-friction",
+                "provenance": "measured",
+                "title": (
+                    f"{len(cycles)} circular code dependency "
+                    f"{'cycle' if len(cycles) == 1 else 'cycles'} across {len(cyc_paths)} files"
+                ),
+                "observation": (
+                    f"{len(cyc_paths)} source files form {len(cycles)} strongly connected "
+                    "import cycle(s)."
+                ),
+                "why_it_matters": (
+                    "Circular imports blur layering boundaries, complicate isolated testing, "
+                    "and widen change blast radius."
+                ),
+                "evidence": f"{len(cycles)} SCC(s) · {len(cyc_paths)} cyclic files",
+            }
+        )
+
+    # 2. Top 4 high-tangle hubs
+    raw_tangles: Sequence[Mapping[str, Any]] = audit.get("tangle_hotspots") or ()
+    tangle_items = list(raw_tangles)[:4]
+    tangle_bases = Counter(posixpath.basename(str(item["path"])) for item in tangle_items)
+    for th in tangle_items:
+        tp = str(th["path"])
+        base = posixpath.basename(tp)
+        annotated_single_paths.add(tp)
+        loc_desc = (
+            f"{int(th['code_lines']):,} code lines"
+            if th["code_lines"] is not None
+            else f"{int(th['physical_lines'] or 0):,} physical lines"
+        )
+        annotations.append(
+            {
+                "id": _disambig_annotation_id("h-tangle", tp, tangle_bases),
+                "scope": "file",
+                "targets": [tp],
+                "posture": "structural-note",
+                "provenance": "heuristic",
+                "title": f"High-centrality hub: {base} (in×out = {th['tangle_index']})",
+                "observation": (
+                    f"Connects {th['in_degree']} incoming callers and {th['out_degree']} outgoing "
+                    f"dependencies across {loc_desc}."
+                ),
+                "why_it_matters": (
+                    "High fan-in combined with high fan-out marks either an essential orchestrator "
+                    "or mixed responsibilities worth splitting."
+                ),
+                "evidence": (
+                    f"in={th['in_degree']} · out={th['out_degree']} · "
+                    f"blast={th['blast_radius']} · {loc_desc}"
+                ),
+            }
+        )
+
+    # 3. Top 3 monoliths not already highlighted as tangle hubs
+    mono_items = [
+        m for m in audit.get("monoliths", ()) if str(m["path"]) not in annotated_single_paths
+    ][:3]
+    mono_bases = Counter(posixpath.basename(str(item["path"])) for item in mono_items)
+    for mono in mono_items:
+        mp = str(mono["path"])
+        base = posixpath.basename(mp)
+        annotated_single_paths.add(mp)
+        cl = mono["code_lines"]
+        pl = int(mono["physical_lines"] or 0)
+        measure = (
+            f"{int(cl):,} code lines ({pl:,} physical)"
+            if cl is not None
+            else f"{pl:,} physical lines"
+        )
+        annotations.append(
+            {
+                "id": _disambig_annotation_id("h-monolith", mp, mono_bases),
+                "scope": "file",
+                "targets": [mp],
+                "posture": "possible-accidental",
+                "provenance": "measured",
+                "title": f"Large module: {base}",
+                "observation": f"Spans {measure} with {mono['symbol_count']} declared symbols.",
+                "why_it_matters": (
+                    "Very large modules concentrate review surface and merge conflicts; "
+                    "cohesive submodules are easier to reason about."
+                ),
+                "evidence": (
+                    f"{measure} · {mono['symbol_count']} symbols · "
+                    f"in={mono['in_degree']} · out={mono['out_degree']}"
+                ),
+            }
+        )
+
+    # 4. Top 3 high blast-radius bedrock/core chokepoints
+    bedrock_items = [
+        b
+        for b in audit.get("high_blast_radius", ())
+        if int(b["in_degree"]) >= 3 and str(b["path"]) not in annotated_single_paths
+    ][:3]
+    bedrock_bases = Counter(posixpath.basename(str(item["path"])) for item in bedrock_items)
+    for br in bedrock_items:
+        bp = str(br["path"])
+        base = posixpath.basename(bp)
+        annotated_single_paths.add(bp)
+        annotations.append(
+            {
+                "id": _disambig_annotation_id("h-bedrock", bp, bedrock_bases),
+                "scope": "file",
+                "targets": [bp],
+                "posture": "essential-core",
+                "provenance": "measured",
+                "title": f"Core chokepoint: {base}",
+                "observation": (
+                    f"Transitively depended on by {br['blast_radius']} files at layer L{br['layer']} "
+                    f"({br['in_degree']} direct importers)."
+                ),
+                "why_it_matters": (
+                    "Changes to high-blast-radius foundations ripple widely across the repository; "
+                    "keep its interface small and well-tested."
+                ),
+                "evidence": (
+                    f"blast={br['blast_radius']} files · in={br['in_degree']} · "
+                    f"out={br['out_degree']} · L{br['layer']}"
+                ),
+            }
+        )
+
+    # 5. Wrapper ceremony clusters
+    for wc in list(audit.get("wrapper_ceremony", ()))[:2]:
+        grp = str(wc["group"])
+        targets = list(wc["targets"])
+        if not targets:
+            continue
+        annotations.append(
+            {
+                "id": f"h-ceremony-{re.sub(r'[^A-Za-z0-9._-]+', '-', grp).strip('-')}",
+                "scope": "cluster",
+                "targets": targets,
+                "posture": "possible-accidental",
+                "provenance": "heuristic",
+                "title": f"Wrapper ceremony in {grp}/ ({wc['wrapper_files']}:{wc['runtime_files']})",
+                "observation": (
+                    f"{wc['wrapper_files']} thin barrel/declaration wrappers sit beside "
+                    f"{wc['runtime_files']} runtime files."
+                ),
+                "why_it_matters": (
+                    "Heavy re-export or shim layers increase directory noise and can drift "
+                    "from underlying implementations."
+                ),
+                "evidence": f"{wc['ratio']}x wrapper-to-runtime ratio",
+            }
+        )
+
+    # 6. Isolated heavyweights
+    iso_items = [
+        iso
+        for iso in audit.get("isolated_heavyweights", ())
+        if str(iso["path"]) not in annotated_single_paths
+    ][:2]
+    iso_bases = Counter(posixpath.basename(str(item["path"])) for item in iso_items)
+    for iso in iso_items:
+        ip = str(iso["path"])
+        base = posixpath.basename(ip)
+        annotated_single_paths.add(ip)
+        loc_desc = (
+            f"{int(iso['code_lines']):,} code lines"
+            if iso["code_lines"] is not None
+            else f"{int(iso['physical_lines'] or 0):,} physical lines"
+        )
+        annotations.append(
+            {
+                "id": _disambig_annotation_id("h-isolated", ip, iso_bases),
+                "scope": "file",
+                "targets": [ip],
+                "posture": "verification-gap",
+                "provenance": "heuristic",
+                "title": f"Isolated heavyweight: {base}",
+                "observation": (
+                    f"Substantial standalone module ({loc_desc}, {iso['symbol_count']} symbols) "
+                    "with 0 resolved internal import edges."
+                ),
+                "why_it_matters": (
+                    "Large zero-edge files may be CLI entrypoints, dynamically loaded modules, "
+                    "or unused code worth verifying."
+                ),
+                "evidence": f"in=0 · out=0 · {loc_desc} · {iso['symbol_count']} symbols",
+            }
+        )
+
+    annotations.sort(
+        key=lambda a: (
+            _POSTURE_RANK.get(str(a["posture"]), 9),
+            str(a["id"]),
+        )
+    )
+    return annotations[:MAX_ANNOTATIONS]
 
 
 def _classify_region(in_deg: int, out_deg: int, scc_id: int | None) -> GraphRegion:
@@ -1148,15 +1918,30 @@ __all__ = [
     "GRAPH_EXTENSIONS",
     "GRAPH_LANGUAGES",
     "GRAPH_LANGUAGE_ALIASES",
+    "ISOLATED_HEAVYWEIGHT_MIN_LINES",
+    "MAX_ANNOTATIONS",
+    "MAX_AUDIT_ITEMS",
     "MAX_CYCLES",
+    "MAX_DEPTH_BINS",
+    "MAX_DEPTH_SERIES",
     "MAX_EXTERNAL_DEPS",
     "MAX_GRAPH_FILES",
     "MAX_SYMBOLS_PER_FILE",
+    "MONOLITH_MIN_PHYSICAL_LINES",
+    "TANGLE_HOTSPOT_MIN_LINES",
+    "AnnotationPosture",
+    "AnnotationScope",
+    "BowtieShell",
     "FileMetricsHint",
+    "FileRole",
     "GraphAccumulator",
     "GraphLanguage",
     "GraphRegion",
     "UnsupportedGraphSchemaError",
+    "classify_file_role",
+    "classify_module_group",
+    "family_for_graph_language",
+    "is_wrapper_file",
     "language_for_path",
     "parse_graph_languages",
 ]

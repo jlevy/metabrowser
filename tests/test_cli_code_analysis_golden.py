@@ -213,6 +213,11 @@ def test_golden_code_analysis_graph(tmp_path: Path) -> None:
         ),
         _run_block(
             tmp_path,
+            "metab api '/api/plugin/code-analysis/history' -C coderoot --json",
+            ["api", "/api/plugin/code-analysis/history", "-C", str(coderoot), "--json"],
+        ),
+        _run_block(
+            tmp_path,
             "metab api '/api/plugin/code-analysis/graph?path=missing-dir' -C coderoot --json",
             [
                 "api",

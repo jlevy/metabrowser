@@ -29,3 +29,8 @@ methods = ["GET"]
 route = "graph"
 sidekick = "metabrowser.builtin_plugins.code_analysis.routes:graph_handler"
 methods = ["GET"]
+
+[[data_hook]]
+route = "history"
+sidekick = "metabrowser.builtin_plugins.code_analysis.routes:history_handler"
+methods = ["GET"]
